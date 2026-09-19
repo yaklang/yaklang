@@ -254,6 +254,13 @@ func compileStructRuleContent(raw string) (*schema.SyntaxFlowRule, error) {
 }
 
 func (s *structScanRuntime) ScanStruct(progAPI *Program, unit *ssa.CompileUnit) {
+	if progAPI == nil {
+		return
+	}
+	s.scanStructWithOpcodeIndex(progAPI, unit, &structResidentOpcodeIndex{prog: progAPI.Program})
+}
+
+func (s *structScanRuntime) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.CompileUnit, index *structResidentOpcodeIndex) {
 	if s == nil || !s.enabled() || progAPI == nil || unit == nil {
 		return
 	}
@@ -268,6 +275,17 @@ func (s *structScanRuntime) ScanStruct(progAPI *Program, unit *ssa.CompileUnit) 
 	compileCtx := context.Background()
 	if progAPI.config != nil && progAPI.config.ctx != nil {
 		compileCtx = progAPI.config.ctx
+	}
+	target := NewStructQueryTarget(progAPI, unit, nil)
+	defer func() {
+		// A result frame may retain its feed root. Do not let that keep the
+		// batch-wide snapshot or this unit's opcode buckets alive afterwards.
+		target.residentIndex = nil
+		target.opcodeIndex = nil
+	}()
+	if !structScanUseDatabase(progAPI.Program) {
+		target.opcodeIndex = make(map[ssa.Opcode][]ssa.Instruction)
+		target.residentIndex = index
 	}
 	for _, rule := range s.rules {
 		if rule == nil {
@@ -286,7 +304,6 @@ func (s *structScanRuntime) ScanStruct(progAPI *Program, unit *ssa.CompileUnit) 
 		if s.workLimit > 0 {
 			budget = sfvm.NewRuleWorkBudget(s.workLimit, cancel)
 		}
-		target := NewStructQueryTarget(progAPI, unit, newStructBound(unit, progAPI.Program))
 		start := time.Now().Unix()
 		res, err := QuerySyntaxflow(
 			QueryWithValue(target),

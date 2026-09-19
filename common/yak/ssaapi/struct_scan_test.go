@@ -9,9 +9,46 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
+
+func TestStructOpcodeIndexPreservesUnitBoundary(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("a/A.java", `package a; class A { void f() { println("a"); } }`)
+	vf.AddFile("b/B.java", `package b; class B { void f() { println("b"); } }`)
+	progs, err := ParseProjectWithFS(vf, WithLanguage(ssaconfig.JAVA), WithMemory())
+	require.NoError(t, err)
+	require.Len(t, progs, 1)
+	prog := progs[0]
+	index := &structResidentOpcodeIndex{prog: prog.Program}
+	checked := 0
+	for _, unit := range prog.Program.CompileUnits {
+		if unit == nil || (unit.Key != "java:a" && unit.Key != "java:b") {
+			continue
+		}
+		target := NewStructQueryTarget(prog, unit, nil)
+		var want []int64
+		for _, inst := range target.matchOpcodes(ssa.SSAOpcodeCall) {
+			if target.bound.Allow(inst) {
+				want = append(want, inst.GetId())
+			}
+		}
+		require.NotEmpty(t, want)
+		target.opcodeIndex = make(map[ssa.Opcode][]ssa.Instruction)
+		target.residentIndex = index
+		for i := 0; i < 3; i++ {
+			var got []int64
+			for _, inst := range target.matchOpcodes(ssa.SSAOpcodeCall, ssa.SSAOpcodeCall) {
+				got = append(got, inst.GetId())
+			}
+			require.ElementsMatch(t, want, got, "reused index must preserve unit filtering and duplicate-opcode semantics")
+		}
+		checked++
+	}
+	require.Equal(t, 2, checked)
+}
 
 func TestValidRuleModeStructIsNotSSA(t *testing.T) {
 	require.Equal(t, schema.SFR_MODE_STRUCT, schema.ValidRuleMode("struct"))
