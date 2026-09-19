@@ -2,10 +2,36 @@ package syntaxflow_scan
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestStageOutcomeRecorderConcurrentResults(t *testing.T) {
+	r := newStageOutcomeRecorder()
+	var wg sync.WaitGroup
+	for worker := 0; worker < 16; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				r.enter(StageInspect)
+				r.addRule(StageInspect, fmt.Sprintf("rule-%d-%d", worker, i))
+				r.addRisk(StageInspect, 1)
+				r.observe(StageInspect, &RuleProcessInfoList{TotalFiles: 10})
+				_ = scaleInfoFromRecorder(r)
+				_ = r.Outcomes()
+			}
+		}(worker)
+	}
+	wg.Wait()
+	r.record(StageInspect, nil)
+	outcomes := r.Outcomes()
+	require.Len(t, outcomes, 1)
+	require.EqualValues(t, 1600, outcomes[0].RuleCount)
+	require.EqualValues(t, 1600, outcomes[0].RiskCount)
+}
 
 // A failing detection stage after a successful sibling keeps the run
 // successful: the product rule is "any successful detection stage wins".

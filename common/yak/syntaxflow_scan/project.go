@@ -325,12 +325,14 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 		Succeeded:   recorder.Succeeded(),
 	}
 	if recorder != nil {
+		recorder.mu.Lock()
 		result.TotalFiles = recorder.scale.TotalFiles
 		result.HandlerFiles = recorder.scale.HandlerFiles
 		result.PrehandlerFiles = recorder.scale.PrehandlerFiles
 		result.TotalBytes = recorder.scale.TotalBytes
 		result.TotalLines = recorder.scale.TotalLines
 		result.SourceStatistics = recorder.sourceStatistics
+		recorder.mu.Unlock()
 	}
 	result.SkippedStages = skippedRequestedStages(resolveProductModes(cfg), result.Stages)
 	result.IncompleteStages = len(result.SkippedStages) > 0
@@ -647,6 +649,8 @@ func scaleInfoFromRecorder(recorder *stageOutcomeRecorder) *RuleProcessInfoList 
 	if recorder == nil {
 		return nil
 	}
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
 	if recorder.scale.TotalFiles <= 0 && recorder.scale.TotalBytes <= 0 && recorder.scale.TotalLines <= 0 {
 		return nil
 	}
@@ -665,12 +669,14 @@ func captureProgramEvidence(recorder *stageOutcomeRecorder, prog *ssaapi.Program
 	}
 	if stats, err := prog.GetSourceStatistics(); err == nil && stats != nil {
 		recorder.setSourceStatistics(stats)
+		recorder.mu.Lock()
 		if stats.AnalyzedLineCount > 0 {
 			recorder.scale.TotalLines = stats.AnalyzedLineCount
 		}
 		if stats.AnalyzedFileCount > 0 && recorder.scale.TotalFiles == 0 {
 			recorder.scale.TotalFiles = stats.AnalyzedFileCount
 		}
+		recorder.mu.Unlock()
 	}
 }
 

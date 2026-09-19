@@ -2,6 +2,7 @@ package syntaxflow_scan
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -140,6 +141,7 @@ func (o StageOutcome) Succeeded() bool { return o.Status == StageStatusSucceeded
 // and decides the aggregate result: any successful detection stage makes the
 // whole run successful even when a sibling stage failed.
 type stageOutcomeRecorder struct {
+	mu               sync.Mutex
 	outcomes         []StageOutcome
 	started          map[ProductStage]time.Time
 	metrics          map[ProductStage]stageMetrics
@@ -178,6 +180,8 @@ func (r *stageOutcomeRecorder) enter(stage ProductStage) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, seen := r.started[stage]; !seen {
 		r.started[stage] = time.Now()
 	}
@@ -188,6 +192,7 @@ func (r *stageOutcomeRecorder) observe(stage ProductStage, info *RuleProcessInfo
 	if r == nil || info == nil {
 		return
 	}
+	r.mu.Lock()
 	metrics := r.metrics[stage]
 	if info.TotalQuery > 0 {
 		metrics.ruleCount = info.TotalQuery
@@ -196,6 +201,7 @@ func (r *stageOutcomeRecorder) observe(stage ProductStage, info *RuleProcessInfo
 		metrics.riskCount = info.RiskCount
 	}
 	r.metrics[stage] = metrics
+	r.mu.Unlock()
 	r.observeScale(info)
 }
 
@@ -204,6 +210,8 @@ func (r *stageOutcomeRecorder) addRisk(stage ProductStage, count int64) {
 	if r == nil || count <= 0 {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	metrics := r.metrics[stage]
 	metrics.riskCount += count
 	r.metrics[stage] = metrics
@@ -214,6 +222,8 @@ func (r *stageOutcomeRecorder) addRule(stage ProductStage, name string) {
 	if r == nil || name == "" {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.ruleNames == nil {
 		r.ruleNames = map[ProductStage]map[string]struct{}{}
 	}
@@ -236,6 +246,8 @@ func (r *stageOutcomeRecorder) observeScale(info *RuleProcessInfoList) {
 	if r == nil || info == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if info.TotalFiles > 0 {
 		r.scale.TotalFiles = info.TotalFiles
 	}
@@ -261,6 +273,8 @@ func (r *stageOutcomeRecorder) observeStruct(prog interface{ StructScanCounts() 
 	if rules <= 0 {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	metrics := r.metrics[StageReview]
 	if metrics.ruleCount < int64(rules) {
 		metrics.ruleCount = int64(rules)
@@ -272,6 +286,8 @@ func (r *stageOutcomeRecorder) setSourceStatistics(stats any) {
 	if r == nil || stats == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.sourceStatistics = stats
 }
 
@@ -279,6 +295,8 @@ func (r *stageOutcomeRecorder) record(stage ProductStage, err error) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	outcome := StageOutcome{Stage: stage, Status: StageStatusSucceeded}
 	if err != nil {
 		outcome.Status = StageStatusFailed
@@ -303,6 +321,8 @@ func (r *stageOutcomeRecorder) Succeeded() bool {
 	if r == nil {
 		return false
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	collected := false
 	detected := false
 	for _, outcome := range r.outcomes {
@@ -324,6 +344,8 @@ func (r *stageOutcomeRecorder) Outcomes() []StageOutcome {
 	if r == nil {
 		return nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return append([]StageOutcome(nil), r.outcomes...)
 }
 
