@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -74,6 +75,7 @@ func TestStructScanLanguageSelection(t *testing.T) {
 func TestStructScanReleasesPersistedBatchResults(t *testing.T) {
 	t.Setenv(compileUnitBatchMinFilesEnv, "1")
 	t.Setenv(compileUnitBatchMinBytesEnv, "1")
+	t.Setenv("YAK_SSA_COMPILE_UNIT_LOG", "1")
 	vf := filesys.NewVirtualFs()
 	vf.AddFile("a/A.java", `package a; class A { void f(String s) throws Exception { Runtime.getRuntime().exec(s); } }`)
 	vf.AddFile("b/B.java", `package b; class B { void f(String s) throws Exception { Runtime.getRuntime().exec(s); } }`)
@@ -81,6 +83,7 @@ func TestStructScanReleasesPersistedBatchResults(t *testing.T) {
 	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
 	var state *structScanRuntime
 	callbacks := 0
+	completedBatches := 0
 	progs, err := ParseProjectWithFS(vf, WithLanguage(ssaconfig.JAVA), WithProgramName(name),
 		WithStructRuleRaw(`desc(mode: "struct", language: "java")
 Runtime.getRuntime().exec(* as $cmd) as $call
@@ -88,6 +91,14 @@ alert $call`),
 		ssaconfig.SetOption("test/struct-state", func(c *Config, _ bool) {
 			state = c.ensureStructScan()
 		})(true),
+		WithProcess(func(msg string, _ float64) {
+			if strings.Contains(msg, "build finished units=") {
+				completedBatches++
+				require.NotEmpty(t, state.results)
+				require.Zero(t, state.results[0].program.Program.Cache.GetFlushAccounting().Pending,
+					"instruction persistence must settle before a batch is declared complete")
+			}
+		}),
 		WithStructRuleCallback(func(*schema.SSARisk) {
 			callbacks++
 			if callbacks == 2 {
@@ -98,6 +109,7 @@ alert $call`),
 		}))
 	require.NoError(t, err)
 	require.Equal(t, 2, callbacks)
+	require.Equal(t, 2, completedBatches)
 	require.Empty(t, progs[0].StructScanErrors())
 	require.Equal(t, 2, state.persisted)
 	for _, result := range progs[0].StructScanResults() {

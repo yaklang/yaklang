@@ -261,12 +261,8 @@ func (c *Config) parseProjectWithFSUnits(
 	// YAK_SSA_COMPILE_UNIT_LEGACY opts back into the monolithic legacy/compat
 	// compile path (no batching).
 	//
-	// Per-batch FlushCompileUnit is disabled (see the batch loop below): every
-	// flush path breaks a suite, and the function-body release it gates is a
-	// no-op. CompileUnitSplit (instruction spill) is left false for the same
-	// reason. Both are re-enable targets once the dbcache FeedBlock + cross-
-	// unit resolution bugs are fixed; shouldKeepCompileUnitBoundaryResident
-	// already keeps BasicBlocks resident for that future path.
+	// Explicit batch flushes preserve cross-unit boundary instructions. Keep
+	// automatic compile-unit spill disabled while a batch is still building.
 	writerCacheRequested := true
 	writerCacheEnabled := true
 	if envFlagEnabled(compileUnitLegacyEnv) {
@@ -364,9 +360,30 @@ func (c *Config) parseProjectWithFSUnits(
 	prog.SetPreHandler(true)
 	prog.ProcessInfof("unit compile start scc=%d batches=%d", len(plan.Order), len(batches))
 	var structProgAPI *Program
+	var batchPipeline compileBatchPipeline
+	defer batchPipeline.Wait()
 	for batchIndex, batch := range batches {
 		if c.isStop() {
 			return nil, ErrContextCancel
+		}
+		// Start bounded parsing while the previous batch scans and persists.
+		// Wait only before touching shared Program/type/instruction state.
+		var prefetchedUnit *CompileUnit
+		var prefetchedFiles <-chan *ssareducer.FileContent
+		for _, unit := range batch.units {
+			if unit != nil {
+				prefetchedUnit = unit
+				prefetchedFiles = c.GetFileHandler(filesystem, unit.Files, handlerFilesMap)
+				break
+			}
+		}
+		if err := batchPipeline.Wait(); err != nil {
+			if prefetchedFiles != nil {
+				for file := range prefetchedFiles {
+					file.Release()
+				}
+			}
+			return nil, err
 		}
 		if holdSCCIR && prog.Cache != nil {
 			prog.Cache.DisableInstructionSpill()
@@ -385,7 +402,10 @@ func (c *Config) parseProjectWithFSUnits(
 			}
 			prog.BeginCompileUnit(unit.Key)
 			unitCanceled := false
-			ch := c.GetFileHandler(filesystem, unit.Files, handlerFilesMap)
+			ch := prefetchedFiles
+			if unit != prefetchedUnit {
+				ch = c.GetFileHandler(filesystem, unit.Files, handlerFilesMap)
+			}
 			for fileContent := range ch {
 				if fileContent == nil {
 					continue
@@ -529,62 +549,70 @@ func (c *Config) parseProjectWithFSUnits(
 		if c.isStop() {
 			return nil, ErrContextCancel
 		}
-		if structScanOn {
-			if structProgAPI == nil {
-				structProgAPI = NewProgram(prog, c)
-			}
-			for _, unit := range batch.units {
-				if unit == nil {
-					continue
-				}
-				processCallback(process, fmt.Sprintf("[struct_scan] package=%s", unit.Key))
-				c.structScan.ScanStruct(structProgAPI, unit)
-				if c.isStop() {
-					return nil, ErrContextCancel
-				}
-			}
-			c.structScan.persistResults(structProgAPI)
-		}
-		// Per-batch flush: evict ordinary instructions to DB when resident
-		// count exceeds a threshold, keeping Function/Parameter/BasicBlock
-		// boundary instructions resident for cross-unit calls. This bounds
-		// resident memory on large projects (e.g. Apache Hadoop: 5M
-		// instructions would otherwise all stay resident until final
-		// SaveToDatabase, causing 21GB heap peak).
-		//
-		// FlushCompileUnit uses the flushCompileUnitWriter path which keeps
-		// boundary instructions (Function, Parameter, FreeValue, BasicBlock,
-		// ParameterMember, SideEffect, ExternLib) resident for cross-unit
-		// resolution in later batches. Only ordinary instructions are evicted
-		// to DB, bounding memory without breaking cross-unit calls.
-		//
-		// The threshold avoids flushing on small projects where it provides no
-		// memory benefit and only adds DB write overhead.
-		if prog.Cache != nil {
-			if !isIncremental {
-				prog.Cache.FlushCompileUnit(strings.Join(unitKeys, ","))
-			}
-			prog.Cache.FlushAuxSavers()
-			// Tune SQLite for large SSA databases: as the DB grows past
-			// 128MB/512MB/1GB/2GB thresholds, raise cache_size, mmap_size,
-			// wal_autocheckpoint, and journal_size_limit to improve
-			// insert/read performance. Idempotent: sync.Map prevents
-			// re-applying at the same tier. No-op for small DBs (<128MB)
-			// and non-SQLite dialects.
-			if db := consts.GetGormSSAProjectDataBase(); db != nil {
-				if _, dbPath := consts.GetSSADataBaseInfo(); dbPath != "" {
-					consts.TuneSQLiteByDatabaseFileSize(db, dbPath)
-				}
-			}
-			prog.CheckMemoryPressure(batchIndex+1, len(batches))
-		}
-		if compileUnitLogEnabled() {
-			prog.ProcessInfof("compile unit batch(%d/%d) build finished units=%s cost=%v", batchIndex+1, len(batches), strings.Join(unitKeys, ","), time.Since(unitBuildStart))
-		}
 		parseTime += time.Since(unitBuildStart)
-		logPhaseHeap(fmt.Sprintf("unit_batch_%03d", batchIndex+1))
-		prog.SetPreHandler(true)
-		compilePhase = "f1_units"
+		batchPipeline.Start(func() error {
+			if structScanOn {
+				if structProgAPI == nil {
+					structProgAPI = NewProgram(prog, c)
+				}
+				for _, unit := range batch.units {
+					if unit == nil {
+						continue
+					}
+					processCallback(process, fmt.Sprintf("[struct_scan] package=%s", unit.Key))
+					c.structScan.ScanStruct(structProgAPI, unit)
+					if c.isStop() {
+						return ErrContextCancel
+					}
+				}
+				c.structScan.persistResults(structProgAPI)
+			}
+			// Per-batch flush: evict ordinary instructions to DB, keeping
+			// Function/Parameter/BasicBlock
+			// boundary instructions resident for cross-unit calls. This bounds
+			// resident memory on large projects (e.g. Apache Hadoop: 5M
+			// instructions would otherwise all stay resident until final
+			// SaveToDatabase, causing 21GB heap peak).
+			//
+			// FlushCompileUnit uses the flushCompileUnitWriter path which keeps
+			// boundary instructions (Function, Parameter, FreeValue, BasicBlock,
+			// ParameterMember, SideEffect, ExternLib) resident for cross-unit
+			// resolution in later batches. Only ordinary instructions are evicted
+			// to DB, bounding memory without breaking cross-unit calls.
+			//
+			if prog.Cache != nil {
+				if !isIncremental {
+					prog.Cache.FlushCompileUnit(strings.Join(unitKeys, ","))
+				}
+				// FlushCompileUnit only enqueues instruction writes. Drain them
+				// before auxiliary SQLite writes and before building the next IR batch,
+				// otherwise pending IR can accumulate across batch boundaries.
+				prog.Cache.FlushInstructionSaver()
+				prog.Cache.FlushAuxSavers()
+				// Tune SQLite for large SSA databases: as the DB grows past
+				// 128MB/512MB/1GB/2GB thresholds, raise cache_size, mmap_size,
+				// wal_autocheckpoint, and journal_size_limit to improve
+				// insert/read performance. Idempotent: sync.Map prevents
+				// re-applying at the same tier. No-op for small DBs (<128MB)
+				// and non-SQLite dialects.
+				if db := consts.GetGormSSAProjectDataBase(); db != nil {
+					if _, dbPath := consts.GetSSADataBaseInfo(); dbPath != "" {
+						consts.TuneSQLiteByDatabaseFileSize(db, dbPath)
+					}
+				}
+				prog.CheckMemoryPressure(batchIndex+1, len(batches))
+			}
+			if compileUnitLogEnabled() {
+				prog.ProcessInfof("compile unit batch(%d/%d) build finished units=%s cost=%v", batchIndex+1, len(batches), strings.Join(unitKeys, ","), time.Since(unitBuildStart))
+			}
+			logPhaseHeap(fmt.Sprintf("unit_batch_%03d", batchIndex+1))
+			prog.SetPreHandler(true)
+			compilePhase = "f1_units"
+			return nil
+		})
+	}
+	if err := batchPipeline.Wait(); err != nil {
+		return nil, err
 	}
 	preHandlerTime = time.Since(unitStart) - parseTime
 	if astErr != nil && c.GetCompileStrictMode() {
