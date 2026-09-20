@@ -120,6 +120,25 @@ func (sm *SafeMapWithKey[K, V]) ForEach(f func(key K, value V) bool) {
 	}
 }
 
+// ValuesMatching snapshots only values whose keys match. The predicate runs
+// under the read lock: it must be a pure key test and must not access this map.
+// Values are shallow copies, as with Values and ForEach. Process them after
+// this method returns when processing may load or modify map entries.
+func (sm *SafeMapWithKey[K, V]) ValuesMatching(match func(K) bool) []V {
+	if sm == nil {
+		return nil
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	var values []V
+	for key, value := range sm.m {
+		if match(key) {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
 func (sm *SafeMapWithKey[K, V]) GetAll() map[K]V {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
