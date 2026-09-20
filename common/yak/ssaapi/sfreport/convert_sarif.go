@@ -165,20 +165,56 @@ func (r *SarifReport) writeRunLocked(run *sarif.Run) error {
 	if err := run.DedupeArtifacts(); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(run)
-	if err != nil {
-		return err
-	}
 	if r.wroteAnyRun {
 		if _, err := io.WriteString(r.writer, ",\n"); err != nil {
 			return err
 		}
 	}
-	if _, err := r.writer.Write(raw); err != nil {
+	if err := writeSarifRunJSON(r.writer, run); err != nil {
 		return err
 	}
 	r.wroteAnyRun = true
 	return nil
+}
+
+// A single rule can produce gigabytes of code-flow results. Streaming runs is
+// insufficient if Marshal first copies that entire run into one byte buffer.
+// Keep all run metadata and artifact indexes intact, but encode results one at
+// a time. The temporary JSON buffer is bounded by the largest individual result.
+func writeSarifRunJSON(writer io.Writer, run *sarif.Run) error {
+	metadata, err := json.Marshal(struct {
+		*sarif.Run
+		Results json.RawMessage `json:"results,omitempty"`
+	}{Run: run})
+	if err != nil {
+		return err
+	}
+	if _, err := writer.Write(metadata[:len(metadata)-1]); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(writer, `,"results":`); err != nil {
+		return err
+	}
+	if run.Results == nil {
+		_, err := io.WriteString(writer, "null}")
+		return err
+	}
+	if _, err := io.WriteString(writer, "["); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(writer)
+	for i, result := range run.Results {
+		if i > 0 {
+			if _, err := io.WriteString(writer, ","); err != nil {
+				return err
+			}
+		}
+		if err := encoder.Encode(result); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(writer, "]}")
+	return err
 }
 
 // ====================== sarif context ======================
