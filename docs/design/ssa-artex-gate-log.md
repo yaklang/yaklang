@@ -21,8 +21,8 @@
 | 大项目（Java/PHP/Python/Go/C） | **未启动**（门禁禁止） |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | `signature-regression/go2ssa-all`（`2026-10-21T12:11+08:00` 起，exit 1，wall 463.14s；唯一失败 `Test_InterfaceMethodArgumentTypeCheckRegression`，报 `database is locked`） |
-| 最近一次确定性结论 | 声明绑定阶段建签名后，指针/值/多返回工厂与跨包提前 import 的正反 body 顺序已绿（`declaration-order-regressions` exit 0，0.581s）；但 go2ssa 全包未绿，且 ARTEX 尚未用新二进制复跑 |
+| 最近一次运行 | `precommit-green-2`（`2026-10-21T16:35+08:00`）：`golang` 全包 exit 0（12.818s），`go2ssa/test` exit 0（19.758s），early-import exit 0。此前 `go2ssa/test` 的 `signal: terminated` 是 20 分钟预算被链接吃掉，不是断言失败；隔离重跑的 `database is locked` 未再出现。 |
+| 最近一次确定性结论 | `2decc27e4a`（说明只有 todo，已在远端，不改写）提前建立了声明期签名。随后的修复让未导出函数只在调用点解析、不进入 import 公开成员集，并删掉误加入的空文件 `header`。golang/go2ssa 套件已绿。ARTEX 尚未复跑，小项目门禁仍未通过。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015（见 §6） |
 
 ### 0.1 各语言门禁状态
