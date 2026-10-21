@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前 HEAD：`c0e7b8358912718be98e8e1a620e9532914be052`
+- 当前核验 HEAD：`658e99757aa915d77f35e3b95bfdda3ef35981f3`（原 `bcd03c0918`，2026-10-22 整理提交时随 rebase 改写哈希；树未变，二进制身份见 §9）
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -16,13 +16,13 @@
 
 | 项目 | 状态 |
 |---|---|
-| 阶段 | **功能修复 / 小项目验证中**（未进入大项目） |
+| 阶段 | **用户指定 OFBiz / Hue 性能诊断**；ARTEX 稳定性门禁未在本轮核销 |
 | 小项目（Go / ARTEX 821 文件快照） | **未达标**：多次运行结构计数、callee 语义、offset 源区间集合均不稳定 |
-| 大项目（Java/PHP/Python/Go/C） | **未启动**（门禁禁止） |
+| 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | `precommit-green-2`（`2026-10-21T16:35+08:00`）：`golang` 全包 exit 0（12.818s），`go2ssa/test` exit 0（19.758s），early-import exit 0。此前 `go2ssa/test` 的 `signal: terminated` 是 20 分钟预算被链接吃掉，不是断言失败；隔离重跑的 `database is locked` 未再出现。 |
-| 最近一次确定性结论 | `2decc27e4a`（说明只有 todo，已在远端，不改写）提前建立了声明期签名。随后的修复让未导出函数只在调用点解析、不进入 import 公开成员集，并删掉误加入的空文件 `header`。golang/go2ssa 套件已绿。ARTEX 尚未复跑，小项目门禁仍未通过。 |
+| 最近一次运行 | Hue `hue-run-20261021-1828`：exit 0、wall 1306s、四阶段 succeeded；2026-10-21T19:58:06+08:00 完成三次 pprof 专项复核，结论与边界见 §9。用户当前只要求性能分析，不修扫描正确性。 |
+| 最近一次确定性结论 | `266a19ed94e78accef3b352b1d0e99e19238e92b`（原 `2decc27e4a`，2026-10-22 将 `todo` 改写为正式说明）提前建立了声明期签名。随后的修复让未导出函数只在调用点解析、不进入 import 公开成员集，并删掉误加入的空文件 `header`。golang/go2ssa 套件已绿。ARTEX 尚未复跑，小项目门禁仍未通过。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015（见 §6） |
 
 ### 0.1 各语言门禁状态
@@ -745,3 +745,65 @@ func Use() { s := New(); s.Value() }
 - 内存要点（final retained heap）：Showing nodes accounting for 336.24MB, 45.32% of 741.95MB total；分配累计见 `allocs-top.txt`，不据此声称泄漏。
 - goroutine debug=2：20261021-105150-initial.goroutine.debug2.txt=618, 20261021-105250-early01.goroutine.debug2.txt=667, 20261021-105350-early02.goroutine.debug2.txt=658, 20261021-105415-final.goroutine.debug2.txt=647；mutex/block aggregate wait 不当作死锁证明。
 - 对照判定/问题/下一步：FAIL（与另一完整单并发样本对照）：31处callee有效性、14处opcode差异、offset集合233/243。问题 ISSUE-007/008/014；下一步确定性RED→GREEN。
+
+## 9. OFBiz / Hue 专项 pprof 复核（2026-10-21）
+
+### 9.1 范围与运行身份
+
+- 核验时间：`2026-10-21T19:58:06+08:00`。用户明确要求只分析已有 pprof 和性能优化，不处理扫描正确性、不修改产品代码、不重扫。
+- Worktree / 分支沿用首页。以下三个实际运行目录、源码、二进制、DB 和日志均保留，不覆盖。旧目录在 worktree 下是历史事实；本轮只读取这些产物，没有另启扫描。
+- 每个 run 均使用 `YAKIT_HOME=<run>/yakhome`、`TMPDIR=<run>/tmp`、`GOMAXPROCS=32`、独立 `<run>/debug/ssadb.db`，命令为 `<binary> code-scan --config <run>/<project>.json --debug <run>/debug --log-level debug`。`GOTMPDIR` 未在 wrapper 显式配置；输入 manifest 未在启动时固化，不补造为严格 A/B 身份。
+
+| 运行 | 输入 / binary（相对 worktree） | 实际 run（相对 worktree） | 结果 | CPU profiles |
+|---|---|---|---|---:|
+| OFBiz 旧版 | `/home/wlz/Target/irify-20261021/ofbiz-REL-16.11.06`；`build/yak` | `build/ofbiz-run-20261021-1730` | wall 2138s，exit 0，四阶段 succeeded | 32 |
+| Hue 首次 | `/home/wlz/Target/irify-20261021/hue-release-4.11.0`；`build/yak-hue-20261021-1814` | `build/hue-run-20261021-1814` | wall 121s，CLI exit 0，但 review failed；不是完整编译性能样本 | 2 |
+| Hue 修复后 | 同一 Hue 路径；`build/yak-hue-20261021-1828` | `build/hue-run-20261021-1828` | 18:29:19–18:51:06 +08:00，wrapper wall 1306s，exit 0，四阶段 succeeded | 21 |
+
+- binary SHA256：OFBiz `dc8d124e3220e639dc600f714096591f79c5b82feabbb67095b76bf1cd353e75`；Hue 首次 `d89b9ef51ebed70c9b560c886dc8b01fff85d3016b2c1fdfa3ba40e93a4b50bf`；Hue 修复后 `b4147248566c7ce4ab98d7f70226fd96626e0b0e83e3f6ff7ea086cdcf9dc07d`。三者记录的 HEAD 均为 `bcd03c0918`，后两者包含未提交修改，不能只按 HEAD 当作同二进制。
+- 原始 profile 位于各 run 的 `debug/{cpu-pprof,memory-pprof,allocs-pprof,mutex-pprof,block-pprof,goroutine-pprof,runtime-stats,db-stats}/`。合并检查 55 个 CPU profile，另检查 25 组 heap/mutex/block/goroutine 快照及累计 allocs。源码/规则扫描和编译窗口分别分析，不把各 profile 百分比简单平均。
+
+### 9.2 分阶段 CPU / 墙钟口径
+
+- Hue inspect 94.181s、review 1033.293s、analyze 77.676s；wrapper 墙钟 1306s 还含初始化、最终 report/debug 清理，不用阶段相加替代墙钟。
+- Hue 的 `pre-handler time` 是约 803s 的外层桶，**不是纯预处理**：源代码还把 AST 预取、批次落盘/回收等纳入其中。单独的 45 条 `compile unit prehandler` cost 合计约 44.809s；45 条 pipeline SSA build cost 合计 122.846s；save 口径约 93.114s。中间未独立计时的部分不能凭桶名归因。
+- OFBiz 编译窗口：19 个 CPU profile，采样墙钟 570.04s、CPU 2301.43s，约 4.04 核；`runtime.gcDrain` cum 56.13%，`Program.TryGetTemplate` cum 7.73%。这是该窗口，不是全程墙钟占比。
+- Hue 编译窗口（18:31:22 起的 17 个样本）：采样墙钟 510.02s、CPU 1457.97s，约 2.86 核；`gcDrain` cum 722.58 CPU 秒 / 49.56%。其中 `gcDrainMarkWorkerIdle` 529.48 CPU 秒 / 36.32%，dedicated 193.10 CPU 秒 / 13.24%。不能把 idle GC 全当作抢占业务，更不能据此宣称减少 GC 就能让墙钟减半。
+- 全程合并 CPU 中，OFBiz `gcDrain` cum 54.47%；Hue 源码/规则扫描还包含显著 regexp 工作。失败 Hue 仅有 60s 的 CPU 采样窗，不代表优化后的编译耗时。
+
+### 9.3 Heap 与累计分配：主要优化证据
+
+| 样本 | final alloc_space（pprof 报告单位） | 解释 |
+|---|---:|---|
+| OFBiz 旧版 | 919.79GB | `NewATNConfig` flat 139.73GB、`SafeSlice.Snapshot` 73.85GB、`NewJPCMap2` 60.48GB；旧 ANTLR cache reset files=1 的实现确有大量 parser/cache 分配 |
+| Hue 首次 | 33.26GB | 基本是源码检测；regexp machine `add` / `alloc` flat 9.37GB / 5.64GB，不作为 SSA 编译对照 |
+| Hue 修复后 | 399.14GB | 分配热点已经不是单纯的 per-file ANTLR reset，见下述 GORM / slice / 元数据 |
+
+Hue 完整运行：
+
+- runtime 采样峰值 RSS **18.856GiB**、HeapAlloc **11.265GiB**；末尾 heap profile inuse_space **7573.03MB**、inuse_objects **76,767,030**。这些是存活堆；399.14GB 是整个过程累计分配，不能称为 399GB 内存泄漏。
+- GORM flat allocation：`Scope.AddToVars` **25.04GB**、`Scope.Fields` **20.22GB**、`prepareBatchCreateRow` **14GB**；后者 cum **58.29GB**，与其它 cum 栈有包含关系，不重复相加。
+- `database/sql.driverArgsConnLocked` flat **14.55GB**；`go-sqlite3.SQLiteConn.exec` flat **14.36GB**，表明参数构造/SQL 执行包装有可观临时分配，不能全部归因于磁盘速度。
+- `removeResidentIndex.func1` flat **19.71GB**：每删一个 id 都从 nil slice 开始 append，反复增长并复制整组。应先判是否命中、预分配一次；批量回收可按 key 聚合后一次 copy-on-write 过滤。
+- `replaceBlueprintFieldReference.func1` flat **19.24GB**：源码 `common/yak/ssa/use.go:27–38` 先 make/copy，再确认是否有替换；未命中也已分配。可先定位命中再复制，或第一次命中时延迟创建新 slice。两处合计 **38.95GB**，约占总分配 9.76%；不据此承诺同等比例墙钟收益。
+- final heap 中 `NewValue` 987.30MB、`NewRuneOffsetMap` 450.11MB，`Range.Clone` / `NewPosition` 分别存活约 431万 / 367万个对象；后续可以评估紧凑 offset / value 元数据与延迟构造，关注 live object 数而不只看字节。
+
+### 9.4 已生效与仍需注意的路径
+
+- Hue 45 个 batch 的 `peak_active` 中位数 27/31、最大31；OFBiz旧版243批中193批只有1个活跃 worker。调度层已有活跃度证据，但跨语言且 unit 形态不同，不能计算加速倍数；peak_active 也不等于持续消耗27个CPU核。
+- Hue 46 次 type flush 日志合计71.278s，identity 快速跳过52,789,198 / 61,572,249次检查（85.74%），最后一次3,472,837类型中identity跳过3,142,110、耗时1.459s。仍会遍历resident全表，并不是完整dirty-only持久化；日志计时还不包含前置收集resident slice的全部成本。
+- Hue final mutex累计1207.87s：`LazyBuilder.Build`路径占857.46s / 70.99%；可继续分 builder / unit 查重复触发与依赖等待，不据此直接删除锁。
+- OFBiz final mutex热点中`ResidencyCache.Set`路径占60.37%；此前中途ANTLR锁接近99%的快照不能概括整次运行。
+- Hue final block累计111.82h、其中98.42%是selectgo；goroutine初始618、采样峰664、末尾645。累计等待含大量缓存/collector常驻 goroutine 的等待，不是111小时墙钟或死锁证明。
+
+### 9.5 仅性能的优化顺序与验证
+
+1. **P0：消除两处索引/蓝图的无效复制与重复扩容**。工作区已改：未命中保留原切片；命中只分配一次且不改已发布快照。2026-10-21T20:16:22+08:00 的 256 元素 bench：miss `0 B/op, 0 allocs/op`，hit 路径每次删除一次精确分配。尚未用 Hue 同输入复跑，不能把 38.95GB 直接换成墙钟收益。
+2. **P0/P1：降低固定schema持久化的ORM反射/参数装箱**。先检查调用形状，再评估typed bulk writer、bounded chunk和prepared statement复用。保持事务/Barrier/flush时序；不靠关闭持久化或降低耐久性换速度。
+3. **P1：降低live metadata对象数**。聚焦Range/Position、Value/Scope、OrderedMap等；用紧凑结构和延迟初始化来减少可达对象与分配。保留必要元数据，不简单清空跨unit引用。
+4. **P1：补齐混合阶段的独立耗时后再调流水线**。单列AST预取、prehandler、SSA build、FlushCompileUnit、FlushInstructionSaver、release、GC等耗时，再决定是否使用有上限的下一批预取。不要直接扩大batch或提高GOGC掩盖问题。
+5. **P2：类型dirty队列/模板索引继续收尾**。identity已经省掉大量snapshot/hash，下一步才是减少全表遍历；模板索引需用新版OFBiz同输入验证，Hue不构成Java模板性能验收。
+
+本轮无产品源码修改、无新测试/benchmark、无新扫描。上述收益均区分已测热点和待验证方案；后续只有同输入、同参数、不同二进制的独立run才用于量化收益。
+
+外部原理依据（本机时间核验基准 `2026-10-21T19:58:06+08:00`）：[Go官方GC指南](https://go.dev/doc/gc-guide)（allocation rate / live heap / CPU取舍），[SQLite官方prepared statement生命周期](https://sqlite.org/c3ref/stmt.html)（bind/step/reset复用）。搜索服务429后改为直接读取官方页；不以未核实的版本/配置建议下结论。
