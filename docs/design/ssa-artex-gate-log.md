@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前代码提交：`8f39b98a9f`（名字池不再逐条事务，2026-10-23T00:36+08:00）；其下 `4c0b822b37`。本地go.mod含未提交的javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
+- 当前代码提交：`d07ea5fe5e`（蓝图成员按指令 ID 替换，2026-10-23T07:14+08:00）。本地 go.mod 仍只有未提交的 javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -21,7 +21,7 @@
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-23T03:59+08:00 起 Hue `hue-idx-01` 仍在跑（库在 sdc）。回归结论已有：同一旧二进制在 sdc 上复现变慢，新代码在 NVMe 上 863s 到 review 85%，与昨天同步。见 §10.4。未推送。 |
+| 最近一次运行 | 2026-10-23T06:13–06:52 Hue `hue-wal400-01` exit 0、四阶段 succeeded，墙钟 2314.857s，超过 1800s 也超过 1200s。未通过。见 §10.4。未推送。 |
 | 最近一次确定性结论 | 2026-10-22T16:36+08:00：`overflowState` 已恢复结构体类型，`Request` 锚点三次一致；结构计数跨度 262→97，Undefined 跨度 112→34。剩余差异集中在包级常量就绪顺序、闭包 FreeValue 继承和无源码合成函数桶。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016 / 017（见 §6）。016 的确定性回归已绿，ARTEX 未复跑。017：Hue 仍未跑完 |
 
@@ -1270,3 +1270,13 @@ hue-wal-01（`344e198f28`，wal_autocheckpoint=0，二进制 sha256 `9982bbefaeb
 - 开始 2026-10-23T05:29:58+08:00，PID 1020647。06:07 主动停止（exit -15），因为 review 100% 已经是 06:02（开跑后 32 分钟），索引重建又花了 3m47s，WAL 涨到 12.75GiB 且主库还没折叠。到这里已经慢于 hue-cache-01 的全程 2127s，后面的整库检查点只会更慢。
 - 停止时指令已持久化 5,409,756 条。peak_rss_kib=19,086,456。min_available_kib=3,482,388（3.32GiB），guard 还没触发，但 coremail materialize 同时占了约 8GiB。fatal=false。
 - 结论：完全关掉自动检查点不适合这个负载。编译中途要读刚写进去的 IR，巨大 WAL 让读变慢。已改回有上限的检查点间隔（100000 页，约 400MB），不是 0，也不是 hue-cache-01 的 20000 页。
+
+hue-wal400-01（`ce0d001015`，wal_autocheckpoint=100000，二进制 sha256 `83e0274adf015aa4ed3b5dd8e79896bedd3400f79667a3cc2c76773770444ac9`，库在 sdc）：
+- 开始 2026-10-23T06:13:31.139673+08:00，PID 1072754。结束 06:52:06。exit_code=0。wall_seconds=2314.857。四阶段 succeeded：collect 0 / inspect 97,250ms（595 规则，7231 风险）/ review 2,011,704ms（28 规则，42392 风险）/ analyze 128,165ms（348 规则，2265 风险）。review 风险数仍与昨天的 42392 相同。
+- peak_rss_kib=19,320,844（18.4GiB）。min_available_kib=7,909,660（7.54GiB）。guard=null。fatal=false。
+- 06:15:28 摘下 33 个索引，06:48:48 用 5m33.35s 建回，随后 wal_checkpoint(TRUNCATE) 91.8ms。最终库 5,942,710,272 字节（5.53GiB），WAL 在编译期间停在约 0.45GiB 以下，没有再涨到十几 GB。sqlite_sequence：ir_codes 5,425,314、ir_types 3,471,824、ir_indices_v1 2,313,418、ir_offsets 2,110,697。
+- 未通过。2315s 比 hue-cache-01 的 2127s 更慢。这一跑后半有本仓库测试的链接器在写 sdc，不能单独归因成「400MB 检查点比 80MB 更差」。
+- 已证明的慢点不在 Go 的蓝图扫描：06:31 的 30s CPU 只有 43.41s 样本（1.4 核），其中 gcDrain 累计 62%；同一时刻的保存 goroutine 堆在 `sqlite3_step` 的事务提交。索引重建期间（06:46）CPU 样本只有 30ms/30s，在等磁盘。db.log 里超过阈值的读：ir_codes 347 次合计 231.9s（均 668ms）、ir_offsets 186 次合计 118.4s（均 637ms）。EXPLAIN 确认这些读走 UNIQUE 索引，不是全表扫描；慢是磁盘队列，不是缺索引。
+- 补正：hue-cache-01 文档里的「屏障合计 563s」是持续时间解析错误。按 Go 复合 duration 重算，该跑 barrier 合计 913.4s（flush_inst 524.4s、flush_aux 333.9s）。wal400-01 同口径是 973.2s（flush_inst 532.7s、flush_aux 385.4s）。写入本身就已经接近 15 分钟。
+
+`d07ea5fe5e`（蓝图成员按指令 ID 替换）：针对更早一份 CPU 样本里 `replaceBlueprintFieldReference` 占 14.33% 的全表扫描。RED 是无关成员 GetId 次数 512≠0（`tests/blueprint-red/test.log`，exit 1）。GREEN：定向 6.658s、相关包全量（ssa 17.409s、ssadb 22.457s、ssautil 0.828s、ssaapi 32.636s、python/parser 7.983s、python2ssa 2.433s、python/test 36.906s、ssaapi/test/python 13.402s、go2ssa 1.439s、go2ssa/test 34.217s）、定向 -race 18.064s、yak 构建 36.384s，全部 exit 0，无 DATA RACE。二进制 `/mnt/data/scan-outputs/hue-2a-20261022-2207/yak-blueprint-index` sha256 `939e2ad2d0d217a335701d76a0e14ede4384bad28a89b2bc120fb9752aa26e97`。这一刀不改 SQLite 写入，不能当成已经进入 1800s。下一步才用这份二进制在 sdc 上按与 hue-wal400-01 相同的 flags 模式重跑（`hue-bp-01`），结果未出。
