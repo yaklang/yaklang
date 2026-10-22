@@ -21,7 +21,7 @@
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-22T18:58:30–19:29:30+08:00，Hue `hue-rerun-20261022-1854`。exit 2，wall 1859.9s，`MemAvailable<3GiB`。review 停在 67%。无 `database is locked`。未推送。 |
+| 最近一次运行 | 2026-10-23T03:59+08:00 起 Hue `hue-idx-01` 仍在跑（库在 sdc）。回归结论已有：同一旧二进制在 sdc 上复现变慢，新代码在 NVMe 上 863s 到 review 85%，与昨天同步。见 §10.4。未推送。 |
 | 最近一次确定性结论 | 2026-10-22T16:36+08:00：`overflowState` 已恢复结构体类型，`Request` 锚点三次一致；结构计数跨度 262→97，Undefined 跨度 112→34。剩余差异集中在包级常量就绪顺序、闭包 FreeValue 继承和无源码合成函数桶。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016 / 017（见 §6）。016 的确定性回归已绿，ARTEX 未复跑。017：Hue 仍未跑完 |
 
@@ -1223,3 +1223,31 @@ hue-accept-02（`8f39b98a9f` / 文档 `4fefa08065`，二进制
   同时 heap inuse 5397MB：`ssa.init.func1` 610MB、`NewValue` 590MB、OrderedMap 261MB、
   源码 LoadFiles 200MB、NewBasicType 184MB、NewVersioned 183MB、rememberIdentity 174MB。
   GC 在扫这批活对象，不是名字池锁。20 分钟仍未达到。
+
+### 10.4 昨天能跑完、今天跑不完：环境（盘），不是编译变慢
+
+判定时间 2026-10-23T03:59+08:00。输入未变：31335 文件 / 431,272,579 字节，manifest sha256 `799ce626a0c3e9f6e1c631a8d95f0df3473bf5180bff465b82e5affeba58a66a`（本轮重算一致）。
+
+同一份昨天二进制 `b4147248566c7ce4ab98d7f70226fd96626e0b0e83e3f6ff7ea086cdcf9dc07d`，今天把库放在 `/mnt/data`（sdc）重跑 `hue-oldbin-01`：
+- 开始 2026-10-23T02:48:13.973786+08:00，PID 679854。为让出 NVMe 对照而在 1127s 停止（exit -15，不是护栏）。
+- 停止时 review 67% / overall 50%，已持久化 1,813,161 条。t+900s 是 review 66%、persisted 1,564,605。
+- 昨天同一二进制、库在 NVMe（`build/hue-run-20261021-1828`，`/` = nvme0n1p2）t+900s 是 review 85%、persisted 4,197,331，t+1200s 已写满 5,414,178 并 exit 0，墙钟 1306s。
+- 本进程写入 12.8GiB / 1127s ≈ 11.6MB/s，sdc 直写带宽被占满。
+
+今天的新代码（`yak-nameflush` sha256 `20271cb4…`）把库放在 NVMe（`/var/tmp`，证据仍在 `/mnt/data/.../hue-nvme-01`）：
+- 开始 2026-10-23T03:07:24，863s 时 review 85%、persisted 4,632,086，与昨天 t+900s 的 85% / 4,197,331 同步。
+- exit 2，因钟 865.172s，原因 `MemAvailable<3GiB`（available 2,996,164KiB）。本进程 RSS 峰 16.39GiB。昨天同一进度 RSS 曾到 18.86GiB 且 available 仍有 5.09GiB，所以这次护栏是并发进程把剩余内存占满，不是这份代码比昨天更费内存。该跑不算通过，也不算代码回归。
+- 进程写入 46.4GiB，库文件 5.1GiB，放大约 9.3 倍。
+
+辣盘：`dd oflag=direct` 256MiB，sdc 14.2MB/s（空间从 86% 降到 48% 之后仍是这个数）；4KiB dsync 894kB/s。NVMe 同项昨天量到的是 GB/s 级。accept-02 在 sdc 上持续写 18.6GiB / 1287s = 14.8MB/s。按这个速度，写满约 5.4M 行（约 7.3KB/行，约 39GB）要 2700s 以上，进不了 1800s，更进不了 1200s。
+
+三个子问题：
+1. 今天 256 万条不是编译产出变少。NVMe 上同一份新代码在 review 85% 已写 463 万条，和昨天同进度的 420 万条同量级。sdc 上的 47% 是跑被时间门截断，不是 IR 被裁掉。
+2. 批次变碎是代码差异，但不是墙钟回归的原因。旧二进制即使在今天的 sdc 上，批次仍是昨天那种大批（oldbin-01：39 批，mean 46,366，p90 160,270，max 278,473）。新代码即使在 NVMe 上也是小批（nvme-01：303 批，mean 15,305，p90 30,494），因为 `fc28d378bb` 让 32MiB 字节预算真正生效、`6402afccfd` 取消了批次 x5/x10。小批并没有阻止 NVMe 跑出昨天的速度。
+3. review “卡在 67%”是真慢，不是计数器冻住。约 90 秒从 0 到 99% 的是 inspect（代码检测），不是 review。review 占 overall 的 0.30–0.60，stage 67% 对应 overall 约 50%，表示编译仍在往前走。
+
+排除：活堆今天并不比昨天大（accept-02 同时刻 inuse 5.4GiB，昨天 review 后段 7.5–8.3GiB）。把 cache 从 32MB 调到 256MB 再加大 wal_autocheckpoint，在 50 万行、10 棵索引的合成负载上只少写 13%（`analysis/pragma-scale.json`），不够把 2700s 拉进 1800s，所以没有改 SSA 默认 cache。
+
+ISSUE-023（已证，修复提交 `7c75b66ff0`，Hue 重跑未结束）：编译插入要同时维护十几棵非唯一索引。同一插入只留 UNIQUE 时写入是全套二级索引的 1/2.25（`analysis/pragma_amp_bench.py` 后的索引对照，40 万行：full 446.8MiB / 22.35s，unique-only 198.4MiB / 12.8s）。编译开始摘下这些索引的 CREATE 语句，结束后按原 DDL 建回；UNIQUE 不动。RED 见 `tests/red-suspend-indexes.log`（未定义函数，编译失败），GREEN 见 `tests/green-suspend-indexes.log`（ssadb 0.460s exit 0）。
+
+hue-idx-01（进行中，不是结论）：二进制 `/mnt/data/scan-outputs/hue-2a-20261022-2207/yak-idxdefer`，sha256 `e136ed2bc6beeb8f337594897ab600ab90c7e5d0ffd456df3b384d35a27c04f9`，对应提交 `7c75b66ff0` 加未提交的本地 javajive replace。库在 `/mnt/data/scan-outputs/hue-2a-20261022-2207/hue-idx-01/ssadb.db`（sdc）。启动 2026-10-23T03:59:11+08:00，PID 860998。启动前 MemAvailable 26,537,692KiB，无大型竞争进程。结束后再写 exit、墙钟、四阶段、RSS、最低 available。未通过。
