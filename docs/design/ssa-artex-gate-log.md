@@ -1258,3 +1258,9 @@ hue-idx-01（`7c75b66ff0`，二进制 sha256 `e136ed2bc6beeb8f337594897ab600ab90
 - 04:01:37 摘下 33 个二级索引。04:37:17 用 3m35.96s 按原 DDL 建回。最终库 5666MiB。进程写入约 29.5GiB，比 NVMe 对照的 46.4GiB 少，但 sdc 仍把 review 拉到 2154s（昨天 NVMe 上 review 1033s）。
 - 控制台有 1 次被接住的 panic：`lazy builder panic`，`avro/txipc.py` 的 try 语句在 `EmitErrorCatch` 空指针。调用栈在 Python 语法构建，不经过索引。进程继续，exit 仍是 0。昨天成功日志里的 “panic” 只是注释和名为 panic 的调用，没有这个空指针。这次不能写成全程无 panic。
 - 结论：第一次在 sdc 上跑完且 exit 0，但 2447s 不合格。二级索引推迟把写入从约 7.3KB/行降到约 4.2KB/行，不够进 30 分钟。
+
+hue-cache-01（`25a73c234c`，二进制 sha256 `e09011b66e1de590113b49757d992f9ee92e8bc06f899ee6b45bd7971b3cbc3f`，库在 sdc）：
+- 开始 2026-10-23T04:46:08.646963+08:00，PID 937667。exit_code=0。wall_seconds=2127.281（35.5 分钟）。比 hue-idx-01 的 2447s 少 320s，仍超过 1800，也超过 1200。未通过。
+- 四阶段 succeeded：collect 0 / inspect 102,769ms（595 规则，7294 风险）/ review 1,845,592ms（28 规则，42392 风险）/ analyze 91,967ms（348 规则，2265 风险）。review 风险数再次与昨天的 42392 相同。
+- peak_rss_kib=19,029,216（18.15GiB）。min_available_kib=5,808,376（5.54GiB）。guard=null。fatal=false（没有 panic，没有 database is locked）。
+- 04:48:13 摘下 33 个索引，05:18:50 用 4m40.3s 建回。进程写入 24.2GiB，最终库 5.6GiB，放大约 4.3 倍。256MB 缓存把墙钟从 2447s 降到 2127s，还差 327s 才到 30 分钟。
