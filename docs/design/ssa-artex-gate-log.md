@@ -1264,3 +1264,9 @@ hue-cache-01（`25a73c234c`，二进制 sha256 `e09011b66e1de590113b49757d992f9e
 - 四阶段 succeeded：collect 0 / inspect 102,769ms（595 规则，7294 风险）/ review 1,845,592ms（28 规则，42392 风险）/ analyze 91,967ms（348 规则，2265 风险）。review 风险数再次与昨天的 42392 相同。
 - peak_rss_kib=19,029,216（18.15GiB）。min_available_kib=5,808,376（5.54GiB）。guard=null。fatal=false（没有 panic，没有 database is locked）。
 - 04:48:13 摘下 33 个索引，05:18:50 用 4m40.3s 建回。进程写入 24.2GiB，最终库 5.6GiB，放大约 4.3 倍。256MB 缓存把墙钟从 2447s 降到 2127s，还差 327s 才到 30 分钟。
+- 编译屏障合计只有 563s（flush_inst 376s、flush_aux 261s）。review 的 1846s 里，屏障之外主要是构建本身和最后 4m40s 的索引重建。
+
+hue-wal-01（`344e198f28`，wal_autocheckpoint=0，二进制 sha256 `9982bbefaeb5a7df08cf76a934cf2d68e080e01fb9f6f417c5922003c6ea7df9`）：
+- 开始 2026-10-23T05:29:58+08:00，PID 1020647。06:07 主动停止（exit -15），因为 review 100% 已经是 06:02（开跑后 32 分钟），索引重建又花了 3m47s，WAL 涨到 12.75GiB 且主库还没折叠。到这里已经慢于 hue-cache-01 的全程 2127s，后面的整库检查点只会更慢。
+- 停止时指令已持久化 5,409,756 条。peak_rss_kib=19,086,456。min_available_kib=3,482,388（3.32GiB），guard 还没触发，但 coremail materialize 同时占了约 8GiB。fatal=false。
+- 结论：完全关掉自动检查点不适合这个负载。编译中途要读刚写进去的 IR，巨大 WAL 让读变慢。已改回有上限的检查点间隔（100000 页，约 400MB），不是 0，也不是 hue-cache-01 的 20000 页。
