@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前核验 HEAD：`f4ee94667a` 加上本轮跨函数字段 topdef 修复（见 2026-10-22 测试轮）
+- 当前核验 HEAD：`27d7e2b4b7`（R-8，2026-10-22T11:58+08:00）
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -17,12 +17,12 @@
 | 项目 | 状态 |
 |---|---|
 | 阶段 | **用户指定 OFBiz / Hue 性能诊断**；ARTEX 稳定性门禁未在本轮核销 |
-| 小项目（Go / ARTEX 821 文件快照） | **未达标**：多次运行结构计数、callee 语义、offset 源区间集合均不稳定 |
+| 小项目（Go / ARTEX 821 文件快照） | **未达标**：R-8 同二进制三次 `ir_codes` 299691–299953，源区间差集 20–116 条 |
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-22T08:58:40+08:00 完整 `scripts/ssa-test.sh`。脚本退出码 0 只因为用 bash 调用，shebang `-e` 未生效。真实失败：`TestDataflowMemberGo`、beego CORS、`sfanalysis` 20s 超时。未跑 ARTEX。 |
-| 最近一次确定性结论 | 2026-10-22T10:20+08:00：未解析外部成员不再套用外层结构体方法集。`go2ssa` 全包 exit 0（测试包 18.520s），`TestVerifiedRule` exit 0（19.889s）。ARTEX 尚未用这个提交复跑，小项目门禁仍未通过，不推送。 |
+| 最近一次运行 | 2026-10-22T11:43:24–11:58:17+08:00，R-8 `post-signature-20261022-1141`。三次 exit 0，无 `database is locked`。门禁未过，未推送。 |
+| 最近一次确定性结论 | 2026-10-22T11:58+08:00：同二进制默认两次加单并发一次，结构计数、Undefined 有效性、源区间集合都不相等。Call 条数三次都是 20729。WAL 被截在 64MiB。不推送，不开大项目。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015（见 §6） |
 
 ### 0.1 各语言门禁状态
@@ -157,6 +157,27 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
 - 运行记录：R-6（`artex-c0e7b83589-20261021-040658`）——见 §3，**未通过**。
 - 说明：本次提交**未**附带 `-race` 全量重跑；`-race` 绿仍是 `958fd9e8b4` 的结论，不能自动覆盖
   本次改动（见 ISSUE-010 旁注与 §5 待办）。
+
+### 2.7 `27d7e2b4b7` perf(ssa): cap the WAL, keep the ANTLR cache, and count DB writes
+
+- 改动：12 文件 +192 / −41。`common/consts/database.go`、`ssa.go`、
+  `common/yak/ssaapi/ssa_compile_utils.go`、`struct_scan_state.go`、
+  `common/yak/ssa/ssadb/db_op_stats.go`、`database.go`、`common/yak/ssa/func.go`、`type.go` 及测试。
+- 问题（1102 中止跑的监控，已证实）WAL 没有上限，争抢磁盘时涨到 577MiB；
+  结构扫描逐规则 info 占了日志七成；db-stats 四个桶全是 0；
+  方法调用打出 22 次 `method call, but object is nil`。
+- 根因（已证实）：
+  - go-sqlite3 v0.0.2 没有通用 `_pragma` DSN（上游未合并），`db.Exec` 的 PRAGMA 只落到连接池里的一个连接。
+    改在 `SQLiteExtend` 的 ConnectHook 里对每个新连接执行 `journal_size_limit=64MiB`。
+  - 这个 GORM fork 在 `gorm.Open` 时把 `gorm.DefaultCallback` 复制一次就不再读。回调挂到已经打开的库上等于没挂。
+    改为导入 `ssadb` 时挂到默认回调。
+  - `SetMethod` 会用调用点的接收者类型覆盖方法自己的声明类型。声明类型一旦记下就不再替换。
+- 待验证：保留 ANTLR 缓存能否减少 ATN 分配。R-8 的 final alloc_space 仍是
+  `AdaptivePredict` 占 73.7%，不支持“每 25 个文件重置就是这 70% 分配的原因”。
+- 测试（提交前，不是全套）：`TestSSADatabaseOpenOptions`、
+  `TestDBOpCallbacksTimeCreatesOnDatabasesOpenedLater`、`TestSetMethodKeepsTheDeclaringReceiver`、
+  `TestAntlrCacheResetDefaults` 均 exit 0。本 SHA 没有重跑完整 `scripts/ssa-test.sh`、`-race` 和 go2ssa 全包。
+- 运行记录：R-8。**未通过**门禁，未推送。
 
 ---
 
@@ -296,6 +317,64 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   `large_project_allowed=false`, `baseline_promoted=false`，真实退出码 1。
 - 暴露问题：ISSUE-006/007/008/009/010/011/012/013。
 - 下一步：修 `serial-signature` 路径（§4），再以新构建复跑。
+
+### R-8 同二进制三连（`27d7e2b4b7`，2026-10-22T11:43–11:58）
+
+- 项目/版本：ARTEX phase2 快照，821 文件，manifest `f969ffeb972f95932b65909dabb39341facac06a5a07f4affbc7443eb81310a8`。
+- 编译器：HEAD `27d7e2b4b767c7c9ce7a717a054816ae52f60192`。二进制
+  `post-signature-20261022-1141-binary/yak`，sha256
+  `db47febaec5c12b911c215d21f20889e8939868fdc2f3b1f8495bc93c8283a57`。
+  `yak version --json` 的 GitHash 是 `-`（构建没注入 git 信息），以上面的 HEAD 和 sha256 为准。
+- 时间：启动前 `date -Iseconds` = `2026-10-22T11:41:01+08:00`；构建完成 `11:43:07+08:00`；
+  战役 `11:43:24` 到 `11:58:17+08:00`。启动前 `/dev/sdc` 采样 2 秒忙碌 0%。
+- 命令：`run_post_signature_artex.py` 依次跑 default-01、default-02（CLI 默认并发）、
+  single-01（`compile_concurrency=1`，仅诊断）。每次独立 DB、`YAKIT_HOME`、`TMPDIR`。
+  未改默认并发、超时或护栏。
+- run 目录：`phase3-20261021-0210/post-signature-20261022-1141/`。launcher 日志在同级
+  `post-signature-20261022-1141.launcher.log`。
+- 结果（只读 `ir_codes` / `ir_offsets`，`deleted_at IS NULL`）：
+
+| 样本 | exit | 墙钟 | ir_codes | ir_offsets | RiskNums | RSS 峰值 | 最低 MemAvailable | WAL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| default-01 | 0 | 362.42s | 299830 | 255591 | 590 | 4003 MiB | 19.72 GiB | 67108864 |
+| default-02 | 0 | 280.42s | 299691 | 255457 | 590 | 4160 MiB | 20.02 GiB | 67108864 |
+| single-01 | 0 | 240.63s | 299953 | 255587 | 590 | 2324 MiB | 21.93 GiB | 67108864 |
+
+- 三次都没有 `database is locked`，没有空 IR，没有触发 3GiB 护栏，六类 profile 目录无 0 字节文件。
+  启动日志里没有找到 `runtime profile rates active` 这一行；mutex/block 文件本身非空。
+- 与串行基线（389085 / 194152 / Call 20729）：Call 三次都是 **20729**。
+  `ir_codes` 仍比基线少约 9 万，这是签名修复之后就有的量级，不是本提交新带来的。
+  RiskNums 相同不当成语义等价。
+- opcode 跨度（max−min，三次）：Phi **0**（8850）；Call **0**；
+  FreeValue 17（14240/14240/14223）；ParameterMember 39（12277/12244/12283）；
+  Undefined 112（26101/26026/26138）；SideEffect 4（6817/6815/6813）；
+  ConstInst 116；Make 10；Function 5；BasicBlock 5。
+- Undefined 有效性（`extra_information.undefined_kind`）：
+  ValueInValid 4764/4763/4782（跨度 19）；MemberInValid 6874/6931/6850（跨度 81）；
+  MemberValid 14463/14332/14506（跨度 174）。分类不稳定。
+- 源区间：395 个真实源文件的 `quoted_code` sha256 三次相同，源文本没变。
+  库里的 `source_code_hash` 几乎全部不同，不能拿它当文件身份。
+  按（去掉带时间戳的项目前缀后的路径，起始，结束）做集合：
+  规模 92518 / 92515 / 92516。default-01 比 default-02 多 23、少 20；
+  default-01 比 single-01 多 114、少 112。集合不相等。
+- 调用边：Call 条数相同。拿掉 `#<id>` 这种指令编号之后，有名称的调用是
+  20616 / 20615 / 20615。default 两次只差 `domain` 3 对 2。
+  对单并发还多了空名称 +1 和 `.Archiver` −1。不是完全一致。
+- `method call, but object is nil` 三次都是 22 条。`SetMethod` 不再覆盖声明类型没有消掉这些日志。
+  次数稳定，不能据此说它就是 139 条指令差的原因。
+- WAL：三个库都是恰好 67108864 字节。上一次中止跑是 577MiB。上限生效（已证实）。
+- db-stats：不再全零。default-01 终态 query=80919（total_ms=360503，error_count=104）、
+  update=75、create=1。批量写指令没进 create 桶，写入耗时仍然没有覆盖主路径。
+- 分配：default-02 final alloc_space 86.92GB，`ParserATNSimulator.AdaptivePredict` cum 64.05GB（73.69%）。
+  保留缓存并没有拿掉这一块。不与中止的 1102 跑（52.5GB）直接比大小。
+- 判定：
+  1. 结构计数：未过。同二进制跨度 262 条，没有机制证明这些浮动不影响语义。
+  2. callee / Undefined 分类：未过。MemberValid 跨度 174，MemberInValid 跨度 81。
+  3. 源区间集合：未过。默认两次差集 23 和 20，对单并发约 114。
+  4. 测试：未完成。本 SHA 只跑了上面四个定向测试，没有完整套件、`-race`、go2ssa 全包。
+  5. 预算：护栏未触发。墙钟 240–362s，高于 1715 那两次的 178–188s；默认并发 RSS 峰值约 4GiB。
+  6. 可重复：未过。第二次默认运行与第一次不相等（codes −139，offsets −134）。
+- 不推送。不开 yaklang 全量和大项目。
 
 ---
 
