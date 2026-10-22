@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前核验 HEAD：`c9293114ce`（IR 状态修复，2026-10-22T16:10+08:00）；最近一次 ARTEX 扫描门禁仍是 R-8 的 `27d7e2b4b7`
+- 当前核验 HEAD：`511b63174c`（导入点 range 修正，2026-10-22T17:04+08:00）；R-9 扫描用的是 `c9293114ce`，最近一次 ARTEX 扫描门禁仍是 R-9 的 `c9293114ce`
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -17,12 +17,12 @@
 | 项目 | 状态 |
 |---|---|
 | 阶段 | **用户指定 OFBiz / Hue 性能诊断**；ARTEX 稳定性门禁未在本轮核销 |
-| 小项目（Go / ARTEX 821 文件快照） | **未达标**：R-8 同二进制三次 `ir_codes` 299691–299953，源区间差集 20–116 条 |
+| 小项目（Go / ARTEX 821 文件快照） | **未达标**：R-9 同二进制三次 `ir_codes` 300176–300273（跨度 97），源区间 92434–92445 |
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-22T11:43:24–11:58:17+08:00，R-8 `post-signature-20261022-1141`。三次 exit 0，无 `database is locked`。门禁未过，未推送。 |
-| 最近一次确定性结论 | 2026-10-22T11:58+08:00：同二进制默认两次加单并发一次，结构计数、Undefined 有效性、源区间集合都不相等。Call 条数三次都是 20729。WAL 被截在 64MiB。不推送，不开大项目。 |
+| 最近一次运行 | 2026-10-22T16:13:24–16:36:39+08:00，R-9 `ir-state-20261022-1609`。三次 exit 0，无 `database is locked`。门禁未过，未推送。 |
+| 最近一次确定性结论 | 2026-10-22T16:36+08:00：`overflowState` 已恢复结构体类型，`Request` 锚点三次一致；结构计数跨度 262→97，Undefined 跨度 112→34。剩余差异集中在包级常量就绪顺序、闭包 FreeValue 继承和无源码合成函数桶。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016（见 §6）。016 的确定性回归已绿，ARTEX 未复跑 |
 
 ### 0.1 各语言门禁状态
@@ -195,7 +195,8 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   - `buildTypeName` 在同包名字尚未导出时直接 `CreateAnyType()`，之后没有把字段指回真正的声明。
   - `getDefaultValue` 对 `ClassBluePrint` 和 default 分支返回数字 `0`，不保留类型。
   - `fakeGetType` / `fakeImportType` 把引用点 token 交给 `CreateBlueprint`，合成节点继承了使用处光标。
-- 修复：绑定阶段把前向名字替换成已导出的同一个类型对象；未知零值改为带原类型的 `Undefined`（`SetTypeExact`，不走 `Blueprint.Apply`）；虚拟类型不再记录引用处 range。没有用排序或删指令让计数变小。
+- 修复：绑定阶段把前向名字替换成已导出的同一个类型对象；未知零值改为带原类型的 `Undefined`（`SetTypeExact`，不走 `Blueprint.Apply`）；Go/TS/Python 路径的虚拟类型不再继承引用处 range。没有用排序或删指令让计数变小。
+  Java/PHP 的导入点 range 在这一版被误删，见 §2.9。
 - 测试（`scripts/ssa-test.sh`，`YAKIT_HOME`/`TMPDIR` 在 `/mnt/data/scan-outputs/ir-state-20261022-1443/`）：
   - 修复前 RED：`forward-red.log`、`virtual-red.log`、`unknown-zero-red.log` 均为 exit 1。
   - 修复后 `TestGoIRState|TestGoDefaultValue`：go2ssa 与 ssaapi exit 0。
@@ -207,6 +208,27 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   sha256 `21853986c6815af02ad3f4d95c5f1b21889980eceb76ad695cb6e900b238ac32`。
 - 未验证（截至提交时）：完整 `scripts/ssa-test.sh` 没跑；`ssa`/`ssadb`/`ssaapi` 全量 `-race` 没跑；
   没有单独的落库再加载断言；**ARTEX 没有复跑**。R-8 的结构计数和源区间差集不能据此宣布消失。未推送。
+
+### 2.9 `511b63174c` fix(ssa): keep the import range for languages that pass one
+
+- 问题（已证实）：完整套件在 `common/yak/java/tests` 的 `TestImportSourceCodeRange` 失败。
+  该用例要求导入类型以 `import java.io.PrintWriter;` 作为来源位置之一。
+- 根因：`c9293114ce` 让所有语言的虚拟类型都不带 range，把 Java/PHP 已有的导入点语义一起删了。
+  这是用 Go 的修复去覆盖其他语言的合法行为。
+- 修复：`createVirtualBlueprint` 按 token 区分。Java/PHP 传导入语句 token，保留原行为；
+  Go/TS/Python 传空时清空 range。Go 的两个 `ImportTypeFromLib` 调用显式传 `nil`。
+- 测试：`TestImportSourceCodeRange` exit 0；`TestGoIRState*`、`TestGoDefaultValue*` exit 0。
+- 影响：ARTEX 的 Go 路径等价（`c9293114ce` 也是无条件清空，现在只是显式传 `nil`），
+  R-9 的 Go 产物不需要重跑。
+- 完整套件（2026-10-22T16:45:48 启动，16:56:58 结束）：
+  `scripts/ssa-test.sh` 无额外参数，`YAKIT_HOME` 在工作树 `.db/full-suite-20261022-1650/yakit`。
+  日志 `/mnt/data/scan-outputs/ir-state-20261022-1609/full-ssa-test-2.log`，28293 行。
+  `^ok` 98 行，`^--- FAIL` 和 `^FAIL` 都是 0。最后一包 `common/yak/syntaxflow_scan` 10.773s 通过，
+  日志停在脚本最后一行，进程已退出。
+  日志里有 `SyntaxFlow Scan Init Program By Names Failed`，对应用例自己断言缺失程序，
+  包仍是 `ok`。这一次覆盖了修复后的代码（含 Java range 修正）。
+  `ssa`/`go2ssa` 全量 `-race`：exit 0（ssa 13.597s、go2ssa 1.049s，0 条 DATA RACE）。
+  仍未跑：`ssadb`/`ssaapi` 全量 `-race`。
 
 ---
 
@@ -405,6 +427,68 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   6. 可重复：未过。第二次默认运行与第一次不相等（codes −139，offsets −134）。
 - 不推送。不开 yaklang 全量和大项目。
 
+### R-9 IR 状态修复后三连（`c9293114ce`，2026-10-22T16:13–16:36）
+
+- 编译器：HEAD `ccf0420f9d`（代码提交 `c9293114ce`）；二进制
+  `ir-state-20261022-1609/yak`，sha256
+  `21853986c6815af02ad3f4d95c5f1b21889980eceb76ad695cb6e900b238ac32`。
+  manifest 与 R-8 相同，`run_post_signature_artex.py` sha256
+  `624851080983fa8e648c7bc8d45778c072bddf911f21221e400f171d03954d80`。
+- run 目录：`phase3-20261021-0210/ir-state-20261022-1609/`。证据汇总在同级
+  `/mnt/data/scan-outputs/ir-state-20261022-1609/summary.md`。
+- 启动前 `/dev/sdc` 3 秒采样忙碌 81.3%（`gopls` 读 Go module cache，256 reads/s），
+  没有并发扫描进程。这个背景写进下面的墙钟里，不当作代码回归归因。
+
+| 样本 | exit | 墙钟 | ir_codes | ir_offsets | RiskNums | RSS 峰值 | 最低 MemAvailable | WAL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| default-01 | 0 | 669.92s | 300191 | 255593 | 590 | 3855 MiB | 17.07 GiB | 67108864 |
+| default-02 | 0 | 330.05s | 300176 | 255580 | 590 | 3961 MiB | 18.82 GiB | 67108864 |
+| single-01 | 0 | 355.81s | 300273 | 255635 | 590 | 2305 MiB | 18.67 GiB | 67108864 |
+
+- 三次都 exit 0，`product_stage_failed=false`，无 `database is locked`、无 panic、无护栏，
+  八类 profile 目录都非空。DB 425MB，与 R-8 的 425MB 一致，没有存储回退。
+- `step3_instructions.close`：default-02 36.59s（R-8 33.83s），single-01 70.15s（R-8 34.05s）。
+  default-01 的 670s 与磁盘争抢同时发生，**待验证**，不能归因到本提交。
+- 结构：`Call` 三次都是 **20729**，`Phi` 8851/8851/8850。
+  opcode 跨度：ConstInst 62、Undefined 34、Make 22、ParameterMember 6、FreeValue 5、
+  Function 4、BasicBlock 4、Phi 1、SideEffect 1。R-8 同类跨度为 116/112/10/39/17/5/5/0/4。
+- Undefined 有效性：kind0 6670/6641/6659（跨度 29），kind2 6770/6768/6778（跨度 10），
+  kind3 14621/14621/14627（跨度 6）。R-8 是 19/81/174。
+- 源区间（去项目前缀路径，起，止）：92445 / 92443 / 92434。规范化 `#<id>` 后的
+  （路径，起，止，名字）集合：default-01 对 default-02 多 38 / 少 21；default 对 single 约 967–1041。
+- 已修验证（ARTEX 真实产物）：`Compactor.overflow` 三次都是 `Make` + kind 13
+  `struct {ClassBluePrint: Mutex,number,boolean}`；`Request` 相关偏移锚定的函数三次一致
+  （总计 494/494/495），不再出现 `provider.go` 与 `Config.retryDelay` 两种宿主。
+- 剩余根因（有库内证据）：
+  1. **包级常量/变量未就绪就被读**：`db/llmretry.go:3425-3734`（`LLMRetryPolicy` 读
+     `settingLLMRetryPolicy`）在 default-01 比 default-02 少 10 个 ConstInst、多 10 个
+     Undefined（kind 0）；`server/llmretry.go`、`server_mgmt.go`、`llmpool.go`、`server.go`
+     各有 3–5 个同类互换。
+  2. **闭包 FreeValue 继承随构建顺序变**：`notify/webhook.go:4734-4862` 与 `:4924-5184`
+     在 default-01 各多 4 个 FreeValue（`#516.low/high/critical/medium`），default-02 没有；
+     `server/task_llm.go:13249-13346` 反向多 3 个。
+  3. **无源码合成函数桶**：`@virtual`/`@main` 的 `:0-0` 桶仍有 ConstInst −9、Undefined −4、
+     Make +1、Function +1 的差。
+- pprof（详见 `summary.md`）：
+  - CPU 以 GC 为主，末段 30s `scanSpan` cum 47.42%，`scanObjectsSmall` cum 33.18%；
+    首段 30s `ParserATNSimulator.closureWork` cum 17.70%，`regexp.match` cum 14.29%。
+  - alloc_space 87.47GB，其中 `NewATNConfig` 29.00GB（33.16%）、`NewJPCMap2` 9.20GB、
+    `NewBaseSingletonPredictionContext` 7.03GB、`JStore.Put` 4.88GB、`JMap.Put` 3.22GB。
+    保留 ANTLR DFA 缓存没有降低累计 ATN 分配（R-8 是 86.92GB）。退出时 in-use 只有 306MB。
+  - 300s 时 713 个 goroutine，691 个在 select，约 320 个是 `CacheExWithKey`/`ttlcache`
+    清理定时器；2 个在 `LazyInstruction.check` 的 sync.Once 上等待，无死锁。
+  - block 延迟 89067s，79.22% 是 `CacheExWithKey[string,*uint8].cleanupFlightEntries` 的
+    空转 select；mutex 延迟 3998s，97.84% flat 是 `Mutex.Unlock`，cum 39.70% 在
+     `ttlcache.OnEviction`。
+- 判定：
+  1. 结构计数：未过（跨度 97，默认两次差 15）。
+  2. callee / Undefined 分类：未过（kind0 跨度 29）。
+  3. 源区间集合：未过（92445/92443/92434）。
+  4. 测试：提交时定向回归 + `-race` 已绿；完整套件在 `.db/full-suite-20261022-1650` 另行运行。
+  5. 预算：通过（最低 17.07GiB，墙钟 < 1200s）。
+  6. 可重复：未过（default-01 与 default-02 不等）。
+- 不推送。下一步先修包级常量就绪与闭包 FreeValue 归属，再谈多语言门禁。
+
 ---
 
 ## 4. 机制分析：为什么 body 顺序会改变 callee 语义
@@ -516,7 +600,7 @@ func Use() { s := New(); s.Value() }
 | ISSUE-013 | 2026-10-21 03:40 | `958fd9e8b4` 构建不打印 `[observe]` 行，wrapper 误判"profile 初始化缺失"提前退出 | wrapper 探针假设了 phase2 overlay 的日志格式 | 开放（证据需人工核对） | — |
 | ISSUE-014 | 2026-10-21 11:1x | 显式 body 顺序 `Use→New→Method` 时静态调用退化为 `UndefinedMemberInValid`，反序正常 | 签名在 lazy body 内建立；固化后不回填 | 工作区已绿，未提交；ARTEX 未复跑 | — |
 | ISSUE-015 | 2026-10-21 12:1x | 多返回 `(T, error)` 工厂在声明期建签名后仍把接收者解成 `error` | `buildResult` 把每个返回槽都用键 0，后面的 `error` 覆盖第 0 返回 | 工作区已绿，未提交 | — |
-| ISSUE-016 | 2026-10-22 14:2x | 同二进制下结构体字段退化为 number `0`，`ParameterMember` 与 `UndefinedMemberInValid` 对调，外部类型位置随第一个引用文件漂移 | 后声明的具名类型被冻成 `any`；未知零值写成数字 `0`；虚拟类型记下引用处 range | 回归已绿，已提交 `c9293114ce`；ARTEX 未复跑 | `c9293114ce` |
+| ISSUE-016 | 2026-10-22 14:2x | 同二进制下结构体字段退化为 number `0`，`ParameterMember` 与 `UndefinedMemberInValid` 对调，外部类型位置随第一个引用文件漂移 | 后声明的具名类型被冻成 `any`；未知零值写成数字 `0`；虚拟类型记下引用处 range | 主项已修并在 R-9 验证：`.overflow` 恢复结构体，`Request` 锚点一致；PM/Undefined 对调仍有小量残留 | `c9293114ce` |
 
 ### 6.1 已修问题的回归发现记录
 
