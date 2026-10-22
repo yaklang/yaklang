@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前核验 HEAD：`27d7e2b4b7`（R-8，2026-10-22T11:58+08:00）
+- 当前核验 HEAD：`c9293114ce`（IR 状态修复，2026-10-22T16:10+08:00）；最近一次 ARTEX 扫描门禁仍是 R-8 的 `27d7e2b4b7`
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -23,7 +23,7 @@
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
 | 最近一次运行 | 2026-10-22T11:43:24–11:58:17+08:00，R-8 `post-signature-20261022-1141`。三次 exit 0，无 `database is locked`。门禁未过，未推送。 |
 | 最近一次确定性结论 | 2026-10-22T11:58+08:00：同二进制默认两次加单并发一次，结构计数、Undefined 有效性、源区间集合都不相等。Call 条数三次都是 20729。WAL 被截在 64MiB。不推送，不开大项目。 |
-| 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015（见 §6） |
+| 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016（见 §6）。016 的确定性回归已绿，ARTEX 未复跑 |
 
 ### 0.1 各语言门禁状态
 
@@ -178,6 +178,35 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   `TestDBOpCallbacksTimeCreatesOnDatabasesOpenedLater`、`TestSetMethodKeepsTheDeclaringReceiver`、
   `TestAntlrCacheResetDefaults` 均 exit 0。本 SHA 没有重跑完整 `scripts/ssa-test.sh`、`-race` 和 go2ssa 全包。
 - 运行记录：R-8。**未通过**门禁，未推送。
+
+### 2.8 `c9293114ce` fix(ssa): retarget forward named types and keep unknown zeros typed
+
+- 时间：2026-10-22T16:10+08:00。8 文件 +487 / −13。改动：新增
+  `common/yak/go2ssa/forward_type.go`（218 行）、
+  `common/yak/ssaapi/go_ir_state_test.go`（178 行）；
+  `builder_ast.go`、`builder_literal.go`、`zero_value_test.go`、
+  `common/yak/ssa/fake_import.go`、`ssa_predefined.go`、`type.go`。
+- 问题（已证实，R-8 同二进制差异的最小复现，不是再跑一次 ARTEX）：
+  1. 外层文件先到时，`Compactor.overflow` 的类型是 `any`（kind 6），不是声明的结构体。
+  2. `Context.Tasks` 同样停在 `any` 时，已声明的 `Store.Get` 被记成 `UndefinedMemberInValid`。
+  3. `Any` / `Blueprint` 的零值被 `EmitConstInst(0)` 写成已知数字。
+  4. 虚拟 `http.Request` 的 `Range` 和容器 range 落在第一个引用文件上，两种文件顺序都会发生。
+- 根因（已证实）：
+  - `buildTypeName` 在同包名字尚未导出时直接 `CreateAnyType()`，之后没有把字段指回真正的声明。
+  - `getDefaultValue` 对 `ClassBluePrint` 和 default 分支返回数字 `0`，不保留类型。
+  - `fakeGetType` / `fakeImportType` 把引用点 token 交给 `CreateBlueprint`，合成节点继承了使用处光标。
+- 修复：绑定阶段把前向名字替换成已导出的同一个类型对象；未知零值改为带原类型的 `Undefined`（`SetTypeExact`，不走 `Blueprint.Apply`）；虚拟类型不再记录引用处 range。没有用排序或删指令让计数变小。
+- 测试（`scripts/ssa-test.sh`，`YAKIT_HOME`/`TMPDIR` 在 `/mnt/data/scan-outputs/ir-state-20261022-1443/`）：
+  - 修复前 RED：`forward-red.log`、`virtual-red.log`、`unknown-zero-red.log` 均为 exit 1。
+  - 修复后 `TestGoIRState|TestGoDefaultValue`：go2ssa 与 ssaapi exit 0。
+  - `./common/yak/go2ssa/...` 最后一次 exit 0（0.012s + 19.292s）。
+  - `ssaapi -run TestGo` exit 0（0.840s，在空闲清理改动之前）。
+  - `ssaapi/test/golang` exit 0（7.342s，同样在该清理之前）。
+  - `-race -run '^(TestFakeImport|TestGoIRState|TestGoDefaultValue)'` 三包 exit 0（ssa 1.698s、go2ssa 5.609s、ssaapi 2.908s），在最后一次代码改动之后。
+- 构建：`go build -o /mnt/data/scan-outputs/ir-state-20261022-1443/yak ./common/yak/cmd/yak.go` exit 0。
+  sha256 `21853986c6815af02ad3f4d95c5f1b21889980eceb76ad695cb6e900b238ac32`。
+- 未验证（截至提交时）：完整 `scripts/ssa-test.sh` 没跑；`ssa`/`ssadb`/`ssaapi` 全量 `-race` 没跑；
+  没有单独的落库再加载断言；**ARTEX 没有复跑**。R-8 的结构计数和源区间差集不能据此宣布消失。未推送。
 
 ---
 
@@ -487,6 +516,7 @@ func Use() { s := New(); s.Value() }
 | ISSUE-013 | 2026-10-21 03:40 | `958fd9e8b4` 构建不打印 `[observe]` 行，wrapper 误判"profile 初始化缺失"提前退出 | wrapper 探针假设了 phase2 overlay 的日志格式 | 开放（证据需人工核对） | — |
 | ISSUE-014 | 2026-10-21 11:1x | 显式 body 顺序 `Use→New→Method` 时静态调用退化为 `UndefinedMemberInValid`，反序正常 | 签名在 lazy body 内建立；固化后不回填 | 工作区已绿，未提交；ARTEX 未复跑 | — |
 | ISSUE-015 | 2026-10-21 12:1x | 多返回 `(T, error)` 工厂在声明期建签名后仍把接收者解成 `error` | `buildResult` 把每个返回槽都用键 0，后面的 `error` 覆盖第 0 返回 | 工作区已绿，未提交 | — |
+| ISSUE-016 | 2026-10-22 14:2x | 同二进制下结构体字段退化为 number `0`，`ParameterMember` 与 `UndefinedMemberInValid` 对调，外部类型位置随第一个引用文件漂移 | 后声明的具名类型被冻成 `any`；未知零值写成数字 `0`；虚拟类型记下引用处 range | 回归已绿，已提交 `c9293114ce`；ARTEX 未复跑 | `c9293114ce` |
 
 ### 6.1 已修问题的回归发现记录
 
@@ -496,6 +526,7 @@ func Use() { s := New(); s.Value() }
   修复后单测 `TestGoNamedNonStructMethodResolves` 覆盖。
 - ISSUE-007/008/014：在 R-7（A 稳定性实验）中被发现并量化。工作区修复后，精确顺序回归已绿，但尚未用新二进制复跑 ARTEX，不能宣布它们已消失。
 - ISSUE-015：由签名提前后的多返回失败暴露；改为位置键后，`declaration-order-regressions` 已覆盖 `(T, error)` 与命名多返回。
+- ISSUE-016：由 R-8 的 `overflowState → number 0`、任务工具成员有效性和 `Request` 宿主漂移收成三个不依赖扫描的回归。工作区修复后 `TestGoIRState` 与 `TestGoDefaultValue` 已绿。没有 ARTEX 复跑，不能说 R-8 的差集已经没了。
 
 ---
 
