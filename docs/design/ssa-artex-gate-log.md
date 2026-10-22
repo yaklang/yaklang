@@ -1207,3 +1207,19 @@ hue-accept-01（二进制 sha256 `1d6c07c860aa4e02ea6af1e8ac6ea0dd6863bdded697fe
 - 23:48:36 后的指令 batch 29（4199 条）cost=4m5.5s，期间 Dirty 约 3.2GiB 在回写，
   本进程 write_bytes 几乎不增加。这是提交等待写回，不是隐藏 RSS。
 - 结论：未通过。停止是为了修复 ISSUE-022 后重跑，不把 1562 秒或 8.89GiB 当成完成样本。
+
+hue-accept-02（`8f39b98a9f` / 文档 `4fefa08065`，二进制
+`/mnt/data/scan-outputs/hue-2a-20261022-2207/yak-nameflush`，sha256
+`20271cb4dcd42b37e801b18cbc1716d136106407cb7b7d4c573e728f2cea87f9`，with debug_info, not stripped）：
+- `result.json`：started 2026-10-23T00:41:07.943008+08:00，finished 2026-10-23T01:02:34.930218+08:00，
+  PID 547186，exit_code=-15（超过 1200 秒后 SIGTERM；进程在不可中断等待里，随后 SIGKILL 才退出）。
+  wall_seconds=1286.972。peak_rss_kib=12316516（11.75GiB）。min_available_kib=14098348（13.45GiB）。
+  guard=null。fatal=false（没有 panic，也没有 database is locked）。four_stages_succeeded=false。
+  within_1200_seconds=false。accepted=false。
+- 名字池修复生效的直接证据：整段控制台 `database is locked` 为 0。accept-01 有 4 次。
+- 停止前最后进度是 review 67% / overall 50%，指令已持久化约 2,561,180 条。
+  这不是 3GiB 护栏，也不能写成通过。
+- 01:00 的 30 秒 CPU（75.98s 样本）里 gcBgMarkWorker 累计 51%，python lazy build 约 22%。
+  同时 heap inuse 5397MB：`ssa.init.func1` 610MB、`NewValue` 590MB、OrderedMap 261MB、
+  源码 LoadFiles 200MB、NewBasicType 184MB、NewVersioned 183MB、rememberIdentity 174MB。
+  GC 在扫这批活对象，不是名字池锁。20 分钟仍未达到。
