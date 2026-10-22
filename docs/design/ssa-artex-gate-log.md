@@ -761,6 +761,7 @@ func Use() { s := New(); s.Value() }
 - beego 已查到的事实：`c.Ctx.Request.Header` 的类型仍是控制器结构体，该类型的方法 `Get` 是 `CorsVuln1Controller.Get`。`Header.Get("Origin")` 的 topdef 因此变成这个函数，到不了规则要的 `Parameter-c`，alert 为空。这不是本次 topdef 修复引入的，完整套件在修复前就失败。
 - 门禁：当时测试未全绿，ARTEX 未跑。
 - 2026-10-22T10:28+08:00 继续：`builder_express.go` 给未知外部成员套用了外层结构体类型，`c.Ctx.Request.Header` 与控制器共用 typeId，`.Get` 被指向 `CorsVuln1Controller.Get`。改为只把库全名写到成员自己的类型上。`TestGoExternalNestedCallDoesNotBindOuterMethod`、`TestGoUnknownExternalEmbeddedFields`、`go2ssa/...`（18.520s）和全部 `TestVerifiedRule`（19.889s）exit 0。`TestDataflowMemberGo` 仍 exit 0。
+- 2026-10-22T10:36+08:00 `post-signature-20261022-1035/default-01` 在编译末尾打出 `database is locked`。指令批次被 saver 放大到 100482 行、持锁 22s，索引刷新的 `busy_timeout` 只有 10s。这不是可接受结果。随后把批次大小钉在配置值，SSA 的 busy_timeout 改为 60s，`GormTransaction` 遇到 SQLITE_BUSY 会整段重试。这次扫描用的是修复前的二进制，不能当通过样本。
 
 ## 9. OFBiz / Hue 专项 pprof 复核（2026-10-21）
 
