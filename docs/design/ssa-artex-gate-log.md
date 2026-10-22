@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前代码提交：`4c0b822b37`（关系持久化/EOF区间/内存观测，2026-10-22T23:35+08:00）；本地go.mod含未提交的javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
+- 当前代码提交：`8f39b98a9f`（名字池不再逐条事务，2026-10-23T00:36+08:00）；其下 `4c0b822b37`。本地go.mod含未提交的javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -271,7 +271,23 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   `1d6c07c860aa4e02ea6af1e8ac6ea0dd6863bdded697fe226f316ff78b2d7e49`。
   为满足pre-commit gate，二进制在提交前构建，Go内嵌VCS是d88756a325+modified；源码内容对应本提交+本地replace。
   构建前后javajive Go源指纹一致，见`tests/build/javajive-{before,after}.json`。
-- 随后项目：§10.3，尚待全量≤1200s验收。go.mod本地replace未提交，未push。
+- 随后项目：§10.3 的 hue-accept-01 未通过。go.mod本地replace未提交，未push。
+
+### 2.12 `8f39b98a9f` fix(ssa): assign name-pool ids without a transaction per name
+
+- 4文件 +219/−26：`common/yak/ssa/ssadb/name_cache.go` +94/−26（含结构与Flush）、
+  新 `ssadb/name_cache_batch_test.go` 110行、`database_cache.go` +8、`database_cache_index.go` +7。
+- 已证：`GetID` 持有 NameCache 写锁做 `FirstOrCreate`。hue-accept-01 在 review 63% 时，
+  该调用停在 `SQLiteTx.Commit`，另一 goroutine 停在 `BEGIN`；索引保存于 23:49:30、23:50:30、
+  23:51:30 报 `database is locked`（共 4 次）。指令 batch 29 只有 4199 条，cost=4m5.5s。
+- 修复：锁外从全表 MAX(name_id) 分配 id，`Flush` 批量插入；`FlushAuxSavers` 和索引保存前先刷名字。
+  不改 busy_timeout、GOGC、并发或 3GiB 护栏。
+- RED：`tests/red-name-cache/test.log`，`TestNameCacheGetIDDoesNotWriteEachName` 断言 0 行但得到 32 行。
+  第一次并发用例的 0 id 是 `:memory:` 不共享连接，已改文件库，不是产品结论。
+  修正实现时的同 goroutine 二次加锁（测试超时）后 GREEN：
+  定向+既有名字缓存用例见 `tests/green-name-cache/test.log`（包 ok 55.394s，exit 0）；
+  ssadb 全包 `tests/green-ssadb/test.log` ok 9.538s；ssa 全包 `tests/green-ssa/test.log` ok 94.500s。
+- 随后项目：用本提交重新构建后再跑 Hue。本提交本身没有 Hue 通过记录。
 
 ---
 
@@ -654,6 +670,7 @@ review 67%（ISSUE-017）。下一步不是放宽护栏或开 datart/ofbiz，而
 | ISSUE-019 | 2026-10-22 22:18 | 新增成员重新序列化已保存的owner整图；先叶子后owner时显式UPDATE被丢弃 | 已证：关系展开先DFS、后过滤已持久化记录，插入副本占据CodeID去重槽，遮住显式UpdateExisting根 | 已修，相关包与定向race通过；Hue待验收 | `4c0b822b37` |
 | ISSUE-020 | 2026-10-22 22:21 | Hue多条合法EOF引用报offset out of range，加载丢失该源码区间 | 已证：GetPositionByOffsetWithError按字符位置拒绝offset==length；持久化半开区间应允许EOF边界 | 四类RED→GREEN及race；超长IrOffset仍断言报错 | `4c0b822b37` |
 | ISSUE-021 | 2026-10-22 22:19 | 原runtime-stats缺HeapIdle/Inuse/Released，5分钟间隔无法解释最后2分钟 | 已证：字段测试失败，轻量采样端点404 | 定向GREEN及race；5秒外部采样器已自检 | `4c0b822b37` |
+| ISSUE-022 | 2026-10-23 00:04 | Hue review 停在 63%，新名字的 FirstOrCreate 与指令提交互相阻塞 | 已证：goroutine 中 GetID 持锁进入 Commit，另一连接停在 BEGIN；32 名字 RED 写出 32 行 | 已修，ssadb/ssa 全包通过；Hue 待重跑 | `8f39b98a9f` |
 
 ### 6.1 已修问题的回归发现记录
 
@@ -1176,3 +1193,17 @@ datart 和 ofbiz 都没有启动。
 `/mnt/data/scan-outputs/hue-2a-20261022-2207/hue-accept-01/`，使用§2.11二进制；
 此行仅为启动前记录，不是成功或实际开始时间。实际命令/环境/HEAD/本地replace/input manifest
 由该run的`launch.json`记录；结束后追加exit、分阶段耗时、总墙钟、RSS峰、最低available与≤1200s判定。
+
+hue-accept-01（二进制 sha256 `1d6c07c860aa4e02ea6af1e8ac6ea0dd6863bdded697fe226f316ff78b2d7e49`，
+启动时 HEAD `ac42dabb83`，仅 go.mod dirty）：
+- 开始 2026-10-22T23:42:05.383091+08:00，PID 411152；结束 2026-10-23T00:08:07.808554+08:00。
+- exit_code=-15（超过 1200 秒且 review 仍为 63% 后，对进程组发送 SIGTERM；不是护栏 SIGQUIT）。
+- wall_seconds=1562.41，超过 1200。peak_rss_kib=9324296（8.89GiB），peak_vm_hwm 相同。
+  min_available_kib=17583740（约 16.8GiB），guard=null。没有碰到 3GiB 护栏。
+- fatal=true，因为控制台有 `database is locked`。four_stages_succeeded=false，stages=[]
+  （review 未结束，没有四阶段 status=succeeded 行）。accepted=false。
+- 进度：collect 23:42:33 完成；inspect 23:42:34–23:44:10；review 23:44:26 从 0% 开始，
+  23:44:39 到 40%，00:04:02 仍是 63% / overall 49%。
+- 23:48:36 后的指令 batch 29（4199 条）cost=4m5.5s，期间 Dirty 约 3.2GiB 在回写，
+  本进程 write_bytes 几乎不增加。这是提交等待写回，不是隐藏 RSS。
+- 结论：未通过。停止是为了修复 ISSUE-022 后重跑，不把 1562 秒或 8.89GiB 当成完成样本。
