@@ -22,7 +22,7 @@
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
 | 最近一次运行 | 2026-10-22T08:58:40+08:00 完整 `scripts/ssa-test.sh`。脚本退出码 0 只因为用 bash 调用，shebang `-e` 未生效。真实失败：`TestDataflowMemberGo`、beego CORS、`sfanalysis` 20s 超时。未跑 ARTEX。 |
-| 最近一次确定性结论 | 包级字段跨函数读写被零值常量截断，工作区已修复并复跑通过。beego CORS 仍失败：`Header` 被标成控制器结构体类型，`.Get` 指向 `CorsVuln1Controller.Get`。小项目门禁未通过，不推送、不启动大项目。 |
+| 最近一次确定性结论 | 2026-10-22T10:20+08:00：未解析外部成员不再套用外层结构体方法集。`go2ssa` 全包 exit 0（测试包 18.520s），`TestVerifiedRule` exit 0（19.889s）。ARTEX 尚未用这个提交复跑，小项目门禁仍未通过，不推送。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015（见 §6） |
 
 ### 0.1 各语言门禁状态
@@ -759,7 +759,8 @@ func Use() { s := New(); s.Value() }
 - 修复：`common/yak/ssaapi/exclusive_z_top_defs.go`。常量成员只跟随其他函数里更新的同键写入，同函数内先读后写不改。复跑 `TestDataflowMemberGo` exit 0，0.254s。
 - `-race -count=1`（2026-10-22T09:41 至 09:47）：`ssa` 14.079s、`ssadb` 8.253s、`ssautil` 1.171s、`ssaapi` 47.042s、`ssaconfig` 1.100s，都 exit 0，无 DATA RACE。`go2ssa/... -count=1` exit 0（测试包 18.182s）。
 - beego 已查到的事实：`c.Ctx.Request.Header` 的类型仍是控制器结构体，该类型的方法 `Get` 是 `CorsVuln1Controller.Get`。`Header.Get("Origin")` 的 topdef 因此变成这个函数，到不了规则要的 `Parameter-c`，alert 为空。这不是本次 topdef 修复引入的，完整套件在修复前就失败。
-- 门禁：测试未全绿，ARTEX 未跑，六条门禁仍未通过，不 push。
+- 门禁：当时测试未全绿，ARTEX 未跑。
+- 2026-10-22T10:28+08:00 继续：`builder_express.go` 给未知外部成员套用了外层结构体类型，`c.Ctx.Request.Header` 与控制器共用 typeId，`.Get` 被指向 `CorsVuln1Controller.Get`。改为只把库全名写到成员自己的类型上。`TestGoExternalNestedCallDoesNotBindOuterMethod`、`TestGoUnknownExternalEmbeddedFields`、`go2ssa/...`（18.520s）和全部 `TestVerifiedRule`（19.889s）exit 0。`TestDataflowMemberGo` 仍 exit 0。
 
 ## 9. OFBiz / Hue 专项 pprof 复核（2026-10-21）
 
