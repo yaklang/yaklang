@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前核验 HEAD：`658e99757aa915d77f35e3b95bfdda3ef35981f3`（原 `bcd03c0918`，2026-10-22 整理提交时随 rebase 改写哈希；树未变，二进制身份见 §9）
+- 当前核验 HEAD：`f4ee94667a` 加上本轮跨函数字段 topdef 修复（见 2026-10-22 测试轮）
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -21,8 +21,8 @@
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | Hue `hue-run-20261021-1828`：exit 0、wall 1306s、四阶段 succeeded；2026-10-21T19:58:06+08:00 完成三次 pprof 专项复核，结论与边界见 §9。用户当前只要求性能分析，不修扫描正确性。 |
-| 最近一次确定性结论 | `266a19ed94e78accef3b352b1d0e99e19238e92b`（原 `2decc27e4a`，2026-10-22 将 `todo` 改写为正式说明）提前建立了声明期签名。随后的修复让未导出函数只在调用点解析、不进入 import 公开成员集，并删掉误加入的空文件 `header`。golang/go2ssa 套件已绿。ARTEX 尚未复跑，小项目门禁仍未通过。 |
+| 最近一次运行 | 2026-10-22T08:58:40+08:00 完整 `scripts/ssa-test.sh`。脚本退出码 0 只因为用 bash 调用，shebang `-e` 未生效。真实失败：`TestDataflowMemberGo`、beego CORS、`sfanalysis` 20s 超时。未跑 ARTEX。 |
+| 最近一次确定性结论 | 包级字段跨函数读写被零值常量截断，工作区已修复并复跑通过。beego CORS 仍失败：`Header` 被标成控制器结构体类型，`.Get` 指向 `CorsVuln1Controller.Get`。小项目门禁未通过，不推送、不启动大项目。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015（见 §6） |
 
 ### 0.1 各语言门禁状态
@@ -745,6 +745,21 @@ func Use() { s := New(); s.Value() }
 - 内存要点（final retained heap）：Showing nodes accounting for 336.24MB, 45.32% of 741.95MB total；分配累计见 `allocs-top.txt`，不据此声称泄漏。
 - goroutine debug=2：20261021-105150-initial.goroutine.debug2.txt=618, 20261021-105250-early01.goroutine.debug2.txt=667, 20261021-105350-early02.goroutine.debug2.txt=658, 20261021-105415-final.goroutine.debug2.txt=647；mutex/block aggregate wait 不当作死锁证明。
 - 对照判定/问题/下一步：FAIL（与另一完整单并发样本对照）：31处callee有效性、14处opcode差异、offset集合233/243。问题 ISSUE-007/008/014；下一步确定性RED→GREEN。
+
+### 2026-10-22 测试轮（先测试，未扫 ARTEX）
+
+- 时间：2026-10-22T08:56:59+08:00 核对；套件 08:58:40 开始，09:17:38 结束。
+- HEAD：`f4ee94667a`；工作区当时干净。与 `origin/test-1/for-artex/enhance/ssa/parallel-unit-compile` 比较：ahead 10 / behind 1。落后的那一笔是远端 `2decc27e4a todo`（本地已改写为 `266a19ed94`）。这 10 笔没有 `Co-authored-by`。未推送。
+- 命令：`bash scripts/ssa-test.sh`，`YAKIT_HOME`/`TMPDIR` 在本 worktree `.db/ssa-test-20261022-0857`（`/tmp` 与 `/mnt/data` 同盘，已用 98%）。日志：该目录 `ssa-test.log`。
+- 脚本进程退出码：0。这不是全绿：`bash script` 不会执行 shebang 的 `-e`，包失败后仍继续。
+- 真实失败：
+  - `TestDataflowMemberGo/field_flows_through_package-level_variable`：期望 `Parameter-cmd`，实际 `""`。包级字段的零值常量在另一个函数里被写入后，topdef 仍停在常量上。
+  - `TestVerifiedRule/golang/CWE-942/cors/检测Golang_CORS配置错误漏洞(beego)`：`unsafe.go` 的 alert 符号表为空。重跑仍失败（exit 1，约 11.8s）。
+  - `./common/syntaxflow/sfanalysis`：脚本超时 20s，当时机器负载高。隔离重跑 exit 0，耗时 19.235s。
+- 修复：`common/yak/ssaapi/exclusive_z_top_defs.go`。常量成员只跟随其他函数里更新的同键写入，同函数内先读后写不改。复跑 `TestDataflowMemberGo` exit 0，0.254s。
+- `-race -count=1`（2026-10-22T09:41 至 09:47）：`ssa` 14.079s、`ssadb` 8.253s、`ssautil` 1.171s、`ssaapi` 47.042s、`ssaconfig` 1.100s，都 exit 0，无 DATA RACE。`go2ssa/... -count=1` exit 0（测试包 18.182s）。
+- beego 已查到的事实：`c.Ctx.Request.Header` 的类型仍是控制器结构体，该类型的方法 `Get` 是 `CorsVuln1Controller.Get`。`Header.Get("Origin")` 的 topdef 因此变成这个函数，到不了规则要的 `Parameter-c`，alert 为空。这不是本次 topdef 修复引入的，完整套件在修复前就失败。
+- 门禁：测试未全绿，ARTEX 未跑，六条门禁仍未通过，不 push。
 
 ## 9. OFBiz / Hue 专项 pprof 复核（2026-10-21）
 
