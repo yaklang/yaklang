@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前核验 HEAD：`fc28d378bb`（字节预算与释放回读，2026-10-22T18:53+08:00）。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
+- 当前代码提交：`4c0b822b37`（关系持久化/EOF区间/内存观测，2026-10-22T23:35+08:00）；本地go.mod含未提交的javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -16,7 +16,7 @@
 
 | 项目 | 状态 |
 |---|---|
-| 阶段 | **Hue 性能修复已提交，同输入重跑仍被 3GiB 护栏停在 review 67%**。不是完成样本。ARTEX 门禁未在本轮核销 |
+| 阶段 | **2A 验收进行中：Hue 必须 exit 0、四阶段 succeeded、墙钟≤1200s，3GiB available 护栏不变**。旧两次护栏停止均不通过（§10） |
 | 小项目（Go / ARTEX 821 文件快照） | **未达标**：R-9 同二进制三次 `ir_codes` 300176–300273（跨度 97），源区间 92434–92445 |
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
@@ -234,7 +234,8 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
 
 - 问题（已证实，见 §9.6）：2026-10-22 的 Hue 编译主线程停在
   `FlushInstructionSaver` 和 `SQLiteTx.Commit` 上，CPU 利用低，同一天先被
-  3GiB 护栏停在 review 67%。堆增长和 GC 占比是这段等待的结果，不是单独的泄漏证明。
+  3GiB 护栏停在 review 67%。当时同时观测到堆增长和 GC 开销，但没有证据证明它们
+  都是 DB 等待造成的；本轮 §10 另核对机器内存归因，不能把堆差写成泄漏或因果证明。
 - 根因（已证实，各有失败测试）：
   1. `Cache` 把记录包成 `*saveTask[D]` 后没有把 `WithSaveByteBudget` 传给 `Save`，
      32MB 上限被静默丢掉，批次只受行数限制。
@@ -254,6 +255,23 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   `ssa` 全包 12.993s exit 0；释放相关 `-race` 1.604s exit 0。
   没有 `--- FAIL`，没有 DATA RACE。
 - 随后项目运行：§9.6 的 `hue-rerun-20261022-1854`。没有跑完，不能把单测通过当成 Hue 已修好。
+
+### 2.11 `4c0b822b37` fix(ssa): preserve dirty relations and EOF source ranges
+
+- 9文件 +306/−29：`common/utils/memedit/editor.go` +24；`common/yak/ssa/database_cache_instruction.go` +24/−12；
+  `common/yak/ssa/ssadb/{code.go,offset.go}` 各+2/−2；`common/yak/ssaapi/pprof_collector.go` +19/−13；
+  新 `ssa/relation_persist_budget_test.go` 90行、`ssadb/source_range_eof_test.go` 43行、
+  `ssaapi/pprof_memory.go` 62行、`ssaapi/runtime_memory_test.go` 40行。
+- 已证根因、RED/GREEN、原始退出码、命令范围详见§10.2，关联ISSUE-019/020/021。
+  保留成员关系两向、显式UPDATE、EOF来源和正常异常诊断，不改GC/并发/资源护栏。
+- 相关12包全部取得全量通过记录，新增/释放定向race覆盖ssa/ssadb/ssaapi，exit0且无DATA RACE。
+  没有声称全语言脚本或ssaapi全量race通过。
+- yak构建：23:26:28–23:31:41+08:00，exit0，312.237s，未剥离符号；
+  `/mnt/data/scan-outputs/hue-2a-20261022-2207/yak`，sha256
+  `1d6c07c860aa4e02ea6af1e8ac6ea0dd6863bdded697fe226f316ff78b2d7e49`。
+  为满足pre-commit gate，二进制在提交前构建，Go内嵌VCS是d88756a325+modified；源码内容对应本提交+本地replace。
+  构建前后javajive Go源指纹一致，见`tests/build/javajive-{before,after}.json`。
+- 随后项目：§10.3，尚待全量≤1200s验收。go.mod本地replace未提交，未push。
 
 ---
 
@@ -631,7 +649,11 @@ review 67%（ISSUE-017）。下一步不是放宽护栏或开 datart/ofbiz，而
 | ISSUE-014 | 2026-10-21 11:1x | 显式 body 顺序 `Use→New→Method` 时静态调用退化为 `UndefinedMemberInValid`，反序正常 | 签名在 lazy body 内建立；固化后不回填 | 工作区已绿，未提交；ARTEX 未复跑 | — |
 | ISSUE-015 | 2026-10-21 12:1x | 多返回 `(T, error)` 工厂在声明期建签名后仍把接收者解成 `error` | `buildResult` 把每个返回槽都用键 0，后面的 `error` 覆盖第 0 返回 | 工作区已绿，未提交 | — |
 | ISSUE-016 | 2026-10-22 14:2x | 同二进制下结构体字段退化为 number `0`，`ParameterMember` 与 `UndefinedMemberInValid` 对调，外部类型位置随第一个引用文件漂移 | 后声明的具名类型被冻成 `any`；未知零值写成数字 `0`；虚拟类型记下引用处 range | 主项已修并在 R-9 验证：`.overflow` 恢复结构体，`Request` 锚点一致；PM/Undefined 对调仍有小量残留 | `c9293114ce` |
-| ISSUE-017 | 2026-10-22 18:15 | Hue `hue-release-4.11.0` 两次都在 review 67% 被 `MemAvailable<3GiB` 停掉，exit 2 | 字节预算丢失、释放回读已落盘块、谓词持锁已修；主线程仍串行等 `Flush`，活内存仍把机器打到护栏 | 开放。机制修复已绿，项目未跑完 | `fc28d378bb` |
+| ISSUE-017 | 2026-10-22 18:15 | Hue 两次在 review 67% 被 `MemAvailable<3GiB` 停掉，exit 2；现要求完整四阶段≤1200s | 原三处机制已修；机器 available 大幅下降主要来自同时运行的 Coremail（§10.1），Hue 自身关系持久化重复展开另见 019 | 开放；没有完整通过样本 | `fc28d378bb` |
+| ISSUE-018 | 2026-10-22 22:07 | Hue RSS 增0.639GiB但系统available降5.218GiB，旧报告归因缺失 | 已证：同期Coremail PID4141471 RSS增4.710GiB；两采样对齐误差≤约2.5s，差额约0.13GiB未逐页归属 | 历史主归因已闭合；新跑记录5秒top5/smaps/heap/系统cache | 运行诊断，无需改2B代码 |
+| ISSUE-019 | 2026-10-22 22:18 | 新增成员重新序列化已保存的owner整图；先叶子后owner时显式UPDATE被丢弃 | 已证：关系展开先DFS、后过滤已持久化记录，插入副本占据CodeID去重槽，遮住显式UpdateExisting根 | 已修，相关包与定向race通过；Hue待验收 | `4c0b822b37` |
+| ISSUE-020 | 2026-10-22 22:21 | Hue多条合法EOF引用报offset out of range，加载丢失该源码区间 | 已证：GetPositionByOffsetWithError按字符位置拒绝offset==length；持久化半开区间应允许EOF边界 | 四类RED→GREEN及race；超长IrOffset仍断言报错 | `4c0b822b37` |
+| ISSUE-021 | 2026-10-22 22:19 | 原runtime-stats缺HeapIdle/Inuse/Released，5分钟间隔无法解释最后2分钟 | 已证：字段测试失败，轻量采样端点404 | 定向GREEN及race；5秒外部采样器已自检 | `4c0b822b37` |
 
 ### 6.1 已修问题的回归发现记录
 
@@ -1082,3 +1104,75 @@ datart 和 ofbiz 都没有启动。
   二进制还带未提交修改，命令也不是这两次的 `code-scan -l python`。
 - 产物：两次都有独立 DB、六类内置 profile 和 300s 外部快照。
   新跑 `ssadb.db` 2.4G，WAL 64M。这是被 SIGQUIT 打断的库，不能当完整 IR 计数。
+
+## 10. 2A：Hue 全量 ≤20 分钟验收（2026-10-22 晚）
+
+### 10.1 历史约5GiB下降的归因（已证/剩余边界）
+
+核验基准时间：`2026-10-22T22:07:07+08:00`；后续记录 `22:36:42+08:00`。
+本轮证据根 `/mnt/data/scan-outputs/hue-2a-20261022-2207/`。
+
+| 对齐时刻（+08:00） | Hue RSS KiB | 同机 Coremail RSS KiB | MemAvailable KiB |
+|---|---:|---:|---:|
+| 19:27:31 | 8,759,840 | 9,226,936（19:27:29.588） | 8,606,956 |
+| 19:29:29 | 9,430,072 | 14,165,252（19:29:29.634） | 3,135,572 |
+| 增量 GiB | +0.639 | +4.710 | −5.218 |
+
+- Coremail 是 PID `4141471`，`materialize --debug /mnt/data/scan-outputs/coremail-java-recheck-20261022-1854 /home/wlz/Target/coremail`。
+  原始 `manifest.json` 显示 19:01:31.643526 启动；其 `memory.tsv` 每5秒记录 elapsed/RSS。
+  Hue 的 `rss.csv` 每2秒记录绝对时间。按最近时间对齐，两端点误差分别 −1.412s / +0.634s。
+  **无需重造历史 top5：另一个运行保留的同期独立采样已直接证明该进程增量。**
+- 证据：`analysis/memory-window-aligned.csv`；原始文件保持不变。
+  两进程RSS增量合计5.349GiB，与available降幅差约0.13GiB。RSS含共享映射、采样非严格同时、
+  available还考虑内核/可回收页，所以不能把相加当作逐页守恒；历史其余差额仍无法精确分类。
+- 结论：**主要是另一进程的resident memory增长，不是Hue约5GiB的隐藏span/mmap持有。**
+  不据此推断Hue自己没有驻留成本，也不把机器竞争从验收失败里扣掉。
+- 原理核验（同上时间基准）：[Linux proc官方文档](https://docs.kernel.org/filesystems/proc.html)
+  定义 `VmRSS=RssAnon+RssFile+RssShmem`，resident文件映射已计入RSS；MemAvailable是考虑页缓存/水位的估计。
+  [Go runtime MemStats源码](https://go.dev/src/runtime/mstats.go) 区分HeapIdle−HeapReleased（可归还但仍保留）
+  与HeapInuse−HeapAlloc（碎片上界），不能只拿HeapSys−HeapAlloc等同于实际RSS或泄漏。
+  已联网读取官方源文件；网页answer提取失败后用官方GitHub原始源码核验。
+
+### 10.2 定位、RED→GREEN 与运行约束
+
+- ISSUE-019：`TestRelationPersistSkipsSavedClosure` 证明新增叶子时重复拉入已落盘整图；
+  `TestRelationPersistKeepsExplicitUpdate/owner-first-false` 证明owner的真实UPDATE被关系INSERT副本吞掉。
+  `tests/red-relations/result.json` exit1，均是真实断言失败，不是编译错误。
+  修复只对关系-only邻居跳过已保存节点；所有显式根先登记，UpdateExisting保留；两向关系不删。
+- ISSUE-020：只读旧Hue DB发现 `amqp/connection.py` 的持久化 `end=26305`，源码恰为26305字符。
+  `TestPersistedSourceRangeAtEOF` 空/ASCII/尾换行/Unicode四类都RED（exit1）；
+  新增独立的源区间边界API允许精确EOF，不修改原字符位置API语义，EOF+1仍报错。
+- ISSUE-021：`TestRuntimeStatsExposeRetainedHeap` 缺字段RED，`TestPprofMemoryEndpoint` 404 RED；
+  增加只读轻量端点 `/debug/ssa/memory` 和runtime-stats字段，不强制GC，不改变任何GC策略。
+  包级定向GREEN：ssa 10.052s、ssadb 8.414s、ssaapi 0.507s，日志与退出码均0。
+- 首轮失败仍保留：`tests/regression/test.log` 中ssa包2分钟超时，栈在
+  `TestExactlyOnce_ReinsertAfterPersistExactlyOnce` 的 `sqlite3_close_v2`；不能记成GREEN。
+  同时段 `/proc/diskstats` 的sdc busy约100%、写await约769ms；5秒I/O采样本轮go test自身写168MB。
+  后续还出现ssadb/ssaapi/Python包超时。主动停止自己剩余测试进程组，并记录stopped.json（不伪造wrapper退出码）。
+  第二次`regression-prepared`先等构建writeback，9包通过；3包因准备条件仍不满足没有执行，整体exit1。
+  第三次只对测试可执行文件fsync后exec原参数（不做global sync、不改源码/用例/DB参数），补齐3包exit0：
+  ssaapi 45.327s、python/test 25.400s、ssaapi/test/python 20.088s。
+  合并两组已通过日志完整覆盖12包：memedit、dbcache、ssa、ssadb、ssautil、ssaapi、
+  python/parser、python2ssa、python/test、ssaapi/test/python、go2ssa、go2ssa/test。
+  命令统一由`scripts/ssa-test.sh -count=1 -p=1 -timeout=2m`进入；包级Go报告时间包含exec准备，
+  不能把这些数字当作纯测试逻辑CPU时间。
+  `race-focused-final`同样参数加`-race -run '^Test(RelationPersist|PersistedSourceRangeAtEOF|RuntimeStatsExposeRetainedHeap|PprofMemoryEndpoint|Release)'`，
+  ssa 19.700s、ssadb 4.974s、ssaapi 30.969s，exit0，0条DATA RACE。整条命令墙钟1048.715s主要含编译/链接，未提高测试超时。
+  完整命令/退出码见`tests/{prepared-results,final-results}.json`，覆盖核对见`analysis/verification.json`。
+- 本地依赖：用户22:30指令要求 `go.mod` 保持未提交的
+  `replace github.com/yaklang/javajive => /home/wlz/Developer/work/javajive-coremail-fix`。
+  `go list -m -json` 已确认；不等待远端，不修改2B源码。构建/运行记录2B HEAD、dirty状态与Go源指纹。
+- 验收：exit0、collect/inspect/review/analyze全部succeeded、墙钟≤1200s、available≥3GiB。
+  源码 `syntaxflow_scan/stage.go` 的实际四阶段是collect/inspect/review/analyze；编译包含在review，
+  report输出和collector收尾计入CLI总墙钟，不能当第五阶段或从1200s预算中剔除。
+  run的5秒 `memory.jsonl` 同时保留RSS/RssAnon/RssFile、smaps_rollup与文件映射、
+  HeapAlloc/Sys/Idle/Inuse/Released、MemAvailable/MemTotal/Cached/Buffers/SReclaimable及其他进程RSS top5。
+  保留原6类pprof和300秒外部快照；内存护栏独立于慢profile下载，采样不阻塞护栏。
+  不调整GOGC/GOMEMLIMIT/并发/超时；不以缩短到护栏的墙钟作为加速。
+
+### 10.3 完整运行记录
+
+2026-10-22T23:35:08+08:00：回归、race、本地依赖构建已过。准备启动
+`/mnt/data/scan-outputs/hue-2a-20261022-2207/hue-accept-01/`，使用§2.11二进制；
+此行仅为启动前记录，不是成功或实际开始时间。实际命令/环境/HEAD/本地replace/input manifest
+由该run的`launch.json`记录；结束后追加exit、分阶段耗时、总墙钟、RSS峰、最低available与≤1200s判定。
