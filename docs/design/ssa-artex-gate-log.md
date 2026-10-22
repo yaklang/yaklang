@@ -1250,4 +1250,11 @@ hue-accept-02（`8f39b98a9f` / 文档 `4fefa08065`，二进制
 
 ISSUE-023（已证，修复提交 `7c75b66ff0`，Hue 重跑未结束）：编译插入要同时维护十几棵非唯一索引。同一插入只留 UNIQUE 时写入是全套二级索引的 1/2.25（`analysis/pragma_amp_bench.py` 后的索引对照，40 万行：full 446.8MiB / 22.35s，unique-only 198.4MiB / 12.8s）。编译开始摘下这些索引的 CREATE 语句，结束后按原 DDL 建回；UNIQUE 不动。RED 见 `tests/red-suspend-indexes.log`（未定义函数，编译失败），GREEN 见 `tests/green-suspend-indexes.log`（ssadb 0.460s exit 0）。
 
-hue-idx-01（进行中，不是结论）：二进制 `/mnt/data/scan-outputs/hue-2a-20261022-2207/yak-idxdefer`，sha256 `e136ed2bc6beeb8f337594897ab600ab90c7e5d0ffd456df3b384d35a27c04f9`，对应提交 `7c75b66ff0` 加未提交的本地 javajive replace。库在 `/mnt/data/scan-outputs/hue-2a-20261022-2207/hue-idx-01/ssadb.db`（sdc）。启动 2026-10-23T03:59:11+08:00，PID 860998。启动前 MemAvailable 26,537,692KiB，无大型竞争进程。结束后再写 exit、墙钟、四阶段、RSS、最低 available。未通过。
+hue-idx-01（`7c75b66ff0`，二进制 sha256 `e136ed2bc6beeb8f337594897ab600ab90c7e5d0ffd456df3b384d35a27c04f9`，库在 sdc）：
+- 开始 2026-10-23T03:59:11+08:00，PID 860998。exit_code=0。wall_seconds=2447.504（40.8 分钟），超过 1800，也超过 1200。未通过时间门。
+- 四阶段全部 succeeded：collect 0 / inspect 99,335ms（595 规则，7306 风险）/ review 2,153,697ms（28 规则，42392 风险）/ analyze 81,851ms（348 规则，2270 风险）。
+- 昨天成功样本是 inspect 7277、review 42392、analyze 2288。review 风险数相同，analyze 差 18，inspect 差 29。不是规则被跳过。
+- peak_rss_kib=18,772,836（17.9GiB）。min_available_kib=6,111,592（5.83GiB）。guard=null。没有撞 3GiB 护栏。
+- 04:01:37 摘下 33 个二级索引。04:37:17 用 3m35.96s 按原 DDL 建回。最终库 5666MiB。进程写入约 29.5GiB，比 NVMe 对照的 46.4GiB 少，但 sdc 仍把 review 拉到 2154s（昨天 NVMe 上 review 1033s）。
+- 控制台有 1 次被接住的 panic：`lazy builder panic`，`avro/txipc.py` 的 try 语句在 `EmitErrorCatch` 空指针。调用栈在 Python 语法构建，不经过索引。进程继续，exit 仍是 0。昨天成功日志里的 “panic” 只是注释和名为 panic 的调用，没有这个空指针。这次不能写成全程无 panic。
+- 结论：第一次在 sdc 上跑完且 exit 0，但 2447s 不合格。二级索引推迟把写入从约 7.3KB/行降到约 4.2KB/行，不够进 30 分钟。
