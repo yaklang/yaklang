@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前核验 HEAD：`511b63174c`（导入点 range 修正，2026-10-22T17:04+08:00）；R-9 扫描用的是 `c9293114ce`，最近一次 ARTEX 扫描门禁仍是 R-9 的 `c9293114ce`
+- 当前核验 HEAD：`fc28d378bb`（字节预算与释放回读，2026-10-22T18:53+08:00）。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -16,14 +16,14 @@
 
 | 项目 | 状态 |
 |---|---|
-| 阶段 | **用户指定 OFBiz / Hue 性能诊断**；ARTEX 稳定性门禁未在本轮核销 |
+| 阶段 | **Hue 性能修复已提交，同输入重跑仍被 3GiB 护栏停在 review 67%**。不是完成样本。ARTEX 门禁未在本轮核销 |
 | 小项目（Go / ARTEX 821 文件快照） | **未达标**：R-9 同二进制三次 `ir_codes` 300176–300273（跨度 97），源区间 92434–92445 |
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-22T16:13:24–16:36:39+08:00，R-9 `ir-state-20261022-1609`。三次 exit 0，无 `database is locked`。门禁未过，未推送。 |
+| 最近一次运行 | 2026-10-22T18:58:30–19:29:30+08:00，Hue `hue-rerun-20261022-1854`。exit 2，wall 1859.9s，`MemAvailable<3GiB`。review 停在 67%。无 `database is locked`。未推送。 |
 | 最近一次确定性结论 | 2026-10-22T16:36+08:00：`overflowState` 已恢复结构体类型，`Request` 锚点三次一致；结构计数跨度 262→97，Undefined 跨度 112→34。剩余差异集中在包级常量就绪顺序、闭包 FreeValue 继承和无源码合成函数桶。 |
-| 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016（见 §6）。016 的确定性回归已绿，ARTEX 未复跑 |
+| 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016 / 017（见 §6）。016 的确定性回归已绿，ARTEX 未复跑。017：Hue 仍未跑完 |
 
 ### 0.1 各语言门禁状态
 
@@ -229,6 +229,31 @@ mutex / block / allocs / runtime / db-stats 全部证据。profile 是后续优�
   包仍是 `ok`。这一次覆盖了修复后的代码（含 Java range 修正）。
   `ssa`/`go2ssa` 全量 `-race`：exit 0（ssa 13.597s、go2ssa 1.049s，0 条 DATA RACE）。
   仍未跑：`ssadb`/`ssaapi` 全量 `-race`。
+
+### 2.10 `fc28d378bb` perf(ssa): keep instruction batches inside the byte budget
+
+- 问题（已证实，见 §9.6）：2026-10-22 的 Hue 编译主线程停在
+  `FlushInstructionSaver` 和 `SQLiteTx.Commit` 上，CPU 利用低，同一天先被
+  3GiB 护栏停在 review 67%。堆增长和 GC 占比是这段等待的结果，不是单独的泄漏证明。
+- 根因（已证实，各有失败测试）：
+  1. `Cache` 把记录包成 `*saveTask[D]` 后没有把 `WithSaveByteBudget` 传给 `Save`，
+     32MB 上限被静默丢掉，批次只受行数限制。
+  2. 批量释放作用域时 `GetBasicBlockByID` 回读已经落盘的基本块。
+     回读造不出编译期 `ScopeTable`，反而把 IR 和成员图装回内存。
+  3. residency 的 `skipEviction` 在 `c.mu` 里执行，谓词可以重入这张表。
+- 修复：字节预算按 `task.data` 计量后再交给 `Save`；释放只看
+  `residentInstruction`，不再回读已溢出的块；谓词先取快照、锁外判断、回锁复核 generation。
+  没有改 ttlcache，没有放宽护栏、并发或超时。
+- 文件：6 个，+304/−59。`cache.go`、`databasex.go`、
+  `database_cache_instruction.go`、`scope_value_release.go`，加
+  `hue_regression_test.go`、`hue_release_regression_test.go`。
+- 测试（日志在 `/mnt/data/scan-outputs/hue-perf-fix-20261022-1800/tests/`，按日志判定）：
+  RED 两份都是断言失败（`red-dbcache.log` 字节 `"12" <= "10"` 失败，
+  五个谓词子测试在锁内；`red-ssa-release.log` 回读计数 1）。
+  GREEN：`dbcache` 全包 4.911s exit 0；`dbcache -race` 6.118s exit 0；
+  `ssa` 全包 12.993s exit 0；释放相关 `-race` 1.604s exit 0。
+  没有 `--- FAIL`，没有 DATA RACE。
+- 随后项目运行：§9.6 的 `hue-rerun-20261022-1854`。没有跑完，不能把单测通过当成 Hue 已修好。
 
 ---
 
@@ -570,6 +595,11 @@ func Use() { s := New(); s.Value() }
 
 ## 5. 待办（按顺序）
 
+当前（2026-10-22T19:33+08:00）：Hue 三处确定性修复已提交，同输入重跑仍被护栏停在
+review 67%（ISSUE-017）。下一步不是放宽护栏或开 datart/ofbiz，而是继续查
+主线程串行 `Flush`/`Commit` 和活对象为什么在 67% 仍然把机器可用内存打到 3GiB。
+下面 1–6 是更早的 ARTEX 签名顺序待办，没有被本轮核销。
+
 1. 已完成：扩展 RED（指针/值/多返回/命名多返回工厂 × 正反 body 顺序；跨包跨文件提前 import 两种文件顺序）并保存失败输出。
 2. 已落到工作区、未提交：声明绑定阶段一次性建签名（不提前构建 body）；Tuple 结果槽用位置键；lazy 候选按源位置排序。
 3. 当前阻塞：重跑被 SQLite 锁打败的 `Test_InterfaceMethodArgumentTypeCheckRegression`，区分环境竞争与产品回归；然后跑 go2ssa 全包、既有新回归、`-race`（`ssa`/`ssautil`/`ssaapi`/`go2ssa/test`）。
@@ -601,6 +631,7 @@ func Use() { s := New(); s.Value() }
 | ISSUE-014 | 2026-10-21 11:1x | 显式 body 顺序 `Use→New→Method` 时静态调用退化为 `UndefinedMemberInValid`，反序正常 | 签名在 lazy body 内建立；固化后不回填 | 工作区已绿，未提交；ARTEX 未复跑 | — |
 | ISSUE-015 | 2026-10-21 12:1x | 多返回 `(T, error)` 工厂在声明期建签名后仍把接收者解成 `error` | `buildResult` 把每个返回槽都用键 0，后面的 `error` 覆盖第 0 返回 | 工作区已绿，未提交 | — |
 | ISSUE-016 | 2026-10-22 14:2x | 同二进制下结构体字段退化为 number `0`，`ParameterMember` 与 `UndefinedMemberInValid` 对调，外部类型位置随第一个引用文件漂移 | 后声明的具名类型被冻成 `any`；未知零值写成数字 `0`；虚拟类型记下引用处 range | 主项已修并在 R-9 验证：`.overflow` 恢复结构体，`Request` 锚点一致；PM/Undefined 对调仍有小量残留 | `c9293114ce` |
+| ISSUE-017 | 2026-10-22 18:15 | Hue `hue-release-4.11.0` 两次都在 review 67% 被 `MemAvailable<3GiB` 停掉，exit 2 | 字节预算丢失、释放回读已落盘块、谓词持锁已修；主线程仍串行等 `Flush`，活内存仍把机器打到护栏 | 开放。机制修复已绿，项目未跑完 | `fc28d378bb` |
 
 ### 6.1 已修问题的回归发现记录
 
@@ -1018,3 +1049,36 @@ Hue 完整运行：
 本轮无产品源码修改、无新测试/benchmark、无新扫描。上述收益均区分已测热点和待验证方案；后续只有同输入、同参数、不同二进制的独立run才用于量化收益。
 
 外部原理依据（本机时间核验基准 `2026-10-21T19:58:06+08:00`）：[Go官方GC指南](https://go.dev/doc/gc-guide)（allocation rate / live heap / CPU取舍），[SQLite官方prepared statement生命周期](https://sqlite.org/c3ref/stmt.html)（bind/step/reset复用）。搜索服务429后改为直接读取官方页；不以未核实的版本/配置建议下结论。
+
+### 9.6 2026-10-22 Hue 两次运行（护栏停止，都不是完成样本）
+
+核验时间 `2026-10-22T19:33:54+08:00`。输入都是
+`/home/wlz/Target/irify-20261021/hue-release-4.11.0`，语言 python。命令形状相同：
+`yak code-scan -t <hue> -l python --database <run>/ssadb.db --format irify --output <run>/report/hue --no-save-risk --debug <run> --log-level info`。
+环境：`YAKIT_HOME`、`TMPDIR`、`GOTMPDIR` 指向各 run，`YAK_DIAGNOSTICS_LOG_LEVEL=trace`，
+`GOWORK=off`，`GOCACHE=/mnt/data/cache/go-build`。没有改 `GOMAXPROCS`，没有放宽 3GiB 护栏。
+datart 和 ofbiz 都没有启动。
+
+| 运行 | 代码 | 二进制 sha256 | 结果 |
+|---|---|---|---|
+| `irify-20261022-1715/hue` 17:16:03–18:15:42 | `3468dc20cf` | `51d8bc55c015f606872cc132e9c09443a0bbc5fc69183c6d3e259151dab8fe96` | exit 2，wall 3578.91s，RSS 峰 13,122,972 KiB，最低可用 2,979,092 KiB，护栏。最后一条指令保存 batch 221，persisted 2,870,330，单批最慢 29.21s |
+| `hue-rerun-20261022-1854/hue` 18:58:30–19:29:30 | `fc28d378bb` | `afaa6e651a95400889dfe16c663d7084b92f6dc2dfb407bd81d91b1d9fb7e4e2` | exit 2，wall 1859.9s，RSS 峰 9,684,804 KiB，最低可用 3,135,572 KiB，护栏。最后一条指令保存 batch 164，persisted 2,005,047，单批最慢 49.23s |
+
+- 两次都是 `guard=MemAvailable<3GiB`、`fatal=false`，日志里没有 `database is locked` 和 panic。
+  控制台最后都是「语义检测 (review) stage=67% overall=50%」。
+  新二进制 `yak version --json`：`BuildTime` `2026-10-22 18:58:16 +0800`，`GitHash` `-`，
+  `GoVersion` `go1.27.3-X:nodwarf5`，`Version` `dev`。代码身份以 git `fc28d378bb` 为准，不以 `GitHash=-` 为准。
+- 已证实的差异：同输入、同护栏下，后一次 RSS 峰从 12.51GiB 降到 9.24GiB，
+  墙钟从 3579s 降到 1860s。这只说明更早碰到护栏，不说明编译能跑完，也不能换算成加速倍数。
+  指令保存的最慢一批从 29.21s 变成 49.23s（batch 159，records 7570，persisted 1,973,994）。
+  中位数 3.56s 对 4.43s，没有变快。
+- 已证实的剩余卡点：5 分钟外部栈里，主 goroutine 仍在
+  `Save.Flush` ← `FlushInstructionSaver` ← `compileBatchCleanup.run` 上收包等待。
+  19:18 的内置 debug2 则在 `buildCompileUnitPipeline` 的 channel receive。
+  串行刷盘没有消失。
+- 待验证：最后两分钟 RSS 只从 8555MiB 到 9209MiB，MemAvailable 却从 8381MiB 掉到 3062MiB。
+  这段可用内存下降大于本进程 RSS 增量，当时没有抓住其他进程，不能把原因安到某个具体程序。
+- 不能和 2026-10-21 的 1306s、exit 0 样本直接比加速比。那次 HEAD 记录是 `bcd03c0918`，
+  二进制还带未提交修改，命令也不是这两次的 `code-scan -l python`。
+- 产物：两次都有独立 DB、六类内置 profile 和 300s 外部快照。
+  新跑 `ssadb.db` 2.4G，WAL 64M。这是被 SIGQUIT 打断的库，不能当完整 IR 计数。
