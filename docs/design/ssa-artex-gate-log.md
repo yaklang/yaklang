@@ -6,7 +6,7 @@
 
 - 分支：`test-1/for-artex/enhance/ssa/parallel-unit-compile`
 - Worktree：`/home/wlz/Developer/yaklang-workspace/test-1-for-artex-enhance-ssa-parallel-unit-compile`
-- 当前代码提交：`d07ea5fe5e`（蓝图成员按指令 ID 替换，2026-10-23T07:14+08:00）。本地 go.mod 仍只有未提交的 javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
+- 当前代码提交：性能代码停在 `d07ea5fe5e`（蓝图成员按指令 ID 替换，2026-10-23T07:14+08:00）；其后只有文档提交。本地 go.mod 仍只有未提交的 javajive replace。ARTEX 门禁仍是 R-9 的 `c9293114ce`，本轮没有复跑 ARTEX。
 - 推进顺序（硬约束）：**功能修好 → 小项目达到预期 → 大项目**。不跳步、不并行抢跑。
 - 状态约定：**已证实**＝有可复现命令/夹具或直读产物支撑；**待验证**＝仅推断或样本不足。
 
@@ -21,7 +21,7 @@
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-23T07:16–07:58 Hue `hue-bp-01` exit 0、四阶段 succeeded，墙钟 2509.952s。比 2127s 和 2315s 都慢。未过 1800s，也未过 1200s。见 §10.4。未推送。 |
+| 最近一次运行 | 2026-10-23T07:16–07:58 Hue `hue-bp-01` exit 0、四阶段 succeeded，墙钟 41m 50s（2509.952s）。比 35m 27s 和 38m 35s 都慢。未过 30m，也未过 20m。见 §10.4–10.5。未推送。 |
 | 最近一次确定性结论 | 2026-10-22T16:36+08:00：`overflowState` 已恢复结构体类型，`Request` 锚点三次一致；结构计数跨度 262→97，Undefined 跨度 112→34。剩余差异集中在包级常量就绪顺序、闭包 FreeValue 继承和无源码合成函数桶。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016 / 017（见 §6）。016 的确定性回归已绿，ARTEX 未复跑。017：Hue 仍未跑完 |
 
@@ -1291,3 +1291,33 @@ hue-bp-01（代码 `d07ea5fe5e`，启动时 HEAD 是只改文档的 `5ba0b77c57`
 - ir_types 按 string 聚合：`string` 1,394,895、`number` 888,812、`any` 608,949、`[]any` 122,336、`null` 105,050、`boolean` 54,615。这 6 种占 3.47M 行里的 3.17M。不同 string 只有 81,891 种。行是重复的，但现有测试要求可变基本类型保持各自的 id（`TestTypeStringsSharedInMemoryAndDatabase`），不能直接并成一个对象。
 - 未通过。2510s 比 hue-cache-01 的 2127s 慢 383s，比 hue-wal400-01 的 2315s 慢 195s。蓝图索引没有改变写入量。t+19min 已持久化 369 万条，同一时刻的 wal400 是 408 万条。
 - 64KiB 页对 4KiB 页的同盘小插入（40 万行，数据能进页缓存）检查点都是 6.6s / 88MiB，没有差异。不改页大小。SQLite 文档：页大小必须是 512–65536 的 2 的幂，只在建库前生效（https://sqlite.org/pragma.html ，核对时间 2026-10-23T08:04+08:00）。wal_autocheckpoint 的单位是页（https://sqlite.org/c3ref/wal_autocheckpoint.html）。
+
+### 10.5 2026-10-23T11:11 只读审计：落库时机、磁盘、剩余瓶颈
+
+核对时间 2026-10-23T11:11:50+08:00。本节没有新扫描、压测或写库。脚本与原始表在 `/mnt/data/scan-outputs/hue-2a-20261022-2207/analysis/status-20261023-105956/`。耗时按最近整秒写成 `xxm xxs`，括号内保留日志原值。
+
+落库不是整个项目编完再一次插入，也不是每个 unit 的函数体刚构建完就独立提交：
+
+- unit 是 SCC。一个编译批次里多个 SCC 按依赖并行构建（`executeCompileUnitBatch`）。构建结束后，`compileBatchCleanup.run` 才对这一批的全部 unit key 调一次 `FlushCompileUnit`，然后 `FlushInstructionSaver` 和 `FlushAuxSavers`。这是批次屏障，不是逐 unit 屏障。
+- 批内只有一个条件提前刷盘：非增量编译时，某个 unit 的 deferred 回调发现常驻指令超过 100000，就对该 unit 调 `FlushCompileUnit`（`ssa_compile_fs.go`）。
+- `FlushCompileUnit` 走 `MarkDirtyAsync`，编译线程入队后返回。真正堵住编译线程的是随后的 saver / aux 屏障。SQLite 仍是单写者（https://sqlite.org/wal.html，本轮直连核对）。
+- hue-bp-01：45 次编译屏障，屏障行的 units 合计 1514；保存侧 380 个 SQL 批次，平均 14276 条。进入 `f5_save_db` 时已持久化 5,074,609 / 5,412,150，剩余 337,541；最终保存 07:44:31–07:49:33，即 05m 02s。write_ops=5,425,087，unchanged_skipped=0。大多数记录只写一次，不是把 540 万行攒到结尾再插。
+- 构建本身很短：同一日志里 pipeline cost 合计 00m 57s，prehandler 合计 00m 27s。墙钟在等落库，不在等语法构建。把屏障从“一批”改成“每个 unit”不会减少要写的字节；在单写者和慢盘上，更多小事务通常增加提交次数。
+
+磁盘（只读，2026-10-23T11:07:19+08:00 的 `smartctl -x /dev/sdc`）：
+
+- `/mnt/data` 是 `/dev/sdc`，型号 SSD HEORIADY 1TB，固态盘，不是机械盘。SATA 3.0，当前链路 6.0 Gb/s；写缓存开、读预读关；调度器 mq-deadline；逻辑/物理扇区 512。本次启动的内核日志没有 sdc 的 I/O error 或 EXT4-fs error。ata5/ata6 link down 是空口，sdc 在 ata3。
+- SMART 总评 PASSED。设备不在 smartctl 7.5/5706 库里，属性名是猜测，不能把 ID 181 的 raw 48113863 当成 4800 万次编程失败。可信的是 Device Statistics：通电 1688 小时，逻辑扇区写入 34,384,002,049（约 16396 GiB / 16.01 TiB），写命令 309,516,823，平均约 56 KiB；不可纠正错误 0，接口 CRC 0，ICRC 0，耐久度已用 2%，保留空间归一值 99，重映射 0，温度 40°C。短自检在 1546 小时和 1640 小时完成且无错误。
+- 已证明的是慢，不是 SMART 失败。同盘 `dd oflag=direct` 256MiB 是 14.2MB/s，4KiB dsync 是 894kB/s。正常 SATA SSD 的顺序写应远高于这个数；原因还没有拆到主控、固件或盘体。fstrim.timer 上次触发是 2026-10-19，下次是 2026-10-26，审计时没有在跑，不能把这次慢归给正在执行的 TRIM。
+- hue-bp-01 的 sdc 计数器是整盘的，不只是扫描进程：41m 48s 写 21.28 GiB，8.69 MiB/s，写完成等待 62ms，忙碌 71%，加权队列 6.38。进程 `write_bytes` 22.76 GiB。三段：构建加屏障 25m 24s 写 14.37 GiB（均写 253 KiB，等待 170ms）；最终保存 04m 57s 写 2.47 GiB（均写 18 KiB，忙碌 93%，等待只有 11ms）；索引重建 05m 21s 写 3.35 GiB、读 4.42 GiB（等待 118ms）。最终保存是小写，不是顺序大写。
+- 按已测的 14.2MB/s 顺序直写，21.28 GiB 也要 25m 34s，进不了 20m（20m 只能写约 16.6 GiB）。30m 上限约 25.0 GiB，当前写入量只有有效速度从 8.69 MiB/s 提到接近直写速度才有机会。所以先要压字节和把小写改成更接近顺序的写，不能靠再扫一次 CPU 热点。
+
+剩余瓶颈（hue-bp-01，按墙钟；此前最好的完整跑仍是 hue-cache-01 的 35m 27s）：
+
+1. 45 次批次屏障合计 19m 31s：flush_inst 09m 55s，flush_aux 08m 43s，release_ordinary 00m 44s。07:31 的 30s CPU 样本有 66.80s（223%），前面是 `runtime.step`、`spanClass.sizeclass`、`scanObjectsSmall`，不是蓝图扫描。同一刻 f5 入口 heapAlloc 10683MB、heapObjects 1.084 亿、numGC 1990。
+2. 最终保存 05m 02s。07:45 的 30s CPU 只有 1.02s，其中 `runtime.cgocall` 占 0.53s。进程在等 SQLite，不是 Go 算法占满核。
+3. 二级索引建回 05m 25s。07:50 的 30s CPU 只有 20ms，堆在 `database/sql` 读行和 `runtime.cgocall`。
+4. 构建与预处理合计约 01m 24s，不是这次墙钟的主因。
+5. ir_types 的 347 万行里有 317 万行是 6 种重复基本类型。现有测试要求可变基本类型保持各自 id，不能直接并成一个对象。
+
+未过门。下一刀必须减少设备写入或把现有小写改得更接近已测的顺序速度；再做一次不改 SQLite 字节的 CPU 优化，不会把 41m 50s 拉进 30m。
