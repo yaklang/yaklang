@@ -21,7 +21,7 @@
 | 大项目（Java/PHP/Python/Go/C） | 已执行用户指定的 OFBiz / Hue 专项运行（§9），不作为多语言门禁通过证据 |
 | yaklang 全量自扫描 | **未启动**（门禁禁止） |
 | 语言门禁体系 | 仅完成 A 线；B 的语言能力盘点与统一入口**未实现**，只做了口径设计 |
-| 最近一次运行 | 2026-10-23T06:13–06:52 Hue `hue-wal400-01` exit 0、四阶段 succeeded，墙钟 2314.857s，超过 1800s 也超过 1200s。未通过。见 §10.4。未推送。 |
+| 最近一次运行 | 2026-10-23T07:16–07:58 Hue `hue-bp-01` exit 0、四阶段 succeeded，墙钟 2509.952s。比 2127s 和 2315s 都慢。未过 1800s，也未过 1200s。见 §10.4。未推送。 |
 | 最近一次确定性结论 | 2026-10-22T16:36+08:00：`overflowState` 已恢复结构体类型，`Request` 锚点三次一致；结构计数跨度 262→97，Undefined 跨度 112→34。剩余差异集中在包级常量就绪顺序、闭包 FreeValue 继承和无源码合成函数桶。 |
 | 未解决高优先级问题 | ISSUE-006 / 007 / 008 / 009 / 010 / 011 / 012 / 015 / 016 / 017（见 §6）。016 的确定性回归已绿，ARTEX 未复跑。017：Hue 仍未跑完 |
 
@@ -1279,4 +1279,15 @@ hue-wal400-01（`ce0d001015`，wal_autocheckpoint=100000，二进制 sha256 `83e
 - 已证明的慢点不在 Go 的蓝图扫描：06:31 的 30s CPU 只有 43.41s 样本（1.4 核），其中 gcDrain 累计 62%；同一时刻的保存 goroutine 堆在 `sqlite3_step` 的事务提交。索引重建期间（06:46）CPU 样本只有 30ms/30s，在等磁盘。db.log 里超过阈值的读：ir_codes 347 次合计 231.9s（均 668ms）、ir_offsets 186 次合计 118.4s（均 637ms）。EXPLAIN 确认这些读走 UNIQUE 索引，不是全表扫描；慢是磁盘队列，不是缺索引。
 - 补正：hue-cache-01 文档里的「屏障合计 563s」是持续时间解析错误。按 Go 复合 duration 重算，该跑 barrier 合计 913.4s（flush_inst 524.4s、flush_aux 333.9s）。wal400-01 同口径是 973.2s（flush_inst 532.7s、flush_aux 385.4s）。写入本身就已经接近 15 分钟。
 
-`d07ea5fe5e`（蓝图成员按指令 ID 替换）：针对更早一份 CPU 样本里 `replaceBlueprintFieldReference` 占 14.33% 的全表扫描。RED 是无关成员 GetId 次数 512≠0（`tests/blueprint-red/test.log`，exit 1）。GREEN：定向 6.658s、相关包全量（ssa 17.409s、ssadb 22.457s、ssautil 0.828s、ssaapi 32.636s、python/parser 7.983s、python2ssa 2.433s、python/test 36.906s、ssaapi/test/python 13.402s、go2ssa 1.439s、go2ssa/test 34.217s）、定向 -race 18.064s、yak 构建 36.384s，全部 exit 0，无 DATA RACE。二进制 `/mnt/data/scan-outputs/hue-2a-20261022-2207/yak-blueprint-index` sha256 `939e2ad2d0d217a335701d76a0e14ede4384bad28a89b2bc120fb9752aa26e97`。这一刀不改 SQLite 写入，不能当成已经进入 1800s。下一步才用这份二进制在 sdc 上按与 hue-wal400-01 相同的 flags 模式重跑（`hue-bp-01`），结果未出。
+`d07ea5fe5e`（蓝图成员按指令 ID 替换）：针对更早一份 CPU 样本里 `replaceBlueprintFieldReference` 占 14.33% 的全表扫描。RED 是无关成员 GetId 次数 512≠0（`tests/blueprint-red/test.log`，exit 1）。GREEN：定向 6.658s、相关包全量（ssa 17.409s、ssadb 22.457s、ssautil 0.828s、ssaapi 32.636s、python/parser 7.983s、python2ssa 2.433s、python/test 36.906s、ssaapi/test/python 13.402s、go2ssa 1.439s、go2ssa/test 34.217s）、定向 -race 18.064s、yak 构建 36.384s，全部 exit 0，无 DATA RACE。二进制 `/mnt/data/scan-outputs/hue-2a-20261022-2207/yak-blueprint-index` sha256 `939e2ad2d0d217a335701d76a0e14ede4384bad28a89b2bc120fb9752aa26e97`。
+
+hue-bp-01（代码 `d07ea5fe5e`，启动时 HEAD 是只改文档的 `5ba0b77c57`，flags 模式，库在 sdc）：
+- 开始 2026-10-23T07:16:36.901831+08:00，PID 1191048。结束后 exit_code=0，wall_seconds=2509.952。四阶段 succeeded：collect 0 / inspect 95,201ms（595 规则，7226 风险）/ review 2,200,792ms（28 规则，42392 风险）/ analyze 107,095ms（348 规则，2264 风险）。review 风险数仍是 42392。
+- peak_rss_kib=20,245,228（19.3GiB）。min_available_kib=6,669,672（6.36GiB）。guard=null。fatal=false。
+- 07:18:32 摘下 33 个索引，07:54:59 用 5m25.26s 建回。指令写入 write_ops=5,425,087，unique_persisted=5,412,150，unchanged_skipped=0。几乎没有重复更新。
+- 45 次编译屏障合计 flush_inst 594.5s、flush_aux 523.3s、总等待 1171s。这段等待已经是构建覆盖不掉的残差。
+- 本进程写出 24.4GiB，sdc 在这段里多写了 21.28GiB，最终库 5.6GiB。放大约 3.8 倍。有效写速 8.7MB/s，低于同盘顺序直写 14MB/s。
+- dbstat（页 4096）：ir_codes 表 1.90GiB（5,425,087 行），ir_types 624MiB（3,471,099 行），ir_offsets 357MiB，ir_indices 292MiB。唯一索引 ux_ir_codes 268MiB、ux_ir_offsets 223MiB、ux_ir_types 172MiB。二级索引合计约 1.67GiB，就是那 5m25s。
+- ir_types 按 string 聚合：`string` 1,394,895、`number` 888,812、`any` 608,949、`[]any` 122,336、`null` 105,050、`boolean` 54,615。这 6 种占 3.47M 行里的 3.17M。不同 string 只有 81,891 种。行是重复的，但现有测试要求可变基本类型保持各自的 id（`TestTypeStringsSharedInMemoryAndDatabase`），不能直接并成一个对象。
+- 未通过。2510s 比 hue-cache-01 的 2127s 慢 383s，比 hue-wal400-01 的 2315s 慢 195s。蓝图索引没有改变写入量。t+19min 已持久化 369 万条，同一时刻的 wal400 是 408 万条。
+- 64KiB 页对 4KiB 页的同盘小插入（40 万行，数据能进页缓存）检查点都是 6.6s / 88MiB，没有差异。不改页大小。SQLite 文档：页大小必须是 512–65536 的 2 的幂，只在建库前生效（https://sqlite.org/pragma.html ，核对时间 2026-10-23T08:04+08:00）。wal_autocheckpoint 的单位是页（https://sqlite.org/c3ref/wal_autocheckpoint.html）。
