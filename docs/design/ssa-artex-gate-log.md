@@ -1321,3 +1321,16 @@ hue-bp-01（代码 `d07ea5fe5e`，启动时 HEAD 是只改文档的 `5ba0b77c57`
 5. ir_types 的 347 万行里有 317 万行是 6 种重复基本类型。现有测试要求可变基本类型保持各自 id，不能直接并成一个对象。
 
 未过门。下一刀必须减少设备写入或把现有小写改得更接近已测的顺序速度；再做一次不改 SQLite 字节的 CPU 优化，不会把 41m 50s 拉进 30m。
+
+### 10.6 空库编译摘下 ir_codes 身份索引（代码已提交，Hue 未验证）
+
+2026-10-23T11:32+08:00，在本机 NVMe 的 `.db/order-bench` 上用 SQLite WAL、`synchronous=NORMAL`、`cache_size=-1024`、每 16384 行提交，插 20 万行：
+
+- `code_id` 全局有序：WAL 29.8MiB，0.22s。
+- 打乱顺序、每个提交内部再排序：WAL 47.7MiB。排序没有减少字节，因为每一批仍然撒在整个键空间上。
+- 打乱顺序且保持唯一索引：WAL 48.6MiB，0.52s。
+- 插入时不建唯一索引，结束后一次 `CREATE UNIQUE INDEX`：WAL 30.0MiB（插入 27.4 + 建索引 2.6），0.16s + 0.10s。
+
+这是 WAL 字节，不是 sdc 墙钟。hue-bp-01 的 `code_id` 不按插入顺序增长（`id=1` 的 `code_id=893`，`id=5420000` 的 `code_id=3050478`），所以唯一索引在维护期间是随机写。
+
+代码只在 `ir_codes` 为空时摘 `ux_ir_codes_program_code`。已有行的共享库不摘，避免其他程序失去 `code_id` 查找。插入成功并提交后，把 sqlite rowid 记在按 `code_id` 寻址的表里；编译期点查和批量读取走主键。编译结束、二级索引恢复之前把这条唯一索引建回。测试：`TestSuspendIrCodeIdentityIndexOnEmptyTable`、`TestSuspendIrCodeIdentityIndexKeepsExistingRows`。`ssadb` 整包 8.386s 通过；`TestFastPathFlushCompileUnitDoesNotDuplicateIrRows` 和 `TestInstructionCache_TTLReloadFromDB` 通过。还没有新的 Hue 结果，不能当过门。
