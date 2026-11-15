@@ -649,6 +649,13 @@ func (r *reActSessionRuntime) createRuntime(
 	if r.profileDB != nil {
 		configOptions = append(configOptions, aicommon.WithAIWorkSpaceMonitorDB(r.profileDB))
 	}
+	if resolvedStartParams.GetCodingMode() && resolvedStartParams.GetCodingWorktreeID() != "" {
+		worktree, err := yakit.GetAICodingWorktree(r.profileDatabase(), resolvedStartParams.GetCodingWorktreeID(), "")
+		if err != nil {
+			return nil, utils.Errorf("load coding worktree context: %v", err)
+		}
+		configOptions = append(configOptions, aicommon.WithCodingWorktreeBase(worktree.BaseRef, worktree.BaseCommit))
+	}
 	if aiconfig.IsTieredAIConfig() {
 		configOptions = append(configOptions, aicommon.WithAutoTieredAICallback(defaultAI))
 	}
