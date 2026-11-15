@@ -19,6 +19,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/chanx"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -597,6 +598,7 @@ func (r *reActSessionRuntime) createRuntime(
 	if err != nil {
 		return nil, utils.Errorf("resolve session cached config failed: %v", err)
 	}
+	resolvedStartParams = proto.Clone(resolvedStartParams).(*ypb.AIStartParams)
 	// Persist the resolved zero too: a reconnect cannot bind an existing
 	// unbound session through start params.
 	resolvedStartParams.WorkSpaceId = yakit.ResolveAISessionWorkSpaceID(r.projectDatabase(), sessionID, resolvedStartParams.GetWorkSpaceId())
@@ -604,7 +606,13 @@ func (r *reActSessionRuntime) createRuntime(
 	if err != nil {
 		return nil, err
 	}
+	if err := yakit.ResolveCodingSessionBinding(start.ctx, r.profileDatabase(), r.projectDatabase(), sessionID, resolvedStartParams); err != nil {
+		return nil, err
+	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
+		if resolvedStartParams.GetCodingMode() {
+			return nil, utils.Errorf("persist coding session metadata: %v", err)
+		}
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
 	}
 
@@ -741,6 +749,18 @@ func (r *reActSessionRuntime) attachConnection(
 		delivery.cancel()
 		return nil, err
 	}
+	// An attach request may omit startup settings. The live runtime is authoritative
+	// for its immutable source binding, including when the client has opted out.
+	startParams = proto.Clone(startParams).(*ypb.AIStartParams)
+	cfg := reAct.GetConfig().(*aicommon.Config)
+	startParams.CodingMode = cfg.CodingMode
+	startParams.CodingWorkspaceID = cfg.CodingWorkspaceID
+	startParams.CodingWorkingDirectory = cfg.CodingWorkingDirectory
+	startParams.CodingWorktreeID = cfg.CodingWorktreeID
+	startParams.CodingWorkspaceRoots = append([]string(nil), cfg.CodingWorkspaceRoots...)
+	startParams.CodingSourceRoots = append([]string(nil), cfg.CodingSourceRoots...)
+	startParams.CodingCreateWorktree = false
+	startParams.CodingWorktreeBaseRef = ""
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, startParams, time.Now()); err != nil {
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
 	}
