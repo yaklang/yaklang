@@ -11177,17 +11177,22 @@ type AIStartParams struct {
 	// unset: follow provider default (function call for standard providers, native @action for yak-script unless EnableNativeToolCalling is true).
 	EnableFunctionCallMode *bool `protobuf:"varint,60,opt,name=EnableFunctionCallMode,proto3,oneof" json:"EnableFunctionCallMode,omitempty"`
 	// Experimental coding persona and immutable engine-host workspace binding.
-	CodingMode             bool   `protobuf:"varint,62,opt,name=CodingMode,proto3" json:"CodingMode,omitempty"`
+	// Deprecated: use AgentMode. Read only as a fallback when AgentMode is empty.
+	//
+	// Deprecated: Marked as deprecated in yakgrpc.proto.
+	CodingMode             bool   `protobuf:"varint,68,opt,name=CodingMode,proto3" json:"CodingMode,omitempty"`
 	CodingWorkspaceID      string `protobuf:"bytes,63,opt,name=CodingWorkspaceID,proto3" json:"CodingWorkspaceID,omitempty"`
 	CodingWorkingDirectory string `protobuf:"bytes,64,opt,name=CodingWorkingDirectory,proto3" json:"CodingWorkingDirectory,omitempty"`
 	// Only primary RootPaths[0]'s repository is isolated. Secondary roots stay original.
 	CodingCreateWorktree  bool     `protobuf:"varint,65,opt,name=CodingCreateWorktree,proto3" json:"CodingCreateWorktree,omitempty"`
 	CodingWorktreeBaseRef string   `protobuf:"bytes,66,opt,name=CodingWorktreeBaseRef,proto3" json:"CodingWorktreeBaseRef,omitempty"` // Defaults to HEAD; resolved once at first start.
 	CodingWorktreeID      string   `protobuf:"bytes,67,opt,name=CodingWorktreeID,proto3" json:"CodingWorktreeID,omitempty"`           // Reuse a managed worktree in the same workspace.
-	CodingWorkspaceRoots  []string `protobuf:"bytes,68,rep,name=CodingWorkspaceRoots,proto3" json:"CodingWorkspaceRoots,omitempty"`   // Server-resolved effective directories.
+	CodingWorkspaceRoots  []string `protobuf:"bytes,69,rep,name=CodingWorkspaceRoots,proto3" json:"CodingWorkspaceRoots,omitempty"`   // Server-resolved effective directories.
 	CodingSourceRoots     []string `protobuf:"bytes,61,rep,name=CodingSourceRoots,proto3" json:"CodingSourceRoots,omitempty"`         // Server-resolved original directories.
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Agent persona: security (default) or coding. Explicit value overrides CodingMode.
+	AgentMode     string `protobuf:"bytes,62,opt,name=AgentMode,proto3" json:"AgentMode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AIStartParams) Reset() {
@@ -11619,6 +11624,7 @@ func (x *AIStartParams) GetEnableFunctionCallMode() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in yakgrpc.proto.
 func (x *AIStartParams) GetCodingMode() bool {
 	if x != nil {
 		return x.CodingMode
@@ -11673,6 +11679,13 @@ func (x *AIStartParams) GetCodingSourceRoots() []string {
 		return x.CodingSourceRoots
 	}
 	return nil
+}
+
+func (x *AIStartParams) GetAgentMode() string {
+	if x != nil {
+		return x.AgentMode
+	}
+	return ""
 }
 
 type AIExecutionStrategy struct {
@@ -86551,7 +86564,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x03Url\x18\x03 \x01(\tR\x03Url\"=\n" +
 	"\x13AIEnabledCapability\x12\x12\n" +
 	"\x04Name\x18\x01 \x01(\tR\x04Name\x12\x12\n" +
-	"\x04Type\x18\x02 \x01(\tR\x04Type\"\x84\x1a\n" +
+	"\x04Type\x18\x02 \x01(\tR\x04Type\"\xa6\x1a\n" +
 	"\rAIStartParams\x12$\n" +
 	"\rCoordinatorId\x18\x11 \x01(\tR\rCoordinatorId\x12\x1a\n" +
 	"\bSequence\x18\x12 \x01(\x03R\bSequence\x12.\n" +
@@ -86616,17 +86629,18 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\vWorkSpaceId\x189 \x01(\x03R\vWorkSpaceId\x12I\n" +
 	"\x1dDisableBuiltinSyntaxFlowRules\x18: \x01(\bH\x02R\x1dDisableBuiltinSyntaxFlowRules\x88\x01\x01\x12E\n" +
 	"\x1bDisableCommandSecurityRules\x18; \x01(\bH\x03R\x1bDisableCommandSecurityRules\x88\x01\x01\x12;\n" +
-	"\x16EnableFunctionCallMode\x18< \x01(\bH\x04R\x16EnableFunctionCallMode\x88\x01\x01\x12\x1e\n" +
+	"\x16EnableFunctionCallMode\x18< \x01(\bH\x04R\x16EnableFunctionCallMode\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"CodingMode\x18> \x01(\bR\n" +
+	"CodingMode\x18D \x01(\bB\x02\x18\x01R\n" +
 	"CodingMode\x12,\n" +
 	"\x11CodingWorkspaceID\x18? \x01(\tR\x11CodingWorkspaceID\x126\n" +
 	"\x16CodingWorkingDirectory\x18@ \x01(\tR\x16CodingWorkingDirectory\x122\n" +
 	"\x14CodingCreateWorktree\x18A \x01(\bR\x14CodingCreateWorktree\x124\n" +
 	"\x15CodingWorktreeBaseRef\x18B \x01(\tR\x15CodingWorktreeBaseRef\x12*\n" +
 	"\x10CodingWorktreeID\x18C \x01(\tR\x10CodingWorktreeID\x122\n" +
-	"\x14CodingWorkspaceRoots\x18D \x03(\tR\x14CodingWorkspaceRoots\x12,\n" +
-	"\x11CodingSourceRoots\x18= \x03(\tR\x11CodingSourceRootsB\x1b\n" +
+	"\x14CodingWorkspaceRoots\x18E \x03(\tR\x14CodingWorkspaceRoots\x12,\n" +
+	"\x11CodingSourceRoots\x18= \x03(\tR\x11CodingSourceRoots\x12\x1c\n" +
+	"\tAgentMode\x18> \x01(\tR\tAgentModeB\x1b\n" +
 	"\x19_DisableContextAutoAdjustB\x0f\n" +
 	"\r_NetworkDebugB \n" +
 	"\x1e_DisableBuiltinSyntaxFlowRulesB\x1e\n" +

@@ -610,7 +610,7 @@ func (r *reActSessionRuntime) createRuntime(
 		return nil, err
 	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
-		if resolvedStartParams.GetCodingMode() {
+		if resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding {
 			return nil, utils.Errorf("persist coding session metadata: %v", err)
 		}
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
@@ -649,7 +649,7 @@ func (r *reActSessionRuntime) createRuntime(
 	if r.profileDB != nil {
 		configOptions = append(configOptions, aicommon.WithAIWorkSpaceMonitorDB(r.profileDB))
 	}
-	if resolvedStartParams.GetCodingMode() && resolvedStartParams.GetCodingWorktreeID() != "" {
+	if resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding && resolvedStartParams.GetCodingWorktreeID() != "" {
 		worktree, err := yakit.GetAICodingWorktree(r.profileDatabase(), resolvedStartParams.GetCodingWorktreeID(), "")
 		if err != nil {
 			return nil, utils.Errorf("load coding worktree context: %v", err)
@@ -760,7 +760,8 @@ func (r *reActSessionRuntime) attachConnection(
 	// for its immutable source binding, including when the client has opted out.
 	startParams = proto.Clone(startParams).(*ypb.AIStartParams)
 	cfg := reAct.GetConfig().(*aicommon.Config)
-	startParams.CodingMode = cfg.CodingMode
+	startParams.AgentMode = cfg.AgentMode
+	startParams.CodingMode = cfg.AgentMode == ypb.AgentModeCoding
 	startParams.CodingWorkspaceID = cfg.CodingWorkspaceID
 	startParams.CodingWorkingDirectory = cfg.CodingWorkingDirectory
 	startParams.CodingWorktreeID = cfg.CodingWorktreeID
