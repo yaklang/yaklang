@@ -48,7 +48,7 @@ func ConvertStartParamsToReActConfig(i *ypb.AIStartParams) []aicommon.ConfigOpti
 	if i.EnableFunctionCallMode != nil {
 		opts = append(opts, aicommon.WithEnableFunctionCallMode(i.GetEnableFunctionCallMode()))
 	}
-	opts = append(opts, aicommon.WithAgentMode(i.EffectiveAgentMode()), aicommon.WithCodingWorkspace(i.GetCodingWorkspaceID(), i.GetCodingWorkingDirectory()), aicommon.WithCodingDirectories(i.GetCodingWorktreeID(), i.GetCodingSourceRoots(), i.GetCodingWorkspaceRoots()))
+	opts = append(opts, aicommon.WithAgentMode(i.GetAgentMode()), aicommon.WithCodingWorkspace(i.GetCodingWorkspaceID(), i.GetCodingWorkingDirectory()), aicommon.WithCodingDirectories(i.GetCodingWorktreeID(), i.GetCodingSourceRoots(), i.GetCodingWorkspaceRoots()))
 	enableMultiAgent, goalModeEnabled, goalMinIterations, maxSubAgents := resolveAIExecutionStrategy(i)
 	if i.DisallowRequireForUserPrompt {
 		opts = append(opts, aicommon.WithAllowRequireForUserInteract(false))

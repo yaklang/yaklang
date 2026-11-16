@@ -14,6 +14,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 // PlanningReviewControl is a callback that reviews plan or task decisions
@@ -86,6 +87,7 @@ func generatePlanReviewPrompt(config *Config, materials aitool.InvokeParams) (st
 		OutputExample:   strings.TrimSpace(aiPlanReviewOutputExampleTemplate),
 		CurrentTime:     time.Now().Format("2006-01-02 15:04"),
 	}
+	ApplyAgentPromptContext(prefixMaterials, config)
 	ApplyPromptFrozenOpenMaterials(prefixMaterials, frozenOpen)
 
 	return NewDefaultPromptPrefixBuilder().AssemblePromptWithDynamicSection(
@@ -109,6 +111,9 @@ func generateTaskReviewPrompt(config *Config, materials aitool.InvokeParams) (st
 	}
 
 	data.WorkingDir = config.Workdir
+	if config.AgentMode == ypb.AgentModeCoding {
+		data.WorkingDir = config.CodingWorkingDirectory
+	}
 
 	frozenOpen := BuildPromptFrozenOpenMaterials(config)
 
@@ -139,6 +144,7 @@ func generateTaskReviewPrompt(config *Config, materials aitool.InvokeParams) (st
 		OutputExample:   strings.TrimSpace(aiTaskReviewOutputExampleTemplate),
 		CurrentTime:     data.CurrentTime,
 	}
+	ApplyAgentPromptContext(prefixMaterials, config)
 	ApplyPromptFrozenOpenMaterials(prefixMaterials, frozenOpen)
 	if err := PopulateToolInventoryFromConfig(prefixMaterials, config); err != nil {
 		return "", fmt.Errorf("populate task review tool inventory failed: %w", err)
