@@ -709,7 +709,6 @@ const (
 	Yak_GetAICodingWorktree_FullMethodName                        = "/ypb.Yak/GetAICodingWorktree"
 	Yak_ListAICodingBranches_FullMethodName                       = "/ypb.Yak/ListAICodingBranches"
 	Yak_ListAICodingSessions_FullMethodName                       = "/ypb.Yak/ListAICodingSessions"
-	Yak_CreateAICodingWorktree_FullMethodName                     = "/ypb.Yak/CreateAICodingWorktree"
 	Yak_GetAIModelContext_FullMethodName                          = "/ypb.Yak/GetAIModelContext"
 	Yak_SetAIModelContext_FullMethodName                          = "/ypb.Yak/SetAIModelContext"
 	Yak_CreateAIWorkSpace_FullMethodName                          = "/ypb.Yak/CreateAIWorkSpace"
@@ -1611,8 +1610,6 @@ type YakClient interface {
 	GetAICodingWorktree(ctx context.Context, in *GetAICodingWorktreeRequest, opts ...grpc.CallOption) (*AICodingWorktree, error)
 	ListAICodingBranches(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*ListAICodingBranchesResponse, error)
 	ListAICodingSessions(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*ListAICodingSessionsResponse, error)
-	// Deprecated: Do not use.
-	CreateAICodingWorktree(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorktree, error)
 	GetAIModelContext(ctx context.Context, in *GetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
 	SetAIModelContext(ctx context.Context, in *SetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
 	// AI workspace CRUD
@@ -9550,17 +9547,6 @@ func (c *yakClient) ListAICodingSessions(ctx context.Context, in *AICodingWorksp
 	return out, nil
 }
 
-// Deprecated: Do not use.
-func (c *yakClient) CreateAICodingWorktree(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorktree, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AICodingWorktree)
-	err := c.cc.Invoke(ctx, Yak_CreateAICodingWorktree_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *yakClient) GetAIModelContext(ctx context.Context, in *GetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AIModelContextResponse)
@@ -10523,8 +10509,6 @@ type YakServer interface {
 	GetAICodingWorktree(context.Context, *GetAICodingWorktreeRequest) (*AICodingWorktree, error)
 	ListAICodingBranches(context.Context, *AICodingWorkspaceRequest) (*ListAICodingBranchesResponse, error)
 	ListAICodingSessions(context.Context, *AICodingWorkspaceRequest) (*ListAICodingSessionsResponse, error)
-	// Deprecated: Do not use.
-	CreateAICodingWorktree(context.Context, *AICodingWorkspaceRequest) (*AICodingWorktree, error)
 	GetAIModelContext(context.Context, *GetAIModelContextRequest) (*AIModelContextResponse, error)
 	SetAIModelContext(context.Context, *SetAIModelContextRequest) (*AIModelContextResponse, error)
 	// AI workspace CRUD
@@ -12614,9 +12598,6 @@ func (UnimplementedYakServer) ListAICodingBranches(context.Context, *AICodingWor
 }
 func (UnimplementedYakServer) ListAICodingSessions(context.Context, *AICodingWorkspaceRequest) (*ListAICodingSessionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListAICodingSessions not implemented")
-}
-func (UnimplementedYakServer) CreateAICodingWorktree(context.Context, *AICodingWorkspaceRequest) (*AICodingWorktree, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CreateAICodingWorktree not implemented")
 }
 func (UnimplementedYakServer) GetAIModelContext(context.Context, *GetAIModelContextRequest) (*AIModelContextResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAIModelContext not implemented")
@@ -24133,24 +24114,6 @@ func _Yak_ListAICodingSessions_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Yak_CreateAICodingWorktree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AICodingWorkspaceRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(YakServer).CreateAICodingWorktree(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Yak_CreateAICodingWorktree_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(YakServer).CreateAICodingWorktree(ctx, req.(*AICodingWorkspaceRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _Yak_GetAIModelContext_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAIModelContextRequest)
 	if err := dec(in); err != nil {
@@ -26543,10 +26506,6 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAICodingSessions",
 			Handler:    _Yak_ListAICodingSessions_Handler,
-		},
-		{
-			MethodName: "CreateAICodingWorktree",
-			Handler:    _Yak_CreateAICodingWorktree_Handler,
 		},
 		{
 			MethodName: "GetAIModelContext",
