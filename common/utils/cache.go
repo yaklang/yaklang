@@ -67,6 +67,29 @@ func NewTTLCacheWithKey[U comparable, T any](ttls ...time.Duration) *CacheWithKe
 	return ret
 }
 
+// NewTTLCacheWithCapacity builds a TTL cache that never holds more than
+// capacity entries. The oldest entry is evicted when the bound is reached, so a
+// long scan cannot pin every value it ever produced.
+func NewTTLCacheWithCapacity[T any](capacity uint64, ttls ...time.Duration) *Cache[T] {
+	return &Cache[T]{CacheWithKey: NewBoundedTTLCacheWithKey[string, T](capacity, ttls...)}
+}
+
+// NewBoundedTTLCacheWithKey is NewTTLCacheWithCapacity for a caller-chosen key type.
+func NewBoundedTTLCacheWithKey[U comparable, T any](capacity uint64, ttls ...time.Duration) *CacheWithKey[U, T] {
+	ret := &CacheWithKey[U, T]{
+		CacheExWithKey: NewCacheExWithKey[U, T](WithCacheTTL(ttls...), WithCacheCapacity(capacity)),
+	}
+	ret.CacheExWithKey.SetExpirationCallback(func(key U, value T, reason EvictionReason) {
+		if reason != EvictionReasonExpired {
+			return
+		}
+		if cb := ret.getExpireCallback(); cb != nil {
+			cb(key, value)
+		}
+	})
+	return ret
+}
+
 func NewLRUCache[T any](capacity uint64) *Cache[T] {
 	return &Cache[T]{
 		CacheWithKey: NewLRUCacheWithKey[string, T](capacity),

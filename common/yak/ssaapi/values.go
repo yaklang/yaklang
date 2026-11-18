@@ -3,7 +3,6 @@ package ssaapi
 import (
 	"fmt"
 	"strconv"
-	"sync"
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
@@ -29,18 +28,21 @@ import (
 //
 // Only provably-dead factory shells are returned via releaseValue; all other
 // Values rely on the GC as fallback.
-var valuePool = sync.Pool{
-	New: func() interface{} {
-		return &Value{}
-	},
-}
+// The pool is bounded. sync.Pool has no cap: on a scan that allocates millions
+// of shells, its per-P caches and shared list together retained ~756MB of idle
+// *Value structs until the next GC, which inflated peak RSS directly.
+var valuePool = make(chan *Value, 1024)
 
 // acquireValue returns a fully zeroed *Value from the pool. The caller must set
 // ParentProgram, uid, and the inner identity before the Value becomes observable.
 func acquireValue() *Value {
-	v := valuePool.Get().(*Value)
-	*v = Value{} // full zero — clears every analysis-state and identity field
-	return v
+	select {
+	case v := <-valuePool:
+		*v = Value{} // full zero — clears every analysis-state and identity field
+		return v
+	default:
+		return &Value{}
+	}
 }
 
 // releaseValue returns a *Value to the pool AFTER the caller has provably dropped
@@ -57,14 +59,17 @@ func releaseValue(v *Value) {
 		return
 	}
 	*v = Value{}
-	valuePool.Put(v)
+	select {
+	case valuePool <- v:
+	default: // pool full: drop it and let GC reclaim the struct
+	}
 }
 
 type Value struct {
 	runtimeCtx    *omap.OrderedMap[ContextID, *Value]
 	ParentProgram *Program
-	EffectOn      *utils.SafeMapWithKey[int64, *Value]
-	DependOn      *utils.SafeMapWithKey[int64, *Value]
+	EffectOn      *valueEdgeSet
+	DependOn      *valueEdgeSet
 
 	// 唯一标识符 (int64, avoids per-NewValue string allocation)
 	uid int64
@@ -106,12 +111,12 @@ type PredecessorValue struct {
 }
 
 func (v *Value) getInstruction() ssa.Instruction {
-	if utils.IsNil(v) {
+	if v == nil {
 		log.Errorf("ssaapi.Value: getInstruction on nil value")
 		return nil
 	}
-	if v.getValue() != nil {
-		return v.getValue()
+	if value := v.getValue(); value != nil {
+		return value
 	}
 	if v.innerUser != nil {
 		return v.innerUser
@@ -119,10 +124,6 @@ func (v *Value) getInstruction() ssa.Instruction {
 	return nil
 }
 func (v Value) getUser() ssa.User {
-	if utils.IsNil(v) {
-		log.Errorf("ssaapi.Value: getUser on nil value")
-		return nil
-	}
 	if v.innerUser != nil {
 		if user, ok := ssa.ToUser(v.innerUser.Self()); ok {
 			v.innerUser = user
@@ -133,10 +134,6 @@ func (v Value) getUser() ssa.User {
 }
 
 func (v Value) getValue() ssa.Value {
-	if utils.IsNil(v) {
-		log.Errorf("ssaapi.Value: getValue on nil value")
-		return nil
-	}
 	if v.innerValue != nil {
 		if value, ok := ssa.ToValue(v.innerValue.Self()); ok {
 			v.innerValue = value
@@ -150,10 +147,7 @@ func (v *Value) hasDependOn(target *Value) bool {
 	if v == nil {
 		return false
 	}
-	if v.DependOn == nil {
-		return false
-	}
-	_, b := v.DependOn.Get(target.GetUID())
+	_, b := v.DependOn.get(target.GetUID())
 	return b
 }
 
@@ -162,26 +156,23 @@ func (v *Value) setDependOn(target *Value) {
 		return
 	}
 	if v.DependOn == nil {
-		v.DependOn = utils.NewSafeMapWithKey[int64, *Value]()
+		v.DependOn = &valueEdgeSet{}
 	}
-	v.DependOn.Set(target.GetUID(), target)
+	v.DependOn.set(target.GetUID(), target)
 }
 
 func (v *Value) deleteDependOn(target *Value) {
 	if v == nil || v.DependOn == nil {
 		return
 	}
-	v.DependOn.Delete(target.GetUID())
+	v.DependOn.delete(target.GetUID())
 }
 
 func (v *Value) hasEffectOn(target *Value) bool {
 	if v == nil {
 		return false
 	}
-	if v.EffectOn == nil {
-		return false
-	}
-	_, b := v.EffectOn.Get(target.GetUID())
+	_, b := v.EffectOn.get(target.GetUID())
 	return b
 }
 
@@ -190,30 +181,30 @@ func (v *Value) setEffectOn(target *Value) {
 		return
 	}
 	if v.EffectOn == nil {
-		v.EffectOn = utils.NewSafeMapWithKey[int64, *Value]()
+		v.EffectOn = &valueEdgeSet{}
 	}
-	v.EffectOn.Set(target.GetUID(), target)
+	v.EffectOn.set(target.GetUID(), target)
 }
 
 func (v *Value) deleteEffectOn(target *Value) {
 	if v == nil || v.EffectOn == nil {
 		return
 	}
-	v.EffectOn.Delete(target.GetUID())
+	v.EffectOn.delete(target.GetUID())
 }
 
 func (v *Value) GetDependOnCount() int {
-	if v == nil || v.DependOn == nil {
+	if v == nil {
 		return 0
 	}
-	return v.DependOn.Count()
+	return v.DependOn.count()
 }
 
 func (v *Value) EffectOnCount() int {
-	if v == nil || v.EffectOn == nil {
+	if v == nil {
 		return 0
 	}
-	return v.EffectOn.Count()
+	return v.EffectOn.count()
 }
 
 func (v *Value) GetAuditNodeId() uint {
@@ -296,23 +287,27 @@ func (v *Value) GetProgramName() string {
 }
 
 func (v *Value) IsNil(checkValue ...bool) bool {
-	// return v == nil || v.getInstruction() == nil
-	if utils.IsNil(v) {
+	if v == nil {
 		return true
 	}
-
+	// Validity is a property of the wrapper, not of a decoded SSA body.
+	// getValue/getUser retain the original handle when Self cannot resolve it.
 	if len(checkValue) > 0 && checkValue[0] {
-		// check is value ?
-		return v.getValue() == nil
+		return v.innerValue == nil
 	}
-	return v.getInstruction() == nil
+	return v.innerValue == nil && v.innerUser == nil
 }
 
 func (v *Value) GetId() int64 {
 	if v.IsNil() {
 		return -1
 	}
-	return v.getInstruction().GetId()
+	// Lazy instructions already carry their persisted ID. Decoding them here
+	// turns graph deduplication and anchor bookkeeping into database reads.
+	if v.innerValue != nil {
+		return v.innerValue.GetId()
+	}
+	return v.innerUser.GetId()
 }
 
 // GetUID returns the unique int64 identifier of the Value.
@@ -1181,11 +1176,11 @@ func (v *Value) GetPredecessors() []*PredecessorValue {
 }
 
 func (v *Value) GetDependOn() Values {
-	if v.DependOn == nil || v.DependOn.Count() == 0 {
+	if v.DependOn.count() == 0 {
 		if auditNode := v.auditNode; auditNode != nil {
 			nodeIds := v.loadDependOnTargets(auditNode)
 			if v.DependOn == nil {
-				v.DependOn = utils.NewSafeMapWithKey[int64, *Value]()
+				v.DependOn = &valueEdgeSet{}
 			}
 			for _, id := range nodeIds {
 				d := v.NewValueFromAuditNode(id)
@@ -1199,16 +1194,16 @@ func (v *Value) GetDependOn() Values {
 }
 
 func (v *Value) GetEffectOn() Values {
-	if v.EffectOn == nil || v.EffectOn.Count() == 0 {
+	if v.EffectOn.count() == 0 {
 		if auditNode := v.auditNode; auditNode != nil {
 			nodeIds := v.loadEffectOnTargets(auditNode)
 			if v.EffectOn == nil {
-				v.EffectOn = utils.NewSafeMapWithKey[int64, *Value]()
+				v.EffectOn = &valueEdgeSet{}
 			}
 			for _, id := range nodeIds {
 				e := v.NewValueFromAuditNode(id)
 				if e != nil {
-					v.EffectOn.Set(e.GetUID(), e)
+					v.EffectOn.set(e.GetUID(), e)
 				}
 			}
 		}
@@ -1258,24 +1253,18 @@ func (v *Value) loadEffectOnTargets(auditNode *ssadb.AuditNode) []string {
 	return ssadb.GetEffectOnEdgeByFromNodeId(ssadb.GetDB(), auditNode.NodeID)
 }
 
-func (v *Value) safeMapToValues(safeMap *utils.SafeMapWithKey[int64, *Value]) Values {
-	if safeMap == nil {
+func (v *Value) safeMapToValues(edges *valueEdgeSet) Values {
+	if edges == nil {
 		return Values{}
 	}
-
-	var result Values
-	safeMap.ForEach(func(key int64, value *Value) bool {
-		result = append(result, value)
-		return true
-	})
-	return result
+	return edges.values()
 }
 
 func (v *Value) ForEachDependOn(f func(value *Value)) {
-	if v == nil || v.DependOn == nil {
+	if v == nil {
 		return
 	}
-	v.DependOn.ForEach(func(key int64, value *Value) bool {
+	v.DependOn.forEach(func(key int64, value *Value) bool {
 		f(value)
 		return true
 	})
@@ -1285,7 +1274,7 @@ func (v *Value) ForEachEffectOn(f func(value *Value)) {
 	if v == nil || v.EffectOn == nil {
 		return
 	}
-	v.EffectOn.ForEach(func(key int64, value *Value) bool {
+	v.EffectOn.forEach(func(key int64, value *Value) bool {
 		f(value)
 		return true
 	})

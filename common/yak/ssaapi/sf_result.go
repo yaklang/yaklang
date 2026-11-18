@@ -120,7 +120,15 @@ func setResultToCache(kind ssaconfig.SFResultSaveKind, res *SyntaxFlowResult) {
 // only sees the risk row, so it resolves the alert value through ResultUUID.
 // The TTL matches the saved-result cache: a scan publishes a risk while the
 // producing result is still fresh.
-var liveResults = utils.NewTTLCache[*SyntaxFlowResult](10 * time.Minute)
+//
+// The cache is capacity-bounded: a scan creates one result per rule batch, so
+// an unbounded registry pinned millions of result graphs (each with its own
+// Value depend/effect maps) for the whole TTL window and drove peak RSS to
+// ~25 GiB on core. Report writers receive the result object directly, so only
+// recent results must stay resolvable by UUID.
+var liveResults = utils.NewTTLCacheWithCapacity[*SyntaxFlowResult](liveResultsCapacity, 10*time.Minute)
+
+const liveResultsCapacity = 8192
 
 func registerLiveResult(res *SyntaxFlowResult) {
 	if res == nil || res.resultUUID == "" {
@@ -362,4 +370,19 @@ func (r *SyntaxFlowResult) IsProgMemoryCompile() bool {
 		return false
 	}
 	return !r.program.HasSavedDB()
+}
+
+// releaseQueryState drops the per-query graph after risks are delivered.
+// alertVariable stays available: scan result callbacks can receive the result
+// at the later compile-stage boundary, after this release has run. The names
+// are the compact public summary, not the value graph.
+func (r *SyntaxFlowResult) releaseQueryState() {
+	if r == nil {
+		return
+	}
+	r.memResult = nil
+	r.symbol = make(map[string]Values)
+	r.unName = nil
+	r.variable = nil
+	r.checkMsg = nil
 }

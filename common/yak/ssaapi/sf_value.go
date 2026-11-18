@@ -46,14 +46,14 @@ func (v *Value) MergeProvenanceFrom(source sfvm.ValueOperator) {
 		v.Predecessors = utils.AppendSliceItemWhenNotExists(v.Predecessors, pred)
 	}
 	if other.EffectOn != nil {
-		other.EffectOn.ForEach(func(_ int64, effect *Value) bool {
+		other.EffectOn.forEach(func(_ int64, effect *Value) bool {
 			effect.RemoveDependOn(other)
 			v.AppendEffectOn(effect)
 			return true
 		})
 	}
 	if other.DependOn != nil {
-		other.DependOn.ForEach(func(_ int64, depend *Value) bool {
+		other.DependOn.forEach(func(_ int64, depend *Value) bool {
 			depend.RemoveEffectOn(other)
 			v.AppendDependOn(depend)
 			return true
@@ -227,12 +227,11 @@ func (v *Value) GetCallActualParams(start int, contain bool) (sfvm.Values, error
 	if utils.IsNil(rets) {
 		return nil, utils.Errorf("ssa.Value no actual params")
 	}
-	return ToSFVMValues(filterValuesByStructBound(valueStructBound(v), rets)), nil
+	return ToSFVMValues(rets), nil
 }
 
 func (v *Value) GetCalled() (sfvm.Values, error) {
 	ret := v.GetCalledBy()
-	ret = filterValuesByStructBound(valueStructBound(v), ret)
 	results := ToSFVMValues(ret)
 	results.AppendPredecessor(v, sfvm.WithAnalysisContext_Label("call"))
 	return results, nil
@@ -240,8 +239,7 @@ func (v *Value) GetCalled() (sfvm.Values, error) {
 
 func (v *Value) GetFields() (sfvm.Values, error) {
 	if v.IsMap() || v.IsObject() {
-		filtered := filterValuesByStructBound(valueStructBound(v), v.GetAllMember())
-		members := lo.Map(filtered, func(item *Value, index int) sfvm.ValueOperator {
+		members := lo.Map(v.GetAllMember(), func(item *Value, index int) sfvm.ValueOperator {
 			return item
 		})
 		return sfvm.NewValues(members), nil
@@ -262,21 +260,13 @@ func (v *Value) GetMembersByString(key string) (sfvm.Values, bool) {
 	return nil, false
 }
 
-func valueStructBound(v *Value) *structBound {
-	if v == nil || v.ParentProgram == nil {
-		return nil
-	}
-	if v.ParentProgram.structScanActive && v.ParentProgram.structBound == nil {
-		return &structBound{files: map[string]struct{}{}} // fail-closed: empty include set rejects all paths
-	}
-	return v.ParentProgram.structBound
-}
-
+// Graph navigation returns unscoped values. The calling frame applies its
+// GraphValueScope before using the result; Program carries no active query state.
 func (v *Value) GetSyntaxFlowUse() (sfvm.Values, error) {
-	return ToSFVMValues(filterValuesByStructBound(valueStructBound(v), v.GetUsers())), nil
+	return ToSFVMValues(v.GetUsers()), nil
 }
 func (v *Value) GetSyntaxFlowDef() (sfvm.Values, error) {
-	return ToSFVMValues(filterValuesByStructBound(valueStructBound(v), v.GetOperands())), nil
+	return ToSFVMValues(v.GetOperands()), nil
 }
 func (v *Value) GetSyntaxFlowTopDef(sfResult *sfvm.SFFrameResult, sfConfig *sfvm.Config, config ...*sfvm.RecursiveConfigItem) (sfvm.Values, error) {
 	// DataFlowWithSFConfig 返回 Values，需要转换为 sfvm.ValueOperator

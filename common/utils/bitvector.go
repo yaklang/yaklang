@@ -2,143 +2,177 @@ package utils
 
 import (
 	"math/bits"
+	"sort"
 	"sync/atomic"
 )
 
-// BitVector is a bit set backed by a []uint64 words slice.
+// BitVector is a sparse bit set addressed by arbitrary non-negative indices.
 //
-// Copy-on-write: Clone() returns a vector that SHARES the same words backing
-// slice instead of copying it (the #1 remaining BitVector allocator on large
-// scans — Clone 32.3GB + Or 9.2GB in the hadoop window). The shared flag marks
-// a vector whose words slice may be aliased by at least one other vector; any
-// mutation (Set / Or / the internal ensure grow) first detaches by copying the
-// backing words. Read-only operations (Has / Contains / IsEmpty / ForEach)
-// never detach.
+// Anchor vectors use one bit per scope slot, and the slot index is a running
+// base across nested scopes: on a large scan the highest index reaches millions
+// while a single vector holds one or two bits. A dense []uint64 therefore
+// allocated hundreds of kilobytes per vector, which made anchor bits a large
+// heap consumer. One page (64 indices) is stored inline so the common
+// single-page vector needs no map at all; further pages go into a map.
+//
+// Copy-on-write: Clone() shares the page map instead of copying it. The inline
+// word lives in the struct itself, so each clone owns its own copy of it. The
+// shared flag marks a vector whose map may be aliased by at least one other
+// vector; any mutation of the map detaches by copying it first. Read-only
+// operations (Has / Contains / IsEmpty / ForEach) never detach.
 //
 // The anchor-bits invariant ("anchor bits are NEVER mutated in place") is what
-// makes COW safe in practice: the hot shared paths (mergeAnchorBits 2nd branch,
-// applyScopedAnchorBits, buildSlotAnchorBitVectors, sf_cfg_native Set calls)
-// all Clone before Or/Set, so a shared source's words are never written through
-// the alias. New code must keep that convention: to mutate a bitvector that
-// may be shared, Clone it first (which then detaches on the actual Set/Or).
+// makes COW safe in practice: the hot shared paths all Clone before Or/Set, so
+// a shared source's pages are never written through the alias.
 //
 // The shared flag is atomic so a single source vector can be Clone()d from
-// multiple goroutines (e.g. a shared anchor set read concurrently) without a
-// data race. COW does not make concurrent mutation of ONE vector safe; callers
-// must still serialize writes to a single vector (or clone per writer).
+// multiple goroutines without a data race. COW does not make concurrent
+// mutation of ONE vector safe; callers must serialize writes to a single
+// vector (or clone per writer).
 type BitVector struct {
-	words  []uint64
-	shared atomic.Bool
+	firstPage int
+	firstWord uint64
+	extra     map[int]uint64
+	shared    atomic.Bool
 }
 
 func NewBitVector() *BitVector {
 	return &BitVector{}
 }
 
-// Clone returns a copy of b. With COW, the copy shares b's words slice (no
-// allocation) and both vectors are marked shared; the copy detaches from the
-// backing slice on the first mutation.
+// Clone returns a copy of b. The inline page is copied by value; the page map is
+// shared and both vectors are marked shared, so the first map mutation detaches.
 func (b *BitVector) Clone() *BitVector {
 	if b == nil {
 		return nil
 	}
-	if len(b.words) == 0 {
+	if b.firstWord == 0 && len(b.extra) == 0 {
 		return &BitVector{}
 	}
-	// Share the backing slice; mark both as shared so the next mutation detaches.
-	b.shared.Store(true)
-	c := &BitVector{words: b.words}
-	c.shared.Store(true)
+	c := &BitVector{firstPage: b.firstPage, firstWord: b.firstWord, extra: b.extra}
+	if len(b.extra) > 0 {
+		b.shared.Store(true)
+		c.shared.Store(true)
+	}
 	return c
 }
 
-// ensure grows b.words to cover index, detaching first if the backing slice is
-// shared with another vector.
-func (b *BitVector) ensure(index int) {
-	if b == nil || index < 0 {
+// detach makes the page map private to b before a map mutation.
+func (b *BitVector) detach() {
+	if !b.shared.Load() {
 		return
 	}
-	word := index >> 6
-	if word < len(b.words) {
-		return
+	if b.extra != nil {
+		dup := make(map[int]uint64, len(b.extra))
+		for page, word := range b.extra {
+			dup[page] = word
+		}
+		b.extra = dup
 	}
-	// Growing always allocates a fresh slice, so it inherently detaches — but
-	// we still copy the current (possibly shared) contents into it.
-	grow := make([]uint64, word+1)
-	copy(grow, b.words)
-	b.words = grow
 	b.shared.Store(false)
 }
 
-// Set sets bit index. If the vector is shared (its words slice is aliased by
-// another vector), it detaches first so the other vector is not mutated.
+// Set sets bit index.
 func (b *BitVector) Set(index int) {
 	if b == nil || index < 0 {
 		return
 	}
-	b.ensure(index)
-	if b.shared.Load() {
-		dup := make([]uint64, len(b.words))
-		copy(dup, b.words)
-		b.words = dup
-		b.shared.Store(false)
+	page := index >> 6
+	bit := uint64(1) << uint(index&63)
+	if b.firstWord == 0 {
+		b.firstPage, b.firstWord = page, bit
+		return
 	}
-	word := index >> 6
-	bit := uint(index & 63)
-	b.words[word] |= 1 << bit
+	if page == b.firstPage {
+		b.firstWord |= bit
+		return
+	}
+	b.detach()
+	if b.extra == nil {
+		b.extra = make(map[int]uint64, 2)
+	}
+	b.extra[page] |= bit
 }
 
 func (b *BitVector) Has(index int) bool {
 	if b == nil || index < 0 {
 		return false
 	}
-	word := index >> 6
-	if word >= len(b.words) {
-		return false
+	page := index >> 6
+	bit := uint64(1) << uint(index&63)
+	if b.firstWord != 0 && page == b.firstPage {
+		return b.firstWord&bit != 0
 	}
-	bit := uint(index & 63)
-	return (b.words[word] & (1 << bit)) != 0
+	return b.extra[page]&bit != 0
 }
 
-// Or merges other into b. If b is shared, it detaches before mutating.
+// Or merges other into b.
 func (b *BitVector) Or(other *BitVector) {
-	if b == nil || other == nil {
+	if b == nil || other == nil || b == other {
 		return
 	}
-	if len(other.words) > len(b.words) {
-		grow := make([]uint64, len(other.words))
-		copy(grow, b.words)
-		b.words = grow
-		b.shared.Store(false)
-	} else if b.shared.Load() {
-		dup := make([]uint64, len(b.words))
-		copy(dup, b.words)
-		b.words = dup
-		b.shared.Store(false)
+	if other.firstWord != 0 {
+		if b.firstWord == 0 {
+			b.firstPage, b.firstWord = other.firstPage, other.firstWord
+		} else if b.firstPage == other.firstPage {
+			b.firstWord |= other.firstWord
+		} else {
+			b.detach()
+			if b.extra == nil {
+				b.extra = make(map[int]uint64, 2)
+			}
+			b.extra[other.firstPage] |= other.firstWord
+		}
 	}
-	for i, word := range other.words {
-		b.words[i] |= word
+	if len(other.extra) == 0 {
+		return
+	}
+	b.detach()
+	if b.extra == nil {
+		b.extra = make(map[int]uint64, len(other.extra))
+	}
+	for page, word := range other.extra {
+		if word == 0 {
+			continue
+		}
+		// A page must have exactly one representation. The source's extra
+		// page can be this vector's inline page if insertion orders differ.
+		if page == b.firstPage {
+			b.firstWord |= word
+		} else {
+			b.extra[page] |= word
+		}
 	}
 }
 
-// Contains reports whether every bit set in other is also set in b
-// (i.e. other is a subset of b). Used to short-circuit idempotent anchor
-// merges and skip an allocation.
+// Contains reports whether every bit set in other is also set in b.
 func (b *BitVector) Contains(other *BitVector) bool {
-	if other == nil {
+	if other == nil || (other.firstWord == 0 && len(other.extra) == 0) {
 		return true
 	}
 	if b == nil {
-		return other.IsEmpty()
+		return false
 	}
-	for i, word := range other.words {
-		if i >= len(b.words) {
-			if word != 0 {
+	if other.firstWord != 0 {
+		if b.firstWord == 0 || b.firstPage != other.firstPage {
+			if b.extra[other.firstPage]&other.firstWord != other.firstWord {
+				return false
+			}
+		} else if b.firstWord&other.firstWord != other.firstWord {
+			return false
+		}
+	}
+	for page, word := range other.extra {
+		if word == 0 {
+			continue
+		}
+		if page == b.firstPage && b.firstWord != 0 {
+			if b.firstWord&word != word {
 				return false
 			}
 			continue
 		}
-		if b.words[i]|word != b.words[i] {
+		if b.extra[page]&word != word {
 			return false
 		}
 	}
@@ -149,7 +183,10 @@ func (b *BitVector) IsEmpty() bool {
 	if b == nil {
 		return true
 	}
-	for _, word := range b.words {
+	if b.firstWord != 0 {
+		return false
+	}
+	for _, word := range b.extra {
 		if word != 0 {
 			return false
 		}
@@ -157,15 +194,45 @@ func (b *BitVector) IsEmpty() bool {
 	return true
 }
 
+// ForEach visits set bits in ascending index order.
 func (b *BitVector) ForEach(handler func(index int)) {
 	if b == nil || handler == nil {
 		return
 	}
-	for wordIndex, word := range b.words {
+	if b.firstWord == 0 && len(b.extra) == 0 {
+		return
+	}
+	pages := make([]int, 0, len(b.extra)+1)
+	for page, word := range b.extra {
+		if word != 0 {
+			pages = append(pages, page)
+		}
+	}
+	if b.firstWord != 0 {
+		pages = append(pages, b.firstPage)
+	}
+	sort.Ints(pages)
+	for _, page := range pages {
+		word := b.extra[page]
+		if b.firstWord != 0 && page == b.firstPage {
+			word = b.firstWord
+		}
 		for word != 0 {
 			lsb := bits.TrailingZeros64(word)
-			handler((wordIndex << 6) + lsb)
+			handler((page << 6) + lsb)
 			word &= word - 1
 		}
 	}
+}
+
+// Len reports the number of set bits.
+func (b *BitVector) Len() int {
+	if b == nil {
+		return 0
+	}
+	total := bits.OnesCount64(b.firstWord)
+	for _, word := range b.extra {
+		total += bits.OnesCount64(word)
+	}
+	return total
 }

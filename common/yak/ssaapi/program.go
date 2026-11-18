@@ -47,16 +47,6 @@ type Program struct {
 	// reads it; tests assert it moved between rules.
 	InterRuleResetCount int64
 
-	// structBound is stamped for the duration of a mode=struct query so
-	// *Value graph ops (GetCalled / GetUsers) can filter without sfvm.Config.
-	structBound      *structBound
-	structScanActive bool
-
-	// structBoundCache keeps one immutable path filter per compile unit.
-	// A struct query used to rebuild the unit's file-path set for every rule,
-	// which made the same map live once per concurrent query.
-	structBoundCache sync.Map
-
 	// auditEdgeCacheOnce builds the per-result snapshot cache on first use.
 	// Report generation walks several results and rules, so one slot would
 	// reload whenever a later result revisits an earlier one. The cache keeps a
@@ -100,21 +90,26 @@ func (p *Program) ResetInterRuleState() {
 	// Snapshot the entries, drop the cache, then release accumulators on the
 	// snapshot. Order matters: clear first so concurrent GetOrLoad callers
 	// don't observe a half-niled Value mid-reset.
+	// Callers must ensure no query is still reading these accumulators.
 	entries := p.nodeId2ValueCache.GetAll()
 	p.nodeId2ValueCache.Purge()
 	p.resetAuditEdgeSnapshot()
 	goatomic.AddInt64(&p.InterRuleResetCount, 1)
 	for _, v := range entries {
-		if v == nil {
-			continue
-		}
-		v.Predecessors = nil
-		v.EffectOn = nil
-		v.DependOn = nil
-		v.anchorBits = nil
-		v.users = nil
-		v.operands = nil
+		resetInterRuleValue(v)
 	}
+}
+
+func resetInterRuleValue(v *Value) {
+	if v == nil {
+		return
+	}
+	v.Predecessors = nil
+	v.EffectOn = nil
+	v.DependOn = nil
+	v.anchorBits = nil
+	v.users = nil
+	v.operands = nil
 }
 
 // SetInterRuleStateThreshold sets the nodeId2ValueCache entry-count threshold that
@@ -441,7 +436,7 @@ func (p *Program) NewValue(inst ssa.Instruction) (*Value, error) {
 	if n, ok := checkInst.(ssa.User); ok {
 		v.innerUser = n
 	}
-	if v.getValue() == nil && v.innerUser == nil {
+	if v.innerValue == nil && v.innerUser == nil {
 		// The value was never observed by any caller, so it is safe to hand the
 		// struct back to the pool instead of leaking it to the GC.
 		releaseValue(v)

@@ -88,12 +88,12 @@ func (i *Value) AppendDependOn(v *Value) (ret *Value) {
 	}
 	// Bound the edge graph: once this value's DependOn is full, stop adding
 	// (path display truncates; taint result unaffected). See maxDataflowEdgesPerValue.
-	if i.DependOn != nil && i.DependOn.Count() >= maxDataflowEdgesPerValue {
+	if i.DependOn.count() >= maxDataflowEdgesPerValue {
 		return
 	}
 	i.setDependOn(v)
 	// v.setEffectOn(i) would add the reverse edge; bound it too.
-	if v.EffectOn == nil || v.EffectOn.Count() < maxDataflowEdgesPerValue {
+	if v.EffectOn.count() < maxDataflowEdgesPerValue {
 		v.setEffectOn(i)
 	}
 	return i
@@ -113,11 +113,11 @@ func (i *Value) AppendEffectOn(v *Value) (ret *Value) {
 	if i.hasEffectOn(v) {
 		return
 	}
-	if i.EffectOn != nil && i.EffectOn.Count() >= maxDataflowEdgesPerValue {
+	if i.EffectOn.count() >= maxDataflowEdgesPerValue {
 		return
 	}
 	i.setEffectOn(v)
-	if v.DependOn == nil || v.DependOn.Count() < maxDataflowEdgesPerValue {
+	if v.DependOn.count() < maxDataflowEdgesPerValue {
 		v.setDependOn(i)
 	}
 	return i
@@ -180,7 +180,7 @@ func MergeValues(allVs ...Values) Values {
 
 			// merge v to exist value
 			if v.EffectOn != nil {
-				v.EffectOn.ForEach(func(key int64, effect *Value) bool {
+				v.EffectOn.forEach(func(key int64, effect *Value) bool {
 					effect.RemoveDependOn(v)
 					existValue.AppendEffectOn(effect)
 					return true
@@ -188,7 +188,7 @@ func MergeValues(allVs ...Values) Values {
 			}
 
 			if v.DependOn != nil {
-				v.DependOn.ForEach(func(key int64, depend *Value) bool {
+				v.DependOn.forEach(func(key int64, depend *Value) bool {
 					depend.RemoveEffectOn(v)
 					existValue.AppendDependOn(depend)
 					return true
