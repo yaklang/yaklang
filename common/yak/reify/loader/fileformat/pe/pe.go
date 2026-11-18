@@ -185,7 +185,6 @@ func dwarfSections(file *pe.File) *dwarf.Data {
 		return nil
 	}
 	return debug
->>>>>>> 0333fb41 (feat(reify): read debug sections from PE, COFF and Mach-O)
 }
 
 // cliHeaderDirectory reports the RVA of the CLI header directory. Directory

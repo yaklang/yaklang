@@ -368,6 +368,21 @@ JSON 增加 `source` 字段。伪源码不是可编译源码，也不还原语�
 
 转换规则和诊断码见 [SSA 文档](ssa.md)。
 
+### c
+
+`--mode c` 不经过 YakSSA，直接从 LowIR 生成可编译的 C。寄存器放在一个全局结构体里，机器栈是一块字节缓冲区，控制流用标签和 `goto` 保留。输入带 DWARF 时，结构体定义、字段名、局部变量名和函数签名来自调试信息；此时结构体成员访问写成 `p->field`，栈槽写成命名局部变量。没有 DWARF 时只能保留地址和偏移，不能恢复名字。
+
+支持 `arch.All()` 的 13 种架构，以及 ELF、PE、COFF、Mach-O 四种容器。ELF 直接读取 `.debug_*`；PE 和 COFF 读取长名称表解析后的 `.debug_*`；Mach-O 读取 `__DWARF` 段。当前 `ld64.lld` 链接后不保留 DWARF，所以 Mach-O 目标文件可以恢复名字，链接后的 Mach-O 可执行文件只能保持行为。
+
+`--raw` 只输出 C 文本，不输出 `Scope`/`Region` 报告头，便于直接交给编译器：
+
+```bash
+"$OUT/bin/reify" lift --mode c --raw program > program.c
+clang -O0 -fno-pie -no-pie -o program.recovered program.c
+```
+
+JSON 增加 `c_source` 字段。
+
 ## 批量导出
 
 [scripts/lift-all.sh](../scripts/lift-all.sh) 用 `go run` 依次执行四种模式：

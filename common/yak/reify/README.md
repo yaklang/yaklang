@@ -94,6 +94,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 "$OUT/bin/reify" lift --mode asm --asm-syntax intel --address 0x2590 --size 48 /bin/true
 "$OUT/bin/reify" lift --mode all --func main /bin/ls
 "$OUT/bin/reify" lift --mode source --address 0xmain --size 0x40 /bin/ls
+"$OUT/bin/reify" lift --mode c --raw /bin/true
 "$OUT/bin/reify" lift --json --mode lowir /bin/true
 "$OUT/bin/reify" strings --at greeting ./fixture
 
@@ -109,11 +110,13 @@ export YAKIT_HOME="$OUT/yakit-home"
 "$OUT/bin/reify" audit --program ls-binary '*?{opcode: call} as $call'
 ```
 
-`lift` 默认输出 `asm`。默认恢复并解码全部已发现函数；`--section` 选择单个节，`--func` 选择一个函数，`--address/--size` 选择地址区间。`--mode` 选择 `asm`、`lowir`、`ssair`、`source` 或 `all`。默认使用 Intel 语法；`--asm-syntax att` 切换 GNU/AT&T。用 `--address` 和 `--size` 可以限定一个连续代码区域。两个参数必须同时给出。
+`lift` 默认输出 `asm`。默认恢复并解码全部已发现函数；`--section` 选择单个节，`--func` 选择一个函数，`--address/--size` 选择地址区间。`--mode` 选择 `asm`、`lowir`、`ssair`、`source`、`c` 或 `all`。默认使用 Intel 语法；`--asm-syntax att` 切换 GNU/AT&T。用 `--address` 和 `--size` 可以限定一个连续代码区域。两个参数必须同时给出。
 
 `save` 先调用 lift 得到 `Result.Program`，再调用 `Program.SaveToDatabase()` 写入 ssadb。新程序先写到临时程序名；写完后才在一个事务内替换同名旧程序。参数错误、文件缺失或 lift 失败都不会修改旧程序。`YAKIT_HOME` 选择数据库目录；同名程序默认拒绝写入，加 `--replace` 允许替换。`audit <file> '<syntaxflow>'` 在内存 SSA 上执行 SyntaxFlow。`audit --program <name> '<syntaxflow>'` 从 ssadb 加载程序后执行；`--db` 可指定数据库文件。规则也可以写到 `--rule`。`--json` 输出结构化结果。
 
 `ssair` 先执行 LowIR 转换，再输出 YakSSA 文本。`source` 在 `ssair` 之后输出伪源码。两者都不是可编译源码。
+
+`c` 输出可编译的 C，支持 `arch.All()` 的 13 种架构和 ELF、PE、COFF、Mach-O 四种容器。结构体和变量名来自 DWARF：ELF 读 `.debug_*`，PE/COFF 先解析长名称表，Mach-O 读 `__DWARF` 段。`ld64.lld` 链接后不保留 DWARF，因此 Mach-O 可执行文件只保持行为，Mach-O 目标文件可恢复名字。
 
 批量导出四种模式：
 
