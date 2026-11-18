@@ -2,6 +2,7 @@ package elf
 
 import (
 	"context"
+	"debug/dwarf"
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
@@ -24,7 +25,7 @@ func (Loader) Description() string      { return core.FormatDescription(core.For
 func (Loader) Match(prefix []byte) bool { return core.CheckFormat(prefix) == core.FormatELF }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, err := inspectELF(r)
+	image, target, _, diagnostics, _, err := inspectELF(r)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +33,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, err := inspectELF(r)
+	image, target, hints, diagnostics, debug, err := inspectELF(r)
 	if err != nil {
 		return nil, err
 	}
@@ -41,13 +42,14 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 		return nil, err
 	}
 	artifact.Hints = hints
+	artifact.DWARF = debug
 	return artifact, nil
 }
 
-func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, error) {
+func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := elf.NewFile(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
 	bits := 32
@@ -123,7 +125,10 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 		// from resolving to the next instruction of the same section.
 		image.Relocations = append(image.Relocations, relocatableCodeRelocations(file, sectionBases)...)
 	}
-	return image, target, hints, nil, nil
+	// Debug information is optional. A stripped image or one built without -g
+	// has no .debug_info, so the error is not a load failure.
+	debug, _ := file.DWARF()
+	return image, target, hints, nil, debug, nil
 }
 
 type elfRelocation struct {

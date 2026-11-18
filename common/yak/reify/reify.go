@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
+	"github.com/yaklang/yaklang/common/yak/reify/core/csource"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
 	lowirpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
@@ -30,13 +31,14 @@ const (
 	ModeLowIR  Mode = "lowir"
 	ModeSSAIR  Mode = "ssair"
 	ModeSource Mode = "source"
+	ModeC      Mode = "c"
 	ModeAll    Mode = "all"
 )
 
 // Valid reports whether the mode is one this package renders.
 func (m Mode) Valid() bool {
 	switch m {
-	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeAll:
+	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeC, ModeAll:
 		return true
 	}
 	return false
@@ -45,10 +47,10 @@ func (m Mode) Valid() bool {
 // ParseMode validates a mode name.
 func ParseMode(raw string) (Mode, error) {
 	switch Mode(raw) {
-	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeAll:
+	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeC, ModeAll:
 		return Mode(raw), nil
 	default:
-		return "", fmt.Errorf("unknown lift mode %q (want asm, lowir, ssair, source or all)", raw)
+		return "", fmt.Errorf("unknown lift mode %q (want asm, lowir, ssair, source, c or all)", raw)
 	}
 }
 
@@ -75,6 +77,7 @@ type Result struct {
 	IR            *core.LowIR
 	SSAIR         string
 	Source        string
+	CSource       string
 	Diagnostics   []core.Diagnostic
 	BoundaryStats *core.BoundaryStats
 	Functions     int
@@ -347,6 +350,16 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, parsed.Diagnostics...)
 
 	if settings.Mode == ModeLowIR {
+		ok = true
+		return result, nil
+	}
+	if settings.Mode == ModeC {
+		rendered, err := csource.Emit(ctx, artifact, parsed.IR)
+		if err != nil {
+			return nil, err
+		}
+		result.CSource = rendered.Source
+		result.Diagnostics = append(result.Diagnostics, rendered.Diagnostics...)
 		ok = true
 		return result, nil
 	}
