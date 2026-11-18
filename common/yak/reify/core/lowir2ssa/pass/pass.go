@@ -132,3 +132,18 @@ func init() {
 func DefaultNames() []string {
 	return []string{PassFoldConstants, PassRemoveCanary, PassCleanRuntimeCFG, PassDuplicateReturns, PassRemoveStackFrame, PassFoldReturnTails, PassDropUnreachable, PassSplitSelect, PassReversePostorder}
 }
+
+// MachineNames is the default pipeline for a source renderer that emits memory
+// accesses. It keeps the stack frame, because a C renderer addresses locals
+// through the frame the prologue establishes.
+func MachineNames() []string {
+	names := DefaultNames()
+	kept := names[:0]
+	for _, name := range names {
+		if name == PassRemoveStackFrame {
+			continue
+		}
+		kept = append(kept, name)
+	}
+	return kept
+}

@@ -576,7 +576,9 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	if !c.Bool("json") && mode != reify.ModeAll {
+	// The C renderer needs the whole program (DWARF model, prototypes, data
+	// blobs), so it cannot stream in batches; the buffered path below renders it.
+	if !c.Bool("json") && mode != reify.ModeAll && mode != reify.ModeC {
 		streamOptions := append([]reify.Option(nil), options...)
 		if progOpt, finishProg := ttyProgress(e.stderr); progOpt != nil {
 			defer finishProg()

@@ -6,8 +6,12 @@ Reify 提供三层表示，每层都可以挂可选的 pass：
 | --- | --- | --- | --- |
 | [core/asm2lowir](../core/asm2lowir) | `*core.Artifact`、区域 | `*core.LowIR` | 调用 arch parser，补函数名与符号 |
 | [core/lowir2ssa](../core/lowir2ssa) | `*core.LowIR` | `*ssa.Program` | 机器语义进入 YakSSA |
-| [core/ssa2source](../core/ssa2source) | `*ssa.Program` | 文本 | 可读的伪源码 |
+| [core/ssa2source](../core/ssa2source) | `*ssa.Program` | 文本 | 多语言输出注册表 |
+| [core/csource](../core/csource) | `*ssa.Program` + `*ssamachine.Machine` | C 文本 | `--mode c` 的可编译 C 后端 |
+| [core/ssamachine](../core/ssamachine) | `*core.LowIR` | 机器副表 | 记录 SSA 折叠掉的 load/store 与栈帧 |
 
+`ssa2source` 用 `Register`/`RenderWith` 选择后端，当前注册 `pseudocode` 和 `c`。
+`pseudocode` 保持原来的伪源码；`c` 读取 `ssamachine.Machine`，还原内存访问和栈帧。
 `core/lowir2ssa/pass` 和 `core/ssa2source/pass` 是各自的 pass 注册表。
 `asm2lowir` 只负责解析和补符号，不做 LowIR 变形。
 [reify.go](../reify.go) 把它们串成 `Lift`，命令行只解析参数并调用它。
@@ -19,14 +23,17 @@ Artifact + Region
   │  asm2lowir.Parse（arch parser + 符号）
   ▼
 LowIR (Function → Block → Instruction)
-  │  lowir2ssa.Convert
+  │  lowir2ssa.Convert（ModeC 加 WithMachineModel）
   ▼
-*ssa.Program
-  ├─ lowir2ssa.Text        → YakSSA 文本
-  └─ ssa2source.Render     → 伪源码
+*ssa.Program + *ssamachine.Machine
+  ├─ lowir2ssa.Text                     → YakSSA 文本
+  ├─ ssa2source.RenderWith("pseudocode") → 伪源码
+  └─ ssa2source.RenderWith("c", ...)     → 可编译 C
 ```
 
-`lowir2ssa.Convert` 返回 `Result{Program, Diagnostics}`。诊断记录转换过程中被迫放宽的语义。
+`lowir2ssa.Convert` 返回 `Result{Program, Machine, Diagnostics}`。诊断记录转换过程中被迫放宽的语义。
+`Machine` 只在 `WithMachineModel()` 时填充；`ModeC` 使用它，其他模式仍走原来的 pass 流程，
+不带 `remove-stackframe`。
 
 ## 值映射
 
