@@ -1,0 +1,764 @@
+// Package csource renders Reify LowIR as compilable C.
+//
+// The renderer keeps the machine state explicit: registers live in one global
+// structure and the machine stack is a byte buffer. Debug information, when the
+// input carries it, supplies structure layouts, local variable names and
+// function signatures. Memory accesses are printed through those named
+// variables and structure fields instead of raw pointer arithmetic.
+package csource
+
+import (
+	"debug/dwarf"
+	"encoding/binary"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+)
+
+// TypeKind is the C type category used by the renderer.
+type TypeKind int
+
+const (
+	TypeVoid TypeKind = iota
+	TypeInt
+	TypeUInt
+	TypeFloat
+	TypeBool
+	TypeChar
+	TypePointer
+	TypeStruct
+	TypeArray
+	TypeFunc
+)
+
+// CType is one C type. Structure types are references by name; the definition
+// lives in Model.Structs.
+type CType struct {
+	Kind   TypeKind
+	Name   string // structure or union name
+	Elem   *CType
+	Len    int64
+	Bits   int64
+	Signed bool
+	Size   int64
+	// Union reports a union definition for TypeStruct.
+	Union bool
+}
+
+// Field is one structure member.
+type Field struct {
+	Name   string
+	Offset int64
+	Size   int64
+	Type   *CType
+}
+
+// StructDef is one structure or union definition.
+type StructDef struct {
+	Name   string
+	Size   int64
+	Union  bool
+	Offset uint64
+	Fields []Field
+}
+
+// Local is one named stack variable. Base names the register its address is
+// relative to, because a location expression is not always frame-pointer
+// relative: one target records fbreg against the frame pointer, another records
+// breg against the stack pointer. An empty Base means the location is relative
+// to the call frame address and the renderer resolves it per function.
+type Local struct {
+	Name   string
+	Type   *CType
+	Base   string
+	Offset int64
+	// AltBase and AltOffset describe the same slot through the other frame
+	// register. A compiler may describe a slot relative to the stack pointer
+	// and then address it through the frame pointer, or the reverse. The
+	// renderer records both forms so either access finds the name.
+	AltBase   string
+	AltOffset int64
+	Size      int64
+	Param     bool
+	Register  string
+}
+
+// Function is one recovered function signature.
+type Function struct {
+	Name    string
+	Return  *CType
+	Params  []*Local
+	Locals  []*Local
+	Address uint64
+	Extern  bool
+}
+
+// Model is the type and symbol information used to render C.
+type Model struct {
+	Structs   map[string]*StructDef
+	Functions map[string]*Function
+	Externs   map[string]*Function
+	// Order lists structure definitions in dependency order.
+	Order []string
+	// HasDWARF reports whether names and types came from debug information.
+	HasDWARF bool
+}
+
+// LoadModel builds the type model. DWARF is used when present. Without it the
+// model still names functions and stack slots by their machine role, but
+// structure and local names are synthesized.
+func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform) *Model {
+	model := &Model{
+		Structs:   make(map[string]*StructDef),
+		Functions: make(map[string]*Function),
+		Externs:   make(map[string]*Function),
+	}
+	if artifact != nil && artifact.DWARF != nil {
+		if err := model.loadDWARF(artifact, p); err == nil && len(model.Functions) > 0 {
+			model.HasDWARF = true
+		}
+	}
+	if !model.HasDWARF {
+		model.loadFallback(ir, p)
+	}
+	model.finishOrder()
+	return model
+}
+
+type dwarfLoader struct {
+	data     *dwarf.Data
+	model    *Model
+	p        *platform
+	types    map[dwarf.Offset]*CType
+	building map[dwarf.Offset]bool
+	nextAnon int
+}
+
+func (m *Model) loadDWARF(artifact *core.Artifact, p *platform) error {
+	data := artifact.DWARF
+	loader := &dwarfLoader{
+		data:     data,
+		model:    m,
+		p:        p,
+		types:    make(map[dwarf.Offset]*CType),
+		building: make(map[dwarf.Offset]bool),
+	}
+	reader := data.Reader()
+	for {
+		entry, err := reader.Next()
+		if err != nil {
+			return err
+		}
+		if entry == nil {
+			break
+		}
+		switch entry.Tag {
+		case dwarf.TagStructType, dwarf.TagUnionType, dwarf.TagTypedef:
+			if _, err := loader.typeAt(entry.Offset); err != nil {
+				return err
+			}
+		case dwarf.TagSubprogram:
+			loader.readSubprogram(reader, entry)
+		}
+	}
+	return nil
+}
+
+func (l *dwarfLoader) readSubprogram(reader *dwarf.Reader, entry *dwarf.Entry) {
+	name, _ := entry.Val(dwarf.AttrName).(string)
+	if name == "" {
+		return
+	}
+	lowpc, _ := entry.Val(dwarf.AttrLowpc).(uint64)
+	// A declaration carries no children; a definition does. An object file
+	// keeps section-relative addresses, so low_pc is zero for every function
+	// there and only the presence of children separates a definition from a
+	// declaration.
+	function := &Function{Name: name, Address: lowpc, Extern: !entry.Children && lowpc == 0}
+	if offset, ok := entry.Val(dwarf.AttrType).(dwarf.Offset); ok {
+		if typ, err := l.typeAt(offset); err == nil {
+			function.Return = typ
+		}
+	}
+	if !entry.Children {
+		if function.Extern {
+			l.model.Externs[name] = function
+		} else {
+			l.model.Functions[name] = function
+		}
+		return
+	}
+	// Read the whole subtree first. The frame base is an attribute of the
+	// subprogram, and a location can only be decoded after it is known.
+	type childEntry struct {
+		tag   dwarf.Tag
+		attrs []dwarf.Field
+	}
+	base := parseFrameBase(entry.Val(dwarf.AttrFrameBase), l.p)
+	var children []childEntry
+	depth := 0
+	for {
+		child, err := reader.Next()
+		if err != nil || child == nil {
+			break
+		}
+		if child.Tag == 0 {
+			if depth == 0 {
+				break
+			}
+			depth--
+			continue
+		}
+		if child.Children {
+			depth++
+		}
+		if child.Tag != dwarf.TagFormalParameter && child.Tag != dwarf.TagVariable {
+			continue
+		}
+		children = append(children, childEntry{tag: child.Tag, attrs: child.Field})
+	}
+	for _, child := range children {
+		local := l.readLocal(child.attrs, base, child.tag)
+		if local == nil {
+			continue
+		}
+		if child.tag == dwarf.TagFormalParameter {
+			function.Params = append(function.Params, local)
+		} else {
+			function.Locals = append(function.Locals, local)
+		}
+	}
+	sort.SliceStable(function.Locals, func(i, j int) bool { return function.Locals[i].Offset < function.Locals[j].Offset })
+	if function.Extern {
+		l.model.Externs[name] = function
+	} else {
+		l.model.Functions[name] = function
+	}
+}
+
+func (l *dwarfLoader) readLocal(fields []dwarf.Field, base frameBase, tag dwarf.Tag) *Local {
+	var name, location, typeOffset any
+	for _, field := range fields {
+		switch field.Attr {
+		case dwarf.AttrName:
+			name = field.Val
+		case dwarf.AttrLocation:
+			location = field.Val
+		case dwarf.AttrType:
+			typeOffset = field.Val
+		}
+	}
+	display, _ := name.(string)
+	if display == "" {
+		return nil
+	}
+	offset, ok := typeOffset.(dwarf.Offset)
+	if !ok {
+		return nil
+	}
+	typ, err := l.typeAt(offset)
+	if err != nil || typ == nil {
+		return nil
+	}
+	loc, ok := parseLocation(location, base, l.p)
+	if !ok {
+		return nil
+	}
+	size := typ.Size
+	if size == 0 && typ.Kind == TypePointer {
+		size = l.p.pointerSize
+	}
+	return &Local{
+		Name:     sanitize(display),
+		Type:     typ,
+		Base:     loc.base,
+		Offset:   loc.offset,
+		Size:     size,
+		Param:    tag == dwarf.TagFormalParameter,
+		Register: loc.register,
+	}
+}
+
+// frameBase is the decoded DW_AT_frame_base expression. A register base is the
+// value of that register; cfa marks the call frame address, which needs the
+// per-function frame distance to become a register offset.
+type frameBase struct {
+	register string
+	offset   int64
+	cfa      bool
+	ok       bool
+}
+
+// location is one decoded DW_AT_location. A variable either lives in a
+// register or in memory at register+offset.
+type location struct {
+	base     string
+	offset   int64
+	register string
+}
+
+func parseFrameBase(value any, p *platform) frameBase {
+	block, ok := value.([]byte)
+	if !ok || len(block) == 0 {
+		return frameBase{}
+	}
+	opcode := block[0]
+	switch {
+	case opcode == 0x9c: // DW_OP_call_frame_cfa
+		return frameBase{cfa: true, ok: true}
+	case opcode >= 0x50 && opcode <= 0x6f: // DW_OP_reg0..reg31
+		return frameBase{register: p.dwarfRegister(uint64(opcode - 0x50)), ok: true}
+	case opcode >= 0x70 && opcode <= 0x8f: // DW_OP_breg0..breg31
+		offset, ok := sleb128(block[1:])
+		if !ok {
+			return frameBase{}
+		}
+		return frameBase{register: p.dwarfRegister(uint64(opcode - 0x70)), offset: offset, ok: true}
+	case opcode == 0x90: // DW_OP_regx
+		number, _, ok := uleb128(block[1:])
+		if !ok {
+			return frameBase{}
+		}
+		return frameBase{register: p.dwarfRegister(number), ok: true}
+	case opcode == 0x92: // DW_OP_bregx
+		number, rest, ok := uleb128(block[1:])
+		if !ok {
+			return frameBase{}
+		}
+		offset, ok := sleb128(rest)
+		if !ok {
+			return frameBase{}
+		}
+		return frameBase{register: p.dwarfRegister(number), offset: offset, ok: true}
+	}
+	return frameBase{}
+}
+
+func parseLocation(value any, base frameBase, p *platform) (location, bool) {
+	block, ok := value.([]byte)
+	if !ok || len(block) == 0 {
+		return location{}, false
+	}
+	opcode := block[0]
+	switch {
+	case opcode == 0x91: // DW_OP_fbreg
+		offset, ok := sleb128(block[1:])
+		if !ok {
+			return location{}, false
+		}
+		if base.cfa {
+			// The caller resolves the call frame address against the frame
+			// pointer once it has measured the function prologue.
+			return location{base: "", offset: offset}, true
+		}
+		if !base.ok || base.register == "" {
+			return location{}, false
+		}
+		return location{base: base.register, offset: base.offset + offset}, true
+	case opcode >= 0x50 && opcode <= 0x6f: // DW_OP_reg0..reg31
+		return location{register: p.dwarfRegister(uint64(opcode - 0x50))}, true
+	case opcode >= 0x70 && opcode <= 0x8f: // DW_OP_breg0..breg31
+		offset, ok := sleb128(block[1:])
+		if !ok {
+			return location{}, false
+		}
+		return location{base: p.dwarfRegister(uint64(opcode - 0x70)), offset: offset}, true
+	case opcode == 0x90: // DW_OP_regx
+		number, _, ok := uleb128(block[1:])
+		if !ok {
+			return location{}, false
+		}
+		return location{register: p.dwarfRegister(number)}, true
+	case opcode == 0x92: // DW_OP_bregx
+		number, rest, ok := uleb128(block[1:])
+		if !ok {
+			return location{}, false
+		}
+		offset, ok := sleb128(rest)
+		if !ok {
+			return location{}, false
+		}
+		return location{base: p.dwarfRegister(number), offset: offset}, true
+	}
+	return location{}, false
+}
+
+func uleb128(data []byte) (uint64, []byte, bool) {
+	var result uint64
+	var shift uint
+	for index, b := range data {
+		result |= uint64(b&0x7f) << shift
+		shift += 7
+		if b&0x80 == 0 {
+			return result, data[index+1:], true
+		}
+		if index > 9 {
+			break
+		}
+	}
+	return 0, nil, false
+}
+
+func sleb128(data []byte) (int64, bool) {
+	var result int64
+	var shift uint
+	for index, b := range data {
+		result |= int64(b&0x7f) << shift
+		shift += 7
+		if b&0x80 == 0 {
+			if shift < 64 && b&0x40 != 0 {
+				result |= -1 << shift
+			}
+			return result, true
+		}
+		if index > 9 {
+			break
+		}
+	}
+	return 0, false
+}
+
+func (l *dwarfLoader) typeAt(offset dwarf.Offset) (*CType, error) {
+	if typ, ok := l.types[offset]; ok {
+		return typ, nil
+	}
+	if l.building[offset] {
+		// A recursive structure reference is resolved by name below.
+		if def := l.model.Structs[l.anonymousName(offset)]; def != nil {
+			return &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}, nil
+		}
+	}
+	raw, err := l.data.Type(offset)
+	if err != nil {
+		return nil, err
+	}
+	typ := l.convert(raw, offset)
+	l.types[offset] = typ
+	return typ, nil
+}
+
+func (l *dwarfLoader) anonymousName(offset dwarf.Offset) string {
+	// Only called while a named structure is being built; the name is already
+	// registered in that case. Anonymous structures get a sequence number.
+	for name, def := range l.model.Structs {
+		if def.Offset == uint64(offset) {
+			return name
+		}
+	}
+	return ""
+}
+
+func (l *dwarfLoader) convert(raw dwarf.Type, offset dwarf.Offset) *CType {
+	switch value := raw.(type) {
+	case *dwarf.TypedefType:
+		return l.convert(value.Type, 0)
+	case *dwarf.QualType:
+		return l.convert(value.Type, 0)
+	case *dwarf.PtrType:
+		return &CType{Kind: TypePointer, Elem: l.convert(value.Type, 0), Size: int64(value.Size())}
+	case *dwarf.ArrayType:
+		elem := l.convert(value.Type, 0)
+		return &CType{Kind: TypeArray, Elem: elem, Len: value.Count, Size: int64(value.Size())}
+	case *dwarf.StructType:
+		return l.structType(value, offset)
+	case *dwarf.IntType:
+		return signedType(int64(value.Size()))
+	case *dwarf.UintType:
+		return unsignedType(int64(value.Size()))
+	case *dwarf.CharType:
+		return &CType{Kind: TypeChar, Size: 1, Signed: true}
+	case *dwarf.UcharType:
+		return &CType{Kind: TypeChar, Size: 1}
+	case *dwarf.BoolType:
+		return &CType{Kind: TypeBool, Size: 1}
+	case *dwarf.FloatType:
+		size := int64(value.Size())
+		if size == 4 {
+			return &CType{Kind: TypeFloat, Bits: 32, Size: 4}
+		}
+		return &CType{Kind: TypeFloat, Bits: 64, Size: 8}
+	case *dwarf.VoidType:
+		return &CType{Kind: TypeVoid}
+	case *dwarf.FuncType:
+		return &CType{Kind: TypeFunc, Size: l.p.pointerSize}
+	case *dwarf.AddrType:
+		return &CType{Kind: TypeUInt, Bits: int64(l.p.pointerSize * 8), Size: l.p.pointerSize}
+	default:
+		if raw == nil {
+			return &CType{Kind: TypeVoid}
+		}
+		size := int64(raw.Size())
+		if size <= 0 {
+			return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+		}
+		return &CType{Kind: TypeUInt, Bits: size * 8, Size: size}
+	}
+}
+
+func signedType(size int64) *CType {
+	switch size {
+	case 1:
+		return &CType{Kind: TypeInt, Bits: 8, Size: 1, Signed: true}
+	case 2:
+		return &CType{Kind: TypeInt, Bits: 16, Size: 2, Signed: true}
+	case 4:
+		return &CType{Kind: TypeInt, Bits: 32, Size: 4, Signed: true}
+	default:
+		return &CType{Kind: TypeInt, Bits: 64, Size: 8, Signed: true}
+	}
+}
+
+func unsignedType(size int64) *CType {
+	switch size {
+	case 1:
+		return &CType{Kind: TypeUInt, Bits: 8, Size: 1}
+	case 2:
+		return &CType{Kind: TypeUInt, Bits: 16, Size: 2}
+	case 4:
+		return &CType{Kind: TypeUInt, Bits: 32, Size: 4}
+	default:
+		return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+	}
+}
+
+func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *CType {
+	name := sanitize(value.StructName)
+	if name == "" {
+		l.nextAnon++
+		name = fmt.Sprintf("anonymous_%d", l.nextAnon)
+	}
+	if def, ok := l.model.Structs[name]; ok {
+		return &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
+	}
+	def := &StructDef{Name: name, Size: int64(value.Size()), Union: value.Kind == "union", Offset: uint64(offset)}
+	l.model.Structs[name] = def
+	l.building[offset] = true
+	for index, field := range value.Field {
+		fieldName := sanitize(field.Name)
+		if fieldName == "" {
+			fieldName = fmt.Sprintf("field_%d", index)
+		}
+		fieldType := l.convert(field.Type, 0)
+		size := fieldType.Size
+		if size <= 0 {
+			size = int64(field.Type.Size())
+		}
+		def.Fields = append(def.Fields, Field{
+			Name:   fieldName,
+			Offset: field.ByteOffset,
+			Size:   size,
+			Type:   fieldType,
+		})
+	}
+	delete(l.building, offset)
+	sort.SliceStable(def.Fields, func(i, j int) bool { return def.Fields[i].Offset < def.Fields[j].Offset })
+	return &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
+}
+
+func sanitize(name string) string {
+	if name == "" {
+		return ""
+	}
+	var b strings.Builder
+	for index, r := range name {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (index > 0 && r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	result := b.String()
+	if result == "" || (result[0] >= '0' && result[0] <= '9') {
+		return "_" + result
+	}
+	return result
+}
+
+// loadFallback builds a model without debug information. Functions and stack
+// slots keep machine names; structure definitions cannot be recovered from
+// access patterns alone and are left empty.
+func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
+	if ir == nil {
+		return
+	}
+	for _, function := range ir.Functions {
+		name := function.Name
+		if name == "" {
+			name = fmt.Sprintf("sub_%x", function.Address)
+		}
+		m.Functions[name] = &Function{Name: name, Address: function.Address}
+	}
+	// A small table keeps the generated C compilable when a call target has no
+	// DWARF declaration.
+	for name, params := range p.fallbackExterns() {
+		m.Externs[name] = &Function{Name: name, Extern: true, Params: params}
+	}
+}
+
+// fallbackExterns describes the C library calls the examples use when the input
+// carries no declaration. The pointer width comes from the target, because a
+// 32-bit ABI passes every argument in four bytes.
+func (p *platform) fallbackExterns() map[string][]*Local {
+	charPointer := func() *CType { return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize} }
+	voidPointer := func() *CType { return p.pointerType() }
+	size := func() *CType { return unsignedType(p.pointerSize) }
+	return map[string][]*Local{
+		"malloc":  {{Name: "size", Type: size()}},
+		"calloc":  {{Name: "count", Type: size()}, {Name: "size", Type: size()}},
+		"realloc": {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}},
+		"free":    {{Name: "ptr", Type: voidPointer()}},
+		"printf":  {{Name: "format", Type: charPointer()}},
+		"puts":    {{Name: "text", Type: charPointer()}},
+		"strncmp": {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
+		"strcmp":  {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}},
+		"strncpy": {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
+		"memcpy":  {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"memset":  {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: unsignedType(4)}, {Name: "count", Type: size()}},
+	}
+}
+
+func (m *Model) finishOrder() {
+	visited := make(map[string]bool)
+	var visit func(name string)
+	visit = func(name string) {
+		if visited[name] {
+			return
+		}
+		def, ok := m.Structs[name]
+		if !ok {
+			return
+		}
+		visited[name] = true
+		for _, field := range def.Fields {
+			if field.Type != nil && field.Type.Kind == TypeStruct {
+				visit(field.Type.Name)
+			}
+		}
+		m.Order = append(m.Order, name)
+	}
+	for name := range m.Structs {
+		visit(name)
+	}
+}
+
+// Size returns the byte size of a type. A zero size means the size is unknown
+// to the model.
+func (t *CType) SizeBytes() int64 {
+	if t == nil {
+		return 0
+	}
+	if t.Size > 0 {
+		return t.Size
+	}
+	switch t.Kind {
+	case TypePointer, TypeFunc:
+		return 8
+	case TypeStruct:
+		return t.Size
+	case TypeArray:
+		if t.Elem != nil {
+			return t.Elem.SizeBytes() * t.Len
+		}
+	}
+	return 0
+}
+
+// CTypeName renders a type as a C type name without a declarator.
+func CTypeName(t *CType) string {
+	if t == nil {
+		return "uint64_t"
+	}
+	switch t.Kind {
+	case TypeVoid:
+		return "void"
+	case TypeInt:
+		switch {
+		case t.Bits <= 8:
+			return "int8_t"
+		case t.Bits <= 16:
+			return "int16_t"
+		case t.Bits <= 32:
+			return "int32_t"
+		default:
+			return "int64_t"
+		}
+	case TypeUInt:
+		switch {
+		case t.Bits <= 8:
+			return "uint8_t"
+		case t.Bits <= 16:
+			return "uint16_t"
+		case t.Bits <= 32:
+			return "uint32_t"
+		default:
+			return "uint64_t"
+		}
+	case TypeChar:
+		return "char"
+	case TypeBool:
+		return "bool"
+	case TypeFloat:
+		if t.Bits == 32 {
+			return "float"
+		}
+		return "double"
+	case TypePointer:
+		if t.Elem == nil || t.Elem.Kind == TypeVoid {
+			return "void *"
+		}
+		return CTypeName(t.Elem) + " *"
+	case TypeStruct:
+		if t.Union {
+			return "union " + t.Name
+		}
+		return "struct " + t.Name
+	case TypeArray:
+		return CTypeName(t.Elem)
+	default:
+		return "uint64_t"
+	}
+}
+
+// Declare renders one C declaration.
+func Declare(t *CType, name string) string {
+	if t == nil {
+		return "uint64_t " + name
+	}
+	switch t.Kind {
+	case TypeArray:
+		return Declare(t.Elem, fmt.Sprintf("%s[%d]", name, t.Len))
+	case TypePointer:
+		if t.Elem != nil && t.Elem.Kind == TypeFunc {
+			return "void *" + name
+		}
+		stars := ""
+		for t.Elem != nil && t.Elem.Kind == TypePointer {
+			stars += "*"
+			t = t.Elem
+		}
+		elem := t.Elem
+		if elem == nil || elem.Kind == TypeVoid {
+			return "void " + stars + "*" + name
+		}
+		base := CTypeName(elem)
+		if elem.Kind == TypeArray {
+			base = CTypeName(elem.Elem)
+		}
+		return base + " " + stars + "*" + name
+	case TypeStruct:
+		if t.Union {
+			return "union " + t.Name + " " + name
+		}
+		return "struct " + t.Name + " " + name
+	default:
+		return CTypeName(t) + " " + name
+	}
+}
+
+func literalUint64(data []byte) uint64 {
+	var buffer [8]byte
+	copy(buffer[:], data)
+	return binary.LittleEndian.Uint64(buffer[:])
+}
