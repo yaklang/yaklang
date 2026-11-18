@@ -42,6 +42,7 @@ C/C++/Rust 的裸指针、字段偏移、指针算术、数组下标、堆生命
 | G6 | 跨过程只有释放参数摘要 | 指针传入被调函数释放、字段写入、逃逸都不完整 |
 | G7 | 没有移动/丢弃事件 | Rust move/drop、C++ 析构无法表达 |
 | G8 | 没有对象/SROA 信息 | 结构体无法拆成标量，回写只能猜 |
+| G9 | 没有初始化状态 | 未初始化读不可判定；store-before-load 只能靠变量是否有值 |
 
 ## 2. 统一内存模型
 
@@ -386,3 +387,15 @@ func LayoutFromStructDef(def *csource.StructDef) StructLayout
 - 能用现有能力断言的：调用名、常量偏移、`add/mul` 链、`mem_N` 变量、函数边界。
 - 暂不能断言的：内存版本、字段敏感别名、边界判定、跨过程释放；测试标 `TODO(模型)`，并在 `common/yak/ssaapi/test/memory/README.md` 的统一索引中标注“未支持”。
 - 回归：`scripts/ssa-test.sh` 跑新目录、`common/yak/reify/...`、`common/yak/ssaapi/test/c`、`common/yak/ssaapi`。
+
+### 10.1 用例类别与所需能力
+
+| 用例类别 | 所需能力 | 现状 |
+| --- | --- | --- |
+| 结构体字段读写、指针传递 | `Place.Field`、字段偏移与字段类型 | 只有常量偏移，受 G2/G4 限制 |
+| 数组下标、`p+i`、多维数组 | `Place.Index`、元素大小、维度与步长 | 只有 `add/mul` 链，受 G3/G4 限制 |
+| 泄漏、double free、UAF、释放后返回 | `MemoryAlloc/MemoryFree` 事件与 CFG 上的生命周期状态 | LowIR 没有 free 效果，受 G5 限制 |
+| 越界读写 | 分配大小、数组长度、访问类型 | 分配大小与字节偏移可见，无判定，受 G3 限制 |
+| 未初始化读 | 每个 `Place` 的初始化状态与路径覆盖 | 没有状态，受 G9 限制 |
+| 结构体数组、指针数组 | 元素类型、元素大小、指针解引用链 | 只有常量，受 G4 限制 |
+| 跨函数释放 | 函数摘要：参数是否释放、是否逃逸 | 只有 C 侧释放参数摘要，受 G6 限制 |
