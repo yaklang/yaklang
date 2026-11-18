@@ -221,3 +221,58 @@ python3 analyze_ir_drift.py <a-ssadb.db> <b-ssadb.db> <out-dir>
 - `determinism-20261118/ir-drift.json`, `analyze_ir_drift.py` — IR delta.
 - `determinism-20261118/regression-tests.log` — package test results.
 - `recheck-20261118-0731/strict-gate-audit.json` — the earlier per-run audit.
+
+## The frozen union baseline no longer describes the rule corpus (2026-11-18)
+
+Upstream commit `b7868347b1 fix(syntaxflow): narrow four source rules that
+over-match` (2026-11-18 15:32) deliberately rewrote four source-mode rules. Its
+own measurement on dotCMS/core: URI credentials 1684 -> 0, HostnameVerifier
+24 -> 0, empty TrustManager 13 -> 0, ScriptEngine.eval 54 -> 5.
+
+The p6/p6b reports were produced at 05:56 and 06:08, before that commit, so the
+union still requires 1,620 URI-credential locations that the new rule
+intentionally stopped reporting. On the 2026-11-18 20:12 rerun the coverage gate
+reported 326 missing locations / 1,768 occurrences; 1,687 of them belong to the
+three narrowed source rules (URI 1618, ScriptEngine 50, TrustManager 19).
+
+Consequence: `finding_coverage` cannot be satisfied by any build that contains
+`b7868347b1`. The baseline must be re-frozen from two idle runs of the current
+rule corpus before the gate means anything again. Until then, read a coverage
+failure as "compare per rule", not as "the branch lost findings".
+
+The residual 81 occurrences (Java Lang unchecked API 36, Class.forName 26,
+J2EE thread 11, Java IO 6, one each for Java session write and reflection)
+came from SSA/struct rules that ran `status=partial` with `work_visited=150xxx`
+under a machine at load 169. Those are unverified, not proven regressions.
+
+## yaklang target: WAL checkpoint thrash, not a deadlock (2026-11-18)
+
+The Go target (`main/`, 3.29 M lines) did not finish. Review reached 89% at
+21:56 and did not move for 45 minutes at 1% instantaneous CPU. The evidence
+shows a 4.27 GB WAL being written back into a 10.1 GB database at 1.6-3.3 MB/s
+(`write_bytes` deltas, unchanged WAL mtime, growing `ssadb.db` mtime), plus 31
+`database is locked` errors and one `FlushAuxSavers: index store flush failed`.
+
+The goroutine dump (`yaklang/analysis-goroutine-stall.txt`) has 692 goroutines:
+680 parked in `select` (322 of them `utils.CacheExWithKey` -> ttlcache cleanup),
+and exactly one inside SQLite — the main goroutine, 17 minutes in a gorm `Exec`
+-> `sqlite3_step`. So the scan is serialized behind one write, not deadlocked on
+a Go mutex. Peak HWM was 25.54 GiB, above the pre-fix 24.7 GiB OOM point.
+
+Open questions for the next session: why a single flush needs to rewrite a 4 GB
+WAL, and whether the per-batch IR cleanup should delete rows in bounded chunks
+instead of one statement.
+
+## Three-target rerun on the rebased branch (2026-11-18 20:05-22:56)
+
+Binary built from `2019699094` (branch) on top of `origin/main` `67ec2da6fd`.
+
+| target | wall | peak RSS | findings | exit | note |
+| --- | ---: | ---: | ---: | ---: | --- |
+| core | 2,048.4 s | 12.91 GiB | 5,471 | 0 | machine stolen: 3.06 cores average, load peak 169 |
+| yaklang | 6,903.0 s | 25.54 GiB | 2,000 | -15 | killed at review 89%, WAL thrash |
+| flink | 887.4 s | 12.73 GiB | 4,150 | 0 | first measurement, 9.50 cores average |
+
+core's CPU work did not grow: 5,970.9 s user versus 5,921 s in the idle
+`accept-1420` run (+0.8%). Only the wall clock grew, because other sessions kept
+the 32-core host busy.
