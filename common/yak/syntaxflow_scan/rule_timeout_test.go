@@ -161,6 +161,12 @@ func TestStartScan_RuleTimeout_BailsHeavyRule(t *testing.T) {
 		"budget scan should bail the heavy rule (expected 'per-rule budget' error callback), got: %v", budgetErrs.msgs)
 	require.Less(t, budgetElapsed, 5*time.Second,
 		"scan with 100ms per-rule budget should finish fast, took %s", budgetElapsed)
-	require.Less(t, budgetElapsed, baselineElapsed,
-		"budget scan (%s) should be faster than baseline (%s)", budgetElapsed, baselineElapsed)
+	// Do not compare total scan times against the baseline. On this small
+	// program the fixed per-scan setup (program load, rule compile, result
+	// publication) dominates, so total time jitters by more than the dataflow
+	// work the budget bounds; measured runs of this test on an idle machine
+	// ranged 0.8-3.4 s for the baseline alone. The bail is proven by the
+	// "per-rule budget" error above and by the 5 s bound, which a regression
+	// that ignores the budget cannot meet: the unbounded rule keeps descending
+	// until the hardBackstop.
 }

@@ -6,6 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCrossProcessMissingFrameIsNotAnActiveIntraProcess(t *testing.T) {
+	manager := newAnalysisManager()
+	manager.crossProcessStack.Push(crossProcessMissingKey)
+	intra, ok := manager.getCurrentIntraProcess()
+	require.False(t, ok)
+	require.Nil(t, intra)
+}
+
 func TestCrossProcessRollbackKeepsRootActive(t *testing.T) {
 	manager := newAnalysisManager()
 	root, ok := manager.getCurrentIntraProcess()
@@ -21,10 +29,12 @@ func TestCrossProcessRollbackKeepsRootActive(t *testing.T) {
 func TestCrossProcessRollbackRestoresNestedFrame(t *testing.T) {
 	manager := newAnalysisManager()
 	inner := newIntraProcess()
-	manager.crossProcessStack.Push("callee")
-	manager.crossProcessMap.Set("callee", inner)
+	frame := calcCrossProcessKey(nil, nil)
+	frame.from, frame.to = 11, 12
+	manager.crossProcessStack.Push(frame)
+	manager.crossProcessMap[frame] = inner
 	restore := manager.rollbackCrossProcess()
-	require.Equal(t, emptyStackHash, manager.crossProcessStack.Peek())
+	require.Equal(t, crossProcessRootKey, manager.crossProcessStack.Peek())
 	_, ok := manager.getCurrentIntraProcess()
 	require.True(t, ok)
 	restore()

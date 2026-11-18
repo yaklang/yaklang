@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -19,6 +20,45 @@ func testBuilderNamed(t *testing.T, name string) *FunctionBuilder {
 	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
 	require.NotNil(t, builder)
 	return builder
+}
+
+func TestBlueprintMagicConstructorKeepsCallSiteRange(t *testing.T) {
+	builder := testBuilderNamed(t, t.Name())
+	defer builder.Finish()
+
+	definitionEditor := memedit.NewMemEditor("external blueprint definition")
+	callEditor := memedit.NewMemEditor("new HashMap()")
+	blueprint := NewBlueprint("HashMap")
+	blueprint.Range = memedit.NewRangeFromOffsets(definitionEditor, 9, 17)
+	builder.CurrentRange = memedit.NewRangeFromOffsets(callEditor, 4, 12)
+
+	constructor := blueprint.GetMagicMethod(Constructor, builder)
+	require.False(t, utils.IsNil(constructor))
+	rng := constructor.GetRange()
+	require.NotNil(t, rng)
+	require.Same(t, callEditor, rng.GetEditor(), "placeholder location must belong to the caller")
+	require.Equal(t, 4, rng.GetStartOffset())
+
+	fallbackBuilder := testBuilderNamed(t, t.Name()+"-fallback")
+	defer fallbackBuilder.Finish()
+	fallbackBlueprint := NewBlueprint("Fallback")
+	fallbackBlueprint.Range = memedit.NewRangeFromOffsets(definitionEditor, 9, 17)
+	fallback := fallbackBlueprint.GetMagicMethod(Constructor, fallbackBuilder)
+	require.False(t, utils.IsNil(fallback))
+	require.NotNil(t, fallback.GetRange())
+	require.Same(t, definitionEditor, fallback.GetRange().GetEditor(), "definition range remains a fallback")
+	require.Nil(t, fallbackBuilder.CurrentRange, "fallback must not leak into the caller builder")
+
+	virtualBuilder := fallbackBuilder.prog.GetAndCreateFunctionBuilder("", string(VirtualFunctionName))
+	require.NotNil(t, virtualBuilder)
+	defer virtualBuilder.Finish()
+	virtualContainer := virtualBuilder.EmitEmptyContainer()
+	virtualBlueprint := NewBlueprint("External")
+	virtualBlueprint.Range = memedit.NewRangeFromOffsets(definitionEditor, 9, 17)
+	require.NoError(t, virtualBlueprint.InitializeWithContainer(virtualContainer))
+	virtualCtor := virtualBlueprint.GetMagicMethod(Constructor, virtualBuilder)
+	require.False(t, utils.IsNil(virtualCtor))
+	require.Nil(t, virtualCtor.GetRange(), "virtual import range must not replace a missing call-site range")
 }
 
 // RegisterMagicMethod used to hold a package-level mutex across storeField.

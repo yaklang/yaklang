@@ -4,27 +4,32 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-func TestStructBoundCacheReusesUnitFilter(t *testing.T) {
+func TestStructQueryReusesTargetUnitFilter(t *testing.T) {
 	p := &Program{}
 	unit := &ssa.CompileUnit{
 		Key:   "unit-a",
 		Files: []string{"/src/a.py", "/src/b.py"},
 	}
 
-	first := p.getStructBound(unit)
-	second := p.getStructBound(unit)
-	require.Same(t, first, second)
-	_, ok := first.files["/src/a.py"]
+	target := NewStructQueryTarget(p, unit, nil)
+	first := &queryConfig{program: p, value: sfvm.ValuesOf(target)}
+	second := &queryConfig{program: p, value: sfvm.ValuesOf(target)}
+	QueryWithStruct(unit)(first)
+	QueryWithStruct(unit)(second)
+	require.Same(t, target.bound, first.structBound)
+	require.Same(t, first.structBound, second.structBound)
+	_, ok := first.structBound.files["/src/a.py"]
 	require.True(t, ok)
 
-	other := p.getStructBound(&ssa.CompileUnit{
+	other := NewStructQueryTarget(p, &ssa.CompileUnit{
 		Key:   "unit-b",
 		Files: []string{"/src/c.py"},
-	})
-	require.NotSame(t, first, other)
-	_, ok = other.files["/src/c.py"]
+	}, nil)
+	require.NotSame(t, first.structBound, other.bound)
+	_, ok = other.bound.files["/src/c.py"]
 	require.True(t, ok)
 }

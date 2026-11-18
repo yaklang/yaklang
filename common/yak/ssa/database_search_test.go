@@ -12,6 +12,31 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
+func TestFileFilterUsesLazySourceMetadataWithoutHydration(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+
+	prog := newProgramWithTTL(programName, 0, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	editor := prog.CreateEditor([]byte("new HashMap();"), "/src/Only.java", false)
+	prog.SaveEditor(editor)
+	ir := &ssadb.IrCode{
+		ProgramName:    programName,
+		CodeID:         1,
+		SourceCodeHash: editor.GetIrSourceHash(),
+	}
+	inst, err := NewLazyInstructionFromIrCode(ir, prog)
+	require.NoError(t, err)
+	lazy := inst.(*LazyInstruction)
+
+	included := filterInstructionsByFiles(prog, []Instruction{inst}, []string{"/src/Only.java"}, nil)
+	require.Len(t, included, 1)
+	require.Nil(t, lazy.Instruction, "file filtering must not materialize the SSA instruction")
+
+	excluded := filterInstructionsByFiles(prog, []Instruction{inst}, nil, []string{"/src/Only.java"})
+	require.Empty(t, excluded)
+	require.Nil(t, lazy.Instruction, "exclude filtering must not materialize the SSA instruction")
+}
+
 func TestMatchInstructionsByVariableUsesMemoryIndexesWhileDBWrite(t *testing.T) {
 	programName := uuid.NewString()
 	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
