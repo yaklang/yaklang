@@ -32,7 +32,7 @@ entry_0:
 	if allocation.GetType().String() != "ptr64" {
 		t.Fatalf("malloc result type = %s", allocation.GetType())
 	}
-	text, err := ssa2source.Render(context.Background(), program)
+	text, err := ssa2source.RenderText(context.Background(), program)
 	if err != nil {
 		t.Fatal(err)
 	}

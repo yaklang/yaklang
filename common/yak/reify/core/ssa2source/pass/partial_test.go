@@ -20,7 +20,7 @@ entry_0:
     <i64> t5 = type_cast[i64] <i64> t4
     ret <i64> t5`)
 	SimplifyPartialWrites(program)
-	text, err := ssa2source.Render(context.Background(), program)
+	text, err := ssa2source.RenderText(context.Background(), program)
 	if err != nil {
 		t.Fatal(err)
 	}

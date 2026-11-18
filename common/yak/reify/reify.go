@@ -30,14 +30,13 @@ const (
 	ModeLowIR  Mode = "lowir"
 	ModeSSAIR  Mode = "ssair"
 	ModeSource Mode = "source"
-	ModeC      Mode = "c"
 	ModeAll    Mode = "all"
 )
 
 // Valid reports whether the mode is one this package renders.
 func (m Mode) Valid() bool {
 	switch m {
-	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeC, ModeAll:
+	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeAll:
 		return true
 	}
 	return false
@@ -46,10 +45,13 @@ func (m Mode) Valid() bool {
 // ParseMode validates a mode name.
 func ParseMode(raw string) (Mode, error) {
 	switch Mode(raw) {
-	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeC, ModeAll:
+	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeAll:
 		return Mode(raw), nil
+	case "c":
+		// C is the only source language; keep the old flag spelling.
+		return ModeSource, nil
 	default:
-		return "", fmt.Errorf("unknown lift mode %q (want asm, lowir, ssair, source, c or all)", raw)
+		return "", fmt.Errorf("unknown lift mode %q (want asm, lowir, ssair, source or all)", raw)
 	}
 }
 
@@ -76,7 +78,6 @@ type Result struct {
 	IR            *core.LowIR
 	SSAIR         string
 	Source        string
-	CSource       string
 	Diagnostics   []core.Diagnostic
 	BoundaryStats *core.BoundaryStats
 	Functions     int
@@ -359,8 +360,8 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if settings.DiscardIR {
 		convertOptions = append(convertOptions, lowir2ssa.WithConsumeIR())
 	}
-	if settings.Mode == ModeC {
-		// The C renderer needs the memory effects and frame layout the SSA
+	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+		// The source renderer needs the memory effects and frame layout the SSA
 		// conversion folds away, so the conversion records them beside the
 		// program instead of the renderer reading the LowIR again.
 		convertOptions = append(convertOptions, lowir2ssa.WithMachineModel())
@@ -396,14 +397,17 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
-	if settings.Mode == ModeC {
-		source, err := ssa2source.RenderWith(ctx, "c", converted.Program, artifact, converted.Machine)
+	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+		source, err := ssa2source.Render(ctx, converted.Program, artifact, converted.Machine)
 		if err != nil {
 			return nil, err
 		}
-		result.CSource = source
-		ok = true
-		return result, nil
+		result.Source = source
+		result.Functions = sourceFunctions
+		if settings.Mode == ModeSource {
+			ok = true
+			return result, nil
+		}
 	}
 	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
 		return nil, err
@@ -411,18 +415,6 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if !settings.SkipText && (settings.Mode == ModeSSAIR || settings.Mode == ModeAll) {
 		result.SSAIR = lowir2ssa.Text(converted.Program)
-	}
-	if settings.SkipText || settings.Mode == ModeSSAIR {
-		ok = true
-		return result, nil
-	}
-	source, err := ssa2source.Render(ctx, converted.Program)
-	if err != nil {
-		return nil, err
-	}
-	result.Source = source
-	if settings.Mode == ModeSource {
-		result.Functions = sourceFunctions
 	}
 	ok = true
 	return result, nil

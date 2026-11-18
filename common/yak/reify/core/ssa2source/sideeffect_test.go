@@ -38,7 +38,7 @@ func TestRenderReportsSideEffect(t *testing.T) {
 	}
 	builder.EmitReturn([]ssa.Value{value})
 
-	source, renderErr := Render(context.Background(), program)
+	source, renderErr := RenderText(context.Background(), program)
 	if renderErr != nil {
 		t.Fatalf("render failed: %v", renderErr)
 	}
