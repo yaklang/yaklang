@@ -58,6 +58,34 @@ func (y *singleFileBuilder) GetBluePrint(name string) *ssa.Blueprint {
 			return bp
 		}
 	}
+	if imported, explicit := y.fullTypeNameMap[name]; explicit && len(imported) > 1 {
+		// The program owns a package's union of imports, but a Java simple name
+		// belongs to one compilation unit. Looking it up in that union lets
+		// another file's same-named class win by registration order.
+		prog := y.GetProgram()
+		for split := len(imported) - 1; split > 0; split-- {
+			pkg := strings.Join(imported[:split], ".")
+			className := strings.Join(imported[split:], INNER_CLASS_SPLIT)
+			if typ, ok := prog.ReadImportTypeWithPkg(pkg, className); ok {
+				if bp, ok := ssa.ToClassBluePrintType(typ); ok {
+					return bp
+				}
+			}
+			if lib, ok := prog.GetLibrary(pkg); ok && lib != nil {
+				if typ, ok := lib.GetExportType(className); ok {
+					if bp, ok := ssa.ToClassBluePrintType(typ); ok {
+						return bp
+					}
+				}
+				if bp, ok := lib.Blueprint.Get(className); ok {
+					return bp
+				}
+			}
+		}
+		// An unresolved explicit import must not bind to a different file's
+		// import. The caller's existing unknown-type path handles it.
+		return nil
+	}
 	return y.FunctionBuilder.GetBluePrint(name)
 }
 

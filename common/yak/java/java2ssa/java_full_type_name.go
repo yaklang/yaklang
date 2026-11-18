@@ -2,6 +2,7 @@ package java2ssa
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -146,6 +147,22 @@ func (y *singleFileBuilder) AddFullTypeNameFromMap(typName string, typ ssa.Type)
 }
 
 func (y *singleFileBuilder) MergeFullTypeNameForType(allTypName []string, typ ssa.Type) ssa.Type {
+	// Inferred names describe this value, not its shared class declaration.
+	// Preserve them on a private type view without changing other instances.
+	if blueprint, ok := typ.(*ssa.Blueprint); ok {
+		names := blueprint.GetFullTypeNames()
+		changed := false
+		for _, name := range allTypName {
+			if name != "" && !slices.Contains(names, name) {
+				names = append(names, name)
+				changed = true
+			}
+		}
+		if changed {
+			return blueprint.WithValueTypeNames(names)
+		}
+		return typ
+	}
 	if b, ok := ssa.ToBasicType(typ); ok {
 		typ = ssa.NewBasicType(b.Kind, b.GetName())
 		typ.SetFullTypeNames(b.GetFullTypeNames())
@@ -216,6 +233,9 @@ func (y *singleFileBuilder) SetCastTypeFlag(typ ssa.Type) ssa.Type {
 		return typ
 	}
 	newFts := utils.InsertSliceItem[string](fts, "__castType__", 0)
+	if blueprint, ok := typ.(*ssa.Blueprint); ok {
+		return blueprint.WithValueTypeNames(newFts)
+	}
 	typ.SetFullTypeNames(newFts)
 	return typ
 }
@@ -229,6 +249,9 @@ func (y *singleFileBuilder) RemoveCastTypeFlag(typ ssa.Type) ssa.Type {
 		return typ
 	}
 	newFts := utils.RemoveSliceItem[string](fts, "__castType__")
+	if blueprint, ok := typ.(*ssa.Blueprint); ok {
+		return blueprint.WithValueTypeNames(newFts)
+	}
 	typ.SetFullTypeNames(newFts)
 	return typ
 }

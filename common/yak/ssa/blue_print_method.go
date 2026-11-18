@@ -148,12 +148,14 @@ func (c *Blueprint) resolveMagicMethod(name BlueprintMagicMethodKind, fb *Functi
 		return true
 	})
 	if utils.IsNil(_method) {
-		if c.Range != nil {
+		// Keep a declaration range only as a fallback when the caller has no
+		// source range. Always preferring the blueprint range attributes a
+		// shared external constructor placeholder to whichever importing file
+		// populated that range first.
+		if fb != nil && fb.CurrentRange == nil && c.Range != nil && !c.containerIsVirtual() {
 			backup := fb.CurrentRange
 			fb.CurrentRange = c.Range
-			defer func() {
-				fb.CurrentRange = backup
-			}()
+			defer func() { fb.CurrentRange = backup }()
 		}
 
 		switch name {

@@ -100,6 +100,10 @@ type Blueprint struct {
 	InterfaceBlueprints []*Blueprint
 	// full Type Name, insertion order, capped.
 	fullTypeName orderedTypeNames
+	// declaration is set only on a value-local type view. Name inference for
+	// an expression must not rewrite the shared declaration; overload tables
+	// and class identity still belong to the original blueprint.
+	declaration *Blueprint
 	// relationGen bumps when persisted blueprint links change. Type flush
 	// treats it as part of the map-cache identity.
 	relationGen atomic.Uint64

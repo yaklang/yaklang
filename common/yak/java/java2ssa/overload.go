@@ -286,7 +286,7 @@ func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, meth
 	visited := make(map[*ssa.Blueprint]struct{})
 	queue := []*ssa.Blueprint{class}
 	for len(queue) > 0 {
-		current := queue[0]
+		current := queue[0].Declaration()
 		queue = queue[1:]
 		if current == nil {
 			continue
@@ -316,7 +316,7 @@ func (y *singleFileBuilder) resolveJavaConstructorOverload(class *ssa.Blueprint,
 	if y == nil || class == nil {
 		return nil
 	}
-	best, ambiguous := y.selectBestJavaCallable(y.constructorOverloads[class], args)
+	best, ambiguous := y.selectBestJavaCallable(y.constructorOverloads[class.Declaration()], args)
 	if ambiguous {
 		log.Warnf("java constructor overload ambiguous: %s with %d args", class.Name, len(args))
 	}
@@ -480,7 +480,7 @@ func (y *singleFileBuilder) extractJavaBlueprintFromValue(value ssa.Value) *ssa.
 		return nil
 	}
 	if class, ok := ssa.ToClassBluePrintType(value.GetType()); ok {
-		return class
+		return class.Declaration()
 	}
 	if un, ok := ssa.ToUndefined(value); ok {
 		return y.GetBluePrint(un.GetName())

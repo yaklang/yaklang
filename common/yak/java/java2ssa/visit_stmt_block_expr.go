@@ -1062,6 +1062,10 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 				return
 			}
 			if funcTyp := y.GetCurrentReturnType(); funcTyp != nil {
+				// Type the returned value with the method's declared return type.
+				// Merging the expression's own inferred names here retyped every
+				// value that flowed through the method (385 Connection locations
+				// against 41) and inflated rule work, so the declaration wins.
 				value.SetType(funcTyp)
 			}
 			y.HookReturn(value)
