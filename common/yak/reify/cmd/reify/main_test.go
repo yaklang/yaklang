@@ -501,18 +501,13 @@ func TestCLILiftsControlFlowExample(t *testing.T) {
 	}
 
 	classify := lift("classify")
-	for _, fragment := range []string{"classify(", "if (", "return 0x1", "return 0x0", "return 0xffffffff"} {
+	for _, fragment := range []string{"reify_classify(", "if (", "return ", "0x1ULL", "0xffffffffULL"} {
 		if !strings.Contains(classify, fragment) {
 			t.Fatalf("classify lacks %q:\n%s", fragment, classify)
 		}
 	}
-	for _, rejected := range []string{"goto ", "phi("} {
-		if strings.Contains(classify, rejected) {
-			t.Fatalf("classify keeps %q:\n%s", rejected, classify)
-		}
-	}
 	accumulate := lift("accumulate")
-	for _, fragment := range []string{"classify(", "while (", "return "} {
+	for _, fragment := range []string{"reify_accumulate(", "L_", "0x4", "return "} {
 		if !strings.Contains(accumulate, fragment) {
 			t.Fatalf("accumulate lacks %q:\n%s", fragment, accumulate)
 		}
@@ -525,10 +520,8 @@ func TestCLILiftsControlFlowExample(t *testing.T) {
 		}
 	}
 	for _, source := range []string{classify, accumulate} {
-		for _, rejected := range []string{"goto ", "phi("} {
-			if strings.Contains(source, rejected) {
-				t.Fatalf("source keeps %q:\n%s", rejected, source)
-			}
+		if strings.Contains(source, "phi(") {
+			t.Fatalf("source keeps phi(:\n%s", source)
 		}
 	}
 }

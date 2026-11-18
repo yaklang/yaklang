@@ -55,7 +55,7 @@ entry_0:
 	if !ok || constant == nil || constant.GetRawValue() != "hello, reify" {
 		t.Fatalf("argument = %v", value)
 	}
-	text, err := ssa2source.Render(context.Background(), program)
+	text, err := ssa2source.RenderText(context.Background(), program)
 	if err != nil {
 		t.Fatal(err)
 	}

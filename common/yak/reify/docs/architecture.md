@@ -62,7 +62,7 @@ Region（虚拟地址 + 文件偏移 + 长度）
   ├─ Parser.Check + Disassemble → 汇编文本
   ├─ Parser.Check + Parse       → LowIR (Function → Block → Instruction)
   │                                  ├─ 文本 / JSON
-  │                                  └─ lowir2ssa → YakSSA → ssa2source → 伪源码
+  │                                  └─ lowir2ssa → YakSSA → ssa2source → C 源码
 ```
 
 `Catalog.Open` 借出调用方的 source，`Catalog.OpenFile` 打开文件并把所有权交给 Artifact。两者返回的 Artifact 都记录实际使用的 reader、loader 和 parser。
@@ -291,7 +291,7 @@ PE 的入口和节地址由 ImageBase 加 RVA 得到；ELF 与 Mach-O 的地址�
 | LowIR 文本 | `lowirtext.Format` | `*core.LowIR` | 已实现 |
 | YakSSA | `core/lowir2ssa` | `*core.LowIR` | 已实现 |
 | YakSSA 文本 | `lowir2ssa.Text` | `*ssa.Program` | 已实现 |
-| 伪源码 | `core/ssa2source` | `*ssa.Program` | 已实现 |
+| C 源码 | `core/ssa2source` | `*ssa.Program` + `ssamachine.Machine` | 已实现 |
 
 `Disassembler` 是 parser 的可选能力，通过 `asm2lowir.Disassemble` 调用；没有该能力的 parser 返回 `ErrNoDisassembler`。
 
@@ -301,7 +301,7 @@ PE 的入口和节地址由 ImageBase 加 RVA 得到；ELF 与 Mach-O 的地址�
 
 ## 后续 source 重写
 
-当前 `ssa2source` 只生成 inspection 用的伪源码，没有 AST。后续如果需要
+当前 `ssa2source` 生成 C 源码，没有 AST；`RenderText` 只用于检查。后续如果需要
 把结果重写成 Python、Go 等语言，应另加 `rewrite` 层，读取 source/结构，
 而不是把语言级重写塞进 `ssa2source`。该层暂未实现。
 

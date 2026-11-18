@@ -125,7 +125,7 @@ func TestHelloExampleCompilesAndLifts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := ssa2source.Render(context.Background(), converted.Program)
+	source, err := ssa2source.RenderText(context.Background(), converted.Program)
 	if err != nil {
 		t.Fatal(err)
 	}

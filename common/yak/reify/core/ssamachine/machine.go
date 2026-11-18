@@ -4,8 +4,8 @@
 // functions the program defines.
 //
 // The conversion itself stays SSA. A load becomes a value and a store becomes a
-// variable assignment, so the pseudocode renderer sees ordinary SSA. A C
-// renderer, however, has to write the memory access back. This package is the
+// variable assignment, so the text renderer sees ordinary SSA. A C renderer,
+// however, has to write the memory access back. This package is the
 // side table that lets it do so without reaching for the original LowIR.
 package ssamachine
 

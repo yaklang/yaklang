@@ -60,11 +60,11 @@ func TestCrossPlatformStructRecovery(t *testing.T) {
 		target := target
 		t.Run(target.name, func(t *testing.T) {
 			object := buildTarget(t, clang, directory, shim, target)
-			result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeC))
+			result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeSource))
 			if err != nil {
 				t.Fatalf("lift %s: %v", target.name, err)
 			}
-			source := result.CSource
+			source := result.Source
 			for _, want := range []string{
 				"struct Point {",
 				"struct Node {",
@@ -129,12 +129,12 @@ func TestCrossPlatformStructLayout(t *testing.T) {
 		target := target
 		t.Run(target.name, func(t *testing.T) {
 			object := buildTarget(t, clang, directory, shim, target)
-			result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeC))
+			result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeSource))
 			if err != nil {
 				t.Fatalf("lift %s: %v", target.name, err)
 			}
 			recovered := filepath.Join(directory, target.name+".c")
-			if err := os.WriteFile(recovered, []byte(result.CSource), 0o644); err != nil {
+			if err := os.WriteFile(recovered, []byte(result.Source), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			dump := exec.Command(clang,
@@ -228,12 +228,12 @@ func TestCOFFObjectDebugInfo(t *testing.T) {
 	if output, err := compile.CombinedOutput(); err != nil {
 		t.Fatalf("build COFF object: %v\n%s", err, output)
 	}
-	result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeC))
+	result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeSource))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"struct Point {", "struct Node {", "struct Node *next;"} {
-		if !strings.Contains(result.CSource, want) {
+		if !strings.Contains(result.Source, want) {
 			t.Errorf("COFF recovered C lacks %q", want)
 		}
 	}
