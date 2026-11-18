@@ -60,7 +60,7 @@ func TestSSAIRToSourceFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			text, err := ssa2source.Render(context.Background(), program)
+			text, err := ssa2source.RenderText(context.Background(), program)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestSSAIRToSourceFixtures(t *testing.T) {
 }
 
 func TestRenderRejectsNilAndCancellation(t *testing.T) {
-	if _, err := ssa2source.Render(context.Background(), nil); err == nil {
+	if _, err := ssa2source.RenderText(context.Background(), nil); err == nil {
 		t.Fatal("nil program accepted")
 	}
 	program, err := ssairtext.Parse("sub_0x1000\ntype: () -> void\nentry_0:\n\tret")
@@ -88,7 +88,7 @@ func TestRenderRejectsNilAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := ssa2source.Render(ctx, program); err == nil {
+	if _, err := ssa2source.RenderText(ctx, program); err == nil {
 		t.Fatal("cancellation ignored")
 	}
 }

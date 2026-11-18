@@ -295,20 +295,17 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string) {
 	name := "reify_" + sanitize(function.GetName())
 	description := e.modelFunction(function.GetName())
-	if description == nil {
-		return &CType{Kind: TypeVoid}, nil, name
-	}
-	ret := description.Return
-	params := description.Params
-	if len(e.model.Structs) == 0 {
+	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
+	if description == nil || len(e.model.Structs) == 0 || goABI {
 		// Without DWARF the model has no signature. Preserve the SSA calling
 		// convention so calls and parameters keep their values.
 		if function.GetName() == "main" {
 			return &CType{Kind: TypeInt, Bits: 32, Size: 4}, nil, name
 		}
-		ret = e.ssaReturnType(function)
-		params = e.ssaParams(function)
+		return e.ssaReturnType(function), e.ssaParams(function), name
 	}
+	ret := description.Return
+	params := description.Params
 	if ret == nil {
 		ret = &CType{Kind: TypeVoid}
 	}

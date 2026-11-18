@@ -1,3 +1,6 @@
+// Package csource renders a converted YakSSA program as a C translation unit.
+// RenderSSA is the active entry; Emit keeps the older LowIR entry for callers
+// that still render before the SSA conversion.
 package csource
 
 import (

@@ -21,7 +21,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 | `inspect` | `<file>`，`--json`、`--format` 可选 | Artifact、Target、Image、节和诊断 |
 | `check` | `<file>`，`--json`、`--format` 可选 | 头部检查、loader 和 parser 选择 |
 | `strings` | `<file>`，`--at` 必填，`--json`、`--format` 可选 | 按语言模型解码一个字符串 |
-| `lift` | `<file>`，`--mode`、`--json`、`--format` 可选 | 汇编、LowIR、YakSSA 或伪源码 |
+| `lift` | `<file>`，`--mode`、`--json`、`--format` 可选 | 汇编、LowIR、YakSSA 或 C 源码 |
 | `help` | 无 | 用法 |
 
 `lift` 的 `--mode`：
@@ -31,7 +31,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 | `asm` | 地址、机器字节和汇编；`--asm-syntax att|intel` | 已实现，默认 |
 | `lowir` | 块、值、操作、目标和效果 | 已实现 |
 | `ssair` | 带类型、对齐 `=` 的 YakSSA 文本 | 已实现 |
-| `source` | 伪源码 | 已实现 |
+| `source` | C 源码 | 已实现 |
 | `all` | 同一次解码输出四段，分隔为 `===== 1asm =====` 等 | 已实现 |
 
 `lift` 的转换选项：
@@ -360,28 +360,28 @@ function main() {
 }
 ```
 
-JSON 增加 `source` 字段。伪源码不是可编译源码，也不还原语言级类型。控制结构还原为 `if`/`else` 和 `while`；循环 Phi 展开为循环前赋值和 back-edge 前赋值。源码不出现块标签、`goto` 或 `phi`。
+JSON 增加 `source` 字段。`source` 输出可编译 C，控制流用标签和 `goto` 保留。
 
-数值类型保留位宽：`i8`、`i16`、`i32`、`i64`、`ptr64`、`i1`。部分寄存器由类型区分。合流点插入 Phi，边数等于前驱数；source 渲染时把 Phi 展开为该汇合点的一次赋值。
+数值类型保留位宽：`i8`、`i16`、`i32`、`i64`、`ptr64`、`i1`。部分寄存器由类型区分。合流点插入 Phi，边数等于前驱数；`RenderText` 把 Phi 展开为该汇合点的一次赋值。
 
 源码中的常量默认是十六进制。可打印字符串地址和符号地址会追加注释。函数名和调用目标来自 ELF 符号表、PLT 与 GOT 重定位；没有符号时保留 `sub_0x<地址>`。
 
 转换规则和诊断码见 [SSA 文档](ssa.md)。
 
-### c
+### source（C）
 
-`--mode c` 不经过 YakSSA，直接从 LowIR 生成可编译的 C。寄存器放在一个全局结构体里，机器栈是一块字节缓冲区，控制流用标签和 `goto` 保留。输入带 DWARF 时，结构体定义、字段名、局部变量名和函数签名来自调试信息；此时结构体成员访问写成 `p->field`，栈槽写成命名局部变量。没有 DWARF 时只能保留地址和偏移，不能恢复名字。
+`source` 经过 LowIR → YakSSA → `ssa2source/csource` 生成可编译 C；`--mode c` 是它的旧名称，仍被接受。寄存器放在一个全局结构体里，机器栈是一块字节缓冲区，控制流用标签和 `goto` 保留。输入带 DWARF 时，结构体定义、字段名、局部变量名和函数签名来自调试信息；此时结构体成员访问写成 `p->field`，栈槽写成命名局部变量。没有 DWARF 时只能保留地址和偏移，不能恢复名字。
 
 支持 `arch.All()` 的 13 种架构，以及 ELF、PE、COFF、Mach-O 四种容器。ELF 直接读取 `.debug_*`；PE 和 COFF 读取长名称表解析后的 `.debug_*`；Mach-O 读取 `__DWARF` 段。当前 `ld64.lld` 链接后不保留 DWARF，所以 Mach-O 目标文件可以恢复名字，链接后的 Mach-O 可执行文件只能保持行为。
 
 `--raw` 只输出 C 文本，不输出 `Scope`/`Region` 报告头，便于直接交给编译器：
 
 ```bash
-"$OUT/bin/reify" lift --mode c --raw program > program.c
+"$OUT/bin/reify" lift --mode source --raw program > program.c
 clang -O0 -fno-pie -no-pie -o program.recovered program.c
 ```
 
-JSON 增加 `c_source` 字段。
+JSON 的 `source` 字段就是 C 文本。
 
 ## 批量导出
 
@@ -398,7 +398,7 @@ common/yak/reify/scripts/lift-all.sh -o /mnt/data/scan-outputs/reify-lift /bin/t
 | `<name>.1asm.txt` | 汇编 |
 | `<name>.2lowir.txt` | LowIR |
 | `<name>.3ssair.txt` | 带类型 YakSSA |
-| `<name>.4source.txt` | 伪源码 |
+| `<name>.4source.txt` | C 源码 |
 | `version` | 版本、提交哈希、分支、时间、输入路径、SHA-256 与区间 |
 
 任一模式失败时，脚本把错误写入对应文件，继续其余模式，最后返回 1。

@@ -167,7 +167,7 @@ func TestGoBinariesIdentifyRecoverAndLift(t *testing.T) {
 			if result.Functions != 1 || result.IR.Functions[0].Facts == nil || result.Assembly == "" || result.SSAIR == "" {
 				t.Fatalf("incomplete lift: %+v", result)
 			}
-			if !strings.Contains(result.Source, "main.Add(") || !strings.Contains(result.Source, "arg0 + arg1") {
+			if !strings.Contains(result.Source, "reify_main_Add(") || !strings.Contains(result.Source, "p0 + p1") {
 				t.Fatalf("Go ABI scalar result not recovered:\n%s", result.Source)
 			}
 			if err := os.WriteFile(binary+".source.txt", []byte(result.Source), 0o644); err != nil {
@@ -272,7 +272,7 @@ func TestRustBinaryIdentifyDemangleAndLift(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Functions != 1 || result.Assembly == "" || result.SSAIR == "" || !strings.Contains(result.Source, "rust_hello::add(") || !strings.Contains(result.Source, "arg0 + arg1") {
+		if result.Functions != 1 || result.Assembly == "" || result.SSAIR == "" || !strings.Contains(result.Source, "reify_rust_hello__add(") || !strings.Contains(result.Source, "p0 + p1") {
 			result.Close()
 			t.Fatalf("incomplete Rust lift:\n%s", result.Source)
 		}

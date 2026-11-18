@@ -20,8 +20,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-// Render converts a YakSSA program into source-like text.
-func Render(ctx context.Context, program *ssa.Program) (string, error) {
+// RenderText converts a YakSSA program into source-like text. It is an
+// inspection format, not a target language; Render emits the source language.
+func RenderText(ctx context.Context, program *ssa.Program) (string, error) {
 	if program == nil {
 		return "", fmt.Errorf("ssa2source: nil program")
 	}

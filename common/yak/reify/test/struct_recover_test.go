@@ -36,12 +36,12 @@ func TestStructAndStackRecovery(t *testing.T) {
 		t.Fatalf("build original: %v\n%s", err, output)
 	}
 
-	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeC))
+	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeSource))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = result.Close() }()
-	if result.CSource == "" {
+	if result.Source == "" {
 		t.Fatal("no C source produced")
 	}
 	for _, want := range []string{
@@ -56,18 +56,18 @@ func TestStructAndStackRecovery(t *testing.T) {
 		"node->name",
 		"head->next",
 	} {
-		if !strings.Contains(result.CSource, want) {
+		if !strings.Contains(result.Source, want) {
 			t.Errorf("recovered C does not contain %q", want)
 		}
 	}
 	for _, local := range []string{"points", "total", "head", "node"} {
-		if !strings.Contains(result.CSource, local) {
+		if !strings.Contains(result.Source, local) {
 			t.Errorf("recovered C has no local %q", local)
 		}
 	}
 
 	recoveredSource := filepath.Join(directory, "recovered.c")
-	if err := os.WriteFile(recoveredSource, []byte(result.CSource), 0o644); err != nil {
+	if err := os.WriteFile(recoveredSource, []byte(result.Source), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	recovered := filepath.Join(directory, "recovered")
@@ -102,16 +102,16 @@ func TestNoDebugInfoKeepsBehavior(t *testing.T) {
 	if output, err := compile.CombinedOutput(); err != nil {
 		t.Fatalf("build original: %v\n%s", err, output)
 	}
-	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeC))
+	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeSource))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = result.Close() }()
-	if strings.Contains(result.CSource, "struct Point") {
+	if strings.Contains(result.Source, "struct Point") {
 		t.Fatal("structure names appeared without debug information")
 	}
 	recoveredSource := filepath.Join(directory, "recovered.c")
-	if err := os.WriteFile(recoveredSource, []byte(result.CSource), 0o644); err != nil {
+	if err := os.WriteFile(recoveredSource, []byte(result.Source), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	recovered := filepath.Join(directory, "recovered")
