@@ -62,7 +62,7 @@ func TestELFSymbolsFromSystemBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, _, _, _, err := inspectELF(reader)
+	image, _, _, _, _, err := inspectELF(reader)
 	if err != nil {
 		t.Fatal(err)
 	}
