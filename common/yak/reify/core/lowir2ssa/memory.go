@@ -24,10 +24,12 @@ func (c *converter) classifyMemorySlot(key string, operand core.Operand) memoryS
 		return memorySlotConstant
 	}
 	if operand.Kind == core.OperandValue {
-		if value, ok := c.values[operand.Value]; ok && value != nil {
-			if (c.spDerived[value] || c.frameDerived[value]) && c.isFixedFrameAddress(operand.Value, 0, make(map[core.ValueID]bool)) {
-				return memorySlotFrame
-			}
+		// Classify the whole address chain: a slot is addressed through the
+		// stack or frame pointer plus constant offsets, and the chain may pass
+		// through copies and casts. Testing only the direct value would call
+		// every frame slot an alias of every other one.
+		if c.isFixedFrameAddress(operand.Value, 0, make(map[core.ValueID]bool)) {
+			return memorySlotFrame
 		}
 	}
 	return memorySlotOther
@@ -164,7 +166,7 @@ func (c *converter) memoryInvalidatedAt(key string) bool {
 func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Operand, frameSpill bool) ssa.Value {
 	c.recordAddressPlace(address)
 	addressValue := c.values[address.Value]
-	if addressValue == nil || addressValue.IsUndefined() {
+	if addressValue == nil || (addressValue.IsUndefined() && !c.isMemoryRead(addressValue)) {
 		if len(instruction.Results) == 0 {
 			return nil
 		}
