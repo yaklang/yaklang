@@ -1,0 +1,17 @@
+# case: array-oob-write
+# class: oob
+# expect: hit
+# supported: structural
+# note: 4-element i32 array; constant index 8 writes byte 32, past the 16-byte allocation
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function array_oob_write @ 0x1e00
+block b1 @ 0x1e00
+  0x1e00  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x1e01  v2:i64 = constant 0x8
+  0x1e02  v3:i64 = mul v2, 0x4
+  0x1e03  v4:ptr64 = add v1, v3
+  0x1e04  store v4, 0x99 [write_memory]
+  0x1e05  call @free, v1 [call, may_trap]
+  0x1e06  return

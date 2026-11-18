@@ -1,0 +1,14 @@
+# case: heap-leak-negative
+# class: ok
+# expect: clean
+# supported: structural
+# note: safe counterpart; allocation is released before function exit
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function heap_no_leak @ 0x2600
+block b1 @ 0x2600
+  0x2600  v1:ptr64 = call @malloc, 0x8 [call, may_trap]
+  0x2601  store v1, 0x1 [write_memory]
+  0x2602  call @free, v1 [call, may_trap]
+  0x2603  return

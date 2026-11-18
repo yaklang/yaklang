@@ -1,0 +1,17 @@
+# case: array-oob-negative
+# class: ok
+# expect: clean
+# supported: structural
+# note: safe counterpart; index 2 addresses byte 8 inside the 16-byte allocation
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function array_in_bounds @ 0x2900
+block b1 @ 0x2900
+  0x2900  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x2901  v2:i64 = constant 0x2
+  0x2902  v3:i64 = mul v2, 0x4
+  0x2903  v4:ptr64 = add v1, v3
+  0x2904  v5:i32 = load v4 [read_memory]
+  0x2905  call @free, v1 [call, may_trap]
+  0x2906  return v5

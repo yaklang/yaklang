@@ -1,0 +1,18 @@
+# case: struct-field-read-write
+# class: ok
+# expect: clean
+# supported: structural
+# layout: Node{value@0x8:i32, next@0x10:ptr64}
+# note: heap object with two field offsets; read at 0x8, write at 0x10
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function struct_field @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:ptr64 = call @malloc, 0x20 [call, may_trap]
+  0x1001  v2:ptr64 = add v1, 0x8
+  0x1002  v3:i32 = load v2 [read_memory]
+  0x1003  v4:ptr64 = add v1, 0x10
+  0x1004  store v4, v3 [write_memory]
+  0x1005  call @free, v1 [call, may_trap]
+  0x1006  return

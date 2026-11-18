@@ -1,0 +1,13 @@
+# case: heap-double-free-negative
+# class: ok
+# expect: clean
+# supported: structural
+# note: safe counterpart; the allocation is released exactly once
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function heap_single_free @ 0x2700
+block b1 @ 0x2700
+  0x2700  v1:ptr64 = call @malloc, 0x8 [call, may_trap]
+  0x2701  call @free, v1 [call, may_trap]
+  0x2702  return

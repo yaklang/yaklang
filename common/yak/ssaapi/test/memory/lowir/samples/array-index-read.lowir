@@ -1,0 +1,17 @@
+# case: array-index-read
+# class: ok
+# expect: clean
+# supported: structural
+# note: 4-element i32 array; index scaled by element size 4
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function array_read @ 0x1300
+block b1 @ 0x1300
+  0x1300  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x1301  v2:i64 = read_register %rdi [read_register]
+  0x1302  v3:i64 = mul v2, 0x4
+  0x1303  v4:ptr64 = add v1, v3
+  0x1304  v5:i32 = load v4 [read_memory]
+  0x1305  call @free, v1 [call, may_trap]
+  0x1306  return v5
