@@ -206,6 +206,62 @@ func createAndConfigDatabase(path string, drivers ...string) (*gorm.DB, error) {
 	return createAndConfigDatabaseWithOptions(path, defaultDatabaseOpenOptions(), drivers...)
 }
 
+// withDSNParams adds the parameters this package requires without replacing
+// the ones the caller already provided.
+//
+// Both mysql:// and sqlite:// values can carry a query string. Appending
+// "?charset=..." to such a DSN produced a second "?", and the driver then read
+// the whole parameter list as one broken value. Parameters already present win,
+// so a caller can override mode/parseTime/loc through the DSN.
+func withDSNParams(dsn string, required url.Values) string {
+	return mergeDSNParams(dsn, required, false)
+}
+
+// withMySQLDSNParams is withDSNParams for go-sql-driver/mysql DSNs. That
+// driver looks for the parameter '?' only after the final '/', because the
+// password part may itself contain '?'. Splitting at the first '?' in the
+// whole DSN would move part of "user:pa?ss@host/db" into the query and break
+// the connection.
+func withMySQLDSNParams(dsn string, required url.Values) string {
+	return mergeDSNParams(dsn, required, true)
+}
+
+func mergeDSNParams(dsn string, required url.Values, queryAfterLastSlash bool) string {
+	sep := strings.Index(dsn, "?")
+	if queryAfterLastSlash {
+		sep = -1
+		if slash := strings.LastIndex(dsn, "/"); slash >= 0 {
+			if i := strings.Index(dsn[slash:], "?"); i >= 0 {
+				sep = slash + i
+			}
+		}
+	}
+
+	base, query := dsn, ""
+	if sep >= 0 {
+		base, query = dsn[:sep], dsn[sep+1:]
+	}
+
+	merged, err := url.ParseQuery(query)
+	if err != nil {
+		// Leave an unparsable query string for the driver to report.
+		return dsn
+	}
+
+	changed := false
+	for key, values := range required {
+		if _, ok := merged[key]; ok {
+			continue
+		}
+		merged[key] = values
+		changed = true
+	}
+	if !changed {
+		return dsn
+	}
+	return base + "?" + merged.Encode()
+}
+
 func createAndConfigDatabaseWithOptions(path string, options databaseOpenOptions, drivers ...string) (*gorm.DB, error) {
 	if path == "" {
 		return nil, utils.Errorf("database path is empty")
@@ -240,13 +296,13 @@ func createAndConfigDatabaseWithOptions(path string, options databaseOpenOptions
 		if options.sqliteTxLock != "" {
 			params.Set("_txlock", options.sqliteTxLock)
 		}
-		path = fmt.Sprintf("%s?%s", path, params.Encode())
+		path = withDSNParams(path, params)
 	case MySQL:
-		sep := "?"
-		if strings.Contains(path, "?") {
-			sep = "&"
-		}
-		path = path + sep + "charset=utf8mb4&parseTime=True&loc=Local"
+		path = withMySQLDSNParams(path, url.Values{
+			"charset":   {"utf8mb4"},
+			"parseTime": {"True"},
+			"loc":       {"Local"},
+		})
 	default:
 	}
 
