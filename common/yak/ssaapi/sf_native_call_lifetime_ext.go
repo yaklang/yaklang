@@ -31,6 +31,24 @@ const NativeCall_PointsTo = "pointsTo"
 //   - $a<aliases(target=$b)> as $hit
 const NativeCall_Aliases = "aliases"
 
+// NativeCall_UninitializedRead finds reachable uses of declarations that the
+// frontend explicitly marks as uninitialized.
+const NativeCall_UninitializedRead = "uninitializedRead"
+
+func nativeCallUninitializedRead(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+	return runLifetimeNativeCall(vs, frame, params, NativeCall_UninitializedRead,
+		func(prog *ssa.Program, seeds []ssa.Value, full bool) []*lifetime.Finding {
+			if full {
+				return lifetime.FindUninitializedReads(prog)
+			}
+			return lifetime.FindUninitializedReadsRelated(prog, seeds)
+		},
+		func(kind string) bool {
+			return kind == lifetime.KindUninitializedRead
+		},
+	)
+}
+
 func nativeCallMemLeak(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
 	return runLifetimeNativeCall(vs, frame, params, "memLeak",
 		func(prog *ssa.Program, seeds []ssa.Value, full bool) []*lifetime.Finding {
