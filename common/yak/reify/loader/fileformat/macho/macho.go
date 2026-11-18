@@ -2,6 +2,7 @@ package macho
 
 import (
 	"context"
+	"debug/dwarf"
 	"debug/macho"
 	"encoding/binary"
 	"fmt"
@@ -71,7 +72,7 @@ func fatHeaderPlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, err := inspectMachO(r)
+	image, target, _, diagnostics, _, err := inspectMachO(r)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +80,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, err := inspectMachO(r)
+	image, target, hints, diagnostics, debug, err := inspectMachO(r)
 	if err != nil {
 		return nil, err
 	}
@@ -88,13 +89,14 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 		return nil, err
 	}
 	artifact.Hints = hints
+	artifact.DWARF = debug
 	return artifact, nil
 }
 
-func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, error) {
+func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, sliceOffset, diagnostics, err := openMachO(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
 	bits := 32
@@ -215,7 +217,29 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 			Message: "Mach-O LC_MAIN did not provide a usable entry point",
 		})
 	}
-	return image, target, hints, diagnostics, nil
+	return image, target, hints, diagnostics, dwarfSections(file), nil
+}
+
+// dwarfSections collects the __debug_* sections. The object file stores DWARF
+// in a __DWARF segment, and a linked image may omit it entirely; both cases
+// return nil rather than an error.
+func dwarfSections(file *macho.File) *dwarf.Data {
+	sections := make(map[string][]byte)
+	for _, section := range file.Sections {
+		if !strings.HasPrefix(section.Name, "__debug_") {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		sections[strings.TrimPrefix(section.Name, "__debug_")] = data
+	}
+	debug, err := core.DwarfFromSections(sections)
+	if err != nil {
+		return nil
+	}
+	return debug
 }
 
 // LLVM emits local Mach-O labels named ltmpN, including section anchors that
