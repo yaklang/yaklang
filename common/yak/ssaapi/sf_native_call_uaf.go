@@ -163,6 +163,11 @@ func attachFindingGraph(prog *Program, frame *sfvm.SFFrame, opName string, f *li
 	if val == nil || f == nil {
 		return
 	}
+	if f.Origin != nil {
+		if origin := newSSAPredecessor(prog, f.Origin); origin != nil {
+			appendLifetimePredecessor(val, origin, frame, opName+":origin")
+		}
+	}
 	if f.FreeCall != nil {
 		if fc := newSSAPredecessor(prog, f.FreeCall); fc != nil {
 			appendLifetimePredecessor(val, fc, frame, opName+":free")

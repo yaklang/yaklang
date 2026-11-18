@@ -51,6 +51,7 @@
 
 - `common/yak/ssa/lifetime/registry.go:29-77` 提供 `RegisterAlloc`、`RegisterKill`、`RegisterDeref`。分配点会写 `__HeapAlloc__` verbose name，以便数据库重载后识别。
 - `common/yak/ssa/lifetime/pointsto.go:9-74` 提供 `PointsTo`、`PointsToRelated`、`MayAlias`、`AliasesOf`。这是函数内 CFG OUT 并集的 may-points-to，不是字段敏感、全程序精确别名分析。
+- `common/yak/ssa/lifetime/undefined.go` 的 `FindUninitializedReads` 查找前端显式标记为 `UndefinedValueValid` 且有可达 use 的声明。它不推断被前端降为默认常量的变量。
 - `common/yak/ssa/lifetime/summary.go:40` 的 `buildCalleeSummaries` 收集 `freeParams`、`freeDerefParams`、`derefParams`，并迭代传播，最多 16 轮。它不是一般化函数内存摘要。
 - `common/yak/ssa/lifetime/uaf.go:173` 的 `FindUAFUses` 和 `FindUAFUsesRelated` 负责生命周期路径分析。`handleInst`、`handleCall` 分别处理指令和调用；`checkUses` 报告释放后使用。`mergeStates` 合并 UAF 状态。
 - `common/yak/ssa/lifetime/leak.go:53` 的 `FindMemLeaks` 用 `mergeStatesMayAlive` 保留任一可达前驱上存活的状态，并排除返回逃逸对象。
@@ -97,10 +98,10 @@
 ### 短期：SyntaxFlow 规则与最少 API 补强
 
 1. 保留现有 C 生命周期 API 与规则，先把 C 的泄漏、UAF、double-free、NPD 正负例固定到 `common/yak/ssaapi/test/memory/c/`。
-2. 增加 `returnAfterFree` 查询。复用 `FindUAFUses` 的 CFG 状态与 points-to 结果，只筛 `ssa.Return` 上的 `KindUAF` finding；不复制第二套生命周期引擎。新增查询注册放在 `sf_native_call.go`，实现放在 `sf_native_call_lifetime_query.go` 或独立文件。
-3. 未初始化和范围检查先写独立研究样例。只有确认对应 SSA 表示能区分“未初始化到达读”和“已初始化读”、能保留数组长度后，才新增原生函数。禁止用变量名、函数名或注释文本伪装语义命中。
-4. `common/syntaxflow/sfbuildin/buildin/c/` 保持规则查询薄层。复杂路径状态留在 `common/yak/ssa/lifetime`，规则仅筛选范围、配置报告等级和证据。
-5. Go、Java、Rust 测试应如实区分“SSA 可解析”和“内存分析可判定”。Rust/C++ 当前无 builder，样例可以先作为语言语义参考，不能声称已通过 SSA 分析。
+2. 对 C 的释放后返回，复用 `uaf()` 结果和 `ssa.Return` 类型在 SyntaxFlow 中标记子类。当前 `checkUses` 已将 Return 作为释放后使用点处理，不再维护第二套生命周期遍历。
+3. 未初始化读增加有限查询：Java 等前端显式保留 `UndefinedValueValid` 且有可达 use 时，原生调用 `<uninitializedRead()>` 返回读指令。它不推断被前端降为默认常量的变量，也不求解路径上的赋值覆盖。
+4. 未初始化和范围检查的其他场景先写独立研究样例。只有确认对应 SSA 表示能区分“未初始化到达读”和“已初始化读”、能保留数组长度后，才扩展原生函数。禁止用变量名、函数名或注释文本伪装语义命中。
+5. `common/syntaxflow/sfbuildin/buildin/c/` 保持规则查询薄层。复杂路径状态留在 `common/yak/ssa/lifetime`，规则仅筛选范围、配置报告等级和证据。
 
 ### 中期：统一内存事件与函数摘要
 
@@ -174,7 +175,7 @@ type FunctionMemorySummary struct {
 
 1. 当前内存生命周期模型对 C 专用，不能作为 Go/Java/Rust/C++ 已支持的声明。
 2. may-points-to 使用函数内 OUT 并集；精度、字段敏感和跨函数传播不足以支持复杂项目的确定性告警。
-3. 未初始化、越界、move、引用计数缺少统一事件模型，是扩大到多语言前必须解决的 SSA 缺口。
+3. 未初始化读已增加有限的 SSA 查询：`UndefinedValueValid` 声明若在可达指令中被使用就返回读点。它不涵盖被前端降为默认常量的 C/Go 变量，也不做路径上的赋值覆盖求解。其他范围检查、move、引用计数仍缺统一事件模型。
 4. Rust/C++ 前端缺失会阻止对应样例进入现有 SSA/SyntaxFlow 测试流程。
 5. Oracle Java 规范页未核验；实现 Java 语义规则前需重试权威规范访问。
 6. 注册表中 kill/deref 事件当前不具备通用数据库持久化，跨数据库重载需补专项测试。
