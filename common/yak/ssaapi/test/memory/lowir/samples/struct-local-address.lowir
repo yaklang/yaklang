@@ -1,0 +1,15 @@
+# case: struct-local-address
+# class: ok
+# expect: clean
+# supported: structural
+# note: address of a stack slot: subtract from rsp, store, then load
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function local_addr @ 0x1200
+block b1 @ 0x1200
+  0x1200  v1:ptr64 = read_register %rsp [read_register]
+  0x1201  v2:ptr64 = sub v1, 0x10
+  0x1202  store v2, 0x7 [write_memory]
+  0x1203  v3:i32 = load v2 [read_memory]
+  0x1204  return v3

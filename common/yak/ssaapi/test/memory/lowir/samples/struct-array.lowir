@@ -1,0 +1,19 @@
+# case: struct-array
+# class: ok
+# expect: clean
+# supported: structural
+# layout: Node{value@0x0:i32, next@0x8:ptr64}; sizeof(Node)=0x10
+# note: three-element struct array; element address = base + i*0x10, then read value at offset 0
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function struct_array @ 0x2000
+block b1 @ 0x2000
+  0x2000  v1:ptr64 = call @malloc, 0x30 [call, may_trap]
+  0x2001  v2:i64 = read_register %rdi [read_register]
+  0x2002  v3:i64 = mul v2, 0x10
+  0x2003  v4:ptr64 = add v1, v3
+  0x2004  store v4, 0x2a [write_memory]
+  0x2005  v5:i32 = load v4 [read_memory]
+  0x2006  call @free, v1 [call, may_trap]
+  0x2007  return v5

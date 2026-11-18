@@ -1,0 +1,14 @@
+# case: heap-new-delete
+# class: ok
+# expect: clean
+# supported: structural
+# note: C++ operator new/delete through mangled symbols
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function heap_new_delete @ 0x1c00
+block b1 @ 0x1c00
+  0x1c00  v1:ptr64 = call @_Znwm, 0x8 [call, may_trap]
+  0x1c01  store v1, 0x3 [write_memory]
+  0x1c02  call @_ZdlPv, v1 [call, may_trap]
+  0x1c03  return

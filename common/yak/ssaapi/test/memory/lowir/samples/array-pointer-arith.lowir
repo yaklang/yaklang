@@ -1,0 +1,15 @@
+# case: array-pointer-arith
+# class: ok
+# expect: clean
+# supported: structural
+# note: p+1 on an i32 array: one element is 4 bytes
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function pointer_arith @ 0x1500
+block b1 @ 0x1500
+  0x1500  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x1501  v2:ptr64 = add v1, 0x4
+  0x1502  v3:i32 = load v2 [read_memory]
+  0x1503  call @free, v1 [call, may_trap]
+  0x1504  return v3

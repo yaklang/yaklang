@@ -1,0 +1,15 @@
+# case: heap-return-after-free-negative
+# class: ok
+# expect: clean
+# supported: structural
+# note: safe counterpart; return the loaded scalar after releasing the allocation
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function return_value_after_release @ 0x2b00
+block b1 @ 0x2b00
+  0x2b00  v1:ptr64 = call @malloc, 0x8 [call, may_trap]
+  0x2b01  store v1, 0x2a [write_memory]
+  0x2b02  v2:i32 = load v1 [read_memory]
+  0x2b03  call @free, v1 [call, may_trap]
+  0x2b04  return v2
