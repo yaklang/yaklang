@@ -1,6 +1,5 @@
 // Package csource renders a converted YakSSA program as a C translation unit.
-// RenderSSA is the active entry; Emit keeps the older LowIR entry for callers
-// that still render before the SSA conversion.
+// RenderSSA is the only entry; the helpers below are shared with that renderer.
 package csource
 
 import (
@@ -12,49 +11,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
-
-// Result is one rendered C translation unit.
-type Result struct {
-	Source      string
-	Diagnostics []core.Diagnostic
-}
-
-// Emit renders LowIR as a C translation unit. Debug information, when present,
-// supplies structure layouts and local names; without it the renderer falls
-// back to machine-level names and raw pointer casts.
-func Emit(ctx context.Context, artifact *core.Artifact, ir *core.LowIR) (*Result, error) {
-	if ir == nil {
-		return nil, fmt.Errorf("csource: nil LowIR")
-	}
-	p := newPlatform(artifact, ir)
-	model := LoadModel(artifact, ir, p)
-	functions := selectFunctions(ir)
-	emitted := make(map[string]bool, len(functions))
-	for _, function := range functions {
-		emitted[function.Name] = true
-	}
-	e := &emitter{
-		ctx:       ctx,
-		artifact:  artifact,
-		ir:        ir,
-		p:         p,
-		model:     model,
-		functions: functions,
-		emitted:   emitted,
-		diags:     make([]core.Diagnostic, 0),
-		dataIndex: make(map[uint64]int),
-	}
-	e.collectDataRefs(ir)
-	e.header()
-	for _, function := range functions {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		e.function(function)
-	}
-	e.wrapper()
-	return &Result{Source: e.out.String(), Diagnostics: e.diags}, nil
-}
 
 type valueInfo struct {
 	Text     string
