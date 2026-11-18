@@ -140,6 +140,20 @@ func StartPprofCollector(debugDir string, opts ...PprofCollectorOption) (func(),
 	if err != nil {
 		return nil, err
 	}
+	// Keep the actual endpoint in the run diagnostics even when the package
+	// logger suppresses info messages. External collectors must not guess ports.
+	serverLog, err := os.OpenFile(filepath.Join(debugDir, "pprof-server.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	_, writeErr := fmt.Fprintf(serverLog, "%s HTTP server on %s\n", time.Now().Format(time.RFC3339), addr)
+	closeErr := serverLog.Close()
+	if writeErr != nil {
+		return nil, writeErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
 
 	if !options.SkipDBStats {
 		ensureDBOpCallbacksImpl()
