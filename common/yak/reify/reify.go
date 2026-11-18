@@ -12,7 +12,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
-	"github.com/yaklang/yaklang/common/yak/reify/core/csource"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
 	lowirpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
@@ -353,23 +352,18 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		ok = true
 		return result, nil
 	}
-	if settings.Mode == ModeC {
-		rendered, err := csource.Emit(ctx, artifact, parsed.IR)
-		if err != nil {
-			return nil, err
-		}
-		result.CSource = rendered.Source
-		result.Diagnostics = append(result.Diagnostics, rendered.Diagnostics...)
-		ok = true
-		return result, nil
-	}
-
 	convertOptions := []lowir2ssa.Option{}
 	if passes := effectiveLowIRPasses(settings); len(passes) > 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithLowIRPasses(passes...))
 	}
 	if settings.DiscardIR {
 		convertOptions = append(convertOptions, lowir2ssa.WithConsumeIR())
+	}
+	if settings.Mode == ModeC {
+		// The C renderer needs the memory effects and frame layout the SSA
+		// conversion folds away, so the conversion records them beside the
+		// program instead of the renderer reading the LowIR again.
+		convertOptions = append(convertOptions, lowir2ssa.WithMachineModel())
 	}
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
@@ -402,6 +396,15 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
+	if settings.Mode == ModeC {
+		source, err := ssa2source.RenderWith(ctx, "c", converted.Program, artifact, converted.Machine)
+		if err != nil {
+			return nil, err
+		}
+		result.CSource = source
+		ok = true
+		return result, nil
+	}
 	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
 		return nil, err
 	}

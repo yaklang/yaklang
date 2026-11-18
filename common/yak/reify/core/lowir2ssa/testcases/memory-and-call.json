@@ -18,15 +18,16 @@
     "sub_0x4000",
     "type: () -> i64",
     "entry_0: (<nil condition>)",
-    "<ptr64> t1 = <ptr64> 16",
-    "<i64> t2   = call <any> helper () binding[] member[]",
-    "ret <i64> t2",
+    "\t<ptr64> t1  = <ptr64> 16",
+    "\t<number> t2 = <number> 0",
+    "\t<i64> t3    = call <any> helper () binding[] member[]",
+    "\tret <i64> t3",
     ""
   ],
   "source": [
     "uint64_t sub_0x4000(void) {",
-    "    v3 = helper();",
-    "    return v3;",
+    "    v4 = helper();",
+    "    return v4;",
     "}",
     "",
     ""

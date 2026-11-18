@@ -20,6 +20,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssairtext"
@@ -29,6 +30,7 @@ import (
 // Result is one converted YakSSA program.
 type Result struct {
 	Program     *ssa.Program
+	Machine     *ssamachine.Machine
 	Diagnostics []core.Diagnostic
 }
 
@@ -50,6 +52,10 @@ type Options struct {
 	// place right after converting it so multi-megabyte LowIR slices can be
 	// garbage-collected incrementally instead of coexisting with the full SSA.
 	ConsumeIR bool
+	// MachineModel records the memory effects and frame layout a C renderer
+	// needs. The SSA itself stays free of machine state, so only the renderer
+	// pays for it.
+	MachineModel bool
 }
 
 // WithConsumeIR clears each function's LowIR Blocks and Facts immediately after
@@ -86,6 +92,13 @@ func WithLowIRPasses(names ...string) Option {
 	}
 }
 
+// WithMachineModel records the memory effects and frame layout beside the SSA
+// program. A source renderer that emits memory accesses needs it; a
+// pseudocode renderer does not.
+func WithMachineModel() Option {
+	return func(options *Options) { options.MachineModel = true }
+}
+
 // WithProgramName sets the generated YakSSA program name.
 func WithProgramName(name string) Option {
 	return func(options *Options) {
@@ -113,11 +126,11 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	if settings.Language != "" {
 		program.Language = settings.Language
 	}
-	_, diagnostics, err := convertInto(ctx, program, ir, settings)
+	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings)
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Program: program, Diagnostics: diagnostics}, nil
+	return &Result{Program: program, Machine: machine, Diagnostics: diagnostics}, nil
 }
 
 // ConvertInto converts LowIR functions into an existing YakSSA Program and
@@ -136,13 +149,27 @@ func ConvertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, opti
 	for _, option := range options {
 		option(&settings)
 	}
-	return convertInto(ctx, program, ir, settings)
+	converted, _, diagnostics, err := convertInto(ctx, program, ir, settings)
+	return converted, diagnostics, err
 }
 
-func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options) ([]*ssa.Function, []core.Diagnostic, error) {
+func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options) ([]*ssa.Function, *ssamachine.Machine, []core.Diagnostic, error) {
+	var machine *ssamachine.Machine
+	if settings.MachineModel {
+		machine = ssamachine.New(ir.Target, ir.Facts())
+		for _, function := range ir.Functions {
+			machine.Functions = append(machine.Functions, ssamachine.Function{Name: functionName(function), Address: function.Address})
+		}
+	}
+	pointer := int64(ir.Target.Bits) / 8
+	if pointer <= 0 && ir.Facts().Registers.Width > 0 {
+		pointer = int64(ir.Facts().Registers.Width) / 8
+	}
 	converter := &converter{
 		ctx:             ctx,
 		program:         program,
+		machine:         machine,
+		pointer:         pointer,
 		facts:           ir.Facts(),
 		pointerAt:       settings.PointerAt,
 		types:           make(map[core.ValueType]ssa.Type, 16),
@@ -178,24 +205,30 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 	}
 	names := settings.LowIRPasses
 	if len(names) == 0 {
-		names = pass.DefaultNames()
+		if settings.MachineModel {
+			// The source renderer addresses locals through the frame the
+			// prologue establishes, so the frame must survive the pipeline.
+			names = pass.MachineNames()
+		} else {
+			names = pass.DefaultNames()
+		}
 	}
 	frameCleanup := containsPass(names, "remove-stackframe")
 	converted := make([]*ssa.Function, 0, len(ir.Functions))
 	for index := range ir.Functions {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		function := ir.Functions[index]
 		facts := ir.FactsFor(function)
 		if err := pass.Apply(&function, facts, names...); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		converter.facts = facts
 		function.FrameCleanup = frameCleanup
 		function.FrameKept = !frameCleanup
 		if err := convertFunctionSafely(converter, function); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if converter.function != nil {
 			converted = append(converted, converter.function)
@@ -205,7 +238,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 			ir.Functions[index].Facts = nil
 		}
 	}
-	return converted, converter.diagnostics, nil
+	return converted, machine, converter.diagnostics, nil
 }
 
 // convertFunctionSafely turns a conversion panic into an error that names the
@@ -291,6 +324,10 @@ type converter struct {
 	// alias it clears the flag, so a later load keeps the reload.
 	memoryValid map[string]bool
 	memoryKind  map[string]memorySlotKind
+	// memoryCurrent holds the value of a slot whose last store stored a memory
+	// read. A read is an undefined value, and YakSSA deletes it when the slot's
+	// variable is overwritten, so the slot value lives here instead.
+	memoryCurrent map[string]ssa.Value
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
 	// frameValues marks the values read from a frame register, which a prologue
@@ -308,6 +345,12 @@ type converter struct {
 	// sourceFunction is the LowIR function being converted. A few entry values are
 	// derived from its address.
 	sourceFunction core.Function
+	// machine is the side table a C renderer reads. It is nil unless the
+	// conversion was asked for it.
+	machine   *ssamachine.Machine
+	anchor    ssa.Value
+	effectSeq int
+	pointer   int64
 }
 
 func (c *converter) convertFunction(function core.Function) error {
@@ -385,6 +428,13 @@ func (c *converter) convertFunction(function core.Function) error {
 	}
 	c.fillMergePhis()
 	ssaFunction.Finish()
+	if c.machine != nil {
+		pointer := c.pointer
+		if pointer <= 0 {
+			pointer = 8
+		}
+		c.machine.Frames[ssaFunction] = ssamachine.AnalyzeFrame(function, c.facts, pointer)
+	}
 	return nil
 }
 
@@ -430,10 +480,13 @@ func (c *converter) resetFunctionState() {
 	c.undefined = resetMap(c.undefined)
 	c.memoryValid = resetMap(c.memoryValid)
 	c.memoryKind = resetMap(c.memoryKind)
+	c.memoryCurrent = resetMap(c.memoryCurrent)
 	c.stackStores = c.stackStores[:0]
 	c.frameValues = resetMap(c.frameValues)
 	c.spDerived = resetMap(c.spDerived)
 	c.frameDerived = resetMap(c.frameDerived)
+	c.anchor = nil
+	c.effectSeq = 0
 }
 
 func (c *converter) markLoopHeaders(function core.Function) {
@@ -613,6 +666,11 @@ func (c *converter) convertBlock(block core.Block) error {
 			return err
 		}
 		c.convertInstruction(instruction)
+		if c.machine != nil {
+			// A memory effect is placed after the last SSA value the
+			// instruction produced, so the renderer keeps the machine order.
+			c.anchor = c.lastValue()
+		}
 		// A terminator does not necessarily finish the block: a jump with an
 		// unresolved target falls back to a return, and a malformed input can
 		// place more instructions after it. They are unreachable, and emitting
@@ -887,19 +945,22 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 	if value == nil {
 		return
 	}
-	if value.IsUndefined() {
+	if value.IsUndefined() && !c.isMemoryRead(value) {
 		// A variable that holds a placeholder deletes it on the next real write,
 		// which would leave earlier users with a dangling value.
 		return
 	}
-	variable := c.registerVariable(view.canonical)
-	if variable == nil {
-		return
+	// A memory read is an undefined value, and assigning it to the variable would
+	// let the next real write delete it while its users still hold the id. The
+	// per-block register table carries the read instead.
+	if c.isMemoryRead(value) {
+		c.recordRegisterValue(view.canonical, value)
+	} else if variable := c.registerVariable(view.canonical); variable != nil {
+		if err := variable.Assign(value); err != nil {
+			c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", view.canonical, err))
+		}
+		c.recordRegisterValue(view.canonical, value)
 	}
-	if err := variable.Assign(value); err != nil {
-		c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", view.canonical, err))
-	}
-	c.recordRegisterValue(view.canonical, value)
 	c.markHeaderStore("reg:" + view.canonical)
 	if c.isArgumentRegister(view.canonical) {
 		c.arguments[view.canonical] = true
@@ -974,11 +1035,35 @@ func isARMRegister(name string) bool {
 	return index >= 0 && index <= 15
 }
 
+// isMemoryRead reports whether value stands for a memory read. The conversion
+// materializes such a read as an undefined value plus a memory fact, so the
+// undefined check alone would treat a real read as a placeholder.
+func (c *converter) isMemoryRead(value ssa.Value) bool {
+	if value == nil || !value.IsUndefined() {
+		return false
+	}
+	if c.program == nil {
+		return false
+	}
+	for _, op := range c.program.MemFacts().OpsBySite(value.GetId()) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *converter) assignRegister(name string, value ssa.Value) {
-	if value == nil || value.IsUndefined() {
+	if value == nil || (value.IsUndefined() && !c.isMemoryRead(value)) {
 		return
 	}
 	view := c.registerView(name, 0)
+	// See emitRegisterWrite: a memory read stays out of the variable, because a
+	// later write would delete it while its users still hold the id.
+	if c.isMemoryRead(value) {
+		c.recordRegisterValue(view.canonical, value)
+		return
+	}
 	variable := c.registerVariable(view.canonical)
 	if variable == nil {
 		return
@@ -1787,19 +1872,25 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			prefixed := "mem:" + key
 			if phi := c.loopPhi(prefixed, variable); phi != nil {
 				c.setResult(instruction, phi)
+				c.recordLoad(instruction, phi)
 				return
 			}
 		}
-		if value := variable.GetValue(); value != nil {
+		if value := c.memorySlotValue(key, variable); value != nil {
 			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
+			c.recordLoad(instruction, value)
 			return
 		}
 	}
-	if !c.memoryInvalidatedAt(key) {
+	// The store log is keyed by object, not by this address: a load through one
+	// pointer can match a store through another instance of the same type. A C
+	// renderer has to write the access back, so it does not fold here.
+	if c.machine == nil && !c.memoryInvalidatedAt(key) {
 		if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
 			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
+			c.recordLoad(instruction, value)
 			return
 		}
 	}
@@ -1809,6 +1900,7 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame
 	read := c.emitMemoryRead(instruction, address, frameSpill)
 	c.setResult(instruction, read)
+	c.recordLoad(instruction, read)
 }
 
 func (c *converter) emitStore(instruction core.Instruction) {
@@ -1823,17 +1915,117 @@ func (c *converter) emitStore(instruction core.Instruction) {
 		return
 	}
 	value := c.operandValue(instruction.Operands[1])
-	if value == nil || value.IsUndefined() {
+	if value == nil || (value.IsUndefined() && !c.isMemoryRead(value)) {
 		return
 	}
-	if err := variable.Assign(value); err != nil {
-		c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
+	if c.isMemoryRead(value) {
+		// A memory read is an undefined value, and YakSSA deletes an undefined
+		// value when a variable is overwritten. The slot value lives beside the
+		// variable so the read survives as long as a fact refers to it.
+		if c.memoryCurrent == nil {
+			c.memoryCurrent = make(map[string]ssa.Value)
+		}
+		c.memoryCurrent[key] = value
+	} else {
+		delete(c.memoryCurrent, key)
+		if err := variable.Assign(value); err != nil {
+			c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
+		}
 	}
 	c.recordMemoryStore(key, address)
 	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
+	// The machine side table keeps the stored value and the address wide enough
+	// for the C renderer, which cannot read them back from the SSA value.
+	c.recordStore(instruction, value)
 	c.markHeaderStore("mem:" + key)
 }
 
+// lastValue returns the last SSA value emitted in the current block. A memory
+// effect is placed after it so the renderer keeps the instruction order.
+func (c *converter) lastValue() ssa.Value {
+	block := c.builder.CurrentBlock
+	if block == nil || len(block.Insts) == 0 {
+		return nil
+	}
+	value, _ := c.function.GetValueById(block.Insts[len(block.Insts)-1])
+	return value
+}
+
+func (c *converter) recordLoad(instruction core.Instruction, result ssa.Value) {
+	if c.machine == nil || len(instruction.Operands) == 0 {
+		return
+	}
+	address := c.operandValue(instruction.Operands[0])
+	if address == nil {
+		return
+	}
+	width, signed := c.valueWidth(result)
+	if width == 0 {
+		if len(instruction.Results) > 0 {
+			width = instruction.Results[0].Type.Bits
+			signed = true
+		}
+	}
+	c.machine.Add(c.function, ssamachine.Effect{
+		Block:    c.builder.CurrentBlock,
+		After:    c.anchor,
+		Sequence: c.effectSeq,
+		Kind:     ssamachine.Load,
+		Address:  address,
+		Result:   result,
+		Width:    width,
+		Signed:   signed,
+	})
+	c.effectSeq++
+}
+
+func (c *converter) recordStore(instruction core.Instruction, value ssa.Value) {
+	if c.machine == nil || len(instruction.Operands) < 2 {
+		return
+	}
+	address := c.operandValue(instruction.Operands[0])
+	if address == nil {
+		return
+	}
+	width, signed := c.valueWidth(value)
+	if width == 0 {
+		width = instruction.Operands[1].Type.Bits
+		signed = true
+	}
+	c.machine.Add(c.function, ssamachine.Effect{
+		Block:    c.builder.CurrentBlock,
+		After:    c.anchor,
+		Sequence: c.effectSeq,
+		Kind:     ssamachine.Store,
+		Address:  address,
+		Value:    value,
+		Width:    width,
+		Signed:   signed,
+	})
+	c.effectSeq++
+}
+
+// valueWidth reads the bit width from the type name the converter assigned,
+// such as i32 or ptr64.
+func (c *converter) valueWidth(value ssa.Value) (uint16, bool) {
+	if value == nil {
+		return 0, false
+	}
+	name := ""
+	if typ := value.GetType(); typ != nil {
+		name = typ.String()
+	}
+	digits := 0
+	for _, r := range name {
+		if r >= '0' && r <= '9' {
+			digits = digits*10 + int(r-'0')
+		}
+	}
+	if digits == 0 {
+		return 0, false
+	}
+	return uint16(digits), strings.HasPrefix(name, "i")
+}
 func (c *converter) markHeaderStore(key string) {
 	if !c.loopHeaders[c.current] {
 		return
@@ -1933,6 +2125,24 @@ func (c *converter) variableFor(key string) *ssa.Variable {
 
 func (c *converter) variableByKey(key string) ssa.Value {
 	if variable := c.variableFor(key); variable != nil {
+		if strings.HasPrefix(key, "mem:") {
+			if value := c.memorySlotValue(strings.TrimPrefix(key, "mem:"), variable); value != nil {
+				return value
+			}
+		}
+		return variable.GetValue()
+	}
+	return nil
+}
+
+// memorySlotValue returns the value a memory slot holds. A read is kept beside
+// the variable because YakSSA deletes an undefined value when a variable is
+// overwritten, and a stored read would not outlive the next store.
+func (c *converter) memorySlotValue(key string, variable *ssa.Variable) ssa.Value {
+	if value := c.memoryCurrent[key]; value != nil {
+		return value
+	}
+	if variable != nil {
 		return variable.GetValue()
 	}
 	return nil
