@@ -29,7 +29,7 @@ var nativeCallEval sfvm.NativeCallFunc = func(v sfvm.Values, frame *sfvm.SFFrame
 		if bound := structBoundFromConfig(frame.GetConfig()); bound != nil {
 			opts = append(opts,
 				QueryWithValue(NewStructQueryTarget(program, bound.compileUnit(), bound)),
-				QueryWithStruct(bound.compileUnit()),
+				queryWithStructBound(bound),
 			)
 		} else {
 			opts = append(opts, QueryWithProgram(program))

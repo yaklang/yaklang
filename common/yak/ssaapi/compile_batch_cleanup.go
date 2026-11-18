@@ -43,18 +43,12 @@ func (task compileBatchCleanup) releaseBuiltBodies() {
 
 func (task compileBatchCleanup) run() error {
 	if task.structScan {
-		index := &structResidentOpcodeIndex{prog: task.program}
-		for _, unit := range task.batch.units {
-			if unit == nil {
-				continue
-			}
-			task.reportProgress(task.loadProgress(), fmt.Sprintf("[struct_scan] package=%s", unit.Key))
-			task.config.structScan.scanStructWithOpcodeIndex(task.apiProgram, unit, index)
-			if task.config.isStop() {
-				return ErrContextCancel
-			}
+		if err := task.config.structScan.scanStructUnits(task.apiProgram, task.batch.units,
+			task.config.GetCompileConcurrency(), func(unit *ssa.CompileUnit) {
+				task.reportProgress(task.loadProgress(), fmt.Sprintf("[struct_scan] package=%s", unit.Key))
+			}); err != nil {
+			return err
 		}
-		task.config.structScan.WaitSaves()
 		if task.program.Cache != nil {
 			task.program.Cache.EnableInstructionSpill()
 		}

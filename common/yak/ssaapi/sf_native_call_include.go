@@ -225,7 +225,7 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		// returns "no value found", so a struct rule including a struct library
 		// would silently report nothing. Supply both.
 		if bound != nil && rule.IsStructMode() {
-			opts = append(opts, QueryWithProgram(parent), QueryWithStruct(bound.compileUnit()))
+			opts = append(opts, QueryWithProgram(parent), queryWithStructBound(bound))
 		} else {
 			opts = append(opts, QueryWithProgram(parent))
 		}

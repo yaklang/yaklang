@@ -489,7 +489,7 @@ func (s *SFFrame) execOneOpcode(i *SFI, feedValue Values) (opFlow, error) {
 	if i.OpCode == OpExitStatement {
 		ctx := s.errorSkipStack.Pop()
 		checkLen := ctx.stackDepth
-		s.debugLog("%s\t|stack %d", i.String(), s.stack.Len())
+		s.debugLogOpcode(i)
 		if s.stack.Len() != checkLen {
 			err := utils.Errorf("filter statement stack unbalanced: %v vs want(%v)", s.stack.Len(), checkLen)
 			s.debugSubLog("exit statement error:%v", err)
@@ -515,7 +515,7 @@ func (s *SFFrame) execOneOpcode(i *SFI, feedValue Values) (opFlow, error) {
 		return opContinue, nil
 	}
 
-	s.debugLog("%s\t|stack %d", i.String(), s.stack.Len())
+	s.debugLogOpcode(i)
 
 	switch i.OpCode {
 	case OpCheckStackTop:
@@ -633,7 +633,7 @@ func (s *SFFrame) output(resultName string, operator Values) error {
 }
 
 func (s *SFFrame) debugLog(i string, item ...any) {
-	if !s.config.debug {
+	if !s.debugEnabled() {
 		return
 	}
 
@@ -643,6 +643,21 @@ func (s *SFFrame) debugLog(i string, item ...any) {
 	for _, line := range strings.Split(fmt.Sprintf(i, item...), "\n") {
 		log.Infof(prefix + line)
 	}
+}
+
+func (s *SFFrame) debugEnabled() bool {
+	return s != nil && s.config != nil && s.config.debug
+}
+
+// debugLogOpcode logs the opcode label only when debug logging is on.
+// Calling debugLog with i.String() as an argument is too late: the argument is
+// formatted before debugLog's own early return, which cost a fmt.Sprintf per
+// opcode (~9M per full-core run).
+func (s *SFFrame) debugLogOpcode(i *SFI) {
+	if !s.debugEnabled() {
+		return
+	}
+	s.debugLog("%s\t|stack %d", i.String(), s.stack.Len())
 }
 
 func (s *SFFrame) debugSubLog(i string, item ...any) {

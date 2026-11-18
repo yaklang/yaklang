@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"context"
+	"sync"
 
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
@@ -28,22 +29,30 @@ type StructQueryTarget struct {
 // lazily once, then let each unit cache just its own matching instructions.
 // This index must never survive the batch's scan/persist stage.
 type structResidentOpcodeIndex struct {
-	prog  *ssa.Program
+	prog *ssa.Program
+	// once builds the bucket map on first use. Unit scans run concurrently on
+	// one batch index, so the build must happen exactly once and the map must
+	// never be written again after it is published.
+	once  sync.Once
 	index map[ssa.Opcode][]ssa.Instruction
 }
 
 func (i *structResidentOpcodeIndex) get(opcode ssa.Opcode) []ssa.Instruction {
-	if i.index == nil {
+	i.once.Do(func() {
 		i.index = ssa.IndexResidentInstructionsByOpcode(i.prog, nil)
-	}
+	})
 	return i.index[opcode]
 }
 
 var _ sfvm.ValueOperator = (*StructQueryTarget)(nil)
 
 func NewStructQueryTarget(prog *Program, unit *ssa.CompileUnit, bound *structBound) *StructQueryTarget {
-	if bound == nil && unit != nil && prog != nil && prog.Program != nil {
-		bound = prog.getStructBound(unit)
+	if bound == nil {
+		var program *ssa.Program
+		if prog != nil {
+			program = prog.Program
+		}
+		bound = newStructBound(unit, program)
 	}
 	return &StructQueryTarget{prog: prog, unit: unit, bound: bound}
 }

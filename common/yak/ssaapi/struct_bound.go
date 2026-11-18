@@ -42,27 +42,10 @@ func newStructBound(unit *ssa.CompileUnit, ssaProg *ssa.Program) *structBound {
 	}
 }
 
-// getStructBound returns the immutable per-unit filter, building it once per
-// Program. Struct rules run concurrently and each used to call
-// BuildFilePathSet for the same unit, keeping one full path set per query.
-func (p *Program) getStructBound(unit *ssa.CompileUnit) *structBound {
-	if unit == nil {
-		return newStructBound(nil, nil)
-	}
-	if p == nil {
-		return newStructBound(unit, nil)
-	}
-	if cached, ok := p.structBoundCache.Load(unit.Key); ok {
-		if bound, ok := cached.(*structBound); ok && bound != nil {
-			return bound
-		}
-	}
-	bound := newStructBound(unit, p.Program)
-	actual, _ := p.structBoundCache.LoadOrStore(unit.Key, bound)
-	if cached, ok := actual.(*structBound); ok && cached != nil {
-		return cached
-	}
-	return bound
+// FilterGraphValues implements sfvm.GraphValueScope. The same immutable bound
+// is used by the query's graph operations, native calls and dataflow options.
+func (b *structBound) FilterGraphValues(values sfvm.Values) sfvm.Values {
+	return filterSFVMValuesByStructBound(b, values)
 }
 
 func (b *structBound) compileUnit() *ssa.CompileUnit {
@@ -95,8 +78,8 @@ func structBoundFromConfig(cfg *sfvm.Config) *structBound {
 	if cfg == nil {
 		return nil
 	}
-	for _, opt := range cfg.RuntimeOptions {
-		if b, ok := opt.(*structBound); ok {
+	for i := len(cfg.RuntimeOptions) - 1; i >= 0; i-- {
+		if b, ok := cfg.RuntimeOptions[i].(*structBound); ok {
 			return b
 		}
 	}

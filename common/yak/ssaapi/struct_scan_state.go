@@ -38,12 +38,18 @@ type structScanState struct {
 	riskCB     func(*schema.SSARisk)
 	// onRisk is the scan's callbacks. When set, each finding is handed to them
 	// and this compile does not write the risk row.
-	onRisk     []func(*schema.SSARisk, ...func(*gorm.DB) error)
-	taskID     string
-	timeout    time.Duration
-	workLimit  int64
-	errs       []error
-	mu         sync.Mutex
+	onRisk    []func(*schema.SSARisk, ...func(*gorm.DB) error)
+	taskID    string
+	timeout   time.Duration
+	workLimit int64
+	errs      []error
+	mu        sync.Mutex
+	// publishMu preserves serialized callbacks while unit queries run in parallel.
+	publishMu sync.Mutex
+	// loaderMu serializes RuleLoader.Load, which writes compiled opcodes back
+	// onto the shared rule. Unit scans run concurrently, so the loader needs
+	// its own lock that is not held while a query executes.
+	loaderMu   sync.Mutex
 	results    []*SyntaxFlowResult
 	saveReady  bool
 	saveToDB   bool
@@ -339,6 +345,7 @@ func (s *structScanState) ScanStruct(progAPI *Program, unit *ssa.CompileUnit) {
 		return
 	}
 	s.scanStructWithOpcodeIndex(progAPI, unit, &structResidentOpcodeIndex{prog: progAPI.Program})
+	progAPI.ResetInterRuleState()
 }
 
 func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.CompileUnit, index *structResidentOpcodeIndex) {
@@ -418,7 +425,9 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		if res != nil {
 			s.publish(res)
 			found = append(found, res)
+			s.mu.Lock()
 			s.ranHashes = append(s.ranHashes, ruleContentHash(rule))
+			s.mu.Unlock()
 			riskCount := int64(res.RiskCount())
 			s.noteRule(rule, programName, start, end, riskCount, nil)
 			alerts := len(res.GetAlertVariables())
@@ -430,7 +439,6 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 			log.Debugf("[struct_scan-rule] unit=%q program=%q rule=%q status=success duration=%s duration_ms=%d alerts=0 risks=0",
 				unit.Key, programName, rule.RuleName, ruleDuration, ruleDuration.Milliseconds())
 		}
-		progAPI.ResetInterRuleState()
 	}
 	s.keepResults(found)
 }
@@ -441,6 +449,8 @@ func (s *structScanState) publish(res *SyntaxFlowResult) {
 	if s == nil || res == nil {
 		return
 	}
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
 	res.onRisk = s.onRisk
 	_ = res.CreateRisk()
 	if s.riskCB != nil {
@@ -457,7 +467,9 @@ func (s *structScanState) frameForRule(rule *schema.SyntaxFlowRule) (*sfvm.SFFra
 	if rule == nil {
 		return nil, utils.Error("nil struct rule")
 	}
+	s.loaderMu.Lock()
 	frame, resave, err := s.ruleLoader.Load(sfvm.NewSyntaxFlowVirtualMachine(), rule)
+	s.loaderMu.Unlock()
 	if err == nil && resave && rule.ID > 0 {
 		if saveErr := sfdb.MigrateSyntaxFlow("", rule); saveErr != nil {
 			return nil, saveErr
@@ -494,6 +506,15 @@ func (s *structScanState) keepResults(found []*SyntaxFlowResult) {
 		return
 	}
 	if len(s.onRisk) > 0 || !s.saveToDB {
+		if len(s.onRisk) > 0 {
+			// A scan already received every risk through its callback. Only the
+			// rule and the risk count are still read from the result (stage
+			// metrics), so the query state must not stay alive: keeping it made
+			// all 112 rules' per-unit values accumulate until the scan ended.
+			for _, res := range found {
+				res.releaseQueryState()
+			}
+		}
 		s.mu.Lock()
 		s.results = append(s.results, found...)
 		s.mu.Unlock()
@@ -511,9 +532,7 @@ func (s *structScanState) keepResults(found []*SyntaxFlowResult) {
 				s.addErr(err)
 				continue
 			}
-			res.memResult = nil
-			res.symbol = make(map[string]Values)
-			res.unName = nil
+			res.releaseQueryState()
 		}
 		s.mu.Lock()
 		s.results = append(s.results, found...)
@@ -592,6 +611,8 @@ func (s *structScanState) noteRule(rule *schema.SyntaxFlowRule, programName stri
 	if s == nil || rule == nil {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.ruleStats == nil {
 		s.ruleStats = map[string]*structRuleStat{}
 	}
@@ -630,15 +651,22 @@ func (p *Program) StructScanRuleStats() []StructScanRuleStat {
 	if p == nil || p.config == nil || p.config.structScan == nil {
 		return nil
 	}
+	p.config.structScan.mu.Lock()
 	stats := p.config.structScan.ruleStats
-	if len(stats) == 0 {
-		return nil
-	}
-	out := make([]StructScanRuleStat, 0, len(stats))
+	snapshot := make([]*structRuleStat, 0, len(stats))
 	for _, stat := range stats {
 		if stat == nil {
 			continue
 		}
+		copied := *stat
+		snapshot = append(snapshot, &copied)
+	}
+	p.config.structScan.mu.Unlock()
+	if len(snapshot) == 0 {
+		return nil
+	}
+	out := make([]StructScanRuleStat, 0, len(snapshot))
+	for _, stat := range snapshot {
 		out = append(out, StructScanRuleStat{
 			RuleName:    stat.ruleName,
 			ProgramName: stat.programName,

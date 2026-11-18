@@ -35,6 +35,9 @@ type Config struct {
 	Mutex                     sync.Mutex
 
 	RuntimeOptions []any
+	// graphScope replaces implicit program-wide graph-navigation state. It is
+	// inherited by condition frames independently of their RuntimeOptions.
+	graphScope GraphValueScope
 
 	diagnosticsEnabled  bool
 	diagnosticsRecorder *diagnostics.Recorder
@@ -260,6 +263,7 @@ func WithConfig(other *Config) Option {
 		self.diagnosticsEnabled = other.diagnosticsEnabled
 		self.diagnosticsRecorder = other.diagnosticsRecorder
 		self.workBudget = other.workBudget
+		self.graphScope = other.graphScope
 	}
 }
 
@@ -274,6 +278,7 @@ func (c *Config) Copy() *Config {
 		processCallback:           c.processCallback,
 		diagnosticsEnabled:        c.diagnosticsEnabled,
 		workBudget:                c.workBudget,
+		graphScope:                c.graphScope,
 		// diagnosticsRecorder:       c.diagnosticsRecorder,
 	}
 	if ret.diagnosticsEnabled {

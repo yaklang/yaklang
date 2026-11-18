@@ -172,17 +172,14 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 		}
 	}
 	process(0, "start query syntaxflow")
-	if config.program != nil {
-		prevBound := config.program.structBound
-		prevActive := config.program.structScanActive
-		if config.structBound != nil {
-			config.program.structBound = config.structBound
-			config.program.structScanActive = true
-		}
-		defer func() {
-			config.program.structBound = prevBound
-			config.program.structScanActive = prevActive
-		}()
+	if config.structBound != nil {
+		// Append last so a nested query's bound overrides inherited runtime
+		// options without changing the program or the caller's frame config.
+		config.opts = append(config.opts,
+			sfvm.WithGraphValueScope(config.structBound),
+			sfvm.WithRuntimeOption(config.structBound),
+			sfvm.WithRuntimeOption(WithStructBound(config.structBound)),
+		)
 	}
 	// handler input  value
 	value := config.value
@@ -420,35 +417,43 @@ func QueryWithValues(values sfvm.Values) QueryOption {
 	}
 }
 
-// QueryWithStruct binds a compile-unit structure scan: stamps structBound on
-// the query and ResultProgram, and feeds a StructQueryTarget if c.value is empty.
+// QueryWithStruct binds only this query. A compile-time target reuses its
+// immutable per-unit path filter across rules; Program has no active scope.
 func QueryWithStruct(unit *ssa.CompileUnit) QueryOption {
 	return func(c *queryConfig) {
 		if unit == nil {
 			return
 		}
-		var ssaProg *ssa.Program
-		if c.program != nil {
-			ssaProg = c.program.Program
-		}
 		var bound *structBound
-		if c.program != nil {
-			bound = c.program.getStructBound(unit)
-		} else {
-			bound = newStructBound(unit, ssaProg)
+		for _, value := range c.value {
+			if target, ok := value.(*StructQueryTarget); ok && target.unit != nil &&
+				target.unit.Key == unit.Key && target.prog == c.program {
+				bound = target.bound
+				break
+			}
 		}
+		if bound == nil {
+			var program *ssa.Program
+			if c.program != nil {
+				program = c.program.Program
+			}
+			bound = newStructBound(unit, program)
+		}
+		queryWithStructBound(bound)(c)
+	}
+}
+
+// queryWithStructBound also serves nested include/eval queries, which already
+// have the immutable filter and must not rebuild the unit's path set.
+func queryWithStructBound(bound *structBound) QueryOption {
+	return func(c *queryConfig) {
 		c.structBound = bound
-		if len(c.value) == 0 && c.program != nil {
-			c.value = sfvm.ValuesOf(NewStructQueryTarget(c.program, unit, bound))
+		if bound == nil || c.program == nil {
+			return
 		}
-		if c.program != nil {
-			c.program.structBound = bound
-			c.program.structScanActive = true
+		if len(c.value) == 0 {
+			c.value = sfvm.ValuesOf(NewStructQueryTarget(c.program, bound.compileUnit(), bound))
 		}
-		c.opts = append(c.opts,
-			sfvm.WithRuntimeOption(bound),
-			sfvm.WithRuntimeOption(WithStructBound(bound)),
-		)
 	}
 }
 
