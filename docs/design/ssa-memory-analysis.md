@@ -51,7 +51,7 @@
 
 - `common/yak/ssa/lifetime/registry.go:29-77` 提供 `RegisterAlloc`、`RegisterKill`、`RegisterDeref`。分配点会写 `__HeapAlloc__` verbose name，以便数据库重载后识别。
 - `common/yak/ssa/lifetime/pointsto.go:9-74` 提供 `PointsTo`、`PointsToRelated`、`MayAlias`、`AliasesOf`。这是函数内 CFG OUT 并集的 may-points-to，不是字段敏感、全程序精确别名分析。
-- `common/yak/ssa/lifetime/undefined.go` 的 `FindUninitializedReads` 查找前端显式标记为 `UndefinedValueValid` 且有可达 use 的声明。它不推断被前端降为默认常量的变量。
+- `common/yak/ssa/lifetime/uninitialized.go` 的 `FindUninitializedReads` 查找前端显式标记为 `UndefinedValueValid` 且有可达 use 的声明。它不推断被前端降为默认常量的变量。
 - `common/yak/ssa/lifetime/summary.go:40` 的 `buildCalleeSummaries` 收集 `freeParams`、`freeDerefParams`、`derefParams`，并迭代传播，最多 16 轮。它不是一般化函数内存摘要。
 - `common/yak/ssa/lifetime/uaf.go:173` 的 `FindUAFUses` 和 `FindUAFUsesRelated` 负责生命周期路径分析。`handleInst`、`handleCall` 分别处理指令和调用；`checkUses` 报告释放后使用。`mergeStates` 合并 UAF 状态。
 - `common/yak/ssa/lifetime/leak.go:53` 的 `FindMemLeaks` 用 `mergeStatesMayAlive` 保留任一可达前驱上存活的状态，并排除返回逃逸对象。
