@@ -1,9 +1,7 @@
 package sfvm
 
 import (
-	"fmt"
 	"reflect"
-	"strconv"
 
 	"github.com/yaklang/yaklang/common/utils"
 )
@@ -13,35 +11,53 @@ type anchorRestoreEntry struct {
 	bits  *utils.BitVector
 }
 
-// valueIdentity is the logical identity key for slot-union:
-// duplicates in a scope source list should share the same local slot set.
-func valueIdentity(value ValueOperator) string {
+// identityKey is the logical identity of a value for slot-union: duplicates in
+// a scope source list share one local slot set. A typed key keeps the same
+// equivalence classes as the former "id:<n>" string without allocating a
+// string for every value on every scope.
+type identityKey struct {
+	id    int64
+	typ   reflect.Type
+	ptr   uintptr
+	hasID bool
+}
+
+// valueIdentity is the logical identity key for slot-union.
+func valueIdentity(value ValueOperator) identityKey {
 	if id, ok := fetchId(value); ok {
-		return "id:" + strconv.FormatInt(id, 10)
+		return identityKey{id: id, hasID: true}
 	}
-	return fmt.Sprintf("%p", value)
+	return identityKey{typ: reflect.TypeOf(value), ptr: reflect.ValueOf(value).Pointer()}
+}
+
+// pointerKey is the physical identity used for restore bookkeeping.
+type pointerKey struct {
+	typ   reflect.Type
+	ptr   uintptr
+	id    identityKey
+	hasID bool
 }
 
 // valuePointerKey is the physical identity key for restore bookkeeping:
 // the same object can appear multiple times in the source list, but we only
 // need to save/restore its bits once.
-func valuePointerKey(value ValueOperator) string {
+func valuePointerKey(value ValueOperator) pointerKey {
 	if utils.IsNil(value) {
-		return ""
+		return pointerKey{}
 	}
 	v := reflect.ValueOf(value)
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.UnsafePointer:
-		return fmt.Sprintf("%T:%d", value, v.Pointer())
+		return pointerKey{typ: v.Type(), ptr: v.Pointer()}
 	default:
 		// Fallback: stable-enough within a single execution.
-		return fmt.Sprintf("%T:%s", value, valueIdentity(value))
+		return pointerKey{typ: v.Type(), id: valueIdentity(value), hasID: true}
 	}
 }
 
 func snapshotOriginalAnchorBitsOnce(sourceValues Values) []anchorRestoreEntry {
 	restores := make([]anchorRestoreEntry, 0, len(sourceValues))
-	savedPointers := make(map[string]struct{}, len(sourceValues))
+	savedPointers := make(map[pointerKey]struct{}, len(sourceValues))
 	for _, v := range sourceValues {
 		if utils.IsNil(v) {
 			continue
@@ -64,8 +80,8 @@ func snapshotOriginalAnchorBitsOnce(sourceValues Values) []anchorRestoreEntry {
 	return restores
 }
 
-func collectLocalSlotBitsByIdentity(sourceValues Values, base int) map[string]*utils.BitVector {
-	localBitsByIdentity := make(map[string]*utils.BitVector, len(sourceValues))
+func collectLocalSlotBitsByIdentity(sourceValues Values, base int) map[identityKey]*utils.BitVector {
+	localBitsByIdentity := make(map[identityKey]*utils.BitVector, len(sourceValues))
 	for idx, v := range sourceValues {
 		if utils.IsNil(v) {
 			continue
@@ -81,13 +97,13 @@ func collectLocalSlotBitsByIdentity(sourceValues Values, base int) map[string]*u
 	return localBitsByIdentity
 }
 
-func applyScopedAnchorBits(restores []anchorRestoreEntry, localBitsByIdentity map[string]*utils.BitVector) {
+func applyScopedAnchorBits(restores []anchorRestoreEntry, localBitsByIdentity map[identityKey]*utils.BitVector) {
 	// Count how many restore entries share each logical identity. When an
 	// identity maps to exactly one entry, its localBits is a freshly-built
 	// private BitVector owned only by that entry, so we can OR in place without
 	// cloning. Duplicated identities (multiple distinct objects with the same
 	// id) must still clone so each object gets its own copy.
-	identityCount := make(map[string]int, len(restores))
+	identityCount := make(map[identityKey]int, len(restores))
 	for _, restore := range restores {
 		identityCount[valueIdentity(restore.value)]++
 	}
