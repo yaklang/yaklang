@@ -2,6 +2,7 @@ package pe
 
 import (
 	"context"
+	"debug/dwarf"
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
@@ -51,7 +52,7 @@ func peSignaturePlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, err := inspectPE(r)
+	image, target, _, diagnostics, _, err := inspectPE(r)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +60,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, err := inspectPE(r)
+	image, target, hints, diagnostics, debug, err := inspectPE(r)
 	if err != nil {
 		return nil, err
 	}
@@ -68,13 +69,14 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 		return nil, err
 	}
 	artifact.Hints = hints
+	artifact.DWARF = debug
 	return artifact, nil
 }
 
-func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, error) {
+func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := pe.NewFile(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
 	target := core.Target{
@@ -97,7 +99,7 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 		image.ObjectType, subsystem = "PE32+", header.Subsystem
 		directories = header.DataDirectory[:]
 	default:
-		return nil, core.Target{}, nil, nil, fmt.Errorf("PE image has no supported optional header")
+		return nil, core.Target{}, nil, nil, nil, fmt.Errorf("PE image has no supported optional header")
 	}
 	target.OS = peOS(subsystem)
 	target.ABI = fmt.Sprintf("pe-subsystem-%d", subsystem)
@@ -105,20 +107,20 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 		// A managed image stores IL bytecode where a native image stores
 		// machine code. Decoding it as native code produces valid-looking
 		// garbage, so the loader refuses instead of guessing.
-		return nil, core.Target{}, nil, nil, fmt.Errorf(
+		return nil, core.Target{}, nil, nil, nil, fmt.Errorf(
 			"PE image is a .NET assembly: the CLI header at RVA 0x%x holds IL bytecode, not machine code", managed)
 	}
 	if entryRVA != 0 {
 		entry, err := Address(image.Base, entryRVA)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, err
+			return nil, core.Target{}, nil, nil, nil, err
 		}
 		image.Entry = &entry
 	}
 	for _, section := range file.Sections {
 		address, err := Address(image.Base, section.VirtualAddress)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, fmt.Errorf("section %q: %w", section.Name, err)
+			return nil, core.Target{}, nil, nil, nil, fmt.Errorf("section %q: %w", section.Name, err)
 		}
 		memorySize := uint64(section.VirtualSize)
 		if memorySize < uint64(section.Size) {
@@ -159,7 +161,31 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 	}
 	hints.FunctionStarts = uniqueAddresses(hints.FunctionStarts)
 	parsePEImports(reader, file, image, directories, target.Bits == 64)
-	return image, target, hints, nil, nil
+	return image, target, hints, nil, dwarfSections(file), nil
+}
+
+// dwarfSections collects the debug sections a PE image carries. Go's debug/pe
+// does not build DWARF on its own, but the sections are ordinary COFF sections
+// with their full names resolved.
+func dwarfSections(file *pe.File) *dwarf.Data {
+	sections := make(map[string][]byte)
+	for _, section := range file.Sections {
+		name := strings.TrimPrefix(section.Name, ".")
+		if !strings.HasPrefix(name, "debug_") {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		sections[strings.TrimPrefix(name, "debug_")] = data
+	}
+	debug, err := core.DwarfFromSections(sections)
+	if err != nil {
+		return nil
+	}
+	return debug
+>>>>>>> 0333fb41 (feat(reify): read debug sections from PE, COFF and Mach-O)
 }
 
 // cliHeaderDirectory reports the RVA of the CLI header directory. Directory
