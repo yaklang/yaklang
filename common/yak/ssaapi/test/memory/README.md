@@ -8,7 +8,7 @@ This directory keeps small positive and negative source samples for memory and r
 |---|---|---|
 | Memory leak | `c/samples/memory-leak-*` | C `memLeak()` positive and negative |
 | Double free | `c/samples/double-free-*` | C `doubleFree()` positive and negative |
-| Use after free | `c/samples/use-after-free-*` | C `uaf(kind="uaf")` positive and negative |
+| Use after free | `c/samples/use-after-free-*` | C `uaf()` positive and negative |
 | Release then return | `c/samples/release-after-return-*` | C UAF query positive and negative |
 | Uninitialized read | `java/samples/uninitialized-read-*` | `uninitializedRead()` positive and negative for explicit `UndefinedValueValid` |
 | Bounds read/write | C, Go, and Java samples | Tests confirm indexed constants survive SSA/SyntaxFlow. They do not yet classify bounds violations. |
