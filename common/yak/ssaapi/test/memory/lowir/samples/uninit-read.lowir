@@ -1,0 +1,14 @@
+# case: uninit-read
+# class: uninit
+# expect: hit
+# supported: structural
+# note: stack slot is loaded before any store
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function uninit_read @ 0x1f00
+block b1 @ 0x1f00
+  0x1f00  v1:ptr64 = read_register %rsp [read_register]
+  0x1f01  v2:ptr64 = sub v1, 0x8
+  0x1f02  v3:i32 = load v2 [read_memory]
+  0x1f03  return v3

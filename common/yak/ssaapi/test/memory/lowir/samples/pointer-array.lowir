@@ -1,0 +1,20 @@
+# case: pointer-array
+# class: ok
+# expect: clean
+# supported: structural
+# note: three-element pointer array; store a valid allocation at slot 1, load it and release both allocations
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function pointer_array @ 0x2100
+block b1 @ 0x2100
+  0x2100  v1:ptr64 = call @malloc, 0x18 [call, may_trap]
+  0x2101  v2:ptr64 = add v1, 0x8
+  0x2102  v3:ptr64 = call @malloc, 0x8 [call, may_trap]
+  0x2103  store v2, v3 [write_memory]
+  0x2104  v4:ptr64 = load v2 [read_memory]
+  0x2105  store v4, 0x2a [write_memory]
+  0x2106  v5:i32 = load v4 [read_memory]
+  0x2107  call @free, v4 [call, may_trap]
+  0x2108  call @free, v1 [call, may_trap]
+  0x2109  return v5

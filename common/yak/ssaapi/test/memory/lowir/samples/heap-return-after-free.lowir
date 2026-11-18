@@ -1,0 +1,13 @@
+# case: heap-return-after-free
+# class: uaf
+# expect: hit
+# supported: structural
+# note: the freed pointer is returned to the caller
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function heap_return_after_free @ 0x1b00
+block b1 @ 0x1b00
+  0x1b00  v1:ptr64 = call @malloc, 0x8 [call, may_trap]
+  0x1b01  call @free, v1 [call, may_trap]
+  0x1b02  return v1

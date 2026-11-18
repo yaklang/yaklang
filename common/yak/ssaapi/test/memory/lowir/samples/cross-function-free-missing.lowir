@@ -1,0 +1,19 @@
+# case: cross-function-free-missing
+# class: leak
+# expect: hit
+# supported: structural
+# note: caller allocates but the callee never releases; no free in either function
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function observe_owner @ 0x2400
+block b1 @ 0x2400
+  0x2400  v1:ptr64 = read_register %rdi [read_register]
+  0x2401  v2:i32 = load v1 [read_memory]
+  0x2402  return v2
+function main @ 0x2500
+block b1 @ 0x2500
+  0x2500  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x2501  store v1, 0x1 [write_memory]
+  0x2502  v2:i32 = call @observe_owner, v1 [call, may_trap]
+  0x2503  return v2

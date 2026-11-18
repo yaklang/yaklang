@@ -1,0 +1,23 @@
+# case: struct-pointer-pass
+# class: ok
+# expect: clean
+# supported: structural
+# layout: Node{value@0x0:i32, next@0x8:ptr64}
+# note: caller allocates, callee initializes through a raw pointer
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function init_node @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:ptr64 = read_register %rdi [read_register]
+  0x1001  store v1, 0x2a [write_memory]
+  0x1002  v2:ptr64 = add v1, 0x8
+  0x1003  store v2, 0x0 [write_memory]
+  0x1004  return
+function main @ 0x1100
+block b1 @ 0x1100
+  0x1100  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x1101  call @init_node, v1 [call, may_trap]
+  0x1102  v2:i32 = load v1 [read_memory]
+  0x1103  call @free, v1 [call, may_trap]
+  0x1104  return v2
