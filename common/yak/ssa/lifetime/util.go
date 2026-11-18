@@ -7,23 +7,26 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// Finding is a lifetime / nullness violation site.
+// Finding is a lifetime / nullness / initialization violation site.
 // Double-free is a UAF subtype. NPD and Leak are independent.
 // For KindNPD, FreedObj holds the pointer value id that was Null/MaybeNull.
 // For KindLeak, Use is the leaked alloc; FreedObj is the object id.
+// For KindUninitializedRead, Use is a reachable instruction that reads the declaration.
 type Finding struct {
-	Use      ssa.Value // violating use (deref / 2nd free / leaked alloc / …)
+	Use      ssa.Value // violating use (deref / 2nd free / leaked alloc / uninitialized read)
+	Origin   ssa.Value // optional source declaration or value for result provenance
 	FreedObj int64     // heap/abstract object id; for NPD: pointer value id
 	FreeCall ssa.Value // optional prior free (UAF/double-free only)
-	Kind     string    // KindUAF | KindDoubleFree | KindNPD | KindLeak
+	Kind     string    // KindUAF | KindDoubleFree | KindNPD | KindLeak | KindUninitializedRead
 }
 
-// Finding kinds returned by FindUAFUses / FindNPDUses / FindMemLeaks.
+// Finding kinds returned by FindUAFUses / FindNPDUses / FindMemLeaks / FindUninitializedReads.
 const (
-	KindUAF        = "uaf"
-	KindDoubleFree = "double-free" // UAF subtype: free after free
-	KindNPD        = "npd"         // null pointer dereference (independent of UAF)
-	KindLeak       = "mem-leak"    // heap alloc still Alive at exit (may-leak)
+	KindUAF               = "uaf"
+	KindDoubleFree        = "double-free" // UAF subtype: free after free
+	KindNPD               = "npd"         // null pointer dereference (independent of UAF)
+	KindLeak              = "mem-leak"    // heap alloc still Alive at exit (may-leak)
+	KindUninitializedRead = "uninitialized-read"
 )
 
 func isPointerish(v ssa.Value) bool {
@@ -122,6 +125,11 @@ func expandLifetimeSeedIDs(seeds []ssa.Value) map[int64]struct{} {
 func findingRelatedToSeeds(f *Finding, seedIDs map[int64]struct{}, reg *registry) bool {
 	if f == nil || len(seedIDs) == 0 {
 		return false
+	}
+	if f.Origin != nil {
+		if _, ok := seedIDs[f.Origin.GetId()]; ok {
+			return true
+		}
 	}
 	if _, ok := seedIDs[f.FreedObj]; ok {
 		return true
@@ -449,7 +457,7 @@ func paramObjectID(v ssa.Value) int64 {
 	if strings.HasPrefix(name, "parameter[") {
 		end := strings.IndexByte(name, ']')
 		if end > len("parameter[") {
-			idxStr := name[len("parameter[") : end]
+			idxStr := name[len("parameter["):end]
 			idx := 0
 			okNum := true
 			for i := 0; i < len(idxStr); i++ {
