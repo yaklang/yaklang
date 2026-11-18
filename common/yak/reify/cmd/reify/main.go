@@ -39,6 +39,7 @@ type liftReport struct {
 	IR            *core.LowIR         `json:"ir,omitempty"`
 	SSAIR         string              `json:"ssair,omitempty"`
 	Source        string              `json:"source,omitempty"`
+	CSource       string              `json:"c_source,omitempty"`
 	Diagnostics   []core.Diagnostic   `json:"diagnostics,omitempty"`
 	BoundaryStats *core.BoundaryStats `json:"boundary_stats,omitempty"`
 }

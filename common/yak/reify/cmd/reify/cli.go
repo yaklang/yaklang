@@ -90,7 +90,8 @@ func newCLIApp(env *commandEnv) *cli.App {
 				jsonFlag(),
 				cli.StringFlag{Name: "asm-syntax", Value: "intel", Usage: "Assembly syntax: intel or att"},
 				cli.StringFlag{Name: "func", Usage: "Select a function by symbol name"},
-				cli.StringFlag{Name: "mode", Value: "asm", Usage: "Output mode: asm, lowir, ssair, source or all"},
+				cli.StringFlag{Name: "mode", Value: "asm", Usage: "Output mode: asm, lowir, ssair, source, c or all"},
+				cli.BoolFlag{Name: "raw", Usage: "Print only the rendered text, without the report header"},
 				cli.StringFlag{Name: "section", Value: ".text", Usage: "Section to lift when no address is given"},
 				cli.StringFlag{Name: "address", Usage: "Start virtual address or symbol name"},
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
@@ -641,6 +642,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		IR:            result.IR,
 		SSAIR:         result.SSAIR,
 		Source:        result.Source,
+		CSource:       result.CSource,
 		Diagnostics:   result.Diagnostics,
 		BoundaryStats: result.BoundaryStats,
 	}
@@ -648,6 +650,12 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return writeJSON(e.stdout, report)
 	}
 	bw := bufio.NewWriterSize(e.stdout, 256*1024)
+	if c.Bool("raw") && mode == reify.ModeC {
+		if _, err := io.WriteString(bw, result.CSource); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
 	if err := writeLiftText(bw, result); err != nil {
 		return err
 	}
@@ -711,6 +719,7 @@ var modeScopeSuffix = map[reify.Mode]string{
 	reify.ModeLowIR:  "lowir",
 	reify.ModeSSAIR:  "ssair",
 	reify.ModeSource: "source",
+	reify.ModeC:      "c",
 	reify.ModeAll:    "all",
 }
 
@@ -735,6 +744,15 @@ func writeLiftText(w io.Writer, result *reify.Result) error {
 		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
 		reify.WriteBoundaryStats(w, result.BoundaryStats)
 		if err := lowirtext.FormatTo(w, result.IR); err != nil {
+			return err
+		}
+	case reify.ModeC:
+		fmt.Fprintf(w, "Scope: %s C\n", arch)
+		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
+		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
+		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		reify.WriteBoundaryStats(w, result.BoundaryStats)
+		if _, err := io.WriteString(w, result.CSource); err != nil {
 			return err
 		}
 	case reify.ModeSSAIR, reify.ModeSource:
