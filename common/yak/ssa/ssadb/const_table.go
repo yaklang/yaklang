@@ -161,14 +161,20 @@ func ensureIrConstIndexes(db *gorm.DB) {
 			Table:   TableIrConstPool,
 			Columns: []string{"program_name", "text_size"},
 		},
-		{
+	}
+	if indexDialectFor(db).SupportsPartialIndex() {
+		specs = append(specs, IndexSpec{
 			Name:    irCodeConstIDIndex,
 			Table:   TableIrCodes,
 			Columns: []string{"program_name", "const_id"},
-			// SQLite/PostgreSQL get the partial index; MySQL has no partial
-			// indexes and BuildIndexDDL drops the predicate there.
-			Where: "const_id <> 0",
-		},
+			Where:   "const_id <> 0",
+		})
+	} else {
+		// The legacy fallback this index serves is unreachable on a database
+		// written by this build (the const pool always exists), and a full
+		// index would add one entry per non-const instruction. Skipping is
+		// cheaper than issuing a CREATE the backend rejects on every open.
+		log.Debugf("skipping partial index %s: %s has no partial indexes", irCodeConstIDIndex, db.Dialect().GetName())
 	}
 	for _, spec := range specs {
 		if err := EnsureIndex(db, spec); err != nil {
