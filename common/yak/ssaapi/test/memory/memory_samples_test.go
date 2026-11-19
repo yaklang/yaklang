@@ -10,16 +10,21 @@ import (
 
 func TestSamplePairsExist(t *testing.T) {
 	pairs := [][2]string{
-		{"c/samples/memory-leak-positive.c", "c/samples/memory-leak-negative.c"},
-		{"c/samples/double-free-positive.c", "c/samples/double-free-negative.c"},
-		{"c/samples/use-after-free-positive.c", "c/samples/use-after-free-negative.c"},
-		{"java/samples/uninitialized-read-positive.java", "java/samples/uninitialized-read-negative.java"},
-		{"c/samples/out-of-bounds-read-positive.c", "c/samples/out-of-bounds-read-negative.c"},
-		{"c/samples/out-of-bounds-write-positive.c", "c/samples/out-of-bounds-write-negative.c"},
-		{"c/samples/release-after-return-positive.c", "c/samples/release-after-return-negative.c"},
-		{"rust/samples/ownership-move-positive.rs", "rust/samples/ownership-move-negative.rs"},
-		{"rust/samples/drop-use-after-drop-positive.rs", "rust/samples/drop-use-after-drop-negative.rs"},
-		{"c/samples/refcount-error-positive.c", "c/samples/refcount-error-negative.c"},
+		{"c/samples/error-memory-leak.c", "c/samples/normal-memory-leak.c"},
+		{"c/samples/error-double-free.c", "c/samples/normal-double-free.c"},
+		{"c/samples/error-use-after-free.c", "c/samples/normal-use-after-free.c"},
+		{"java/samples/error-uninitialized-read.java", "java/samples/normal-uninitialized-read.java"},
+		{"c/samples/error-out-of-bounds-read.c", "c/samples/normal-out-of-bounds-read.c"},
+		{"c/samples/error-out-of-bounds-write.c", "c/samples/normal-out-of-bounds-write.c"},
+		{"c/samples/error-release-after-return.c", "c/samples/normal-release-after-return.c"},
+		{"rust/samples/error-ownership-move.rs", "rust/samples/normal-ownership-move-basic.rs"},
+		{"rust/samples/error-drop-use-after-drop.rs", "rust/samples/normal-drop-use-after-drop.rs"},
+		{"c/samples/error-refcount.c", "c/samples/normal-refcount.c"},
+		{"golang/samples/error-out-of-bounds-read.go", "golang/samples/normal-out-of-bounds-read.go"},
+		{"golang/samples/error-out-of-bounds-write.go", "golang/samples/normal-out-of-bounds-write.go"},
+		{"java/samples/error-out-of-bounds-read.java", "java/samples/normal-out-of-bounds-read.java"},
+		{"java/samples/error-refcount.java", "java/samples/normal-refcount.java"},
+		{"java/samples/error-resource-leak.java", "java/samples/normal-resource-leak.java"},
 	}
 	for _, pair := range pairs {
 		for _, name := range pair {
