@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
@@ -164,7 +165,12 @@ func hashFSFile(name string, data []byte) string {
 
 // local FileSystem
 type LocalFs struct {
-	cache *utils.CacheWithKey[string, *bytes.Buffer]
+	// cache holds file contents for a short window. It is created on the first
+	// read: a TTL cache owns two background goroutines, and a caller that only
+	// uses the filesystem for names (an SSA program over a lifted binary, for
+	// example) would otherwise start a pair per instance and never stop them.
+	cache     *utils.CacheWithKey[string, *bytes.Buffer]
+	cacheOnce sync.Once
 }
 
 func (f *LocalFs) PathSplit(s string) (string, string) {
@@ -176,23 +182,27 @@ func (f *LocalFs) Ext(s string) string {
 }
 
 func NewLocalFs() *LocalFs {
-	return &LocalFs{
-		cache: utils.NewTTLCacheWithKey[string, *bytes.Buffer](15 * time.Second),
-	}
+	return &LocalFs{}
+}
+
+// fileCache returns the shared read cache, creating it on first use.
+func (f *LocalFs) fileCache() *utils.CacheWithKey[string, *bytes.Buffer] {
+	f.cacheOnce.Do(func() {
+		f.cache = utils.NewTTLCacheWithKey[string, *bytes.Buffer](15 * time.Second)
+	})
+	return f.cache
 }
 
 var _ fi.FileSystem = (*LocalFs)(nil)
 
 func (f *LocalFs) ReadFile(name string) ([]byte, error) {
-	if f.cache == nil {
-		return os.ReadFile(name)
-	}
-	if v, ok := f.cache.Get(name); ok {
+	cache := f.fileCache()
+	if v, ok := cache.Get(name); ok {
 		return v.Bytes(), nil
 	}
 	data, err := os.ReadFile(name)
 	if err == nil {
-		f.cache.Set(name, bytes.NewBuffer(data))
+		cache.Set(name, bytes.NewBuffer(data))
 	}
 	return data, err
 }
