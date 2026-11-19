@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils/damenggorm"
 )
 
@@ -563,7 +564,7 @@ func nativeGetConstIDsFromIrConsts(ctx context.Context, db *gorm.DB, progName st
 	if compareMode == ExactCompare {
 		query = `SELECT code_id FROM ` + table + ` WHERE program_name = ? AND const_hash = ? AND ` + stringColumn + ` = ?`
 		args = []interface{}{progName, IrConstHash(value), value}
-	} else if isSQLiteDB(db) {
+	} else if schema.IsSQLite(db) {
 		// SQLite would otherwise pick the hash index and add one row lookup per
 		// const; the pattern has no range constraint, so scan the narrow table.
 		query = `SELECT code_id FROM ` + table + ` NOT INDEXED WHERE program_name = ? AND ` + stringColumn + ` REGEXP ?`
