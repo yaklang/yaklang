@@ -55,8 +55,11 @@ func SaveIrIndexBatch(db *gorm.DB, items []*IrIndex) error {
 	if db == nil || len(items) == 0 {
 		return nil
 	}
+	items = dedupeIndexBatch(items)
 	err := diagnostics.TrackLow("Database.SaveIRIndexBatch", func() error {
-		if err := db.CreateInBatches(items, irIndexBatchChunk).Error; err != nil {
+		// ux_ir_indices_relationship is the authority on uniqueness. The bare
+		// conflict spec matches any constraint, including that expression index.
+		if err := db.Set("gorm:insert_option", "ON CONFLICT DO NOTHING").CreateInBatches(items, irIndexBatchChunk).Error; err != nil {
 			return err
 		}
 		return nil
@@ -121,4 +124,49 @@ func GetScope(programName, scopeName string, cache *NameCache) ([]IrVariable, er
 		})
 	}
 	return ret, nil
+}
+
+// dedupeIndexBatch drops relationships repeated inside one batch, so the
+// ordinary write path never sends the same row twice. Cross-batch repeats are
+// left to the UNIQUE index.
+func dedupeIndexBatch(items []*IrIndex) []*IrIndex {
+	if len(items) < 2 {
+		return items
+	}
+	seen := make(map[indexBatchKey]struct{}, len(items))
+	out := items[:0]
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		key := indexBatchKey{
+			program:  item.ProgramName,
+			scope:    item.ScopeName,
+			value:    item.ValueID,
+			version:  item.VersionID,
+			variable: nullableID(item.VariableID),
+			class:    nullableID(item.ClassID),
+			field:    nullableID(item.FieldID),
+			owner:    nullableID(item.OwnerValueID),
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+// nullableID maps a NULL id to -1, the sentinel the unique index uses.
+func nullableID(id *int64) int64 {
+	if id == nil {
+		return -1
+	}
+	return *id
+}
+
+type indexBatchKey struct {
+	program, scope                                string
+	value, version, variable, class, field, owner int64
 }

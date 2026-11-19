@@ -85,10 +85,10 @@ func TestUniqueIndexPatch_RepairsExactDuplicateIrOffsets(t *testing.T) {
 	patchIrCodeIndex(db)
 
 	var count int64
-	require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", prog).Count(&count).Error)
+	require.NoError(t, db.Model(&IrOffset{}).Where("program_id = ?", ResolveProgramID(db, prog)).Count(&count).Error)
 	require.Equal(t, int64(1), count, "duplicate offsets must be removed, one row per composite key")
 
-	require.True(t, uniqueIndexExists(t, db, "ir_offsets", "ux_ir_offsets_program_value_file_range"),
+	require.True(t, uniqueIndexExists(t, db, "ir_offsets", irOffsetKeyIndex),
 		"unique index must be created after exact-duplicate repair")
 }
 

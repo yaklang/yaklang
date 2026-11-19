@@ -20,7 +20,7 @@ func NativeOffsetQueries() int64 {
 	return nativeOffsetQueries.Load()
 }
 
-const nativeOffsetSelect = `SELECT id, created_at, updated_at, deleted_at, program_name, file_hash, start_offset, end_offset, variable_name, value_id FROM ` + TableIrOffsets
+const nativeOffsetSelect = `SELECT id, created_at, updated_at, deleted_at, program_id, file_hash, start_offset, end_offset, variable_name, value_id FROM ` + TableIrOffsets
 
 // nativeOffsetBatchChunk stays under SQLite's historical 999 host-parameter limit
 // after adding the program argument.
@@ -86,8 +86,8 @@ func offsetVariableQuery(name string, valueID int64, programName string) (string
 	query := nativeOffsetSelect + ` WHERE deleted_at IS NULL AND variable_name = ? AND value_id = ?`
 	args := []any{name, valueID}
 	if program := strings.TrimSpace(programName); program != "" {
-		query = nativeOffsetSelect + ` WHERE deleted_at IS NULL AND +variable_name = ? AND value_id = ? AND program_name = ?`
-		args = append(args, program)
+		query = nativeOffsetSelect + ` WHERE deleted_at IS NULL AND +variable_name = ? AND value_id = ? AND program_id = ?`
+		args = append(args, ResolveProgramID(nil, program))
 	}
 	return query, args
 }
@@ -100,8 +100,8 @@ func offsetBatchQuery(programName string, valueIDs []int64) (string, []any) {
 	query := nativeOffsetSelect + ` WHERE deleted_at IS NULL`
 	args := make([]any, 0, len(valueIDs)+1)
 	if program := strings.TrimSpace(programName); program != "" {
-		query += ` AND program_name = ?`
-		args = append(args, program)
+		query += ` AND program_id = ?`
+		args = append(args, ResolveProgramID(nil, program))
 	}
 	placeholders := make([]string, len(valueIDs))
 	for i, id := range valueIDs {
@@ -153,13 +153,14 @@ func queryOffsetRows(db *gorm.DB, query string, args ...any) (offsets []*IrOffse
 		offset := new(IrOffset)
 		var deletedAt sql.NullTime
 		if err = rows.Scan(&offset.ID, &offset.CreatedAt, &offset.UpdatedAt, &deletedAt,
-			&offset.ProgramName, &offset.FileHash, &offset.StartOffset, &offset.EndOffset,
+			&offset.ProgramID, &offset.FileHash, &offset.StartOffset, &offset.EndOffset,
 			&offset.VariableName, &offset.ValueID); err != nil {
 			return nil, err
 		}
 		if deletedAt.Valid {
 			offset.DeletedAt = &deletedAt.Time
 		}
+		offset.ProgramName = ProgramNameByID(offset.ProgramID)
 		offsets = append(offsets, offset)
 	}
 	if err = rows.Err(); err != nil {

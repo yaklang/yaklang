@@ -101,6 +101,12 @@ func patchIrCodeIndex(db *gorm.DB) {
 	if !db.HasTable(TableIrCodes) {
 		return
 	}
+	// The IR uniqueness invariants live in the same patch: a database that
+	// needs one of them repaired needs both.
+	ensureUniqueIrOffsetsIndex(db)
+	// A fresh process must know name->id before it reads any IR row, or the
+	// read falls back to the name hash.
+	LoadProgramIDs(db)
 
 	// 为 ir_codes 表添加复合索引 (program_name, code_id)
 	// 这是最常见的查询模式: WHERE program_name = ? AND code_id IN (...)
@@ -113,11 +119,12 @@ func patchIrCodeIndex(db *gorm.DB) {
 			// composite index for program+opcode lookups
 			`CREATE INDEX IF NOT EXISTS "idx_ir_codes_program_opcode" ON "` + TableIrCodes + `" ("program_name", "opcode");`,
 		},
-		// 为 ir_indices 表添加复合索引以优化常见查询
-		{
-			"idx_ir_indices_program_value",
-			`CREATE INDEX IF NOT EXISTS "idx_ir_indices_program_value" ON "` + TableIrIndices + `" ("program_name", "value_id");`,
-		},
+		// idx_ir_indices_program_value is intentionally not created:
+		// ux_ir_indices_relationship starts with (program_name, value_id), and
+		// SQLite uses that prefix for the same seek. The plain index was 57MB
+		// on core, 84MB on flink and 387MB on the yaklang project, and every
+		// database paid its write cost. redundantIRIndexes drops it from
+		// databases an older binary created.
 		{
 			"idx_ir_name_pool_program_name_name",
 			`CREATE INDEX IF NOT EXISTS "idx_ir_name_pool_program_name_name" ON "` + TableIrNamePool + `" ("program_name", "name");`,
@@ -135,6 +142,7 @@ func patchIrCodeIndex(db *gorm.DB) {
 	// persist pipeline. This is a hard database invariant.
 	ensureUniqueIrCodesProgramCodeIndex(db)
 	ensureUniqueIrOffsetsIndex(db)
+	ensureUniqueIrIndexRelationship(db)
 	ensureIrConstIndexes(db)
 
 	// Supported SQLite and PostgreSQL databases shed these redundant indexes
@@ -187,7 +195,7 @@ func deleteDuplicateIrOffsets(db *gorm.DB) (int64, error) {
 	res := db.Exec(`DELETE FROM ` + TableIrOffsets + ` WHERE id IN (
 		SELECT id FROM (
 			SELECT id, ROW_NUMBER() OVER (
-				PARTITION BY program_name, value_id, file_hash, start_offset, end_offset, COALESCE(variable_name, '')
+				PARTITION BY program_id, value_id, offset_key
 				ORDER BY id
 			) AS rn
 			FROM ` + TableIrOffsets + `
@@ -245,65 +253,109 @@ func ensureUniqueIrCodesProgramCodeIndex(db *gorm.DB) {
 // If an older non-COALESCE index with the same name exists, it is dropped and
 // recreated with COALESCE. If duplicate rows exist, the extras are removed
 // (keeping MIN(id)) before the index is created.
+// backfillIrOffsetKeys fills the key for rows a caller wrote around the saver.
+// SQLite treats NULL keys as distinct, so without this a legacy row would stay
+// outside the uniqueness invariant.
+func backfillIrOffsetKeys(db *gorm.DB) {
+	if db == nil || !db.HasTable(TableIrOffsets) {
+		return
+	}
+	for round := 0; round < 64; round++ {
+		var rows []*IrOffset
+		if err := db.Model(&IrOffset{}).Where("offset_key IS NULL").Limit(2000).Find(&rows).Error; err != nil {
+			log.Warnf("[unique-constraint] backfill offsets key: %v", err)
+			return
+		}
+		if len(rows) == 0 {
+			return
+		}
+		updated := 0
+		for _, row := range rows {
+			row.ensureOffsetKey()
+			if err := db.Model(row).UpdateColumn("offset_key", row.OffsetKey).Error; err != nil {
+				log.Warnf("[unique-constraint] backfill offsets key row %d: %v", row.ID, err)
+				return
+			}
+			updated++
+		}
+		if updated == 0 {
+			return
+		}
+	}
+}
+
 func ensureUniqueIrOffsetsIndex(db *gorm.DB) {
 	if !db.HasTable(TableIrOffsets) {
 		return
 	}
-
-	indexName := "ux_ir_offsets_program_value_file_range"
-
-	// Check if the index exists and whether its SQL uses COALESCE
-	type idxInfo struct {
-		Name string
-		SQL  string
+	indexName := irOffsetKeyIndex
+	// The six-column expression index is superseded; drop it so a database an
+	// older binary created does not pay for both.
+	if err := db.Exec(`DROP INDEX IF EXISTS "ux_ir_offsets_program_value_file_range"`).Error; err != nil {
+		log.Warnf("[unique-constraint] failed to drop legacy offsets index: %v", err)
 	}
-	var existing []idxInfo
-	rows, err := db.Raw(
-		`SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='ir_offsets' AND name=?`,
-		indexName,
-	).Rows()
-	if err == nil {
-		for rows.Next() {
-			var info idxInfo
-			rows.Scan(&info.Name, &info.SQL)
-			existing = append(existing, info)
-		}
-		rows.Close()
-	}
-
-	// If the index exists with COALESCE, it's up to date — nothing to do
-	for _, info := range existing {
-		if strings.Contains(strings.ToUpper(info.SQL), "COALESCE") {
-			return // already the COALESCE version
-		}
-	}
-
-	// If the index exists WITHOUT COALESCE, drop it so we can recreate
-	if len(existing) > 0 {
-		log.Infof("[unique-constraint] dropping old non-COALESCE index %s to upgrade", indexName)
-		if err := db.Exec("DROP INDEX IF EXISTS " + indexName).Error; err != nil {
-			log.Errorf("[unique-constraint] failed to drop old index %s: %v", indexName, err)
-			return
-		}
-	}
-
-	// Legacy async-persist runs can leave duplicate rows. Remove every row
-	// except the oldest (MIN id) per composite key in one window query, so
-	// the unique index can be created.
+	// Key first: the dedup below partitions by it, and a row written around
+	// the saver has no key yet.
+	backfillIrOffsetKeys(db)
 	removed, err := deleteDuplicateIrOffsets(db)
 	if err != nil {
 		log.Warnf("[unique-constraint] failed to remove duplicate ir_offsets rows: %v", err)
 		return
 	}
 	if removed > 0 {
-		log.Infof("[unique-constraint] removed %d duplicate ir_offsets rows (kept MIN(id) per composite key)", removed)
+		log.Infof("[unique-constraint] removed %d duplicate ir_offsets rows (kept MIN(id) per offset key)", removed)
 	}
-
-	query := `CREATE UNIQUE INDEX IF NOT EXISTS "ux_ir_offsets_program_value_file_range" ON "` + TableIrOffsets + `" ("program_name", "value_id", "file_hash", "start_offset", "end_offset", COALESCE("variable_name", ''));`
+	query := `CREATE UNIQUE INDEX IF NOT EXISTS "` + indexName + `" ON "` + TableIrOffsets + `" ("program_id", "value_id", "offset_key");`
 	if err := db.Exec(query).Error; err != nil {
 		log.Errorf("[unique-constraint] failed to create UNIQUE INDEX %s: %v", indexName, err)
 	} else {
-		log.Infof("[unique-constraint] created UNIQUE INDEX %s on ir_offsets (program_name, value_id, file_hash, start_offset, end_offset, COALESCE(variable_name, ''))", indexName)
+		log.Infof("[unique-constraint] created UNIQUE INDEX %s on ir_offsets (program_id, value_id, offset_key)", indexName)
+	}
+}
+
+// ensureUniqueIrIndexRelationship adds the invariant that one index
+// relationship row exists per (program, value, name, owner, scope, version).
+//
+// The in-memory indexSaved map used to enforce this as the only authority, so
+// a 3.3M-line compile held ~1.6GB of relationship keys for its whole lifetime.
+// The database can enforce the same equality, and the saver then only needs a
+// batch-local dedup filter. COALESCE turns nullable id columns into a sentinel
+// (-1) that no real id takes, because SQLite treats NULLs as distinct in a
+// UNIQUE index.
+func ensureUniqueIrIndexRelationship(db *gorm.DB) {
+	if !isSQLiteDB(db) || !db.HasTable(TableIrIndices) {
+		return
+	}
+	const indexName = "ux_ir_indices_relationship"
+	var exists int64
+	db.Raw(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, indexName).Row().Scan(&exists)
+	if exists > 0 {
+		return
+	}
+	// Databases written before the unique index may carry duplicates. Keep
+	// the oldest row per key so query results do not change after the upgrade.
+	res := db.Exec(`DELETE FROM ` + TableIrIndices + ` WHERE id IN (
+		SELECT id FROM (
+			SELECT id, ROW_NUMBER() OVER (
+				PARTITION BY program_name, value_id, COALESCE(variable_id,-1), COALESCE(class_id,-1),
+					COALESCE(field_id,-1), COALESCE(owner_value_id,-1), COALESCE(scope_name,''), version_id
+				ORDER BY id
+			) AS rn
+			FROM ` + TableIrIndices + `
+		) WHERE rn > 1
+	)`)
+	if res.Error != nil {
+		log.Warnf("[unique-constraint] failed to remove duplicate ir_indices rows: %v", res.Error)
+		return
+	}
+	if res.RowsAffected > 0 {
+		log.Infof("[unique-constraint] removed %d duplicate ir_indices rows", res.RowsAffected)
+	}
+	ddl := `CREATE UNIQUE INDEX IF NOT EXISTS "` + indexName + `" ON "` + TableIrIndices +
+		`" (program_name, value_id, COALESCE(variable_id,-1), COALESCE(class_id,-1), ` +
+		`COALESCE(field_id,-1), COALESCE(owner_value_id,-1), COALESCE(scope_name,''), version_id)`
+	if err := db.Exec(ddl).Error; err != nil {
+		log.Errorf("[unique-constraint] failed to create %s: %v", indexName, err)
 	}
 }
 
@@ -319,6 +371,13 @@ func SetDB(db *gorm.DB) {
 func DeleteProgram(db *gorm.DB, program string) {
 	if err := DeleteProgramChecked(db, program); err != nil {
 		log.Errorf("delete program %q: %v", program, err)
+		return
+	}
+	// The program is gone for good here (error cleanup, explicit delete), so
+	// the pages of its IR rows will never be reused. Reclaim them instead of
+	// leaving a multi-gigabyte empty tail in the file.
+	if err := shrinkAfterProgramDelete(db); err != nil {
+		log.Warnf("shrink ssadb after deleting program %q: %v", program, err)
 	}
 }
 
@@ -368,7 +427,7 @@ func deleteProgramCodeOnly(db *gorm.DB, program string) error {
 		deleteProgramRows(db, TableIrSources, "program_name = ?", program),
 		deleteProgramRows(db, TableIrSources, "folder_path = ? AND file_name = ?", "/", program),
 		deleteProgramRows(db, TableIrTypes, "program_name = ?", program),
-		deleteProgramRows(db, TableIrOffsets, "program_name = ?", program),
+		deleteProgramRows(db, TableIrOffsets, "program_id = ?", ResolveProgramID(db, program)),
 	)
 }
 
@@ -417,8 +476,10 @@ func isMissingTableError(err error) bool {
 }
 
 func deleteProgramRows(db *gorm.DB, table, condition string, args ...any) error {
+	// Bounded batches keep the write lock short and let the WAL checkpoint
+	// between batches. See program_delete_bounded.go for the evidence.
 	return retryProgramDelete(table, func() error {
-		return db.Exec("DELETE FROM "+table+" WHERE "+condition, args...).Error
+		return deleteRowsBounded(db, table, condition, args...)
 	})
 }
 
@@ -451,21 +512,23 @@ func retryProgramDelete(name string, deleteFn func() error) error {
 // binaries. Removing a redundant index preserves every row and also improves
 // writes when a populated database is recompiled.
 var redundantIRIndexes = []struct{ table, index string }{
-	{TableIrCodes, "idx_ir_codes_program_name"},           // ux_ir_codes_program_code is (program_name, code_id)
-	{TableIrCodes, "idx_ir_codes_code_id"},                // every lookup also binds program_name
-	{TableIrCodes, "idx_ircode_program_opcode"},           // idx_ir_codes_program_opcode is (program_name, opcode)
-	{TableIrCodes, "idx_ir_codes_version"},                // version lives on ir_programs
-	{TableIrCodes, "idx_ir_codes_program_compile_hash"},   // never a predicate
-	{TableIrCodes, "idx_ir_codes_const_type"},             // const lookups use idx_ir_codes_const_lookup
-	{TableIrOffsets, "idx_ir_offsets_program_name"},       // ux_ir_offsets_program_value_file_range prefix
-	{TableIrOffsets, "idx_ir_offsets_value_id"},           // the same UNIQUE index covers (program_name, value_id)
-	{TableIrOffsets, "idx_ir_offsets_start_offset"},       // never a predicate
-	{TableIrIndices, "idx_ir_indices_v1_program_name"},    // idx_ir_indices_program_value is (program_name, value_id)
-	{TableIrIndices, "idx_ir_indices_v1_value_id"},        // the composite covers it
-	{TableIrIndices, "idx_ir_indices_v1_owner_value_id"},  // never a predicate
-	{TableIrIndices, "idx_ir_indices_v1_version_id"},      // read, never filtered
-	{TableIrNamePool, "idx_ir_name_pool_v1_program_name"}, // idx_ir_name_pool_program_name_name prefix
-	{TableIrNamePool, "idx_ir_name_pool_v1_name"},         // name lookups bind program_name too
+	{TableIrCodes, "idx_ir_codes_program_name"},                // ux_ir_codes_program_code is (program_name, code_id)
+	{TableIrCodes, "idx_ir_codes_code_id"},                     // every lookup also binds program_name
+	{TableIrCodes, "idx_ircode_program_opcode"},                // idx_ir_codes_program_opcode is (program_name, opcode)
+	{TableIrCodes, "idx_ir_codes_version"},                     // version lives on ir_programs
+	{TableIrCodes, "idx_ir_codes_program_compile_hash"},        // never a predicate
+	{TableIrCodes, "idx_ir_codes_const_type"},                  // const lookups use idx_ir_codes_const_lookup
+	{TableIrOffsets, "idx_ir_offsets_program_name"},            // irOffsetKeyIndex prefix
+	{TableIrOffsets, "ux_ir_offsets_program_value_file_range"}, // replaced by (program_name, offset_key)
+	{TableIrOffsets, "idx_ir_offsets_value_id"},                // the same UNIQUE index covers (program_name, value_id)
+	{TableIrOffsets, "idx_ir_offsets_start_offset"},            // never a predicate
+	{TableIrIndices, "idx_ir_indices_v1_program_name"},         // ux_ir_indices_relationship is (program_name, value_id, ...)
+	{TableIrIndices, "idx_ir_indices_program_value"},           // same prefix; the planner seeks ux_ir_indices_relationship
+	{TableIrIndices, "idx_ir_indices_v1_value_id"},             // the composite covers it
+	{TableIrIndices, "idx_ir_indices_v1_owner_value_id"},       // never a predicate
+	{TableIrIndices, "idx_ir_indices_v1_version_id"},           // read, never filtered
+	{TableIrNamePool, "idx_ir_name_pool_v1_program_name"},      // idx_ir_name_pool_program_name_name prefix
+	{TableIrNamePool, "idx_ir_name_pool_v1_name"},              // name lookups bind program_name too
 	// deleted_at is NULL on every IR row (the IR tables are never soft
 	// deleted), and every IR query binds program_name first, so these
 	// B-trees have no selectivity and are never chosen. They come from

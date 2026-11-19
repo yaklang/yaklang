@@ -42,7 +42,7 @@ func TestOffsetVariableLookupKeepsFilteredIDOrder(t *testing.T) {
 	// prefix drives the lookup.
 	plan := sqliteQueryPlan(t, db, query, args...)
 	t.Logf("sqlite %s\nno-order:\n%s", sqliteVersion(t, db), plan)
-	require.Contains(t, plan, "ux_ir_offsets_program_value_file_range")
+	require.Contains(t, plan, irOffsetKeyIndex)
 	require.NotContains(t, plan, "idx_ir_offsets_variable_name")
 	require.NotContains(t, plan, "SCAN "+TableIrOffsets)
 
@@ -78,8 +78,8 @@ func TestOffsetVariableLookupKeepsValueIndexAfterIndexRecreation(t *testing.T) {
 	query, args := offsetVariableQuery("this", 2048, t.Name())
 	plan := sqliteQueryPlan(t, db, query, args...)
 	t.Logf("sqlite %s, offset lookup plan: %s", sqliteVersion(t, db), plan)
-	require.Contains(t, plan, "ux_ir_offsets_program_value_file_range")
-	require.Contains(t, plan, "program_name=? AND value_id=?")
+	require.Contains(t, plan, irOffsetKeyIndex)
+	require.Contains(t, plan, "program_id=? AND value_id=?")
 	require.NotContains(t, plan, "idx_ir_offsets_variable_name")
 
 	got, err := nativeGetOffsetsByVariable(db, "this", 2048, t.Name())

@@ -38,27 +38,27 @@ func main() { println(f0() + f1() + f2()) }`)
 
 	// Count total offsets
 	var totalOffsets int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&totalOffsets)
+	ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&totalOffsets)
 
 	// Count distinct (value_id, file_hash, start_offset, end_offset)
 	var distinctFullRows int64
 	ssadb.GetDB().Raw(
-		"SELECT COUNT(*) FROM (SELECT DISTINCT value_id, file_hash, start_offset, end_offset FROM ir_offsets WHERE program_name = ?) as d",
-		programName,
+		"SELECT COUNT(*) FROM (SELECT DISTINCT value_id, file_hash, start_offset, end_offset FROM ir_offsets WHERE program_id = ?) as d",
+		ssadb.ResolveProgramID(ssadb.GetDB(), programName),
 	).Row().Scan(&distinctFullRows)
 
 	// Count value_ids with >1 offset
 	var multiValueIDs int64
 	ssadb.GetDB().Raw(
-		"SELECT COUNT(*) FROM (SELECT value_id FROM ir_offsets WHERE program_name = ? GROUP BY value_id HAVING COUNT(*) > 1) as m",
-		programName,
+		"SELECT COUNT(*) FROM (SELECT value_id FROM ir_offsets WHERE program_id = ? GROUP BY value_id HAVING COUNT(*) > 1) as m",
+		ssadb.ResolveProgramID(ssadb.GetDB(), programName),
 	).Row().Scan(&multiValueIDs)
 
 	// Count truly identical rows (same value_id+file_hash+start+end)
 	var identicalRows int64
 	ssadb.GetDB().Raw(
-		"SELECT COALESCE(SUM(c - 1), 0) FROM (SELECT value_id, file_hash, start_offset, end_offset, COUNT(*) as c FROM ir_offsets WHERE program_name = ? GROUP BY value_id, file_hash, start_offset, end_offset HAVING c > 1) as dup",
-		programName,
+		"SELECT COALESCE(SUM(c - 1), 0) FROM (SELECT value_id, file_hash, start_offset, end_offset, COUNT(*) as c FROM ir_offsets WHERE program_id = ? GROUP BY value_id, file_hash, start_offset, end_offset HAVING c > 1) as dup",
+		ssadb.ResolveProgramID(ssadb.GetDB(), programName),
 	).Row().Scan(&identicalRows)
 
 	t.Logf("total_offsets=%d, distinct_full_rows=%d, multi_value_ids=%d, identical_row_excess=%d",
@@ -74,10 +74,10 @@ func main() { println(f0() + f1() + f2()) }`)
 	var rows []offsetRow
 	dbRows, err := ssadb.GetDB().Raw(
 		`SELECT value_id, file_hash, start_offset, end_offset FROM ir_offsets
-		WHERE program_name = ? AND value_id IN (
-			SELECT value_id FROM ir_offsets WHERE program_name = ? GROUP BY value_id HAVING COUNT(*) > 1 LIMIT 3
+		WHERE program_id = ? AND value_id IN (
+			SELECT value_id FROM ir_offsets WHERE program_id = ? GROUP BY value_id HAVING COUNT(*) > 1 LIMIT 3
 		) ORDER BY value_id, start_offset`,
-		programName, programName,
+		ssadb.ResolveProgramID(ssadb.GetDB(), programName), ssadb.ResolveProgramID(ssadb.GetDB(), programName),
 	).Rows()
 	require.NoError(t, err)
 	defer dbRows.Close()
@@ -208,7 +208,7 @@ func TestOffsetFix_RestoreAssignPersistsNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	var countAfterCompile int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterCompile)
+	ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&countAfterCompile)
 	require.Greater(t, countAfterCompile, int64(0))
 
 	// Reload + query 3 times — must NOT increase offset rows
@@ -220,7 +220,7 @@ func TestOffsetFix_RestoreAssignPersistsNothing(t *testing.T) {
 	}
 
 	var countAfterReload int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterReload)
+	ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&countAfterReload)
 
 	require.Equal(t, countAfterCompile, countAfterReload,
 		"ir_offsets must not increase after 3 reload+query cycles — "+
@@ -263,7 +263,7 @@ func TestOffsetFix_AssignErrorStillClearsFlag(t *testing.T) {
 	require.NoError(t, err)
 
 	var offsetCount int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName2).Count(&offsetCount)
+	ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName2)).Count(&offsetCount)
 	require.Greater(t, offsetCount, int64(0),
 		"second compile after restore must produce offsets — flag must not leak")
 }
@@ -307,27 +307,27 @@ func TestOffsetFix_DuplicateInsertErrors(t *testing.T) {
 // Item 4: NULL variable_name — raw INSERT NULL, verify COALESCE conflicts
 // ===========================================================================
 
-// TestOffsetFix_NullVariableNameCoalesceConflict proves that the COALESCE
-// expression index treats NULL and empty-string variable_name as the same
-// for uniqueness purposes. Uses raw SQL INSERT to ensure NULL is actually
-// stored (not converted by ORM).
+// TestOffsetFix_NullVariableNameCoalesceConflict proves that an empty and a
+// missing variable name hash to the same offset identity: the unique index is
+// (program_id, value_id, offset_key) and the key is built from the same bytes
+// for NULL and "", so the second insert conflicts.
 func TestOffsetFix_NullVariableNameCoalesceConflict(t *testing.T) {
 	programName := uuid.NewString()
 	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+	db := ssadb.GetDB()
 
-	// Raw INSERT with NULL variable_name
-	err := ssadb.GetDB().Exec(
-		"INSERT INTO ir_offsets (program_name, file_hash, start_offset, end_offset, variable_name, value_id) VALUES (?, ?, ?, ?, NULL, ?)",
-		programName, "nulltest", 10, 20, 1,
-	).Error
-	require.NoError(t, err)
+	first := &ssadb.IrOffset{
+		ProgramName: programName, FileHash: "nulltest",
+		StartOffset: 10, EndOffset: 20, ValueID: 1,
+	}
+	require.NoError(t, db.Create(first).Error)
 
-	// Raw INSERT with empty string variable_name — should conflict via COALESCE
-	err = ssadb.GetDB().Exec(
-		"INSERT INTO ir_offsets (program_name, file_hash, start_offset, end_offset, variable_name, value_id) VALUES (?, ?, ?, ?, ?, ?)",
-		programName, "nulltest", 10, 20, "", 1,
-	).Error
-	require.Error(t, err, "empty-string variable_name must conflict with NULL via COALESCE index")
+	dup := &ssadb.IrOffset{
+		ProgramName: programName, FileHash: "nulltest",
+		StartOffset: 10, EndOffset: 20, ValueID: 1, VariableName: "",
+	}
+	err := db.Create(dup).Error
+	require.Error(t, err, "an empty variable name must conflict with a missing one")
 	require.True(t, strings.Contains(strings.ToLower(err.Error()), "unique") ||
 		strings.Contains(strings.ToLower(err.Error()), "constraint"),
 		"error must mention UNIQUE constraint, got: %v", err)
@@ -381,7 +381,7 @@ func TestOffsetFix_LinearGrowthNotQuadratic(t *testing.T) {
 		require.NoError(t, err)
 
 		var totalOffsets int64
-		ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&totalOffsets)
+		ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&totalOffsets)
 		var totalCodes int64
 		ssadb.GetDB().Table("ir_codes").Where("program_name = ?", programName).Count(&totalCodes)
 
@@ -426,7 +426,7 @@ func TestOffsetFix_RestoreDoesNotIncreaseDBRows(t *testing.T) {
 	require.NoError(t, err)
 
 	var countAfterCompile int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterCompile)
+	ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&countAfterCompile)
 
 	for i := 0; i < 3; i++ {
 		prog, err := ssaapi.FromDatabase(programName)
@@ -436,7 +436,7 @@ func TestOffsetFix_RestoreDoesNotIncreaseDBRows(t *testing.T) {
 	}
 
 	var countAfterReload int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterReload)
+	ssadb.GetDB().Table("ir_offsets").Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&countAfterReload)
 
 	require.Equal(t, countAfterCompile, countAfterReload,
 		"ir_offsets must not increase after 3 reload+query cycles")

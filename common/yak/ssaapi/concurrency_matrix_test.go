@@ -43,7 +43,11 @@ func main() {
 func countDB(t *testing.T, programName, table string) int64 {
 	t.Helper()
 	var count int64
-	err := ssadb.GetDB().Table(table).Where("program_name = ?", programName).Count(&count).Error
+	column, arg := "program_name", any(programName)
+	if table == "ir_offsets" {
+		column, arg = "program_id", ssadb.ResolveProgramID(ssadb.GetDB(), programName)
+	}
+	err := ssadb.GetDB().Table(table).Where(column+" = ?", arg).Count(&count).Error
 	require.NoError(t, err, "count %s failed", table)
 	return count
 }

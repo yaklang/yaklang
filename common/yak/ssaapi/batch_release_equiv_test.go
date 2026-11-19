@@ -56,11 +56,18 @@ func compileReleaseFixture(t *testing.T, disableRelease bool) releaseFixtureResu
 	counts := map[string]int64{}
 	for _, model := range []any{&ssadb.IrCode{}, &ssadb.IrOffset{}, &ssadb.IrIndex{}, &ssadb.IrType{}, &ssadb.IrSource{}} {
 		var n int64
-		require.NoError(t, db.Model(model).Where("program_name = ?", name).Count(&n).Error)
+		// ir_offsets references the stable program id; the other tables still
+		// carry the program name.
+		query := db.Model(model).Where("program_name = ?", name)
+		if _, ok := model.(*ssadb.IrOffset); ok {
+			query = db.Model(model).Where("program_id = ?", ssadb.ResolveProgramID(db, name))
+		}
+		require.NoError(t, query.Count(&n).Error)
 		counts[fmt.Sprintf("%T", model)] = n
 	}
 	var offsets []ssadb.IrOffset
-	require.NoError(t, db.Where("program_name = ?", name).Order("value_id, start_offset, end_offset, variable_name").Find(&offsets).Error)
+	require.NoError(t, db.Where("program_id = ?", ssadb.ResolveProgramID(db, name)).
+		Order("value_id, start_offset, end_offset, variable_name").Find(&offsets).Error)
 	rendered := make([]string, 0, len(offsets))
 	for _, row := range offsets {
 		rendered = append(rendered, fmt.Sprintf("%d:%d:%d:%s", row.ValueID, row.StartOffset, row.EndOffset, row.VariableName))

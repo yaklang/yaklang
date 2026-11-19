@@ -82,6 +82,11 @@ func newProgramDeleteTestDB(t *testing.T, missing string) *gorm.DB {
 		if table == missing {
 			continue
 		}
+		if table == TableIrOffsets {
+			// Offsets reference the stable program id, not the name.
+			require.NoError(t, db.Exec(`CREATE TABLE "`+table+`" (program_id INTEGER, programs TEXT, folder_path TEXT, file_name TEXT)`).Error, table)
+			continue
+		}
 		require.NoError(t, db.Exec(`CREATE TABLE "`+table+`" (program_name TEXT, programs TEXT, folder_path TEXT, file_name TEXT)`).Error, table)
 	}
 	return db

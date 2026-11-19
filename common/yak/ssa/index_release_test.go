@@ -8,11 +8,10 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-// ReleaseSettled may trim the resident name/id membership. It must not trim
-// the index or offset dedup keys: those are the only record that a
-// relationship reached the saver, and an old id can still gain a new name.
-// ir_indices_v1 has no UNIQUE key (a forgotten key inserts a duplicate row)
-// and ir_offsets has one (a forgotten key fails the insert).
+// ReleaseSettled trims the resident name/id membership. Uniqueness of the
+// index and offset rows no longer depends on remembering every key in memory:
+// ux_ir_indices_relationship and ux_ir_offsets_program_value_file_range make a
+// repeated insert a no-op, so a release can free that memory.
 func TestReleaseSettledDropsResidentMembershipOnly(t *testing.T) {
 	prog := newResidentDeltaProgram(t)
 	defer closeUnsavedFlushFixture(t, prog)()
@@ -38,20 +37,9 @@ func TestReleaseSettledDropsResidentMembershipOnly(t *testing.T) {
 	store.saveOffsetDedup(newOffset)
 	require.NoError(t, store.Flush())
 
-	var programName string
-	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		if key.value == oldValue.GetId() {
-			programName = key.program
-			return false
-		}
-		return true
-	})
+	programName := store.programLabel()
 	require.NotEmpty(t, programName)
-	indexBefore := store.indexSaved.Count()
-	offsetBefore := store.offsetSaved.Count()
 	residentBefore := len(store.residentKeys)
-	require.Greater(t, indexBefore, 0)
-	require.Greater(t, offsetBefore, 0)
 	require.Greater(t, residentBefore, 0)
 
 	require.Zero(t, store.ReleaseSettled("other-program"), "another program must not be released")
@@ -59,8 +47,6 @@ func TestReleaseSettledDropsResidentMembershipOnly(t *testing.T) {
 	released := store.ReleaseSettled(programName)
 	require.Greater(t, released, 0)
 	require.Empty(t, store.residentKeys, "the resident membership of a released batch is redundant")
-	require.Equal(t, indexBefore, store.indexSaved.Count(), "index dedup keys must survive a release")
-	require.Equal(t, offsetBefore, store.offsetSaved.Count(), "offset dedup keys must survive a release")
 
 	var rowsBefore int64
 	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrIndex{}).Where("program_name = ?", programName).Count(&rowsBefore).Error)
@@ -75,7 +61,7 @@ func TestReleaseSettledDropsResidentMembershipOnly(t *testing.T) {
 	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrIndex{}).Where("program_name = ?", programName).Count(&rowsAfter).Error)
 	require.Equal(t, rowsBefore, rowsAfter, "a repeated relationship must not be inserted twice")
 	var offsetRows int64
-	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrOffset{}).Where("program_name = ?", programName).Count(&offsetRows).Error)
+	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrOffset{}).Where("program_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), programName)).Count(&offsetRows).Error)
 	require.Greater(t, offsetRows, int64(0), "the repeated offset must stay deduped instead of failing the UNIQUE insert")
 
 	// An id below the released batch can still gain a name it never had. That
@@ -113,11 +99,7 @@ func TestReleaseSettledKeepsUnflushedIndexWritable(t *testing.T) {
 	require.Greater(t, second.GetId(), first.GetId())
 	store.appendIndex(store.variable, "second", second.GetId())
 
-	var programName string
-	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
-		return false
-	})
+	programName := store.programLabel()
 	require.NotEmpty(t, programName)
 	require.Greater(t, store.ReleaseSettled(programName), 0)
 
@@ -141,11 +123,7 @@ func TestAddVariableAfterSettledReleaseStaysFindable(t *testing.T) {
 	store.AddVariable("early", value)
 	require.NoError(t, store.Flush())
 
-	var programName string
-	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
-		return false
-	})
+	programName := store.programLabel()
 	require.NotEmpty(t, programName)
 	require.Greater(t, store.ReleaseSettled(programName), 0)
 
@@ -170,11 +148,8 @@ func TestFindByVariableExSurvivesSettledRelease(t *testing.T) {
 	store := prog.Cache.indexes
 	store.AddVariable("kept", value)
 	require.NoError(t, store.Flush())
-	var programName string
-	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
-		return false
-	})
+	programName := store.programLabel()
+	require.NotEmpty(t, programName)
 	require.Greater(t, store.ReleaseSettled(programName), 0)
 
 	found := store.FindByVariableEx(ssadb.NameMatch, func(name string) bool { return name == "kept" }, func(id int64) Instruction {
@@ -199,13 +174,9 @@ func TestVariableRegisteredAfterSettledReleaseIsSaved(t *testing.T) {
 	store.AddVariable("early", value)
 	require.NoError(t, store.Flush())
 
-	var programName string
-	var variableID int64
-	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
-		return false
-	})
+	programName := store.programLabel()
 	require.NotEmpty(t, programName)
+	var variableID int64
 	require.Greater(t, store.ReleaseSettled(programName), 0)
 
 	store.AddVariable("res3", value)
@@ -260,7 +231,7 @@ func TestSettledReleaseKeepsLateIndexAndOffsetRows(t *testing.T) {
 			var indexRows []ssadb.IrIndex
 			require.NoError(t, ssadb.GetDB().Where("program_name = ? AND value_id = ?", prog.Name, value.GetId()).Find(&indexRows).Error)
 			var offsets []ssadb.IrOffset
-			require.NoError(t, ssadb.GetDB().Where("program_name = ? AND value_id = ?", prog.Name, value.GetId()).Find(&offsets).Error)
+			require.NoError(t, ssadb.GetDB().Where("program_id = ? AND value_id = ?", ssadb.ResolveProgramID(ssadb.GetDB(), prog.Name), value.GetId()).Find(&offsets).Error)
 			require.Len(t, indexRows, 2, "both original and later_alias must remain queryable after reload")
 			require.Len(t, offsets, 3, "the new alias declaration and later use are distinct source locations")
 		})

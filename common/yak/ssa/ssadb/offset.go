@@ -1,7 +1,9 @@
 package ssadb
 
 import (
+	"encoding/binary"
 	"errors"
+	"hash/fnv"
 	"strings"
 
 	"github.com/yaklang/gorm"
@@ -14,13 +16,21 @@ import (
 // and reduces the number of INSERT statements per flush.
 const irOffsetBatchChunk = 1000
 
+// irOffsetKeyIndex is the unique identity of one offset row. It replaces the
+// six-column expression index, which repeated program_name, file_hash and
+// variable_name in every key entry.
+const irOffsetKeyIndex = "ux_ir_offsets_program_offset_key"
+
 // ErrSourceRangeAbsent means the instruction or offset has no source file.
 var ErrSourceRangeAbsent = errors.New("source range is absent")
 
 type IrOffset struct {
 	Model
 
-	ProgramName string `json:"program_name"`
+	// ProgramName is the caller-facing name. It is not stored: the row keeps
+	// ProgramID, so a rename touches ir_programs only.
+	ProgramName string `json:"program_name" gorm:"-"`
+	ProgramID   int64  `json:"program_id" gorm:"not null;default:0"`
 	// offset
 	FileHash    string `json:"file_hash" gorm:"index"`
 	StartOffset int64  `json:"start_offset"`
@@ -29,6 +39,32 @@ type IrOffset struct {
 	VariableName string `json:"variable_name"` // this id set when have variable
 	// value
 	ValueID int64 `json:"value_id"` // this id will set
+	// OffsetKey is the 16-byte identity of one offset row. The unique index
+	// used to repeat program_name (33 chars), file_hash (32 chars) and
+	// variable_name (16 chars on average) for every row: 1,016MB on the
+	// yaklang project. The same equality fits in program_name + 16 bytes.
+	OffsetKey []byte `json:"offset_key" gorm:"type:blob"`
+}
+
+// ensureOffsetKey fills OffsetKey when the caller did not (the batch saver and
+// the single-row saver both call it).
+func (o *IrOffset) ensureOffsetKey() {
+	if o == nil || len(o.OffsetKey) == 16 {
+		return
+	}
+	h := fnv.New128a()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], uint64(o.ProgramID))
+	h.Write(buf[:])
+	binary.LittleEndian.PutUint64(buf[:], uint64(o.ValueID))
+	h.Write(buf[:])
+	h.Write([]byte(o.FileHash))
+	binary.LittleEndian.PutUint64(buf[:], uint64(o.StartOffset))
+	h.Write(buf[:])
+	binary.LittleEndian.PutUint64(buf[:], uint64(o.EndOffset))
+	h.Write(buf[:])
+	h.Write([]byte(o.VariableName))
+	o.OffsetKey = h.Sum(nil)
 }
 
 func (*IrOffset) TableName() string {
@@ -46,7 +82,10 @@ func CreateOffset(rng *memedit.Range, projectName string) *IrOffset {
 	return ret
 }
 func SaveIrOffset(db *gorm.DB, idx *IrOffset) {
-	// db.Save(idx)
+	if idx != nil && idx.ProgramID == 0 {
+		idx.ProgramID = ResolveProgramID(db, idx.ProgramName)
+	}
+	idx.ensureOffsetKey()
 	_ = db.Save(idx).Error
 }
 
@@ -57,12 +96,42 @@ func SaveIrOffset(db *gorm.DB, idx *IrOffset) {
 // an error that propagates to Barrier/SaveToDatabase. We do NOT use
 // INSERT OR IGNORE — silent swallowing of duplicates masks bugs.
 // Recompile deletes the program's rows first (ssadb.DeleteProgramIrCode).
+// prepareOffsetProgramIDs fills ProgramID from the caller-facing name. One
+// lookup per distinct program per batch, cached for the process.
+func prepareOffsetProgramIDs(db *gorm.DB, items []*IrOffset) {
+	// One read per database, not per batch: LoadProgramIDs is idempotent and
+	// every program write fills the cache first.
+	LoadProgramIDs(db)
+	for _, item := range items {
+		if item == nil || item.ProgramID != 0 {
+			continue
+		}
+		item.ProgramID = ResolveProgramID(db, item.ProgramName)
+	}
+}
+
 func SaveIrOffsetBatch(db *gorm.DB, items []*IrOffset) error {
 	if db == nil || len(items) == 0 {
 		return nil
 	}
-	if err := db.CreateInBatches(items, irOffsetBatchChunk).Error; err != nil {
-		return err
+	items = dedupeOffsetBatch(items)
+	prepareOffsetProgramIDs(db, items)
+	for _, item := range items {
+		item.ensureOffsetKey()
+	}
+	// A duplicate that survives the batch-level filter is not an error: the
+	// UNIQUE index (ux_ir_offsets_program_value_file_range) is the authority.
+	// ON CONFLICT DO NOTHING keeps it out of the table without an in-memory set
+	// that used to hold ~9M keys (~1.1GB on the yaklang project). Rows that are
+	// actually dropped are counted so a logic bug stays visible.
+	// No conflict target: the unique index keys on COALESCE(variable_name, ''),
+	// which a plain column list cannot name. SQLite accepts the bare form.
+	res := db.Set("gorm:insert_option", "ON CONFLICT DO NOTHING").CreateInBatches(items, irOffsetBatchChunk)
+	if res.Error != nil {
+		return res.Error
+	}
+	if dropped := int64(len(items)) - res.RowsAffected; dropped > 0 {
+		log.Debugf("SaveIrOffsetBatch: %d/%d rows already present, skipped by the unique index", dropped, len(items))
 	}
 	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
@@ -100,7 +169,7 @@ func GetOffsetByVariable(name string, valueID int64, programName string) []*IrOf
 	var ir []*IrOffset
 	query := db.Model(&IrOffset{}).Where("variable_name = ? and value_id = ?", name, valueID)
 	if p := strings.TrimSpace(programName); p != "" {
-		query = query.Where("program_name = ?", p)
+		query = query.Where("program_id = ?", ResolveProgramID(db, p))
 	}
 	if err := query.Find(&ir).Error; err != nil {
 		return nil
@@ -141,4 +210,40 @@ func (r *IrOffset) GetStartAndEndPositions() (*memedit.MemEditor, *memedit.Posit
 		return nil, nil, nil, ErrSourceRangeAbsent
 	}
 	return editor, start, end, nil
+}
+
+// dedupeOffsetBatch removes keys repeated inside one batch. The compile unit
+// split resolves the same instruction through the same editor more than once,
+// so a batch can contain the identical row twice. The map lives only for the
+// batch: it is bounded by the saver's batch size instead of the program size.
+func dedupeOffsetBatch(items []*IrOffset) []*IrOffset {
+	if len(items) < 2 {
+		return items
+	}
+	seen := make(map[offsetBatchKey]struct{}, len(items))
+	out := items[:0]
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		item.ensureOffsetKey()
+		key := offsetBatchKey{
+			value:    item.ValueID,
+			start:    item.StartOffset,
+			end:      item.EndOffset,
+			file:     item.FileHash,
+			variable: item.VariableName,
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+type offsetBatchKey struct {
+	value, start, end int64
+	file, variable    string
 }

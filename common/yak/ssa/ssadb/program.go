@@ -17,6 +17,10 @@ type IrProgram struct {
 	gorm.Model
 
 	ProgramName string `json:"program_name" gorm:"unique_index"`
+	// ProgramID is the stable surrogate key the IR tables reference. It is
+	// assigned once, survives a rename, and keeps 33-character names out of
+	// every IR index entry.
+	ProgramID int64 `json:"program_id" gorm:"unique_index"`
 	// ProjectName string `json:"project_name" gorm:"index"`
 	ProjectID uint64 `json:"project_id" gorm:"index,not null,default:0"`
 
@@ -98,6 +102,9 @@ func CreateProgramWithError(name, version string, kind ProgramKind) (*IrProgram,
 		ProgramName: name,
 		Version:     version,
 		ProgramKind: kind,
+	}
+	if err := EnsureProgramID(db, out); err != nil {
+		return nil, err
 	}
 	if err := db.Save(out).Error; err != nil {
 		return nil, err

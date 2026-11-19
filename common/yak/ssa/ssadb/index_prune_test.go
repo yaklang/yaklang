@@ -27,8 +27,7 @@ func TestNewIRDatabaseOmitsRedundantIndexes(t *testing.T) {
 		{TableIrConstPool, irConstPoolProgramIDIndex},
 		{TableIrCodes, irCodeConstIDIndex},
 		{TableIrTypes, irTypeUniqueIndex},
-		{TableIrOffsets, "ux_ir_offsets_program_value_file_range"},
-		{TableIrIndices, "idx_ir_indices_program_value"},
+		{TableIrOffsets, irOffsetKeyIndex},
 		{TableIrNamePool, "idx_ir_name_pool_program_name_name"},
 	} {
 		require.True(t, hasNamedIndex(db, kept.table, kept.index),
@@ -61,6 +60,7 @@ func TestPruneRedundantIndexesPreservesPopulatedRows(t *testing.T) {
 func TestIRQueryPlansUseRetainedIndexes(t *testing.T) {
 	db := newProductionIRSchema(t)
 	seedIRRows(t, db, 3000)
+	offsetProgram := fmt.Sprintf("program_id = %d", ResolveProgramID(db, "p0"))
 	for _, table := range []string{TableIrCodes, TableIrTypes, TableIrOffsets, TableIrIndices, TableIrNamePool} {
 		require.NoError(t, db.Exec("ANALYZE "+quoteSQLIdent(table)).Error)
 	}
@@ -96,18 +96,18 @@ func TestIRQueryPlansUseRetainedIndexes(t *testing.T) {
 		},
 		{
 			name:  "ir_offsets by program and value id",
-			query: `SELECT * FROM "ir_offsets" WHERE program_name = 'p0' AND value_id IN (1,2,3) AND deleted_at IS NULL`,
-			index: []string{"ux_ir_offsets_program_value_file_range"},
+			query: `SELECT * FROM "ir_offsets" WHERE ` + offsetProgram + ` AND value_id IN (1,2,3) AND deleted_at IS NULL`,
+			index: []string{irOffsetKeyIndex},
 		},
 		{
 			name:  "ir_offsets by variable and value",
-			query: `SELECT * FROM "ir_offsets" WHERE variable_name = 'x7' AND value_id = 7 AND program_name = 'p0' AND deleted_at IS NULL`,
-			index: []string{"idx_ir_offsets_variable_name", "ux_ir_offsets_program_value_file_range"},
+			query: `SELECT * FROM "ir_offsets" WHERE variable_name = 'x7' AND value_id = 7 AND ` + offsetProgram + ` AND deleted_at IS NULL`,
+			index: []string{"idx_ir_offsets_variable_name", irOffsetKeyIndex},
 		},
 		{
 			name:  "ir_indices by program and value id",
 			query: `SELECT DISTINCT value_id FROM "ir_indices_v1" WHERE program_name = 'p0' AND value_id IN (1,2,3) AND deleted_at IS NULL`,
-			index: []string{"idx_ir_indices_program_value"},
+			index: []string{"ux_ir_indices_relationship"},
 		},
 		{
 			name:  "ir_name_pool by program and name",
@@ -168,8 +168,11 @@ func seedIRRows(t *testing.T, db *gorm.DB, rows int) {
 			ProgramName: program, ValueID: int64(i%50 + 1), FileHash: fmt.Sprintf("f%d", i%11),
 			StartOffset: int64(i), EndOffset: int64(i + 1), VariableName: fmt.Sprintf("x%d", i%13),
 		})
+		// One row per version: ux_ir_indices_relationship makes the
+		// (program, value, scope, version) tuple the identity, so a fixture
+		// with distinct version ids is the realistic shape.
 		indices = append(indices, &IrIndex{
-			ProgramName: program, ValueID: int64(i%50 + 1),
+			ProgramName: program, ValueID: int64(i%50 + 1), VersionID: int64(i/50 + 1), ScopeName: "main",
 		})
 		names = append(names, &IrNamePool{ProgramName: program, NameID: int64(i + 1), Name: fmt.Sprintf("v%d", i+1)})
 	}

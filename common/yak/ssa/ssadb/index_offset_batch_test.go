@@ -3,10 +3,10 @@ package ssadb
 import (
 	"testing"
 
-	"github.com/yaklang/gorm"
-	_ "github.com/yaklang/gorm/dialects/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
+	_ "github.com/yaklang/gorm/dialects/sqlite"
 )
 
 func setupIndexOffsetTestDB(t *testing.T) *gorm.DB {
@@ -74,7 +74,7 @@ func TestSaveIrOffsetBatch_RoundTrip(t *testing.T) {
 	require.NoError(t, SaveIrOffsetBatch(db, items))
 
 	var count int
-	require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", "prog").Count(&count).Error)
+	require.NoError(t, db.Model(&IrOffset{}).Where("program_id = ?", ResolveProgramID(db, "prog")).Count(&count).Error)
 	assert.Equal(t, n, count, "every offset row must be persisted across chunks")
 
 	var got IrOffset

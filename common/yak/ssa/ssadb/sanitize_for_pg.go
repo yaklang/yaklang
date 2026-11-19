@@ -155,7 +155,16 @@ func (c *IrConst) BeforeSave(tx *gorm.DB) error {
 	return nil
 }
 
+// BeforeSave keeps every writer — the batch saver, the single-row saver and a
+// direct gorm Save — on the same identity: the row stores ProgramID and the
+// precomputed OffsetKey, never the caller-facing name.
 func (r *IrOffset) BeforeSave(tx *gorm.DB) error {
 	sanitizeStructStringsForPG(r)
+	if r != nil && r.ProgramID == 0 && strings.TrimSpace(r.ProgramName) != "" {
+		r.ProgramID = ResolveProgramID(tx, r.ProgramName)
+	}
+	if r != nil {
+		r.ensureOffsetKey()
+	}
 	return nil
 }

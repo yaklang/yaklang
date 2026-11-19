@@ -14,11 +14,11 @@ import (
 // 21.8s). Result correctness alone does not catch that regression.
 func TestOffsetBatchQueryKeepsValueIndexPlan(t *testing.T) {
 	query, args := offsetBatchQuery(" p1 ", []int64{7, 8})
-	require.Equal(t, nativeOffsetSelect+` WHERE deleted_at IS NULL AND program_name = ? AND value_id IN (?,?)`, query)
-	require.Equal(t, []any{"p1", int64(7), int64(8)}, args)
-	programAt := strings.Index(query, "program_name = ?")
+	require.Equal(t, nativeOffsetSelect+` WHERE deleted_at IS NULL AND program_id = ? AND value_id IN (?,?)`, query)
+	require.Equal(t, []any{ResolveProgramID(nil, "p1"), int64(7), int64(8)}, args)
+	programAt := strings.Index(query, "program_id = ?")
 	valueAt := strings.Index(query, "value_id IN")
-	require.Greater(t, programAt, 0, "program_name must be an equality predicate")
+	require.Greater(t, programAt, 0, "program_id must be an equality predicate")
 	require.Less(t, programAt, valueAt, "program_name must precede the value_id IN list")
 	require.NotContains(t, query, "ORDER BY", "in-memory id sort replaces SQL-side ordering")
 
@@ -56,13 +56,21 @@ func TestOffsetPreloadMatchesPerVariableReads(t *testing.T) {
 		{"x", 7}, {"alias", 7}, {"absent", 7}, {"y", 8},
 	} {
 		var want []*IrOffset
-		require.NoError(t, db.New().Model(&IrOffset{}).Where("program_name = ? AND variable_name = ? AND value_id = ?", prog, tc.name, tc.value).Find(&want).Error)
+		require.NoError(t, db.New().Model(&IrOffset{}).Where("program_id = ? AND variable_name = ? AND value_id = ?", ResolveProgramID(db, prog), tc.name, tc.value).Find(&want).Error)
+		for _, row := range want {
+			row.ProgramName = ProgramNameByID(row.ProgramID)
+			row.OffsetKey = nil
+		}
 		got := GetOffsetByVariable(tc.name, tc.value, prog)
 		require.Equal(t, want, got)
 	}
 	require.Equal(t, before+1, NativeOffsetQueries(), "preloaded values and known-absent names must not query again")
 	var other []*IrOffset
-	require.NoError(t, db.New().Model(&IrOffset{}).Where("program_name = ? AND variable_name = ? AND value_id = ?", prog+"-other", "x", 7).Find(&other).Error)
+	require.NoError(t, db.New().Model(&IrOffset{}).Where("program_id = ? AND variable_name = ? AND value_id = ?", ResolveProgramID(db, prog+"-other"), "x", 7).Find(&other).Error)
+	for _, row := range other {
+		row.ProgramName = ProgramNameByID(row.ProgramID)
+		row.OffsetKey = nil
+	}
 	require.Equal(t, other, GetOffsetByVariable("x", 7, prog+"-other"))
 }
 
@@ -115,8 +123,8 @@ func TestOffsetPreloadLegacySchemaFallsBackPerVariable(t *testing.T) {
 	t.Cleanup(func() { SetDB(oldDB); require.NoError(t, db.Close()) })
 	prog := t.Name()
 	invalidateOffsetCache(prog)
-	require.NoError(t, db.Exec(`CREATE TABLE ir_offsets (id INTEGER PRIMARY KEY, program_name TEXT, value_id INTEGER, variable_name TEXT, file_hash TEXT, start_offset INTEGER, end_offset INTEGER, deleted_at DATETIME)`).Error)
-	require.NoError(t, db.Exec(`INSERT INTO ir_offsets(id,program_name,value_id,variable_name,file_hash,start_offset,end_offset) VALUES(1,?,7,'x','a',10,20)`, prog).Error)
+	require.NoError(t, db.Exec(`CREATE TABLE ir_offsets (id INTEGER PRIMARY KEY, program_id INTEGER, offset_key BLOB, value_id INTEGER, variable_name TEXT, file_hash TEXT, start_offset INTEGER, end_offset INTEGER, deleted_at DATETIME)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO ir_offsets(id,program_id,value_id,variable_name,file_hash,start_offset,end_offset) VALUES(1,?,7,'x','a',10,20)`, ResolveProgramID(db, prog)).Error)
 	require.Error(t, PreloadOffsetsByValueIDs(db, prog, []int64{7}))
 	rows := GetOffsetByVariable("x", 7, prog)
 	require.Len(t, rows, 1)
@@ -169,7 +177,7 @@ func TestOffsetPreloadCacheSurvivesNoProgramRows(t *testing.T) {
 	require.NoError(t, PreloadOffsetsByValueIDs(db, prog, []int64{7}))
 	require.Len(t, GetOffsetByVariable("x", 7, prog), 1)
 
-	require.NoError(t, db.Unscoped().Where("program_name = ?", prog).Delete(&IrOffset{}).Error)
+	require.NoError(t, db.Unscoped().Where("program_id = ?", ResolveProgramID(db, prog)).Delete(&IrOffset{}).Error)
 	forgetOffsetCacheProgram(prog)
 	require.Empty(t, GetOffsetByVariable("x", 7, prog), "a deleted program must not answer from a retired snapshot")
 }
