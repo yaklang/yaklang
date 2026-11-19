@@ -1,4 +1,5 @@
 # case: pointer-array
+# kind: normal
 # class: ok
 # expect: clean
 # supported: structural

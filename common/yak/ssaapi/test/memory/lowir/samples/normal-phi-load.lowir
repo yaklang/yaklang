@@ -1,0 +1,24 @@
+# case: normal-phi-load
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# note: two branches write the same stack slot; the merge block reads it
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function phi_load @ 0x3400
+block b1 @ 0x3400
+  0x3400  v1:i64 = read_register %rdi [read_register]
+  0x3401  v2:ptr64 = read_register %rsp [read_register]
+  0x3402  v3:ptr64 = sub v2, 0x8
+  0x3403  branch v1 -> b2, b3
+block b2 @ 0x3410
+  0x3410  store v3, 0x1 [write_memory]
+  0x3411  jump -> b4
+block b3 @ 0x3420
+  0x3420  store v3, 0x2 [write_memory]
+  0x3421  jump -> b4
+block b4 @ 0x3430
+  0x3430  v4:i32 = load v3 [read_memory]
+  0x3431  return v4

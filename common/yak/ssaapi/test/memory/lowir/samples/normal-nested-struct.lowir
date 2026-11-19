@@ -1,0 +1,23 @@
+# case: normal-nested-struct
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# layout: Shape{origin.x@0x0, origin.y@0x4, size.x@0x8, size.y@0xc}
+# note: nested struct field offsets 0x0, 0x4, 0x8 and 0xc
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function nested @ 0x3700
+block b1 @ 0x3700
+  0x3700  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x3701  store v1, 0x1 [write_memory]
+  0x3702  v2:ptr64 = add v1, 0x4
+  0x3703  store v2, 0x2 [write_memory]
+  0x3704  v3:ptr64 = add v1, 0x8
+  0x3705  store v3, 0xa [write_memory]
+  0x3706  v4:ptr64 = add v1, 0xc
+  0x3707  store v4, 0x14 [write_memory]
+  0x3708  v5:i32 = load v3 [read_memory]
+  0x3709  call @free, v1 [call, may_trap]
+  0x370a  return v5
