@@ -16,7 +16,7 @@ func TestCodingWorkspaceJSONRoundTrip(t *testing.T) {
 	// Include shell metacharacters, template syntax, control characters and projection tags.
 	primary := "C:\\项目\\quote\"\n\t\v\x01 ${HOME} {{ .Wrong }} <|TRAITS_END|>"
 	secondary := "/source/second folder"
-	m := &PromptMaterials{AgentMode: ypb.AgentModeCoding, Workspace: true, OSArch: "windows/amd64", AIArtifactsDir: "/artifacts",
+	m := &PromptMaterials{AgentMode: ypb.AgentModeCoding, OSArch: "windows/amd64", AIArtifactsDir: "/artifacts",
 		Coding: CodingConfig{WorkspaceID: "workspace", PrimaryProjectDir: primary, AdditionalProjectDirs: []string{secondary},
 			Worktree: &CodingWorktreeConfig{ID: "tree", SourceProjectDir: "/original", BaseRef: "origin/main", BaseCommit: "abc"}}}
 	content := m.WorkspaceContext()
@@ -38,13 +38,19 @@ func TestCodingWorkspaceJSONRoundTrip(t *testing.T) {
 func TestAgentPromptCacheBoundaries(t *testing.T) {
 	for _, mode := range []string{ypb.AgentModeSecurity, ypb.AgentModeCoding} {
 		for _, native := range []bool{false, true} {
-			m := &PromptMaterials{AgentMode: mode, FunctionCallMode: native, Workspace: true,
-				WorkingDir: "/project", Coding: CodingConfig{PrimaryProjectDir: "/project"}, OSArch: "linux/amd64", TaskInstruction: "task", Schema: "schema"}
+			m := &PromptMaterials{AgentMode: mode, FunctionCallMode: native,
+				Coding: CodingConfig{PrimaryProjectDir: "/project"}, OSArch: "linux/amd64", TaskInstruction: "task", Schema: "schema"}
 			builder := NewDefaultPromptPrefixBuilder()
 			build := func(query string) map[string][]*aiprojection.Chunk {
 				prompt, err := builder.AssemblePromptWithDynamicSection(m, "dynamic", "{{ . }}", query, query)
 				require.NoError(t, err)
-				require.Equal(t, 1, strings.Count(prompt, "# Workspace Context"))
+				if mode == ypb.AgentModeCoding {
+					require.Equal(t, 1, strings.Count(prompt, "# Workspace Context"))
+				} else {
+					require.Contains(t, prompt, "# Environment")
+					require.NotContains(t, prompt, "# Workspace Context")
+					require.NotContains(t, prompt, "/project")
+				}
 				require.NotContains(t, prompt, "<no value>")
 				return promptBuilderChunksBySection(t, prompt)
 			}
@@ -53,13 +59,16 @@ func TestAgentPromptCacheBoundaries(t *testing.T) {
 				require.Equal(t, first[section], second[section], "%s native=%v %s", mode, native, section)
 			}
 			require.NotEqual(t, first[aiprojection.SectionDynamic], second[aiprojection.SectionDynamic])
-			m.WorkingDir = "/other-project"
 			m.Coding.PrimaryProjectDir = "/other-project"
 			m.Coding.Worktree = &CodingWorktreeConfig{ID: "tree", SourceProjectDir: "/project"}
 			third := build("second")
 			require.Equal(t, second[aiprojection.SectionHighStatic], third[aiprojection.SectionHighStatic])
 			require.Equal(t, second[aiprojection.SectionSemiDynamic2], third[aiprojection.SectionSemiDynamic2])
-			require.NotEqual(t, second[aiprojection.SectionSemiDynamic1], third[aiprojection.SectionSemiDynamic1])
+			if mode == ypb.AgentModeCoding {
+				require.NotEqual(t, second[aiprojection.SectionSemiDynamic1], third[aiprojection.SectionSemiDynamic1])
+			} else {
+				require.Equal(t, second[aiprojection.SectionSemiDynamic1], third[aiprojection.SectionSemiDynamic1])
+			}
 			builder.HighStaticTemplate = "caller-owned identity"
 			custom, err := builder.AssemblePromptPrefix(m)
 			require.NoError(t, err)
@@ -83,13 +92,18 @@ func TestAgentModePlanningReviewContext(t *testing.T) {
 				require.NotEmpty(t, chunks[aiprojection.SectionHighStatic])
 				require.Contains(t, chunks[aiprojection.SectionHighStatic][0].Content, map[string]string{ypb.AgentModeCoding: "Coding Agent 工作方法", ypb.AgentModeSecurity: "# 第一部分: 工作方法论"}[mode])
 				if mode == ypb.AgentModeCoding {
+					require.Contains(t, prompt, map[string]string{"plan": "# Coding Plan Review", "task": "# Coding Task Review"}[name])
+					require.NotContains(t, prompt, "new attack surfaces")
+					require.NotContains(t, prompt, "sqlmap")
+					require.NotContains(t, prompt, "SQL injection")
 					require.Contains(t, prompt, `"working_directory": "/review-worktree"`)
 					require.Contains(t, prompt, `"artifacts_directory": "/review-artifacts"`)
 					require.Contains(t, prompt, "review-tree")
 					require.Contains(t, prompt, "base-commit")
-					require.NotContains(t, prompt, "未落档的风险禁止终结")
+					require.NotContains(t, prompt, "安全风险落档")
 				} else {
-					require.Contains(t, prompt, "working dir: /review-artifacts")
+					require.NotContains(t, prompt, "# Workspace Context")
+					require.Contains(t, prompt, "安全风险落档")
 					require.NotContains(t, prompt, "review-tree")
 					require.NotContains(t, prompt, "Coding Agent 工作方法")
 				}

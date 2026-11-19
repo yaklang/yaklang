@@ -46,7 +46,7 @@ func TestCodingPromptAndChildConfig(t *testing.T) {
 			require.Contains(t, result.Prompt, "detached HEAD")
 			require.Contains(t, result.Prompt, "不复制源目录的暂存、未暂存、未跟踪或忽略文件")
 			require.NotContains(t, result.Prompt, "不可逆动作 (删除 / 覆写 / 提交) 降级强确认")
-			require.NotContains(t, result.Prompt, "未落档的风险禁止终结")
+			require.NotContains(t, result.Prompt, "安全风险落档")
 			require.NotContains(t, result.Prompt, "任务 / 目标已外层鉴权")
 			require.Contains(t, result.Prompt, "workspace-a")
 			require.Contains(t, result.Prompt, `"working_directory": "`+react.config.Coding.PrimaryProjectDir+`"`)
@@ -95,8 +95,7 @@ func TestCodingPromptStaticPrefixAndDirectSourceContext(t *testing.T) {
 		t.Run(map[bool]string{true: "native", false: "text"}[native], func(t *testing.T) {
 			builder := aicommon.NewDefaultPromptPrefixBuilder()
 			materials := &aicommon.PromptMaterials{AgentMode: ypb.AgentModeCoding, FunctionCallMode: native,
-				Workspace: true,
-				Coding:    aicommon.CodingConfig{WorkspaceID: "workspace-one", PrimaryProjectDir: "/project-one"}}
+				Coding: aicommon.CodingConfig{WorkspaceID: "workspace-one", PrimaryProjectDir: "/project-one"}}
 			first, err := builder.AssemblePromptPrefix(materials)
 			require.NoError(t, err)
 			require.Contains(t, first.HighStatic, "Coding Agent 工作方法")
@@ -115,7 +114,7 @@ func TestCodingPromptStaticPrefixAndDirectSourceContext(t *testing.T) {
 			ordinary, err := builder.AssemblePromptPrefix(materials)
 			require.NoError(t, err)
 			require.NotEqual(t, first.HighStatic, ordinary.HighStatic)
-			require.Contains(t, ordinary.HighStatic, "未落档的风险禁止终结")
+			require.Contains(t, ordinary.HighStatic, "安全风险落档")
 			require.NotContains(t, ordinary.HighStatic, "Coding Agent 工作方法")
 			builder.HighStaticTemplate = "custom caller instructions"
 			materials.AgentMode = ypb.AgentModeCoding
@@ -151,7 +150,7 @@ func TestAgentModeHelperPrompts(t *testing.T) {
 					if mode == ypb.AgentModeCoding {
 						require.Contains(t, prompt, "Coding Agent 工作方法")
 						require.Contains(t, prompt, "helper-workspace")
-						require.NotContains(t, prompt, "未落档的风险禁止终结")
+						require.NotContains(t, prompt, "安全风险落档")
 						require.NotContains(t, prompt, "安全测试阴性结论必须有区分力")
 					} else {
 						require.NotContains(t, prompt, "Coding Agent 工作方法")

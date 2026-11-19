@@ -76,7 +76,6 @@ type PromptMaterials struct {
 	CurrentTime                string
 	AgentMode                  string
 	Coding                     CodingConfig
-	Workspace                  bool
 	OSArch                     string
 	AIArtifactsDir             string
 
@@ -91,6 +90,14 @@ type PromptMaterials struct {
 	// Legacy helper prompts use this bounded history; main loops use Timeline.
 	UserHistory       string
 	FrozenUserContext string
+}
+
+// Protocol converts the request's FunctionCallMode flag at the prompt assembly boundary.
+func (m *PromptMaterials) Protocol() PromptProtocol {
+	if m != nil && m.FunctionCallMode {
+		return PromptProtocolFunctionCall
+	}
+	return PromptProtocolTextStream
 }
 
 // SemiDynamicData 供 caller-specific semi-dynamic 模板消费。
