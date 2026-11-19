@@ -2,6 +2,7 @@ package sessionruntime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/yaklang/yaklang/common/ai/aid/coding"
 	"os/exec"
@@ -34,7 +35,7 @@ func TestCodingRuntimeAttachKeepsProfileAndBinding(t *testing.T) {
 	require.NoError(t, err)
 	defer project.Close()
 	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
-	runtime := New(func() *gorm.DB { return project }, func() *gorm.DB { return db }).(*reActSessionRuntime)
+	runtime := New(func() *gorm.DB { return project }, WithProfileDatabase(func() *gorm.DB { return db })).(*reActSessionRuntime)
 	runtime.newReAct = aireact.NewTestReAct
 	manager, _ := aicommon.NewMockEKManagerAndToken()
 	id := "coding-" + uuid.NewString()
@@ -77,14 +78,24 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	defer cancel()
 	workspace, err := yakit.CreateAICodingWorkspace(ctx, profile, "runtime", root, t.TempDir())
 	require.NoError(t, err)
-	runtime := New(func() *gorm.DB { return project }, func() *gorm.DB { return profile }).(*reActSessionRuntime)
+	runtime := New(func() *gorm.DB { return project }, WithProfileDatabase(func() *gorm.DB { return profile })).(*reActSessionRuntime)
 	id := "coding-" + uuid.NewString()
 	params := &ypb.AIStartParams{TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID,
 		CodingCreateWorktree: true, DisableAISearchForge: true, DisableToolUse: true}
 	runtime.newReAct = func(...aicommon.ConfigOption) (*aireact.ReAct, error) {
 		return nil, fmt.Errorf("injected initialization failure")
 	}
-	_, err = runtime.connectWithOptions(ctx, ConnectRequest{StartParams: params}, nil, false)
+	var startupStages []string
+	_, err = runtime.connectWithOptions(ctx, ConnectRequest{StartParams: params}, func(event *schema.AiOutputEvent) error {
+		if event.Type == "coding_worktree_progress" {
+			require.Equal(t, id, event.SessionId)
+			var progress yakit.CodingWorktreeProgress
+			require.NoError(t, json.Unmarshal(event.Content, &progress))
+			startupStages = append(startupStages, progress.Stage)
+		}
+		return nil
+	}, false)
+	require.Equal(t, []string{"workspace", "checkout", "ready"}, startupStages)
 	require.ErrorContains(t, err, "injected initialization failure")
 	trees, err := yakit.ListAICodingWorktrees(profile, workspace.WorkspaceID)
 	require.NoError(t, err)
@@ -94,7 +105,7 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	require.Empty(t, params.CodingWorktreeID)
 
 	// Restart from a fresh runtime, racing two clients for the same persistent ID.
-	runtime = New(func() *gorm.DB { return project }, func() *gorm.DB { return profile }).(*reActSessionRuntime)
+	runtime = New(func() *gorm.DB { return project }, WithProfileDatabase(func() *gorm.DB { return profile })).(*reActSessionRuntime)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	runtime.newReAct = func(options ...aicommon.ConfigOption) (*aireact.ReAct, error) {

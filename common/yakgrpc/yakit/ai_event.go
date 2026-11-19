@@ -314,7 +314,7 @@ func DeleteAIEventBySessionID(db *gorm.DB, sessionId string) (int64, error) {
 	}
 
 	var deletedEvents int64
-	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
+	deleteEvents := func(tx *gorm.DB) error {
 		// Delete associations in-DB to avoid loading huge UUID lists into memory.
 		eventTable := tx.NewScope(&schema.AiOutputEvent{}).TableName()
 		if r := tx.Model(&schema.AiProcessAndAiEvent{}).
@@ -334,7 +334,8 @@ func DeleteAIEventBySessionID(db *gorm.DB, sessionId string) (int64, error) {
 		}
 		deletedEvents = r.RowsAffected
 		return nil
-	})
+	}
+	err := withSessionDeleteTransaction(db, deleteEvents)
 	return deletedEvents, err
 }
 

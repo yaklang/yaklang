@@ -1,6 +1,7 @@
 package yakit
 
 import (
+	"database/sql"
 	"strings"
 
 	"github.com/yaklang/gorm"
@@ -8,6 +9,17 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+// The gRPC cleanup wraps session history in one transaction. Gorm v1
+// cannot begin a nested transaction when clearing events or timeline rows.
+func withSessionDeleteTransaction(db *gorm.DB, fn func(*gorm.DB) error) error {
+	if db != nil {
+		if _, inTransaction := db.CommonDB().(*sql.Tx); inTransaction {
+			return fn(db)
+		}
+	}
+	return utils.GormTransaction(db, fn)
+}
 
 // QueryAttachedAIReActScheduleUUIDs returns schedules whose lifecycle is owned
 // by one of the supplied chats. Isolated schedules only retain an informational
