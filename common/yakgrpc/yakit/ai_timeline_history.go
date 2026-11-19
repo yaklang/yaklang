@@ -14,7 +14,6 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
 )
 
@@ -86,7 +85,7 @@ func DeleteAITimelineHistoriesBySessionIDs(db *gorm.DB, sessionIDs []string) (in
 		return 0, nil
 	}
 	var deleted int64
-	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
+	err := withSessionDeleteTransaction(db, func(tx *gorm.DB) error {
 		if err := ensureAITimelineHistoryFTSTriggers(tx); err != nil {
 			return err
 		}
@@ -114,7 +113,7 @@ func DeleteAllAITimelineHistories(db *gorm.DB) (int64, error) {
 		return 0, nil
 	}
 	var deleted int64
-	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
+	err := withSessionDeleteTransaction(db, func(tx *gorm.DB) error {
 		if err := ensureAITimelineHistoryFTSTriggers(tx); err != nil {
 			return err
 		}

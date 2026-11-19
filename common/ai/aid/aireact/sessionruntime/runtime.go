@@ -606,7 +606,13 @@ func (r *reActSessionRuntime) createRuntime(
 	if err != nil {
 		return nil, err
 	}
-	if err := yakit.ResolveCodingSessionBinding(start.ctx, r.profileDatabase(), r.projectDatabase(), sessionID, resolvedStartParams); err != nil {
+	if err := yakit.ResolveCodingSessionBinding(start.ctx, r.profileDatabase(), r.projectDatabase(), sessionID, resolvedStartParams, func(progress yakit.CodingWorktreeProgress) {
+		content, _ := json.Marshal(progress)
+		delivery.deliver(&schema.AiOutputEvent{
+			Type: schema.EventType("coding_worktree_progress"), SessionId: sessionID,
+			Content: content, IsJson: true,
+		})
+	}); err != nil {
 		return nil, err
 	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
@@ -645,16 +651,21 @@ func (r *reActSessionRuntime) createRuntime(
 	// optsFromStartParams (containing WithAICallback) must be applied BEFORE
 	// tiered overrides, otherwise WithAICallback overwrites all three callbacks
 	// (Original, Quality, Speed) to the same frontend-selected model.
-	configOptions = append(configOptions, ConvertStartParamsToReActConfig(resolvedStartParams)...)
-	if r.profileDB != nil {
-		configOptions = append(configOptions, aicommon.WithAIWorkSpaceMonitorDB(r.profileDB))
-	}
+	var worktree *schema.AICodingWorktree
 	if resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding && resolvedStartParams.GetCodingWorktreeID() != "" {
-		worktree, err := yakit.GetAICodingWorktree(r.profileDatabase(), resolvedStartParams.GetCodingWorktreeID(), "")
+		var err error
+		worktree, err = yakit.GetAICodingWorktree(r.profileDatabase(), resolvedStartParams.GetCodingWorkspaceID(), resolvedStartParams.GetCodingWorktreeID(), "")
 		if err != nil {
 			return nil, utils.Errorf("load coding worktree context: %v", err)
 		}
-		configOptions = append(configOptions, aicommon.WithCodingWorktreeBase(worktree.BaseRef, worktree.BaseCommit))
+	}
+	optsFromStartParams, err := convertStartParamsToReActConfig(resolvedStartParams, worktree)
+	if err != nil {
+		return nil, utils.Errorf("resolve coding config: %v", err)
+	}
+	configOptions = append(configOptions, optsFromStartParams...)
+	if r.profileDB != nil {
+		configOptions = append(configOptions, aicommon.WithAIWorkSpaceMonitorDB(r.profileDB))
 	}
 	if aiconfig.IsTieredAIConfig() {
 		configOptions = append(configOptions, aicommon.WithAutoTieredAICallback(defaultAI))
@@ -760,14 +771,7 @@ func (r *reActSessionRuntime) attachConnection(
 	// for its immutable source binding, including when the client has opted out.
 	startParams = proto.Clone(startParams).(*ypb.AIStartParams)
 	cfg := reAct.GetConfig().(*aicommon.Config)
-	startParams.AgentMode = cfg.AgentMode
-	startParams.CodingWorkspaceID = cfg.CodingWorkspaceID
-	startParams.CodingWorkingDirectory = cfg.CodingWorkingDirectory
-	startParams.CodingWorktreeID = cfg.CodingWorktreeID
-	startParams.CodingWorkspaceRoots = append([]string(nil), cfg.CodingWorkspaceRoots...)
-	startParams.CodingSourceRoots = append([]string(nil), cfg.CodingSourceRoots...)
-	startParams.CodingCreateWorktree = false
-	startParams.CodingWorktreeBaseRef = ""
+	applyCodingConfigToStartParams(startParams, cfg)
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, startParams, time.Now()); err != nil {
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
 	}
