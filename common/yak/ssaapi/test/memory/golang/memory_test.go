@@ -11,11 +11,11 @@ import (
 // indexed constants. They do not claim that the index is proven out of bounds;
 // the bounds analyzer is not implemented yet.
 func TestOutOfBoundsReadIndexFixtures(t *testing.T) {
-	memorytest.ExpectHit(t, memorytest.LoadSample(t, "out-of-bounds-read-positive.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
-	memorytest.ExpectClean(t, memorytest.LoadSample(t, "out-of-bounds-read-negative.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
+	memorytest.ExpectHit(t, memorytest.LoadSample(t, "error-out-of-bounds-read.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
+	memorytest.ExpectClean(t, memorytest.LoadSample(t, "normal-out-of-bounds-read.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
 }
 
 func TestOutOfBoundsWriteIndexFixtures(t *testing.T) {
-	memorytest.ExpectHit(t, memorytest.LoadSample(t, "out-of-bounds-write-positive.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
-	memorytest.ExpectClean(t, memorytest.LoadSample(t, "out-of-bounds-write-negative.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
+	memorytest.ExpectHit(t, memorytest.LoadSample(t, "error-out-of-bounds-write.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
+	memorytest.ExpectClean(t, memorytest.LoadSample(t, "normal-out-of-bounds-write.go"), `*?{opcode:const && have:'4'} as $index`, ssaconfig.GO, "index")
 }
