@@ -1,4 +1,5 @@
 # case: cross-function-free
+# kind: normal
 # class: ok
 # expect: clean
 # supported: structural
