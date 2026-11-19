@@ -86,6 +86,7 @@ func fromDatabase(name string) (*Program, error) {
 //     在内存中聚合为 ProgramOverLay；
 //   - 行是差量层但配方缺失/损坏：加载其 base，重建两层视图兜底；
 //   - 其他（普通全量编译、增量基座层）：返回 nil，无需视图。
+//
 // 这是视图组装的唯一决策点：查询路径（attachOverlayIfNeeded）与编译路径
 // （loadBaseOverlayForDiffCompile）共用本函数，只是失败策略不同。
 func buildOverlayForRow(prog *Program, irProg *ssadb.IrProgram, visited map[string]bool) (*ProgramOverLay, error) {

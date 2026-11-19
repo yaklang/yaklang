@@ -57,7 +57,7 @@ func StartScan(ctx context.Context, opts ...ssaconfig.Option) error {
 	opts = append(opts,
 		ssaconfig.WithScanControlMode(ssaconfig.ControlModeStart),
 		// Don't override caller-provided concurrency.
-		ssaconfig.WithScanConcurrencyDefault(5),
+		ssaconfig.WithScanConcurrencyDefault(uint32(ssaconfig.DefaultScanReviewConcurrency())),
 	)
 	return Scan(ctx, opts...)
 }

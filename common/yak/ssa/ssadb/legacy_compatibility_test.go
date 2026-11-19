@@ -3,8 +3,8 @@ package ssadb
 import (
 	"testing"
 
-	"github.com/yaklang/gorm"
 	"github.com/stretchr/testify/assert"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 )
 

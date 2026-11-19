@@ -86,7 +86,10 @@ type instructionStore struct {
 	// persist pipeline (MarkDirty+Barrier) or compile-unit split causes
 	// the same instruction to be flushed multiple times.
 	persistedIDsMu sync.RWMutex
-	persistedIDs   map[int64]struct{}
+	// persisted is a bitmap instead of a map: the set holds one bit per
+	// instruction id, which is ~4MB where the map cost ~270MB on the yaklang
+	// self-scan, and membership is a shift plus an AND.
+	persisted *denseIDSet
 	// Only the resident fast path keeps snapshots for final change detection.
 	// A fingerprint is published after its database transaction succeeds.
 	residentFingerprints typeFingerprints
@@ -96,8 +99,9 @@ type instructionStore struct {
 	// reserved ID, the existing pending item is updated in-place
 	// (writer.Set replaces the value) instead of being skipped, so
 	// legitimate content updates are not lost.
-	reservedIDsMu sync.Mutex
-	reservedIDs   map[int64]struct{}
+	// reserved is the in-flight window: an id enters when it is enqueued and
+	// leaves when its save finishes, so its bitmap stays small.
+	reserved *denseIDSet
 
 	progressMu sync.RWMutex
 	progressFn func(int)
@@ -127,13 +131,13 @@ func newInstructionStore(
 	saveSize = min(max(saveSize, defaultSaveSize), maxSaveSize)
 
 	store := &instructionStore{
-		mode:         mode,
-		program:      prog,
-		db:           db,
-		nextID:       atomic.NewInt64(0),
-		progressFn:   func(int) {},
-		persistedIDs: make(map[int64]struct{}),
-		reservedIDs:  make(map[int64]struct{}),
+		mode:       mode,
+		program:    prog,
+		db:         db,
+		nextID:     atomic.NewInt64(0),
+		progressFn: func(int) {},
+		persisted:  newDenseIDSet(),
+		reserved:   newDenseIDSet(),
 
 		compileUnitSplit: cfg.GetCompileUnitSplit(),
 	}
@@ -670,9 +674,7 @@ func (s *instructionStore) reserveID(id int64) {
 	if s == nil || id <= 0 {
 		return
 	}
-	s.reservedIDsMu.Lock()
-	s.reservedIDs[id] = struct{}{}
-	s.reservedIDsMu.Unlock()
+	s.reserved.add(id)
 }
 
 // isReserved returns true if the ID is currently in-flight.
@@ -680,10 +682,7 @@ func (s *instructionStore) isReserved(id int64) bool {
 	if s == nil || id <= 0 {
 		return false
 	}
-	s.reservedIDsMu.Lock()
-	_, ok := s.reservedIDs[id]
-	s.reservedIDsMu.Unlock()
-	return ok
+	return s.reserved.has(id)
 }
 
 // unreserveID removes an ID from the reserved set.
@@ -691,9 +690,7 @@ func (s *instructionStore) unreserveID(id int64) {
 	if s == nil || id <= 0 {
 		return
 	}
-	s.reservedIDsMu.Lock()
-	delete(s.reservedIDs, id)
-	s.reservedIDsMu.Unlock()
+	s.reserved.remove(id)
 }
 
 // markPersisted records that an instruction ID has been persisted to the DB.
@@ -702,17 +699,10 @@ func (s *instructionStore) markPersisted(id int64) bool {
 	if s == nil || id <= 0 {
 		return false
 	}
-	s.persistedIDsMu.Lock()
-	if s.persistedIDs == nil {
-		s.persistedIDs = make(map[int64]struct{})
-	}
-	if _, exists := s.persistedIDs[id]; exists {
-		s.persistedIDsMu.Unlock()
+	if !s.persisted.add(id) {
 		s.unreserveID(id)
 		return false
 	}
-	s.persistedIDs[id] = struct{}{}
-	s.persistedIDsMu.Unlock()
 	s.unreserveID(id)
 	return true
 }
@@ -722,10 +712,7 @@ func (s *instructionStore) isPersisted(id int64) bool {
 	if s == nil || id <= 0 {
 		return false
 	}
-	s.persistedIDsMu.RLock()
-	_, ok := s.persistedIDs[id]
-	s.persistedIDsMu.RUnlock()
-	return ok
+	return s.persisted.has(id)
 }
 
 // flushAllUnpersisted flushes ALL remaining resident instructions,

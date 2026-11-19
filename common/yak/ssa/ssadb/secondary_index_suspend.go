@@ -123,9 +123,11 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store="+tempStore); err != nil {
 		return err
 	}
-	defer conn.ExecContext(ctx, "PRAGMA temp_store=MEMORY")
 	log.Infof("restoring %d secondary IR indexes with temp_store=%s", len(ddls), tempStore)
 
+	// The build writes only derivable B-tree pages, so it runs without
+	// journaling and fsync and restores the profile before it returns.
+	restoreBuildMode := beginIndexBuildOnConn(ctx, conn)
 	started := time.Now()
 	for _, ddl := range ddls {
 		if strings.TrimSpace(ddl) == "" {
@@ -141,6 +143,7 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 			return fmt.Errorf("restore index %q: %w", ddl, err)
 		}
 	}
+	restoreBuildMode()
 	log.Infof("restored %d secondary IR indexes in %s", len(ddls), time.Since(started))
 	invalidateConstLookupIndexHint()
 	return nil

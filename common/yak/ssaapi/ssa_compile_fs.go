@@ -325,11 +325,20 @@ func (c *Config) parseProjectWithFSUnits(
 		preHandlerFiles = handlerFiles
 	}
 	calculateTime = time.Since(start)
-	c.Config.SetCompileProjectBytes(scanResult.HandlerBytes)
+	c.Config.SetCompileProjectBytes(scanResult.CompileInputBytes())
+	log.Infof("[ssa-compile] compile inputs: handler=%d prehandler=%d walked_bytes=%d effective=%s",
+		scanResult.HandlerTotal, scanResult.PreHandlerTotal, scanResult.HandlerBytes,
+		formatFileSize(int(c.GetCompileProjectBytes())))
 	emitCompileScale(processCallback, loadProcess(), scanResult)
 	if restoreGC := c.applyCompileProjectGCPercent(); restoreGC != nil {
 		defer restoreGC()
 	}
+	if restoreBudget := c.applyCompileMemoryBudget(); restoreBudget != nil {
+		defer restoreBudget()
+	}
+	// The compile leaves tens of GiB of mapped-but-idle heap behind; the
+	// review stage starts from the same process and would inherit it.
+	defer releaseCompileIdleMemory("compile")
 
 	// Sources were prepared before this scan. Planning and AST build read the
 	// materializer; this second pass only fills files the prepare walk missed.
@@ -842,11 +851,20 @@ func (c *Config) parseProjectWithFSLegacy(
 	}
 	// Feed the total compile-input bytes into the adaptive IR cache policy.
 	// This is runtime tuning input, not persistent project metadata.
-	c.Config.SetCompileProjectBytes(scanResult.HandlerBytes)
+	c.Config.SetCompileProjectBytes(scanResult.CompileInputBytes())
+	log.Infof("[ssa-compile] compile inputs: handler=%d prehandler=%d walked_bytes=%d effective=%s",
+		scanResult.HandlerTotal, scanResult.PreHandlerTotal, scanResult.HandlerBytes,
+		formatFileSize(int(c.GetCompileProjectBytes())))
 	emitCompileScale(processCallback, 0, scanResult)
 	if restoreGC := c.applyCompileProjectGCPercent(); restoreGC != nil {
 		defer restoreGC()
 	}
+	if restoreBudget := c.applyCompileMemoryBudget(); restoreBudget != nil {
+		defer restoreBudget()
+	}
+	// The compile leaves tens of GiB of mapped-but-idle heap behind; the
+	// review stage starts from the same process and would inherit it.
+	defer releaseCompileIdleMemory("compile")
 	c.Config.SetCompileUnitSplit(false)
 
 	prog, builder, err := c.init(filesystem, handlerTotal)

@@ -24,8 +24,8 @@ import (
 // the writer cache after being persisted.
 func TestPersistedIDsGuard_PreventsDuplicatePersist(t *testing.T) {
 	store := &instructionStore{
-		mode:         ProgramCacheDBWrite,
-		persistedIDs: make(map[int64]struct{}),
+		mode:      ProgramCacheDBWrite,
+		persisted: newDenseIDSet(),
 	}
 
 	// Simulate persisting ID 42
@@ -130,8 +130,8 @@ func TestPersistIntegrity_DBCountMatchesCompile(t *testing.T) {
 // same Cache, same program, two requests for same code_id.
 func TestPersistedIDs_CrossRequestDedup(t *testing.T) {
 	store := &instructionStore{
-		mode:         ProgramCacheDBWrite,
-		persistedIDs: make(map[int64]struct{}),
+		mode:      ProgramCacheDBWrite,
+		persisted: newDenseIDSet(),
 	}
 
 	// First request persists code_id=214770

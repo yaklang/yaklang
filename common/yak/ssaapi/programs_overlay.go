@@ -38,6 +38,7 @@ func (l *ProgramLayer) Ref(name string) Values {
 // Core model per layer:
 //   - Diff[i].File = this layer's owned additions/modifications (include for scan)
 //   - ExcludeFile  = ∪ all layers' additions ∪ deletions (Base must skip these)
+//
 // Ownership of a path is Diff[i].File itself (no separate owner index).
 type ProgramOverLay struct {
 	Base *Program

@@ -1612,6 +1612,10 @@ Exports structured report (sarif/irify).`,
 		}
 		log.Infof("[code-scan] mode: scan source/struct/ssa via syntaxflow_scan.ScanProject (-t compiles then reloads; -p does not compile)")
 
+		if restoreBudget := applyScanProcessMemoryBudget("code-scan"); restoreBudget != nil {
+			defer restoreBudget()
+		}
+
 		ruleTimeStart := time.Now()
 		SyncEmbedRule()
 		ruleTime := time.Since(ruleTimeStart)

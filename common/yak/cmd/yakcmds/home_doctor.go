@@ -13,11 +13,11 @@ import (
 )
 
 type homeDoctorPathEntry struct {
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	UnderHome  bool   `json:"under_home"`
-	Intentional bool  `json:"intentional,omitempty"`
-	Note       string `json:"note,omitempty"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	UnderHome   bool   `json:"under_home"`
+	Intentional bool   `json:"intentional,omitempty"`
+	Note        string `json:"note,omitempty"`
 }
 
 type homeDoctorResult struct {

@@ -25,6 +25,23 @@ func DefaultCPUConcurrency() int {
 	return c - 1
 }
 
+// DefaultScanReviewConcurrency sizes the rule workers for a review stage that
+// is CPU bound. Five workers used 3.8 of 32 cores on the yaklang self-scan, so
+// wall clock was decided by the worker count, not by the rules. The ceiling
+// keeps a memory-heavy scan from turning into an allocation storm, and the
+// caller can still set concurrency explicitly.
+func DefaultScanReviewConcurrency() int {
+	c := runtime.GOMAXPROCS(0)
+	concurrency := c / 3
+	if concurrency < 5 {
+		concurrency = 5
+	}
+	if concurrency > 12 {
+		concurrency = 12
+	}
+	return concurrency
+}
+
 func defaultCompileConcurrency() int {
 	if raw := os.Getenv("YAK_SSA_COMPILE_CONCURRENCY"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {

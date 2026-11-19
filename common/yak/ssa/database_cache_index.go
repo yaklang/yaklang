@@ -31,18 +31,8 @@ type indexStore struct {
 	// overhead — and it made "was this id ever indexed?" a two-step check.
 	residentKeys map[residentIndexKey]struct{}
 	residentMu   sync.Mutex
-	indexSaved   *utils.SafeMapWithKey[indexRelationshipKey, struct{}]
-
-	indexSaver  *dbcache.Save[*ssadb.IrIndex]
-	offsetSaver *dbcache.Save[*ssadb.IrOffset]
-
-	// offsetSaved deduplicates offset rows by composite key
-	// (value_id + file_hash + start_offset + end_offset + variable_name). Without this,
-	// compile-unit split cross-unit resolution visits the same instruction
-	// from the same file editor multiple times, creating truly identical
-	// offset rows. Different ranges for the same value_id (e.g. instruction
-	// appearing in different files) are legitimate and are NOT deduped.
-	offsetSaved *utils.SafeMapWithKey[offsetLocationKey, struct{}]
+	indexSaver   *dbcache.Save[*ssadb.IrIndex]
+	offsetSaver  *dbcache.Save[*ssadb.IrOffset]
 }
 
 func newIndexStore(cfg *ssaconfig.Config, prog *Program, mode ProgramCacheKind, db *gorm.DB, saveSize int) *indexStore {
@@ -56,8 +46,6 @@ func newIndexStore(cfg *ssaconfig.Config, prog *Program, mode ProgramCacheKind, 
 		class:        utils.NewSafeMapWithKey[string, []int64](),
 		consts:       utils.NewSafeMapWithKey[string, []int64](),
 		residentKeys: make(map[residentIndexKey]struct{}),
-		indexSaved:   utils.NewSafeMapWithKey[indexRelationshipKey, struct{}](),
-		offsetSaved:  utils.NewSafeMapWithKey[offsetLocationKey, struct{}](),
 	}
 	if mode != ProgramCacheDBWrite || db == nil {
 		return store
@@ -200,18 +188,15 @@ func (s *indexStore) AddClassInstance(name string, inst Instruction) {
 	}
 }
 
+// saveIndex hands an index row to the saver. Uniqueness is enforced where the
+// rows live: ux_ir_indices_relationship makes the insert idempotent, and
+// SaveIrIndexBatch filters repeats inside one batch. The per-compile set that
+// used to hold every relationship (1.67GB on the yaklang project) is gone.
 func (s *indexStore) saveIndexDedup(index *ssadb.IrIndex) {
 	if s == nil || s.indexSaver == nil || index == nil {
 		return
 	}
-	fresh := false
-	s.indexSaved.Update(indexRelationship(index), func(_ struct{}, exists bool) (struct{}, bool) {
-		fresh = !exists
-		return struct{}{}, true
-	})
-	if fresh {
-		s.indexSaver.Save(index)
-	}
+	s.indexSaver.Save(index)
 }
 
 func (s *indexStore) programLabel() string {
@@ -265,34 +250,6 @@ func (prog *Program) ReleaseSettledIndexes() int {
 		app = prog
 	}
 	return prog.Cache.indexes.ReleaseSettled(app.GetProgramName())
-}
-
-// A key owns scalar IDs, never pointers into the GORM row that the saver edits.
-// The presence bits distinguish SQL NULL from an explicit zero in every ID.
-type indexRelationshipKey struct {
-	program, scope                                string
-	value, variable, class, field, owner, version int64
-	present                                       uint8
-}
-
-func indexRelationship(row *ssadb.IrIndex) indexRelationshipKey {
-	k := indexRelationshipKey{program: row.ProgramName, scope: row.ScopeName, value: row.ValueID, version: row.VersionID}
-	for i, id := range []*int64{row.VariableID, row.ClassID, row.FieldID, row.OwnerValueID} {
-		if id != nil {
-			k.present |= 1 << i
-			switch i {
-			case 0:
-				k.variable = *id
-			case 1:
-				k.class = *id
-			case 2:
-				k.field = *id
-			case 3:
-				k.owner = *id
-			}
-		}
-	}
-	return k
 }
 
 type residentIndexKey struct {
@@ -450,12 +407,9 @@ func (s *indexStore) SaveVariableOffset(variable *Variable, rng *memedit.Range) 
 	}
 }
 
-// saveOffsetDedup saves an offset only if an identical row
-// (same value_id + file_hash + start_offset + end_offset + variable_name) has not already
-// been saved. This prevents truly duplicate offset rows from compile-unit
-// split cross-unit resolution visiting the same instruction from the same
-// file editor multiple times. Different ranges for the same value_id are
-// legitimate and are NOT deduped.
+// saveOffset sends an offset row to the saver. The rows are deduplicated by
+// the UNIQUE index on the table plus a batch-local filter, so the compile does
+// not keep a key per offset (1.15GB on the yaklang project) for its lifetime.
 func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 	if s == nil || offset == nil {
 		return
@@ -464,30 +418,7 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 		offset.FileHash = s.program.NameCache.Intern(offset.FileHash)
 		offset.VariableName = s.program.NameCache.Intern(offset.VariableName)
 	}
-	key := offsetDedupKey(offset.ValueID, offset.FileHash, offset.StartOffset, offset.EndOffset, offset.VariableName)
-	fresh := false
-	s.offsetSaved.Update(key, func(_ struct{}, exists bool) (struct{}, bool) {
-		fresh = !exists
-		return struct{}{}, true
-	})
-	if fresh {
-		s.offsetSaver.Save(offset)
-	}
-}
-
-type offsetLocationKey struct {
-	value, start, end int64
-	file, variable    string
-}
-
-// Match the existing DB unique key, including the variable name. IDs are
-// scalars so the common duplicate lookup allocates no formatted strings.
-func offsetDedupKey(valueID int64, fileHash string, start, end int64, variable ...string) offsetLocationKey {
-	k := offsetLocationKey{value: valueID, file: fileHash, start: start, end: end}
-	if len(variable) != 0 {
-		k.variable = variable[0]
-	}
-	return k
+	s.offsetSaver.Save(offset)
 }
 
 func appendResidentIndex(index *utils.SafeMapWithKey[string, []int64], key string, id int64) {

@@ -290,7 +290,7 @@ func TestResolveCompileProjectGCPercent_TunesMediumProjectWithMemoryHeadroom(t *
 
 	require.False(t, decision.largeProject)
 	require.True(t, decision.eligible)
-	require.Equal(t, 100, decision.percent)
+	require.Equal(t, defaultLargeProjectGC, decision.percent)
 	require.Equal(t, "auto:ssa-compile", decision.source)
 
 	// An explicit runner limit must still suppress automatic tuning.

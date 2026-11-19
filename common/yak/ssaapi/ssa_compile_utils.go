@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -32,9 +33,13 @@ const (
 	defaultASTMemoryBudgetMax   = int64(16 * 1024 * 1024 * 1024)
 	minAutoASTMemoryBudget      = int64(2 * 1024 * 1024 * 1024)
 	defaultASTSlotCost          = int64(1024 * 1024 * 1024)
-	defaultLargeProjectGC       = 100
-	minCompileGCTuneBytes       = 256 * 1024
-	minCompileGCUsableMemory    = int64(4 * 1024 * 1024 * 1024)
+	// A large compile keeps few live objects and allocates many short-lived
+	// ones: the yaklang self-scan held 4.4GiB live while the heap reached
+	// 12.5GiB. GOGC=100 let the heap run to twice the live set; 50 keeps the
+	// headroom while the memory budget bounds the rest.
+	defaultLargeProjectGC    = 50
+	minCompileGCTuneBytes    = 256 * 1024
+	minCompileGCUsableMemory = int64(4 * 1024 * 1024 * 1024)
 )
 
 var (
@@ -357,10 +362,12 @@ type antlrWorkerState struct {
 }
 
 type antlrASTParseWorker struct {
-	language        ssa.PreHandlerAnalyzer
-	languageName    string
-	resetEveryFiles int
-	resetEveryBytes int64
+	language          ssa.PreHandlerAnalyzer
+	languageName      string
+	resetEveryFiles   int
+	resetEveryBytes   int64
+	filesSinceRelease atomic.Int64
+	releaseGate       atomic.Bool
 }
 
 func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
@@ -390,6 +397,12 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 		resetEveryBytes: resetEveryBytes,
 	}
 }
+
+// parseFileBudget is how many files one worker parses between attempts to
+// return idle heap pages. A compile allocates several times its live set in
+// parse trees and IR between barriers; without this the resident set follows
+// the allocation peak instead of the live set.
+const parseFileBudget = 512
 
 func (p *antlrASTParseWorker) initWorker() *utils.SafeMap[any] {
 	store := utils.NewSafeMap[any]()
@@ -427,6 +440,15 @@ func (p *antlrASTParseWorker) workerState(store *utils.SafeMap[any]) *antlrWorke
 }
 
 func (p *antlrASTParseWorker) parseFileAST(path string, source string, store *utils.SafeMap[any]) (ssa.FrontAST, error) {
+	// One release at a time: the worker struct is shared by every parse
+	// goroutine in the batch, and a concurrent FreeOSMemory would only repeat
+	// the same stop-the-world pass.
+	if p != nil && p.filesSinceRelease.Add(1)%parseFileBudget == 0 {
+		if p.releaseGate.CompareAndSwap(false, true) {
+			releaseCompileIdleMemory("parse window")
+			p.releaseGate.Store(false)
+		}
+	}
 	if p == nil || p.language == nil {
 		return nil, utils.Errorf("not select language %s", p.languageName)
 	}
@@ -566,6 +588,41 @@ func formatFileSize(size int) string {
 // Kept for backward compatibility across packages/tests.
 func Size(size int) string {
 	return formatFileSize(size)
+}
+
+// largeProjectFileCountFloor is the file count above which a project is
+// treated as large even when the filesystem reports no byte sizes.
+//
+// A prepared or cached source filesystem answers a walk with virtual entries
+// whose size is zero, so HandlerBytes stays 0 and a 100MB project looked small:
+// the AST build window stayed unbounded and the ANTLR cache kept the default
+// 64MB reset budget instead of the 8MB one. The yaklang self-scan then held
+// every parse tree of a batch and ~2.2GB of ATN prediction objects. Counting
+// files is immune to that: two thousand source files cannot be a small project.
+const (
+	largeProjectFileCountFloor = 2000
+	assumedSourceFileBytes     = 8192
+)
+
+// CompileInputBytes is the byte size of the compile inputs.
+//
+// The walked size is a lower bound: a prepared or cached source filesystem
+// reports a size for some entries and zero for others, so a 100MB project can
+// present only a few hundred kilobytes. The file count gives a second lower
+// bound, and the larger one decides. Without this a large project kept the
+// small-project profile: no AST build window, the 64MB ANTLR reset budget, and
+// every parse tree of a batch resident.
+func (s *ScanResult) CompileInputBytes() int64 {
+	if s == nil {
+		return 0
+	}
+	bytes := s.HandlerBytes
+	if s.HandlerTotal >= largeProjectFileCountFloor {
+		if estimated := int64(s.HandlerTotal) * assumedSourceFileBytes; estimated > bytes {
+			bytes = estimated
+		}
+	}
+	return bytes
 }
 
 type ScanResult struct {
