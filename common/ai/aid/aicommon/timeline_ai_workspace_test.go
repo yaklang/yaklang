@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 func newAIWorkSpaceTestSnapshot(id int64, name string, directories ...string) *AIWorkSpaceSnapshot {
@@ -183,8 +184,8 @@ func TestAIWorkSpaceTimelineRestoresOpenDeltaBeforeFreeze(t *testing.T) {
 }
 
 func TestHighStaticContainsAIWorkspaceReadWritePolicy(t *testing.T) {
-	for _, functionCall := range []bool{false, true} {
-		text := MainloopHighStaticTemplate(functionCall)
+	for _, protocol := range []PromptProtocol{PromptProtocolTextStream, PromptProtocolFunctionCall} {
+		text := AgentPrompts(ypb.AgentModeSecurity).HighStatic(protocol)
 		require.Contains(t, text, "工作区边界")
 		require.Contains(t, text, "默认的读取和写入目的地")
 		require.Contains(t, text, "primary directory")
@@ -216,7 +217,7 @@ func TestAIWorkSpaceFlowsThroughSharedPromptMaterials(t *testing.T) {
 	require.Contains(t, rendered, "/prompt/a")
 	require.Contains(t, rendered, "/prompt/b")
 
-	highStatic, err := RenderPromptTemplate("test-ai-workspace-high-static", MainloopHighStaticTemplate(false), nil)
+	highStatic, err := RenderPromptTemplate("test-ai-workspace-high-static", AgentPrompts(ypb.AgentModeSecurity).HighStatic(PromptProtocolTextStream), nil)
 	require.NoError(t, err)
 	require.Contains(t, highStatic, "默认的读取和写入目的地")
 	require.Contains(t, highStatic, "primary directory")
@@ -226,12 +227,12 @@ func TestAIWorkSpaceFlowsThroughSharedPromptMaterials(t *testing.T) {
 }
 
 func TestAIWorkSpaceFreezeDoesNotChangeHighStaticBytes(t *testing.T) {
-	before := MainloopHighStaticTemplate(false)
+	before := AgentPrompts(ypb.AgentModeSecurity).HighStatic(PromptProtocolTextStream)
 	tl := NewTimeline(nil, nil)
 	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, newAIWorkSpaceTestSnapshot(1, "workspace", "/a")))
 	require.True(t, tl.ApplyAIWorkSpaceSnapshot(2, newAIWorkSpaceTestSnapshot(1, "workspace", "/b")))
 	tl.FreezeAll()
-	require.Equal(t, before, MainloopHighStaticTemplate(false),
+	require.Equal(t, before, AgentPrompts(ypb.AgentModeSecurity).HighStatic(PromptProtocolTextStream),
 		"workspace mutations must only change Timeline Open / SemiDynamic1")
 }
 

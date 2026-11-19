@@ -21,7 +21,6 @@ func ApplyAgentPromptContext(m *PromptMaterials, config *Config) {
 	}
 	m.Coding = config.Coding.Clone()
 	m.AIArtifactsDir = config.Workdir
-	m.Workspace = true
 }
 
 type codingPromptDirectory struct {
@@ -62,31 +61,19 @@ func (m *PromptMaterials) codingWorkspaceData() codingWorkspacePromptData {
 
 // WorkspaceContext renders configured coordinates without inspecting the file system.
 func (m *PromptMaterials) WorkspaceContext() string {
-	if m == nil || !m.Workspace {
+	if m == nil || m.AgentMode != ypb.AgentModeCoding {
 		return ""
 	}
-	workingDir := m.WorkingDir
-	if m.AgentMode == ypb.AgentModeCoding {
-		workingDir = m.Coding.PrimaryProjectDir
-	}
-	if strings.TrimSpace(m.OSArch+workingDir+m.AIArtifactsDir) == "" {
+	context := m.codingWorkspaceData()
+	raw, err := json.MarshalIndent(context, "", "  ")
+	if err != nil {
+		log.Errorf("encode coding workspace: %v", err)
 		return ""
 	}
-	var data any = m
-	if m.AgentMode == ypb.AgentModeCoding {
-		context := m.codingWorkspaceData()
-		// The concrete DTO contains strings/bools only; path escaping belongs here,
-		// not in the prompt template. In particular Go's %q is not JSON encoding.
-		raw, err := json.MarshalIndent(context, "", "  ")
-		if err != nil {
-			log.Errorf("encode coding workspace: %v", err)
-			return ""
-		}
-		data = struct {
-			WorkspaceContextJSON string
-			ManagedWorktree      bool
-		}{string(raw), context.Worktree != nil}
-	}
+	data := struct {
+		WorkspaceContextJSON string
+		ManagedWorktree      bool
+	}{string(raw), context.Worktree != nil}
 	content, err := RenderPromptTemplate("workspace", AgentPrompts(m.AgentMode).WorkspaceTemplate, data)
 	if err != nil {
 		log.Errorf("render workspace prompt: %v", err)

@@ -34,7 +34,7 @@ func TestCodingConfigProjectSnapshot(t *testing.T) {
 		require.Equal(t, []string{primary, secondary}, parent.Coding.ProjectDirs())
 		require.Equal(t, []string{source, secondary}, parent.Coding.SourceProjectDirs())
 		require.Equal(t, "/artifacts", parent.Workdir)
-		materials := &PromptMaterials{OSArch: "linux/amd64", WorkingDir: "/artifacts"}
+		materials := &PromptMaterials{OSArch: "linux/amd64"}
 		ApplyAgentPromptContext(materials, parent)
 		promptBefore := materials.WorkspaceContext()
 		childOption := WithCodingConfig(parent.Coding)
