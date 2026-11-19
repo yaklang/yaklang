@@ -12,13 +12,20 @@ import (
 )
 
 // codeSource is a single JAR/WAR/EAR/ZIP archive or a local directory containing archives.
+//
+// It holds one filesystem that serves both the virtual tree and every read:
+//   - archive roots use JarFS. ReadDir lists entries and expands nested
+//     archives, ReadFile decompiles class entries and returns other entries
+//     raw, Stat reports nested archives as directories.
+//   - directory roots use ExpandedLocalFileSystem. It lists the local tree,
+//     expands nested archives and decompiles loose class files.
+//
+// One view means listing, /class and /export always agree on the content and
+// name of a bytecode entry.
 type codeSource struct {
 	rootPath    string
 	isDirectory bool
-	expandedFS  fi.FileSystem
-	// jarFS is set for archive roots. It owns the .class decompilation path;
-	// expandedFS only expands nested archives and serves non-class entries.
-	jarFS *javaclassparser.JarFS
+	fs          fi.FileSystem
 }
 
 func newCodeSource(rootPath string) (*codeSource, error) {
@@ -31,20 +38,17 @@ func newCodeSource(rootPath string) (*codeSource, error) {
 		return &codeSource{
 			rootPath:    rootPath,
 			isDirectory: true,
-			expandedFS:  javaclassparser.NewExpandedLocalFileSystem(),
+			fs:          javaclassparser.NewExpandedLocalFileSystem(),
 		}, nil
 	}
 	jarFS, err := javaclassparser.NewJarFSFromLocal(rootPath)
 	if err != nil {
 		return nil, err
 	}
-	// Share one ZipFS index between listing and decompilation.
-	expandedFS := javaclassparser.NewExpandedZipFS(jarFS.ZipFS, jarFS.ZipFS)
 	return &codeSource{
 		rootPath:    rootPath,
 		isDirectory: false,
-		expandedFS:  expandedFS,
-		jarFS:       jarFS,
+		fs:          jarFS,
 	}, nil
 }
 
@@ -73,32 +77,26 @@ func (cs *codeSource) resolveFSPath(p string) string {
 }
 
 func (cs *codeSource) listDirectory(relativeDir string) ([]fs.DirEntry, error) {
-	return cs.expandedFS.ReadDir(cs.resolveFSPath(relativeDir))
+	return cs.fs.ReadDir(cs.resolveFSPath(relativeDir))
 }
 
+// readFile returns the content of one entry. Bytecode entries are decompiled;
+// everything else, including nested archives, is read through the same
+// filesystem that produced the listing.
 func (cs *codeSource) readFile(relativePath string) ([]byte, error) {
-	if strings.HasSuffix(strings.ToLower(relativePath), ".class") {
-		return cs.readClassFile(relativePath)
+	key := cs.pathKey(relativePath)
+	if classPath := cs.sourceClassPath(key); classPath != "" {
+		key = classPath
 	}
-	return cs.expandedFS.ReadFile(cs.resolveFSPath(relativePath))
-}
-
-// readClassFile returns decompiled Java source for a .class entry. Archive roots
-// must go through JarFS: ExpandedZipFS returns the raw class bytes. Directory
-// roots keep absolute paths because resolveFSPath handles both forms.
-func (cs *codeSource) readClassFile(relativePath string) ([]byte, error) {
-	if !cs.isDirectory && cs.jarFS != nil {
-		return cs.jarFS.ReadFile(normalizeJarInternalPath(relativePath))
-	}
-	return cs.expandedFS.ReadFile(cs.resolveFSPath(relativePath))
+	return cs.fs.ReadFile(cs.resolveFSPath(key))
 }
 
 func (cs *codeSource) stat(relativePath string) (fs.FileInfo, error) {
-	return cs.expandedFS.Stat(cs.resolveFSPath(relativePath))
-}
-
-func (cs *codeSource) walkFS() fi.FileSystem {
-	return cs.expandedFS
+	key := cs.pathKey(relativePath)
+	if classPath := cs.sourceClassPath(key); classPath != "" {
+		key = classPath
+	}
+	return cs.fs.Stat(cs.resolveFSPath(key))
 }
 
 func (cs *codeSource) walkRoot() string {
