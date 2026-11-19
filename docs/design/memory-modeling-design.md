@@ -384,6 +384,7 @@ func LayoutFromStructDef(def *csource.StructDef) StructLayout
 ## 10. 验证计划
 
 - LowIR 样例覆盖：结构体字段读写、指针传递、数组下标、`p+i`、多维数组、堆分配/释放、泄漏、double free、UAF、释放后返回、越界、未初始化、结构体数组、指针数组、跨函数释放。
+- 正常用法与错误用法分列：源文件以 `normal-` / `error-` 前缀区分，LowIR 用 `kind` 注释头；覆盖矩阵与断言见 `common/yak/ssaapi/test/memory/README.md`。
 - 能用现有能力断言的：调用名、常量偏移、`add/mul` 链、`mem_N` 变量、函数边界。
 - 暂不能断言的：内存版本、字段敏感别名、边界判定、跨过程释放；测试标 `TODO(模型)`，并在 `common/yak/ssaapi/test/memory/README.md` 的统一索引中标注“未支持”。
 - 回归：`scripts/ssa-test.sh` 跑新目录、`common/yak/reify/...`、`common/yak/ssaapi/test/c`、`common/yak/ssaapi`。
