@@ -408,6 +408,11 @@ type anValue struct {
 	typId       int64
 	relationsMu sync.Mutex
 	userList    []int64
+	// userSet is built once userList grows past userSetIndexThreshold. Some
+	// values (shared member keys, the undefined value) collect millions of
+	// users, and the linear membership test made AddUser quadratic: 94% of the
+	// yaklang compile profile sat in slices.Index on this slice.
+	userSet *denseIDSet
 
 	memberPairs []memberPairRecord
 	ownerPairs  []ownerPairRecord
