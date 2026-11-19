@@ -26,6 +26,7 @@ import (
 
 type sampleMeta struct {
 	Name      string
+	Kind      string // normal, error
 	Class     string // leak, double-free, uaf, oob, uninit, ok
 	Expect    string // hit, clean
 	Supported string // structural, none
@@ -103,6 +104,8 @@ func parseMeta(t *testing.T, name, raw string) sampleMeta {
 		switch strings.TrimSpace(key) {
 		case "case":
 			meta.Name = value
+		case "kind":
+			meta.Kind = value
 		case "class":
 			meta.Class = value
 		case "expect":
@@ -209,6 +212,13 @@ func TestLowIRSamplesHaveMetadata(t *testing.T) {
 		name := filepath.Base(file)
 		meta := readSample(t, name)
 		require.NotEmpty(t, meta.Name, "%s: missing case", name)
+		require.Contains(t, []string{"normal", "error"}, meta.Kind, "%s", name)
+		if strings.HasPrefix(name, "normal-") {
+			require.Equal(t, "normal", meta.Kind, "%s: normal- prefix needs kind normal", name)
+		}
+		if strings.HasPrefix(name, "error-") {
+			require.Equal(t, "error", meta.Kind, "%s: error- prefix needs kind error", name)
+		}
 		require.Contains(t, []string{"leak", "double-free", "uaf", "oob", "uninit", "ok"}, meta.Class, "%s", name)
 		require.Contains(t, []string{"hit", "clean"}, meta.Expect, "%s", name)
 		require.Contains(t, []string{"structural", "none"}, meta.Supported, "%s", name)
@@ -226,7 +236,7 @@ func TestLowIRSamplesConvert(t *testing.T) {
 }
 
 func TestLowIRStructFieldAccess(t *testing.T) {
-	program, meta := loadSample(t, "struct-field-read-write.lowir")
+	program, meta := loadSample(t, "normal-struct-field-read-write.lowir")
 	require.Equal(t, "ok", meta.Class)
 	facts := programFacts(program, "struct_field")
 	require.Equal(t, 1, facts.countCall("malloc"))
@@ -239,7 +249,7 @@ func TestLowIRStructFieldAccess(t *testing.T) {
 }
 
 func TestLowIRStructPointerPass(t *testing.T) {
-	program, meta := loadSample(t, "struct-pointer-pass.lowir")
+	program, meta := loadSample(t, "normal-struct-pointer-pass.lowir")
 	require.Equal(t, "ok", meta.Class)
 	callee := programFacts(program, "init_node")
 	require.True(t, callee.hasConst(8), "callee field offset missing: %v", callee.Consts)
@@ -254,7 +264,7 @@ func TestLowIRStructPointerPass(t *testing.T) {
 }
 
 func TestLowIRArrayAccess(t *testing.T) {
-	readProgram, readMeta := loadSample(t, "array-index-read.lowir")
+	readProgram, readMeta := loadSample(t, "normal-array-index-read.lowir")
 	require.Equal(t, "ok", readMeta.Class)
 	read := programFacts(readProgram, "array_read")
 	require.True(t, read.hasConst(4), "element size missing: %v", read.Consts)
@@ -262,7 +272,7 @@ func TestLowIRArrayAccess(t *testing.T) {
 	require.Equal(t, 1, read.Adds)
 	require.NotEmpty(t, read.LoadMarkers)
 
-	writeProgram, writeMeta := loadSample(t, "array-index-write.lowir")
+	writeProgram, writeMeta := loadSample(t, "normal-array-index-write.lowir")
 	require.Equal(t, "ok", writeMeta.Class)
 	write := programFacts(writeProgram, "array_write")
 	require.True(t, write.hasConst(4))
@@ -275,7 +285,7 @@ func TestLowIRArrayAccess(t *testing.T) {
 }
 
 func TestLowIRPointerArithmetic(t *testing.T) {
-	program, meta := loadSample(t, "array-pointer-arith.lowir")
+	program, meta := loadSample(t, "normal-array-pointer-arith.lowir")
 	require.Equal(t, "ok", meta.Class)
 	facts := programFacts(program, "pointer_arith")
 	require.True(t, facts.hasConst(4), "p+1 must keep the 4-byte step: %v", facts.Consts)
@@ -286,7 +296,7 @@ func TestLowIRPointerArithmetic(t *testing.T) {
 }
 
 func TestLowIRMultidimArray(t *testing.T) {
-	program, meta := loadSample(t, "array-multidim.lowir")
+	program, meta := loadSample(t, "normal-array-multidim.lowir")
 	require.Equal(t, "ok", meta.Class)
 	facts := programFacts(program, "matrix_read")
 	require.True(t, facts.hasConst(16), "row stride missing: %v", facts.Consts)
@@ -308,15 +318,15 @@ func TestLowIRHeapLifecycle(t *testing.T) {
 		loads    int
 		returns  int
 	}{
-		{"heap-malloc-free.lowir", "ok", "heap_ok", 1, 1, 0, 1},
-		{"heap-leak.lowir", "leak", "heap_leak", 1, 0, 0, 1},
-		{"heap-leak-negative.lowir", "ok", "heap_no_leak", 1, 1, 0, 1},
-		{"heap-double-free.lowir", "double-free", "heap_double_free", 1, 2, 0, 1},
-		{"heap-double-free-negative.lowir", "ok", "heap_single_free", 1, 1, 0, 1},
-		{"heap-use-after-free.lowir", "uaf", "heap_uaf", 1, 1, 0, 1},
-		{"heap-use-after-free-negative.lowir", "ok", "heap_no_uaf", 1, 1, 0, 1},
-		{"heap-return-after-free.lowir", "uaf", "heap_return_after_free", 1, 1, 0, 1},
-		{"heap-return-after-free-negative.lowir", "ok", "return_value_after_release", 1, 1, 0, 1},
+		{"normal-heap-malloc-free.lowir", "ok", "heap_ok", 1, 1, 0, 1},
+		{"error-heap-leak.lowir", "leak", "heap_leak", 1, 0, 0, 1},
+		{"normal-heap-leak.lowir", "ok", "heap_no_leak", 1, 1, 0, 1},
+		{"error-heap-double-free.lowir", "double-free", "heap_double_free", 1, 2, 0, 1},
+		{"normal-heap-double-free.lowir", "ok", "heap_single_free", 1, 1, 0, 1},
+		{"error-heap-use-after-free.lowir", "uaf", "heap_uaf", 1, 1, 0, 1},
+		{"normal-heap-use-after-free.lowir", "ok", "heap_no_uaf", 1, 1, 0, 1},
+		{"error-heap-return-after-free.lowir", "uaf", "heap_return_after_free", 1, 1, 0, 1},
+		{"normal-heap-return-after-free.lowir", "ok", "return_value_after_release", 1, 1, 0, 1},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.file, func(t *testing.T) {
@@ -333,7 +343,7 @@ func TestLowIRHeapLifecycle(t *testing.T) {
 		})
 	}
 
-	program, meta := loadSample(t, "heap-new-delete.lowir")
+	program, meta := loadSample(t, "normal-heap-new-delete.lowir")
 	require.Equal(t, "ok", meta.Class)
 	facts := programFacts(program, "heap_new_delete")
 	require.Equal(t, 1, facts.countCall("_Znwm"))
@@ -348,9 +358,9 @@ func TestLowIROutOfBounds(t *testing.T) {
 		loads    int
 		offset   int64
 	}{
-		{"array-oob-read.lowir", "oob", "array_oob_read", 1, 32},
-		{"array-oob-write.lowir", "oob", "array_oob_write", 0, 32},
-		{"array-oob-negative.lowir", "ok", "array_in_bounds", 1, 8},
+		{"error-array-oob-read.lowir", "oob", "array_oob_read", 1, 32},
+		{"error-array-oob-write.lowir", "oob", "array_oob_write", 0, 32},
+		{"normal-array-oob.lowir", "ok", "array_in_bounds", 1, 8},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.file, func(t *testing.T) {
@@ -369,7 +379,7 @@ func TestLowIROutOfBounds(t *testing.T) {
 }
 
 func TestLowIRUninitializedRead(t *testing.T) {
-	program, meta := loadSample(t, "uninit-read.lowir")
+	program, meta := loadSample(t, "error-uninit-read.lowir")
 	require.Equal(t, "uninit", meta.Class)
 	facts := programFacts(program, "uninit_read")
 	require.NotEmpty(t, facts.LoadMarkers, "load from an unset stack slot must stay visible")
@@ -377,7 +387,7 @@ func TestLowIRUninitializedRead(t *testing.T) {
 	// TODO(模型): the converter has no store-before-load check, and the stack
 	// slot is not an object with an initialization state.
 
-	safeProgram, safeMeta := loadSample(t, "uninit-read-negative.lowir")
+	safeProgram, safeMeta := loadSample(t, "normal-uninit-read.lowir")
 	require.Equal(t, "ok", safeMeta.Class)
 	safeFacts := programFacts(safeProgram, "initialized_read")
 	require.Empty(t, safeFacts.LoadMarkers, "store before load must resolve the value")
@@ -388,7 +398,7 @@ func TestLowIRUninitializedRead(t *testing.T) {
 }
 
 func TestLowIRStructAndPointerArrays(t *testing.T) {
-	structProgram, structMeta := loadSample(t, "struct-array.lowir")
+	structProgram, structMeta := loadSample(t, "normal-struct-array.lowir")
 	require.Equal(t, "ok", structMeta.Class)
 	structFacts := programFacts(structProgram, "struct_array")
 	require.True(t, structFacts.hasConst(16), "element size missing: %v", structFacts.Consts)
@@ -397,7 +407,7 @@ func TestLowIRStructAndPointerArrays(t *testing.T) {
 	require.Equal(t, 1, structFacts.Adds)
 	require.Empty(t, structFacts.LoadMarkers, "store before load must resolve the value")
 
-	pointerProgram, pointerMeta := loadSample(t, "pointer-array.lowir")
+	pointerProgram, pointerMeta := loadSample(t, "normal-pointer-array.lowir")
 	require.Equal(t, "ok", pointerMeta.Class)
 	pointerFacts := programFacts(pointerProgram, "pointer_array")
 	require.True(t, pointerFacts.hasConst(24), "pointer array size missing: %v", pointerFacts.Consts)
@@ -411,7 +421,7 @@ func TestLowIRStructAndPointerArrays(t *testing.T) {
 }
 
 func TestLowIRCrossFunctionFree(t *testing.T) {
-	program, meta := loadSample(t, "cross-function-free.lowir")
+	program, meta := loadSample(t, "normal-cross-function-free.lowir")
 	require.Equal(t, "ok", meta.Class)
 	callee := programFacts(program, "release_owner")
 	require.Equal(t, 1, callee.countCall("free"))
@@ -421,7 +431,7 @@ func TestLowIRCrossFunctionFree(t *testing.T) {
 	require.Equal(t, 0, caller.countCall("free"))
 	// TODO(模型): the callee's free is not propagated to the caller's object.
 
-	missingProgram, missingMeta := loadSample(t, "cross-function-free-missing.lowir")
+	missingProgram, missingMeta := loadSample(t, "error-cross-function-free-missing.lowir")
 	require.Equal(t, "leak", missingMeta.Class)
 	missingCallee := programFacts(missingProgram, "observe_owner")
 	require.Equal(t, 0, missingCallee.countCall("free"))
@@ -433,7 +443,7 @@ func TestLowIRCrossFunctionFree(t *testing.T) {
 }
 
 func TestLowIRSyntaxFlow(t *testing.T) {
-	program, _ := loadSample(t, "array-oob-read.lowir")
+	program, _ := loadSample(t, "error-array-oob-read.lowir")
 	wrapped := ssaapi.NewProgram(program, nil)
 
 	result, err := wrapped.SyntaxFlowWithError(`*?{opcode:const && have:'32'} as $index`)

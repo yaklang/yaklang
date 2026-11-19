@@ -1,0 +1,17 @@
+# case: normal-alias
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# note: q = p + 0 aliases p; the store through p must be visible through q
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function alias @ 0x3500
+block b1 @ 0x3500
+  0x3500  v1:ptr64 = call @malloc, 0x8 [call, may_trap]
+  0x3501  v2:ptr64 = add v1, 0x0
+  0x3502  store v1, 0x21 [write_memory]
+  0x3503  v3:i32 = load v2 [read_memory]
+  0x3504  call @free, v1 [call, may_trap]
+  0x3505  return v3
