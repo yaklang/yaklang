@@ -36,6 +36,21 @@ const (
 
 // compileUnitExecutionBatch is a contiguous run of SCCs from the unit plan that
 // the engine compiles in one pass before flushing.
+//
+// Lifecycle of one batch (ssa_compile_fs.go, the loop over buildCompileUnitExecutionBatches):
+//  1. the files of every unit in the batch are handed to GetFileHandler, which
+//     builds one parser pool for the batch (ssa_compile_utils.go);
+//  2. prehandleBatchEnv.consume runs the pre-handlers and the inline build;
+//  3. the body build runs on the units of the batch;
+//  4. compileBatchCleanup flushes the batch and releases what it can.
+//
+// The ANTLR lexer/parser caches live in the per-worker state created by
+// antlrASTParseWorker.initWorker, so they belong to step 1 and die with the
+// pool when the batch's file channel is drained. Nothing carries a DFA across
+// batches today; a parser cache therefore never outlives one batch, which is
+// why the answer to "the parse cache is still holding memory" is to look at
+// the in-batch reset budget (antlrCacheResetEveryBytes) and at the AST window,
+// not at a missing release at the end of the batch.
 type compileUnitExecutionBatch struct {
 	startSCC int
 	endSCC   int

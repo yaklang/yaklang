@@ -476,6 +476,12 @@ func (p *antlrASTParseWorker) parseFileAST(path string, source string, store *ut
 	return ast, err
 }
 
+// GetFileHandler parses every file of one batch and streams the ASTs to the
+// caller. The parser pool is created here, once per batch: each worker gets its
+// own ssa.AntlrCache (see antlrASTParseWorker.initWorker), the cache is reset
+// once the worker has parsed antlrCacheResetEveryBytes of source, and the whole
+// pool becomes unreachable as soon as the returned channel is drained and this
+// function's goroutines exit. No state is kept between batches.
 func (c *Config) GetFileHandler(
 	filesystem filesys_interface.FileSystem,
 	preHandlerFiles []string,
