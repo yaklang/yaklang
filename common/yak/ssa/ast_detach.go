@@ -39,4 +39,5 @@ func ReleaseASTRoot(node any) {
 		return
 	}
 	DetachASTRootChildren(tree)
+	antlr4util.DropParserTreeChildren(tree)
 }

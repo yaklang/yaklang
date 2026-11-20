@@ -82,6 +82,25 @@ func DetachParserNode[T antlr.Tree](node T) T {
 }
 
 // DetachParserTreeChildren applies DetachParserNode to a root's direct children.
+// childReleaser is implemented by the yaklang ANTLR fork: a parser rule
+// context can drop its child subtrees while a walk is still in progress.
+type childReleaser interface {
+	ReleaseChildren()
+}
+
+// DropParserTreeChildren releases every child subtree of root. It runs after
+// the last visitor has consumed the file, so nothing can walk the tree again;
+// dropping the links lets the nodes and their tokens be collected before the
+// batch ends instead of at the next GC after the whole batch.
+func DropParserTreeChildren(root antlr.Tree) {
+	if root == nil || isTypedNil(root) {
+		return
+	}
+	if releaser, ok := root.(childReleaser); ok {
+		releaser.ReleaseChildren()
+	}
+}
+
 func DetachParserTreeChildren(root antlr.Tree) {
 	if root == nil || isTypedNil(root) {
 		return
