@@ -148,7 +148,7 @@ func cachedFinishedFunction(inst Instruction) *Function {
 		return nil
 	}
 	fn := cached.GetCachedFunc()
-	if fn == nil || !fn.IsFinished() {
+	if fn == nil || (!fn.IsFinished() && !fn.IsCompileSealed()) {
 		return nil
 	}
 	return fn
@@ -186,7 +186,7 @@ func shouldDelayInstructionEviction(inst Instruction) bool {
 	}
 	if fg, ok := inst.(funGetter); ok {
 		if fn := fg.GetCachedFunc(); fn != nil {
-			return !fn.IsFinished()
+			return !fn.IsFinished() && !fn.IsCompileSealed()
 		}
 	}
 	// No cached function pointer available without re-entering the cache mutex.

@@ -1,0 +1,59 @@
+package ssa
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+)
+
+// TestSealCompileUnitsMarksLibraryFunctions checks that sealing a compile unit
+// marks the unfinished functions of the owning library. Go package functions
+// never reach finished during a compile, so this flag is what makes their
+// boundary values evictable.
+func TestSealCompileUnitsMarksLibraryFunctions(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+	prog := newProgramWithTTL(programName, 20*time.Millisecond, ProgramCacheDBWrite, filesys.NewVirtualFs())
+
+	lib := prog.EnsureLibraryForCompileUnit("lib/pkg")
+	require.NotNil(t, lib)
+	builder := lib.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	require.NotNil(t, builder)
+	fn := builder.Function
+	require.False(t, fn.IsFinished())
+	require.False(t, fn.IsCompileSealed())
+
+	require.Equal(t, 1, prog.SealCompileUnits([]string{"lib/pkg"}))
+	require.True(t, fn.IsCompileSealed())
+	// Sealing twice must not report new functions.
+	require.Equal(t, 0, prog.SealCompileUnits([]string{"lib/pkg"}))
+}
+
+// TestSealedBoundaryValueEvictable pins the release decision: a parameter
+// member stays while its unit is open, and becomes evictable once the unit is
+// sealed and the row is persisted.
+func TestSealedBoundaryValueEvictable(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+	prog := newProgramWithTTL(programName, 20*time.Millisecond, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	require.NotNil(t, builder)
+
+	param := builder.NewParam("receiver")
+	member := builder.NewParameterMember("field", param, builder.EmitConstInst("key"))
+	require.NotNil(t, member)
+
+	require.False(t, sealedBoundaryValueEvictable(member, false), "an unsaved row can never be evicted")
+	require.False(t, sealedBoundaryValueEvictable(member, true), "an open unit keeps the member resident")
+
+	builder.Function.markCompileSealed()
+	require.True(t, sealedBoundaryValueEvictable(member, true), "a sealed unit releases persisted members")
+	require.False(t, sealedBoundaryValueEvictable(member, false), "sealing must not drop an unsaved row")
+
+	// Non-boundary values follow the ordinary spill path, not this decision.
+	require.False(t, sealedBoundaryValueEvictable(builder.EmitConstInst("plain"), true))
+}

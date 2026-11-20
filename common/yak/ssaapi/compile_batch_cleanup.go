@@ -80,6 +80,15 @@ func (task compileBatchCleanup) run() error {
 		// Otherwise the block leaves the resident map while Parameter.block
 		// still owns the scope, and the version maps stay until the process ends.
 		task.program.DetachFinishedFunctionBodyScopes()
+		// The units of this batch are fully built, so no later batch can emit
+		// into their functions. Sealing lets the store evict their persisted
+		// parameters and parameter members instead of pinning them until the
+		// program closes. Go package functions never reach finished during the
+		// compile, and on the yaklang self-scan those boundary values are 91%
+		// of the live instruction heap.
+		if sealed := task.program.SealCompileUnits(task.unitKeys); sealed > 0 {
+			log.Infof("[ssa-release] batch=%d/%d sealed_functions=%d units=%d", task.batchIndex+1, task.batchCount, sealed, len(task.unitKeys))
+		}
 		if !task.incremental {
 			task.program.Cache.FlushCompileUnit(strings.Join(task.unitKeys, ","))
 		}

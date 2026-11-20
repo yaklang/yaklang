@@ -434,6 +434,12 @@ type Function struct {
 	isMethod   bool
 	methodName string
 
+	// compileSealed is set by Program.SealCompileUnits once the batch that
+	// owns this function's compile unit has finished building. From then on
+	// the instruction store may evict the function's persisted boundary
+	// values and reload them from the database on demand.
+	compileSealed atomic.Bool
+
 	// Type
 	typeMu sync.RWMutex
 	Type   *FunctionType

@@ -420,7 +420,19 @@ func (s *instructionStore) TrackFunctionFinish(function *Function) {
 }
 
 func (s *instructionStore) releaseSavedAnonymousInstruction(id int64, inst Instruction) {
-	if shouldKeepCompileUnitBoundaryResident(inst) || shouldDelayInstructionEviction(inst) || !s.isPersisted(id) {
+	if shouldKeepCompileUnitBoundaryResident(inst) {
+		// A sealed unit will never be emitted into again. Its parameters and
+		// parameter members are the bulk of the live heap, so once the row is
+		// persisted the object can go and be reloaded by id.
+		if s == nil || s.residentCache == nil || !sealedBoundaryValueEvictable(inst, s.isPersisted(id)) {
+			return
+		}
+		if s.residentCache.DeleteClean(id) {
+			s.residentReleased.Inc()
+		}
+		return
+	}
+	if shouldDelayInstructionEviction(inst) || !s.isPersisted(id) {
 		return
 	}
 	// Scopes keep concrete named values during lazy and cross-unit builds.
@@ -457,10 +469,70 @@ func (s *instructionStore) Flush(onComplete ...func()) {
 	case s.residentCache != nil:
 		if err := s.residentCache.Flush(false); err != nil {
 			log.Errorf("flush resident instructions failed: %v", err)
-		} else if callback != nil {
-			callback()
+		} else {
+			s.evictSealedBoundaryResident()
+			if callback != nil {
+				callback()
+			}
 		}
 	}
+}
+
+// sealedBoundaryValueEvictable reports whether a boundary value may leave the
+// resident map. A boundary value stays while its function can still be emitted
+// into; once the owning compile unit is sealed, the persisted row is the source
+// of truth and the object is reloadable by id.
+func sealedBoundaryValueEvictable(inst Instruction, persisted bool) bool {
+	if utils.IsNil(inst) || !persisted {
+		return false
+	}
+	if !shouldKeepCompileUnitBoundaryResident(inst) {
+		return false
+	}
+	// Only an explicitly sealed unit may release a boundary value. A merely
+	// finished function keeps them: a deferred build or a cross-unit lookup can
+	// still bind to the original object, which is why the old behaviour pinned
+	// them through TTL.
+	fg, ok := inst.(interface{ GetCachedFunc() *Function })
+	if !ok {
+		return false
+	}
+	fn := fg.GetCachedFunc()
+	if fn == nil || !fn.IsCompileSealed() {
+		return false
+	}
+	return !shouldDelayInstructionEviction(inst)
+}
+
+// evictSealedBoundaryResident drops boundary values that belong to a sealed
+// unit and are already in the database. Until the unit is sealed the store must
+// keep them: a later batch of the same unit may still bind to the object. After
+// sealing the row is the source of truth and GetInstruction reloads it.
+func (s *instructionStore) evictSealedBoundaryResident() int {
+	if s == nil || s.residentCache == nil {
+		return 0
+	}
+	ids := make([]int64, 0, 1024)
+	s.residentCache.ForEach(func(id int64, inst Instruction) bool {
+		if inst == nil || !shouldKeepCompileUnitBoundaryResident(inst) {
+			return true
+		}
+		if !sealedBoundaryValueEvictable(inst, s.isPersisted(id)) {
+			return true
+		}
+		ids = append(ids, id)
+		return true
+	})
+	released := 0
+	for _, id := range ids {
+		if s.residentCache.DeleteClean(id) {
+			released++
+		}
+	}
+	if released > 0 {
+		s.residentReleased.Add(int64(released))
+	}
+	return released
 }
 
 // FlushSaver drains the async save pipeline (marshal→saver) without
