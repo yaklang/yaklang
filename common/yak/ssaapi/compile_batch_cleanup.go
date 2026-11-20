@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -39,6 +40,13 @@ func (task compileBatchCleanup) releaseBuiltBodies() {
 	task.program.Cache.FlushInstructionSaver()
 	task.program.ReleasePersistedOrdinaryValues()
 	task.program.ReleaseSettledIndexes()
+}
+
+// releaseMemberTablesEnabled keeps the member-table release opt-in until the
+// analysis gate proves it does not change results: GetAllVariables rebuilds
+// from ir_offsets, which is more expensive than the resident map.
+func releaseMemberTablesEnabled() bool {
+	return strings.TrimSpace(os.Getenv("YAK_SSA_RELEASE_MEMBERS")) == "1"
 }
 
 func (task compileBatchCleanup) run() error {
@@ -93,6 +101,11 @@ func (task compileBatchCleanup) run() error {
 		flushInst2 := step()
 		task.program.ReleasePersistedOrdinaryValues()
 		releaseOrdinary := step()
+		if releaseMemberTablesEnabled() {
+			if released := task.program.ReleaseFinishedMemberTables(); released > 0 {
+				log.Infof("[ssa-release] batch=%d/%d member_tables=%d", task.batchIndex+1, task.batchCount, released)
+			}
+		}
 		task.program.ReleaseSettledIndexes()
 		releaseIndex := step()
 		task.program.CheckMemoryPressure(task.batchIndex+1, task.batchCount)

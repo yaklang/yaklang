@@ -151,6 +151,37 @@ func SaveIrOffsetBatch(db *gorm.DB, items []*IrOffset) error {
 	return nil
 }
 
+// GetOffsetVariableNames lists the member names a value persisted. It is the
+// rebuild source for a released member table: the names live in ir_offsets, so
+// nothing has to stay resident to answer GetAllVariables later.
+func GetOffsetVariableNames(valueID int64, programName string) []string {
+	if valueID <= 0 {
+		return nil
+	}
+	db := GetDB()
+	if db == nil {
+		return nil
+	}
+	pid := ResolveProgramID(db, programName)
+	query := bindSQLPlaceholdersDB(db,
+		`SELECT DISTINCT variable_name FROM `+TableIrOffsets+
+			` WHERE program_id = ? AND value_id = ? AND deleted_at IS NULL AND variable_name <> ''`)
+	rows, err := db.Raw(query, pid, valueID).Rows()
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
 func GetOffsetByVariable(name string, valueID int64, programName string) []*IrOffset {
 	if rows, ok := cachedOffsetsByVariable(programName, name, valueID); ok {
 		return rows

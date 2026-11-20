@@ -322,6 +322,11 @@ type Program struct {
 
 	Cache *ProgramCache
 
+	// memberTables queues values that own a member table for release at the
+	// next batch barrier, after their rows are persisted.
+	memberTablesMu sync.Mutex
+	memberTables   []*anValue
+
 	finished           bool
 	deferredBuildsMu   sync.Mutex
 	deferredBuilds     *omap.OrderedMap[string, *deferredBuildTask]

@@ -419,6 +419,8 @@ type anValue struct {
 
 	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
 	variablesOnce sync.Once
+	// memberTableTracked marks the value as queued for member-table release.
+	memberTableTracked bool
 
 	// mask is a map, key is variable name, value is variable value
 	// it record the variable is masked by closure function or some scope changed
@@ -619,9 +621,31 @@ func (a *anValue) GetLastVariable() *Variable {
 func (a *anValue) GetAllVariables() map[string]*Variable {
 	variablesMap := a.getVariablesMap()
 	if variablesMap == nil {
+		// A released table is rebuilt from the offsets the value persisted.
+		if a.IsFromDB() {
+			rebuilt := make(map[string]*Variable)
+			for _, name := range a.variableNamesFromDB() {
+				v := GetVariableFromDB(a.GetId(), name, a.getProgramNameForVariables())
+				RestoreVariableFinish(v)
+				if v != nil {
+					rebuilt[name] = v
+				}
+			}
+			if len(rebuilt) > 0 {
+				return rebuilt
+			}
+		}
 		return make(map[string]*Variable)
 	}
 	return variablesMap.GetMap()
+}
+
+// getProgramNameForVariables resolves the owner name used by the offset table.
+func (a *anValue) getProgramNameForVariables() string {
+	if prog := a.GetProgram(); prog != nil {
+		return prog.GetProgramName()
+	}
+	return ""
 }
 
 func (a *anValue) AddVariable(v *Variable) {
@@ -631,6 +655,10 @@ func (a *anValue) AddVariable(v *Variable) {
 	}
 	name := v.GetName()
 	m := a.getVariablesMap(true)
+	if a.prog != nil && !a.memberTableTracked {
+		a.memberTableTracked = true
+		a.prog.registerMemberTable(a)
+	}
 	if existing, ok := m.Get(name); ok {
 		if existing == v {
 			return
