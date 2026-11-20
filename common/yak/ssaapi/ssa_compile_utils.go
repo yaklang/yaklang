@@ -476,6 +476,44 @@ func (p *antlrASTParseWorker) parseFileAST(path string, source string, store *ut
 	return ast, err
 }
 
+var (
+	antlrCacheReuseOnce   sync.Once
+	antlrCacheReuseCached bool
+)
+
+// antlrCacheReuseEnabled controls whether the parser caches of one worker slot
+// survive the batch boundary. A fresh cache per batch made every batch re-learn
+// the grammar: on the yaklang self-scan the ANTLR runtime allocated ~220GB of
+// prediction objects, half of the whole run. YAK_ANTLR_CACHE_REUSE=0 restores
+// the old behaviour for A/B measurement.
+func antlrCacheReuseEnabled() bool {
+	antlrCacheReuseOnce.Do(func() {
+		antlrCacheReuseCached = strings.TrimSpace(os.Getenv("YAK_ANTLR_CACHE_REUSE")) != "0"
+	})
+	return antlrCacheReuseCached
+}
+
+// parseWorkerStore hands each parse worker of a batch the cache of the same
+// worker slot from the previous batch. FilesHandler starts exactly
+// `concurrency` workers per batch, and batches run one after another, so a
+// worker slot is only ever busy in one goroutine; round-robin over the pool
+// therefore never shares a cache between two live parsers.
+func (c *Config) parseWorkerStore(parser *antlrASTParseWorker) *utils.SafeMap[any] {
+	if !antlrCacheReuseEnabled() {
+		return parser.initWorker()
+	}
+	c.parseStoreMu.Lock()
+	defer c.parseStoreMu.Unlock()
+	if n := len(c.parseStores); n > 0 {
+		i := c.parseStoreNext % n
+		c.parseStoreNext++
+		return c.parseStores[i]
+	}
+	store := parser.initWorker()
+	c.parseStores = append(c.parseStores, store)
+	return store
+}
+
 // GetFileHandler parses every file of one batch and streams the ASTs to the
 // caller. The parser pool is created here, once per batch: each worker gets its
 // own ssa.AntlrCache (see antlrASTParseWorker.initWorker), the cache is reset
@@ -514,7 +552,7 @@ func (c *Config) GetFileHandler(
 		return parser.parseFileAST(path, utils.UnsafeBytesToString(content), store)
 	}
 	initWorker := func() *utils.SafeMap[any] {
-		return parser.initWorker()
+		return c.parseWorkerStore(parser)
 	}
 	concurrency := int(c.GetCompileConcurrency())
 	astBuildWindow := c.resolveASTBuildWindow(concurrency)

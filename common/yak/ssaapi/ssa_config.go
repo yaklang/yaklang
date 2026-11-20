@@ -18,6 +18,13 @@ import (
 type ProcessFunc func(msg string, process float64)
 
 type Config struct {
+	// parseStores keeps one parser store per parse worker slot so the grammar
+	// caches survive the batch boundary instead of being rebuilt by every
+	// batch. See Config.parseWorkerStore.
+	parseStoreMu   sync.Mutex
+	parseStores    []*utils.SafeMap[any]
+	parseStoreNext int
+
 	*ssaconfig.Config // config
 
 	// language
