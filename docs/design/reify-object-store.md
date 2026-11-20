@@ -20,10 +20,10 @@
    真正贵的是 facts（10–26 分钟）与逐函数转换（约占单函数成本 41%）。
    LowIR 文本有可用的 `lowirtext.Parse`，可以按函数回读；
    SSA 二进制 codec 完成后，才能用 SSA 对象替代 LowIR 做分析基座。
-4. **SSA 与源码之间加一层 HIR（方案 B）。**
-   控制流结构化、变量命名、类型与内存视图在 HIR 做一次，C/Go/Python 只做
-   emitter。当前 C 渲染器把结构化和 `uint64_t` 文本混在一起；新增语言会复制
-   `structure.go`（789 行）与 `ssa2source.go`（1310 行）的大部分逻辑。
+4. **SSA 与源码之间加一层 HIR（方案 B），HIR 只从 SSA 构建。**
+   SSA 负责内存抽象与分析；HIR 负责 if/loop/try 等语言中立结构、变量与类型。
+   C/Go/Python 只做 emitter。当前 C 渲染器把结构化和 `uint64_t` 文本混在一起；
+   新增语言会复制 `structure.go`（789 行）与 `ssa2source.go`（1310 行）的大部分逻辑。
 5. **对象库对本仓库的“二进制大项目测试”分支价值最大**，绝对收益来自
    60k–250k 函数的重复转换；`re-compile-vertify` 在流程形态上最需要按函数
    比对，但它的 testcase 只有 KB 级，绝对时间收益小。
@@ -101,7 +101,7 @@ task/buf 的 30 分钟超时同样由 facts 轮次 + 逐函数转换主导，不
 | L3 ssair text | 现有 `ssairtext` 输出 | 仅格式化 | 不存 | 只用于展示；实测不能回读成 Program |
 | L4 facts | 跨函数摘要（返回类型、参数数、void、调用边） | 10–26 min | 存 | 最贵的派生数据，必须缓存 |
 | L4 source | 每函数源码文本 | 58% 单函数成本 | 存 | 渲染缓存；秒开 |
-| L5 hir | 语言中立结构化 IR | 结构化成本 | 可选 | 多语言 emitter 的共享层（§8） |
+| L5 hir | 语言中立结构化 IR（只从 SSA 派生） | 结构化成本 | 可选 | 多语言 emitter 的共享层（§8） |
 | idx | pack 偏移索引、catalog 索引 | 扫 pack | 不存 | 纯索引，可重建 |
 
 “不存”的判定只有两条：
@@ -623,10 +623,11 @@ codec 未完成时，v0 只能复用 LowIR：存 LowIR，回读后重新转换�
   语言中立的程序结构。
 - struct-recover 分支的 `csource`（约 5,800 行）另有一套 C 专用 Model，
   从 LowIR 直接生成 C；两套 C 渲染器已经出现重复。
-- struct-recover 的 `ssamachine` 保存了 SSA 转换时折叠掉的内存访问
-  （`Effects`：Load/Store 的地址、宽度、符号）与 frame（CFA/SP/FP）。
-  这是 HIR 内存层的现成输入；当前只有 C emitter 消费它，第二套 emitter
-  会重复实现同一层映射。
+- struct-recover 的 `ssamachine` 是分支内的临时 side table，保存 SSA 转换时
+  折叠掉的内存访问与 frame。它证明内存事实目前没有进入 SSA 本体；目标是把
+  这些分析下沉到 SSA 的内存抽象，HIR 不再直接消费 side table。
+- 因此 HIR 的构建接口只接收 SSA。LowIR、`ssamachine`、`csource` 的 Model
+  都不进入 HIR。
 
 这是典型的方案 A：SSA → 目标语言文本，结构化与格式化耦合。
 
@@ -639,9 +640,10 @@ codec 未完成时，v0 只能复用 LowIR：存 LowIR，回读后重新转换�
 
 **B. SSA → HIR → 各语言 emitter**
 
-HIR 保存：函数、参数、变量、结构化控制流树、类型、内存操作、调用。
-每种语言只做 HIR → 文本，加一个语言 profile（类型拼写、运行时函数、
-GC/所有权策略）。
+HIR 保存：函数、参数、变量、结构化控制流树（if/loop/try/switch）、类型、
+内存引用、调用。内存不再以机器 load/store 出现，而是 SSA 内存分析给出的
+对象/区域/路径；每种语言只做 HIR → 文本，加一个语言 profile（类型拼写、
+运行时函数、GC/所有权策略）。
 
 ### 8.3 五个问题
 
@@ -657,39 +659,53 @@ GC/所有权策略）。
 - switch：SSA 里是连续比较链；在 HIR 做一次 switch 恢复，三种语言都能输出。
 - 不可归约 CFG：HIR 保留 `Dispatch{State, Cases}`（状态机），C 可输出
   goto，Go/Python 输出循环 + switch。不要在各自 emitter 里各写一套。
-- 异常：二进制里没有源码级异常边；C++/Go/Rust 的 unwind 在 SSA 里表现为
-  调用/abort。HIR 只给调用加 `MayUnwind` 标记，不引入 try/except 节点。
-  Python emitter 可在有 unwind 表时把标记降成 try/except；C/Go 降成
-  错误返回或 panic。若将来要支持异常语义，再在 HIR 加 `Try` 节点，
-  由 profile 决定是否使用。
+- try：异常也属于控制流。SSA 的异常边、throws、defer/cleanup 信息在 HIR
+  恢复成统一的 `Try{Body, Catch[], Finally}`；没有异常边的调用保持普通
+  `Call`。C 没有 try，emitter 降成错误返回、goto cleanup 或 setjmp；
+  Go 降成 panic/recover；Python 直接输出 try/except/finally。语义在 HIR
+  保留，语法由 emitter 决定。
 
-结论：结构化只在 HIR 做一次，三种语言共用；异常是“边属性”，不是结构化
-节点，避免 C 被 Python 的异常模型绑架。
+结构恢复的质量标准：
+
+- 优先恢复 `if/else`，不要保留裸条件跳转。
+- 优先恢复 `for/while`，不要保留 label + goto。
+- 连续比较链恢复成 `switch`；不要留成一串 `if`。
+- 有异常边/throws/defer 时恢复 `Try{Body, Catch, Finally}`；没有就保持
+  普通 `Call`，不伪造 try。
+- 多出口、提前 return、break/continue 要落在正确层级；不能靠重复尾部
+  代码绕过结构化。
+- 结构化失败时降级为 `Dispatch`，不生成错误结构。
+
+结论：if/loop/switch/try 都在 HIR 从 SSA 的 CFG 与异常边恢复一次，
+三种语言共用结构；emitter 只做语法降级。
 
 #### 2）内存模型差异在哪一层消解
 
-分两层：
+HIR 不保存机器地址、宽度、字节序，也不出现机器 load/store。内存抽象在 SSA
+层完成，HIR 只消费分析结果：
 
-- **HIR 保留机器事实**：`Load{Addr, Bits, Signed, Endian}`、`Store`、
-  `Memcpy`、`Alloc{Size, Align}`、`PtrAdd`、`Field{Offset}`、`Index`。
-  这些是反编译的 ground truth，不能提前消解。
-- **HIR 类型层**：`Type{Int(Width,Signed), Float, Ptr(Elem), Array(Elem,Len),
-  Struct(Fields), Func}`，来自 DWARF 或推断。
+- **SSA 内存分析负责**：地址/偏移、宽度、符号、别名、栈槽与全局区分、
+  结构体字段与数组步长、读写集合。
+- **HIR 只看到语言中立的内存引用**：`MemRef{Base, Path, Type}`。
+  `Path` 是字段/索引路径，`Base` 是 SSA 内存对象或变量。
+  读是 `MemRef` 表达式，写是 `Assign{Target: MemRef}`。
+- `Alloc{Size, Align}` 与 `Copy` 保留为语义操作；是否需要 malloc/free、
+  new、GC 由 emitter profile 决定。
+- 指针算术在 SSA 内存分析里已经折成 `MemRef` 的偏移或索引；HIR 不出现
+  `ptr + n` 这类机器表达式。
 
 语言差异放在 emitter 的 profile + 后端 pass：
 
 | 差异 | C | Go | Python |
 | --- | --- | --- | --- |
-| 指针算术 | 原生 `p + n` | 禁止；降为 slice 索引或 `unsafe` | 降为 `memoryview` 偏移 |
+| 内存引用 | `p->f` / `a[i]` | `s.f` / `a[i]` / `unsafe` | `obj.f` / `mem[i]` |
 | 结构体 | 原生 struct | 原生 struct（值语义） | class + `struct.pack/unpack` |
 | 数组 | 指针/数组 | slice | list 或 `array` |
 | 分配释放 | `malloc/free` | `new`，GC | 对象，GC |
-| 引用计数 | 可选 arena | 无 | 无（GC） |
-| 未类型化内存 | `char*` | `[]byte` / `unsafe.Pointer` | `bytearray` |
+| 未类型化内存 | `char*` | `[]byte` / `unsafe.Pointer` | `bytearray` / `memoryview` |
 
 引用计数/GC **不在 HIR 做**：HIR 只标 `Alloc` 与 `Ownership` 事实；
 是否需要 retain/release 由 C profile 决定（默认不做），Go/Python 不需要。
-这样 HIR 不会被某一种内存管理策略污染。
 
 #### 3）代码复用与维护成本
 
@@ -753,15 +769,16 @@ B 的净成本更低。
 ```text
 hir.Module{ Functions, Types, Strings }
 hir.Function{ Name, Params, Vars, Body }
-hir.Stmt = Seq | If | Loop | Switch | Break | Continue | Return
-         | Call | Assign | Load | Store | Alloc | PtrAdd | Field | Cast
-         | Dispatch | Block
-hir.Expr = Const | Var | BinOp | UnOp | Cast | AddrOf | Deref | Field | Index | Call
+hir.Stmt = Seq | If | Loop | Switch | Try | Break | Continue | Return
+         | Call | Assign | Alloc | Copy | Dispatch | Block
+hir.Expr = Const | Var | BinOp | UnOp | Cast | MemRef | Call
+hir.MemRef = {Base, Path, Type}          // 字段/索引路径，不含地址与宽度
+hir.PathStep = Field | Index
 hir.Type = Void | Int | Float | Bool | Ptr | Array | Struct | Func
 ```
 
-先不做：异常节点、协程、闭包捕获、C++ 虚表、Rust 生命周期。
-这些用 `MayUnwind`、`Closure`、`VTable` 标记预留，不进入第一版。
+先不做：协程、闭包捕获、C++ 虚表、Rust 生命周期。
+这些用 `Closure`、`VTable` 标记预留，不进入第一版。try 已进入第一版。
 
 优先级：**C（已有，做基准）→ Go（类型保真）→ Python（可读性，运行时成本最高）**。
 
@@ -772,6 +789,23 @@ hir.Type = Void | Int | Float | Bool | Ptr | Array | Struct | Func
   结构化。
 - 默认只存 HIR 与 C source；Go/Python source 按需生成并缓存。
 - HIR 的规范化形式同样可以做 golden 与跨二进制去重。
+
+### 8.5 决策：HIR 只从 SSA 构建
+
+- HIR 的构建接口只接收 SSA（Program/Function/CFG/值图/异常边）。不接受
+  LowIR、`ssamachine`、`csource.Model` 作为输入。
+- HIR 不定义内存语义，只引用 SSA 内存分析产出的对象/区域/路径。SSA 新增的
+  内存抽象与分析是 HIR 的前置条件。
+- 统一优先：HIR 只保留 if/loop/switch/try/变量/类型这些跨语言语义；
+  语法拼写、运行时函数、GC/所有权策略全部下沉到 emitter profile。
+- 内存抽象与分析放在 SSA 层：地址、宽度、符号、别名、栈槽/全局、结构体
+  字段、数组步长、读写集合。HIR 只消费 `MemRef`，不出现机器 load/store。
+- 控制流从 SSA 的 CFG 与异常边恢复：if / loop / switch / try。不可归约
+  CFG 用 Dispatch 状态机。try 是 HIR 的一等结构，C/Go/Python 各自降级。
+- HIR 保持语言中立：不出现 `uint64_t`、`void *`、`for(;;)`、`try/except`
+  这类目标语言拼写；这些在 emitter profile 里决定。
+- 代价：SSA 需要新增内存抽象与分析。收益：只有一套内存模型；HIR 与对象库
+  不依赖分支内的 side table。
 
 ## 9. 各反编译分支的数据形态对比
 
@@ -800,6 +834,7 @@ hir.Type = Void | Int | Float | Bool | Ptr | Array | Struct | Func
 | D7 | 先做整对象去重 + zstd 字典，delta 后置 | 单二进制精确重复仅 0.58%；delta 收益未实测 |
 | D8 | SSA 与源码之间加 HIR | 结构化/命名/类型共用；新增语言成本降到 1/3 |
 | D9 | C → Go → Python 的顺序 | C 是基准；Go 类型最接近；Python 语义差距最大 |
+| D10 | HIR 只从 SSA 构建；内存抽象在 SSA；if/loop/try 在 HIR 统一恢复 | 避免第二套内存模型；side table 不下沉到 HIR |
 
 ## 11. 未验证项
 
@@ -811,4 +846,5 @@ hir.Type = Void | Int | Float | Bool | Ptr | Array | Struct | Func
 - 跨二进制去重率来自前 150 MB 取样，偏向 Go 标准库，全量未验证。
 - delta 压缩收益未实测。
 - Python emitter 的运行时 shim 范围未评估。
+- SSA 内存抽象与分析尚未实现；HIR 的 `MemRef` 设计依赖它。
 - 对象库默认开启前，必须完成 §7.4 的逐字节一致性门禁。
