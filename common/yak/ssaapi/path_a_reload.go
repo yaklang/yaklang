@@ -27,6 +27,36 @@ func PathAEnabled() bool {
 	return err == nil && v > 0
 }
 
+// ShouldReloadAfterCompile decides whether a finished compile should drop its
+// compile-time IR and continue from the database.
+//
+// The scan never needs the compiler's object graph: it reads instructions
+// through the cache. On projects above largeProjectByteCap that graph costs
+// more than the scan itself, so the reload runs by default there. Small
+// projects keep the compile program to avoid a pointless round trip.
+// YAK_SSA_PATH_A_RELOAD still forces it on or off.
+func ShouldReloadAfterCompile(lines int) bool {
+	if raw := os.Getenv("YAK_SSA_PATH_A_RELOAD"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		return err == nil && v > 0
+	}
+	return lines >= reloadAfterCompileLineThreshold
+}
+
+// reloadAfterCompileLineThreshold is where the compiler's object graph costs
+// more than a database round trip. core (1.4M lines) and up pass it; unit-test
+// fixtures stay far below and keep compiling in memory.
+const reloadAfterCompileLineThreshold = 500_000
+
+// GetLineCount reports how many source lines the program carries. It is 0 for
+// a program that was never annotated, so callers treat 0 as "unknown".
+func (p *Program) GetLineCount() int {
+	if p == nil || p.Program == nil {
+		return 0
+	}
+	return p.Program.LineCount
+}
+
 // reloadProgramFromDatabase closes the DBWrite Program's cache and
 // creates a fresh DBRead Program from the database. This releases
 // compile-time SSA objects (instructions, types, variables, scopes,

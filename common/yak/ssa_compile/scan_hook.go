@@ -32,6 +32,14 @@ func compileForProductScan(ctx context.Context, cfg *ssaconfig.Config, extra ...
 	if res == nil || res.Program == nil {
 		return nil, utils.Errorf("compile result is empty")
 	}
+	// The scan reads through the cache, so the compiler's object graph is dead
+	// weight once it is saved. On every project above the reload threshold that
+	// graph is larger than the scan itself: drop it and continue from the
+	// database. Small projects keep the in-memory program.
+	if ssaapi.ShouldReloadAfterCompile(res.Program.GetLineCount()) {
+		log.Infof("[code-scan] reload after compile: releasing compile-time IR (lines=%d)", res.Program.GetLineCount())
+		return ssaapi.ReloadProgramFromDatabase(res.Program), nil
+	}
 	return res.Program, nil
 }
 
