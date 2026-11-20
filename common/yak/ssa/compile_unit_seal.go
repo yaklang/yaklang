@@ -39,26 +39,39 @@ func (prog *Program) SealCompileUnits(unitKeys []string) int {
 		if key == "" {
 			continue
 		}
-		// The builder records the program that actually owns each unit while it
-		// creates the libraries. That record is exact; name matching below is
-		// only a fallback for units that never built a file in this process.
-		if owner, ok := app.unitOwner(key); ok && owner != nil {
-			targets[owner] = struct{}{}
-			continue
+		// A unit owns the libraries its package declares. Use the same mapping
+		// the build pipeline uses to drain a unit; a recorded owner is only a
+		// fallback, because a pre-handler also creates libraries for imported
+		// packages and the last one created is not the unit's own.
+		if libs := app.ProgramsForCompileUnit(key); len(libs) > 0 {
+			added := false
+			for _, lib := range libs {
+				if lib == nil {
+					continue
+				}
+				targets[lib] = struct{}{}
+				added = true
+			}
+			if added {
+				continue
+			}
 		}
-		// A unit usually owns a named library: Go declares one package per
-		// directory, Java one per source root. Resolve those first; only fall
-		// back to the application when the unit has no library of its own.
 		if unit := prog.compileUnitByKey(key); unit != nil {
 			names := make([]string, 0, len(unit.LibraryNames)+1)
 			names = append(names, unit.LibraryNames...)
 			names = append(names, unit.LibraryName)
-			if len(names) > 0 {
-				if lookup(names) {
-					continue
-				}
+			if len(names) > 0 && lookup(names) {
+				continue
+			}
+			if owner, ok := app.unitOwner(key); ok && owner != nil {
+				targets[owner] = struct{}{}
+				continue
 			}
 			targets[app] = struct{}{}
+			continue
+		}
+		if owner, ok := app.unitOwner(key); ok && owner != nil {
+			targets[owner] = struct{}{}
 			continue
 		}
 		name := prog.libraryNameForCompileUnit(key)

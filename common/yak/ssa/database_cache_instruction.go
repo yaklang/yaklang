@@ -514,9 +514,6 @@ func (s *instructionStore) evictSealedBoundaryResident() int {
 	}
 	ids := make([]int64, 0, 1024)
 	s.residentCache.ForEach(func(id int64, inst Instruction) bool {
-		if inst == nil || !shouldKeepCompileUnitBoundaryResident(inst) {
-			return true
-		}
 		if !sealedBoundaryValueEvictable(inst, s.isPersisted(id)) {
 			return true
 		}
