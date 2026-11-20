@@ -238,6 +238,12 @@ type ReExportInfo struct {
 
 // both instruction and value
 type Program struct {
+	// unitOwners maps a compile unit key to the program that built it. It is
+	// written once per unit by EnsureLibraryForCompileUnit and read by the
+	// batch barrier when it seals the unit.
+	unitOwnersMu sync.RWMutex
+	unitOwners   map[string]*Program
+
 	mapsOnce             sync.Once
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
 	compileDiagnosticsMu sync.Mutex

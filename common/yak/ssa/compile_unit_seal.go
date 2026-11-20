@@ -39,6 +39,13 @@ func (prog *Program) SealCompileUnits(unitKeys []string) int {
 		if key == "" {
 			continue
 		}
+		// The builder records the program that actually owns each unit while it
+		// creates the libraries. That record is exact; name matching below is
+		// only a fallback for units that never built a file in this process.
+		if owner, ok := app.unitOwner(key); ok && owner != nil {
+			targets[owner] = struct{}{}
+			continue
+		}
 		// A unit usually owns a named library: Go declares one package per
 		// directory, Java one per source root. Resolve those first; only fall
 		// back to the application when the unit has no library of its own.
@@ -66,7 +73,7 @@ func (prog *Program) SealCompileUnits(unitKeys []string) int {
 	sealed := 0
 	for p := range targets {
 		p.forEachFunction(func(fn *Function) {
-			if fn == nil || fn.IsExtern() || fn.IsFinished() {
+			if fn == nil || fn.IsExtern() {
 				return
 			}
 			if fn.markCompileSealed() {
@@ -91,4 +98,29 @@ func (f *Function) markCompileSealed() bool {
 // instruction cache: its body values may be reloaded from the database.
 func (f *Function) IsCompileSealed() bool {
 	return f != nil && f.compileSealed.Load()
+}
+
+// recordUnitOwner stores which program owns a compile unit. The value is
+// written before the unit's files are pre-handled, so the batch barrier always
+// sees the same program the builder emitted into.
+func (p *Program) recordUnitOwner(unitKey string, owner *Program) {
+	if p == nil || unitKey == "" || owner == nil {
+		return
+	}
+	p.unitOwnersMu.Lock()
+	if p.unitOwners == nil {
+		p.unitOwners = make(map[string]*Program)
+	}
+	p.unitOwners[unitKey] = owner
+	p.unitOwnersMu.Unlock()
+}
+
+func (p *Program) unitOwner(unitKey string) (*Program, bool) {
+	if p == nil {
+		return nil, false
+	}
+	p.unitOwnersMu.RLock()
+	owner, ok := p.unitOwners[unitKey]
+	p.unitOwnersMu.RUnlock()
+	return owner, ok
 }

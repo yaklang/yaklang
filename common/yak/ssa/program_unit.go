@@ -107,15 +107,20 @@ func (prog *Program) EnsureLibraryForCompileUnit(unitKey string) *Program {
 	}
 	name := prog.libraryNameForCompileUnit(unitKey)
 	if name == "" {
+		app.recordUnitOwner(unitKey, app)
 		return app
 	}
 	if lib, _ := app.GetLibrary(name); lib != nil {
+		app.recordUnitOwner(unitKey, lib)
 		return lib
 	}
 	if lib, ok := app.UpStream.Get(name); ok && lib != nil {
+		app.recordUnitOwner(unitKey, lib)
 		return lib
 	}
-	return app.NewLibrary(name, strings.Split(name, "."))
+	lib := app.NewLibrary(name, strings.Split(name, "."))
+	app.recordUnitOwner(unitKey, lib)
+	return lib
 }
 
 // GetOrCreateUnitBuilder returns a fully initialized builder for this unit.

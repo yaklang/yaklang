@@ -250,9 +250,20 @@ func (prog *Program) NewLibrary(name string, path []string) *Program {
 	app.libraryCreateMu.Lock()
 	defer app.libraryCreateMu.Unlock()
 	if existing, ok := app.UpStream.Get(name); ok && existing != nil {
+		if unit := app.CurrentCompileUnit(); unit != "" {
+			app.recordUnitOwner(unit, existing)
+		}
 		return existing
 	}
-	return prog.createSubProgram(name, Library, path...)
+	lib := prog.createSubProgram(name, Library, path...)
+	// A frontend (go2ssa) can switch from the directory unit library to the
+	// package it actually emits into. Record that final owner so the batch
+	// barrier seals the program that owns the functions, not the directory
+	// placeholder EnsureLibraryForCompileUnit returned earlier.
+	if unit := app.CurrentCompileUnit(); unit != "" {
+		app.recordUnitOwner(unit, lib)
+	}
+	return lib
 }
 
 func (prog *Program) GetOrCreateLibrary(name string) (*Program, error) {
