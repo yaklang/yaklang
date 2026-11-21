@@ -110,7 +110,32 @@ func (f *Function) markCompileSealed() bool {
 // batch barrier. A sealed function must be treated like a finished one by the
 // instruction cache: its body values may be reloaded from the database.
 func (f *Function) IsCompileSealed() bool {
-	return f != nil && f.compileSealed.Load()
+	if f == nil {
+		return false
+	}
+	if f.compileSealed.Load() {
+		return true
+	}
+	// A program whose every compile unit has finished needs no further emit
+	// either: imports are resolved unit by unit, so once the last unit of a
+	// library is sealed the library's remaining functions are final.
+	if prog := f.GetProgram(); prog != nil {
+		return prog.IsCompileSealed()
+	}
+	return false
+}
+
+// MarkCompileSealed closes a whole program: every function it owns is treated
+// as sealed, including the ones no unit ever reported.
+func (prog *Program) MarkCompileSealed() {
+	if prog != nil {
+		prog.programSealed.Store(true)
+	}
+}
+
+// IsCompileSealed reports whether the program finished all its compile units.
+func (prog *Program) IsCompileSealed() bool {
+	return prog != nil && prog.programSealed.Load()
 }
 
 // recordUnitOwner stores which program owns a compile unit. The value is
@@ -126,6 +151,14 @@ func (p *Program) recordUnitOwner(unitKey string, owner *Program) {
 	}
 	p.unitOwners[unitKey] = owner
 	p.unitOwnersMu.Unlock()
+}
+
+// UnitOwnerForKey reports which program the build pipeline recorded for a unit.
+// Unlike ProgramsForCompileUnit it does not depend on declared library names,
+// so it also resolves Java/other frontends that create their libraries while
+// pre-handling the unit.
+func (p *Program) UnitOwnerForKey(unitKey string) (*Program, bool) {
+	return p.unitOwner(unitKey)
 }
 
 func (p *Program) unitOwner(unitKey string) (*Program, bool) {

@@ -243,6 +243,10 @@ type Program struct {
 	// batch barrier when it seals the unit.
 	unitOwnersMu sync.RWMutex
 	unitOwners   map[string]*Program
+	// programSealed is set once every compile unit of this program finished.
+	// It extends sealing from a single unit to the whole library, so imports
+	// that are never emitted into again stop pinning their functions.
+	programSealed atomic.Bool
 
 	mapsOnce             sync.Once
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]

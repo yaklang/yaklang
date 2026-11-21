@@ -21,7 +21,10 @@ type Config struct {
 	// parseStores keeps one parser store per parse worker slot so the grammar
 	// caches survive the batch boundary instead of being rebuilt by every
 	// batch. See Config.parseWorkerStore.
-	parseStoreMu   sync.Mutex
+	parseStoreMu sync.Mutex
+	// unitCompletion tracks how many compile units each library still owns so
+	// the barrier can seal a finished library, not only a single unit.
+	unitCompletion *compileUnitCompletion
 	parseStores    []*utils.SafeMap[any]
 	parseStoreNext int
 

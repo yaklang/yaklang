@@ -396,6 +396,7 @@ func (c *Config) parseProjectWithFSUnits(
 		return nil, err
 	}
 	if language, ok := c.LanguageBuilder.(ssa.ConcurrentUnitBuilder); ok {
+		c.unitCompletion = newCompileUnitCompletion(prog, plan.Order)
 		prog.SetConcurrentUnitBuild(language.SupportsConcurrentUnitBuild())
 	}
 	if language, ok := c.LanguageBuilder.(ssa.MethodLookupBuilder); ok {

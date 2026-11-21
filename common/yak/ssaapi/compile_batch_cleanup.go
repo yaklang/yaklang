@@ -82,6 +82,14 @@ func (task compileBatchCleanup) run() error {
 		// Nil finished body scopes before the flush evicts their blocks.
 		// Otherwise the block leaves the resident map while Parameter.block
 		// still owns the scope, and the version maps stay until the process ends.
+		if sealedUnits := task.program.SealCompileUnits(task.unitKeys); sealedUnits > 0 {
+			log.Infof("[ssa-release] batch=%d/%d sealed_functions=%d units=%d", task.batchIndex+1, task.batchCount, sealedUnits, len(task.unitKeys))
+		}
+		if task.config != nil && task.config.unitCompletion != nil {
+			if sealedPrograms := task.config.unitCompletion.complete(task.batchIndex, task.unitKeys); sealedPrograms > 0 {
+				log.Infof("[ssa-release] batch=%d/%d sealed_programs=%d", task.batchIndex+1, task.batchCount, sealedPrograms)
+			}
+		}
 		task.program.DetachFinishedFunctionBodyScopes()
 		// The units of this batch are fully built, so no later batch can emit
 		// into their functions. Sealing lets the store evict their persisted
@@ -89,9 +97,6 @@ func (task compileBatchCleanup) run() error {
 		// program closes. Go package functions never reach finished during the
 		// compile, and on the yaklang self-scan those boundary values are 91%
 		// of the live instruction heap.
-		if sealed := task.program.SealCompileUnits(task.unitKeys); sealed > 0 {
-			log.Infof("[ssa-release] batch=%d/%d sealed_functions=%d units=%d", task.batchIndex+1, task.batchCount, sealed, len(task.unitKeys))
-		}
 		if !task.incremental {
 			task.program.Cache.FlushCompileUnit(strings.Join(task.unitKeys, ","))
 		}
