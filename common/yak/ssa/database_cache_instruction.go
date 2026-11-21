@@ -442,6 +442,12 @@ func (s *instructionStore) releaseSavedAnonymousInstruction(id int64, inst Instr
 		return
 	}
 	s.compactSavedVariableTable(id, inst)
+	if s.residentCache != nil && sealedOrdinaryValueEvictable(inst, true) {
+		if s.residentCache.DeleteClean(id) {
+			s.residentReleased.Inc()
+		}
+		return
+	}
 	// Scopes keep concrete named values during lazy and cross-unit builds.
 	// Anonymous constants, undefineds and objects have ID-based relations;
 	// they need no permanent residency once saved. Late setters requeue self.
@@ -576,6 +582,29 @@ func (s *instructionStore) Flush(onComplete ...func()) {
 	}
 }
 
+// sealedOrdinaryValueEvictable reports whether an ordinary value of a sealed
+// unit may leave the resident map. Until sealing, a value with a variable table
+// stayed: the table is how later batches resolve the name. After sealing the
+// unit's scopes are detached and the table only points back at this value, so
+// the row in ir_offsets is enough to rebuild it (GetVariable loads by id).
+func sealedOrdinaryValueEvictable(inst Instruction, persisted bool) bool {
+	if utils.IsNil(inst) || !persisted {
+		return false
+	}
+	if shouldKeepCompileUnitBoundaryResident(inst) {
+		return false
+	}
+	fg, ok := inst.(interface{ GetCachedFunc() *Function })
+	if !ok {
+		return false
+	}
+	fn := fg.GetCachedFunc()
+	if fn == nil || !fn.IsCompileSealed() {
+		return false
+	}
+	return !shouldDelayInstructionEviction(inst)
+}
+
 // sealedBoundaryValueEvictable reports whether a boundary value may leave the
 // resident map. A boundary value stays while its function can still be emitted
 // into; once the owning compile unit is sealed, the persisted row is the source
@@ -612,7 +641,8 @@ func (s *instructionStore) evictSealedBoundaryResident() int {
 	}
 	ids := make([]int64, 0, 1024)
 	s.residentCache.ForEach(func(id int64, inst Instruction) bool {
-		if !sealedBoundaryValueEvictable(inst, s.isPersisted(id)) {
+		persisted := s.isPersisted(id)
+		if !sealedBoundaryValueEvictable(inst, persisted) && !sealedOrdinaryValueEvictable(inst, persisted) {
 			return true
 		}
 		ids = append(ids, id)
