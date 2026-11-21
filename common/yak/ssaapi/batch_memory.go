@@ -80,7 +80,11 @@ func sampleBatchMemory(task compileBatchCleanup, stage string) {
 		task.batchIndex+1, task.batchCount, stage, len(task.batch.units), task.batch.files, task.batch.bytes, sealedPrograms,
 		float64(rss)/(1<<30), float64(m.HeapAlloc)/(1<<30), float64(m.HeapInuse)/(1<<30), m.HeapObjects)
 	yaklog.Errorf("%s", line)
-	if stage == "post_gc" && holderAuditEvery() > 0 && (task.batchIndex+1)%holderAuditEvery() == 0 {
+	// The batch peak happens after every unit of the batch was built and
+	// before the barrier releases anything, so pre_flush is where the holder
+	// set of the peak is visible. YAK_SSA_HOLDER_AUDIT_PRE=1 adds it.
+	auditStage := stage == "post_gc" || (stage == "pre_flush" && strings.TrimSpace(os.Getenv("YAK_SSA_HOLDER_AUDIT_PRE")) == "1")
+	if auditStage && holderAuditEvery() > 0 && (task.batchIndex+1)%holderAuditEvery() == 0 {
 		counts := ssa.SnapshotHolders(task.program)
 		keys := make([]string, 0, len(counts))
 		for k := range counts {
