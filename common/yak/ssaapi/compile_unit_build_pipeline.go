@@ -107,6 +107,11 @@ func executeCompileUnitBatch(
 		cleanup.releaseBuiltBodies()
 	})
 	buildCost := time.Since(buildStart)
+	if cleanup.timing != nil {
+		// The pipeline builds every library of the batch; this is where the
+		// batch peak and most of its wall clock live.
+		cleanup.timing.Pipeline = buildCost.Seconds()
+	}
 	log.Infof("compile unit pipeline batch=%d groups=%d concurrency=%d peak_active=%d cost=%v",
 		batchIndex+1, len(batch.unitKeys), concurrency, peak, buildCost)
 	if err != nil {

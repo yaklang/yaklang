@@ -29,6 +29,7 @@ type batchTiming struct {
 	AfterPre      float64 `json:"after_prehandler_s"`
 	Binding       float64 `json:"binding_s"`
 	BodyBuild     float64 `json:"body_build_s"`
+	Pipeline      float64 `json:"pipeline_build_s"`
 	Barrier       float64 `json:"barrier_s"`
 	SealFunctions float64 `json:"seal_functions_s"`
 	SealPrograms  float64 `json:"seal_programs_s"`
@@ -43,6 +44,9 @@ type batchTiming struct {
 	GC            float64 `json:"gc_s"`
 	FreeOS        float64 `json:"free_os_s"`
 	Pressure      float64 `json:"pressure_s"`
+
+	LazyReloads  int64 `json:"lazy_reloads"`
+	EditorMisses int64 `json:"editor_misses"`
 
 	SealedFunctions int64 `json:"sealed_functions"`
 	SealedPrograms  int64 `json:"sealed_programs"`
@@ -65,11 +69,11 @@ func (t *batchTiming) emit() {
 	if t == nil || !batchTimeEnabled() {
 		return
 	}
-	yaklog.Infof("[BATCH-TIME] batch=%d/%d units=%d files=%d wall=%.3fs pre=%.3f after=%.3f binding=%.3f build=%.3f barrier=%.3f seal_fn=%.3f(%d) seal_lib=%.3f(%d) parse_rel=%.3f(%d) detach=%.3f flush_unit=%.3f flush_inst=%.3f release=%.3f flush_aux=%.3f release_idx=%.3f gc=%.3f freeos=%.3f pressure=%.3f",
-		t.Batch, t.Total, t.Units, t.Files, t.Wall, t.PreHandler, t.AfterPre, t.Binding, t.BodyBuild,
+	yaklog.Infof("[BATCH-TIME] batch=%d/%d units=%d files=%d wall=%.3fs pre=%.3f after=%.3f binding=%.3f build=%.3f pipeline=%.3f barrier=%.3f seal_fn=%.3f(%d) seal_lib=%.3f(%d) parse_rel=%.3f(%d) detach=%.3f flush_unit=%.3f flush_inst=%.3f release=%.3f flush_aux=%.3f release_idx=%.3f gc=%.3f freeos=%.3f pressure=%.3f lazy_reloads=%d editor_misses=%d",
+		t.Batch, t.Total, t.Units, t.Files, t.Wall, t.PreHandler, t.AfterPre, t.Binding, t.BodyBuild, t.Pipeline,
 		t.Barrier, t.SealFunctions, t.SealedFunctions, t.SealPrograms, t.SealedPrograms,
 		t.ParseRelease, t.ParseCaches, t.Detach, t.FlushUnit, t.FlushInst, t.ReleaseOrd,
-		t.FlushAux, t.ReleaseIndex, t.GC, t.FreeOS, t.Pressure)
+		t.FlushAux, t.ReleaseIndex, t.GC, t.FreeOS, t.Pressure, t.LazyReloads, t.EditorMisses)
 	path := strings.TrimSpace(os.Getenv("YAK_SSA_BATCH_TIME_FILE"))
 	if path == "" {
 		return

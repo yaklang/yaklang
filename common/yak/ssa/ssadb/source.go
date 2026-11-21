@@ -4,6 +4,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils"
@@ -121,12 +122,22 @@ func irSource2Editor(source *IrSource) *memedit.MemEditor {
 	return ret
 }
 
+// SourceEditorHitCount / SourceEditorMissCount separate a cached editor load
+// from a database round trip. A batch that rebuilds many persisted values is
+// expensive when these misses grow.
+var (
+	SourceEditorHitCount  atomic.Int64
+	SourceEditorMissCount atomic.Int64
+)
+
 func GetEditorByHash(hash string) (*memedit.MemEditor, error) {
 	db := GetDB()
 	result, ok := irSourceCache.Get(hash)
 	if ok {
+		SourceEditorHitCount.Add(1)
 		return result, nil
 	}
+	SourceEditorMissCount.Add(1)
 
 	if hash == "" {
 		return nil, utils.Error("source code hash is empty")

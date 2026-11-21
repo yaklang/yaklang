@@ -17,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssareducer"
 )
 
@@ -487,6 +488,8 @@ func (c *Config) parseProjectWithFSUnits(
 	var structProgAPI *Program
 	for batchIndex, batch := range batches {
 		batchStart := time.Now()
+		lazyBefore := ssa.LazyMaterializeCount()
+		editorMissBefore := ssadb.SourceEditorMissCount.Load()
 		timing := &batchTiming{
 			Batch: batchIndex + 1, Total: len(batches),
 			Units: len(batch.units), Files: batch.files, Bytes: batch.bytes,
@@ -643,6 +646,8 @@ func (c *Config) parseProjectWithFSUnits(
 		if structScanOn && structProgAPI == nil {
 			structProgAPI = NewProgram(prog, c)
 		}
+		timing.LazyReloads = ssa.LazyMaterializeCount() - lazyBefore
+		timing.EditorMisses = ssadb.SourceEditorMissCount.Load() - editorMissBefore
 		cleanup := compileBatchCleanup{
 			config: c, program: prog, apiProgram: structProgAPI,
 			batch: batch, unitKeys: unitKeys, structScan: structScanOn,
@@ -651,12 +656,37 @@ func (c *Config) parseProjectWithFSUnits(
 			batchStart: batchStart, timing: timing,
 			loadProgress: loadProcess, reportProgress: reportProcess,
 		}
+		// A batch that rebuilds already-persisted values can run for minutes
+		// without a phase log. Report its live counters so a crawl is visible
+		// while it happens instead of only in the batch summary.
+		stopProgress := func() {}
+		if batchTimeEnabled() {
+			done := make(chan struct{})
+			stopProgress = func() { close(done) }
+			go func(index int, start time.Time, lazyBefore int64, editorBefore int64) {
+				ticker := time.NewTicker(30 * time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-done:
+						return
+					case <-ticker.C:
+						log.Infof("[BATCH-PROGRESS] batch=%d elapsed=%.0fs lazy_reloads=%d editor_misses=%d rss=%.2fGB",
+							index+1, time.Since(start).Seconds(),
+							ssa.LazyMaterializeCount()-lazyBefore,
+							ssadb.SourceEditorMissCount.Load()-editorBefore,
+							float64(processRSSBytes())/(1<<30))
+					}
+				}
+			}(batchIndex, batchStart, lazyBefore, editorMissBefore)
+		}
 		// The scan and cache mutate or traverse shared IR. Finish them before
 		// starting the next batch; compilation parallelism is inside the DAG
 		// scheduler above, not in an unowned cleanup goroutine.
 		buildCost, err := executeCompileUnitBatch(
 			c.GetContext(), prog, plan, batch, buildWorkers, batchIndex, cleanup, drainUnscheduled,
 		)
+		stopProgress()
 		parseTime += buildCost
 		if err != nil {
 			if c.isStop() || errors.Is(err, context.Canceled) {

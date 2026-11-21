@@ -129,6 +129,14 @@ func patchIrCodeIndex(db *gorm.DB) {
 			"idx_ir_name_pool_program_name_name",
 			`CREATE INDEX IF NOT EXISTS "idx_ir_name_pool_program_name_name" ON "` + TableIrNamePool + `" ("program_name", "name");`,
 		},
+		{
+			// Rebuilding a released value resolves its range through the source
+			// hash. Without this index every miss scans ir_sources, whose rows
+			// hold the file text: a batch that reloads many values spent more
+			// than half its CPU inside sqlite3 for that one query.
+			"idx_ir_sources_source_code_hash",
+			`CREATE INDEX IF NOT EXISTS "idx_ir_sources_source_code_hash" ON "` + TableIrSources + `" ("source_code_hash");`,
+		},
 	}
 
 	for _, idx := range indexQueries {

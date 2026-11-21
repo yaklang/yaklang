@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -141,9 +142,18 @@ func (lz *LazyInstruction) IsBlock(name string) bool {
 	return lz.Value.IsBlock(name)
 }
 
+// lazyMaterializeCount counts how often a persisted value had to be rebuilt
+// from the database because a later unit referenced it after its own batch was
+// released. It is diagnostic only: one batch that crawls shows the number here.
+var lazyMaterializeCount atomic.Int64
+
+// LazyMaterializeCount reports how many lazy values were rebuilt so far.
+func LazyMaterializeCount() int64 { return lazyMaterializeCount.Load() }
+
 // create real-instruction from lazy-instruction
 func (lz *LazyInstruction) check() {
 	lz.once.Do(func() {
+		lazyMaterializeCount.Add(1)
 		defer func() {
 			if err := recover(); err != nil {
 				log.Errorf("panic: %v", err)
