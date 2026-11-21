@@ -220,9 +220,6 @@ func (p *Parameter) Copy() *Parameter {
 }
 
 func NewParamMember(variable string, builder *FunctionBuilder, obj *Parameter, key Value) *ParameterMember {
-	if obj != nil {
-		recordMemberDup(obj.GetId(), key)
-	}
 	p := &ParameterMember{
 		anValue:              NewValue(),
 		parameterMemberInner: newParameterMember(obj, key),
@@ -239,12 +236,14 @@ func NewParamMember(variable string, builder *FunctionBuilder, obj *Parameter, k
 
 	p.SetRange(builder.CurrentRange)
 	p.GetProgram().SetVirtualRegister(p)
+	if obj != nil {
+		root := memberPathRoot(builder, obj.GetName())
+		p.pathHash = root
+		recordMemberCreation(obj.GetId(), root, key)
+	}
 	return p
 }
 func NewMoreParamMember(variable string, builder *FunctionBuilder, member *ParameterMember, key Value) *ParameterMember {
-	if member != nil {
-		recordMemberDup(member.GetId(), key)
-	}
 	p := &ParameterMember{
 		anValue:              NewValue(),
 		parameterMemberInner: newMoreParameterMember(member, key),
@@ -259,6 +258,10 @@ func NewMoreParamMember(variable string, builder *FunctionBuilder, member *Param
 	}
 	p.SetRange(builder.CurrentRange)
 	p.GetProgram().SetVirtualRegister(p)
+	if member != nil {
+		p.pathHash = memberPathExtend(member.pathHash, key.String())
+		recordMemberCreation(member.GetId(), p.pathHash, key)
+	}
 	return p
 }
 

@@ -1079,6 +1079,11 @@ type ParameterMember struct {
 	// 其和Call的ArgMemberIndex 对应
 	FormalParameterIndex int
 
+	// pathHash identifies the member by "function + parameter + key chain"
+	// instead of object id. A rebuilt chain gets fresh ids but the same path;
+	// the duplicate counter needs the path to see a repetition at all.
+	pathHash uint64
+
 	*parameterMemberInner
 }
 

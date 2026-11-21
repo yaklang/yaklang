@@ -1,7 +1,9 @@
 package ssa
 
 import (
+	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"sort"
 	"strings"
@@ -13,10 +15,17 @@ import (
 )
 
 // Parameter members are 92% of the values created on a dense Go package. Two
-// explanations fit: the same (parent, key) is created again on every access, or
-// the source really reaches that many distinct members. This counter answers
-// the question with data instead of a guess; it never changes what the builder
+// explanations fit: the same member is created again on every access, or the
+// source really reaches that many distinct members. This counter answers the
+// question with data instead of a guess; it never changes what the builder
 // emits.
+//
+// Two identities are counted:
+//   - pair: (parent object id, key text). This sees a repeat only when the very
+//     same parent object gets the same key twice.
+//   - path: (function name, parameter name, key chain). A rebuilt chain gets
+//     fresh object ids but keeps its path, so this is the identity that shows a
+//     semantic repetition.
 const (
 	memberDupStatsEnv  = "YAK_SSA_MEMBER_DUP_STATS"
 	memberDupSampleCap = 3_000_000
@@ -31,22 +40,40 @@ type memberDupKey struct {
 }
 
 type memberDupStats struct {
-	total    atomic.Int64
-	distinct atomic.Int64
-	sampled  atomic.Int64
+	total atomic.Int64
+	// sampledTotal counts the creations that were actually classified. It stops
+	// once both tables are full: after that a new identity and a repeated one
+	// look the same, and a ratio computed on the full counter would drift to 1.
+	sampledTotal  atomic.Int64
+	distinctPairs atomic.Int64
+	distinctPaths atomic.Int64
 
-	mu      sync.Mutex
-	seen    map[memberDupKey]int64
-	topKeys map[string]int64
-	capped  bool
+	mu       sync.Mutex
+	pairs    map[memberDupKey]int64
+	paths    map[uint64]int64
+	topKeys  map[string]int64
+	capped   bool
 }
 
 var globalMemberDupStats memberDupStats
 
-// record counts one parameter-member creation. Callers create the value either
-// way; only the counters change.
-func recordMemberDup(parent int64, key Value) {
-	if !memberDupEnabled || parent <= 0 || utils.IsNil(key) {
+func memberDupTableFull(stats *memberDupStats) bool {
+	return len(stats.pairs)+len(stats.paths) >= memberDupSampleCap
+}
+
+func recordTopKey(stats *memberDupStats, text string) {
+	if stats.topKeys == nil {
+		stats.topKeys = make(map[string]int64, 64)
+	}
+	if len(stats.topKeys) < memberDupTopKeyCap {
+		stats.topKeys[text]++
+	}
+}
+
+// recordMemberCreation counts one parameter-member creation by both identities.
+// The caller creates the value either way; only the counters change.
+func recordMemberCreation(parent int64, path uint64, key Value) {
+	if !memberDupEnabled || utils.IsNil(key) {
 		return
 	}
 	text := key.String()
@@ -55,30 +82,70 @@ func recordMemberDup(parent int64, key Value) {
 	}
 	stats := &globalMemberDupStats
 	stats.total.Add(1)
-	k := memberDupKey{parent: parent, text: text}
 	stats.mu.Lock()
-	if stats.seen == nil {
-		stats.seen = make(map[memberDupKey]int64, 4096)
-	}
-	if previous, ok := stats.seen[k]; ok {
-		stats.seen[k] = previous + 1
-		if stats.topKeys == nil {
-			stats.topKeys = make(map[string]int64, 64)
-		}
-		if len(stats.topKeys) < memberDupTopKeyCap {
-			stats.topKeys[text]++
-		}
-	} else if len(stats.seen) < memberDupSampleCap {
-		stats.seen[k] = 1
-		stats.distinct.Add(1)
-	} else {
+	defer stats.mu.Unlock()
+	if memberDupTableFull(stats) {
 		stats.capped = true
+		return
 	}
-	stats.mu.Unlock()
+	stats.sampledTotal.Add(1)
+
+	if parent > 0 {
+		if stats.pairs == nil {
+			stats.pairs = make(map[memberDupKey]int64, 4096)
+		}
+		pair := memberDupKey{parent: parent, text: text}
+		if previous, ok := stats.pairs[pair]; ok {
+			stats.pairs[pair] = previous + 1
+			recordTopKey(stats, text)
+		} else {
+			stats.pairs[pair] = 1
+			stats.distinctPairs.Add(1)
+		}
+	}
+	if path != 0 {
+		if stats.paths == nil {
+			stats.paths = make(map[uint64]int64, 4096)
+		}
+		if previous, ok := stats.paths[path]; ok {
+			stats.paths[path] = previous + 1
+			recordTopKey(stats, text)
+		} else {
+			stats.paths[path] = 1
+			stats.distinctPaths.Add(1)
+		}
+	}
 }
 
-// LogMemberDupStats reports how many parameter members repeated an existing
-// (parent, key) pair, plus the keys that repeated most.
+// memberPathRoot is the hash root of a member chain: the function name and the
+// parameter name, both stable across a rebuild.
+func memberPathRoot(builder *FunctionBuilder, paramName string) uint64 {
+	fnName := ""
+	if builder != nil && builder.Function != nil {
+		fnName = builder.Function.GetName()
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(fnName))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(paramName))
+	return h.Sum64()
+}
+
+// memberPathExtend appends one key text to a chain hash.
+func memberPathExtend(parent uint64, keyText string) uint64 {
+	if parent == 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], parent)
+	_, _ = h.Write(buf[:])
+	_, _ = h.Write([]byte(keyText))
+	return h.Sum64()
+}
+
+// LogMemberDupStats reports repeats for both identities plus the keys that
+// repeated most.
 func LogMemberDupStats(tag string) {
 	if !memberDupEnabled {
 		return
@@ -86,17 +153,30 @@ func LogMemberDupStats(tag string) {
 	stats := &globalMemberDupStats
 	stats.mu.Lock()
 	total := stats.total.Load()
-	distinct := stats.distinct.Load()
-	repeated := int64(0)
-	type entry struct {
+	sampledTotal := stats.sampledTotal.Load()
+	distinctPairs := stats.distinctPairs.Load()
+	distinctPaths := stats.distinctPaths.Load()
+
+	type pairEntry struct {
 		key   memberDupKey
 		count int64
 	}
-	entries := make([]entry, 0, len(stats.seen))
-	for k, v := range stats.seen {
+	pairEntries := make([]pairEntry, 0, 8)
+	for k, v := range stats.pairs {
 		if v > 1 {
-			repeated++
-			entries = append(entries, entry{key: k, count: v})
+			pairEntries = append(pairEntries, pairEntry{key: k, count: v})
+		}
+	}
+	pathRepeats := int64(0)
+	var maxPathRepeat int64
+	pathDistinctRepeated := int64(0)
+	for _, v := range stats.paths {
+		if v > 1 {
+			pathDistinctRepeated++
+			pathRepeats += v - 1
+			if v > maxPathRepeat {
+				maxPathRepeat = v
+			}
 		}
 	}
 	type textCount struct {
@@ -110,7 +190,7 @@ func LogMemberDupStats(tag string) {
 	capped := stats.capped
 	stats.mu.Unlock()
 
-	sort.Slice(entries, func(i, j int) bool { return entries[i].count > entries[j].count })
+	sort.Slice(pairEntries, func(i, j int) bool { return pairEntries[i].count > pairEntries[j].count })
 	sort.Slice(texts, func(i, j int) bool { return texts[i].count > texts[j].count })
 	if len(texts) > 5 {
 		texts = texts[:5]
@@ -119,22 +199,24 @@ func LogMemberDupStats(tag string) {
 	for _, t := range texts {
 		top = append(top, fmt.Sprintf("%s=%d", t.text, t.count))
 	}
-	if len(entries) > 5 {
-		entries = entries[:5]
+	if len(pairEntries) > 3 {
+		pairEntries = pairEntries[:3]
 	}
-	topPairs := make([]string, 0, len(entries))
-	for _, e := range entries {
+	topPairs := make([]string, 0, len(pairEntries))
+	for _, e := range pairEntries {
 		topPairs = append(topPairs, fmt.Sprintf("parent=%d key=%s count=%d", e.key.parent, e.key.text, e.count))
 	}
-	if len(top) > 8 {
-		top = top[:8]
-	}
+
+	// The ratio is only defined on the classified window. Beyond the cap a new
+	// identity and a repeated one look the same, so report the unclassified
+	// remainder instead of folding it into a fake ratio.
 	ratio := 0.0
-	if total > 0 {
-		ratio = float64(total-distinct) / float64(total)
+	if sampledTotal > 0 {
+		ratio = float64(sampledTotal-distinctPaths) / float64(sampledTotal)
 	}
-	log.Errorf("[ssa-member-dup] %s total=%d distinct=%d repeated_pairs=%d duplicate_ratio=%.3f sampled_capped=%v top_texts=[%s] top_pairs=[%s]",
-		tag, total, distinct, repeated, ratio, capped,
+	log.Errorf("[ssa-member-dup] %s total=%d classified=%d unclassified=%d distinct_pairs=%d distinct_paths=%d repeated_paths=%d repeated_path_extra=%d max_path_repeat=%d duplicate_ratio=%.3f (paths, sampled only) sampled_capped=%v top_texts=[%s] top_pairs=[%s]",
+		tag, total, sampledTotal, total-sampledTotal, distinctPairs, distinctPaths,
+		pathDistinctRepeated, pathRepeats, maxPathRepeat, ratio, capped,
 		strings.Join(top, ", "), strings.Join(topPairs, " | "))
 }
 
