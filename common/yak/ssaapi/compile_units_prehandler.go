@@ -83,24 +83,54 @@ func (env *prehandleBatchEnv) consume(prefetchedFiles <-chan *ssareducer.FileCon
 		workers = 1
 	}
 	queues := make([]chan *ssareducer.FileContent, workers)
-	var wg sync.WaitGroup
+	var workerWG sync.WaitGroup
+	var inflight sync.WaitGroup
 	var canceled atomic.Bool
 	for i := 0; i < workers; i++ {
 		queues[i] = make(chan *ssareducer.FileContent, 8)
-		wg.Add(1)
+		workerWG.Add(1)
 		go func(ch <-chan *ssareducer.FileContent) {
-			defer wg.Done()
+			defer workerWG.Done()
 			for fileContent := range ch {
 				if env.c.isStop() {
 					canceled.Store(true)
 					if fileContent != nil {
 						fileContent.Release()
 					}
+					inflight.Done()
 					continue
 				}
 				env.prehandleFile(fileContent)
+				inflight.Done()
 			}
 		}(queues[i])
+	}
+	// A package with hundreds of files used to stay resident in full until the
+	// batch barrier, so one dense directory decided the peak of the whole run.
+	// Drain the files in chunks and release between them: with no builder in
+	// flight this is the barrier's own flush, just applied per chunk.
+	chunkSize := workers * 4
+	if chunkSize < 8 {
+		chunkSize = 8
+	}
+	pending := 0
+	releaseChunk := func() {
+		if pending == 0 {
+			return
+		}
+		// The barrier costs a straggler wait: only pay it when the resident
+		// set actually outgrew the window. Small projects and sparse batches
+		// then keep the unthrottled pipeline.
+		if env.prog.Cache == nil || env.prog.Cache.CountInstruction() < ssa.FileBuildFlushThreshold() {
+			pending = 0
+			return
+		}
+		inflight.Wait()
+		pending = 0
+		if env.prog.Cache != nil {
+			env.prog.Cache.FlushFinishedFileBuild()
+		}
+		env.prog.ReleaseFinishedMemberTables()
 	}
 	for fileContent := range prefetchedFiles {
 		if env.c.isStop() {
@@ -114,12 +144,18 @@ func (env *prehandleBatchEnv) consume(prefetchedFiles <-chan *ssareducer.FileCon
 		if fileContent != nil {
 			key = env.fileUnits[fileContent.Path]
 		}
+		inflight.Add(1)
 		queues[env.unitWorker(key, workers)] <- fileContent
+		pending++
+		if pending >= chunkSize {
+			releaseChunk()
+		}
 	}
+	releaseChunk()
 	for _, ch := range queues {
 		close(ch)
 	}
-	wg.Wait()
+	workerWG.Wait()
 	return canceled.Load()
 }
 

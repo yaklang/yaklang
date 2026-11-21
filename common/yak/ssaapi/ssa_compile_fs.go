@@ -646,6 +646,9 @@ func (c *Config) parseProjectWithFSUnits(
 		if structScanOn && structProgAPI == nil {
 			structProgAPI = NewProgram(prog, c)
 		}
+		if prog.Cache != nil {
+			timing.FileFlushes = prog.Cache.FileBuildFlushCount()
+		}
 		timing.LazyReloads = ssa.LazyMaterializeCount() - lazyBefore
 		timing.EditorMisses = ssadb.SourceEditorMissCount.Load() - editorMissBefore
 		cleanup := compileBatchCleanup{

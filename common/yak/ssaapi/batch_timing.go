@@ -47,6 +47,7 @@ type batchTiming struct {
 
 	LazyReloads  int64 `json:"lazy_reloads"`
 	EditorMisses int64 `json:"editor_misses"`
+	FileFlushes  int64 `json:"file_flushes"`
 
 	SealedFunctions int64 `json:"sealed_functions"`
 	SealedPrograms  int64 `json:"sealed_programs"`
@@ -69,11 +70,11 @@ func (t *batchTiming) emit() {
 	if t == nil || !batchTimeEnabled() {
 		return
 	}
-	yaklog.Infof("[BATCH-TIME] batch=%d/%d units=%d files=%d wall=%.3fs pre=%.3f after=%.3f binding=%.3f build=%.3f pipeline=%.3f barrier=%.3f seal_fn=%.3f(%d) seal_lib=%.3f(%d) parse_rel=%.3f(%d) detach=%.3f flush_unit=%.3f flush_inst=%.3f release=%.3f flush_aux=%.3f release_idx=%.3f gc=%.3f freeos=%.3f pressure=%.3f lazy_reloads=%d editor_misses=%d",
+	yaklog.Infof("[BATCH-TIME] batch=%d/%d units=%d files=%d wall=%.3fs pre=%.3f after=%.3f binding=%.3f build=%.3f pipeline=%.3f barrier=%.3f seal_fn=%.3f(%d) seal_lib=%.3f(%d) parse_rel=%.3f(%d) detach=%.3f flush_unit=%.3f flush_inst=%.3f release=%.3f flush_aux=%.3f release_idx=%.3f gc=%.3f freeos=%.3f pressure=%.3f lazy_reloads=%d editor_misses=%d file_flushes=%d",
 		t.Batch, t.Total, t.Units, t.Files, t.Wall, t.PreHandler, t.AfterPre, t.Binding, t.BodyBuild, t.Pipeline,
 		t.Barrier, t.SealFunctions, t.SealedFunctions, t.SealPrograms, t.SealedPrograms,
 		t.ParseRelease, t.ParseCaches, t.Detach, t.FlushUnit, t.FlushInst, t.ReleaseOrd,
-		t.FlushAux, t.ReleaseIndex, t.GC, t.FreeOS, t.Pressure, t.LazyReloads, t.EditorMisses)
+		t.FlushAux, t.ReleaseIndex, t.GC, t.FreeOS, t.Pressure, t.LazyReloads, t.EditorMisses, t.FileFlushes)
 	path := strings.TrimSpace(os.Getenv("YAK_SSA_BATCH_TIME_FILE"))
 	if path == "" {
 		return
