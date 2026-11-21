@@ -1,5 +1,7 @@
 package ssa
 
+import "sync/atomic"
+
 // SealCompileUnits marks every function of the given compile units as sealed:
 // the batch that owns those units has finished building, so no later batch can
 // emit into them again. Sealing is what lets the instruction store evict the
@@ -123,6 +125,33 @@ func (f *Function) IsCompileSealed() bool {
 		return prog.IsCompileSealed()
 	}
 	return false
+}
+
+// MarkCompileUnitBuilt records the barrier epoch in which this program last
+// emitted IR. A library whose epoch is older than the current barrier and that
+// has no unit in the current batch cannot be emitted into again.
+func (prog *Program) MarkCompileUnitBuilt(epoch int64) {
+	if prog != nil {
+		prog.buildEpoch.Store(epoch)
+	}
+}
+
+// compileBarrierEpoch is the batch index the pipeline is currently building.
+// The build entry cannot see the Config, so it reads this package value.
+var compileBarrierEpoch atomic.Int64
+
+// SetCompileBarrierEpoch publishes the running batch index for build owners.
+func SetCompileBarrierEpoch(epoch int64) { compileBarrierEpoch.Store(epoch) }
+
+// CompileBarrierEpoch returns the published batch index.
+func CompileBarrierEpoch() int64 { return compileBarrierEpoch.Load() }
+
+// CompileUnitBuildEpoch returns the last barrier epoch with build activity.
+func (prog *Program) CompileUnitBuildEpoch() int64 {
+	if prog == nil {
+		return -1
+	}
+	return prog.buildEpoch.Load()
 }
 
 // MarkCompileSealed closes a whole program: every function it owns is treated

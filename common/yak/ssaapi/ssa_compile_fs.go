@@ -142,6 +142,7 @@ func buildFileContent(
 		}
 	}()
 
+	prog.RecordCompileUnitBuildOwner()
 	if err := prog.Build(ast, fileContent.Editor, builder); err != nil {
 		log.Errorf("parse %#v failed: %v", path, err)
 	} else {
@@ -481,6 +482,7 @@ func (c *Config) parseProjectWithFSUnits(
 	prog.ProcessInfof("unit compile start scc=%d batches=%d", len(plan.Order), len(batches))
 	var structProgAPI *Program
 	for batchIndex, batch := range batches {
+		ssa.SetCompileBarrierEpoch(int64(batchIndex))
 		if c.isStop() {
 			return nil, ErrContextCancel
 		}

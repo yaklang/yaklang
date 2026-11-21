@@ -247,6 +247,8 @@ type Program struct {
 	// It extends sealing from a single unit to the whole library, so imports
 	// that are never emitted into again stop pinning their functions.
 	programSealed atomic.Bool
+	// buildEpoch is the last barrier index in which this program emitted IR.
+	buildEpoch atomic.Int64
 
 	mapsOnce             sync.Once
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]

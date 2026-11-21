@@ -123,6 +123,30 @@ func (prog *Program) EnsureLibraryForCompileUnit(unitKey string) *Program {
 	return lib
 }
 
+// RecordCompileUnitBuildOwner records that this program actually emitted into
+// the goroutine's current unit. EnsureLibraryForCompileUnit only covers
+// frontends with declared library names (Go); Java and others create their
+// libraries inside the pre-handler, so the build entry is the only place that
+// knows the real owner.
+func (prog *Program) RecordCompileUnitBuildOwner() {
+	if prog == nil {
+		return
+	}
+	prog.MarkCompileUnitBuilt(CompileBarrierEpoch())
+	key := prog.CurrentCompileUnit()
+	if key == "" {
+		return
+	}
+	app := prog.GetApplication()
+	if app == nil {
+		app = prog
+	}
+	if app == prog {
+		return
+	}
+	app.recordUnitOwner(key, prog)
+}
+
 // GetOrCreateUnitBuilder returns a fully initialized builder for this unit.
 // Library builders inherit build support from the application builder so
 // CurrentBlock, language config and parent scope are present before PreHandler.

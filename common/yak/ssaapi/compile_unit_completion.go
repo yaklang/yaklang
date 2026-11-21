@@ -11,6 +11,8 @@ import (
 // libraries, so the barrier has to close a library, not only a unit.
 type compileUnitCompletion struct {
 	app *ssa.Program
+	// sealed counts the libraries closed so far, for the batch telemetry.
+	sealed int
 	// batches keeps the remaining unit keys so a library is sealed only when
 	// no later batch can emit into it.
 	batches [][](*ssa.CompileUnit)
@@ -81,6 +83,17 @@ func (c *compileUnitCompletion) complete(batchIndex int, unitKeys []string) int 
 		}
 	}
 	sealed := 0
+	// Backward-looking criterion: a library that emitted nothing in this batch
+	// and whose last activity is older is finished, whatever frontend built it.
+	idle := func(lib *ssa.Program) bool {
+		if lib == nil || lib.IsCompileSealed() {
+			return false
+		}
+		if _, busy := current[lib]; busy {
+			return false
+		}
+		return lib.CompileUnitBuildEpoch() < int64(batchIndex)
+	}
 	for lib := range current {
 		if lib.IsCompileSealed() {
 			continue
@@ -88,5 +101,20 @@ func (c *compileUnitCompletion) complete(batchIndex int, unitKeys []string) int 
 		lib.MarkCompileSealed()
 		sealed++
 	}
+	if len(current) == 0 {
+		current = map[*ssa.Program]struct{}{}
+	}
+	c.app.UpStream.ForEach(func(_ string, child *ssa.Program) bool {
+		if idle(child) {
+			child.MarkCompileSealed()
+			sealed++
+		}
+		return true
+	})
+	if idle(c.app) {
+		c.app.MarkCompileSealed()
+		sealed++
+	}
+	c.sealed += sealed
 	return sealed
 }

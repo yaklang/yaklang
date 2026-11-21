@@ -25,6 +25,9 @@ type Config struct {
 	// unitCompletion tracks how many compile units each library still owns so
 	// the barrier can seal a finished library, not only a single unit.
 	unitCompletion *compileUnitCompletion
+	// compileEpoch is the running batch index, stamped on every program that
+	// emits IR so the barrier can seal libraries that went idle.
+	compileEpoch   int64
 	parseStores    []*utils.SafeMap[any]
 	parseStoreNext int
 

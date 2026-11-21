@@ -72,8 +72,12 @@ func sampleBatchMemory(task compileBatchCleanup, stage string) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	rss := processRSSBytes()
-	line := fmt.Sprintf("[BATCH-MEM] batch=%d/%d stage=%s units=%d files=%d bytes=%d rss=%.2fGB heap_alloc=%.2fGB heap_inuse=%.2fGB objects=%d",
-		task.batchIndex+1, task.batchCount, stage, len(task.batch.units), task.batch.files, task.batch.bytes,
+	sealedPrograms := 0
+	if task.config != nil && task.config.unitCompletion != nil {
+		sealedPrograms = task.config.unitCompletion.sealed
+	}
+	line := fmt.Sprintf("[BATCH-MEM] batch=%d/%d stage=%s units=%d files=%d bytes=%d sealed_programs=%d rss=%.2fGB heap_alloc=%.2fGB heap_inuse=%.2fGB objects=%d",
+		task.batchIndex+1, task.batchCount, stage, len(task.batch.units), task.batch.files, task.batch.bytes, sealedPrograms,
 		float64(rss)/(1<<30), float64(m.HeapAlloc)/(1<<30), float64(m.HeapInuse)/(1<<30), m.HeapObjects)
 	yaklog.Errorf("%s", line)
 	if stage == "post_gc" && holderAuditEvery() > 0 && (task.batchIndex+1)%holderAuditEvery() == 0 {
