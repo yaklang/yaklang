@@ -220,6 +220,9 @@ func (p *Parameter) Copy() *Parameter {
 }
 
 func NewParamMember(variable string, builder *FunctionBuilder, obj *Parameter, key Value) *ParameterMember {
+	if obj != nil {
+		recordMemberDup(obj.GetId(), key)
+	}
 	p := &ParameterMember{
 		anValue:              NewValue(),
 		parameterMemberInner: newParameterMember(obj, key),
@@ -239,6 +242,9 @@ func NewParamMember(variable string, builder *FunctionBuilder, obj *Parameter, k
 	return p
 }
 func NewMoreParamMember(variable string, builder *FunctionBuilder, member *ParameterMember, key Value) *ParameterMember {
+	if member != nil {
+		recordMemberDup(member.GetId(), key)
+	}
 	p := &ParameterMember{
 		anValue:              NewValue(),
 		parameterMemberInner: newMoreParameterMember(member, key),

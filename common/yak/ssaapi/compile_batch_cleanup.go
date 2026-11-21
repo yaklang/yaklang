@@ -185,6 +185,7 @@ func (task compileBatchCleanup) run() error {
 			timing.FreeOS = freeOSCost.Seconds()
 			timing.Pressure = memPressure.Seconds()
 			timing.Barrier = time.Since(barrierStart).Seconds()
+			task.program.LogMemberDupStats(fmt.Sprintf("batch=%d/%d", task.batchIndex+1, task.batchCount))
 		}
 		if stats := task.program.Cache.InstructionCacheStats(); true {
 			log.Infof("[compile-barrier] batch=%d/%d units=%d flush_unit=%s flush_inst=%s flush_aux=%s flush_inst2=%s release_ordinary=%s release_index=%s mem_pressure=%s total=%s resident=%d saver{%s}",
