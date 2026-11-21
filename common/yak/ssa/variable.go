@@ -18,6 +18,12 @@ type Variable struct {
 	key         Value
 	verboseName string
 
+	// offsetsPending marks a variable restored during compilation without its
+	// ir_offsets rows. Compile needs the name→value link and the version table
+	// only; ranges pull in ir_sources (the file text), which a running compile
+	// must never read. ensureOffsets loads them once on first range access.
+	offsetsPending bool
+
 	// skipPersistOffsets suppresses offset re-persistence when a variable
 	// is restored from DB (GetVariableFromDB → Assign → persistAllOffsets).
 	// During restore, all offsets already exist in the DB; re-persisting
@@ -185,6 +191,7 @@ func (v *Variable) ForEachUseRange(fn func(*memedit.Range)) {
 	if v == nil || fn == nil {
 		return
 	}
+	v.ensureOffsets()
 	if uses := v.useRanges.Load(); uses != nil {
 		uses.each(fn)
 	}

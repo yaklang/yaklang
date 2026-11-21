@@ -18,7 +18,10 @@ func TestBlockForScopeCheckDoesNotMaterialize(t *testing.T) {
 }
 
 func TestCachedBlockReadsMaterializedInstruction(t *testing.T) {
-	block := &BasicBlock{}
-	lazy := &LazyInstruction{Instruction: block}
-	require.Same(t, block, lazy.CachedBlock())
+	prog := newSplitWriteProgram(t)
+	builder := prog.NewFunction("cachedBlock").GetOrCreateBuilder()
+	instruction := builder.EmitConstInst(1)
+	block := builder.CurrentBlock
+	require.NotNil(t, block)
+	require.Same(t, block, (&LazyInstruction{Instruction: instruction}).CachedBlock())
 }

@@ -463,23 +463,14 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	}
 	preloadRelationInstructionIDs(cache, ir)
 
-	// variable
+	// variable: link names to the value, defer the ranges.
+	//
+	// A reload happens because a later batch references a value an earlier
+	// batch released, so it runs while the compile is still building. Reading
+	// ir_offsets here reached ir_sources for every variable, and only the
+	// reporting phase ever needs that text.
 	for _, name := range ir.Variable {
-		progName := ""
-		if cache != nil && cache.program != nil {
-			progName = applicationProgramName(cache.program)
-		}
-		variable := GetVariableFromDB(ir.GetIdInt64(), name, progName)
-		if variable == nil {
-			continue
-		}
-		// skipPersistOffsets is true during Assign (suppresses persistAllOffsets
-		// re-persistence). RestoreVariableFinish clears it AFTER Assign so
-		// subsequent AddRange/Assign calls persist offsets normally.
-		if err := variable.Assign(value); err != nil {
-			log.Debugf("restore variable %s for instruction %d failed: %v", name, ir.GetIdInt64(), err)
-		}
-		RestoreVariableFinish(variable)
+		restoreVariableShallow(ir.GetIdInt64(), name, value)
 	}
 
 	// mask
