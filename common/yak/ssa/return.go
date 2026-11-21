@@ -343,7 +343,11 @@ func (f *Function) Finish() {
 	f.typeMu.Lock()
 	funType.SetFreeValue(result)
 	f.typeMu.Unlock()
-	f.builder.SetReturnSideEffects()
+	// A sealed unit may have released its builder (scope release) while the
+	// function still finishes later, e.g. through LazyBuild.
+	if f.builder != nil {
+		f.builder.SetReturnSideEffects()
+	}
 	ses := funType.SideEffects
 	tmpSideEffects := make(map[*Variable]*FunctionSideEffect)
 
@@ -363,7 +367,7 @@ func (f *Function) Finish() {
 				}
 			}
 		}
-		if len(vs) > 1 {
+		if len(vs) > 1 && f.builder != nil {
 			phi := f.builder.EmitPhi(variable.GetName(), vs)
 			if phi != nil {
 				tse.Modify = phi.GetId()
