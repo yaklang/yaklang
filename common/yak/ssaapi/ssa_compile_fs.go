@@ -486,6 +486,11 @@ func (c *Config) parseProjectWithFSUnits(
 	prog.ProcessInfof("unit compile start scc=%d batches=%d", len(plan.Order), len(batches))
 	var structProgAPI *Program
 	for batchIndex, batch := range batches {
+		batchStart := time.Now()
+		timing := &batchTiming{
+			Batch: batchIndex + 1, Total: len(batches),
+			Units: len(batch.units), Files: batch.files, Bytes: batch.bytes,
+		}
 		ssa.SetCompileBarrierEpoch(int64(batchIndex))
 		if c.isStop() {
 			return nil, ErrContextCancel
@@ -550,6 +555,7 @@ func (c *Config) parseProjectWithFSUnits(
 		astParseErrSuppressed = prehandle.astParseErrSuppressed
 		log.Infof("compile unit prehandler batch=%d units=%d files=%d concurrency=%d cost=%v",
 			batchIndex+1, len(unitKeys), len(batchFiles), prehandle.concurrency, time.Since(prehandleStart))
+		timing.PreHandler = time.Since(prehandleStart).Seconds()
 		if unitCanceled {
 			prog.EndCompileUnit()
 			return nil, ErrContextCancel
@@ -565,6 +571,7 @@ func (c *Config) parseProjectWithFSUnits(
 			language.AfterPreHandlerProject(builder)
 			language.Clearup()
 			log.Infof("[ssa-compile] batch=%d after-prehandler cost=%v", batchIndex+1, time.Since(phaseStart))
+			timing.AfterPre = time.Since(phaseStart).Seconds()
 		}
 		// Binding then hierarchy run after every skeleton has released its
 		// builder and before prehandler mode is cleared. Frontends register
@@ -575,6 +582,7 @@ func (c *Config) parseProjectWithFSUnits(
 				return nil, ErrContextCancel
 			}
 			log.Infof("[ssa-compile] batch=%d deferred-kind=%v cost=%v", batchIndex+1, kind, time.Since(phaseStart))
+			timing.Binding += time.Since(phaseStart).Seconds()
 		}
 		prog.SetPreHandler(false)
 		if holdSCCIR && !structScanOn && prog.Cache != nil {
@@ -611,6 +619,7 @@ func (c *Config) parseProjectWithFSUnits(
 			return nil, ErrContextCancel
 		}
 		log.Infof("[ssa-compile] batch=%d body build done units=%d cost=%v", batchIndex+1, len(unitKeys), time.Since(unitBuildStart))
+		timing.BodyBuild = time.Since(unitBuildStart).Seconds()
 		// Unit-end and batch-boundary instruction flushes enqueue ordinary
 		// instructions for asynchronous persistence. Boundary instructions stay
 		// resident for cross-unit resolution, while the completion callback logs
@@ -639,6 +648,7 @@ func (c *Config) parseProjectWithFSUnits(
 			batch: batch, unitKeys: unitKeys, structScan: structScanOn,
 			incremental: isIncremental, batchIndex: batchIndex,
 			batchCount: len(batches), buildStarted: unitBuildStart,
+			batchStart: batchStart, timing: timing,
 			loadProgress: loadProcess, reportProgress: reportProcess,
 		}
 		// The scan and cache mutate or traverse shared IR. Finish them before
