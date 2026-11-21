@@ -396,6 +396,18 @@ func (lz *LazyInstruction) GetBlock() *BasicBlock {
 	return lz.Instruction.GetBlock()
 }
 
+// CachedBlock returns the block of an already materialized instruction and
+// never loads it from the database. A caller that only inspects the in-memory
+// scope table must use this: GetBlock would turn one check per side effect into
+// one database round trip per side effect, and the scope it finds is nil for a
+// reloaded block anyway.
+func (lz *LazyInstruction) CachedBlock() *BasicBlock {
+	if lz == nil || utils.IsNil(lz.Instruction) {
+		return nil
+	}
+	return lz.Instruction.GetBlock()
+}
+
 func (lz *LazyInstruction) SetBlock(b *BasicBlock) {
 	if lz.ir != nil {
 		if b != nil {

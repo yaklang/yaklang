@@ -250,6 +250,21 @@ func handlerReturnType(rs []*Return, functionType *FunctionType) Type {
 }
 
 // Finish the function, set FunctionType, set EnterBlock/ExitBlock
+// blockForScopeCheck returns the block of a value only when it is already in
+// memory. Finish keeps a side effect whose local-variable check cannot be
+// answered, which is also what a reloaded value answers: its scope table is
+// not persisted. Loading the value from the database to read a nil scope is
+// what made one Go batch crawl at a few hundred IR rows per minute.
+func blockForScopeCheck(v Value) *BasicBlock {
+	if utils.IsNil(v) {
+		return nil
+	}
+	if lazy, ok := v.(*LazyInstruction); ok {
+		return lazy.CachedBlock()
+	}
+	return v.GetBlock()
+}
+
 func (f *Function) Finish() {
 	if utils.IsNil(f) {
 		return
@@ -377,14 +392,15 @@ func (f *Function) Finish() {
 
 	for _, se := range tmpSideEffects {
 		modifyValue, ok := f.GetValueById(se.Modify)
-		if ok && modifyValue.GetBlock() != nil {
-			scope := modifyValue.GetBlock().ScopeTable
-			if ret := GetFristLocalVariableFromScopeAndParent(scope, se.Name); ret != nil {
-				if ret.GetLocal() {
-					continue
+		if ok {
+			if block := blockForScopeCheck(modifyValue); block != nil {
+				scope := block.ScopeTable
+				if ret := GetFristLocalVariableFromScopeAndParent(scope, se.Name); ret != nil {
+					if ret.GetLocal() {
+						continue
+					}
 				}
 			}
-
 		}
 
 		ses = append(ses, se)
