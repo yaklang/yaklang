@@ -493,6 +493,45 @@ func antlrCacheReuseEnabled() bool {
 	return antlrCacheReuseCached
 }
 
+// ReleaseParseCaches drops the grammar tables the batch's parse workers
+// learned. Go's pre-handler is serial, so one worker parses a whole batch and
+// its DFA keeps every prediction state the batch produced: on the yaklang
+// self-scan 1.6GiB of ATNConfig after four batches, growing with the run. The
+// tables are a pure cache, and re-learning them costs about 2% of user time;
+// the batch boundary is where the compile already releases everything else.
+// It returns how many worker caches were reset.
+func (c *Config) ReleaseParseCaches() int {
+	if c == nil {
+		return 0
+	}
+	c.parseStoreMu.Lock()
+	stores := make([]*utils.SafeMap[any], len(c.parseStores))
+	copy(stores, c.parseStores)
+	c.parseStoreMu.Unlock()
+	released := 0
+	for _, store := range stores {
+		if store == nil {
+			continue
+		}
+		raw, ok := store.Get(antlrWorkerStateKey)
+		if !ok {
+			continue
+		}
+		state, ok := raw.(*antlrWorkerState)
+		if !ok || state == nil || state.cache == nil {
+			continue
+		}
+		// Replace the DFA slices and the prediction-context cache in place.
+		// Clearing them would leave SetInterpreter with nil slices, and the
+		// next AdaptivePredict would index a nil decision table.
+		state.cache.ResetRuntimeCaches()
+		state.filesParsed = 0
+		state.bytesSinceReset = 0
+		released++
+	}
+	return released
+}
+
 // parseWorkerStore hands each parse worker of a batch the cache of the same
 // worker slot from the previous batch. FilesHandler starts exactly
 // `concurrency` workers per batch, and batches run one after another, so a

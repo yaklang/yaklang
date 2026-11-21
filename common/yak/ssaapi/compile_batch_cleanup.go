@@ -90,6 +90,15 @@ func (task compileBatchCleanup) run() error {
 				log.Infof("[ssa-release] batch=%d/%d sealed_programs=%d", task.batchIndex+1, task.batchCount, sealedPrograms)
 			}
 		}
+		// The grammar tables are a cache, not IR. Drop the states this batch's
+		// parser learned before the flush measures the batch: a serial Go
+		// pre-handler otherwise keeps every prediction state of every batch in
+		// one worker cache until the compile ends.
+		if task.config != nil {
+			if released := task.config.ReleaseParseCaches(); released > 0 {
+				log.Infof("[ssa-release] batch=%d/%d parse_caches=%d", task.batchIndex+1, task.batchCount, released)
+			}
+		}
 		task.program.DetachFinishedFunctionBodyScopes()
 		// The units of this batch are fully built, so no later batch can emit
 		// into their functions. Sealing lets the store evict their persisted

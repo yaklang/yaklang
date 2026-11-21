@@ -46,6 +46,14 @@ func SnapshotHolders(prog *Program) map[string]int64 {
 	// per-program count would multiply one resident map by the number of
 	// libraries. Count each store once.
 	seenCaches := map[*ProgramCache]struct{}{}
+	// Per-program function counts. A builder keeps the whole version table of
+	// its function, so naming the program with the most builders names the
+	// holder once every shared store has been deduplicated.
+	type programHolderStat struct {
+		name                     string
+		builders, funcs, members int64
+	}
+	var stats []programHolderStat
 	var visit func(*Program)
 	visit = func(p *Program) {
 		if p == nil {
@@ -127,6 +135,7 @@ func SnapshotHolders(prog *Program) map[string]int64 {
 		add("func_free_ids", frees)
 		add("func_block_ids", blocks)
 		add("funcs_with_builder", withBuilder)
+		stats = append(stats, programHolderStat{name: p.Name, builders: withBuilder, funcs: funcs, members: members})
 
 		if p.UpStream != nil {
 			p.UpStream.ForEach(func(_ string, child *Program) bool {
@@ -136,5 +145,13 @@ func SnapshotHolders(prog *Program) map[string]int64 {
 		}
 	}
 	visit(app)
+	sort.SliceStable(stats, func(i, j int) bool { return stats[i].builders > stats[j].builders })
+	for i := 0; i < len(stats) && i < 3; i++ {
+		if stats[i].builders == 0 {
+			break
+		}
+		add("prog_builders:"+stats[i].name, stats[i].builders)
+		add("prog_funcs:"+stats[i].name, stats[i].funcs)
+	}
 	return counts
 }
