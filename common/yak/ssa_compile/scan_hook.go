@@ -43,6 +43,7 @@ func compileForProductScan(ctx context.Context, cfg *ssaconfig.Config, extra ...
 		log.Infof("ssa: compacted variable tables: writer=%d resident=%d",
 			ssa.CompactedVariableTableCount(res.Program.Program), compacted)
 	}
+	ssa.AuditEvictableResident(res.Program.Program)
 	if ssaapi.ShouldReloadAfterCompile(res.Program.GetLineCount()) {
 		log.Infof("[code-scan] reload after compile: releasing compile-time IR (lines=%d)", res.Program.GetLineCount())
 		return ssaapi.ReloadProgramFromDatabase(res.Program), nil
