@@ -42,6 +42,10 @@ func SnapshotHolders(prog *Program) map[string]int64 {
 	add := func(k string, v int64) { counts[k] += v }
 
 	seen := map[*Program]struct{}{}
+	// Every sub-program shares the application's instruction store, so a
+	// per-program count would multiply one resident map by the number of
+	// libraries. Count each store once.
+	seenCaches := map[*ProgramCache]struct{}{}
 	var visit func(*Program)
 	visit = func(p *Program) {
 		if p == nil {
@@ -54,30 +58,33 @@ func SnapshotHolders(prog *Program) map[string]int64 {
 		add("programs", 1)
 
 		if p.Cache != nil {
-			add("cache_instructions", int64(p.Cache.CountInstruction()))
-			if p.Cache.instructions != nil {
-				add("cache_persisted", int64(p.Cache.InstructionPersistedCount()))
-				if resident := p.Cache.instructions.GetAllResident(); resident != nil {
-					add("cache_resident", int64(len(resident)))
-					var boundary, plainWithVars, plainNoVars int64
-					for _, inst := range resident {
-						if shouldKeepCompileUnitBoundaryResident(inst) {
-							boundary++
-							continue
-						}
-						if v, ok := inst.(interface{ getAnValue() *anValue }); ok {
-							if vars := v.getAnValue().getVariablesMap(); vars != nil && vars.Len() > 0 {
-								plainWithVars++
+			if _, ok := seenCaches[p.Cache]; !ok {
+				seenCaches[p.Cache] = struct{}{}
+				add("cache_instructions", int64(p.Cache.CountInstruction()))
+				if p.Cache.instructions != nil {
+					add("cache_persisted", int64(p.Cache.InstructionPersistedCount()))
+					if resident := p.Cache.instructions.GetAllResident(); resident != nil {
+						add("cache_resident", int64(len(resident)))
+						var boundary, plainWithVars, plainNoVars int64
+						for _, inst := range resident {
+							if shouldKeepCompileUnitBoundaryResident(inst) {
+								boundary++
+								continue
+							}
+							if v, ok := inst.(interface{ getAnValue() *anValue }); ok {
+								if vars := v.getAnValue().getVariablesMap(); vars != nil && vars.Len() > 0 {
+									plainWithVars++
+								} else {
+									plainNoVars++
+								}
 							} else {
 								plainNoVars++
 							}
-						} else {
-							plainNoVars++
 						}
+						add("resident_boundary", boundary)
+						add("resident_plain_with_vars", plainWithVars)
+						add("resident_plain_no_vars", plainNoVars)
 					}
-					add("resident_boundary", boundary)
-					add("resident_plain_with_vars", plainWithVars)
-					add("resident_plain_no_vars", plainNoVars)
 				}
 			}
 		}

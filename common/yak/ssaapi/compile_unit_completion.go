@@ -4,18 +4,33 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// Program-completion sealing. Sealing one unit only closes the functions that
-// unit built. A library built from several units keeps emitting until its last
-// unit finishes, and every function it owns keeps its scopes and boundary
-// values resident until then. On a large project imports add hundreds of
-// libraries, so the barrier has to close a library, not only a unit.
+// Program-completion sealing. Sealing one compile unit closes only the
+// functions that unit built, while a library keeps emitting IR until its last
+// unit finishes. A library, not a unit, is also the real eviction boundary:
+// once a program is sealed, every function it owns treats its persisted values
+// as reloadable, including package functions that never reach Finish().
+//
+// The tracker counts compile units, never execution batches. A batch packs many
+// strongly connected components, so a batch index is not an index into the
+// plan: on the javacms core target 943 components collapse into 35 batches, and
+// indexing the plan by the batch overran it every time. Counting by unit key
+// also seals a library as soon as its last unit is built, whatever layout the
+// batching thresholds produce.
 type compileUnitCompletion struct {
 	app *ssa.Program
-	// sealed counts the libraries closed so far, for the batch telemetry.
+	// sealed counts the programs closed so far, for the batch telemetry.
 	sealed int
-	// batches keeps the remaining unit keys so a library is sealed only when
-	// no later batch can emit into it.
-	batches [][](*ssa.CompileUnit)
+	// pending maps a library name to the number of open units that own it.
+	// The empty name is the application, which owns resource and root units.
+	pending map[string]int
+	// keys maps a unit key to the libraries it seals when it finishes.
+	keys map[string][]string
+	// units keeps the plan entry so a declared owner is never mistaken for a
+	// real emit target: EnsureLibraryForCompileUnit registers the application
+	// as a placeholder for declared-library units.
+	units map[string]*ssa.CompileUnit
+	// done makes a repeated barrier for the same unit a no-op.
+	done map[string]struct{}
 }
 
 func newCompileUnitCompletion(prog *ssa.Program, order [][]*ssa.CompileUnit) *compileUnitCompletion {
@@ -26,95 +41,104 @@ func newCompileUnitCompletion(prog *ssa.Program, order [][]*ssa.CompileUnit) *co
 	if app == nil {
 		app = prog
 	}
-	return &compileUnitCompletion{app: app, batches: order}
-}
-
-func (c *compileUnitCompletion) targets(units []*ssa.CompileUnit) (map[*ssa.Program]struct{}, bool) {
-	out := make(map[*ssa.Program]struct{})
-	resolved := 0
-	for _, unit := range units {
-		if unit == nil || unit.Key == "" {
-			continue
-		}
-		// The recorded owner is the program the pipeline actually emitted into.
-		if owner, ok := c.app.UnitOwnerForKey(unit.Key); ok && owner != nil {
-			out[owner] = struct{}{}
-			resolved++
-			continue
-		}
-		libs := c.app.ProgramsForCompileUnit(unit.Key)
-		if len(libs) == 0 {
-			continue
-		}
-		resolved++
-		for _, lib := range libs {
-			if lib != nil {
-				out[lib] = struct{}{}
+	c := &compileUnitCompletion{
+		app:     app,
+		pending: make(map[string]int),
+		keys:    make(map[string][]string),
+		units:   make(map[string]*ssa.CompileUnit),
+		done:    make(map[string]struct{}),
+	}
+	for _, group := range order {
+		for _, unit := range group {
+			if unit == nil || unit.Key == "" {
+				continue
+			}
+			if _, ok := c.keys[unit.Key]; ok {
+				continue
+			}
+			keys := app.CompileUnitSealKeys(unit)
+			if len(keys) == 0 {
+				keys = []string{""}
+			}
+			c.keys[unit.Key] = keys
+			c.units[unit.Key] = unit
+			for _, name := range keys {
+				c.pending[name]++
 			}
 		}
 	}
-	return out, resolved == len(units)
+	return c
 }
 
-// complete seals every library that this batch finished and no later batch can
-// emit into. It returns the number of libraries sealed.
-func (c *compileUnitCompletion) complete(batchIndex int, unitKeys []string) int {
-	if c == nil || batchIndex < 0 || batchIndex >= len(c.batches) {
+// complete seals every library whose last compile unit finished in this
+// barrier and returns how many programs became sealed.
+func (c *compileUnitCompletion) complete(unitKeys []string) int {
+	if c == nil {
 		return 0
-	}
-	current, ok := c.targets(c.batches[batchIndex])
-	if !ok || len(current) == 0 {
-		return 0
-	}
-	var future []*ssa.CompileUnit
-	for i := batchIndex + 1; i < len(c.batches); i++ {
-		future = append(future, c.batches[i]...)
-	}
-	if len(future) > 0 {
-		futureTargets, futureOK := c.targets(future)
-		if !futureOK {
-			// Cannot prove the library is finished; keep it open.
-			return 0
-		}
-		for lib := range current {
-			if _, busy := futureTargets[lib]; busy {
-				delete(current, lib)
-			}
-		}
 	}
 	sealed := 0
-	// Backward-looking criterion: a library that emitted nothing in this batch
-	// and whose last activity is older is finished, whatever frontend built it.
-	idle := func(lib *ssa.Program) bool {
-		if lib == nil || lib.IsCompileSealed() {
-			return false
-		}
-		if _, busy := current[lib]; busy {
-			return false
-		}
-		return lib.CompileUnitBuildEpoch() < int64(batchIndex)
-	}
-	for lib := range current {
-		if lib.IsCompileSealed() {
+	for _, key := range unitKeys {
+		if key == "" {
 			continue
 		}
-		lib.MarkCompileSealed()
-		sealed++
-	}
-	if len(current) == 0 {
-		current = map[*ssa.Program]struct{}{}
-	}
-	c.app.UpStream.ForEach(func(_ string, child *ssa.Program) bool {
-		if idle(child) {
-			child.MarkCompileSealed()
-			sealed++
+		if _, ok := c.done[key]; ok {
+			continue
 		}
-		return true
-	})
-	if idle(c.app) {
-		c.app.MarkCompileSealed()
-		sealed++
+		keys, ok := c.keys[key]
+		if !ok {
+			// A unit the plan never listed, for example the synthetic
+			// "unit:all" fallback, still owns the application.
+			keys = []string{""}
+		}
+		c.done[key] = struct{}{}
+		for _, name := range keys {
+			if c.pending[name] > 0 {
+				c.pending[name]--
+			}
+			if c.pending[name] > 0 {
+				continue
+			}
+			if c.seal(name) {
+				sealed++
+			}
+		}
+		// The recorded owner is the program the pipeline actually emitted
+		// into. It can differ from the declared library when a frontend
+		// creates its library while pre-handling the unit. A declared-library
+		// unit is excluded: its owner record is the registration placeholder,
+		// not an emit target.
+		if unit := c.units[key]; unit != nil && !unit.DeclaredLibrary {
+			if owner, ok := c.app.UnitOwnerForKey(key); ok && owner != nil {
+				if markCompileSealed(owner) {
+					sealed++
+				}
+			}
+		}
 	}
 	c.sealed += sealed
 	return sealed
+}
+
+// seal closes the library with this name. An unknown name is not an error: a
+// unit may declare a library the frontend never instantiates because its files
+// were filtered out, and then there is nothing to seal.
+func (c *compileUnitCompletion) seal(name string) bool {
+	if name == "" {
+		return markCompileSealed(c.app)
+	}
+	if lib, _ := c.app.GetLibrary(name); lib != nil {
+		return markCompileSealed(lib)
+	}
+	if lib, ok := c.app.UpStream.Get(name); ok && lib != nil {
+		return markCompileSealed(lib)
+	}
+	return false
+}
+
+func markCompileSealed(prog *ssa.Program) bool {
+	if prog == nil || prog.IsCompileSealed() {
+		return false
+	}
+	prog.MarkCompileSealed()
+	return true
 }

@@ -86,7 +86,7 @@ func (task compileBatchCleanup) run() error {
 			log.Infof("[ssa-release] batch=%d/%d sealed_functions=%d units=%d", task.batchIndex+1, task.batchCount, sealedUnits, len(task.unitKeys))
 		}
 		if task.config != nil && task.config.unitCompletion != nil {
-			if sealedPrograms := task.config.unitCompletion.complete(task.batchIndex, task.unitKeys); sealedPrograms > 0 {
+			if sealedPrograms := task.config.unitCompletion.complete(task.unitKeys); sealedPrograms > 0 {
 				log.Infof("[ssa-release] batch=%d/%d sealed_programs=%d", task.batchIndex+1, task.batchCount, sealedPrograms)
 			}
 		}

@@ -396,8 +396,12 @@ func (c *Config) parseProjectWithFSUnits(
 	if err != nil {
 		return nil, err
 	}
+	// Every frontend builds in batches, concurrent or not, and every batch
+	// barrier seals the libraries its units own. Completion is therefore not a
+	// feature of ConcurrentUnitBuilder: a serial frontend leaks the same value
+	// tables when its libraries are never closed.
+	c.unitCompletion = newCompileUnitCompletion(prog, plan.Order)
 	if language, ok := c.LanguageBuilder.(ssa.ConcurrentUnitBuilder); ok {
-		c.unitCompletion = newCompileUnitCompletion(prog, plan.Order)
 		prog.SetConcurrentUnitBuild(language.SupportsConcurrentUnitBuild())
 	}
 	if language, ok := c.LanguageBuilder.(ssa.MethodLookupBuilder); ok {

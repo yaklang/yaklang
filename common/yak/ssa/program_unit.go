@@ -291,6 +291,33 @@ func (prog *Program) ProgramsForCompileUnit(unitKey string) []*Program {
 	return out
 }
 
+// CompileUnitSealKeys returns the libraries a compile unit seals when it
+// finishes. The result comes from the plan, not from the Programs that exist
+// at the time: a later batch creates its own libraries only when its
+// pre-handler runs. The empty name stands for the application, which owns
+// resource units and units without a library.
+func (prog *Program) CompileUnitSealKeys(unit *CompileUnit) []string {
+	if prog == nil || unit == nil || unit.Key == "" {
+		return nil
+	}
+	if unit.DeclaredLibrary {
+		names := make([]string, 0, len(unit.LibraryNames)+1)
+		for _, name := range unit.LibraryNames {
+			if name != "" {
+				names = append(names, name)
+			}
+		}
+		if len(names) == 0 && unit.LibraryName != "" {
+			names = append(names, unit.LibraryName)
+		}
+		if len(names) == 0 {
+			return []string{""}
+		}
+		return names
+	}
+	return []string{libraryNameFromCompileUnitKey(unit.Key)}
+}
+
 // ProgramForCompileUnit returns the Program that owns this compile unit.
 // A unit is that library: it already contains the package's functions and
 // classes, so LazyBuildForUnits drains this Program rather than walking
