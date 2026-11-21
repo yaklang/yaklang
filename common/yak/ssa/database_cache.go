@@ -1,11 +1,8 @@
 package ssa
 
 import (
-	"os"
 	"runtime"
-	"strconv"
 	"strings"
-	stdatomic "sync/atomic"
 	"time"
 
 	"github.com/yaklang/gorm"
@@ -41,14 +38,6 @@ type ProgramCache struct {
 	// cleaned is set by CleanBaseline to indicate the cache has been
 	// fully released and no compilation state remains.
 	cleaned atomic.Bool
-
-	// A package with hundreds of files keeps every finished function resident
-	// until the batch barrier, because that was the only flush point. The end
-	// of one file's build is the real boundary for its functions, so the same
-	// spill runs there once the resident set outgrew the window.
-	lastFileFlush  stdatomic.Int64
-	fileFlushGate  stdatomic.Bool
-	fileFlushCount stdatomic.Int64
 }
 
 func NewDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheKind, fileSize int) *ProgramCache {
@@ -436,65 +425,6 @@ func (c *ProgramCache) FlushCompileUnit(unitKey string) {
 // FlushInstructionSaver drains the instruction async saver's pending
 // writes without evicting new items. Call this before flushing other stores
 // (types, indexes) to prevent concurrent SQLite writes.
-// FileBuildFlushThreshold reports how many resident instructions may pile up
-// before a finished file build spills them. Zero removes the mid-package flush.
-func FileBuildFlushThreshold() int {
-	if raw := strings.TrimSpace(os.Getenv("YAK_SSA_FILE_FLUSH_THRESHOLD")); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v >= 0 {
-			return v
-		}
-	}
-	return defaultFileBuildFlushThreshold
-}
-
-const defaultFileBuildFlushThreshold = 150000
-
-// FlushFinishedFileBuild spills the work of the functions that were finished by
-// the file which just completed.
-//
-// The batch barrier is too coarse for a package with hundreds of files: every
-// function of the package stays resident until its last file finishes, so one
-// dense directory decides the peak of the whole run. A finished file is a real
-// boundary - nothing emits into those bodies again - and the flush below is the
-// same operation the barrier already performs: persist, then evict finished
-// private blocks and finished-function parameter members.
-func (c *ProgramCache) FlushFinishedFileBuild() {
-	if c == nil || c.instructions == nil || !c.HaveDatabaseBackend() {
-		return
-	}
-	threshold := FileBuildFlushThreshold()
-	if threshold <= 0 {
-		return
-	}
-	resident := int64(c.CountInstruction())
-	if resident-c.lastFileFlush.Load() < int64(threshold) {
-		return
-	}
-	// The deferred file builds run on one goroutine today, but a second
-	// builder must not double-flush the same window.
-	if !c.fileFlushGate.CompareAndSwap(false, true) {
-		return
-	}
-	defer c.fileFlushGate.Store(false)
-	if int64(c.CountInstruction())-c.lastFileFlush.Load() < int64(threshold) {
-		return
-	}
-	c.diagnosticsTrack("ssa.ProgramCache.FlushFinishedFileBuild", func() error {
-		c.instructions.Flush()
-		return nil
-	})
-	c.fileFlushCount.Add(1)
-	c.lastFileFlush.Store(int64(c.CountInstruction()))
-}
-
-// FileBuildFlushCount reports how many mid-package flushes this cache ran.
-func (c *ProgramCache) FileBuildFlushCount() int64 {
-	if c == nil {
-		return 0
-	}
-	return c.fileFlushCount.Load()
-}
-
 func (c *ProgramCache) FlushInstructionSaver() {
 	if c == nil || c.instructions == nil {
 		return

@@ -1,10 +1,71 @@
 package ssa
 
 import (
+	"runtime"
 	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 )
+
+// releaseHeapStep is how much the Go heap may grow between two mid-build
+// releases. One release walks every function and offset, so it runs on growth,
+// not on every file.
+const releaseHeapStep = 1 << 30
+
+// ReleaseFinishedChunk runs the barrier's release sequence at a point where no
+// builder is writing: the deferred file-build loop is serial.
+//
+// A batch is often one package with hundreds of files, and its bodies are built
+// file by file in the deferred loop. Without this, the whole package stays
+// resident until the batch barrier, so one dense directory decides the peak of
+// the run. Sealing the finished functions first is what lets the release walk
+// treat a Go package function like a completed unit.
+func (prog *Program) ReleaseFinishedChunk() (sealed, bodies, members int) {
+	if prog == nil {
+		return 0, 0, 0
+	}
+	prog.chunkReleases.Add(1)
+	sealed = prog.SealFinishedFunctions()
+	prog.DetachFinishedFunctionBodyScopes()
+	if prog.Cache != nil {
+		prog.Cache.FlushCompileUnit("deferred-file")
+		prog.Cache.FlushInstructionSaver()
+	}
+	bodies = prog.ReleasePersistedOrdinaryValues()
+	members = prog.ReleaseFinishedMemberTables()
+	return sealed, bodies, members
+}
+
+// ChunkReleaseCount reports how many mid-build releases ran for this program.
+func (prog *Program) ChunkReleaseCount() int64 {
+	if prog == nil {
+		return 0
+	}
+	return prog.chunkReleases.Load()
+}
+
+// MaybeReleaseFinishedChunk runs the release only once the heap grew by a step,
+// so the per-file cost stays one ReadMemStats on the common path.
+func (prog *Program) MaybeReleaseFinishedChunk() {
+	if prog == nil || prog.Cache == nil || !prog.Cache.HaveDatabaseBackend() {
+		return
+	}
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	last := prog.lastChunkRelease.Load()
+	if last != 0 && stats.HeapAlloc < uint64(last)+releaseHeapStep {
+		return
+	}
+	// Serial deferred loop: only one builder can reach this, but a second one
+	// must not run the release concurrently.
+	if !prog.chunkReleaseGate.CompareAndSwap(false, true) {
+		return
+	}
+	defer prog.chunkReleaseGate.Store(false)
+	prog.ReleaseFinishedChunk()
+	runtime.ReadMemStats(&stats)
+	prog.lastChunkRelease.Store(int64(stats.HeapAlloc))
+}
 
 // batchReleaseDisabledForTest is set only from tests that compare persisted
 // IR with the post-batch release turned off. Production leaves it false.

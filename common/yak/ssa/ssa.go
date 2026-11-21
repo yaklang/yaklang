@@ -339,6 +339,12 @@ type Program struct {
 	memberTablesMu sync.Mutex
 	memberTables   []*anValue
 
+	// lastChunkRelease is the heap size of the last mid-build release; the
+	// deferred file loop only pays a release when the heap grew past a step.
+	lastChunkRelease atomic.Int64
+	chunkReleaseGate atomic.Bool
+	chunkReleases    atomic.Int64
+
 	finished           bool
 	deferredBuildsMu   sync.Mutex
 	deferredBuilds     *omap.OrderedMap[string, *deferredBuildTask]

@@ -99,6 +99,70 @@ func (prog *Program) SealCompileUnits(unitKeys []string) int {
 	return sealed
 }
 
+// SealFinishedFunctions marks every finished function as sealed.
+//
+// The batch barrier is the only place that used to seal, and a batch can be one
+// package with hundreds of files. At a chunk boundary no builder runs, so a
+// finished function cannot receive another emission: sealing it lets the
+// release walk drop its body, member tables and scopes right away instead of
+// holding the whole package until the barrier. Cross-file references then pay
+// one reload, which restores only names and the version table.
+func (prog *Program) SealFinishedFunctions() int {
+	if prog == nil {
+		return 0
+	}
+	app := prog.GetApplication()
+	if app == nil {
+		app = prog
+	}
+	sealed := 0
+	seen := map[*Program]struct{}{}
+	var visit func(*Program)
+	visit = func(p *Program) {
+		if p == nil {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		p.forEachFunction(func(fn *Function) {
+			if !canSealFinishedFunction(fn) {
+				return
+			}
+			if fn.markCompileSealed() {
+				sealed++
+			}
+		})
+		if p.UpStream == nil {
+			return
+		}
+		p.UpStream.ForEach(func(_ string, child *Program) bool {
+			visit(child)
+			return true
+		})
+	}
+	visit(app)
+	return sealed
+}
+
+// canSealFinishedFunction keeps the cases that can still receive an emission
+// after their body finished: a function with a pending lazy builder, a live
+// container, and the package entry points that several files append to.
+func canSealFinishedFunction(fn *Function) bool {
+	if fn == nil || fn.IsExtern() || fn.IsCompileSealed() || !fn.IsFinished() {
+		return false
+	}
+	if fn.hasPending() || isLiveContainerFunction(fn) {
+		return false
+	}
+	switch fn.GetName() {
+	case "init", "main", string(MainFunctionName), "func_main":
+		return false
+	}
+	return true
+}
+
 // markCompileSealed records that the owning unit has finished building. It
 // reports whether this call changed the state.
 func (f *Function) markCompileSealed() bool {

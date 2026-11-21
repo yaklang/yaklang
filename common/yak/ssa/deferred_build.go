@@ -369,6 +369,6 @@ func buildWithEditor(prog *Program, editor *memedit.MemEditor, builder *Function
 		work(builder)
 	}
 	// The file is done: its functions cannot be emitted into any more, so the
-	// per-batch spill can run now instead of waiting for the whole package.
-	app.Cache.FlushFinishedFileBuild()
+	// batch release runs now instead of waiting for the whole package.
+	app.MaybeReleaseFinishedChunk()
 }
