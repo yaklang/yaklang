@@ -142,7 +142,7 @@ func (prog *Program) detachFinishedBodyScopes() {
 		}
 		seen[p] = struct{}{}
 		p.forEachFunction(func(fn *Function) {
-			if fn == nil || !fn.finished || fn.IsExtern() || fn.bodyScopesDetached {
+			if fn == nil || (!fn.finished && !fn.IsCompileSealed()) || fn.IsExtern() || fn.bodyScopesDetached {
 				return
 			}
 			if functionScopeRetainsCapture(p, fn) {
@@ -191,9 +191,11 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 			return
 		}
 		// A Go package function stays unfinished until the program closes, because
-		// a later batch may still emit into the same library. Its saved consts and
-		// makes do not. Drop those values only; the builder and scope stay.
-		if !fn.finished {
+		// a later batch may still emit into the same library. Once its compile
+		// unit is sealed no later batch can emit into it, so it follows the
+		// finished path: its version tables and builder scopes are the bulk of
+		// the live heap on the yaklang self-scan.
+		if !fn.finished && !fn.IsCompileSealed() {
 			if isLongLivedPackageFunction(fn) || isLiveContainerFunction(fn) {
 				released += releaseFunctionScopeOrdinaryValues(prog, fn, visitedScopes, reload)
 				if fn.builder != nil {
