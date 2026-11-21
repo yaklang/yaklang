@@ -57,3 +57,32 @@ func TestSealedBoundaryValueEvictable(t *testing.T) {
 	// Non-boundary values follow the ordinary spill path, not this decision.
 	require.False(t, sealedBoundaryValueEvictable(builder.EmitConstInst("plain"), true))
 }
+
+// TestSealedOrdinaryValueEvictable pins the second release decision: an
+// ordinary value that owns a variable table stays while its unit is open, and
+// becomes evictable once the unit is sealed and the row is persisted.
+func TestSealedOrdinaryValueEvictable(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+	prog := newProgramWithTTL(programName, 20*time.Millisecond, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	require.NotNil(t, builder)
+
+	var value Instruction = builder.EmitConstInst("payload")
+	variable := builder.CreateVariable("payloadVar")
+	asValue, ok := ToValue(value)
+	require.True(t, ok)
+	builder.AssignVariable(variable, asValue)
+	require.NotNil(t, value.(interface{ getAnValue() *anValue }).getAnValue().getVariablesMap())
+
+	require.False(t, sealedOrdinaryValueEvictable(value, false), "an unsaved row can never be evicted")
+	require.False(t, sealedOrdinaryValueEvictable(value, true), "an open unit keeps a named value resident")
+
+	builder.Function.markCompileSealed()
+	require.True(t, sealedOrdinaryValueEvictable(value, true), "a sealed unit releases persisted named values")
+
+	// Boundary values keep their own rule.
+	param := builder.NewParam("receiver")
+	member := builder.NewParameterMember("field", param, builder.EmitConstInst("key"))
+	require.False(t, sealedOrdinaryValueEvictable(member, true), "boundary values are not ordinary values")
+}
