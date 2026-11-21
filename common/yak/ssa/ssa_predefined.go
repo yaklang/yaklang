@@ -419,6 +419,10 @@ type anValue struct {
 
 	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
 	variablesOnce sync.Once
+	// compactVarNames replaces the map above for a sealed unit: the order and
+	// the names stay, the Variable objects do not. Rebuilt on demand from
+	// ir_offsets (the same rows GetVariableFromDB reads).
+	compactVarNames []string
 	// memberTableTracked marks the value as queued for member-table release.
 	memberTableTracked bool
 
@@ -590,6 +594,21 @@ func (a *anValue) getVariablesMap(create ...bool) *omap.OrderedMap[string, *Vari
 }
 
 func (a *anValue) GetVariable(name string) *Variable {
+	if a.compactVarNames != nil {
+		found := false
+		for _, compactName := range a.compactVarNames {
+			if compactName == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+		v := GetVariableFromDB(a.GetId(), name, a.getProgramNameForVariables())
+		RestoreVariableFinish(v)
+		return v
+	}
 	variablesMap := a.getVariablesMap()
 	if variablesMap != nil {
 		if ret, ok := variablesMap.Get(name); ok {
@@ -610,6 +629,12 @@ func (a *anValue) GetVariable(name string) *Variable {
 }
 
 func (a *anValue) GetLastVariable() *Variable {
+	if a.compactVarNames != nil {
+		if len(a.compactVarNames) == 0 {
+			return nil
+		}
+		return a.GetVariable(a.compactVarNames[len(a.compactVarNames)-1])
+	}
 	variablesMap := a.getVariablesMap()
 	if variablesMap == nil {
 		return nil
@@ -619,6 +644,17 @@ func (a *anValue) GetLastVariable() *Variable {
 }
 
 func (a *anValue) GetAllVariables() map[string]*Variable {
+	if a.compactVarNames != nil {
+		rebuilt := make(map[string]*Variable, len(a.compactVarNames))
+		for _, name := range a.compactVarNames {
+			v := GetVariableFromDB(a.GetId(), name, a.getProgramNameForVariables())
+			RestoreVariableFinish(v)
+			if v != nil {
+				rebuilt[name] = v
+			}
+		}
+		return rebuilt
+	}
 	variablesMap := a.getVariablesMap()
 	if variablesMap == nil {
 		// A released table is rebuilt from the offsets the value persisted.
@@ -654,6 +690,9 @@ func (a *anValue) AddVariable(v *Variable) {
 		return
 	}
 	name := v.GetName()
+	if a.compactVarNames != nil {
+		a.compactVarNames = nil
+	}
 	m := a.getVariablesMap(true)
 	if a.prog != nil && !a.memberTableTracked {
 		a.memberTableTracked = true

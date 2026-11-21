@@ -73,6 +73,7 @@ type instructionStore struct {
 	residentReloadsCloseOnce sync.Once
 
 	persistedCount   atomic.Int64
+	compactedTables  atomic.Int64
 	batchSaveCount   atomic.Int64
 	flushRequests    atomic.Int64
 	persistEnqueued  atomic.Int64
@@ -212,7 +213,12 @@ func newInstructionStore(
 		store.writer.SetSettlementCallback(func(key int64, generation uint64, outcome dbcache.PersistOutcome) {
 			switch outcome {
 			case dbcache.PersistSuccess:
-				// markPersisted already called unreserveID in saveFn
+				// markPersisted already called unreserveID in saveFn.
+				// The row is durable now, so the variable table can shrink to
+				// its names for a sealed unit.
+				if inst, ok := store.writer.PeekResident(key); ok {
+					store.compactSavedVariableTable(key, inst)
+				}
 			case dbcache.PersistFailed, dbcache.PersistStale, dbcache.PersistRejected, dbcache.PersistMarshalFailed:
 				// Release reserved on non-success terminal paths
 				store.unreserveID(key)
@@ -435,6 +441,7 @@ func (s *instructionStore) releaseSavedAnonymousInstruction(id int64, inst Instr
 	if shouldDelayInstructionEviction(inst) || !s.isPersisted(id) {
 		return
 	}
+	s.compactSavedVariableTable(id, inst)
 	// Scopes keep concrete named values during lazy and cross-unit builds.
 	// Anonymous constants, undefineds and objects have ID-based relations;
 	// they need no permanent residency once saved. Late setters requeue self.
@@ -446,6 +453,97 @@ func (s *instructionStore) releaseSavedAnonymousInstruction(id int64, inst Instr
 	if s.residentCache.DeleteClean(id) {
 		s.residentReleased.Inc()
 	}
+}
+
+// sealedValueOwner reports whether the value belongs to a compile unit whose
+// barrier already passed. After that point nothing emits into the unit again.
+func sealedValueOwner(inst Instruction) bool {
+	if utils.IsNil(inst) {
+		return false
+	}
+	fg, ok := inst.(interface{ GetCachedFunc() *Function })
+	if !ok {
+		return false
+	}
+	fn := fg.GetCachedFunc()
+	return fn != nil && fn.IsCompileSealed()
+}
+
+// compactSealedVariableTables applies the name-only table to everything a
+// sealed unit already persisted, not just to the rows saved after sealing.
+func (s *instructionStore) compactSealedVariableTables() int {
+	if s == nil || s.residentCache == nil {
+		return 0
+	}
+	compacted := 0
+	s.residentCache.ForEach(func(id int64, inst Instruction) bool {
+		if s.compactSavedVariableTable(id, inst) {
+			compacted++
+		}
+		return true
+	})
+	return compacted
+}
+
+// CompactedVariableTableCount reports how many values traded their variable
+// objects for names so far. Diagnostic for the release path.
+func CompactedVariableTableCount(prog *Program) int64 {
+	if prog == nil || prog.Cache == nil || prog.Cache.instructions == nil {
+		return 0
+	}
+	return prog.Cache.instructions.compactedTables.Load()
+}
+
+// CompactSealedVariableTables trades every persisted variable table of a sealed
+// unit for its names. It runs once the whole compile finished: compaction
+// rebuilds variables through ir_offsets, which is only safe when no batch is
+// still emitting into the unit.
+func CompactSealedVariableTables(prog *Program) int {
+	if prog == nil || prog.Cache == nil {
+		return 0
+	}
+	store := prog.Cache.instructions
+	if store == nil || store.residentCache == nil {
+		return 0
+	}
+	compacted := 0
+	store.residentCache.ForEach(func(id int64, inst Instruction) bool {
+		if store.compactSavedVariableTable(id, inst) {
+			compacted++
+		}
+		return true
+	})
+	return compacted
+}
+
+// compactSavedVariableTable replaces a persisted value's variable table with
+// the names alone once the owning unit is sealed. The Variable objects and
+// their ordered map were the largest live structure after compile; the rows in
+// ir_offsets carry the same names, and GetVariable rebuilds one from there.
+func (s *instructionStore) compactSavedVariableTable(id int64, inst Instruction) bool {
+	if s == nil || utils.IsNil(inst) || !s.isPersisted(id) || !sealedValueOwner(inst) {
+		return false
+	}
+	holder, ok := inst.(interface{ getAnValue() *anValue })
+	if !ok {
+		return false
+	}
+	anv := holder.getAnValue()
+	if anv == nil || anv.compactVarNames != nil {
+		return false
+	}
+	variables := anv.getVariablesMap()
+	if variables == nil || variables.Len() == 0 {
+		return false
+	}
+	names := make([]string, 0, variables.Len())
+	for _, name := range variables.Keys() {
+		names = append(names, name)
+	}
+	anv.compactVarNames = names
+	anv.variables = nil
+	s.compactedTables.Add(1)
+	return true
 }
 
 func (s *instructionStore) Flush(onComplete ...func()) {
@@ -1268,6 +1366,16 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 		}
 	}
 	s.persistedCount.Add(uniquePersisted)
+	if s.writer != nil {
+		for _, record := range records {
+			if record == nil {
+				continue
+			}
+			if inst, ok := s.writer.PeekResident(record.CodeID); ok {
+				s.compactSavedVariableTable(record.CodeID, inst)
+			}
+		}
+	}
 	batchNum := s.batchSaveCount.Add(1)
 	cost := time.Since(start)
 	perItemCost := cost / time.Duration(len(records))
@@ -1282,8 +1390,8 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 		if s.program != nil {
 			progName = s.program.GetProgramName()
 		}
-		log.Infof("[ssa-instruction-save] program=%s batch=%d records=%d persisted=%d cost=%v heapAlloc=%.1fMB heapObjects=%d",
-			progName, batchNum, len(records), s.persistedCount.Load(), cost, float64(ms.Alloc)/1024/1024, ms.HeapObjects)
+		log.Infof("[ssa-instruction-save] program=%s batch=%d records=%d persisted=%d compacted=%d cost=%v heapAlloc=%.1fMB heapObjects=%d",
+			progName, batchNum, len(records), s.persistedCount.Load(), s.compactedTables.Load(), cost, float64(ms.Alloc)/1024/1024, ms.HeapObjects)
 	}
 
 	s.notifyProgress(len(records))

@@ -57,3 +57,30 @@ func TestSealedBoundaryValueEvictable(t *testing.T) {
 	// Non-boundary values follow the ordinary spill path, not this decision.
 	require.False(t, sealedBoundaryValueEvictable(builder.EmitConstInst("plain"), true))
 }
+
+// TestCompactSavedVariableTableKeepsNames checks that a sealed unit trades the
+// variable objects for their names and keeps the value resident.
+func TestCompactSavedVariableTableKeepsNames(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+	prog := newProgramWithTTL(programName, 20*time.Millisecond, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	require.NotNil(t, builder)
+
+	var value Instruction = builder.EmitConstInst("payload")
+	variable := builder.CreateVariable("payloadVar")
+	asValue, ok := ToValue(value)
+	require.True(t, ok)
+	builder.AssignVariable(variable, asValue)
+	holder := value.(interface{ getAnValue() *anValue }).getAnValue()
+	require.NotNil(t, holder.getVariablesMap())
+
+	store := prog.Cache.instructions
+	builder.Function.markCompileSealed()
+	store.markPersisted(value.GetId())
+	store.compactSavedVariableTable(value.GetId(), value)
+
+	require.Nil(t, holder.variables, "the variable objects are dropped")
+	require.Equal(t, []string{"payloadVar"}, holder.compactVarNames, "the name order is kept")
+	require.NotNil(t, prog.Cache.GetInstruction(value.GetId()), "the value body stays resident")
+}

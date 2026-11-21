@@ -2,6 +2,8 @@ package ssa_compile
 
 import (
 	"context"
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"os"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -36,6 +38,11 @@ func compileForProductScan(ctx context.Context, cfg *ssaconfig.Config, extra ...
 	// weight once it is saved. On every project above the reload threshold that
 	// graph is larger than the scan itself: drop it and continue from the
 	// database. Small projects keep the in-memory program.
+	if os.Getenv("YAK_SSA_COMPACT_VARIABLES") != "0" {
+		compacted := ssa.CompactSealedVariableTables(res.Program.Program)
+		log.Infof("ssa: compacted variable tables: writer=%d resident=%d",
+			ssa.CompactedVariableTableCount(res.Program.Program), compacted)
+	}
 	if ssaapi.ShouldReloadAfterCompile(res.Program.GetLineCount()) {
 		log.Infof("[code-scan] reload after compile: releasing compile-time IR (lines=%d)", res.Program.GetLineCount())
 		return ssaapi.ReloadProgramFromDatabase(res.Program), nil
