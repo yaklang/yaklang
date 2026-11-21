@@ -3,6 +3,8 @@ package ssaapi
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -69,6 +71,7 @@ func (task compileBatchCleanup) run() error {
 		// attributed between building, spilling, auxiliary stores and
 		// release: the per-batch wall clock alone does not say which step
 		// held the compile thread.
+		sampleBatchMemory(task, "pre_flush")
 		var barrierStart = time.Now()
 		stepStart := barrierStart
 		step := func() time.Duration {
@@ -117,6 +120,17 @@ func (task compileBatchCleanup) run() error {
 		}
 		task.program.ReleaseSettledIndexes()
 		releaseIndex := step()
+		sampleBatchMemory(task, "post_flush")
+		if batchMemGCEnabled() {
+			runtime.GC()
+			sampleBatchMemory(task, "post_gc")
+		}
+		// Return the freed pages to the OS. Go keeps released heap mapped, so a
+		// flat RSS after a batch does not mean the objects are still live.
+		if batchFreeOSEnabled() {
+			debug.FreeOSMemory()
+			sampleBatchMemory(task, "post_free_os")
+		}
 		task.program.CheckMemoryPressure(task.batchIndex+1, task.batchCount)
 		memPressure := step()
 		if stats := task.program.Cache.InstructionCacheStats(); true {
