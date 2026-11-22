@@ -47,6 +47,31 @@ type Save[T any] struct {
 	// so every pending persist still settles exactly once.
 	failed atomic.Bool
 	queued atomic.Int64
+
+	// suspended stops the periodic and size-triggered saves while a caller
+	// holds the database write lock itself. Without it a timer tick can start
+	// a batch transaction in the middle of that caller's own multi-statement
+	// write, and both writers lose: whichever waits longer than busy_timeout
+	// aborts with "database is locked". Flush still saves: it runs in the
+	// saver goroutine, so it cannot overlap another batch.
+	suspended atomic.Bool
+}
+
+// SuspendSaver stops background saves (timer and batch-size triggers) until
+// ResumeSaver. Items keep buffering; nothing is dropped. Flush still drains.
+func (s *Save[T]) SuspendSaver() {
+	if s == nil {
+		return
+	}
+	s.suspended.Store(true)
+}
+
+// ResumeSaver re-enables background saves after SuspendSaver.
+func (s *Save[T]) ResumeSaver() {
+	if s == nil {
+		return
+	}
+	s.suspended.Store(false)
 }
 
 // SaveStats is a compact debug snapshot of the async saver state.
@@ -260,7 +285,7 @@ func (s *Save[T]) processBuffer() {
 			}
 			items = append(items, item)
 			bytes += n
-			if len(items) >= currentSaveSize || (byteBudget > 0 && bytes >= byteBudget) {
+			if !s.suspended.Load() && (len(items) >= currentSaveSize || (byteBudget > 0 && bytes >= byteBudget)) {
 				save(items)
 				// Stay at the configured size. Growing the batch (x5/x10) turned one
 				// SQLite transaction into 1e5 rows and held the write lock longer than
@@ -304,9 +329,13 @@ func (s *Save[T]) processBuffer() {
 			s.queued.Add(-1)
 			appendItem(item)
 		case <-timer.C:
-			// Time's up, save whatever we have
-			save(items)
-			clearBatch()
+			// Time's up, save whatever we have. A suspended saver keeps the
+			// items buffered: the caller that suspended it owns the write lock
+			// and will drain them through Flush.
+			if !s.suspended.Load() {
+				save(items)
+				clearBatch()
+			}
 			resetTimer(timer, saveTime)
 		}
 	}

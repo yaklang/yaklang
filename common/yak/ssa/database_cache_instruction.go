@@ -675,6 +675,34 @@ func (s *instructionStore) FlushSaver() {
 	}
 }
 
+// BarrierErr drains the writer and reports the first write error. FlushSaver
+// discards it; the final SaveToDatabase steps need it, because a failed batch
+// left rows unwritten and the following store closes would hide the cause.
+func (s *instructionStore) BarrierErr() error {
+	if s == nil || s.mode != ProgramCacheDBWrite || s.writer == nil {
+		return nil
+	}
+	return s.writer.Barrier()
+}
+
+// SuspendSaver stops the instruction writer's background batch triggers so the
+// final SaveToDatabase sequence (types, indexes, sources) can write without
+// competing for the SQLite write lock. FlushSaver still drains.
+func (s *instructionStore) SuspendSaver() {
+	if s == nil || s.mode != ProgramCacheDBWrite || s.writer == nil {
+		return
+	}
+	s.writer.SuspendSaver()
+}
+
+// ResumeSaver re-enables the instruction writer's background batches.
+func (s *instructionStore) ResumeSaver() {
+	if s == nil || s.mode != ProgramCacheDBWrite || s.writer == nil {
+		return
+	}
+	s.writer.ResumeSaver()
+}
+
 func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	if s == nil || s.writer == nil {
 		return

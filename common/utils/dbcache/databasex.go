@@ -1017,6 +1017,26 @@ func (c *Cache[T, D]) MarkDirtyAsync(keys []int64, reason utils.EvictionReason) 
 	c.flushMu.Unlock()
 }
 
+// SuspendSaver stops the saver's timer and batch-size triggers. A caller that
+// is about to run its own multi-statement write (or a sequence of store
+// closes) holds the write lock for that whole window; a background batch
+// started inside that window waits on the lock and can exceed busy_timeout,
+// which is how "database is locked" aborted a final SaveToDatabase flush.
+func (c *Cache[T, D]) SuspendSaver() {
+	if c == nil || c.saver == nil {
+		return
+	}
+	c.saver.SuspendSaver()
+}
+
+// ResumeSaver re-enables background saves after SuspendSaver.
+func (c *Cache[T, D]) ResumeSaver() {
+	if c == nil || c.saver == nil {
+		return
+	}
+	c.saver.ResumeSaver()
+}
+
 // Barrier waits for all pending persistence operations to complete.
 // This is the synchronous wait point used by SaveToDatabase (final barrier)
 // and other close/checkpoint operations. Returns the first write error if any.

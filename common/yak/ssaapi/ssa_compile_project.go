@@ -267,6 +267,11 @@ func (c *Config) parseProject() (progs Programs, err error) {
 				ssadb.DeleteProgram(ssadb.GetDB(), programNameToDelete)
 			}
 		} else if err != nil {
+			// Log the cause before the cleanup. The delete below can run for
+			// tens of minutes on a large program, and the caller only prints
+			// the error after this defer returns, so the compile looked like a
+			// silent stall with no cause in the log.
+			log.Errorf("compile failed, cleaning up program data: program=%s err=%v", programNameToDelete, err)
 			if !memoryOnly && programNameToDelete != "" {
 				log.Infof("cleaning up program data due to error: %s", programNameToDelete)
 				ssadb.DeleteProgram(ssadb.GetDB(), programNameToDelete)

@@ -229,6 +229,15 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 		progName = c.program.GetProgramName()
 	}
 	log.Infof("[ssa-ir-cache-save] program=%s SaveToDatabase started", progName)
+	// The steps below write from the caller's goroutine. A background save
+	// started by the instruction writer inside that window waits for the same
+	// SQLite write lock, and a batch that outlives busy_timeout aborts the
+	// whole flush ("database is locked"). Suspend those triggers first; the
+	// step0 barrier below drains whatever is still buffered.
+	if c.instructions != nil {
+		c.instructions.SuspendSaver()
+		defer c.instructions.ResumeSaver()
+	}
 	// Final barrier enter log (v3 §A.5)
 	enterAccounting := c.GetFlushAccounting()
 	enterRemaining := enterAccounting.RemainingDirty
@@ -247,6 +256,13 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 			if c.instructions != nil {
 				log.Infof("[ssa-ir-cache-save] program=%s step0: flushing instruction saver before type store close", progName)
 				c.FlushInstructionSaver()
+				if err := c.instructions.BarrierErr(); err != nil {
+					// Report the write error here: the step sequence stops at the
+					// first failure, and a bare "database is locked" from a later
+					// store close would hide which store failed.
+					log.Errorf("[ssa-ir-cache-save] program=%s step0: instruction barrier failed: %v", progName, err)
+					return utils.Errorf("flush instruction saver: %w", err)
+				}
 				log.Infof("[ssa-ir-cache-save] program=%s step0: instruction saver flushed", progName)
 			}
 			return nil

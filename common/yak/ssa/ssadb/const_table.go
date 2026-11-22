@@ -564,6 +564,13 @@ func irConstTableHasProgram(ctx context.Context, db *gorm.DB, progName string) b
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// A database created by this build has no legacy const table (consts live
+	// in the pooled tables). Querying it anyway makes gorm log
+	// "no such table: ir_consts_v1" on every call, which looks like a failure
+	// during a normal compile. Ask the schema first; that query cannot fail.
+	if !db.HasTable(TableIrConsts) {
+		return false
+	}
 	var one int
 	row := nativeQueryRowContext(db, ctx,
 		`SELECT 1 FROM "`+TableIrConsts+`" WHERE program_name = ? LIMIT 1`, progName)
