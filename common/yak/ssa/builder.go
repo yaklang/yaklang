@@ -103,14 +103,6 @@ type FunctionBuilder struct {
 
 	placeholderConstants *utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]
 
-	// paramMemberPaths maps a chain path (function, parameter, key chain) to
-	// the member it produced during this build. Repeated field access on the
-	// same parameter reuses the member: on a dense Go package 63% of the
-	// member creations repeated a path that already existed, and every one of
-	// them carries its own variable table. The path is keyed by the function
-	// id, so a rebuilt function never reuses a value of the previous build.
-	paramMemberPaths map[uint64]*ParameterMember
-
 	// emitSinceFlush counts instructions since the last mid-function save.
 	// flushingEmits stops that save from re-entering itself.
 	emitSinceFlush int

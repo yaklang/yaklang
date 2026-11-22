@@ -6,7 +6,6 @@ import (
 	"hash/fnv"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,13 +47,12 @@ type memberDupStats struct {
 	sampledTotal  atomic.Int64
 	distinctPairs atomic.Int64
 	distinctPaths atomic.Int64
-	reused        atomic.Int64
 
-	mu      sync.Mutex
-	pairs   map[memberDupKey]int64
-	paths   map[uint64]int64
-	topKeys map[string]int64
-	capped  bool
+	mu       sync.Mutex
+	pairs    map[memberDupKey]int64
+	paths    map[uint64]int64
+	topKeys  map[string]int64
+	capped   bool
 }
 
 var globalMemberDupStats memberDupStats
@@ -119,20 +117,12 @@ func recordMemberCreation(parent int64, path uint64, key Value) {
 	}
 }
 
-// memberPathRoot is the hash root of a member chain: the function and the
-// parameter name.
-//
-// It uses the function id, not the name: the id scopes reuse to one build of
-// one function. A rebuilt function gets fresh ids, and handing it a member of
-// the previous build would emit stale IR.
+// memberPathRoot is the hash root of a member chain: the function name and the
+// parameter name, both stable across a rebuild.
 func memberPathRoot(builder *FunctionBuilder, paramName string) uint64 {
 	fnName := ""
 	if builder != nil && builder.Function != nil {
-		if id := builder.Function.GetId(); id > 0 {
-			fnName = strconv.FormatInt(id, 10)
-		} else {
-			fnName = builder.Function.GetName()
-		}
+		fnName = builder.Function.GetName()
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(fnName))
@@ -224,7 +214,6 @@ func LogMemberDupStats(tag string) {
 	if sampledTotal > 0 {
 		ratio = float64(sampledTotal-distinctPaths) / float64(sampledTotal)
 	}
-	log.Errorf("[ssa-member-reuse] %s reused=%d total_creations=%d", tag, stats.reused.Load(), total)
 	log.Errorf("[ssa-member-dup] %s total=%d classified=%d unclassified=%d distinct_pairs=%d distinct_paths=%d repeated_paths=%d repeated_path_extra=%d max_path_repeat=%d duplicate_ratio=%.3f (paths, sampled only) sampled_capped=%v top_texts=[%s] top_pairs=[%s]",
 		tag, total, sampledTotal, total-sampledTotal, distinctPairs, distinctPaths,
 		pathDistinctRepeated, pathRepeats, maxPathRepeat, ratio, capped,
@@ -256,43 +245,3 @@ func startMemberDupReporter() {
 }
 
 func init() { startMemberDupReporter() }
-
-// recordMemberReuse counts one access that reused an existing member.
-func recordMemberReuse() {
-	if !memberDupEnabled {
-		return
-	}
-	globalMemberDupStats.reused.Add(1)
-}
-
-// reuseParameterMember returns the member this path already produced in this
-// build, and records the new access position on its variable so reporting keeps
-// every call site.
-func (f *FunctionBuilder) reuseParameterMember(path uint64) *ParameterMember {
-	if f == nil || path == 0 || len(f.paramMemberPaths) == 0 {
-		return nil
-	}
-	existing := f.paramMemberPaths[path]
-	if existing == nil {
-		return nil
-	}
-	recordMemberReuse()
-	if f.CurrentRange != nil {
-		for _, variable := range existing.GetAllVariables() {
-			if variable != nil {
-				variable.AddRange(f.CurrentRange, false)
-			}
-		}
-	}
-	return existing
-}
-
-func (f *FunctionBuilder) rememberParameterMemberPath(path uint64, member *ParameterMember) {
-	if f == nil || path == 0 || member == nil {
-		return
-	}
-	if f.paramMemberPaths == nil {
-		f.paramMemberPaths = make(map[uint64]*ParameterMember, 8)
-	}
-	f.paramMemberPaths[path] = member
-}
