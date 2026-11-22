@@ -470,11 +470,37 @@ func validateProgramDeletion(db *gorm.DB, program string) error {
 // it. A missing table is not a failed delete, and it is a stable condition:
 // retrying it only burns the backoff budget below.
 func deleteOptionalProgramRows(db *gorm.DB, table, condition string, args ...any) error {
+	// An optional table is one an older schema does not have (ir_consts_v1 in
+	// a database written by the const-pool build). Deleting from it anyway
+	// works — the error is swallowed — but gorm logs the failed statement, so a
+	// normal recompile prints "no such table: ir_consts_v1" as if it broke.
+	// Probe the schema first and skip the statement.
+	if isSQLiteDB(db) && !sqliteTableExists(db, table) {
+		return nil
+	}
 	err := deleteProgramRows(db, table, condition, args...)
 	if err != nil && isMissingTableError(err) {
 		return nil
 	}
 	return err
+}
+
+// sqliteTableExists reports whether the schema has the named table. sqlite_master
+// is tiny and cannot fail, so this is cheaper than a failed DELETE.
+func sqliteTableExists(db *gorm.DB, table string) bool {
+	if db == nil || table == "" {
+		return false
+	}
+	if db.DB() == nil {
+		return true
+	}
+	var n int64
+	// gorm's Scan needs a slice or struct; a plain QueryRow keeps this to one
+	// statement on the pool.
+	if err := db.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil {
+		return true // unknown: keep the original behaviour
+	}
+	return n > 0
 }
 
 // isMissingTableError reports the stable "this schema has no such table" case.
