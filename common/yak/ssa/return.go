@@ -275,6 +275,13 @@ func (f *Function) Finish() {
 	}
 	defer func() {
 		f.finished = true
+		if f.builder != nil {
+			// The path index exists to collapse repeated member access inside
+			// one body build. Keeping it would pin every member of the
+			// function for the rest of the compile, which is exactly the
+			// memory this index exists to save.
+			f.builder.paramMemberPaths = nil
+		}
 		if program := f.GetProgram(); program != nil && program.Cache != nil {
 			program.Cache.CoolDownFunctionInstructions(f)
 		}

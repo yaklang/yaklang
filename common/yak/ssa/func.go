@@ -170,6 +170,11 @@ func (f *FunctionBuilder) NewParam(name string, pos ...CanStartStopToken) *Param
 }
 
 func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Value) *ParameterMember {
+	if obj != nil {
+		if existing := f.reuseParameterMember(memberPathRoot(f, obj.GetName())); existing != nil {
+			return existing
+		}
+	}
 	defer f.Function.markPersistenceDirty()
 	paraMember := NewParamMember(name, f, obj, key)
 	f.ParameterMembers = append(f.ParameterMembers, paraMember.GetId())
@@ -182,9 +187,15 @@ func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Va
 	}
 	variable := f.CreateVariable(name)
 	f.AssignVariable(variable, paraMember)
+	f.rememberParameterMemberPath(paraMember.pathHash, paraMember)
 	return paraMember
 }
 func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterMember, key Value) *ParameterMember {
+	if member != nil {
+		if existing := f.reuseParameterMember(memberPathExtend(member.pathHash, key.String())); existing != nil {
+			return existing
+		}
+	}
 	defer f.Function.markPersistenceDirty()
 	paraMember := NewMoreParamMember(name, f, member, key)
 	variable := f.CreateVariable(name)
@@ -192,6 +203,7 @@ func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterM
 	f.ParameterMembers = append(f.ParameterMembers, paraMember.GetId())
 	paraMember.FormalParameterIndex = len(f.ParameterMembers) - 1
 	paraMember.markPersistenceDirty()
+	f.rememberParameterMemberPath(paraMember.pathHash, paraMember)
 	return paraMember
 }
 
