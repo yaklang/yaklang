@@ -86,6 +86,14 @@ type instructionStore struct {
 	// persisted to the DB. This prevents duplicate INSERTs when the async
 	// persist pipeline (MarkDirty+Barrier) or compile-unit split causes
 	// the same instruction to be flushed multiple times.
+	// persistMu makes the "filter unpersisted -> insert -> mark persisted"
+	// window atomic. Several goroutines reach saveInstructionPersistRecords for
+	// one store (measured: gid 1127/1363/1364 with the same store pointer in
+	// TestInterfaceAndImpl), and the filter alone cannot stop two of them from
+	// inserting the same instruction id. Without this lock a mid-build flush
+	// fails with UNIQUE constraint failed: ir_codes.program_name,
+	// ir_codes.code_id while the batch barrier never sees the race.
+	persistMu      sync.Mutex
 	persistedIDsMu sync.RWMutex
 	// persisted is a bitmap instead of a map: the set holds one bit per
 	// instruction id, which is ~4MB where the map cost ~270MB on the yaklang
@@ -1311,6 +1319,9 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 	if len(records) == 0 {
 		return nil
 	}
+	// Serialize the whole filter/insert/mark window; see persistMu.
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
 	records = s.expandRelationPersistRecords(records)
 	// Filter out already-persisted INSERT-path records after expansion.
 	// The expansion may pull in relation instructions that were already
