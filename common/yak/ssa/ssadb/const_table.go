@@ -566,13 +566,19 @@ func irConstTableHasProgram(ctx context.Context, db *gorm.DB, progName string) b
 	}
 	// A database created by this build has no legacy const table (consts live
 	// in the pooled tables). Querying it anyway makes gorm log
-	// "no such table: ir_consts_v1" on every call, which looks like a failure
-	// during a normal compile. Ask the schema first; that query cannot fail.
-	if !db.HasTable(TableIrConsts) {
+	// "no such table: ir_consts_v1" on every call, which reads like a failure
+	// during a normal compile. Probe sqlite_master first: it is tiny, cannot
+	// fail, and stays ctx-bound. HasTable is not an option here — it takes a
+	// pooled connection outside the context and deadlocks a caller that holds
+	// the only one.
+	var tables int
+	row := nativeQueryRowContext(db, ctx,
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, TableIrConsts)
+	if row == nil || row.Scan(&tables) != nil || tables == 0 {
 		return false
 	}
 	var one int
-	row := nativeQueryRowContext(db, ctx,
+	row = nativeQueryRowContext(db, ctx,
 		`SELECT 1 FROM "`+TableIrConsts+`" WHERE program_name = ? LIMIT 1`, progName)
 	if row == nil {
 		return false
