@@ -76,9 +76,13 @@ func sampleBatchMemory(task compileBatchCleanup, stage string) {
 	if task.config != nil && task.config.unitCompletion != nil {
 		sealedPrograms = task.config.unitCompletion.sealed
 	}
-	line := fmt.Sprintf("[BATCH-MEM] batch=%d/%d stage=%s units=%d files=%d bytes=%d sealed_programs=%d rss=%.2fGB heap_alloc=%.2fGB heap_inuse=%.2fGB objects=%d",
+	// heap_sys separates "Go still holds these pages" from "live data grew".
+	// Without it a plateau looks like a leak: RSS 27GB at batch 5 with
+	// heap_inuse 5.4GB means the peak is mostly outside the live heap (heap_sys,
+	// SQLite page cache and mmap, cgo), and only heap_inuse grows per batch.
+	line := fmt.Sprintf("[BATCH-MEM] batch=%d/%d stage=%s units=%d files=%d bytes=%d sealed_programs=%d rss=%.2fGB heap_alloc=%.2fGB heap_inuse=%.2fGB heap_sys=%.2fGB objects=%d",
 		task.batchIndex+1, task.batchCount, stage, len(task.batch.units), task.batch.files, task.batch.bytes, sealedPrograms,
-		float64(rss)/(1<<30), float64(m.HeapAlloc)/(1<<30), float64(m.HeapInuse)/(1<<30), m.HeapObjects)
+		float64(rss)/(1<<30), float64(m.HeapAlloc)/(1<<30), float64(m.HeapInuse)/(1<<30), float64(m.HeapSys)/(1<<30), m.HeapObjects)
 	yaklog.Errorf("%s", line)
 	// The batch peak happens after every unit of the batch was built and
 	// before the barrier releases anything, so pre_flush is where the holder
