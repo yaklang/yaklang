@@ -417,7 +417,7 @@ type anValue struct {
 	memberPairs []memberPairRecord
 	ownerPairs  []ownerPairRecord
 
-	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
+	variables     *variableTable // insertion-ordered name -> *Variable
 	variablesOnce sync.Once
 	// compactVarNames replaces the map above for a sealed unit: the order and
 	// the names stay, the Variable objects do not. Rebuilt on demand from
@@ -580,14 +580,14 @@ func (n *anValue) getProgramCache() *ProgramCache {
 	return nil
 }
 
-func (a *anValue) getVariablesMap(create ...bool) *omap.OrderedMap[string, *Variable] {
+func (a *anValue) getVariablesMap(create ...bool) *variableTable {
 	shouldCreate := false
 	if len(create) > 0 {
 		shouldCreate = create[0]
 	}
 	if a.variables == nil && shouldCreate {
 		a.variablesOnce.Do(func() {
-			a.variables = omap.NewOrderedMap(map[string]*Variable{})
+			a.variables = newVariableTable()
 		})
 	}
 	return a.variables
