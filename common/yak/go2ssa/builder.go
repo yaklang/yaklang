@@ -126,7 +126,6 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		importMap:       map[string]*PackageInfo{},
 		result:          map[string][]string{},
 		tpHandler:       map[string]func(){},
-		labels:          map[string]*ssa.LabelBuilder{},
 		specialValues:   SpecialValue,
 		specialTypes:    SpecialTypes,
 		pkgNameCurrent:  "",
@@ -145,13 +144,19 @@ func (*SSABuilder) FilterFile(path string) bool {
 	return filepath.Ext(path) == ".go"
 }
 
+// Labels are function scoped. A label builder captures its owner's CFG cursor.
+type goLabelKey struct {
+	fn   *ssa.Function
+	name string
+}
+
 type astbuilder struct {
 	*ssa.FunctionBuilder
 	cmap           []map[string]struct{}
 	importMap      map[string]*PackageInfo
 	result         map[string][]string
 	tpHandler      map[string]func()
-	labels         map[string]*ssa.LabelBuilder
+	labels         map[goLabelKey]*ssa.LabelBuilder
 	specialValues  map[string]interface{}
 	specialTypes   map[string]ssa.Type
 	pkgNameCurrent string
@@ -268,11 +273,16 @@ func (b *astbuilder) GetImportPackageUser(n string) (*ssa.Program, string) {
 }
 
 func (b *astbuilder) GetLabelByName(name string) *ssa.LabelBuilder {
-	if b.labels[name] == nil {
-		b.labels[name] = b.BuildLabel(name)
+	if b.labels == nil {
+		b.labels = make(map[goLabelKey]*ssa.LabelBuilder)
 	}
-
-	return b.labels[name]
+	key := goLabelKey{fn: b.Function, name: name}
+	if label := b.labels[key]; label != nil {
+		return label
+	}
+	label := b.BuildLabel(name)
+	b.labels[key] = label
+	return label
 }
 
 // ====================== Object type

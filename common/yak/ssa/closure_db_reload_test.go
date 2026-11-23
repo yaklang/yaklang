@@ -90,6 +90,22 @@ func TestFunction_AddSideEffect_WithBuilder_WalksParents(t *testing.T) {
 		"with a builder, bind should resolve the parent-scope variable")
 }
 
+// A released parent builder keeps no CFG cursor. A closure that assigns a
+// captured name after that release must not dereference the nil block.
+func TestFunction_AddSideEffect_ParentWithoutCursor(t *testing.T) {
+	prog := NewTmpProgram("add-side-effect-parent-nil-block")
+	newTestEditor(t, prog)
+
+	_, parent := newTestBuilderFunc(t, prog, "parent-func", nil)
+	childFunc, _ := newTestBuilderFunc(t, prog, "child-func", parent)
+	parent.CurrentBlock = nil
+
+	variable := NewVariable(1, "x", true, nil).(*Variable)
+	v := NewUndefined("value")
+	require.NotPanics(t, func() { childFunc.AddSideEffect(variable, v) })
+	require.Same(t, variable, childFunc.SideEffects[0].Variable)
+}
+
 // TestCreateInstruction_CallMapsInitialized verifies the CreateInstruction fix:
 // Call/Function rebuilt via CreateInstruction (the LazyInstruction reload
 // path) must have non-nil maps, since ReplaceValue trees can still write to

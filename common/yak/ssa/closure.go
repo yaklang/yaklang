@@ -106,6 +106,11 @@ func (f *Function) AddSideEffect(variable *Variable, v Value) {
 		// FunctionBuilder.parentBuilder stays valid after the parent's
 		// Function.builder is cleared by a release; follow that link.
 		for p := f.builder.parentBuilder; p != nil; p = p.parentBuilder {
+			// A released parent has no cursor. Its scope is gone too, so the
+			// walk can only go on with the next link.
+			if p.CurrentBlock == nil {
+				continue
+			}
 			parentScope := p.CurrentBlock.ScopeTable
 			if find := ReadVariableFromScopeAndParent(parentScope, variable.GetName()); find != nil {
 				bind = find

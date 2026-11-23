@@ -1657,15 +1657,14 @@ func (b *astbuilder) handlerGoto(labelName string, isBreak ...bool) {
 		f := gotoBuilder.Finish()
 		LabelBuilder.SetGotoFinish(f)
 	} else {
-		// target label not exist, create it
-		LabelBuilder := b.BuildLabel(labelName)
+		// All forward jumps in this function share the same unresolved label.
+		LabelBuilder := b.GetLabelByName(labelName)
 		// use handler function
 		LabelBuilder.SetGotoHandler(func(_goto *ssa.BasicBlock) {
 			gotoBuilder.SetLabel(_goto)
 			f := gotoBuilder.Finish()
 			LabelBuilder.SetGotoFinish(f)
 		})
-		b.labels[labelName] = LabelBuilder
 	}
 }
 
