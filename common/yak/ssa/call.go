@@ -408,6 +408,12 @@ func (c *Call) handleCalleeFunction() {
 	if builder == nil {
 		return
 	}
+	// A direct self-recursive call has the same signature and effects as the
+	// body being built. Resolving them again multiplies member/default values
+	// at every call site; walk.go with 20+ recursive calls never finished.
+	if callee, ok := ToFunction(method); ok && callee == function {
+		return
+	}
 
 	// Handle side effects
 	recoverBuilder := builder.SetCurrent(c)
