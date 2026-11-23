@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 
 	"github.com/samber/lo"
@@ -446,6 +447,12 @@ func (c *Call) handleCalleeFunction() {
 	// cannot be re-emitted here (SetCurrent/parent-scope walks need a builder).
 	if builder == nil {
 		return
+	}
+
+	for _, argID := range c.Args {
+		if arg, ok := c.GetValueById(argID); ok && arg != nil {
+			markValueEscape(builder.GetProgram(), arg, memory.EscapeArg)
+		}
 	}
 
 	// Handle side effects

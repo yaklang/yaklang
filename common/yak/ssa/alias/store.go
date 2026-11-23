@@ -1,10 +1,12 @@
 // Package alias computes may-alias and points-to facts from memory edges.
 //
-// The package does not import ssa. The SSA builder records assignment, phi and
-// member edges here; queries work on value IDs.
+// The package does not import ssa. The SSA builder records assignment, phi,
+// member and offset edges here; queries work on value IDs.
 package alias
 
 import (
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/yak/ssa/memory"
@@ -29,22 +31,32 @@ type MemberEdge struct {
 	Known  bool
 }
 
+// OffsetEdge records pointer arithmetic: dst = base + delta.
+type OffsetEdge struct {
+	Base  int64
+	Delta int64
+}
+
 // Store holds points-to edges maintained during SSA construction.
 type Store struct {
-	mu      sync.RWMutex
-	assigns map[int64][]int64
-	phis    map[int64][]int64
-	members map[int64]MemberEdge
-	objects map[int64]struct{}
+	mu       sync.RWMutex
+	assigns  map[int64][]int64
+	phis     map[int64][]int64
+	members  map[int64][]MemberEdge
+	offsets  map[int64]OffsetEdge
+	objects  map[int64]struct{}
+	pointers map[int64]struct{}
 }
 
 // NewStore creates an empty alias store.
 func NewStore() *Store {
 	return &Store{
-		assigns: make(map[int64][]int64),
-		phis:    make(map[int64][]int64),
-		members: make(map[int64]MemberEdge),
-		objects: make(map[int64]struct{}),
+		assigns:  make(map[int64][]int64),
+		phis:     make(map[int64][]int64),
+		members:  make(map[int64][]MemberEdge),
+		offsets:  make(map[int64]OffsetEdge),
+		objects:  make(map[int64]struct{}),
+		pointers: make(map[int64]struct{}),
 	}
 }
 
@@ -78,8 +90,48 @@ func (s *Store) Member(dst, base int64, key string, offset, size int64, known bo
 		return
 	}
 	s.mu.Lock()
-	s.members[dst] = MemberEdge{Base: base, Key: key, Offset: offset, Size: size, Known: known}
+	edge := MemberEdge{Base: base, Key: key, Offset: offset, Size: size, Known: known}
+	for _, existing := range s.members[dst] {
+		if existing == edge {
+			s.mu.Unlock()
+			return
+		}
+	}
+	s.members[dst] = append(s.members[dst], edge)
 	s.mu.Unlock()
+}
+
+// Offset records that dst = base + delta. Delta 0 keeps the same place.
+func (s *Store) Offset(dst, base int64, delta int64) {
+	if s == nil || dst <= 0 || base <= 0 || dst == base {
+		return
+	}
+	s.mu.Lock()
+	s.offsets[dst] = OffsetEdge{Base: base, Delta: delta}
+	s.mu.Unlock()
+}
+
+// MarkPointerLike records a value that carries pointer identity even when its
+// type is an aggregate. Go &T{} uses this until the frontend models pointer
+// types precisely.
+func (s *Store) MarkPointerLike(valueID int64) {
+	if s == nil || valueID <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.pointers[valueID] = struct{}{}
+	s.mu.Unlock()
+}
+
+// IsPointerLike reports whether valueID was marked as pointer-like.
+func (s *Store) IsPointerLike(valueID int64) bool {
+	if s == nil || valueID <= 0 {
+		return false
+	}
+	s.mu.RLock()
+	_, ok := s.pointers[valueID]
+	s.mu.RUnlock()
+	return ok
 }
 
 // MarkObject records a value that directly denotes an object.
@@ -95,92 +147,79 @@ func (s *Store) MarkObject(valueID int64) {
 // PointsTo returns the allocation/object IDs reachable from valueID.
 func (s *Store) PointsTo(objects *memory.Store, valueID int64) map[int64]struct{} {
 	out := make(map[int64]struct{})
-	if s == nil || objects == nil || valueID <= 0 {
-		return out
+	for _, place := range s.Places(objects, valueID) {
+		out[place.Object] = struct{}{}
 	}
-	visited := make(map[int64]struct{})
-	var walk func(int64)
-	walk = func(id int64) {
-		if id <= 0 {
-			return
-		}
-		if _, ok := visited[id]; ok {
-			return
-		}
-		visited[id] = struct{}{}
-		if objectID, ok := objects.AllocObject(id); ok {
-			out[objectID] = struct{}{}
-			return
-		}
-		if _, ok := objects.Object(id); ok {
-			out[id] = struct{}{}
-			return
-		}
-		if ref, ok := objects.Reference(id); ok {
-			walk(ref)
-			return
-		}
-		s.mu.RLock()
-		assigns := append([]int64(nil), s.assigns[id]...)
-		phis := append([]int64(nil), s.phis[id]...)
-		member, hasMember := s.members[id]
-		_, direct := s.objects[id]
-		s.mu.RUnlock()
-		if direct {
-			out[id] = struct{}{}
-			return
-		}
-		for _, src := range assigns {
-			walk(src)
-		}
-		for _, src := range phis {
-			walk(src)
-		}
-		if hasMember {
-			walk(member.Base)
-		}
-	}
-	walk(valueID)
 	return out
 }
 
-// PlaceOf returns the object and projection path of valueID when known.
+// PlaceOf returns the first known place of valueID.
 func (s *Store) PlaceOf(objects *memory.Store, valueID int64) (memory.Place, bool) {
-	if s == nil || objects == nil || valueID <= 0 {
+	places := s.Places(objects, valueID)
+	if len(places) == 0 {
 		return memory.Place{}, false
 	}
-	var path []memory.Projection
-	current := valueID
-	for depth := 0; depth < 32; depth++ {
-		if objectID, ok := objects.AllocObject(current); ok {
-			reverse(path)
-			return memory.Place{Object: objectID, Path: path}, true
-		}
-		if _, ok := objects.Object(current); ok {
-			reverse(path)
-			return memory.Place{Object: current, Path: path}, true
-		}
-		s.mu.RLock()
-		member, ok := s.members[current]
-		s.mu.RUnlock()
-		if !ok {
-			return memory.Place{}, false
-		}
-		path = append(path, memory.Projection{
-			Kind:   memory.ProjectionField,
-			Key:    member.Key,
-			Offset: member.Offset,
-			Size:   member.Size,
-		})
-		current = member.Base
-	}
-	return memory.Place{}, false
+	return places[0], true
 }
 
-func reverse(path []memory.Projection) {
-	for left, right := 0, len(path)-1; left < right; left, right = left+1, right-1 {
-		path[left], path[right] = path[right], path[left]
+// Places returns every known place of valueID, following assignments, phis,
+// references, member edges and pointer offsets.
+func (s *Store) Places(objects *memory.Store, valueID int64) []memory.Place {
+	if s == nil || objects == nil || valueID <= 0 {
+		return nil
 	}
+	var out []memory.Place
+	seen := make(map[string]struct{})
+	var walk func(int64, []memory.Projection, map[int64]bool, int)
+	walk = func(id int64, path []memory.Projection, stack map[int64]bool, depth int) {
+		if id <= 0 || depth > 48 || stack[id] {
+			return
+		}
+		stack[id] = true
+		defer delete(stack, id)
+
+		if objectID, ok := objects.AllocObject(id); ok {
+			addPlace(&out, seen, objectID, path)
+			return
+		}
+		if _, ok := objects.Object(id); ok {
+			addPlace(&out, seen, id, path)
+			return
+		}
+		if _, ok := s.directObject(id); ok {
+			addPlace(&out, seen, id, path)
+			return
+		}
+		if ref, ok := objects.Reference(id); ok {
+			walk(ref, path, stack, depth+1)
+			return
+		}
+		assigns, phis, members, offset, hasOffset := s.edges(id)
+		for _, member := range members {
+			nextPath := appendProjection(path, memberProjection(member))
+			walk(member.Base, nextPath, stack, depth+1)
+		}
+		if hasOffset {
+			nextPath := path
+			if offset.Delta != 0 {
+				nextPath = appendProjection(path, memory.Projection{
+					Kind:       memory.ProjectionIndex,
+					Index:      offset.Delta,
+					Offset:     offset.Delta,
+					IndexKnown: true,
+				})
+			}
+			walk(offset.Base, nextPath, stack, depth+1)
+		}
+		for _, src := range assigns {
+			walk(src, path, stack, depth+1)
+		}
+		for _, src := range phis {
+			walk(src, path, stack, depth+1)
+		}
+	}
+	walk(valueID, nil, make(map[int64]bool), 0)
+	return out
 }
 
 // Alias returns the alias relation between two values.
@@ -191,62 +230,202 @@ func (s *Store) Alias(objects *memory.Store, left, right int64) Result {
 	if left == right {
 		return MustAlias
 	}
-	if leftPlace, ok := s.PlaceOf(objects, left); ok {
-		if rightPlace, ok := s.PlaceOf(objects, right); ok {
-			if leftPlace.Object != rightPlace.Object {
-				return NoAlias
-			}
-			if pathsDisjoint(leftPlace.Path, rightPlace.Path) {
-				return NoAlias
-			}
-			return MayAlias
-		}
-	}
-	leftObjects := s.PointsTo(objects, left)
-	rightObjects := s.PointsTo(objects, right)
-	if len(leftObjects) == 0 || len(rightObjects) == 0 {
+	leftPlaces := s.Places(objects, left)
+	rightPlaces := s.Places(objects, right)
+	if len(leftPlaces) == 0 || len(rightPlaces) == 0 {
 		return MayAlias
 	}
-	for id := range leftObjects {
-		if _, ok := rightObjects[id]; ok {
-			return MayAlias
+	result := NoAlias
+	for _, lp := range leftPlaces {
+		for _, rp := range rightPlaces {
+			if lp.Object != rp.Object {
+				continue
+			}
+			switch relation(lp.Path, rp.Path) {
+			case placeSame:
+				if result < MustAlias {
+					result = MustAlias
+				}
+			case placePartial:
+				if result < PartialAlias {
+					result = PartialAlias
+				}
+			case placeOverlap:
+				if result < MayAlias {
+					result = MayAlias
+				}
+			}
 		}
 	}
-	return NoAlias
+	return result
 }
 
-// MayAlias reports whether two values may refer to the same object.
+// MayAlias reports whether two values may refer to the same place.
 func (s *Store) MayAlias(objects *memory.Store, left, right int64) bool {
 	return s.Alias(objects, left, right) != NoAlias
 }
 
-func pathsDisjoint(left, right []memory.Projection) bool {
-	for i := 0; i < len(left) && i < len(right); i++ {
+func (s *Store) directObject(valueID int64) (struct{}, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.objects[valueID]
+	return struct{}{}, ok
+}
+
+func (s *Store) edges(id int64) ([]int64, []int64, []MemberEdge, OffsetEdge, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	assigns := append([]int64(nil), s.assigns[id]...)
+	phis := append([]int64(nil), s.phis[id]...)
+	members := append([]MemberEdge(nil), s.members[id]...)
+	offset, hasOffset := s.offsets[id]
+	return assigns, phis, members, offset, hasOffset
+}
+
+func addPlace(out *[]memory.Place, seen map[string]struct{}, objectID int64, path []memory.Projection) {
+	reversed := make([]memory.Projection, len(path))
+	for i := range path {
+		reversed[len(path)-1-i] = path[i]
+	}
+	place := memory.Place{Object: objectID, Path: reversed}
+	key := placeKey(place)
+	if _, ok := seen[key]; ok {
+		return
+	}
+	seen[key] = struct{}{}
+	*out = append(*out, place)
+}
+
+func placeKey(place memory.Place) string {
+	var b strings.Builder
+	b.WriteString(strconv.FormatInt(place.Object, 10))
+	for _, p := range place.Path {
+		b.WriteByte('|')
+		b.WriteString(strconv.Itoa(int(p.Kind)))
+		b.WriteByte(':')
+		b.WriteString(p.Key)
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatInt(p.Offset, 10))
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatInt(p.Index, 10))
+		if p.IndexKnown {
+			b.WriteByte('k')
+		}
+	}
+	return b.String()
+}
+
+func appendProjection(path []memory.Projection, projection memory.Projection) []memory.Projection {
+	next := make([]memory.Projection, len(path)+1)
+	copy(next, path)
+	next[len(path)] = projection
+	return next
+}
+
+func memberProjection(member MemberEdge) memory.Projection {
+	if index, ok := parseIndex(member.Key); ok {
+		return memory.Projection{
+			Kind:       memory.ProjectionIndex,
+			Key:        member.Key,
+			Offset:     member.Offset,
+			Size:       member.Size,
+			Index:      index,
+			IndexKnown: true,
+		}
+	}
+	if member.Key == "" {
+		if member.Known && member.Size > 0 {
+			return memory.Projection{
+				Kind:       memory.ProjectionIndex,
+				Offset:     member.Offset,
+				Size:       member.Size,
+				Index:      member.Offset,
+				IndexKnown: true,
+			}
+		}
+		return memory.Projection{Kind: memory.ProjectionUnknown}
+	}
+	return memory.Projection{
+		Kind:   memory.ProjectionField,
+		Key:    member.Key,
+		Offset: member.Offset,
+		Size:   member.Size,
+	}
+}
+
+func parseIndex(key string) (int64, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return 0, false
+	}
+	if value, err := strconv.ParseInt(key, 10, 64); err == nil {
+		return value, true
+	}
+	if value, err := strconv.ParseInt(strings.TrimPrefix(key, "0x"), 16, 64); err == nil && strings.HasPrefix(key, "0x") {
+		return value, true
+	}
+	return 0, false
+}
+
+type placeRelation uint8
+
+const (
+	placeDisjoint placeRelation = iota
+	placeSame
+	placePartial
+	placeOverlap
+)
+
+func relation(left, right []memory.Projection) placeRelation {
+	if len(left) == 0 && len(right) == 0 {
+		return placeSame
+	}
+	limit := len(left)
+	if len(right) < limit {
+		limit = len(right)
+	}
+	for i := 0; i < limit; i++ {
 		a, b := left[i], right[i]
-		if a.Kind != b.Kind {
-			return false
+		if a.Kind == memory.ProjectionUnknown || b.Kind == memory.ProjectionUnknown {
+			return placeOverlap
 		}
-		if a.Kind == memory.ProjectionField {
-			if a.Key != "" && b.Key != "" {
-				if a.Key == b.Key {
-					continue
-				}
-				return true
+		switch a.Kind {
+		case memory.ProjectionField:
+			if b.Kind != memory.ProjectionField {
+				return placeOverlap
 			}
-			if a.Size > 0 && b.Size > 0 && (a.Offset+a.Size <= b.Offset || b.Offset+b.Size <= a.Offset) {
-				return true
+			if a.Key != "" && b.Key != "" && a.Key != b.Key {
+				return placeDisjoint
 			}
-			return false
-		}
-		if a.Kind == memory.ProjectionIndex && a.IndexKnown && b.IndexKnown {
-			if a.Index == b.Index {
+			if a.Key != "" && b.Key != "" && a.Key == b.Key {
 				continue
 			}
-			return true
+			if a.Size > 0 && b.Size > 0 {
+				if a.Offset+a.Size <= b.Offset || b.Offset+b.Size <= a.Offset {
+					return placeDisjoint
+				}
+				return placeOverlap
+			}
+			return placeOverlap
+		case memory.ProjectionIndex:
+			if b.Kind != memory.ProjectionIndex {
+				return placeOverlap
+			}
+			if a.IndexKnown && b.IndexKnown {
+				if a.Index == b.Index {
+					continue
+				}
+				return placeDisjoint
+			}
+			return placeOverlap
+		default:
+			return placeOverlap
 		}
-		return false
 	}
-	return len(left) != len(right)
+	if len(left) == len(right) {
+		return placeSame
+	}
+	return placePartial
 }
 
 func appendUnique(values []int64, value int64) []int64 {
