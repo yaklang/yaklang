@@ -46,14 +46,13 @@ func TestLowIRNormalCallMemory(t *testing.T) {
 	require.True(t, caller.hasCallWithArgs("malloc", 1))
 	require.True(t, caller.hasCallWithArgs("write_node", 1))
 	require.True(t, caller.hasCallWithArgs("free", 1))
-	require.Len(t, caller.LoadMarkers, 1, "the callee write is not visible in the caller")
+	require.Empty(t, caller.LoadMarkers, "the callee write must be visible in the caller")
 
 	callee := programFacts(program, "write_node")
 	require.True(t, callee.hasConst(8), "callee field offset missing: %v", callee.Consts)
 	require.True(t, callee.hasConst(42), "callee stored value missing: %v", callee.Consts)
-	// TODO(模型): the callee writes a separate memory variable. The caller's
-	// load stays a load:unknown marker, so cross-function memory effects are
-	// not modeled.
+	// The callee store is summarized onto the caller argument object, so the
+	// caller load resolves the stored value.
 }
 
 func TestLowIRNormalPhiLoad(t *testing.T) {
@@ -75,9 +74,7 @@ func TestLowIRNormalAlias(t *testing.T) {
 	facts := programFacts(program, "alias")
 
 	require.True(t, facts.hasConst(33), "stored value must survive: %v", facts.Consts)
-	require.Len(t, facts.LoadMarkers, 1, "p+0 is a different address key; the alias is not resolved")
-	// TODO(模型): p and q are the same object, but the memory variable is
-	// keyed by the add result. The load returns load:unknown instead of 33.
+	require.Empty(t, facts.LoadMarkers, "p+0 must resolve to the p memory slot")
 }
 
 func TestLowIRNormalStringBuffer(t *testing.T) {

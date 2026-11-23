@@ -55,3 +55,15 @@ $x<aliases(target=$y)> as $alias`, ssaconfig.C)
 	require.Zero(t, result.GetValues("alias").Len(),
 		"distinct fields of one struct must not alias")
 }
+
+func TestAAliasArrayIndexes(t *testing.T) {
+	code := memorytest.LoadSample(t, "normal-stack-array.c")
+	result := memorytest.Query(t, code, `values as $values
+$values<getMemberByKey(key="0")> as $zero
+$values<getMemberByKey(key="3")> as $three
+$zero<aliases(target=$three)> as $alias`, ssaconfig.C)
+	require.NotZero(t, result.GetValues("zero").Len())
+	require.NotZero(t, result.GetValues("three").Len())
+	require.Zero(t, result.GetValues("alias").Len(),
+		"different constant indexes must not alias")
+}
