@@ -6,7 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/lifetime"
 )
 
 // NativeCall_UAF finds use-after-free sites via lifetime analysis.

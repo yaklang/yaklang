@@ -1,11 +1,10 @@
 package lifetime
 
 import (
-	"fmt"
-	"strings"
-	"sync"
+	"sort"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 )
 
 // ObjectState is the lifetime state of a heap object on a CFG path.
@@ -16,137 +15,75 @@ const (
 	StateFreed
 )
 
-// registry tracks heap allocation sites and optional free kills for a program.
+// registry is a read-only view over the memory facts maintained by the SSA
+// builder. Lifetime analyses no longer own alloc/free/deref state.
 type registry struct {
-	mu     sync.RWMutex
-	alloc  map[int64]struct{} // value id -> heap object (obj id == value id)
-	kills  map[int64][]int64  // free-call id -> argument value ids
-	derefs map[int64]int64    // explicit *p load site id -> pointer object id
-}
-
-// RegisterAlloc marks v as a heap allocation site (object id == v.GetId()).
-// Also stamps a durable VerboseName so analysis works after DB reload.
-func RegisterAlloc(v ssa.Value) {
-	if v == nil || v.GetId() <= 0 {
-		return
-	}
-	prog := v.GetProgram()
-	r := getReg(prog)
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.alloc[v.GetId()] = struct{}{}
-	r.mu.Unlock()
-	// Survive program reload from database (in-memory registry is lost).
-	if vn := v.GetVerboseName(); vn == "" || !strings.HasPrefix(vn, HeapAllocVerbosePrefix) {
-		v.SetVerboseName(HeapAllocVerbosePrefix + fmt.Sprintf("%d", v.GetId()))
-	}
-}
-
-// HeapAllocVerbosePrefix marks pointer values created by heap alloc wrappers.
-const HeapAllocVerbosePrefix = "__HeapAlloc__"
-
-// RegisterKill records that call frees the given pointer argument values.
-func RegisterKill(call ssa.Value, args ...ssa.Value) {
-	if call == nil || call.GetId() <= 0 {
-		return
-	}
-	prog := call.GetProgram()
-	r := getReg(prog)
-	if r == nil {
-		return
-	}
-	ids := make([]int64, 0, len(args))
-	for _, a := range args {
-		if a != nil && a.GetId() > 0 {
-			ids = append(ids, a.GetId())
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	r.mu.Lock()
-	r.kills[call.GetId()] = ids
-	r.mu.Unlock()
-}
-
-// RegisterDeref records an explicit pointer dereference load site (*p as rvalue).
-// Needed when the @value payload ConstInst is reused as both construction and load,
-// so member-walk alone cannot see a distinct use instruction.
-func RegisterDeref(site, ptr ssa.Value) {
-	if site == nil || ptr == nil || site.GetId() <= 0 || ptr.GetId() <= 0 {
-		return
-	}
-	prog := site.GetProgram()
-	if prog == nil {
-		prog = ptr.GetProgram()
-	}
-	r := getReg(prog)
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.derefs[site.GetId()] = ptr.GetId()
-	r.mu.Unlock()
+	store *memory.Store
 }
 
 func (r *registry) derefPtr(siteID int64) (int64, bool) {
-	if r == nil || siteID <= 0 {
+	if r == nil || r.store == nil || siteID <= 0 {
 		return 0, false
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	id, ok := r.derefs[siteID]
-	return id, ok
+	return r.store.DerefPtr(siteID)
+}
+
+func (r *registry) isAlloc(id int64) bool {
+	if r == nil || r.store == nil || id <= 0 {
+		return false
+	}
+	_, ok := r.store.AllocObject(id)
+	return ok
 }
 
 // IsAlloc reports whether value id is a registered heap allocation.
 func IsAlloc(prog *ssa.Program, id int64) bool {
-	r := getReg(prog)
-	if r == nil {
+	if prog == nil {
 		return false
 	}
-	r.mu.RLock()
-	_, ok := r.alloc[id]
-	r.mu.RUnlock()
-	return ok
+	return (&registry{store: prog.Memory()}).isAlloc(id)
 }
 
 func (r *registry) snapshotAlloc() map[int64]struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make(map[int64]struct{}, len(r.alloc))
-	for k := range r.alloc {
-		out[k] = struct{}{}
+	out := make(map[int64]struct{})
+	if r == nil || r.store == nil {
+		return out
+	}
+	for _, id := range r.store.AllocIDs() {
+		out[id] = struct{}{}
 	}
 	return out
 }
 
 func (r *registry) snapshotKills() map[int64][]int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make(map[int64][]int64, len(r.kills))
-	for k, v := range r.kills {
-		out[k] = append([]int64(nil), v...)
+	out := make(map[int64][]int64)
+	if r == nil || r.store == nil {
+		return out
+	}
+	for _, id := range r.store.FreeCallIDs() {
+		out[id] = r.store.FreeArgs(id)
 	}
 	return out
 }
 
 func (r *registry) snapshotDerefs() map[int64]int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make(map[int64]int64, len(r.derefs))
-	for k, v := range r.derefs {
-		out[k] = v
+	out := make(map[int64]int64)
+	if r == nil || r.store == nil {
+		return out
+	}
+	for _, id := range r.store.DerefSiteIDs() {
+		if ptr, ok := r.store.DerefPtr(id); ok {
+			out[id] = ptr
+		}
 	}
 	return out
 }
 
 func (r *registry) killArgs(callID int64) []int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return append([]int64(nil), r.kills[callID]...)
+	if r == nil || r.store == nil {
+		return nil
+	}
+	return r.store.FreeArgs(callID)
 }
 
 func resolveProgValue(prog *ssa.Program, id int64) ssa.Value {
@@ -183,11 +120,9 @@ func ListHeapAllocs(prog *ssa.Program) []ssa.Value {
 		seen[id] = struct{}{}
 		out = append(out, v)
 	}
-	r := getReg(prog)
-	if r != nil {
-		for id := range r.snapshotAlloc() {
-			add(resolveProgValue(prog, id))
-		}
+	r := &registry{store: prog.Memory()}
+	for id := range r.snapshotAlloc() {
+		add(resolveProgValue(prog, id))
 	}
 	prog.EachFunction(func(fn *ssa.Function) {
 		if fn == nil {
@@ -213,7 +148,7 @@ func ListHeapAllocs(prog *ssa.Program) []ssa.Value {
 	return out
 }
 
-// ListFreeCalls returns free / RegisterKill call sites in prog.
+// ListFreeCalls returns free calls recorded in memory facts.
 func ListFreeCalls(prog *ssa.Program) []ssa.Value {
 	if prog == nil {
 		return nil
@@ -224,20 +159,17 @@ func ListFreeCalls(prog *ssa.Program) []ssa.Value {
 		if v == nil || v.GetId() <= 0 {
 			return
 		}
-		id := v.GetId()
-		if _, ok := seen[id]; ok {
+		if _, ok := seen[v.GetId()]; ok {
 			return
 		}
-		seen[id] = struct{}{}
+		seen[v.GetId()] = struct{}{}
 		out = append(out, v)
 	}
-	r := getReg(prog)
-	if r != nil {
-		for id := range r.snapshotKills() {
-			add(resolveProgValue(prog, id))
-		}
+	r := &registry{store: prog.Memory()}
+	for id := range r.snapshotKills() {
+		add(resolveProgValue(prog, id))
 	}
-	// Also pick up free() calls that may lack RegisterKill (e.g. DB reload).
+	// Pick up free() calls that may lack a recorded effect (e.g. DB reload).
 	prog.EachFunction(func(fn *ssa.Function) {
 		if fn == nil {
 			return
@@ -264,16 +196,12 @@ func ListFreeCalls(prog *ssa.Program) []ssa.Value {
 	return out
 }
 
-// ListDerefSites returns explicit *p load sites registered via RegisterDeref.
-// After DB reload the in-memory registry is empty; sites may be missing.
+// ListDerefSites returns explicit *p load sites recorded in memory facts.
 func ListDerefSites(prog *ssa.Program) []ssa.Value {
 	if prog == nil {
 		return nil
 	}
-	r := getReg(prog)
-	if r == nil {
-		return nil
-	}
+	r := &registry{store: prog.Memory()}
 	var out []ssa.Value
 	seen := make(map[int64]struct{})
 	for siteID := range r.snapshotDerefs() {
@@ -304,7 +232,7 @@ func ListFreeCallsRelated(prog *ssa.Program, seeds []ssa.Value) []ssa.Value {
 	if len(seedIDs) == 0 {
 		return nil
 	}
-	r := getReg(prog)
+	r := &registry{store: prog.Memory()}
 	var out []ssa.Value
 	for _, c := range ListFreeCalls(prog) {
 		if c == nil {
@@ -314,12 +242,10 @@ func ListFreeCallsRelated(prog *ssa.Program, seeds []ssa.Value) []ssa.Value {
 			out = append(out, c)
 			continue
 		}
-		if r != nil {
-			for _, aid := range r.killArgs(c.GetId()) {
-				if _, ok := seedIDs[aid]; ok {
-					out = append(out, c)
-					break
-				}
+		for _, aid := range r.killArgs(c.GetId()) {
+			if _, ok := seedIDs[aid]; ok {
+				out = append(out, c)
+				break
 			}
 		}
 		if call, ok := ssa.ToCall(c); ok && call != nil {
@@ -343,7 +269,7 @@ func ListDerefSitesRelated(prog *ssa.Program, seeds []ssa.Value) []ssa.Value {
 	if len(seedIDs) == 0 {
 		return nil
 	}
-	r := getReg(prog)
+	r := &registry{store: prog.Memory()}
 	var out []ssa.Value
 	for _, site := range ListDerefSites(prog) {
 		if site == nil {
@@ -353,12 +279,10 @@ func ListDerefSitesRelated(prog *ssa.Program, seeds []ssa.Value) []ssa.Value {
 			out = append(out, site)
 			continue
 		}
-		if r != nil {
-			if ptrID, ok := r.derefPtr(site.GetId()); ok {
-				if _, hit := seedIDs[ptrID]; hit {
-					out = append(out, site)
-					continue
-				}
+		if ptrID, ok := r.derefPtr(site.GetId()); ok {
+			if _, hit := seedIDs[ptrID]; hit {
+				out = append(out, site)
+				continue
 			}
 		}
 		if ptr := registeredDerefPointer(site, r); ptr != nil {
@@ -394,4 +318,10 @@ func filterValuesBySeeds(vals []ssa.Value, seeds []ssa.Value) []ssa.Value {
 		}
 	}
 	return out
+}
+
+// sortedIDs is used by tests and deterministic reports.
+func sortedIDs(ids []int64) []int64 {
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
 }
