@@ -266,6 +266,13 @@ func (c *drainBodyChunk) flush() error {
 			}
 		}
 		store.writer.MarkDirtyAsync(pending, utils.EvictionReasonCapacityReached)
+		// Mark every selected key for eviction. DeleteIfSettled alone never
+		// fires here: the resident cache's TTL flush marks entries pending,
+		// so a clean delete loses the race and the object stays resident.
+		// The write pipeline deletes each key from FinishPersist once its
+		// (possibly fingerprint-skipped) save settles, and Barrier waits for
+		// that, so the checkpoint really shrinks the resident map.
+		store.writer.Evict(ids, utils.EvictionReasonCapacityReached)
 		if err := store.BarrierErr(); err != nil {
 			return err
 		}
@@ -311,7 +318,7 @@ func (c *drainBodyChunk) flush() error {
 	}
 	for _, id := range ids {
 		if store.writer != nil {
-			if store.writer.DeleteIfSettled(id) {
+			if _, ok := store.writer.PeekResident(id); !ok {
 				c.rEvict++
 			}
 		} else if store.residentCache.DeleteClean(id) {

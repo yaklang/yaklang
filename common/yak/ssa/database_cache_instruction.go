@@ -736,9 +736,11 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 		ids = append(ids, id)
 		return true
 	})
-	for _, id := range persistedResident {
-		s.writer.DeleteIfSettled(id)
-	}
+	// Persisted residents still occupy the map. DeleteIfSettled returned
+	// false for all of them whenever a TTL flush had marked the entry
+	// pending, so queue the group for eviction instead: the pipeline skips
+	// an unchanged save and deletes the key from FinishPersist.
+	s.writer.Evict(persistedResident, utils.EvictionReasonCapacityReached)
 	// Reserve every selected ID before enqueueing it. Unlike MarkDirty's
 	// persistLimit path, MarkDirtyAsync must not reject the overflow and
 	// silently leave ordinary instructions resident until final Close.
@@ -768,6 +770,9 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	// soon as this unit's instructions are evicted, even when later units have
 	// already enqueued more work.
 	s.writer.AsyncDrainKeysAndShrink(ids, onComplete)
+	if len(persistedResident) > 0 {
+		s.writer.AsyncDrainKeysAndShrink(persistedResident)
+	}
 }
 
 func (s *instructionStore) GetAllResident() map[int64]Instruction {
