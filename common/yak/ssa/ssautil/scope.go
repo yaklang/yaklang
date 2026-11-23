@@ -478,6 +478,26 @@ func (scope *ScopedVersionedTable[T]) GetCurrentVariables(name string) []Version
 	return ret
 }
 
+// PruneVersionHistory keeps only the newest version of every name in this
+// scope and returns how many older versions it released. The name and the
+// newest version's id survive, so a later read still resolves the value.
+func (v *ScopedVersionedTable[T]) PruneVersionHistory() int {
+	if v == nil {
+		return 0
+	}
+	v.linkMu.Lock()
+	defer v.linkMu.Unlock()
+	dropped := 0
+	if v.linkValues.val == nil {
+		return 0
+	}
+	v.linkValues.val.ForEach(func(_ string, node *LinkNode[T]) bool {
+		dropped += node.PruneHistory()
+		return true
+	})
+	return dropped
+}
+
 func (v *ScopedVersionedTable[T]) ReadValue(name string) (t T) {
 	if ret := v.ReadVariable(name); ret != nil {
 		return ret.GetValue()

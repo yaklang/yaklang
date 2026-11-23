@@ -237,6 +237,20 @@ func (s *typeStore) get(id int64) (Type, bool) {
 	return typ, true
 }
 
+// releaseResident drops resident type objects after their rows are durable.
+// get() reloads a dropped id from ir_types_v2 on demand, so cross-unit
+// resolution still works; the intern table keeps dedupe by fingerprint.
+func (s *typeStore) releaseResident() int {
+	if s == nil || s.mode != ProgramCacheDBWrite || s.resident == nil {
+		return 0
+	}
+	s.flushMu.Lock()
+	count := s.resident.Count()
+	s.resident.Clear()
+	s.flushMu.Unlock()
+	return count
+}
+
 func (s *typeStore) close() error {
 	return s.flush()
 }

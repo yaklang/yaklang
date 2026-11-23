@@ -82,6 +82,24 @@ func (n *LinkNode[T]) All() []VersionedIF[T] {
 	return ret[:i]
 }
 
+// PruneHistory drops every version but the newest and reports how many it
+// released. Compile-time history is only read while a unit is being built; a
+// completed unit keeps the newest version so a name still resolves to its id.
+func (n *LinkNode[T]) PruneHistory() int {
+	if n == nil || n.last == nil {
+		return 0
+	}
+	dropped := 0
+	for n.last.previous != nil {
+		if !n.Remove(n.last.previous.value) {
+			break
+		}
+		dropped++
+	}
+	n.header = n.last
+	return dropped
+}
+
 func (n *LinkNode[T]) Remove(target VersionedIF[T]) bool {
 	if n == nil || n.last == nil || target == nil {
 		return false

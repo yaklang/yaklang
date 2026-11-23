@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	yaklog "github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -152,8 +153,18 @@ func (task compileBatchCleanup) run() error {
 		flushAux := step()
 		task.program.Cache.FlushInstructionSaver()
 		flushInst2 := step()
+		task.program.ReleasePersistedTypes()
 		task.program.ReleasePersistedOrdinaryValues()
 		releaseOrdinary := step()
+		// Version history of finished units is unreadable after this batch:
+		// keep the newest version per name, drop older ones and persisted
+		// values. Package containers stay, but only as name -> id.
+		task.program.PruneFinishedScopeVersions()
+		step() // prune time is folded into the next barrier sample
+		if os.Getenv("YAK_SSA_VALUE_CENSUS") == "1" {
+			yaklog.Infof("[ssa-census] batch=%d/%d %s", task.batchIndex+1, task.batchCount,
+				task.program.CountValueOwners().String())
+		}
 		if releaseMemberTablesEnabled() {
 			if released := task.program.ReleaseFinishedMemberTables(); released > 0 {
 				log.Infof("[ssa-release] batch=%d/%d member_tables=%d", task.batchIndex+1, task.batchCount, released)

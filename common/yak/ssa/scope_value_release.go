@@ -1,9 +1,11 @@
 package ssa
 
 import (
+	"os"
 	"runtime"
 	"sync/atomic"
 
+	stdlog "github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -124,6 +126,156 @@ func (prog *Program) ReleasePersistedOrdinaryValues() int {
 		dropFinishedBodyBlocks(store, ids)
 	}
 	return released
+}
+
+// ReleasePersistedTypes drops resident type objects of every program after
+// their rows are durable. Types stay reloadable by id, so this trades one
+// database read for the memory the objects hold.
+func (prog *Program) ReleasePersistedTypes() int {
+	if prog == nil || os.Getenv("YAK_SSA_TYPE_RELEASE") != "1" {
+		return 0
+	}
+	app := prog.GetApplication()
+	if app == nil {
+		app = prog
+	}
+	released := 0
+	seen := map[*Program]struct{}{}
+	var visit func(*Program)
+	visit = func(p *Program) {
+		if p == nil {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		if p.Cache != nil && p.Cache.types != nil {
+			released += p.Cache.types.releaseResident()
+		}
+		if p.UpStream == nil {
+			return
+		}
+		p.UpStream.ForEach(func(_ string, child *Program) bool {
+			visit(child)
+			return true
+		})
+	}
+	visit(app)
+	if released > 0 {
+		stdlog.Infof("[ssa-type-release] types=%d", released)
+	}
+	return released
+}
+
+// PruneFinishedScopeVersions releases compile-time version history that no
+// later batch can read. Finished functions and live package containers keep
+// their names and the newest version; older versions become unreachable, and
+// a persisted newest value keeps only its id. Capture-retaining scopes keep
+// their values because a closure resolves them as objects.
+func (prog *Program) PruneFinishedScopeVersions() (versions int, values int) {
+	if prog == nil || os.Getenv("YAK_SSA_SCOPE_PRUNE") == "0" {
+		return 0, 0
+	}
+	if prog.Cache == nil || prog.Cache.instructions == nil || prog.Cache.instructions.mode != ProgramCacheDBWrite {
+		return 0, 0
+	}
+	app := prog.GetApplication()
+	if app == nil {
+		app = prog
+	}
+	seen := map[*Program]struct{}{}
+	var visit func(*Program)
+	visit = func(p *Program) {
+		if p == nil {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		p.forEachFunction(func(fn *Function) {
+			if fn == nil || fn.IsExtern() {
+				return
+			}
+			if !fn.finished && !fn.IsCompileSealed() && !isLiveContainerFunction(fn) {
+				return
+			}
+			keepValues := functionScopeRetainsCapture(p, fn)
+			prune := func(scope ScopeIF) {
+				current, ok := scope.(*ScopeInstance)
+				if !ok || current == nil {
+					return
+				}
+				v, val := pruneScopeHistory(p, current, keepValues)
+				versions += v
+				values += val
+			}
+			if fn.builder != nil && fn.builder.CurrentBlock != nil {
+				prune(fn.builder.CurrentBlock.ScopeTable)
+			}
+			for _, id := range fn.Blocks {
+				inst, ok := p.Cache.instructions.residentInstruction(id)
+				if !ok || utils.IsNil(inst) {
+					continue
+				}
+				if block, ok := ToBasicBlock(inst); ok && block != nil {
+					prune(block.ScopeTable)
+				}
+			}
+		})
+		if p.UpStream == nil {
+			return
+		}
+		p.UpStream.ForEach(func(_ string, child *Program) bool {
+			visit(child)
+			return true
+		})
+	}
+	visit(app)
+	if versions > 0 || values > 0 {
+		stdlog.Infof("[ssa-scope-prune] versions=%d values=%d", versions, values)
+	}
+	return versions, values
+}
+
+// pruneScopeHistory keeps the newest version of each name in scope and, when
+// keepValues is false, detaches persisted values so only their ids stay.
+func pruneScopeHistory(prog *Program, scope *ScopeInstance, keepValues bool) (int, int) {
+	if scope == nil {
+		return 0, 0
+	}
+	versions := scope.PruneVersionHistory()
+	if keepValues {
+		return versions, 0
+	}
+	rows := 0
+	for _, versioned := range scope.GetAllVariables() {
+		if utils.IsNil(versioned) {
+			continue
+		}
+		variable, ok := versioned.(*Variable)
+		if !ok || variable == nil || utils.IsNil(variable.Value) {
+			continue
+		}
+		if valueCapturedByClosure(variable.Value) {
+			continue
+		}
+		id := variable.Value.GetId()
+		if id <= 0 || !prog.Cache.instructions.isPersisted(id) {
+			continue
+		}
+		variable.DetachRetained(id, func(id int64) (Value, bool) {
+			inst := prog.Cache.instructions.reloadPersistedInstruction(id)
+			if utils.IsNil(inst) {
+				return nil, false
+			}
+			value, ok := ToValue(inst)
+			return value, ok && !utils.IsNil(value)
+		})
+		rows++
+	}
+	return versions, rows
 }
 
 // releasePersistedOffsetValues drops offset pointers to ordinary values that

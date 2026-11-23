@@ -478,6 +478,8 @@ func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 		})
 	}
 
+	stdlog.Infof("[ssa-release] release units=%d checked=%d released=%d public=%d unfinished=%d nomatch=%d blocks=%d",
+		len(unitKeys), checkedFuncs, releasedFuncs, skippedPublic, skippedUnfinished, skippedNoMatch, releasedBlocks)
 	if compileUnitMemoryDebugEnabled() {
 		log.Debugf("[split-compile] release summary checked=%d released=%d skipped_public=%d skipped_unfinished=%d skipped_nomatch=%d blocks=%d",
 			checkedFuncs, releasedFuncs, skippedPublic, skippedUnfinished, skippedNoMatch, releasedBlocks)
