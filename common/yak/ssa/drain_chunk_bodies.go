@@ -43,6 +43,19 @@ type drainBodyChunk struct {
 	members int
 }
 
+// drainOpenEligibility lets the checkpoint treat a function whose lazy
+// builders are all drained as complete even before Function.finished is set.
+// Go package functions rarely reach finished during the compile, so the old
+// IsFinished gate scanned only a small fraction of a unit's instructions
+// (phpparser: 162,286 of 973,504 scanned). YAK_SSA_DRAIN_OPEN=1 enables it.
+var drainOpenEligibility = func() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("YAK_SSA_DRAIN_OPEN"))) {
+	case "1", "true", "on":
+		return true
+	}
+	return false
+}()
+
 // drainMemberRelease lets a checkpoint evict a completed function's member
 // values (param.member, object.field) after the object's offset rows are
 // durable. The owner object itself stays resident until the batch barrier.
@@ -66,7 +79,11 @@ func (c *drainBodyChunk) trace(phase, name string, rows, locals int) {
 
 func (c *drainBodyChunk) addFinished(fn *Function) error {
 	c.built++
-	if fn.IsFinished() && !fn.hasPending() && !fn.IsExtern() && !isLongLivedPackageFunction(fn) && fn.GetName() != "init" && fn.GetName() != "main" && !isLiveContainerFunction(fn) {
+	drained := fn.IsFinished()
+	if drainOpenEligibility {
+		drained = !fn.hasPending()
+	}
+	if drained && !fn.hasPending() && !fn.IsExtern() && !isLongLivedPackageFunction(fn) && fn.GetName() != "init" && fn.GetName() != "main" && !isLiveContainerFunction(fn) {
 		c.batch = append(c.batch, fn)
 	}
 	if c.built%c.size == 0 {
@@ -189,7 +206,10 @@ func (c *drainBodyChunk) flush() error {
 	var names []drainScopeName
 	var blocks []*BasicBlock
 	for _, fn := range c.batch {
-		if !fn.IsFinished() || fn.hasPending() || fn.GetProgram() != c.prog {
+		if fn.hasPending() || fn.GetProgram() != c.prog {
+			continue
+		}
+		if !drainOpenEligibility && !fn.IsFinished() {
 			continue
 		}
 		var ownBlocks []*BasicBlock
