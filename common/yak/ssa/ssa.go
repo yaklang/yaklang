@@ -11,6 +11,8 @@ import (
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/utils/omap"
+	"github.com/yaklang/yaklang/common/yak/ssa/alias"
+	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -189,8 +191,14 @@ type PointerIF interface {
 }
 
 func Point(pointer Value, reference Value) {
+	if pointer == nil || reference == nil {
+		return
+	}
 	pointer.SetReference(reference)
 	reference.AddPointer(pointer)
+	if prog := pointer.GetProgram(); prog != nil {
+		prog.Memory().SetReference(pointer.GetId(), reference.GetId())
+	}
 }
 
 type Maskable interface {
@@ -239,6 +247,10 @@ type ReExportInfo struct {
 // both instruction and value
 type Program struct {
 	mapsOnce             sync.Once
+	memOnce              sync.Once
+	memStore             *memory.Store
+	aliasOnce            sync.Once
+	aliasStore           *alias.Store
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
 	compileDiagnosticsMu sync.Mutex
 	compileDiagnostics   CompileDiagnostics

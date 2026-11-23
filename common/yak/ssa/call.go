@@ -594,6 +594,9 @@ func (c *Call) handleCalleeFunction() {
 			}
 			val.AddUser(c)
 			c.ArgMember = append(c.ArgMember, val.GetId())
+			if prog := builder.GetProgram(); prog != nil {
+				prog.Alias().Member(val.GetId(), object.GetId(), actualKey.String(), 0, 0, false)
+			}
 		}
 		break
 	}
