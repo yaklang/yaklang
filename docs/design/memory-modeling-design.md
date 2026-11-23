@@ -103,7 +103,9 @@ const (
 - `frees`：释放 call → 被释放指针；
 - `derefs`：解引用 site → 指针；
 - `refs` / `pointers`：引用边及反向边；
-- `accesses`：Load / Store / Free / Deref 访问记录。
+- `accesses`：Load / Store / Free / Deref 访问记录；
+- `members`：对象到字段的当前值、布局、初始化状态和写入点；
+- `layouts`：按类型名保存的字段布局。
 
 `alias.Store` 保存：
 
@@ -118,7 +120,9 @@ const (
 | --- | --- |
 | `ssa.Point(pointer, reference)` | 引用边，同时写 `memory.SetReference` |
 | `FunctionBuilder.emitMake` | 聚合对象；有父值时写 alias 成员边 |
-| `Variable.Assign` | 成员写入的 alias 边和 Store 访问 |
+| `Variable.Assign` | 成员写入的 alias 边、对象成员当前值、Store 访问 |
+| `readMemberCallValueEx` | 成员读取的 alias 边和 Load 访问 |
+| `CopyValue` | 指针/切片/映射句柄复制保留同一对象；结构体值复制保留独立对象 |
 | `Call.handleCalleeFunction` | 跨过程 `ArgMember` 的 alias 成员边 |
 | `FunctionBuilder.EmitPhi` | Phi 输入边 |
 | `ssa.MarkHeapAlloc` | 堆对象、分配映射、`__HeapAlloc__<id>` verbose name |
@@ -180,7 +184,7 @@ func AliasesOf(prog *ssa.Program, seeds, against []ssa.Value) []ssa.Value
 | `store [p+off], v` | 同上，并记录 Store 访问 |
 | `alloca` | 目前仍是普通 `Make` 聚合，未区分栈对象 |
 
-`normal-alias.lowir` 的 `p+0` 现在能 points-to 到 `p` 的对象。内存变量仍按地址值键控，所以该 load 仍可能是 `load:unknown`；把内存键切换为 Place 是后续工作。
+`normal-alias.lowir` 的 `p+0` 现在能 points-to 到 `p` 的对象，内存键也归一为 `p`，因此 store 的值可以被 load 读到。`sub rsp, N` 的帧槽有 `ObjectStack` 对象。
 
 ## 7. 语言状态
 
@@ -188,8 +192,8 @@ func AliasesOf(prog *ssa.Program, seeds, against []ssa.Value) []ssa.Value
 | --- | --- | --- |
 | C | 已实现 | 堆分配、释放、解引用、字段别名、UAF/leak/double-free 查询 |
 | Java | 已实现对象身份 | `new` 对象和构造结果有 points-to；字段成员可查询 |
-| Go | 部分实现 | `make` 对象身份和不同堆对象可判定；`p := n` 仍生成独立 `make(object{})`，指针拷贝别名未连接 |
-| LowIR | 部分实现 | malloc/free 标注和 `p+off` 别名可用；内存键未改用 Place |
+| Go | 已实现对象别名 | `&T{}` 标记为 pointer-like；`p := n` 保留同一对象；切片/映射句柄共享；结构体值保持独立对象 |
+| LowIR | 已实现基础别名 | malloc/free 标注、`p+off` 偏移边、帧槽对象和 `p+0` 内存键归一可用 |
 | C++ | 仅样本 | 无 C++ 前端；7 个 fixture 用于未来验证 |
 | Rust | 仅样本 | 无 Rust 前端；9 个 fixture 用于未来验证 |
 
@@ -213,12 +217,11 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ### 8.1 已知缺口
 
-- Go `p := n` 的指针拷贝没有 alias 边；当前测试只断言 `n` 的对象身份。
-- LowIR 内存槽仍按地址值键控，`p+0` 的 load 仍可能是标记。
-- 数据库重新加载后只有 `__HeapAlloc__` 前缀可恢复；alias 边和释放事实不持久化。
-- 字段偏移和宽度多为 0；`PlaceOf` 的字段敏感依赖成员键，不依赖真实布局。
-- 没有 ModRef、逃逸摘要和调用点内存效果合并。
+- 数据库重新加载后只有 `__HeapAlloc__` 前缀可恢复；alias 边、成员值和访问事实不持久化。
+- 字段偏移来自类型顺序或类成员顺序；二进制恢复的真实偏移尚未写入 `Layout`。
+- 跨过程摘要只覆盖直接参数存储；`memcpy` 和未知调用仍不定义目标。
 - C++/Rust 没有前端，只有 fixture。
+- C 标量局部变量仍由前端降为零值；只有成员初始化状态接入了 `uninitializedRead()`。
 
 ## 9. 决策
 
@@ -230,9 +233,7 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ## 10. 后续工作
 
-1. 连接 Go 指针拷贝：在赋值或 `Make` 复制处写 alias 边。
-2. LowIR 内存键改用 `Place`，让 `p+0` 的 load 解析到同一对象。
-3. 持久化 alias/释放事实，或在加载时从 IR 重建。
-4. 增加 ModRef、逃逸级别和跨过程内存效果摘要。
-5. 增加真实字段布局：`ObjectType` 的 offset/width 写入 `memory.Layout`。
-6. 为 C++/Rust 增加前端后再启用语义断言。
+1. 持久化 alias、成员和访问事实，或在加载时从 IR 重建。
+2. 扩展跨过程摘要到间接参数、返回值、`memcpy` 和未知调用。
+3. 从二进制恢复真实字段偏移和宽度，写入 `memory.Layout`。
+4. 为 C++/Rust 增加前端后再启用语义断言。

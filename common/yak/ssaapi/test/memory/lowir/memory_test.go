@@ -260,9 +260,9 @@ func TestLowIRStructPointerPass(t *testing.T) {
 	require.True(t, caller.hasCallWithArgs("malloc", 1))
 	require.True(t, caller.hasCallWithArgs("init_node", 1))
 	require.Equal(t, 1, caller.countCall("free"))
-	require.NotEmpty(t, caller.LoadMarkers)
-	// TODO(模型): the pointer argument is a value, not a place; the callee's
-	// stores are not attributed to the caller's heap object.
+	require.Empty(t, caller.LoadMarkers, "callee stores must be visible through the caller pointer")
+	// The callee parameter is an object; direct stores are summarized onto the
+	// caller's heap object at the call site.
 }
 
 func TestLowIRArrayAccess(t *testing.T) {

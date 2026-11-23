@@ -70,3 +70,26 @@ func TestAliasStoreIndexes(t *testing.T) {
 	require.Equal(t, alias.NoAlias, store.Alias(objects, 10, 11),
 		"known disjoint bytes must not alias")
 }
+
+func TestAliasStorePartialAndOffset(t *testing.T) {
+	objects := memory.NewStore()
+	objects.NewObject(1, memory.ObjectAggregate, 32, "Pair")
+	store := alias.NewStore()
+	store.Member(10, 1, "x", 0, 8, true)
+	store.Member(11, 10, "y", 0, 8, true)
+
+	require.Equal(t, alias.PartialAlias, store.Alias(objects, 10, 11))
+	place, ok := store.PlaceOf(objects, 11)
+	require.True(t, ok)
+	require.Equal(t, int64(1), place.Object)
+	require.Len(t, place.Path, 2)
+
+	store.Assign(12, 10)
+	require.Equal(t, alias.MustAlias, store.Alias(objects, 10, 12))
+
+	objects.MarkAlloc(20, 1)
+	store.Offset(21, 20, 8)
+	points := store.PointsTo(objects, 21)
+	require.Contains(t, points, int64(1))
+	require.Equal(t, alias.PartialAlias, store.Alias(objects, 20, 21))
+}

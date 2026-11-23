@@ -12,13 +12,13 @@ Counts:
 
 | Language | Total | normal-* | error-* |
 | --- | --- | --- | --- |
-| C | 25 | 16 | 9 |
+| C | 28 | 18 | 10 |
 | C++ | 7 | 4 | 3 |
 | Go | 11 | 9 | 2 |
 | Java | 14 | 10 | 4 |
 | Rust | 9 | 7 | 2 |
 | LowIR | 33 | 25 | 8 |
-| Total | 99 | 71 | 28 |
+| Total | 102 | 73 | 29 |
 
 ## Coverage matrix
 
@@ -32,6 +32,10 @@ Status: `Supported` = semantic assertion; `Structural` = representation assertio
 | Use after free | C | `c/samples/error-use-after-free.c`, `normal-use-after-free.c` | Supported | `uaf()` hit / clean |
 | Release then return | C | `c/samples/error-release-after-return.c`, `normal-release-after-return.c` | Supported | `uaf()` hit / clean |
 | Uninitialized read | C | `c/samples/error-uninitialized-read.c`, `normal-uninitialized-read.c` | Fixture | C lowers locals to zero values |
+| Uninitialized member | C | `c/samples/error-uninitialized-member.c`, `normal-initialized-member.c` | Supported | member `y` starts uninitialized; read reports `uninitializedRead()` |
+| Object members, layout, accesses | C | `c/samples/normal-struct-fields.c` | Supported | `Members` has `x`/`y`; offsets 0/8; store and load accesses; type layout |
+| Pointer object layout | C | `c/samples/normal-struct-pointer.c` | Supported | pointer `@value` payload has `x`/`y`; offsets 0/8; both initialized |
+| Escape facts | Go | `golang/samples/normal-escape.go` | Supported | returned object has `EscapeArg` |
 | Out-of-bounds read/write | C | `c/samples/error-out-of-bounds-*.c`, `normal-out-of-bounds-*.c` | Fixture | No bounds model |
 | Reference count | C | `c/samples/error-refcount.c`, `normal-refcount.c` | Fixture | No reference-count model |
 | Stack array | C | `c/samples/normal-stack-array.c` | Structural | No heap calls; indices 0/2/3/4 survive as constants |
@@ -40,6 +44,7 @@ Status: `Supported` = semantic assertion; `Structural` = representation assertio
 | Distinct allocations | C | `c/samples/normal-two-allocations.c` | Supported | one object each; `aliases()`=0 |
 | Free through alias | C | `c/samples/error-free-through-alias.c` | Supported | `q = p; free(p); *q` reports `uaf()` |
 | Struct field alias | C | `c/samples/normal-struct-fields.c` | Supported | members `x`/`y` found; `aliases()`=0 |
+| Array index alias | C | `c/samples/normal-stack-array.c` | Supported | indexes 0/3 are disjoint; `aliases()`=0 |
 | Pointer arithmetic | C | `c/samples/normal-pointer-arith.c` | Structural | Element size 4 and last index 3 survive; leak/UAF clean |
 | Strings and buffers | C | `c/samples/normal-buffer-strings.c` | Structural | `memset`/`strcpy`/`memcpy` calls; sizes 16 and 6 |
 | Bounds index | Go | `golang/samples/error-out-of-bounds-*.go`, `normal-out-of-bounds-*.go` | Structural | Indexed constant 4 survives |
@@ -47,7 +52,7 @@ Status: `Supported` = semantic assertion; `Structural` = representation assertio
 | Stack struct | Go | `golang/samples/normal-stack-struct.go` | Structural | `inner`/`outer` aggregates; `in`/`tag`/`a`/`b` names |
 | Slice and matrix | Go | `golang/samples/normal-slice-bounds.go` | Structural | `[]number` and `[][]number` aggregates; indices 3 and length 4 |
 | Slice alias | Go | `golang/samples/normal-alias-slices.go` | Structural | One `[]number` aggregate for both headers; value 5 |
-| Pointer identity | Go | `golang/samples/normal-pointer-alias.go` | Structural | `n` points to one object; pointer-copy alias is a gap |
+| Pointer identity | Go | `golang/samples/normal-pointer-alias.go` | Supported | `n` points to one object; `p := n` aliases it |
 | Distinct heap objects | Go | `golang/samples/normal-heap-alloc.go` | Supported | `head.next` found; `aliases(head, head.next)`=0 |
 | Phi merge | Go | `golang/samples/normal-phi.go` | Structural | Cross-function `pick` call; `Phi` count 0 (gap) |
 | Escape | Go | `golang/samples/normal-escape.go` | Structural | `box` aggregate; `makeBox` call |
@@ -55,7 +60,7 @@ Status: `Supported` = semantic assertion; `Structural` = representation assertio
 | Array and matrix | Java | `java/samples/normal-array-bounds.java` | Structural | `[]number` and `[][]number`; length 4 and index 3 |
 | Alias | Java | `java/samples/normal-alias.java` | Supported | `first`/`second` point to one heap object; `aliases()`=1 |
 | Distinct heap objects | Java | `java/samples/normal-heap-object.java` | Supported | `head.next` found; `aliases(head, head.next)`=0 |
-| Nested fields | Java | `java/samples/normal-nested-fields.java` | Structural | `Outer`/`Inner` constructors; `inner`/`tag`/`a`/`b` names |
+| Nested fields | Java | `java/samples/normal-nested-fields.java` | Supported | members `inner`/`a`/`b`; `aliases(a,b)`=0 |
 | Try-with-resources | Java | `java/samples/normal-try-with-resources.java` | Structural | Constructor, `read`, destructor calls; `close` name |
 | Phi merge | Java | `java/samples/normal-phi.java` | Structural | Cross-function `pick` call; `Phi` count 0 (gap) |
 | Uninitialized read | Java | `java/samples/error-uninitialized-read.java`, `normal-uninitialized-read.java` | Supported | `uninitializedRead()` hit / clean |
@@ -70,11 +75,11 @@ Status: `Supported` = semantic assertion; `Structural` = representation assertio
 | Borrow | Rust | `rust/samples/normal-borrow.rs` | Fixture | No Rust frontend |
 | Drop | Rust | `rust/samples/normal-drop.rs`, `normal-drop-use-after-drop.rs`, `error-drop-use-after-drop.rs` | Fixture | `rustc` E0382 for the error case |
 | Struct array and Box | Rust | `rust/samples/normal-struct-array.rs`, `normal-box.rs` | Fixture | No Rust frontend |
-| Stack alloca | LowIR | `lowir/samples/normal-alloca-load-store.lowir` | Structural | Slot size 16 and stored 17 survive; load resolves; no marker |
+| Stack alloca | LowIR | `lowir/samples/normal-alloca-load-store.lowir` | Structural | frame slot has `ObjectStack`; stored 17 survives; load resolves |
 | GEP and bounds | LowIR | `lowir/samples/normal-gep-array.lowir` | Structural | Element size 4, last offset 12; both loads resolve |
-| Call memory | LowIR | `lowir/samples/normal-call-memory.lowir` | Structural | `write_node` call with 1 arg; callee offset 8 and value 42; caller load stays a marker |
+| Call memory | LowIR | `lowir/samples/normal-call-memory.lowir` | Supported | `write_node` call with 1 arg; callee field stores are summarized onto the caller object; caller load resolves |
 | Phi load | LowIR | `lowir/samples/normal-phi-load.lowir` | Structural | Branch values 1 and 2 survive; merge load has no phi |
-| Alias | LowIR | `lowir/samples/normal-alias.lowir` | Supported | `p+0` points to the malloc object; value 33 survives; load stays a marker |
+| Alias | LowIR | `lowir/samples/normal-alias.lowir` | Supported | `p+0` points to the malloc object; value 33 survives; load resolves |
 | Strings and buffers | LowIR | `lowir/samples/normal-string-buffer.lowir` | Structural | `memset`/`memcpy`/`strcpy` arities; sizes 16 and 6; destination load stays a marker |
 | Nested struct | LowIR | `lowir/samples/normal-nested-struct.lowir` | Structural | Offsets 4/8/12; three adds; load resolves |
 | Heap leak | LowIR | `lowir/samples/error-heap-leak.lowir` | Structural | One malloc, no free |
@@ -124,9 +129,9 @@ Known analyzer limitations found by the normal samples:
 - Returning a value loaded through a freed pointer (`return n` where `n = p->len`) makes `uaf()` report the return. The normal samples write the value back before `free` and return a constant.
 - Go and Java do not emit `Phi` for simple if/else merges, so phi assertions stop at `Phi` count 0.
 - `Make` keeps `Len=0` for Go slices, Java arrays and `[2][2]` matrices.
-- LowIR `add p, 0` now aliases the malloc object, but the memory variable is still keyed by the add result, so the load stays `load:unknown`.
-- Go `p := n` currently emits a separate `make(object{})`; pointer-copy alias is not linked yet.
-- LowIR calls have no memory effect summary: a callee field write is invisible in the caller, and `memcpy` does not define its destination.
+- LowIR call summaries cover direct parameter stores; `memcpy` and unknown calls do not define their destination.
+- Memory and alias facts are process-local. A database reload recovers `__HeapAlloc__` markers but not alias edges, member values, or accesses.
+- Field offsets come from `ObjectType` order or class members; binary-recovered layouts still need explicit offsets.
 
 ## Run
 
