@@ -7,6 +7,7 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 	"golang.org/x/exp/slices"
 )
@@ -469,6 +470,16 @@ func (f *FunctionBuilder) emitMake(parentI Value, typ Type, low, high, max, Len,
 	i := NewMake(parentI, typ, low, high, max, Len, Cap)
 	f.emit(i)
 	saveTypeWithValue(i, typ)
+	if prog := f.GetProgram(); prog != nil {
+		typeName := ""
+		if typ != nil {
+			typeName = typ.String()
+		}
+		prog.Memory().NewObject(i.GetId(), memory.ObjectAggregate, 0, typeName)
+		if parentI != nil && parentI.GetId() > 0 {
+			prog.Alias().Member(i.GetId(), parentI.GetId(), "", 0, 0, false)
+		}
+	}
 	return i
 }
 
@@ -707,6 +718,9 @@ func (f *FunctionBuilder) EmitPhi(name string, vs Values) *Phi {
 	f.emitEx(p, func(i Instruction) {
 		f.CurrentBlock.Phis = append(f.CurrentBlock.Phis, p.GetId())
 	})
+	if prog := f.GetProgram(); prog != nil {
+		prog.Alias().Phi(p.GetId(), p.Edge)
+	}
 	for _, v := range vs {
 		// if _, ok := ToFunction(v); ok {
 		// 	continue
