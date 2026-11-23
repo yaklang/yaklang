@@ -6,6 +6,7 @@
 package memory
 
 import (
+	"sort"
 	"sync"
 )
 
@@ -17,6 +18,7 @@ const (
 	ObjectHeap
 	ObjectStack
 	ObjectGlobal
+	ObjectParam
 	ObjectAggregate
 )
 
@@ -110,6 +112,8 @@ type Store struct {
 	refs     map[int64]int64
 	pointers map[int64][]int64
 	accesses []Access
+	members  map[int64]map[string]Member
+	layouts  map[string]*Layout
 }
 
 // NewStore creates an empty fact store.
@@ -121,6 +125,8 @@ func NewStore() *Store {
 		derefs:   make(map[int64]int64),
 		refs:     make(map[int64]int64),
 		pointers: make(map[int64][]int64),
+		members:  make(map[int64]map[string]Member),
+		layouts:  make(map[string]*Layout),
 	}
 }
 
@@ -334,4 +340,178 @@ func (s *Store) Accesses() []Access {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]Access(nil), s.accesses...)
+}
+
+// Member is one object-member relation. It records the current value of a
+// field, the declared field layout, and whether the field has been written.
+type Member struct {
+	Object      int64
+	Key         string
+	Value       int64
+	Field       Field
+	Initialized bool
+	StoreSite   int64
+}
+
+// SetMember records or updates object.key. The caller supplies the declared
+// field (offset, size, type) when known.
+func (s *Store) SetMember(objectID int64, key string, valueID int64, field Field, initialized bool, storeSite int64) {
+	if s == nil || objectID <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	members := s.members[objectID]
+	if members == nil {
+		members = make(map[string]Member)
+		s.members[objectID] = members
+	}
+	current := members[key]
+	current.Object = objectID
+	current.Key = key
+	current.Field = field
+	if valueID > 0 {
+		current.Value = valueID
+	}
+	if initialized {
+		current.Initialized = true
+		current.StoreSite = storeSite
+	}
+	members[key] = current
+}
+
+// GetMember returns object.key.
+func (s *Store) GetMember(objectID int64, key string) (Member, bool) {
+	if s == nil {
+		return Member{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	member, ok := s.members[objectID][key]
+	return member, ok
+}
+
+// Members returns object members sorted by key.
+func (s *Store) Members(objectID int64) []Member {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Member, 0, len(s.members[objectID]))
+	for _, member := range s.members[objectID] {
+		out = append(out, member)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// SetObjectLayout records a declared layout for one object.
+func (s *Store) SetObjectLayout(objectID int64, layout *Layout) {
+	if s == nil || objectID <= 0 || layout == nil {
+		return
+	}
+	s.mu.Lock()
+	if object := s.objects[objectID]; object != nil {
+		object.Layout = layout
+	}
+	s.mu.Unlock()
+}
+
+// SetTypeLayout records a layout by type name. Objects of that type can copy it.
+func (s *Store) SetTypeLayout(typeName string, layout *Layout) {
+	if s == nil || typeName == "" || layout == nil {
+		return
+	}
+	s.mu.Lock()
+	s.layouts[typeName] = layout
+	s.mu.Unlock()
+}
+
+// TypeLayout returns a layout recorded by type name.
+func (s *Store) TypeLayout(typeName string) (*Layout, bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.mu.RLock()
+	layout, ok := s.layouts[typeName]
+	s.mu.RUnlock()
+	return layout, ok
+}
+
+// SetEscape raises an object's escape level.
+func (s *Store) SetEscape(objectID int64, level EscapeLevel) {
+	if s == nil || objectID <= 0 {
+		return
+	}
+	s.mu.Lock()
+	if object := s.objects[objectID]; object != nil && level > object.Escape {
+		object.Escape = level
+	}
+	s.mu.Unlock()
+}
+
+// EscapeOf returns an object's escape level.
+func (s *Store) EscapeOf(objectID int64) EscapeLevel {
+	if s == nil || objectID <= 0 {
+		return EscapeNone
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if object := s.objects[objectID]; object != nil {
+		return object.Escape
+	}
+	return EscapeNone
+}
+
+// AccessesForObject returns accesses whose place belongs to objectID.
+func (s *Store) AccessesForObject(objectID int64) []Access {
+	if s == nil || objectID <= 0 {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []Access
+	for _, access := range s.accesses {
+		if access.Place.Object == objectID {
+			out = append(out, access)
+		}
+	}
+	return out
+}
+
+// AccessesAtSite returns accesses recorded for one site.
+func (s *Store) AccessesAtSite(siteID int64) []Access {
+	if s == nil || siteID <= 0 {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []Access
+	for _, access := range s.accesses {
+		if access.Site == siteID {
+			out = append(out, access)
+		}
+	}
+	return out
+}
+
+// ModRef summarizes whether an object is written or read by recorded accesses.
+type ModRef struct {
+	Modified   bool
+	Referenced bool
+}
+
+// ModRef returns the aggregate Mod/Ref state for objectID.
+func (s *Store) ModRef(objectID int64) ModRef {
+	var result ModRef
+	for _, access := range s.AccessesForObject(objectID) {
+		switch access.Kind {
+		case AccessStore, AccessFree:
+			result.Modified = true
+		case AccessLoad, AccessDeref:
+			result.Referenced = true
+		}
+	}
+	return result
 }

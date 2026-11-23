@@ -442,6 +442,9 @@ func (f *FunctionBuilder) EmitReturn(vs []Value) *Return {
 	if f.CurrentBlock.finish {
 		return nil
 	}
+	for _, value := range vs {
+		markValueEscape(f.GetProgram(), value, memory.EscapeArg)
+	}
 	r := NewReturn(vs)
 	f.emit(r)
 	f.CurrentBlock.finish = true
@@ -476,6 +479,7 @@ func (f *FunctionBuilder) emitMake(parentI Value, typ Type, low, high, max, Len,
 			typeName = typ.String()
 		}
 		prog.Memory().NewObject(i.GetId(), memory.ObjectAggregate, 0, typeName)
+		syncObjectLayout(prog, i)
 		if parentI != nil && parentI.GetId() > 0 {
 			prog.Alias().Member(i.GetId(), parentI.GetId(), "", 0, 0, false)
 		}
@@ -867,6 +871,18 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 	case *ConstInst:
 		ret = f.EmitConstInst(v.value)
 	case *Make:
+		// Pointer, slice and map values copy their handle, not their payload.
+		// Struct values keep an independent object so a later field write on
+		// the copy does not mutate the source.
+		if prog := f.GetProgram(); prog != nil && prog.Alias().IsPointerLike(v.GetId()) {
+			return v
+		}
+		if typ := v.GetType(); typ != nil {
+			switch typ.GetTypeKind() {
+			case PointerKind, SliceTypeKind, MapTypeKind:
+				return v
+			}
+		}
 		var keys []Value
 		var members []Value
 		for _, pair := range GetLastWinsMemberPairs(v) {
@@ -892,6 +908,11 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 		ret = phi
 	}
 	ret.SetVerboseName(v.GetVerboseName())
+	if ret != nil && v != nil && ret.GetId() > 0 && ret.GetId() != v.GetId() {
+		if prog := ret.GetProgram(); prog != nil {
+			prog.Alias().Assign(ret.GetId(), v.GetId())
+		}
+	}
 	return ret
 }
 

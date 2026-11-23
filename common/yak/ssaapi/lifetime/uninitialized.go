@@ -1,6 +1,9 @@
 package lifetime
 
-import "github.com/yaklang/yaklang/common/yak/ssa"
+import (
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+)
 
 // FindUninitializedReads reports reachable uses of declarations that the
 // frontend explicitly marks as UndefinedValueValid. It does not infer missing
@@ -83,6 +86,42 @@ func FindUninitializedReads(prog *ssa.Program) []*Finding {
 			}
 		}
 	})
+	for _, access := range prog.Memory().Accesses() {
+		if access.Kind != memory.AccessLoad || !access.Known || len(access.Place.Path) == 0 {
+			continue
+		}
+		key := ""
+		for index := len(access.Place.Path) - 1; index >= 0; index-- {
+			if access.Place.Path[index].Key != "" {
+				key = access.Place.Path[index].Key
+				break
+			}
+		}
+		if key == "" {
+			continue
+		}
+		member, ok := prog.Memory().GetMember(access.Place.Object, key)
+		if !ok || member.Initialized {
+			continue
+		}
+		inst, ok := prog.GetInstructionById(access.Site)
+		if !ok || inst == nil {
+			continue
+		}
+		use, ok := ssa.ToValue(inst)
+		if !ok || use == nil {
+			continue
+		}
+		pair := useOrigin{useID: use.GetId()}
+		if _, duplicate := seenUses[pair]; duplicate {
+			continue
+		}
+		seenUses[pair] = struct{}{}
+		findings = append(findings, &Finding{
+			Use:  use,
+			Kind: KindUninitializedRead,
+		})
+	}
 	return findings
 }
 
