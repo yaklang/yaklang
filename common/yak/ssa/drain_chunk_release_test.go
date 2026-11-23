@@ -36,7 +36,9 @@ func TestDrainDropsLocalAndKeepsSharedNames(t *testing.T) {
 			b.EmitReturn([]Value{sv})
 			b.Finish()
 			chunk := drainBodyChunk{prog: p, size: 1}
+			before := p.Cache.CountInstruction()
 			require.NoError(t, chunk.addFinished(fn))
+			require.Greater(t, before, p.Cache.CountInstruction(), "checkpoint must evict, not only persist")
 			require.True(t, p.Cache.instructions.isPersisted(lv.GetId()))
 			require.False(t, p.Cache.hasResidentInstruction(lv.GetId()))
 			require.Nil(t, local.Value)
@@ -48,6 +50,58 @@ func TestDrainDropsLocalAndKeepsSharedNames(t *testing.T) {
 			require.NoError(t, p.Cache.SaveToDatabase())
 		})
 	}
+}
+
+// A checkpoint evicts rows that a later body may read again. The row alone is
+// not enough: its type and its index entries live in the auxiliary stores, so
+// a reload between checkpoints would see a partial value.
+func TestDrainCheckpointKeepsReloadableCall(t *testing.T) {
+	name := uuid.NewString()
+	p := newProgramWithTTL(name, time.Hour, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
+	callee, _ := p.NewFunction("callee"), p.NewFunction("caller")
+	b := callee.GetOrCreateBuilder()
+	b.EmitReturn(nil)
+	b.Finish()
+
+	b = p.NewFunction("caller").GetOrCreateBuilder()
+	a1, a2 := b.EmitConstInst(11), b.EmitConstInst(22)
+	call := b.EmitCall(b.NewCall(callee, []Value{a1, a2}))
+	b.EmitReturn([]Value{call})
+	b.Finish()
+
+	chunk := drainBodyChunk{prog: p, size: 1}
+	require.NoError(t, chunk.addFinished(b.Function))
+	require.True(t, p.Cache.instructions.isPersisted(call.GetId()))
+	require.False(t, p.Cache.hasResidentInstruction(call.GetId()), "checkpoint must evict the call")
+
+	reloaded, ok := ToCall(p.Cache.GetInstruction(call.GetId()))
+	require.True(t, ok)
+	require.Equal(t, []int64{a1.GetId(), a2.GetId()}, reloaded.Args)
+	require.NotNil(t, reloaded.GetType(), "reloaded call keeps its type")
+}
+
+// A reloaded value must still find the variable that pointed at it. That name
+// lookup goes through ir_offsets, not the ir_codes row.
+func TestDrainCheckpointKeepsVariableNameOnReload(t *testing.T) {
+	name := uuid.NewString()
+	p := newProgramWithTTL(name, time.Hour, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
+	fn := p.NewFunction("named")
+	b := fn.GetOrCreateBuilder()
+	variable := b.CreateLocalVariable("keptName")
+	value := b.EmitConstInst(7)
+	b.AssignVariable(variable, value)
+	b.EmitReturn([]Value{value})
+	b.Finish()
+
+	chunk := drainBodyChunk{prog: p, size: 1}
+	require.NoError(t, chunk.addFinished(fn))
+	require.False(t, p.Cache.hasResidentInstruction(value.GetId()))
+
+	reloaded, ok := ToValue(p.Cache.GetInstruction(value.GetId()))
+	require.True(t, ok)
+	require.NotNil(t, reloaded.GetVariable("keptName"), "reloaded value keeps its variable name")
 }
 
 // Both entry blocks exist before either body runs. Saving the entire program

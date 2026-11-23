@@ -32,6 +32,11 @@ type drainBodyChunk struct {
 	built int
 	batch []*Function
 	stats *os.File
+	// Reject counters: which guard keeps resident rows alive. Read them from
+	// the checkpoint trace before widening any locality rule.
+	scanned, accepted            int
+	rLazy, rKind, rCold, rMember int
+	rUsers, rVars, rFunc, rEvict int
 }
 
 func (c *drainBodyChunk) trace(phase, name string, rows, locals int) {
@@ -67,27 +72,41 @@ func (c *drainBodyChunk) peek(id int64) Instruction {
 // be changed by another body. Unknown or nonresident users are not evidence
 // of locality. Keep such values for the existing program barrier.
 func (c *drainBodyChunk) privateInstruction(fn *Function, inst Instruction) bool {
-	if inst == nil || inst.IsLazy() || inst.IsExtern() || inst.getAnInstruction().GetCachedFunc() != fn {
+	c.scanned++
+	if inst == nil || inst.IsLazy() || inst.IsExtern() {
+		c.rLazy++
+		return false
+	}
+	if inst.getAnInstruction().GetCachedFunc() != fn {
+		c.rFunc++
 		return false
 	}
 	switch inst.GetOpcode() {
 	case SSAOpcodeFunction, SSAOpcodeParameter, SSAOpcodeFreeValue, SSAOpcodeParameterMember, SSAOpcodeBasicBlock:
 		// Child bodies, parameters and free values are the function's public
 		// surface. They belong to other bodies and the ordinary barrier.
+		c.rKind++
 		return false
 	}
 	// CFG terminators are Instruction, not Value; they belong to the block.
 	v, ok := inst.(Value)
 	if !ok {
+		c.accepted++
 		return true
 	}
 	a := v.getAnValue()
-	if a == nil || a.capturedByClosure || a.coldOrNil() != nil || a.IsMember() || a.IsObject() {
+	if a == nil || a.capturedByClosure || a.coldOrNil() != nil {
+		c.rCold++
+		return false
+	}
+	if a.IsMember() || a.IsObject() {
+		c.rMember++
 		return false
 	}
 	for _, id := range a.snapshotUserIDs() {
 		u := c.peek(id)
 		if u == nil || u.IsLazy() || u.getAnInstruction().GetCachedFunc() != fn {
+			c.rUsers++
 			return false
 		}
 	}
@@ -96,7 +115,12 @@ func (c *drainBodyChunk) privateInstruction(fn *Function, inst Instruction) bool
 		private = localDrainVariable(fn, v)
 		return private
 	})
-	return private
+	if !private {
+		c.rVars++
+		return false
+	}
+	c.accepted++
+	return true
 }
 
 func localDrainVariable(fn *Function, v *Variable) bool {
@@ -247,10 +271,17 @@ func (c *drainBodyChunk) flush() error {
 	}
 	for _, id := range ids {
 		if store.writer != nil {
-			store.writer.DeleteIfSettled(id)
-		} else {
-			store.residentCache.DeleteClean(id)
+			if store.writer.DeleteIfSettled(id) {
+				c.rEvict++
+			}
+		} else if store.residentCache.DeleteClean(id) {
+			c.rEvict++
 		}
+	}
+	if c.stats != nil {
+		fmt.Fprintf(c.stats, "%d reject program=%q scanned=%d ok=%d lazy=%d kind=%d cold=%d member=%d users=%d vars=%d func=%d evicted=%d/%d\n",
+			time.Now().UnixMilli(), c.prog.GetProgramName(), c.scanned, c.accepted,
+			c.rLazy, c.rKind, c.rCold, c.rMember, c.rUsers, c.rVars, c.rFunc, c.rEvict, len(ids))
 	}
 	c.trace("flush", "", len(ids), locals)
 	clear(c.batch)
@@ -275,9 +306,11 @@ func (p *Program) LazyBuildCurrentProgramChunked(size int) error {
 		defer f.Close()
 		c.stats = f
 	}
+	c.trace("chunk-start", "", 0, 0)
 	if err := p.drainBodies(&c); err != nil {
 		return err
 	}
+	c.trace("chunk-done", "", 0, 0)
 	for _, f := range p.snapshotFixImportCallbacks() {
 		f()
 	}
