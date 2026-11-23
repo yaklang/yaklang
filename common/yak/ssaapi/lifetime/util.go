@@ -243,13 +243,8 @@ func discoverAllocs(fn *ssa.Function, reg *registry) map[int64]struct{} {
 		}
 		// Only consult registry for values that appear in this function —
 		// do not copy the whole-program alloc set into every function.
-		if reg != nil {
-			reg.mu.RLock()
-			_, ok := reg.alloc[id]
-			reg.mu.RUnlock()
-			if ok {
-				allocs[id] = struct{}{}
-			}
+		if reg != nil && reg.isAlloc(id) {
+			allocs[id] = struct{}{}
 		}
 	}
 	if fn == nil {
@@ -281,7 +276,7 @@ func isHeapAllocValue(v ssa.Value) bool {
 	if v == nil {
 		return false
 	}
-	if strings.HasPrefix(v.GetVerboseName(), HeapAllocVerbosePrefix) {
+	if strings.HasPrefix(v.GetVerboseName(), ssa.HeapAllocVerbosePrefix) {
 		return true
 	}
 	if strings.HasPrefix(v.GetName(), "$heap_") {
@@ -295,14 +290,14 @@ func isHeapAllocValue(v ssa.Value) bool {
 					continue
 				}
 				s := m.String()
-				if strings.Contains(s, "$heap_") || strings.Contains(s, HeapAllocVerbosePrefix) {
+				if strings.Contains(s, "$heap_") || strings.Contains(s, ssa.HeapAllocVerbosePrefix) {
 					return true
 				}
 			}
 		}
 		if p, ok := v.GetStringMember("@pointer"); ok && p != nil {
 			s := p.String()
-			if strings.Contains(s, "$heap_") || strings.Contains(s, HeapAllocVerbosePrefix) {
+			if strings.Contains(s, "$heap_") || strings.Contains(s, ssa.HeapAllocVerbosePrefix) {
 				return true
 			}
 		}

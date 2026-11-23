@@ -27,29 +27,19 @@ type programState struct {
 
 	leakOnce     sync.Once
 	leakFindings []*Finding
-
-	pointsOnce sync.Once
-	// funcID -> valueID -> set of object IDs (union of OUT pointsTo)
-	pointsByFunc map[int64]map[int64]map[int64]struct{}
 }
 
-type lifetimeStateKey struct{}
+var progStates sync.Map // *ssa.Program -> *programState
 
 func getState(prog *ssa.Program) *programState {
 	if prog == nil {
 		return nil
 	}
-	if v, ok := prog.AnalysisCache.Load(lifetimeStateKey{}); ok {
+	if v, ok := progStates.Load(prog); ok {
 		return v.(*programState)
 	}
-	st := &programState{
-		reg: &registry{
-			alloc:  make(map[int64]struct{}),
-			kills:  make(map[int64][]int64),
-			derefs: make(map[int64]int64),
-		},
-	}
-	actual, _ := prog.AnalysisCache.LoadOrStore(lifetimeStateKey{}, st)
+	st := &programState{reg: &registry{store: prog.Memory()}}
+	actual, _ := progStates.LoadOrStore(prog, st)
 	return actual.(*programState)
 }
 

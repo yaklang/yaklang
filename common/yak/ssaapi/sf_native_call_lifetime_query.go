@@ -4,7 +4,7 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/lifetime"
 )
 
 // NativeCall_DoubleFree finds double-free sites (UAF subtype).
@@ -19,13 +19,13 @@ const NativeCall_DoubleFree = "doubleFree"
 //   - $ptr<heapAlloc()> / <heapAlloc(target=$ptr)>
 const NativeCall_HeapAlloc = "heapAlloc"
 
-// NativeCall_FreeCall returns free / RegisterKill call sites.
+// NativeCall_FreeCall returns free / MarkFree call sites.
 // Usage:
 //   - *<freeCall()> as $free
 //   - $ptr<freeCall()> / <freeCall(target=$ptr)>
 const NativeCall_FreeCall = "freeCall"
 
-// NativeCall_DerefSite returns explicit *p load sites (RegisterDeref).
+// NativeCall_DerefSite returns explicit *p load sites (MarkDeref).
 // Usage:
 //   - *<derefSite()> as $d
 //   - $ptr<derefSite()> / <derefSite(target=$ptr)>
