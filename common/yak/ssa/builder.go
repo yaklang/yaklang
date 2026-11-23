@@ -201,16 +201,43 @@ func (b *FunctionBuilder) IsBlockFinish() bool {
 // new function
 func (b *FunctionBuilder) NewFunc(name string) *Function {
 	var f *Function
+	var parent *Function
 	if b.SupportClosure {
-		f = b.prog.NewFunctionWithParent(name, b.Function)
-	} else {
-		f = b.prog.NewFunctionWithParent(name, nil)
+		parent = b.Function
 	}
+	if name == "" && parent == nil {
+		// Top-level unnamed functions have no parent to number them; derive the
+		// name from the declaration site instead of the program-wide insertion
+		// counter, which shifts with the order units finish building. Closures
+		// keep "<parent>$<n>" from NewFunctionWithParent, numbered per parent.
+		name = b.declarationAnonymousName()
+	}
+	f = b.prog.NewFunctionWithParent(name, parent)
 	f.SetRange(b.CurrentRange)
 	f.SetFunc(b.Function)
 	f.SetBlock(b.CurrentBlock)
 	f.SetCurrentBlueprint(b.MarkedThisClassBlueprint)
 	return f
+}
+
+// declarationAnonymousName returns a name derived from the source range the
+// unnamed function is declared at. It returns "" when no range is available,
+// which leaves the caller's insertion-counter fallback in place.
+func (b *FunctionBuilder) declarationAnonymousName() string {
+	rng := b.CurrentRange
+	if rng == nil || rng.GetEditor() == nil {
+		return ""
+	}
+	file := rng.GetEditor().GetUrl()
+	if file == "" {
+		return ""
+	}
+	key := fmt.Sprintf("%s|%d|%d", file, rng.GetStartOffset(), rng.GetEndOffset())
+	hash := utils.CalcSha1(key)
+	if len(hash) > 12 {
+		hash = hash[:12]
+	}
+	return fmt.Sprintf("AnonymousFunc-%s", hash)
 }
 
 // function stack
