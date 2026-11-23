@@ -35,7 +35,7 @@ func reusablePlaceholder(entry placeholderConstant, key placeholderConstantKey) 
 	if c.typId != entry.typeID {
 		return false
 	}
-	if c.ConstType != ConstTypePlaceholder || c.Unary != 0 || c.Origin != 0 || c.IsExtern() || c.IsObject() || c.IsMember() || c.reference != 0 || len(c.pointer) != 0 {
+	if c.ConstType != ConstTypePlaceholder || c.Unary != 0 || c.Origin != 0 || c.IsExtern() || c.IsObject() || c.IsMember() || hasPointerState(c.anValue) {
 		return false
 	}
 	if variables := c.getVariablesMap(); variables != nil && variables.Len() != 0 {

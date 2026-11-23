@@ -81,7 +81,7 @@ func TestCompactSavedVariableTableKeepsNames(t *testing.T) {
 	store.compactSavedVariableTable(value.GetId(), value)
 
 	require.Nil(t, holder.variables, "the variable objects are dropped")
-	require.Equal(t, []string{"payloadVar"}, holder.compactVarNames, "the name order is kept")
+	require.Equal(t, []string{"payloadVar"}, holder.coldState().compactVarNames, "the name order is kept")
 	require.NotNil(t, prog.Cache.GetInstruction(value.GetId()), "the value body stays resident")
 }
 

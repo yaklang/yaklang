@@ -923,7 +923,11 @@ func (lz *LazyInstruction) FlatOccultation() []Value {
 		if utils.IsNil(i) {
 			return
 		}
-		for _, vId := range i.occultation {
+		cold := i.coldOrNil()
+		if cold == nil {
+			return
+		}
+		for _, vId := range cold.occultation {
 			// Corrected: Use GetValueById from the program's cache
 			v, ok := lz.GetValueById(vId)
 			if !ok || v == nil {

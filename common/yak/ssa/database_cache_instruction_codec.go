@@ -273,7 +273,9 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 	// user
 	ir.Users = anValue.snapshotUserIDs()
 	// occulatation
-	ir.Occulatation = anValue.occultation
+	if cold := anValue.coldOrNil(); cold != nil {
+		ir.Occulatation = cold.occultation
+	}
 
 	// object
 	memberPairs := anValue.snapshotMemberPairs()
@@ -323,8 +325,10 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 		return true
 	})
 
-	ir.Point = anValue.reference
-	ir.Pointer = anValue.pointer
+	if cold := anValue.coldOrNil(); cold != nil {
+		ir.Point = cold.reference
+		ir.Pointer = cold.pointer
+	}
 
 	if inst.GetOpcode() == SSAOpcodeConstInst {
 		if constInst, ok := ToConstInst(inst); ok {
@@ -440,7 +444,9 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	anValue.userList = ir.Users
 
 	//  occulatation
-	anValue.occultation = ir.Occulatation
+	if len(ir.Occulatation) > 0 {
+		anValue.coldState().occultation = ir.Occulatation
+	}
 
 	// object
 	if len(ir.ObjectMemberPairs) > 0 {
@@ -479,8 +485,11 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	}
 
 	// reference
-	anValue.pointer = ir.Pointer
-	anValue.reference = ir.Point
+	if len(ir.Pointer) > 0 || ir.Point != 0 {
+		cold := anValue.coldState()
+		cold.pointer = ir.Pointer
+		cold.reference = ir.Point
+	}
 
 	// type
 	value.SetIsFromDB(true)

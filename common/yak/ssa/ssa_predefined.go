@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -419,22 +420,14 @@ type anValue struct {
 
 	variables     *variableTable // insertion-ordered name -> *Variable
 	variablesOnce sync.Once
-	// compactVarNames replaces the map above for a sealed unit: the order and
-	// the names stay, the Variable objects do not. Rebuilt on demand from
-	// ir_offsets (the same rows GetVariableFromDB reads).
-	compactVarNames []string
 	// memberTableTracked marks the value as queued for member-table release.
 	memberTableTracked bool
 
-	// mask is a map, key is variable name, value is variable value
-	// it record the variable is masked by closure function or some scope changed
-	mask     *omap.OrderedMap[int64, int64]
-	maskOnce sync.Once
-
-	pointer   []int64 // the pointer is point to this value
-	reference int64   // the value is pointed by this value
-
-	occultation []int64
+	// cold holds state that most values never touch: the closed-over-name
+	// mask, pointer/occultation edges and the post-seal compact name list.
+	// Keeping it out of line removes 104 bytes from every value; the yaklang
+	// self-scan holds 6.6M of them at its peak.
+	cold atomic.Pointer[anValueCold]
 
 	// capturedByClosure is set while compiling, when this value is the
 	// current value of a variable a nested function captures. Const folding
@@ -443,6 +436,53 @@ type anValue struct {
 	capturedByClosure bool
 
 	lazySaveType func()
+}
+
+// anValueCold groups rarely used per-value state behind one pointer.
+type anValueCold struct {
+	// mask is a map, key is variable name, value is variable value
+	// it record the variable is masked by closure function or some scope changed
+	mask     *omap.OrderedMap[int64, int64]
+	maskOnce sync.Once
+
+	pointer     []int64 // the pointer is point to this value
+	reference   int64   // the value is pointed by this value
+	occultation []int64
+
+	// compactVarNames replaces the variable table for a sealed unit: the order
+	// and the names stay, the Variable objects do not. Rebuilt on demand from
+	// ir_offsets (the same rows GetVariableFromDB reads).
+	compactVarNames []string
+}
+
+// hasPointerState reports whether the value carries pointer edges without
+// allocating the cold state.
+func hasPointerState(v *anValue) bool {
+	c := v.coldOrNil()
+	return c != nil && (c.reference != 0 || len(c.pointer) != 0)
+}
+
+// coldOrNil returns the cold state without allocating.
+func (v *anValue) coldOrNil() *anValueCold {
+	if v == nil {
+		return nil
+	}
+	return v.cold.Load()
+}
+
+// coldState returns the cold state, allocating it on first use.
+func (v *anValue) coldState() *anValueCold {
+	if v == nil {
+		return nil
+	}
+	if c := v.cold.Load(); c != nil {
+		return c
+	}
+	created := &anValueCold{}
+	if v.cold.CompareAndSwap(nil, created) {
+		return created
+	}
+	return v.cold.Load()
 }
 
 var defaultAnyType = CreateAnyType()
@@ -594,9 +634,9 @@ func (a *anValue) getVariablesMap(create ...bool) *variableTable {
 }
 
 func (a *anValue) GetVariable(name string) *Variable {
-	if a.compactVarNames != nil {
+	if c := a.coldOrNil(); c != nil && c.compactVarNames != nil {
 		found := false
-		for _, compactName := range a.compactVarNames {
+		for _, compactName := range c.compactVarNames {
 			if compactName == name {
 				found = true
 				break
@@ -629,11 +669,11 @@ func (a *anValue) GetVariable(name string) *Variable {
 }
 
 func (a *anValue) GetLastVariable() *Variable {
-	if a.compactVarNames != nil {
-		if len(a.compactVarNames) == 0 {
+	if c := a.coldOrNil(); c != nil && c.compactVarNames != nil {
+		if len(c.compactVarNames) == 0 {
 			return nil
 		}
-		return a.GetVariable(a.compactVarNames[len(a.compactVarNames)-1])
+		return a.GetVariable(c.compactVarNames[len(c.compactVarNames)-1])
 	}
 	variablesMap := a.getVariablesMap()
 	if variablesMap == nil {
@@ -644,9 +684,9 @@ func (a *anValue) GetLastVariable() *Variable {
 }
 
 func (a *anValue) GetAllVariables() map[string]*Variable {
-	if a.compactVarNames != nil {
-		rebuilt := make(map[string]*Variable, len(a.compactVarNames))
-		for _, name := range a.compactVarNames {
+	if c := a.coldOrNil(); c != nil && c.compactVarNames != nil {
+		rebuilt := make(map[string]*Variable, len(c.compactVarNames))
+		for _, name := range c.compactVarNames {
 			v := GetVariableFromDB(a.GetId(), name, a.getProgramNameForVariables())
 			RestoreVariableFinish(v)
 			if v != nil {
@@ -690,8 +730,8 @@ func (a *anValue) AddVariable(v *Variable) {
 		return
 	}
 	name := v.GetName()
-	if a.compactVarNames != nil {
-		a.compactVarNames = nil
+	if c := a.coldOrNil(); c != nil && c.compactVarNames != nil {
+		c.compactVarNames = nil
 	}
 	m := a.getVariablesMap(true)
 	if a.prog != nil && !a.memberTableTracked {
@@ -714,12 +754,21 @@ func (i *anValue) getMaskMap(create ...bool) *omap.OrderedMap[int64, int64] {
 	if len(create) > 0 {
 		shouldCreate = create[0]
 	}
-	if i.mask == nil && shouldCreate {
-		i.maskOnce.Do(func() {
-			i.mask = omap.NewOrderedMap(map[int64]int64{})
+	if !shouldCreate {
+		// Read path: almost every value never masks anything, so do not
+		// allocate the cold state just to answer nil.
+		if cold := i.coldOrNil(); cold != nil {
+			return cold.mask
+		}
+		return nil
+	}
+	cold := i.coldState()
+	if cold.mask == nil {
+		cold.maskOnce.Do(func() {
+			cold.mask = omap.NewOrderedMap(map[int64]int64{})
 		})
 	}
-	return i.mask
+	return cold.mask
 }
 
 func (i *anValue) AddMask(v Value) {
@@ -746,30 +795,44 @@ func (i *anValue) Masked() bool {
 
 func (i *anValue) SetReference(v Value) {
 	defer i.markPersistenceDirty()
-	i.reference = v.GetId()
+	i.coldState().reference = v.GetId()
 }
 
 func (i *anValue) GetReference() Value {
-	ref, _ := i.GetValueById(i.reference)
+	cold := i.coldOrNil()
+	if cold == nil || cold.reference == 0 {
+		return nil
+	}
+	ref, _ := i.GetValueById(cold.reference)
 	return ref
 }
 
 func (i *anValue) AddPointer(v Value) {
 	defer i.markPersistenceDirty()
-	i.pointer = append(i.pointer, v.GetId())
+	cold := i.coldState()
+	cold.pointer = append(cold.pointer, v.GetId())
 }
 
 func (i *anValue) GetPointer() Values {
-	return i.GetValuesByIDs(i.pointer)
+	cold := i.coldOrNil()
+	if cold == nil {
+		return nil
+	}
+	return i.GetValuesByIDs(cold.pointer)
 }
 
 func (i *anValue) AddOccultation(p Value) {
 	defer i.markPersistenceDirty()
-	i.occultation = append(i.occultation, p.GetId())
+	cold := i.coldState()
+	cold.occultation = append(cold.occultation, p.GetId())
 }
 
 func (i *anValue) GetOccultation() []Value {
-	return i.GetValuesByIDs(i.occultation)
+	cold := i.coldOrNil()
+	if cold == nil {
+		return nil
+	}
+	return i.GetValuesByIDs(cold.occultation)
 }
 
 func (i *anValue) FlatOccultation() []Value {
@@ -777,7 +840,11 @@ func (i *anValue) FlatOccultation() []Value {
 	var handler func(i *anValue)
 
 	handler = func(i *anValue) {
-		for _, id := range i.occultation {
+		cold := i.coldOrNil()
+		if cold == nil {
+			return
+		}
+		for _, id := range cold.occultation {
 			v, ok := i.GetValueById(id)
 			if !ok {
 				continue

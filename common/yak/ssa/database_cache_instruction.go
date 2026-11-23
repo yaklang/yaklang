@@ -543,7 +543,7 @@ func (s *instructionStore) compactSavedVariableTable(id int64, inst Instruction)
 		return false
 	}
 	anv := holder.getAnValue()
-	if anv == nil || anv.compactVarNames != nil {
+	if anv == nil || (anv.coldOrNil() != nil && anv.coldOrNil().compactVarNames != nil) {
 		return false
 	}
 	variables := anv.getVariablesMap()
@@ -554,7 +554,7 @@ func (s *instructionStore) compactSavedVariableTable(id int64, inst Instruction)
 	for _, name := range variables.Keys() {
 		names = append(names, name)
 	}
-	anv.compactVarNames = names
+	anv.coldState().compactVarNames = names
 	anv.variables = nil
 	s.compactedTables.Add(1)
 	return true
