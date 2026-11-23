@@ -1,3 +1,5 @@
+// Memory tests: normal Go memory use.
+
 package golang
 
 import (

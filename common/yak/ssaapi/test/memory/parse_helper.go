@@ -3,7 +3,7 @@
 // Each language directory keeps its samples under samples/ and asserts them
 // with ssaapi + SyntaxFlow. A sample file is parsed on its own, so every case
 // stays independent of the others.
-package memory
+package memtest
 
 import (
 	"os"

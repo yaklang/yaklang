@@ -1,3 +1,5 @@
+// Memory tests: normal LowIR memory use.
+
 package lowir
 
 import (
