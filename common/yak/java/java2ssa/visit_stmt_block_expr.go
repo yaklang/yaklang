@@ -1738,6 +1738,7 @@ func (y *singleFileBuilder) VisitInnerCreator(raw javaparser.IInnerCreatorContex
 
 	obj := y.EmitMakeWithoutType(nil, nil)
 	obj.SetType(class)
+	ssa.MarkHeapAlloc(obj)
 
 	args := []ssa.Value{obj}
 	arguments := y.VisitClassCreatorRest(i.ClassCreatorRest(), class.Name)
@@ -1745,10 +1746,13 @@ func (y *singleFileBuilder) VisitInnerCreator(raw javaparser.IInnerCreatorContex
 	// 注册过重载的类走重载解析；其余情况保持 main 的 ClassConstructor 语义。
 	if len(y.constructorOverloads[class]) > 0 {
 		if constructorCall := y.callJavaConstructorWithOverload(class, args, false); !utils.IsNil(constructorCall) {
+			ssa.Point(constructorCall, obj)
 			return constructorCall
 		}
 	}
-	return y.ClassConstructor(class, args)
+	constructor := y.ClassConstructor(class, args)
+	ssa.Point(constructor, obj)
+	return constructor
 
 }
 
@@ -1780,11 +1784,15 @@ func (y *singleFileBuilder) VisitCreator(raw javaparser.ICreatorContext) (obj ss
 		// class := y.GetBluePrint(className)
 		obj := y.EmitUndefined(class.Name)
 		obj.SetType(class)
+		ssa.MarkHeapAlloc(obj)
 		args := []ssa.Value{obj}
 		arguments := y.VisitClassCreatorRest(ret, class.Name)
 		args = append(args, arguments...)
 		y.invalidateLocalCollections()
 		call := y.callJavaConstructorWithOverload(class, args, true)
+		if !utils.IsNil(call) {
+			ssa.Point(call, obj)
+		}
 		y.recordNonNull(call)
 		// A prior type declaration can create an external blueprint before
 		// its first allocation. Its synthesized constructor must be searchable
