@@ -1837,6 +1837,7 @@ func (y *singleFileBuilder) VisitInnerCreator(raw javaparser.IInnerCreatorContex
 
 	obj := y.EmitMakeWithoutType(nil, nil)
 	obj.SetType(class)
+	ssa.MarkHeapAlloc(obj)
 
 	args := []ssa.Value{obj}
 	arguments := y.VisitClassCreatorRest(i.ClassCreatorRest(), class.Name)
@@ -1844,10 +1845,13 @@ func (y *singleFileBuilder) VisitInnerCreator(raw javaparser.IInnerCreatorContex
 	// 注册过重载的类走重载解析；其余情况保持 main 的 ClassConstructor 语义。
 	if len(y.constructorOverloads[class]) > 0 {
 		if constructorCall := y.callJavaConstructorWithOverload(class, args, false); !utils.IsNil(constructorCall) {
+			ssa.Point(constructorCall, obj)
 			return constructorCall
 		}
 	}
-	return y.ClassConstructor(class, args)
+	constructor := y.ClassConstructor(class, args)
+	ssa.Point(constructor, obj)
+	return constructor
 
 }
 
@@ -1879,10 +1883,15 @@ func (y *singleFileBuilder) VisitCreator(raw javaparser.ICreatorContext) (obj ss
 		// class := y.GetBluePrint(className)
 		obj := y.EmitUndefined(class.Name)
 		obj.SetType(class)
+		ssa.MarkHeapAlloc(obj)
 		args := []ssa.Value{obj}
 		arguments := y.VisitClassCreatorRest(ret, class.Name)
 		args = append(args, arguments...)
-		return nil, y.callJavaConstructorWithOverload(class, args, true)
+		constructor := y.callJavaConstructorWithOverload(class, args, true)
+		if !utils.IsNil(constructor) {
+			ssa.Point(constructor, obj)
+		}
+		return nil, constructor
 	}
 	//array init
 	if ret := i.ArrayCreatorRest(); ret != nil {

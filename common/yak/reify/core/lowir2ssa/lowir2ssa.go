@@ -1102,6 +1102,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		call.SetVerboseName("variadic")
 	}
 	c.setResult(instruction, call)
+	c.markCallMemory(target, call, args)
 	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0.
 	c.assignRegister(c.returnRegister(), call)
 }
@@ -1444,6 +1445,54 @@ func (c *converter) opaqueValue(name string, instruction core.Instruction) ssa.V
 	return marker
 }
 
+func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
+	prog := c.builder.GetProgram()
+	if prog == nil || call == nil {
+		return
+	}
+	name := ""
+	if target != nil {
+		name = strings.ToLower(target.GetName())
+	}
+	switch {
+	case strings.Contains(name, "malloc"), strings.Contains(name, "calloc"):
+		ssa.MarkHeapAlloc(call)
+	case strings.Contains(name, "realloc"):
+		ssa.MarkHeapAlloc(call)
+		if len(args) > 0 {
+			ssa.MarkFree(call, args[0])
+		}
+	case strings.HasPrefix(name, "free"):
+		if len(args) > 0 {
+			ssa.MarkFree(call, args...)
+		}
+	}
+}
+
+func (c *converter) recordAddressPlace(operand core.Operand) {
+	value := c.operandValue(operand)
+	if value == nil {
+		return
+	}
+	bin, ok := ssa.ToBinOp(value)
+	if !ok || bin == nil || bin.Op != ssa.OpAdd {
+		return
+	}
+	prog := c.builder.GetProgram()
+	if prog == nil {
+		return
+	}
+	inst, ok := prog.GetInstructionById(bin.X)
+	if !ok {
+		return
+	}
+	base, ok := inst.(ssa.Value)
+	if !ok || base == nil {
+		return
+	}
+	prog.Alias().Member(value.GetId(), base.GetId(), "", 0, 0, false)
+}
+
 func (c *converter) emitWidthCast(instruction core.Instruction) {
 	value := c.operandValue(firstOperand(instruction.Operands))
 	if value == nil || len(instruction.Results) == 0 {
@@ -1520,6 +1569,7 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	if len(instruction.Operands) == 0 {
 		return
 	}
+	c.recordAddressPlace(instruction.Operands[0])
 	// A load from a table of addresses is the address it holds. The target stores
 	// its globals that way, so resolving the table entry is what turns a symbolic
 	// chain into a nameable object.
@@ -1576,6 +1626,7 @@ func (c *converter) emitStore(instruction core.Instruction) {
 		return
 	}
 	address := instruction.Operands[0]
+	c.recordAddressPlace(address)
 	key := valueKey(c.defs, address.Value)
 	variable := c.memoryVariable(c.memoryName(key))
 	if variable == nil {
