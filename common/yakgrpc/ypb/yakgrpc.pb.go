@@ -11162,9 +11162,13 @@ type AIStartParams struct {
 	// The durable binding is the AISession.WorkSpaceId column; an existing
 	// session ignores this field, and it is never persisted into start_params.
 	// When omitted the new session binds to the default workspace.
-	WorkSpaceId   int64 `protobuf:"varint,57,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WorkSpaceId int64 `protobuf:"varint,57,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
+	// 为 true 时禁用内置 SyntaxFlow 安全规则（内置高危预检与 ReAct 审查）。
+	DisableBuiltinSyntaxFlowRules bool `protobuf:"varint,58,opt,name=DisableBuiltinSyntaxFlowRules,proto3" json:"DisableBuiltinSyntaxFlowRules,omitempty"`
+	// 为 true 时把用户自定义 Bash SyntaxFlow 规则纳入安全审查与高危预检。
+	EnableCustomSyntaxFlowRules bool `protobuf:"varint,59,opt,name=EnableCustomSyntaxFlowRules,proto3" json:"EnableCustomSyntaxFlowRules,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *AIStartParams) Reset() {
@@ -11573,6 +11577,20 @@ func (x *AIStartParams) GetWorkSpaceId() int64 {
 		return x.WorkSpaceId
 	}
 	return 0
+}
+
+func (x *AIStartParams) GetDisableBuiltinSyntaxFlowRules() bool {
+	if x != nil {
+		return x.DisableBuiltinSyntaxFlowRules
+	}
+	return false
+}
+
+func (x *AIStartParams) GetEnableCustomSyntaxFlowRules() bool {
+	if x != nil {
+		return x.EnableCustomSyntaxFlowRules
+	}
+	return false
 }
 
 type AIExecutionStrategy struct {
@@ -39802,13 +39820,13 @@ type StartBruteParams struct {
 	Concurrent int64 `protobuf:"varint,8,opt,name=Concurrent,proto3" json:"Concurrent,omitempty"`
 	Retry      int64 `protobuf:"varint,9,opt,name=Retry,proto3" json:"Retry,omitempty"`
 	// 目标任务内并发
-	TargetTaskConcurrent int64  `protobuf:"varint,10,opt,name=TargetTaskConcurrent,proto3" json:"TargetTaskConcurrent,omitempty"`
-	OkToStop             bool   `protobuf:"varint,11,opt,name=OkToStop,proto3" json:"OkToStop,omitempty"`
-	DelayMin             int64  `protobuf:"varint,12,opt,name=DelayMin,proto3" json:"DelayMin,omitempty"`
-	DelayMax             int64  `protobuf:"varint,13,opt,name=DelayMax,proto3" json:"DelayMax,omitempty"`
-	PluginScriptName     string `protobuf:"bytes,14,opt,name=PluginScriptName,proto3" json:"PluginScriptName,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	TargetTaskConcurrent int64 `protobuf:"varint,10,opt,name=TargetTaskConcurrent,proto3" json:"TargetTaskConcurrent,omitempty"`
+	OkToStop         bool   `protobuf:"varint,11,opt,name=OkToStop,proto3" json:"OkToStop,omitempty"`
+	DelayMin         int64  `protobuf:"varint,12,opt,name=DelayMin,proto3" json:"DelayMin,omitempty"`
+	DelayMax         int64  `protobuf:"varint,13,opt,name=DelayMax,proto3" json:"DelayMax,omitempty"`
+	PluginScriptName string `protobuf:"bytes,14,opt,name=PluginScriptName,proto3" json:"PluginScriptName,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *StartBruteParams) Reset() {
@@ -49442,8 +49460,8 @@ type ExecHistoryRecord struct {
 	// Uid
 	Id string `protobuf:"bytes,9,opt,name=Id,proto3" json:"Id,omitempty"`
 	// 展示界面内容
-	Stdout        []byte `protobuf:"bytes,10,opt,name=Stdout,proto3" json:"Stdout,omitempty"`
-	Stderr        []byte `protobuf:"bytes,11,opt,name=Stderr,proto3" json:"Stderr,omitempty"`
+	Stdout []byte `protobuf:"bytes,10,opt,name=Stdout,proto3" json:"Stdout,omitempty"`
+	Stderr []byte `protobuf:"bytes,11,opt,name=Stderr,proto3" json:"Stderr,omitempty"`
 	RuntimeId     string `protobuf:"bytes,12,opt,name=RuntimeId,proto3" json:"RuntimeId,omitempty"`
 	FromYakModule string `protobuf:"bytes,13,opt,name=FromYakModule,proto3" json:"FromYakModule,omitempty"`
 	StdoutLen     int64  `protobuf:"varint,14,opt,name=StdoutLen,proto3" json:"StdoutLen,omitempty"`
@@ -72363,8 +72381,14 @@ type AIGlobalConfig struct {
 	NetworkDebug bool `protobuf:"varint,13,opt,name=NetworkDebug,proto3" json:"NetworkDebug,omitempty"`
 	// Engine-wide model attempts per minute; zero disables proactive rate limiting.
 	ModelRequestsPerMinute int64 `protobuf:"varint,14,opt,name=ModelRequestsPerMinute,proto3" json:"ModelRequestsPerMinute,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Global default for disabling built-in SyntaxFlow security rules. A session
+	// AIStartParams value can override this default.
+	DisableBuiltinSyntaxFlowRules bool `protobuf:"varint,15,opt,name=DisableBuiltinSyntaxFlowRules,proto3" json:"DisableBuiltinSyntaxFlowRules,omitempty"`
+	// Global default for including user-authored Bash SyntaxFlow rules in the
+	// security guard. A session AIStartParams value can override this default.
+	EnableCustomSyntaxFlowRules bool `protobuf:"varint,16,opt,name=EnableCustomSyntaxFlowRules,proto3" json:"EnableCustomSyntaxFlowRules,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *AIGlobalConfig) Reset() {
@@ -72493,6 +72517,20 @@ func (x *AIGlobalConfig) GetModelRequestsPerMinute() int64 {
 		return x.ModelRequestsPerMinute
 	}
 	return 0
+}
+
+func (x *AIGlobalConfig) GetDisableBuiltinSyntaxFlowRules() bool {
+	if x != nil {
+		return x.DisableBuiltinSyntaxFlowRules
+	}
+	return false
+}
+
+func (x *AIGlobalConfig) GetEnableCustomSyntaxFlowRules() bool {
+	if x != nil {
+		return x.EnableCustomSyntaxFlowRules
+	}
+	return false
 }
 
 // Local Model Messages
@@ -84562,7 +84600,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x03Url\x18\x03 \x01(\tR\x03Url\"=\n" +
 	"\x13AIEnabledCapability\x12\x12\n" +
 	"\x04Name\x18\x01 \x01(\tR\x04Name\x12\x12\n" +
-	"\x04Type\x18\x02 \x01(\tR\x04Type\"\xda\x14\n" +
+	"\x04Type\x18\x02 \x01(\tR\x04Type\"\xe2\x15\n" +
 	"\rAIStartParams\x12$\n" +
 	"\rCoordinatorId\x18\x11 \x01(\tR\rCoordinatorId\x12\x1a\n" +
 	"\bSequence\x18\x12 \x01(\x03R\bSequence\x12.\n" +
@@ -84624,7 +84662,9 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\n" +
 	"ImageInput\x186 \x01(\v2\x17.ypb.AIImageInputConfigR\n" +
 	"ImageInput\x12 \n" +
-	"\vWorkSpaceId\x189 \x01(\x03R\vWorkSpaceIdB\x1b\n" +
+	"\vWorkSpaceId\x189 \x01(\x03R\vWorkSpaceId\x12D\n" +
+	"\x1dDisableBuiltinSyntaxFlowRules\x18: \x01(\bR\x1dDisableBuiltinSyntaxFlowRules\x12@\n" +
+	"\x1bEnableCustomSyntaxFlowRules\x18; \x01(\bR\x1bEnableCustomSyntaxFlowRulesB\x1b\n" +
 	"\x19_DisableContextAutoAdjustB\x0f\n" +
 	"\r_NetworkDebug\"\xa5\x02\n" +
 	"\x13AIExecutionStrategy\x12*\n" +
@@ -89931,7 +89971,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	" \x01(\bH\x01R\x18SupportsImageToolCalling\x88\x01\x01\x12&\n" +
 	"\x0eContextOwnerId\x18\v \x01(\tR\x0eContextOwnerIdB\x15\n" +
 	"\x13_SupportsImageInputB\x1b\n" +
-	"\x19_SupportsImageToolCalling\"\xf8\x04\n" +
+	"\x19_SupportsImageToolCalling\"\x80\x06\n" +
 	"\x0eAIGlobalConfig\x12\x18\n" +
 	"\aEnabled\x18\x01 \x01(\bR\aEnabled\x12$\n" +
 	"\rRoutingPolicy\x18\x02 \x01(\tR\rRoutingPolicy\x12(\n" +
@@ -89947,7 +89987,9 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x0fSingleModelMode\x18\v \x01(\bR\x0fSingleModelMode\x12\"\n" +
 	"\fRetryForever\x18\f \x01(\bR\fRetryForever\x12\"\n" +
 	"\fNetworkDebug\x18\r \x01(\bR\fNetworkDebug\x126\n" +
-	"\x16ModelRequestsPerMinute\x18\x0e \x01(\x03R\x16ModelRequestsPerMinute\"D\n" +
+	"\x16ModelRequestsPerMinute\x18\x0e \x01(\x03R\x16ModelRequestsPerMinute\x12D\n" +
+	"\x1dDisableBuiltinSyntaxFlowRules\x18\x0f \x01(\bR\x1dDisableBuiltinSyntaxFlowRules\x12@\n" +
+	"\x1bEnableCustomSyntaxFlowRules\x18\x10 \x01(\bR\x1bEnableCustomSyntaxFlowRules\"D\n" +
 	"\x1aIsLlamaServerReadyResponse\x12\x0e\n" +
 	"\x02Ok\x18\x01 \x01(\bR\x02Ok\x12\x16\n" +
 	"\x06Reason\x18\x02 \x01(\tR\x06Reason\"8\n" +
