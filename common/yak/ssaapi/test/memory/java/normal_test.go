@@ -1,3 +1,5 @@
+// Memory tests: normal Java memory use.
+
 package java
 
 import (

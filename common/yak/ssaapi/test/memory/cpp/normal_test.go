@@ -1,3 +1,5 @@
+// Memory tests: C++ fixture inventory.
+
 package cpp
 
 import (

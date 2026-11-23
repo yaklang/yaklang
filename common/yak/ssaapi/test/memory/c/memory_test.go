@@ -1,3 +1,5 @@
+// Memory tests: error and normal C memory samples.
+
 package c
 
 import (
