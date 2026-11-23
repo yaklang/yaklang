@@ -88,6 +88,9 @@ func (b *astbuilder) buildExpression(exp *gol.ExpressionContext, islValue bool) 
 				if op1Var := getVariable(exp, 0); op1Var != nil {
 					return b.EmitConstPointer(op1Var), nil
 				}
+				if op1 != nil {
+					ssa.MarkPointerLike(op1)
+				}
 			default:
 				b.NewError(ssa.Error, TAG, UnaryOperatorNotSupport(op.GetText()))
 			}
