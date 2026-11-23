@@ -37,7 +37,25 @@ type drainBodyChunk struct {
 	scanned, accepted            int
 	rLazy, rKind, rCold, rMember int
 	rUsers, rVars, rFunc, rEvict int
+	// members counts the selected values that are members of an object. Their
+	// offsets live in the auxiliary stores, so a checkpoint that evicts one
+	// must drain those stores after the rows are durable.
+	members int
 }
+
+// drainMemberRelease lets a checkpoint evict a completed function's member
+// values (param.member, object.field) after the object's offset rows are
+// durable. The owner object itself stays resident until the batch barrier.
+// Measured on utils (chunk=64): peak 2.95 GiB with members versus 2.83
+// without, and only a handful of members are selected per checkpoint, so it
+// stays opt-in until a run shows a gain. YAK_SSA_DRAIN_MEMBERS=1 enables it.
+var drainMemberRelease = func() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("YAK_SSA_DRAIN_MEMBERS"))) {
+	case "1", "true", "on":
+		return true
+	}
+	return false
+}()
 
 func (c *drainBodyChunk) trace(phase, name string, rows, locals int) {
 	if c.stats != nil {
@@ -82,7 +100,15 @@ func (c *drainBodyChunk) privateInstruction(fn *Function, inst Instruction) bool
 		return false
 	}
 	switch inst.GetOpcode() {
-	case SSAOpcodeFunction, SSAOpcodeParameter, SSAOpcodeFreeValue, SSAOpcodeParameterMember, SSAOpcodeBasicBlock:
+	case SSAOpcodeParameterMember:
+		// A member is no longer part of the function's own signature once the
+		// body is finished; its owner reloads it by id. Without the flag the
+		// old rule keeps it for the batch barrier.
+		if !drainMemberRelease {
+			c.rKind++
+			return false
+		}
+	case SSAOpcodeFunction, SSAOpcodeParameter, SSAOpcodeFreeValue, SSAOpcodeBasicBlock:
 		// Child bodies, parameters and free values are the function's public
 		// surface. They belong to other bodies and the ordinary barrier.
 		c.rKind++
@@ -99,7 +125,11 @@ func (c *drainBodyChunk) privateInstruction(fn *Function, inst Instruction) bool
 		c.rCold++
 		return false
 	}
-	if a.IsMember() || a.IsObject() {
+	if a.IsObject() {
+		c.rMember++
+		return false
+	}
+	if a.IsMember() && !drainMemberRelease {
 		c.rMember++
 		return false
 	}
@@ -118,6 +148,9 @@ func (c *drainBodyChunk) privateInstruction(fn *Function, inst Instruction) bool
 	if !private {
 		c.rVars++
 		return false
+	}
+	if a.IsMember() {
+		c.members++
 	}
 	c.accepted++
 	return true
@@ -239,6 +272,13 @@ func (c *drainBodyChunk) flush() error {
 	} else if err := store.residentCache.FlushKeys(ids); err != nil {
 		return err
 	}
+	// A member value is reached through its owner's offset row, not only
+	// through its own instruction row. Drain the auxiliary stores now, while
+	// the rows are durable and before any selected id leaves the resident map.
+	if c.members > 0 {
+		c.prog.Cache.FlushAuxSavers()
+		c.prog.Cache.FlushInstructionSaver()
+	}
 	// A rejected save need not be a database error. Keep the strong scope
 	// links unless every selected id is known to have a durable row.
 	for _, id := range ids {
@@ -279,11 +319,12 @@ func (c *drainBodyChunk) flush() error {
 		}
 	}
 	if c.stats != nil {
-		fmt.Fprintf(c.stats, "%d reject program=%q scanned=%d ok=%d lazy=%d kind=%d cold=%d member=%d users=%d vars=%d func=%d evicted=%d/%d\n",
+		fmt.Fprintf(c.stats, "%d reject program=%q scanned=%d ok=%d lazy=%d kind=%d cold=%d member=%d members=%d users=%d vars=%d func=%d evicted=%d/%d\n",
 			time.Now().UnixMilli(), c.prog.GetProgramName(), c.scanned, c.accepted,
-			c.rLazy, c.rKind, c.rCold, c.rMember, c.rUsers, c.rVars, c.rFunc, c.rEvict, len(ids))
+			c.rLazy, c.rKind, c.rCold, c.rMember, c.members, c.rUsers, c.rVars, c.rFunc, c.rEvict, len(ids))
 	}
 	c.trace("flush", "", len(ids), locals)
+	c.members = 0
 	clear(c.batch)
 	c.batch = c.batch[:0]
 	return nil

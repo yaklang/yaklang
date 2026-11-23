@@ -81,6 +81,37 @@ func TestDrainCheckpointKeepsReloadableCall(t *testing.T) {
 	require.NotNil(t, reloaded.GetType(), "reloaded call keeps its type")
 }
 
+// A member value is reached through its owner's offset row. The checkpoint
+// evicts it only after the auxiliary stores drained, so a reload keeps both
+// the owner pair and the member's own row.
+func TestDrainCheckpointKeepsReloadableMember(t *testing.T) {
+	if !drainMemberRelease {
+		t.Skip("member release disabled by YAK_SSA_DRAIN_MEMBERS=0")
+	}
+	name := uuid.NewString()
+	p := newProgramWithTTL(name, time.Hour, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
+	fn := p.NewFunction("withMember")
+	b := fn.GetOrCreateBuilder()
+	obj := b.EmitUndefined("obj")
+	member := b.EmitUndefined("obj.field")
+	key := b.EmitConstInstPlaceholder("field")
+	obj.AddMember(key, member)
+	member.AddObjectKeyPair(obj, key)
+	b.EmitReturn([]Value{member})
+	b.Finish()
+
+	chunk := drainBodyChunk{prog: p, size: 1}
+	require.NoError(t, chunk.addFinished(fn))
+	require.True(t, p.Cache.instructions.isPersisted(member.GetId()))
+	require.False(t, p.Cache.hasResidentInstruction(member.GetId()), "checkpoint must evict the member")
+
+	reloaded, ok := ToValue(p.Cache.GetInstruction(member.GetId()))
+	require.True(t, ok)
+	require.Equal(t, member.GetOpcode(), reloaded.GetOpcode())
+	require.NotEmpty(t, reloaded.getAnValue().snapshotOwnerPairs(), "reloaded member keeps its owner pair")
+}
+
 // A reloaded value must still find the variable that pointed at it. That name
 // lookup goes through ir_offsets, not the ir_codes row.
 func TestDrainCheckpointKeepsVariableNameOnReload(t *testing.T) {
