@@ -1,3 +1,5 @@
+// Memory tests: error and normal Java memory samples.
+
 package java
 
 import (

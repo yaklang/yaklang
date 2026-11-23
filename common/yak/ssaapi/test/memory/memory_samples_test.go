@@ -1,4 +1,6 @@
-package memory
+// Memory tests: sample inventory and normal/error pairing.
+
+package memtest
 
 import (
 	"os"

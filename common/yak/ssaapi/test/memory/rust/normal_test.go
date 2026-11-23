@@ -1,3 +1,5 @@
+// Memory tests: Rust fixture inventory.
+
 package rust
 
 import (

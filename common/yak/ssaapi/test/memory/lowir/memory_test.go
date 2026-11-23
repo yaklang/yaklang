@@ -1,3 +1,5 @@
+// Memory tests: error and normal LowIR memory samples.
+
 package lowir
 
 import (

@@ -1,3 +1,5 @@
+// Memory tests: normal C memory use.
+
 package c
 
 import (
