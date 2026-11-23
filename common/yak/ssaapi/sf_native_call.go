@@ -1549,10 +1549,7 @@ func init() {
 
 						log.Warn("callee: ", callee.GetName(), callee.GetVerboseName(), callee.String())
 
-						methodName := callee.GetName()
-						if obj := callee.GetObject(); obj != nil {
-							methodName, _ = strings.CutPrefix(methodName, fmt.Sprintf("#%d.", obj.GetId()))
-						}
+						methodName := ssa.MemberCallPlaceholderMember(callee.GetName())
 
 						prog := val.ParentProgram
 						if prog == nil {

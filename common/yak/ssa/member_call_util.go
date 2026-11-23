@@ -2,11 +2,83 @@ package ssa
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/yaklang/yaklang/common/utils"
 )
+
+// MemberCallPlaceholderLabel returns the object part of a placeholder
+// member-call name. The label must be identical for the same source expression
+// in every compilation: a name built from the value id changes whenever the
+// unit is built in a different order, which makes placeholders look like new
+// instructions in a diff. The label is a short hash of the definition site, so
+// it keeps the "#" prefix and stays as short as the id it replaces.
+func MemberCallPlaceholderLabel(v Value) string {
+	if utils.IsNil(v) {
+		return "0"
+	}
+	name := stablePlaceholderName(v.GetVerboseName())
+	if name != "" {
+		if r := v.GetRange(); r != nil {
+			start, end := r.GetStartOffset(), r.GetEndOffset()
+			if start != 0 || end != 0 {
+				// Named values are keyed by name plus their definition site: the
+				// name alone repeats across scopes, the site alone repeats across
+				// values created by the same expression.
+				h := utils.CalcSha1(fmt.Sprintf("%s|%d|%d", name, start, end))
+				if len(h) > 8 {
+					h = h[:8]
+				}
+				return h
+			}
+		}
+	}
+	// Compiler temporaries and range-less values keep the id: their names carry
+	// their own creation order, and a site-only key would merge distinct values
+	// that share one expression range.
+	return fmt.Sprintf("%d", v.GetId())
+}
+
+// stablePlaceholderName returns the verbose name of v when it names a source
+// variable rather than a compiler temporary.
+func stablePlaceholderName(verbose string) string {
+	if verbose == "" || strings.HasPrefix(verbose, "#") {
+		return ""
+	}
+	base := verbose
+	if idx := strings.LastIndexAny(base, ".[]"); idx >= 0 && idx < len(base)-1 {
+		base = base[idx+1:]
+	}
+	if base == "" {
+		return ""
+	}
+	if base[0] == 't' || base[0] == 'v' || base[0] == '$' || base[0] == 'a' {
+		if _, err := strconv.Atoi(base[1:]); err == nil {
+			return ""
+		}
+	}
+	return verbose
+}
+
+// MemberCallPlaceholderName builds the name of a placeholder member access.
+func MemberCallPlaceholderName(obj, key Value) string {
+	return "#" + MemberCallPlaceholderLabel(obj) + "." + MemberCallPlaceholderLabel(key)
+}
+
+// MemberCallPlaceholderMember strips the object label from a placeholder name
+// and returns the member part. It returns the input unchanged when the name is
+// not a placeholder.
+func MemberCallPlaceholderMember(name string) string {
+	if !strings.HasPrefix(name, "#") {
+		return name
+	}
+	if idx := strings.Index(name, "."); idx >= 0 && idx < len(name)-1 {
+		return name[idx+1:]
+	}
+	return name
+}
 
 // value
 func setMemberCallRelationship(obj, key, member Value) {
@@ -145,12 +217,12 @@ func checkCanMemberCallExistEx(value, key Value, objTyp Type, wantFunction bool,
 			ret.typ = defaultAnyType
 			if constInst, ok := ToConstInst(key); ok {
 				if constInst.IsNumber() {
-					ret.name = fmt.Sprintf("#%d[%d]", value.GetId(), constInst.Number())
+					ret.name = fmt.Sprintf("#%s[%d]", MemberCallPlaceholderLabel(value), constInst.Number())
 				} else {
-					ret.name = fmt.Sprintf("#%d.%s", value.GetId(), constInst.VarString())
+					ret.name = fmt.Sprintf("#%s.%s", MemberCallPlaceholderLabel(value), constInst.VarString())
 				}
 			} else {
-				ret.name = fmt.Sprintf("#%d.#%d", value.GetId(), key.GetId())
+				ret.name = MemberCallPlaceholderName(value, key)
 			}
 			return ret
 		}
@@ -166,17 +238,17 @@ func checkCanMemberCallExistEx(value, key Value, objTyp Type, wantFunction bool,
 	}
 	if constInst, ok := ToConstInst(key); ok {
 		if constInst.IsNumber() {
-			ret.name = fmt.Sprintf("#%d[%d]", value.GetId(), constInst.Number())
+			ret.name = fmt.Sprintf("#%s[%d]", MemberCallPlaceholderLabel(value), constInst.Number())
 		} else {
-			ret.name = fmt.Sprintf("#%d.%s", value.GetId(), constInst.VarString())
+			ret.name = fmt.Sprintf("#%s.%s", MemberCallPlaceholderLabel(value), constInst.VarString())
 		}
 	} else {
 		// key is not const value
 		// can't get member value
 		if keyText != "" {
-			ret.name = fmt.Sprintf("#%d.%s", value.GetId(), keyText)
+			ret.name = fmt.Sprintf("#%s.%s", MemberCallPlaceholderLabel(value), keyText)
 		} else {
-			ret.name = fmt.Sprintf("#%d.#%d", value.GetId(), key.GetId())
+			ret.name = MemberCallPlaceholderName(value, key)
 		}
 		switch objTyp.GetTypeKind() {
 		case SliceTypeKind, MapTypeKind:
