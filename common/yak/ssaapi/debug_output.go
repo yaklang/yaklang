@@ -4,10 +4,25 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
+
+// debugOutputDir remembers the most recent --debug directory. The CLI wires
+// pprof and the debug log through StartDebugOutput without passing the path
+// into the compile config, so subsystems that need to drop their own artifact
+// next to the profiles (the compile window probe) have no other way to find it.
+var debugOutputDir atomic.Value // string
+
+// CurrentDebugOutputDir returns the active --debug directory, or "".
+func CurrentDebugOutputDir() string {
+	if v, ok := debugOutputDir.Load().(string); ok {
+		return v
+	}
+	return ""
+}
 
 // DebugOutputCleanup stops the pprof collector and closes the log file.
 type DebugOutputCleanup func()
@@ -92,6 +107,7 @@ func StartDebugOutput(debugDir string, redirectSSADB bool, opts ...DebugOutputOp
 	if err := os.MkdirAll(debugDir, 0o755); err != nil {
 		return nil, err
 	}
+	debugOutputDir.Store(debugDir)
 
 	if redirectSSADB {
 		ssadbPath := filepath.Join(debugDir, "ssadb.db")

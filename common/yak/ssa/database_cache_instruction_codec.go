@@ -582,5 +582,12 @@ func basicBlockFromIrCode(inst Instruction, ir *ssadb.IrCode) {
 	if !ok || block == nil || !utils.IsNil(block.ScopeTable) {
 		return
 	}
-	block.restoreScopeIfMissing()
+	// A reloaded block does NOT get a placeholder scope. Scope tables are a
+	// build-time structure: nothing reads a name back from a DB block
+	// (ScopedVersionedTable.ReadVariable is memory-only and the DB name lookup
+	// is value-side, anValue.GetVariable -> ir_offsets). An eager placeholder
+	// here cost one ScopeInstance plus its maps per reloaded block and pinned
+	// them for the rest of the compile. A builder that really needs a scope
+	// calls restoreScopeIfMissing itself (createVariableEx, cfg.go).
+	_ = ir
 }

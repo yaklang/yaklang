@@ -3,6 +3,7 @@ package ssa
 import (
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/utils/omap"
+	"sync/atomic"
 )
 
 type DeferredBuildKind string
@@ -71,6 +72,9 @@ func (prog *Program) registerDeferredBuildTask(task *deferredBuildTask) *deferre
 
 func (prog *Program) RegisterDeferredBuild(kind DeferredBuildKind, name string, work func()) {
 	prog.registerDeferredBuildTask(newDeferredBuildTask(kind, name, prog.CurrentCompileUnit(), work))
+	if n := deferredPending.Add(1); n%int64(unitMemSampleEvery()) == 0 {
+		SampleUnitMem(prog, string(kind)+":"+name, "deferred-register")
+	}
 }
 
 func (prog *Program) RegisterDeferredFunction(name string, fun *Function) {
@@ -145,6 +149,9 @@ func (prog *Program) RunDeferredBuildsWithCallback(afterEach func(index int, tot
 		}
 		task.Build()
 		task.release()
+		if n := deferredPending.Add(-1); n%int64(unitMemSampleEvery()) == 0 {
+			SampleUnitMem(prog, task.id, "deferred-exec")
+		}
 		if afterEach != nil {
 			app.deferredBuildsMu.Lock()
 			if app.deferredBuilds != nil && app.deferredBuilds.Len() > total {
@@ -291,6 +298,9 @@ func (prog *Program) runDeferredBuildsForUnits(
 			task.Build()
 		}()
 		task.release()
+		if n := deferredPending.Add(-1); n%64 == 0 {
+			SampleUnitMem(app, task.id, "deferred-exec")
+		}
 		app.deferredBuildsMu.Lock()
 		app.deferredBuilds.Delete(id)
 		var newcomers []string
@@ -372,3 +382,11 @@ func buildWithEditor(prog *Program, editor *memedit.MemEditor, builder *Function
 	// batch release runs now instead of waiting for the whole package.
 	app.MaybeReleaseFinishedChunk()
 }
+
+// deferredPending counts registered-but-not-yet-run deferred builds. Each one
+// captures its own AST or blueprint, so the pending count is the size of the
+// graph that outlives the parse phase.
+var deferredPending atomic.Int64
+
+// DeferredPendingCount reports how many deferred builds are queued.
+func DeferredPendingCount() int64 { return deferredPending.Load() }

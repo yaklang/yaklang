@@ -141,6 +141,9 @@ func buildFileContent(
 		if d := time.Since(fileBuildStart); d > 100*time.Millisecond {
 			log.Debugf("[file build] %s cost %v", path, d)
 		}
+		// Per-file memory sample: the batch sampler only sees stage boundaries,
+		// so the parse/prehandler climb between two batches had no sample at all.
+		ssa.SampleUnitMem(prog, path, "file-build")
 	}()
 
 	prog.RecordCompileUnitBuildOwner()
@@ -260,6 +263,9 @@ func (c *Config) parseProjectWithFSUnits(
 		processCallback(p, msg, args...)
 	}
 	start := time.Now()
+	if stopTicker := ssa.StartUnitMemTicker(100 * time.Millisecond); stopTicker != nil {
+		defer stopTicker()
+	}
 
 	log.Debugf("ssa.compile.phase enter %s", compilePhase)
 	processCallback(0.0, fmt.Sprintf("[%s] parse project in fs: %v, path: %v", compilePhase, filesystem, c.GetCodeSource().ToJSONString()))
@@ -552,6 +558,7 @@ func (c *Config) parseProjectWithFSUnits(
 			astParseErrSuppressed: astParseErrSuppressed,
 			maxAstParseErrLogs:    maxAstParseErrLogs,
 		}
+		prehandle.initUnitTotals()
 		unitCanceled := prehandle.consume(prefetchedFiles)
 		astErr = prehandle.astErr
 		astParseErrLogged = prehandle.astParseErrLogged
@@ -575,6 +582,7 @@ func (c *Config) parseProjectWithFSUnits(
 			language.Clearup()
 			log.Infof("[ssa-compile] batch=%d after-prehandler cost=%v", batchIndex+1, time.Since(phaseStart))
 			timing.AfterPre = time.Since(phaseStart).Seconds()
+			ssa.SampleUnitMem(prog, fmt.Sprintf("batch%d", batchIndex+1), "after-prehandler")
 		}
 		// Binding then hierarchy run after every skeleton has released its
 		// builder and before prehandler mode is cleared. Frontends register
@@ -586,16 +594,19 @@ func (c *Config) parseProjectWithFSUnits(
 			}
 			log.Infof("[ssa-compile] batch=%d deferred-kind=%v cost=%v", batchIndex+1, kind, time.Since(phaseStart))
 			timing.Binding += time.Since(phaseStart).Seconds()
+			ssa.SampleUnitMem(prog, fmt.Sprintf("batch%d:%s", batchIndex+1, kind), "deferred-kind")
 		}
 		prog.SetPreHandler(false)
 		if holdSCCIR && !structScanOn && prog.Cache != nil {
 			prog.Cache.EnableInstructionSpill()
 		}
+		ssa.SampleUnitMem(prog, fmt.Sprintf("batch%d", batchIndex+1), "f3-start")
 		compilePhase = "f3_unit_build"
 		unitBuildStart := time.Now()
 		flushThreshold := flushCompileUnitThreshold()
 		isIncremental := c.compileMode() != compileModeFull
 		flushedUnits := make(map[string]bool)
+		releasedUnits := make(map[string]bool)
 		if !prog.RunDeferredBuildsForUnitsWithUnitCallback(unitKeys,
 			func(index int, total int) bool {
 				// Match legacy deferred band: pre-handler ends ~0.40, builds fill to ~0.88.
@@ -616,6 +627,17 @@ func (c *Config) parseProjectWithFSUnits(
 						flushedUnits[unitKey] = true
 					}
 				}
+				// Unit-granular barrier: the same three steps the batch barrier
+				// runs, but right after the unit's bodies were built. Waiting
+				// for the batch keeps every unit's object graph alive at once
+				// (measured: 1.39e8 live objects, 14.4 GB live heap at the peak).
+				if !isIncremental && unitReleaseEnabled() && !releasedUnits[unitKey] {
+					prog.Cache.FlushCompileUnit(unitKey)
+					prog.ReleaseCompletedUnitMemory([]string{unitKey})
+					prog.ReleasePersistedOrdinaryValues()
+					releasedUnits[unitKey] = true
+					ssa.SampleUnitMem(prog, unitKey, "unit-release")
+				}
 				return !c.isStop()
 			},
 		) {
@@ -623,6 +645,11 @@ func (c *Config) parseProjectWithFSUnits(
 		}
 		log.Infof("[ssa-compile] batch=%d body build done units=%d cost=%v", batchIndex+1, len(unitKeys), time.Since(unitBuildStart))
 		timing.BodyBuild = time.Since(unitBuildStart).Seconds()
+		// The tail between the last body build and the barrier is the only
+		// phase without a sample: a guard stop inside it loses the batch's
+		// pre_flush line. Profile it on its own clock.
+		windowProbe := startCompileWindowProbe(fmt.Sprintf("batch%d", batchIndex+1), c.GetDebugDir(), prog)
+		windowProbe.Mark("post-f3")
 		// Unit-end and batch-boundary instruction flushes enqueue ordinary
 		// instructions for asynchronous persistence. Boundary instructions stay
 		// resident for cross-unit resolution, while the completion callback logs
@@ -641,7 +668,9 @@ func (c *Config) parseProjectWithFSUnits(
 		// application entry functions. Finish their lazy top-level work before
 		// the struct scan observes resident instructions.
 		if structScanOn && len(batches) == 1 {
+			windowProbe.Mark("finish-start")
 			prog.Finish()
+			windowProbe.Mark("finish-end")
 		}
 		if structScanOn && structProgAPI == nil {
 			structProgAPI = NewProgram(prog, c)
@@ -657,7 +686,7 @@ func (c *Config) parseProjectWithFSUnits(
 			incremental: isIncremental, batchIndex: batchIndex,
 			batchCount: len(batches), buildStarted: unitBuildStart,
 			batchStart: batchStart, timing: timing,
-			loadProgress: loadProcess, reportProgress: reportProcess,
+			loadProgress: loadProcess, reportProgress: reportProcess, probe: windowProbe,
 		}
 		// A batch that rebuilds already-persisted values can run for minutes
 		// without a phase log. Report its live counters so a crawl is visible
@@ -689,6 +718,7 @@ func (c *Config) parseProjectWithFSUnits(
 		buildCost, err := executeCompileUnitBatch(
 			c.GetContext(), prog, plan, batch, buildWorkers, batchIndex, cleanup, drainUnscheduled,
 		)
+		windowProbe.Stop()
 		stopProgress()
 		parseTime += buildCost
 		if err != nil {
@@ -992,6 +1022,7 @@ func (c *Config) parseProjectWithFSLegacy(
 			if fileContent == nil {
 				continue
 			}
+			ssa.SampleUnitMem(prog, fileContent.Path, "parse")
 			func(fileContent *ssareducer.FileContent) {
 				defer fileContent.Release()
 				if fileContent.Status == ssareducer.FileStatusFsError {
@@ -1058,6 +1089,10 @@ func (c *Config) parseProjectWithFSLegacy(
 								if d := time.Since(fileBuildStart); d > 100*time.Millisecond {
 									log.Debugf("[file build] %s cost %v", path, d)
 								}
+								// Release the AST as soon as the file is built instead
+								// of holding one tree per file of the batch.
+								ssa.ReleaseASTRoot(ast)
+								ssa.SampleUnitMem(prog, path, "file-build")
 							}()
 							if err := c.LanguageBuilder.BuildFromAST(ast, fileBuilder); err != nil {
 								log.Errorf("file build [%s] failed: %v", path, err)
@@ -1213,4 +1248,10 @@ func (c *Config) parseProjectWithFSLegacy(
 
 	// 输出文件性能汇总表格
 	return NewProgram(prog, c), nil
+}
+
+// unitReleaseEnabled reports whether the unit-granular barrier runs.
+// YAK_SSA_UNIT_RELEASE=0 restores the batch-only behaviour.
+func unitReleaseEnabled() bool {
+	return os.Getenv("YAK_SSA_UNIT_RELEASE") != "0"
 }

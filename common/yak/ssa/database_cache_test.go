@@ -1181,15 +1181,19 @@ func TestReloadedBasicBlockGetsRestoredScope(t *testing.T) {
 	require.NotNil(t, reloaded)
 	reloadedBlock, ok := ToBasicBlock(reloaded)
 	require.True(t, ok, "reloaded instruction should be a BasicBlock")
-	require.NotNil(t, reloadedBlock.ScopeTable,
-		"reloaded BasicBlock must get a restored ScopeTable so deferred builds can create variables")
+	// Contract change: a reloaded block gets NO placeholder scope. A scope is a
+	// build-time structure and nothing reads a name back from a DB block; an
+	// eager placeholder cost one ScopeInstance per reloaded block.
+	require.Nil(t, reloadedBlock.ScopeTable,
+		"a reloaded BasicBlock must not allocate a placeholder scope")
 
 	reopened := NewBuilder(nil, builder.Function, nil)
 	require.NotNil(t, reopened.CurrentBlock)
 	require.Equal(t, blockID, reopened.CurrentBlock.GetId())
-	require.NotNil(t, reopened.CurrentBlock.ScopeTable)
 	require.NotNil(t, reopened.CreateVariable("restored_scope_var"),
-		"a deferred builder must create variables from the restored block scope")
+		"a deferred builder must still create variables")
+	require.NotNil(t, reopened.CurrentBlock.ScopeTable,
+		"creating a variable restores the scope lazily")
 }
 
 func TestCreateVariableRestoresNilBlockScope(t *testing.T) {

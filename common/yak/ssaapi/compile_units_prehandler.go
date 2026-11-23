@@ -3,6 +3,9 @@ package ssaapi
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +27,9 @@ type prehandleBatchEnv struct {
 	builder               *ssa.FunctionBuilder
 	filesystem            filesys_interface.FileSystem
 	fileUnits             map[string]string
+	fileWaveCount         int
+	unitTotals            map[string]int
+	unitDone              map[string]int
 	preHandlerFileSet     map[string]struct{}
 	handlerFileSet        map[string]struct{}
 	preHandlerBuildsFiles bool
@@ -99,6 +105,7 @@ func (env *prehandleBatchEnv) consume(prefetchedFiles <-chan *ssareducer.FileCon
 					continue
 				}
 				env.prehandleFile(fileContent)
+				env.maybeDrainFileWave(fileContent)
 			}
 		}(queues[i])
 	}
@@ -155,6 +162,60 @@ func (env *prehandleBatchEnv) unitWorker(key string, workers int) int {
 	env.unitAssign[ownerKey] = best
 	env.workerLoad[best]++
 	return best
+}
+
+// fileWaveMu serializes a wave drain: two workers of the same batch must not
+// build the same unit's lazy builders at the same time.
+var fileWaveMu sync.Mutex
+
+// fileWaveSize returns YAK_SSA_FILE_WAVE; 0 disables wave scheduling.
+func fileWaveSize() int {
+	raw := strings.TrimSpace(os.Getenv("YAK_SSA_FILE_WAVE"))
+	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return n
+	}
+	return 0
+}
+
+// maybeDrainFileWave builds the unit's pending lazy builders every N parsed
+// files. The builders capture AST subtrees, and without a wave drain they wait
+// for the batch's build phase, so a whole batch of trees stays resident. The
+// drain executes the work that would run later anyway; it only moves the point
+// in time so the trees become garbage right after their files.
+func (env *prehandleBatchEnv) maybeDrainFileWave(fileContent *ssareducer.FileContent) {
+	size := fileWaveSize()
+	if size <= 0 || env == nil || env.prog == nil || fileContent == nil {
+		return
+	}
+	key := env.fileUnits[fileContent.Path]
+	if key == "" {
+		return
+	}
+	env.fileWaveCount++
+	if env.unitDone == nil {
+		return
+	}
+	env.unitDone[key]++
+	total, known := env.unitTotals[key]
+	if !known || env.unitDone[key] < total {
+		return
+	}
+	// The unit's last file is prehandled: nothing else will be registered for
+	// it, so its deferred tasks and lazy builders can run now. Executing them
+	// here (instead of at the batch's build phase) releases the AST subtrees
+	// they capture as soon as the unit is complete.
+	lib := env.prog.GetApplication()
+	if found, _ := env.prog.GetApplication().GetLibrary(key); found != nil {
+		lib = found
+	}
+	if lib == nil {
+		return
+	}
+	fileWaveMu.Lock()
+	env.prog.RunDeferredBuildsForUnitsWithUnitCallback([]string{key}, nil, nil)
+	lib.LazyBuildCurrentProgram()
+	ssa.SampleUnitMem(env.prog, fmt.Sprintf("unit-done:%s", key), "unit-wave")
+	fileWaveMu.Unlock()
 }
 
 func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent) {
@@ -263,6 +324,10 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 			}
 		}()
 	}
+	// Per-file memory sample. The batch sampler only sees stage boundaries, so
+	// the parse/prehandler climb between two batches had no sample at all; this
+	// is the window where yaklang grows from the batch floor to the ceiling.
+	ssa.SampleUnitMem(env.prog, fileContent.Path, "prehandle")
 	if env.preHandlerBuildsFiles {
 		ssa.ReleaseASTRoot(fileContent.AST)
 	}
@@ -278,6 +343,11 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 					if d := time.Since(fileBuildStart); d > 100*time.Millisecond {
 						log.Debugf("[file build] %s cost %v", path, d)
 					}
+					// The AST is only an input to this build. Holding it until the
+					// batch barrier pins one tree per file of the batch, which is
+					// the parse-phase climb measured before the SSA build starts.
+					ssa.ReleaseASTRoot(ast)
+					ssa.SampleUnitMem(env.prog, path, "file-build")
 				}()
 				if err := env.c.LanguageBuilder.BuildFromAST(ast, fileBuilder); err != nil {
 					log.Errorf("file build [%s] failed: %v", path, err)
@@ -297,4 +367,25 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 		}
 	}
 	fileContent.AST = nil
+}
+
+// initUnitTotals counts, per compile unit, how many files the prehandler will
+// process. A unit is drained when its count is reached.
+func (env *prehandleBatchEnv) initUnitTotals() {
+	if env == nil {
+		return
+	}
+	env.unitTotals = make(map[string]int, len(env.fileUnits))
+	env.unitDone = make(map[string]int, len(env.fileUnits))
+	for path, unit := range env.fileUnits {
+		if unit == "" {
+			continue
+		}
+		if env.preHandlerFileSet != nil {
+			if _, ok := env.preHandlerFileSet[path]; !ok {
+				continue
+			}
+		}
+		env.unitTotals[unit]++
+	}
 }

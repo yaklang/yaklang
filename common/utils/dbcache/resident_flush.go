@@ -175,6 +175,19 @@ func (c *ResidentFlushCache[K, T, D]) PersistedCount() int {
 // marshal/saveBatch errors are joined and returned; a record with ok=false is
 // silently skipped.
 func (c *ResidentFlushCache[K, T, D]) Flush(final bool) error {
+	return c.flushKeys(nil)
+}
+
+// FlushKeys settles only the supplied keys. Other dirty entries may still be
+// under construction. Like Flush, it requires an exclusive writer.
+func (c *ResidentFlushCache[K, T, D]) FlushKeys(keys []K) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	return c.flushKeys(keys)
+}
+
+func (c *ResidentFlushCache[K, T, D]) flushKeys(keysToSave []K) error {
 	if c == nil || c.data == nil || c.saveBatch == nil {
 		return nil
 	}
@@ -186,9 +199,19 @@ func (c *ResidentFlushCache[K, T, D]) Flush(final bool) error {
 		c.mu.Unlock()
 		return nil
 	}
-	selected := make(map[K]uint64, len(c.dirty))
-	for key, version := range c.dirty {
-		selected[key] = version
+	var selected map[K]uint64
+	if keysToSave == nil {
+		selected = make(map[K]uint64, len(c.dirty))
+		for key, version := range c.dirty {
+			selected[key] = version
+		}
+	} else {
+		selected = make(map[K]uint64, min(len(c.dirty), len(keysToSave)))
+		for _, key := range keysToSave {
+			if version, dirty := c.dirty[key]; dirty {
+				selected[key] = version
+			}
+		}
 	}
 	c.mu.Unlock()
 

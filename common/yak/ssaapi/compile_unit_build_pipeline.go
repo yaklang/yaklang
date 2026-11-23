@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // unitBuildNode is one SCC, the smallest unit whose dependencies can be
@@ -20,6 +21,7 @@ type unitBuildNode struct {
 	remaining  int
 	dependents []int
 	exclusive  bool
+	chunkSize  int
 }
 
 func compileUnitBuildNodes(prog *ssa.Program, plan *UnitPlan, batch compileUnitExecutionBatch) []unitBuildNode {
@@ -101,7 +103,16 @@ func executeCompileUnitBatch(
 	drainUnscheduled bool,
 ) (time.Duration, error) {
 	buildStart := time.Now()
-	peak, err := buildCompileUnitPipelineIdle(ctx, prog, plan, batch, concurrency, func() {
+	chunk := 0
+	if !cleanup.incremental && !cleanup.structScan && prog != nil && prog.Language == ssaconfig.GO && prog.DatabaseKind == ssa.ProgramCacheDBWrite {
+		chunk = ssa.DrainChunkSize()
+	}
+	if chunk > 0 {
+		// Libraries share the application instruction store. The checkpoint
+		// needs an exclusive compile writer, not merely an idle lazy task.
+		concurrency = 1
+	}
+	peak, err := buildCompileUnitPipelineIdle(ctx, prog, plan, batch, concurrency, chunk, func() {
 		// A batch holds every library until the barrier. Releasing each time
 		// the pipeline is idle keeps the live IR at one wave, not the batch.
 		cleanup.releaseBuiltBodies()
@@ -118,7 +129,9 @@ func executeCompileUnitBatch(
 		return buildCost, err
 	}
 	if drainUnscheduled {
+		cleanup.probe.Mark("drain-unscheduled-start")
 		prog.DrainUnscheduledApplicationUpstreams(batch.unitKeys)
+		cleanup.probe.Mark("drain-unscheduled-end")
 	}
 	if err := cleanup.run(); err != nil {
 		return buildCost, err
@@ -131,10 +144,10 @@ func executeCompileUnitBatch(
 // semaphore bounds all library builds, and application work is exclusive.
 // On cancellation or panic it joins all running work before returning.
 func buildCompileUnitPipeline(ctx context.Context, prog *ssa.Program, plan *UnitPlan, batch compileUnitExecutionBatch, concurrency int) (int, error) {
-	return buildCompileUnitPipelineIdle(ctx, prog, plan, batch, concurrency, nil)
+	return buildCompileUnitPipelineIdle(ctx, prog, plan, batch, concurrency, 0, nil)
 }
 
-func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *UnitPlan, batch compileUnitExecutionBatch, concurrency int, onIdle func()) (int, error) {
+func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *UnitPlan, batch compileUnitExecutionBatch, concurrency, chunk int, onIdle func()) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -162,6 +175,7 @@ func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *
 		for runErr == nil && activeGroups < concurrency && len(ready) > 0 && !exclusive {
 			index := ready[0]
 			node := nodes[index]
+			node.chunkSize = chunk
 			if node.exclusive && activeGroups != 0 {
 				break
 			}
@@ -208,9 +222,9 @@ func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *
 }
 
 func runCompileUnitNode(ctx context.Context, node unitBuildNode, slots chan struct{}, active, peak *atomic.Int32) error {
-	if len(node.libraries) <= 1 || node.exclusive {
+	if len(node.libraries) <= 1 || node.exclusive || node.chunkSize > 0 {
 		for _, library := range node.libraries {
-			if err := runCompileUnitLibrary(ctx, node.keys, library, slots, active, peak); err != nil {
+			if err := runCompileUnitLibrary(ctx, node.keys, library, slots, active, peak, node.chunkSize); err != nil {
 				return err
 			}
 		}
@@ -222,7 +236,7 @@ func runCompileUnitNode(ctx context.Context, node unitBuildNode, slots chan stru
 		wg.Add(1)
 		go func(library *ssa.Program) {
 			defer wg.Done()
-			if err := runCompileUnitLibrary(ctx, node.keys, library, slots, active, peak); err != nil {
+			if err := runCompileUnitLibrary(ctx, node.keys, library, slots, active, peak, 0); err != nil {
 				errors <- err
 			}
 		}(library)
@@ -235,7 +249,7 @@ func runCompileUnitNode(ctx context.Context, node unitBuildNode, slots chan stru
 	return ctx.Err()
 }
 
-func runCompileUnitLibrary(ctx context.Context, keys []string, library *ssa.Program, slots chan struct{}, active, peak *atomic.Int32) (err error) {
+func runCompileUnitLibrary(ctx context.Context, keys []string, library *ssa.Program, slots chan struct{}, active, peak *atomic.Int32, chunk int) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -257,6 +271,12 @@ func runCompileUnitLibrary(ctx context.Context, keys []string, library *ssa.Prog
 			err = fmt.Errorf("compile unit %v panic: %v\n%s", keys, recovered, debug.Stack())
 		}
 	}()
+	if chunk > 0 {
+		if err := library.LazyBuildCurrentProgramChunked(chunk); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
 	library.LazyBuildCurrentProgram()
 	return ctx.Err()
 }

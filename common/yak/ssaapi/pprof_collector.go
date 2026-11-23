@@ -62,7 +62,7 @@ const (
 	// showed up as ~17% of the Hue CPU profile.
 	pprofCPUInterval    = 5 * time.Minute
 	pprofCPUDuration    = 10 * time.Second
-	pprofInterval       = 5 * time.Minute
+	pprofInterval       = 60 * time.Second
 	pprofHTTPTimeout    = 10 * time.Minute
 	pprofListenAttempts = 8
 	pprofAllocInterval  = 15 * time.Minute
@@ -75,7 +75,7 @@ const (
 	// killed by the kernel around 3-5 minutes, before the first periodic
 	// snapshot at 5 minutes; capture intermediate runtime/heap/goroutine state
 	// each minute for the first four minutes.
-	pprofEarlyInterval = 1 * time.Minute
+	pprofEarlyInterval = 15 * time.Second
 )
 
 // PprofCollectorOptions tunes what the collector is allowed to touch.

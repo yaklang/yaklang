@@ -97,11 +97,24 @@ func TuneSQLiteBulkWrite(db *gorm.DB) bool {
 	if db == nil {
 		return false
 	}
-	applySQLiteLargeDBTune(db, sqliteLargeDBTune256M)
-	mmapSize, walCheckpoint := sqliteLargeDBTune256M.mmapAndWAL()
+	// 64 MiB cache and no mmap: the RSS gap measured on yaklang (anon pages,
+	// rss_file ~0.15 GB) points at SQLite's own heap, not at file-backed pages.
+	// A smaller page cache is the cheap test before any SSA change.
+	level := sqliteLargeDBTune64M
+	if raw := os.Getenv("YAK_SSA_SQLITE_TUNE_256M"); raw == "1" {
+		level = sqliteLargeDBTune256M
+	}
+	applySQLiteLargeDBTune(db, level)
+	if level == sqliteLargeDBTune64M {
+		db.Exec("PRAGMA mmap_size = 0;")
+		db.Exec("PRAGMA wal_autocheckpoint = 1000;")
+	}
+	defer func() {}()
+
+	mmapSize, walCheckpoint := level.mmapAndWAL()
 	log.Infof(
 		"sqlite tuned for bulk IR write: cache=%s mmap=%s wal_autocheckpoint=%d",
-		utils.ByteSize(uint64(int64(sqliteLargeDBTune256M)*1024)),
+		utils.ByteSize(uint64(int64(level)*1024)),
 		utils.ByteSize(uint64(mmapSize)),
 		walCheckpoint,
 	)

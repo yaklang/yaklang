@@ -93,9 +93,21 @@ func (l *LazyBuilder) hasPending() bool {
 }
 
 func (p *Program) drainLazyBuilders() {
+	_ = p.drainBodies(nil) // without a chunk there is no I/O barrier
+}
+
+func (p *Program) drainBodies(chunk *drainBodyChunk) error {
 	if p == nil {
-		return
+		return nil
 	}
+	if unitMemSampleEnabled() {
+		sampleUnitMem(p, "", "drain-start")
+	}
+	defer func() {
+		if unitMemSampleEnabled() {
+			sampleUnitMem(p, "", "drain-end")
+		}
+	}()
 	for {
 		progressed := false
 		if p.Blueprint != nil {
@@ -107,16 +119,29 @@ func (p *Program) drainLazyBuilders() {
 					continue
 				}
 				p.runLazyBuilder(bp.LazyBuilder, bp.Range)
+				unitMemTick(p, "blueprint:"+key)
 				progressed = true
 			}
 		}
+		var saveErr error
 		p.forEachFunction(func(fun *Function) {
-			if fun == nil || !fun.hasPending() {
+			if saveErr != nil || fun == nil || !fun.hasPending() {
 				return
 			}
+			if chunk != nil {
+				chunk.trace("begin", fun.GetName(), 0, 0)
+			}
 			p.runLazyBuilder(fun.LazyBuilder, fun.GetRange())
+			unitMemTick(p, fun.GetName())
 			progressed = true
+			if chunk != nil {
+				chunk.trace("end", fun.GetName(), 0, 0)
+				saveErr = chunk.addFinished(fun)
+			}
 		})
+		if saveErr != nil {
+			return saveErr
+		}
 		if !progressed {
 			break
 		}
@@ -132,6 +157,10 @@ func (p *Program) drainLazyBuilders() {
 			bp.BuildConstructorAndDestructor()
 		}
 	}
+	if chunk != nil {
+		return chunk.flush()
+	}
+	return nil
 }
 
 func (p *Program) LazyBuild() {

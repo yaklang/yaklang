@@ -204,6 +204,11 @@ func FilesHandler(
 		ast, err := handler(fileContent.Path, fileContent.Content, store)
 		fileContent.Duration = time.Since(start)
 		fileContent.AST = ast
+		// Parse is the one phase with no sampler: the per-file hook in the
+		// compile loop fires after parsing, so a spike inside the parser
+		// workers was invisible. ssa.SampleUnitMem is a no-op unless
+		// YAK_SSA_UNIT_MEM_FILE is set.
+		ssa.SampleUnitMem(nil, fileContent.Path, "parse")
 		fileContent.Err = err
 		if err != nil {
 			if reason := UnsupportedSyntaxReason(err); reason != "" {

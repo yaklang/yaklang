@@ -24,6 +24,9 @@ type compileBatchCleanup struct {
 	batchIndex   int
 	batchCount   int
 	buildStarted time.Time
+	// probe records the tail from the last body build to this barrier. nil
+	// unless YAK_SSA_WINDOW_PROBE=1.
+	probe *compileWindowProbe
 	// batchStart is when this batch began (pre-handler), used for the wall clock.
 	batchStart     time.Time
 	timing         *batchTiming
@@ -55,6 +58,7 @@ func releaseMemberTablesEnabled() bool {
 }
 
 func (task compileBatchCleanup) run() error {
+	task.probe.Mark("cleanup-enter")
 	if task.structScan {
 		if err := task.config.structScan.scanStructUnits(task.apiProgram, task.batch.units,
 			task.config.GetCompileConcurrency(), func(unit *ssa.CompileUnit) {
@@ -74,6 +78,7 @@ func (task compileBatchCleanup) run() error {
 		// attributed between building, spilling, auxiliary stores and
 		// release: the per-batch wall clock alone does not say which step
 		// held the compile thread.
+		task.probe.Finish("pre_flush")
 		sampleBatchMemory(task, "pre_flush")
 		var barrierStart = time.Now()
 		stepStart := barrierStart
