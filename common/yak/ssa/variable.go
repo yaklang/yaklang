@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
+	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 )
 
@@ -76,6 +77,19 @@ func (variable *Variable) Assign(value Value) error {
 	}
 	if err := variable.Versioned.Assign(value); err != nil {
 		return err
+	}
+	if variable.IsMemberCall() {
+		obj, key := variable.GetMemberCall()
+		if obj != nil && key != nil && prog != nil {
+			prog.Alias().Member(value.GetId(), obj.GetId(), key.String(), 0, 0, false)
+			prog.Memory().RecordAccess(memory.Access{
+				Kind:  memory.AccessStore,
+				Site:  value.GetId(),
+				Ptr:   obj.GetId(),
+				Place: memory.Place{Object: obj.GetId()},
+				Known: false,
+			})
+		}
 	}
 	variable.persistAllOffsets()
 	return nil

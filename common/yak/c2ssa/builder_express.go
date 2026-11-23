@@ -9,7 +9,6 @@ import (
 	cparser "github.com/yaklang/yaklang/common/yak/antlr4c/parser"
 	"github.com/yaklang/yaklang/common/yak/cfamily/cliteral"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
 )
 
 func (b *astbuilder) ensureValue(v ssa.Value) ssa.Value {
@@ -176,13 +175,13 @@ func (b *astbuilder) emitHeapPointer(typ ssa.Type) ssa.Value {
 	b.AssignVariable(tmp, obj)
 	ptr := b.EmitConstPointer(tmp)
 	if !utils.IsNil(ptr) {
-		lifetime.RegisterAlloc(ptr)
+		ssa.MarkHeapAlloc(ptr)
 	}
 	return ptr
 }
 
 // ensurePointerValue wraps a scalar/null as a PointerKind object so *p / p->x
-// go through the origin-pointer / member-use path. Does not RegisterAlloc.
+// go through the origin-pointer / member-use path. Does not register an allocation fact.
 func (b *astbuilder) ensurePointerValue(v ssa.Value) ssa.Value {
 	if !utils.IsNil(v) && v.GetType() != nil && v.GetType().GetTypeKind() == ssa.PointerKind {
 		return v
@@ -299,7 +298,7 @@ func (b *astbuilder) registerStarDeref(ptr ssa.Value) {
 		return
 	}
 	site := b.EmitUndefined(fmt.Sprintf("*%d", ptr.GetId()))
-	lifetime.RegisterDeref(site, ptr)
+	ssa.MarkDeref(site, ptr)
 }
 
 // starPtrAccess implements *ptr.
@@ -1037,7 +1036,7 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 				if len(args) > 0 {
 					killCall := b.EmitCall(b.NewCall(right, args))
 					if killCall != nil {
-						lifetime.RegisterKill(killCall, args[0])
+						ssa.MarkFree(killCall, args[0])
 					}
 				}
 				right = b.emitHeapAllocFromArgs("realloc", args)
@@ -1045,7 +1044,7 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 			case "free":
 				call := b.EmitCall(b.NewCall(right, args))
 				if call != nil && len(args) > 0 {
-					lifetime.RegisterKill(call, args[0])
+					ssa.MarkFree(call, args[0])
 				}
 				return call, left
 			}
