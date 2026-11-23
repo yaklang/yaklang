@@ -16,6 +16,11 @@ import (
 type javaParamSignature struct {
 	key string
 	typ ssa.Type
+	// nameKey is the declaration-position key used only for the stable
+	// function name hash. It never depends on type resolution: a name that
+	// embeds resolved type names changes whenever the declaring unit is
+	// prehandled before or after the unit that registers the type.
+	nameKey string
 }
 
 type javaCallableCandidate struct {
@@ -57,11 +62,19 @@ func (y *singleFileBuilder) javaStableCallableName(
 	}
 	paramKey := make([]string, 0, len(params))
 	for _, param := range params {
-		paramKey = append(paramKey, param.key)
+		nameKey := param.nameKey
+		if nameKey == "" {
+			nameKey = param.key
+		}
+		paramKey = append(paramKey, nameKey)
 	}
 	signature := strings.Join(paramKey, ",")
 	if variadic {
 		signature += "|variadic"
+	}
+	file := ""
+	if editor := y.GetEditor(); editor != nil {
+		file = editor.GetUrl()
 	}
 	seed := strings.Join([]string{
 		kind,
@@ -69,6 +82,7 @@ func (y *singleFileBuilder) javaStableCallableName(
 		methodName,
 		signature,
 		javaContextPosKey(raw),
+		file,
 	}, "|")
 	hash := utils.CalcSha1(seed)
 	if len(hash) > 12 {
@@ -162,6 +176,7 @@ func (y *singleFileBuilder) collectJavaFormalParameterSignature(raw javaparser.I
 	sourceType = TypeAddBracketLevel(sourceType, bracketLevel)
 	sign.typ = sourceType
 	sign.key = y.buildJavaTypeSignatureKey(sourceTypeTx, sourceType, typCtx)
+	sign.nameKey = javaDeclarationPosKey(typCtx, i)
 	return sign
 }
 
@@ -202,7 +217,18 @@ func (y *singleFileBuilder) collectJavaLastFormalParameterSignature(raw javapars
 	sourceType = TypeAddBracketLevel(sourceType, bracketLevel)
 	sign.typ = sourceType
 	sign.key = y.buildJavaTypeSignatureKey(sourceTypeTx, sourceType, typCtx)
+	sign.nameKey = javaDeclarationPosKey(typCtx, i)
 	return sign, i.ELLIPSIS() != nil
+}
+
+// javaDeclarationPosKey returns a stable "line:column" for a declaration node.
+// It is used for naming only, so it must stay independent of type resolution
+// and of how much of the token stream has already been slimmed.
+func javaDeclarationPosKey(primary antlr.ParserRuleContext, fallback antlr.ParserRuleContext) string {
+	if key := javaContextPosKey(primary); key != "0:0" {
+		return key
+	}
+	return javaContextPosKey(fallback)
 }
 
 func (y *singleFileBuilder) buildJavaTypeSignatureKey(sourceTypeText string, typ ssa.Type, ctx antlr.ParserRuleContext) string {
