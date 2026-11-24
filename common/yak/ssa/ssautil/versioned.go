@@ -84,10 +84,13 @@ const (
 type Versioned[T versionedValue] struct {
 	// origin desc the variable's last or renamed version
 	captureVariable VersionedIF[T]
-	lock            sync.RWMutex
-	versionIndex    int64
-	globalIndex     int
-	lexicalName     string
+	// lock is a plain mutex: every version owns its own lock, so the extra
+	// reader/writer state costs 16 bytes per version across millions of them
+	// and buys almost no contention relief.
+	lock         sync.Mutex
+	versionIndex int64
+	globalIndex  int
+	lexicalName  string
 
 	local bool
 	cross bool
@@ -112,8 +115,8 @@ func (v *Versioned[T]) GetId() int64 {
 	if v == nil {
 		return 0
 	}
-	v.lock.RLock()
-	defer v.lock.RUnlock()
+	v.lock.Lock()
+	defer v.lock.Unlock()
 	if !isZeroValue(v.Value) {
 		return v.Value.GetId()
 	}
@@ -250,8 +253,8 @@ func (v *Versioned[T]) IsNil() bool {
 	if v == nil {
 		return true
 	}
-	v.lock.RLock()
-	defer v.lock.RUnlock()
+	v.lock.Lock()
+	defer v.lock.Unlock()
 	if v.retainedID != 0 {
 		return false
 	}
@@ -368,8 +371,8 @@ func (v *Versioned[T]) SetVersion(version int64) {
 }
 
 func (v *Versioned[T]) GetVersion() int64 {
-	v.lock.RLock()
-	defer v.lock.RUnlock()
+	v.lock.Lock()
+	defer v.lock.Unlock()
 	return v.versionIndex
 }
 
