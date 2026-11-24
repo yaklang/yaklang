@@ -51,14 +51,9 @@ func (p *Position) SetColumn(column int) {
 }
 
 type Range struct {
-	// Positions live by value. A compile keeps millions of ranges resident,
-	// so removing the two per-range Position allocations matters more than
-	// the few bytes the inline copy adds to the struct.
-	start       Position
-	startSet    bool
+	start       *Position
 	startOffset int
-	end         Position
-	endSet      bool
+	end         *Position
 	endOffset   int
 	editor      *MemEditor
 	text        string
@@ -71,6 +66,14 @@ func (r *Range) Clone() *Range {
 		return nil
 	}
 	clone := *r
+	if r.start != nil {
+		p := *r.start
+		clone.start = &p
+	}
+	if r.end != nil {
+		p := *r.end
+		clone.end = &p
+	}
 	if clone.text == "" && clone.editor != nil {
 		clone.text = clone.editor.GetTextFromRange(&clone)
 	}
@@ -87,9 +90,9 @@ func NewRange(p1, p2 *Position) *Range {
 	p1col := p1.GetColumn()
 	p2col := p2.GetColumn()
 	if p1line < p2line || (p1line == p2line && p1col < p2col) {
-		return &Range{start: *p1, startSet: true, end: *p2, endSet: true}
+		return &Range{start: p1, end: p2}
 	}
-	return &Range{start: *p2, startSet: true, end: *p1, endSet: true}
+	return &Range{start: p2, end: p1}
 }
 
 func (r *Range) SetEditor(editor *MemEditor) {
@@ -97,7 +100,7 @@ func (r *Range) SetEditor(editor *MemEditor) {
 		return
 	}
 	r.editor = editor
-	if editor != nil && r.startSet && r.endSet {
+	if editor != nil && r.start != nil && r.end != nil {
 		startOff, startErr := editor.GetOffsetByPositionWithError(r.start.GetLine(), r.start.GetColumn())
 		endOff, endErr := editor.GetOffsetByPositionWithError(r.end.GetLine(), r.end.GetColumn())
 		if startErr == nil && endErr == nil {
@@ -156,10 +159,10 @@ func (r *Range) GetEditor() *MemEditor {
 }
 
 func (r *Range) GetStart() *Position {
-	if r == nil || !r.startSet {
+	if r == nil {
 		return nil
 	}
-	return &r.start
+	return r.start
 }
 
 func (r *Range) GetStartOffset() int {
@@ -170,10 +173,10 @@ func (r *Range) GetStartOffset() int {
 }
 
 func (r *Range) GetEnd() *Position {
-	if r == nil || !r.endSet {
+	if r == nil {
 		return nil
 	}
-	return &r.end
+	return r.end
 }
 
 func (r *Range) GetEndOffset() int {
@@ -230,20 +233,17 @@ func (r *Range) Add(end *Range) {
 		log.Warn("range.editor is nil")
 		return
 	}
-	if next := end.GetEnd(); next != nil {
-		r.end = *next
-		r.endSet = true
-	}
+	r.end = end.GetEnd()
 	r.text = r.editor.GetTextFromOffset(r.startOffset, r.endOffset)
 }
 
 func (p *Range) String() string {
-	if p == nil || !p.startSet || !p.endSet {
+	if p == nil || p.start == nil || p.end == nil {
 		return "nil range"
 	}
 	return fmt.Sprintf(
 		"%s - %s: %s",
-		(&p.start).String(), (&p.end).String(), p.GetText(),
+		p.start, p.end, p.GetText(),
 	)
 }
 
