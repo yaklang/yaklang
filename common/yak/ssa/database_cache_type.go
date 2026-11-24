@@ -161,17 +161,25 @@ func (s *typeStore) adoptNumberedType(typ Type, id int64) {
 // claimTypeID assigns the next free id. A shared type may have been claimed
 // by another worker, in which case the object itself returns the winner's id.
 func (s *typeStore) claimTypeID(typ Type) int64 {
+	var id int64
 	if claimer, ok := typ.(interface {
 		claimIdIfUnset(int64) (int64, bool)
 	}); ok {
 		// Draw a candidate from the shared counter, then let the object
 		// itself decide the single winner.
-		if id, _ := claimer.claimIdIfUnset(s.nextID.Inc()); id > 0 {
-			return id
+		id, _ = claimer.claimIdIfUnset(s.nextID.Inc())
+	}
+	if id <= 0 {
+		id = s.nextID.Inc()
+		typ.SetId(id)
+	}
+	// A sealed unit drops the Type object, so a later import resolves the name
+	// through this index and reloads the row from ir_types_v2.
+	if s.program != nil && !utils.IsNil(typ) {
+		if blueprint, ok := typ.(*Blueprint); ok && blueprint != nil && blueprint.Name != "" {
+			s.program.typeIDs.Store(blueprint.Name, id)
 		}
 	}
-	id := s.nextID.Inc()
-	typ.SetId(id)
 	return id
 }
 

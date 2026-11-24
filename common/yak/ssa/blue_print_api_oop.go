@@ -40,6 +40,9 @@ func (b *FunctionBuilder) SetBlueprint(name string, class *Blueprint) {
 		log.Errorf("SetBlueprint: this class redeclare")
 	}
 	p.Blueprint.Set(name, class)
+	if class != nil && class.GetId() > 0 {
+		p.typeIDs.Store(name, class.GetId())
+	}
 }
 
 // CreateBlueprintWithPkgName will create object template (maybe class)

@@ -2,6 +2,27 @@ package ssa
 
 import "github.com/yaklang/yaklang/common/utils"
 
+// reloadSealedType materializes a named type from ir_types_v2. The type store
+// reloads by id, so a sealed unit only has to keep the name->id index.
+func (prog *Program) reloadSealedType(name string) Type {
+	if prog == nil || prog.Cache == nil || prog.Cache.types == nil {
+		return nil
+	}
+	raw, ok := prog.typeIDs.Load(name)
+	if !ok {
+		return nil
+	}
+	id, _ := raw.(int64)
+	if id <= 0 {
+		return nil
+	}
+	typ, ok := prog.Cache.types.get(id)
+	if !ok || utils.IsNil(typ) {
+		return nil
+	}
+	return typ
+}
+
 func (p *Program) GetType(name string) Type {
 	return p.getTypeEx(name, "")
 }
@@ -11,6 +32,17 @@ func (p *Program) GetTypeWithPkgName(name, pkg string) Type {
 func (prog *Program) getTypeEx(name, pkg string) Type {
 	getType := func() (Type, bool) {
 		if typ, ok := prog.getExternType(name); ok {
+			return typ, true
+		}
+		// A sealed unit drops its Type objects. The id was recorded at
+		// registration time, so the name still resolves from the database.
+		if typ := prog.reloadSealedType(name); typ != nil {
+			prog.setExternType(name, typ)
+			// A class is also resolved through the blueprint registry, so a
+			// reloaded blueprint is re-published there for member lookups.
+			if blueprint, ok := ToBluePrintType(typ); ok && blueprint != nil && prog.Blueprint != nil {
+				prog.Blueprint.Set(name, blueprint)
+			}
 			return typ, true
 		}
 		return nil, false
@@ -32,11 +64,20 @@ func (p *Program) GetClassBlueprintEx(name string, pkg string, token ...CanStart
 	}
 
 	getInCurrent := func() (Type, bool) {
-		if blueprint, exit := p.Blueprint.Get(name); exit {
+		if blueprint, exit := p.Blueprint.Get(name); exit && blueprint != nil {
 			if p.shouldBuildOnLookup() {
 				blueprint.Build()
 			}
 			return blueprint, true
+		}
+		if typ := p.reloadSealedType(name); typ != nil {
+			if blueprint, ok := ToBluePrintType(typ); ok && blueprint != nil {
+				p.Blueprint.Set(name, blueprint)
+				if p.shouldBuildOnLookup() {
+					blueprint.Build()
+				}
+				return blueprint, true
+			}
 		}
 		return nil, false
 	}

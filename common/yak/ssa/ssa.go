@@ -368,7 +368,10 @@ type Program struct {
 	// funcIDs keeps the name->instruction id of every top-level function. A
 	// sealed unit may drop the *Function object, but a later import still
 	// resolves the name through this map and reloads it from the database.
-	funcIDs        sync.Map // string -> int64
+	funcIDs sync.Map // string -> int64
+	// typeIDs mirrors funcIDs for named types: a sealed unit drops the Type
+	// object, and a later import reloads it from ir_types_v2 by id.
+	typeIDs        sync.Map // string -> int64
 	Blueprint      *omap.OrderedMap[string, *Blueprint]
 	BlueprintStack *utils.Stack[*Blueprint]
 	ExportValue    *utils.SafeMapWithKey[string, Value]

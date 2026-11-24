@@ -1,5 +1,7 @@
 package ssa
 
+import "github.com/yaklang/yaklang/common/utils"
+
 func (p *Program) GetExportType(name string) (Type, bool) {
 	if p == nil {
 		return nil, false
@@ -25,6 +27,9 @@ func (p *Program) SetExportType(name string, t Type) {
 	}
 	p.initConcurrentMaps()
 	p.ExportType.Set(name, t)
+	if !utils.IsNil(t) && t.GetId() > 0 {
+		p.typeIDs.Store(name, t.GetId())
+	}
 }
 
 func (p *Program) SetExportValue(name string, v Value) {
