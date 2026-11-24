@@ -25,10 +25,7 @@ func ConvertStartParamsToReActConfig(i *ypb.AIStartParams) []aicommon.ConfigOpti
 	if i.GetWorkSpaceId() > 0 {
 		opts = append(opts, aicommon.WithAIWorkSpaceID(i.GetWorkSpaceId()))
 	}
-	opts = append(opts,
-		aicommon.WithDisableBuiltinSyntaxFlowRules(i.GetDisableBuiltinSyntaxFlowRules()),
-		aicommon.WithEnableCustomSyntaxFlowRules(i.GetEnableCustomSyntaxFlowRules()),
-	)
+	opts = append(opts, aicommon.WithDisableBuiltinSyntaxFlowRules(i.GetDisableBuiltinSyntaxFlowRules()))
 	enableMultiAgent, goalModeEnabled, goalMinIterations, maxSubAgents := resolveAIExecutionStrategy(i)
 	if i.DisallowRequireForUserPrompt {
 		opts = append(opts, aicommon.WithAllowRequireForUserInteract(false))
