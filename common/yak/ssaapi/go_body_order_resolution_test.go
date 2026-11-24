@@ -179,9 +179,13 @@ func (s *Service) Value(x string) string { return x }
 	require.True(t, method.IsMethod())
 	require.NotNil(t, method.Type.ObjectType)
 	require.Equal(t, typ.String(), method.Type.ObjectType.String())
+	require.False(t, factory.IsFinished(), "a declaration signature is not a finished body")
+	require.False(t, method.IsFinished())
 	app.SetPreHandler(false)
 	factory.Build()
 	method.Build()
+	require.True(t, factory.IsFinished(), "the Go function finishes in its body task")
+	require.True(t, method.IsFinished(), "the Go method finishes in its body task")
 	require.Len(t, factory.Params, 1, "body must not rebuild signature parameters")
 	require.Len(t, method.Params, 2, "body must not duplicate the receiver")
 }

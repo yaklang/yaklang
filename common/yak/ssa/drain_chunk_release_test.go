@@ -135,6 +135,101 @@ func TestDrainCheckpointKeepsVariableNameOnReload(t *testing.T) {
 	require.NotNil(t, reloaded.GetVariable("keptName"), "reloaded value keeps its variable name")
 }
 
+// Draining a library empties today's queue; a later unit can add work to
+// the same function. The second task must see the first task's binding and
+// Finish must include its return. Check the persisted CFG, not only the flag.
+// Default gate: a finished function's local binding survives a checkpoint, so
+// a later builder added to the same function still sees it.
+func TestLibraryDrainKeepsLaterBodyWork(t *testing.T) {
+	for _, fnName := range []string{string(MainFunctionName), "staged"} {
+		t.Run(fnName, func(t *testing.T) {
+			name := uuid.NewString()
+			db := ssadb.GetDB()
+			t.Cleanup(func() { ssadb.DeleteProgram(db, name) })
+			app := newProgramWithTTL(name, time.Hour, ProgramCacheDBWrite, filesys.NewVirtualFs())
+			lib := app.NewLibrary("shared", nil)
+			fn := lib.NewFunction(fnName)
+			var initial, returned int64
+			fn.AddLazyBuilder(func() {
+				b := fn.GetOrCreateBuilder()
+				v := b.EmitConstInst("from-first-unit")
+				b.AssignVariable(b.CreateLocalVariable("carry"), v)
+				initial = v.GetId()
+			})
+			require.NoError(t, lib.LazyBuildCurrentProgramChunked(1))
+			require.Positive(t, initial)
+			require.False(t, fn.hasPending())
+
+			fn.AddLazyBuilder(func() {
+				b := fn.GetOrCreateBuilder()
+				if b.CurrentBlock.ScopeTable != nil {
+					if v := b.PeekValue("carry"); v != nil {
+						returned = b.EmitReturn([]Value{v}).GetId()
+					}
+				}
+				b.Finish()
+			})
+			require.NoError(t, lib.LazyBuildCurrentProgramChunked(1))
+			require.Positive(t, returned, "the later unit must still see the first unit's binding")
+			require.True(t, fn.IsFinished())
+			require.Equal(t, StringTypeKind, fn.Type.ReturnType.GetTypeKind())
+			require.NoError(t, app.Cache.SaveToDatabase())
+			load := func(id int64) Instruction {
+				row := ssadb.GetIrCodeItemById(db, name, id)
+				require.NotNil(t, row)
+				inst, err := NewLazyInstructionFromIrCode(row, app)
+				require.NoError(t, err)
+				return inst
+			}
+			block, ok := ToBasicBlock(load(fn.EnterBlock))
+			require.True(t, ok)
+			require.Contains(t, block.Insts, returned)
+			ret, ok := ToReturn(load(returned))
+			require.True(t, ok)
+			require.Equal(t, []int64{initial}, ret.Results)
+		})
+	}
+}
+
+// drainOpenEligibility treats "no pending lazy builder" as completion, but a
+// function can still receive work after a checkpoint. The checkpoint has
+// already dropped the name and the resident value, so the later builder sees
+// nothing. This guard records why YAK_SSA_DRAIN_OPEN stays off: if it starts
+// failing, the release learned to keep a reloadable binding and the flag can be
+// re-measured on yaklang.
+func TestDrainOpenDropsLaterBodyState(t *testing.T) {
+	old := drainOpenEligibility
+	drainOpenEligibility = true
+	t.Cleanup(func() { drainOpenEligibility = old })
+	name := uuid.NewString()
+	db := ssadb.GetDB()
+	t.Cleanup(func() { ssadb.DeleteProgram(db, name) })
+	app := newProgramWithTTL(name, time.Hour, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	lib := app.NewLibrary("shared", nil)
+	fn := lib.NewFunction("staged")
+	var initial, returned int64
+	fn.AddLazyBuilder(func() {
+		b := fn.GetOrCreateBuilder()
+		v := b.EmitConstInst("from-first-unit")
+		b.AssignVariable(b.CreateLocalVariable("carry"), v)
+		initial = v.GetId()
+	})
+	require.NoError(t, lib.LazyBuildCurrentProgramChunked(1))
+	require.Positive(t, initial)
+	require.True(t, fn.hasPending() == false)
+	fn.AddLazyBuilder(func() {
+		b := fn.GetOrCreateBuilder()
+		if b.CurrentBlock.ScopeTable != nil {
+			if v := b.PeekValue("carry"); v != nil {
+				returned = b.EmitReturn([]Value{v}).GetId()
+			}
+		}
+		b.Finish()
+	})
+	require.NoError(t, lib.LazyBuildCurrentProgramChunked(1))
+	require.Zero(t, returned, "the open gate released a binding the later builder still needed")
+}
+
 // Both entry blocks exist before either body runs. Saving the entire program
 // after the first body used to publish the second block as an empty block.
 // Check the actual stored CFG, not a count or an in-memory builder pointer.
