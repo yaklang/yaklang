@@ -55,6 +55,7 @@ func (p *Program) NewFunctionWithParent(name string, parent *Function) *Function
 			name = fmt.Sprintf("%s$%d", name, index)
 		}
 		p.Funcs.Set(name, f)
+		p.funcIDs.Store(name, f.GetId())
 	}
 	// function 's Range is essential!
 	if f.GetRange() == nil {
