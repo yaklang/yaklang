@@ -73,6 +73,14 @@ type Blueprint struct {
 	Kind         BlueprintKind
 	NormalMethod map[string]*Function
 	StaticMethod map[string]*Function
+	// normalMethodIDs/staticMethodIDs keep the persisted id of every method
+	// slot. A sealed unit clears the tables above and reloads a skeleton by
+	// id, so dispatch resolves without keeping the body resident.
+	normalMethodIDs map[string]int64
+	staticMethodIDs map[string]int64
+	// prog resolves a released method slot. It is set on registration and,
+	// as a fallback, from the container value.
+	prog *Program
 	// MagicMethod is a SafeMap so concurrent builders can publish a slot
 	// without a package-level mutex. Callbacks and IR emission must stay
 	// outside SafeMap's lock; ForEach already drops the lock before its callback.
@@ -128,9 +136,11 @@ func NewBlueprint(name string) *Blueprint {
 		StaticMember: newBlueprintMemberMap(),
 		ConstValue:   newBlueprintMemberMap(),
 
-		NormalMethod: make(map[string]*Function),
-		StaticMethod: make(map[string]*Function),
-		MagicMethod:  utils.NewSafeMapWithKey[BlueprintMagicMethodKind, Value](),
+		NormalMethod:    make(map[string]*Function),
+		StaticMethod:    make(map[string]*Function),
+		normalMethodIDs: make(map[string]int64),
+		staticMethodIDs: make(map[string]int64),
+		MagicMethod:     utils.NewSafeMapWithKey[BlueprintMagicMethodKind, Value](),
 
 		LazyBuilder: NewLazyBuilder("Blueprint:" + name),
 	}
@@ -515,6 +525,11 @@ func (b *Blueprint) InitializeWithContainer(con Value) error {
 		return utils.Errorf("the container is already initialized id:(%v)", b._container.GetId())
 	}
 	b._container = con
+	if !utils.IsNil(con) {
+		if prog := con.GetProgram(); prog != nil {
+			b.prog = prog
+		}
+	}
 	b.relationGen.Add(1)
 	return nil
 }

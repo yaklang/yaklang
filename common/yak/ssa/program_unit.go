@@ -568,6 +568,13 @@ func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 		})
 	}
 
+	// Method tables pin *Function objects even after the bodies are gone. A
+	// released slot reloads its skeleton by id, so dispatch still resolves.
+	releasedMethods := app.ReleaseSealedMethodTables()
+	if releasedMethods > 0 {
+		stdlog.Infof("[ssa-release] method tables units=%d slots=%d", len(unitKeys), releasedMethods)
+	}
+
 	stdlog.Infof("[ssa-release] release units=%d checked=%d released=%d public=%d unfinished=%d nomatch=%d blocks=%d",
 		len(unitKeys), checkedFuncs, releasedFuncs, skippedPublic, skippedUnfinished, skippedNoMatch, releasedBlocks)
 	if unitBodyEvictEnabled && !batchReleaseDisabledForTest.Load() && len(bodyInstructions) > 0 {

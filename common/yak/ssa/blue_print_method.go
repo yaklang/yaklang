@@ -196,6 +196,9 @@ func (c *Blueprint) RegisterNormalMethod(name string, val *Function, store ...bo
 	} else {
 		c.NormalMethod[name] = val
 	}
+	if !utils.IsNil(val) {
+		c.rememberMethodID(name, val.GetId(), false)
+	}
 }
 
 // RegisterNormalMethodExact installs one callable in the blueprint slot without
@@ -210,12 +213,20 @@ func (c *Blueprint) RegisterNormalMethodExact(name string, val *Function, store 
 		f.SetMethod(true, c)
 	}
 	c.NormalMethod[name] = val
+	if !utils.IsNil(val) {
+		c.rememberMethodID(name, val.GetId(), false)
+	}
 }
 
 func (c *Blueprint) GetNormalMethod(key string) Value {
 	var f Value
 	c.getFieldWithParent(func(bluePrint *Blueprint) bool {
 		if function, ok := bluePrint.NormalMethod[key]; ok {
+			f = function
+			function.buildOnLookup()
+			return true
+		}
+		if function := bluePrint.reloadMethod(key, false); function != nil {
 			f = function
 			function.buildOnLookup()
 			return true
@@ -235,6 +246,9 @@ func (c *Blueprint) RegisterStaticMethod(name string, val *Function, store ...bo
 		}
 		c.StaticMethod[name] = val
 	}
+	if !utils.IsNil(val) {
+		c.rememberMethodID(name, val.GetId(), true)
+	}
 }
 
 // RegisterStaticMethodExact is the static counterpart of
@@ -244,12 +258,20 @@ func (c *Blueprint) RegisterStaticMethodExact(name string, val *Function, store 
 		c.storeField(name, val, BluePrintStaticMember)
 	}
 	c.StaticMethod[name] = val
+	if !utils.IsNil(val) {
+		c.rememberMethodID(name, val.GetId(), true)
+	}
 }
 
 func (c *Blueprint) GetStaticMethod(key string) Value {
 	var f Value
 	c.getFieldWithParent(func(bluePrint *Blueprint) bool {
 		if function, ok := bluePrint.StaticMethod[key]; ok {
+			f = function
+			function.buildOnLookup()
+			return true
+		}
+		if function := bluePrint.reloadMethod(key, true); function != nil {
 			f = function
 			function.buildOnLookup()
 			return true
