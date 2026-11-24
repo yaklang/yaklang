@@ -101,6 +101,7 @@ func (prog *Program) ReleasePersistedOrdinaryValues() int {
 	}
 	released := 0
 	bodyBlocks := map[*instructionStore][]int64{}
+	bodyInstructions := map[*instructionStore][]int64{}
 	seen := map[*Program]struct{}{}
 	var visit func(*Program)
 	visit = func(p *Program) {
@@ -111,7 +112,7 @@ func (prog *Program) ReleasePersistedOrdinaryValues() int {
 			return
 		}
 		seen[p] = struct{}{}
-		released += releaseProgramOrdinaryValues(p, bodyBlocks)
+		released += releaseProgramOrdinaryValues(p, bodyBlocks, bodyInstructions)
 		released += releasePersistedOffsetValues(p)
 		if p.UpStream == nil {
 			return
@@ -124,6 +125,18 @@ func (prog *Program) ReleasePersistedOrdinaryValues() int {
 	visit(app)
 	for store, ids := range bodyBlocks {
 		dropFinishedBodyBlocks(store, ids)
+	}
+	// The instruction rows are what a later unit would otherwise keep resident:
+	// dropping a block removes its id from the CFG, not the values inside it.
+	// Evict after the blocks are durable, so a reload still finds the CFG row.
+	if unitBodyEvictEnabled && !batchReleaseDisabledForTest.Load() {
+		evicted := 0
+		for store, ids := range bodyInstructions {
+			evicted += evictInstructionIDs(store, ids)
+		}
+		if evicted > 0 {
+			stdlog.Infof("[ssa-release] evict instructions=%d", evicted)
+		}
 	}
 	return released
 }
@@ -383,7 +396,7 @@ func (prog *Program) detachFinishedBodyScopes() {
 	visit(app)
 }
 
-func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStore][]int64) int {
+func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStore][]int64, bodyInstructions map[*instructionStore][]int64) int {
 	if prog == nil || prog.Cache == nil || prog.Cache.instructions == nil {
 		return 0
 	}
@@ -433,6 +446,12 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 			// The scope is already detached, so the object itself is only weight.
 			// Collect the ids and save-then-drop them once for the whole release.
 			collectFinishedBodyBlocks(bodyBlocks, prog, fn)
+			if unitBodyEvictEnabled && !batchReleaseDisabledForTest.Load() {
+				store := prog.Cache.instructions
+				// A duplicate id across functions is harmless: eviction of a missing
+				// key is a no-op, so a per-function seen set keeps the call cheap.
+				bodyInstructions[store] = collectFunctionInstructionIDs(store, fn, map[int64]struct{}{}, bodyInstructions[store])
+			}
 		} else if retainsCapture {
 			// One captured name used to keep every local version in the function.
 			dropUncapturedScopeNames(prog, fn)

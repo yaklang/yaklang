@@ -1,11 +1,13 @@
 package ssa
 
 import (
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strings"
 
 	stdlog "github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
 )
 
@@ -367,6 +369,88 @@ func (prog *Program) ProgramForCompileUnit(unitKey string) *Program {
 // bodies and clears program-level caches that the per-unit flush path no
 // longer needs. Called once per unit at the end of FlushCompileUnit; the GC
 // itself runs once in FlushCompileUnit after this returns.
+// unitBodyEvictEnabled evicts every persisted instruction of a finished unit
+// function, not only the private ones a drain checkpoint selects. A later unit
+// that reads one reloads it by id, so the CFG and the values survive in the
+// database; what leaves memory is the object graph of a body no later build can
+// emit into.
+//
+// Measured on utils (642 files): peak 2.89 versus 2.91 GiB and wall 270 versus
+// 215 s, so the eviction is opt-in until a target shows a gain. Only a few
+// hundred rows are still resident by the time the release runs: the blocks were
+// already evicted, so their instruction ids cannot be read any more.
+var unitBodyEvictEnabled = func() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("YAK_SSA_UNIT_BODY_EVICT"))) {
+	case "1", "true", "on":
+		return true
+	}
+	return false
+}()
+
+// collectFunctionInstructionIDs appends the resident instruction ids of one
+// finished function. It reads the blocks before anything clears their scope
+// tables, so the id list is complete even when a previous release detached the
+// scopes.
+func collectFunctionInstructionIDs(store *instructionStore, fn *Function, seen map[int64]struct{}, dst []int64) []int64 {
+	if store == nil || fn == nil {
+		return dst
+	}
+	add := func(ids ...int64) {
+		for _, id := range ids {
+			if id <= 0 {
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			dst = append(dst, id)
+		}
+	}
+	for _, blockID := range fn.Blocks {
+		inst, ok := store.residentInstruction(blockID)
+		if !ok || utils.IsNil(inst) {
+			continue
+		}
+		block, ok := ToBasicBlock(inst)
+		if !ok || block == nil {
+			continue
+		}
+		add(block.Phis...)
+		add(block.Insts...)
+	}
+	return dst
+}
+
+// evictInstructionIDs persists any unsaved row and then removes the ids from
+// the resident store. One barrier per release, not per function.
+func evictInstructionIDs(store *instructionStore, ids []int64) int {
+	if store == nil || len(ids) == 0 {
+		return 0
+	}
+	if store.writer != nil {
+		pending := make([]int64, 0, len(ids))
+		for _, id := range ids {
+			if !store.isPersisted(id) {
+				store.reserveID(id)
+				pending = append(pending, id)
+			}
+		}
+		store.writer.MarkDirtyAsync(pending, utils.EvictionReasonCapacityReached)
+		store.writer.Evict(ids, utils.EvictionReasonCapacityReached)
+		if err := store.BarrierErr(); err != nil {
+			return 0
+		}
+		return len(ids)
+	}
+	if store.residentCache != nil {
+		if err := store.residentCache.FlushKeys(ids); err != nil {
+			return 0
+		}
+	}
+	return len(ids)
+}
+
 func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 	if prog == nil || len(unitKeys) == 0 {
 		return 0
@@ -379,6 +463,9 @@ func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 
 	releasedFuncs := 0
 	releasedBlocks := 0
+	releasedInstructions := 0
+	bodyInstructions := make([]int64, 0, 1024)
+	seenInstructions := make(map[int64]struct{}, 1024)
 	checkedFuncs := 0
 	skippedPublic := 0
 	skippedNoMatch := 0
@@ -451,6 +538,9 @@ func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 		if len(fn.Blocks) > 0 {
 			releasedFuncs++
 			releasedBlocks += len(fn.Blocks)
+			if unitBodyEvictEnabled && !batchReleaseDisabledForTest.Load() {
+				bodyInstructions = collectFunctionInstructionIDs(prog.Cache.instructions, fn, seenInstructions, bodyInstructions)
+			}
 
 			if compileUnitMemoryDebugEnabled() && releasedFuncs <= 3 {
 				log.Debugf("[split-compile] release eligible func=%s blocks=%d", funcKey, len(fn.Blocks))
@@ -480,6 +570,14 @@ func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 
 	stdlog.Infof("[ssa-release] release units=%d checked=%d released=%d public=%d unfinished=%d nomatch=%d blocks=%d",
 		len(unitKeys), checkedFuncs, releasedFuncs, skippedPublic, skippedUnfinished, skippedNoMatch, releasedBlocks)
+	if unitBodyEvictEnabled && !batchReleaseDisabledForTest.Load() && len(bodyInstructions) > 0 {
+		if prog.Cache != nil {
+			prog.Cache.FlushAuxSavers()
+			prog.Cache.FlushInstructionSaver()
+		}
+		releasedInstructions = evictInstructionIDs(prog.Cache.instructions, bodyInstructions)
+		stdlog.Infof("[ssa-release] evict units=%d instructions=%d", len(unitKeys), releasedInstructions)
+	}
 	if compileUnitMemoryDebugEnabled() {
 		log.Debugf("[split-compile] release summary checked=%d released=%d skipped_public=%d skipped_unfinished=%d skipped_nomatch=%d blocks=%d",
 			checkedFuncs, releasedFuncs, skippedPublic, skippedUnfinished, skippedNoMatch, releasedBlocks)

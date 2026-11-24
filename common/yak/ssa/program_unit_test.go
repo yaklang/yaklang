@@ -64,6 +64,76 @@ func TestReleaseCompletedUnitMemoryUsesRecordedUnitKey(t *testing.T) {
 	require.NoError(t, prog.Cache.SaveToDatabase())
 }
 
+// The unit release must drop a finished function's instruction rows, not only
+// count its block ids. A later unit reads them back by id, so every value and
+// the return operand have to survive the round trip.
+func TestReleaseCompletedUnitMemoryEvictsInstructions(t *testing.T) {
+	previous := unitBodyEvictEnabled
+	unitBodyEvictEnabled = true
+	t.Cleanup(func() { unitBodyEvictEnabled = previous })
+
+	prog := newTestProgramForUnitRelease(t, "unit-body-evict")
+	prog.BeginCompileUnit("dir:pkg")
+	builder := prog.GetAndCreateFunctionBuilder("", "helper")
+	fn := builder.Function
+	value := builder.EmitConstInst(7)
+	ret := builder.EmitReturn([]Value{value})
+	builder.Finish()
+	prog.EndCompileUnit()
+
+	store := prog.Cache.instructions
+	require.NotEmpty(t, fn.Blocks)
+	var ids []int64
+	for _, blockID := range fn.Blocks {
+		inst, ok := store.residentInstruction(blockID)
+		require.True(t, ok)
+		block, ok := ToBasicBlock(inst)
+		require.True(t, ok)
+		ids = append(ids, block.Phis...)
+		ids = append(ids, block.Insts...)
+	}
+	require.NotEmpty(t, ids)
+
+	require.Greater(t, prog.ReleaseCompletedUnitMemory([]string{"dir:pkg"}), 0)
+	// The release persists what it evicts; a later batch reads it back.
+	require.NoError(t, prog.Cache.SaveToDatabase())
+
+	for _, id := range ids {
+		if _, resident := store.residentInstruction(id); resident {
+			t.Fatalf("instruction %d must leave the resident store", id)
+		}
+		if reloaded := store.reloadPersistedInstruction(id); reloaded == nil {
+			t.Fatalf("instruction %d must reload by id", id)
+		}
+	}
+
+	loaded := store.reloadPersistedInstruction(ret.GetId())
+	require.NotNil(t, loaded)
+	reloadedReturn, ok := ToReturn(loaded)
+	require.True(t, ok)
+	require.Equal(t, []int64{value.GetId()}, reloadedReturn.Results)
+}
+
+// The switch keeps the old block-only release for an A/B run.
+func TestReleaseCompletedUnitMemoryKeepsInstructionsWhenDisabled(t *testing.T) {
+	previous := unitBodyEvictEnabled
+	unitBodyEvictEnabled = false
+	t.Cleanup(func() { unitBodyEvictEnabled = previous })
+
+	prog := newTestProgramForUnitRelease(t, "unit-body-evict-off")
+	prog.BeginCompileUnit("dir:pkg")
+	builder := prog.GetAndCreateFunctionBuilder("", "helper")
+	value := builder.EmitConstInst(9)
+	builder.Finish()
+	prog.EndCompileUnit()
+
+	store := prog.Cache.instructions
+	require.Greater(t, prog.ReleaseCompletedUnitMemory([]string{"dir:pkg"}), 0)
+	if _, resident := store.residentInstruction(value.GetId()); !resident {
+		t.Fatalf("instruction %d must stay resident when the switch is off", value.GetId())
+	}
+}
+
 func newTestProgramForUnitRelease(t *testing.T, name string) *Program {
 	t.Helper()
 	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(name))

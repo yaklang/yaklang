@@ -106,6 +106,19 @@ func (c *drainBodyChunk) peek(id int64) Instruction {
 // A value with a member/owner, closure, pointer, or nonlocal alias can still
 // be changed by another body. Unknown or nonresident users are not evidence
 // of locality. Keep such values for the existing program barrier.
+// drainEvictAll lets a checkpoint evict every instruction row of an admitted
+// function, not only the private ones. A later reader reloads a row by id, so
+// the CFG and the values survive in the database; what leaves memory is the
+// object graph of a body no later build can emit into. YAK_SSA_DRAIN_EVICT_ALL
+// keeps it off until a target shows a gain.
+var drainEvictAll = func() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("YAK_SSA_DRAIN_EVICT_ALL"))) {
+	case "1", "true", "on":
+		return true
+	}
+	return false
+}()
+
 func (c *drainBodyChunk) privateInstruction(fn *Function, inst Instruction) bool {
 	c.scanned++
 	if inst == nil || inst.IsLazy() || inst.IsExtern() {
@@ -221,7 +234,11 @@ func (c *drainBodyChunk) flush() error {
 			ownBlocks = append(ownBlocks, block)
 			for _, list := range [][]int64{block.Phis, block.Insts} {
 				for _, id := range list {
-					if c.privateInstruction(fn, c.peek(id)) {
+					// The private-value rule decides what may be *unlinked*
+					// from a scope. Eviction only removes a resident row, and
+					// every row reloads by id, so a finished function may
+					// hand back all of its instructions.
+					if drainEvictAll || c.privateInstruction(fn, c.peek(id)) {
 						selectID(id)
 					}
 				}
