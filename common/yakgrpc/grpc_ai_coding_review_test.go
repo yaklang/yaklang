@@ -18,7 +18,7 @@ func TestCodingReviewRPC(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
 	server, ctx := &Server{profileDatabase: db}, context.Background()
 	roots := []string{t.TempDir(), t.TempDir()}
 	for _, root := range roots {

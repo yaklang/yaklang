@@ -54,3 +54,14 @@ type AICodingReviewState struct {
 	Revision  int64
 	StateJSON string `gorm:"type:text"`
 }
+
+// An intent is persisted before delivery. An interrupted delivery is never retried
+// implicitly: the caller gets outcome-unknown instead of a duplicate model turn.
+type AICodingReviewSubmission struct {
+	gorm.Model
+	SubmissionID string `gorm:"unique_index;not null"`
+	SessionID    string `gorm:"index;not null"`
+	PayloadHash  string
+	Status       string
+	Message      string `gorm:"type:text"`
+}

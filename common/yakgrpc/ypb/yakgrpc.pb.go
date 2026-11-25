@@ -85775,6 +85775,7 @@ func (x *AICodingReviewRequest) GetCommit() string {
 
 type AICodingReviewFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Version       string                 `protobuf:"bytes,7,opt,name=Version,proto3" json:"Version,omitempty"`
 	Path          string                 `protobuf:"bytes,1,opt,name=Path,proto3" json:"Path,omitempty"`
 	OldPath       string                 `protobuf:"bytes,2,opt,name=OldPath,proto3" json:"OldPath,omitempty"`
 	Status        string                 `protobuf:"bytes,3,opt,name=Status,proto3" json:"Status,omitempty"`
@@ -85813,6 +85814,13 @@ func (x *AICodingReviewFile) ProtoReflect() protoreflect.Message {
 // Deprecated: Use AICodingReviewFile.ProtoReflect.Descriptor instead.
 func (*AICodingReviewFile) Descriptor() ([]byte, []int) {
 	return file_yakgrpc_proto_rawDescGZIP(), []int{1159}
+}
+
+func (x *AICodingReviewFile) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 func (x *AICodingReviewFile) GetPath() string {
@@ -86157,6 +86165,142 @@ func (x *SaveAICodingReviewStateRequest) GetExpectedRevision() int64 {
 func (x *SaveAICodingReviewStateRequest) GetStateJSON() string {
 	if x != nil {
 		return x.StateJSON
+	}
+	return ""
+}
+
+type SubmitAICodingReviewRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Review            *AICodingReviewRequest `protobuf:"bytes,1,opt,name=Review,proto3" json:"Review,omitempty"`
+	Revision          int64                  `protobuf:"varint,2,opt,name=Revision,proto3" json:"Revision,omitempty"`
+	ComparisonVersion string                 `protobuf:"bytes,3,opt,name=ComparisonVersion,proto3" json:"ComparisonVersion,omitempty"`
+	SuggestionIDs     []string               `protobuf:"bytes,4,rep,name=SuggestionIDs,proto3" json:"SuggestionIDs,omitempty"`
+	SubmissionID      string                 `protobuf:"bytes,5,opt,name=SubmissionID,proto3" json:"SubmissionID,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *SubmitAICodingReviewRequest) Reset() {
+	*x = SubmitAICodingReviewRequest{}
+	mi := &file_yakgrpc_proto_msgTypes[1164]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitAICodingReviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitAICodingReviewRequest) ProtoMessage() {}
+
+func (x *SubmitAICodingReviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_yakgrpc_proto_msgTypes[1164]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitAICodingReviewRequest.ProtoReflect.Descriptor instead.
+func (*SubmitAICodingReviewRequest) Descriptor() ([]byte, []int) {
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1164}
+}
+
+func (x *SubmitAICodingReviewRequest) GetReview() *AICodingReviewRequest {
+	if x != nil {
+		return x.Review
+	}
+	return nil
+}
+
+func (x *SubmitAICodingReviewRequest) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *SubmitAICodingReviewRequest) GetComparisonVersion() string {
+	if x != nil {
+		return x.ComparisonVersion
+	}
+	return ""
+}
+
+func (x *SubmitAICodingReviewRequest) GetSuggestionIDs() []string {
+	if x != nil {
+		return x.SuggestionIDs
+	}
+	return nil
+}
+
+func (x *SubmitAICodingReviewRequest) GetSubmissionID() string {
+	if x != nil {
+		return x.SubmissionID
+	}
+	return ""
+}
+
+type SubmitAICodingReviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SubmissionID  string                 `protobuf:"bytes,1,opt,name=SubmissionID,proto3" json:"SubmissionID,omitempty"`
+	Status        string                 `protobuf:"bytes,2,opt,name=Status,proto3" json:"Status,omitempty"`
+	Message       string                 `protobuf:"bytes,3,opt,name=Message,proto3" json:"Message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubmitAICodingReviewResponse) Reset() {
+	*x = SubmitAICodingReviewResponse{}
+	mi := &file_yakgrpc_proto_msgTypes[1165]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitAICodingReviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitAICodingReviewResponse) ProtoMessage() {}
+
+func (x *SubmitAICodingReviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_yakgrpc_proto_msgTypes[1165]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitAICodingReviewResponse.ProtoReflect.Descriptor instead.
+func (*SubmitAICodingReviewResponse) Descriptor() ([]byte, []int) {
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1165}
+}
+
+func (x *SubmitAICodingReviewResponse) GetSubmissionID() string {
+	if x != nil {
+		return x.SubmissionID
+	}
+	return ""
+}
+
+func (x *SubmitAICodingReviewResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *SubmitAICodingReviewResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
 	}
 	return ""
 }
@@ -93758,8 +93902,9 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\"\n" +
 	"\fProjectIndex\x18\x02 \x01(\x05R\fProjectIndex\x12\x14\n" +
 	"\x05Range\x18\x03 \x01(\tR\x05Range\x12\x16\n" +
-	"\x06Commit\x18\x04 \x01(\tR\x06Commit\"\xa0\x01\n" +
-	"\x12AICodingReviewFile\x12\x12\n" +
+	"\x06Commit\x18\x04 \x01(\tR\x06Commit\"\xba\x01\n" +
+	"\x12AICodingReviewFile\x12\x18\n" +
+	"\aVersion\x18\a \x01(\tR\aVersion\x12\x12\n" +
 	"\x04Path\x18\x01 \x01(\tR\x04Path\x12\x18\n" +
 	"\aOldPath\x18\x02 \x01(\tR\aOldPath\x12\x16\n" +
 	"\x06Status\x18\x03 \x01(\tR\x06Status\x12\x16\n" +
@@ -93790,7 +93935,17 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x1eSaveAICodingReviewStateRequest\x122\n" +
 	"\x06Review\x18\x01 \x01(\v2\x1a.ypb.AICodingReviewRequestR\x06Review\x12*\n" +
 	"\x10ExpectedRevision\x18\x02 \x01(\x03R\x10ExpectedRevision\x12\x1c\n" +
-	"\tStateJSON\x18\x03 \x01(\tR\tStateJSON*5\n" +
+	"\tStateJSON\x18\x03 \x01(\tR\tStateJSON\"\xe5\x01\n" +
+	"\x1bSubmitAICodingReviewRequest\x122\n" +
+	"\x06Review\x18\x01 \x01(\v2\x1a.ypb.AICodingReviewRequestR\x06Review\x12\x1a\n" +
+	"\bRevision\x18\x02 \x01(\x03R\bRevision\x12,\n" +
+	"\x11ComparisonVersion\x18\x03 \x01(\tR\x11ComparisonVersion\x12$\n" +
+	"\rSuggestionIDs\x18\x04 \x03(\tR\rSuggestionIDs\x12\"\n" +
+	"\fSubmissionID\x18\x05 \x01(\tR\fSubmissionID\"t\n" +
+	"\x1cSubmitAICodingReviewResponse\x12\"\n" +
+	"\fSubmissionID\x18\x01 \x01(\tR\fSubmissionID\x12\x16\n" +
+	"\x06Status\x18\x02 \x01(\tR\x06Status\x12\x18\n" +
+	"\aMessage\x18\x03 \x01(\tR\aMessage*5\n" +
 	"\tShellType\x12\f\n" +
 	"\bBehinder\x10\x00\x12\f\n" +
 	"\bGodzilla\x10\x01\x12\f\n" +
@@ -93843,7 +93998,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	" AI_GOAL_TIME_ACTION_SET_DEADLINE\x10\x02\x12\x1f\n" +
 	"\x1bAI_GOAL_TIME_ACTION_DISABLE\x10\x03\x12$\n" +
 	" AI_GOAL_TIME_ACTION_NEVER_ENDING\x10\x04\x12$\n" +
-	" AI_GOAL_TIME_ACTION_SET_DURATION\x10\x052\xf5\xa6\x03\n" +
+	" AI_GOAL_TIME_ACTION_SET_DURATION\x10\x052ҧ\x03\n" +
 	"\x03Yak\x12+\n" +
 	"\aVersion\x12\n" +
 	".ypb.Empty\x1a\x14.ypb.VersionResponse\x12H\n" +
@@ -94766,7 +94921,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x15UploadToTemporaryFile\x12!.ypb.UploadToTemporaryFileRequest\x1a\".ypb.UploadToTemporaryFileResponse(\x01\x12s\n" +
 	"\x1cGetAISessionCurrentResources\x12(.ypb.GetAISessionCurrentResourcesRequest\x1a).ypb.GetAISessionCurrentResourcesResponse\x12V\n" +
 	"\x16GetAICodingReviewState\x12\x1a.ypb.AICodingReviewRequest\x1a .ypb.AICodingReviewStateResponse\x12`\n" +
-	"\x17SaveAICodingReviewState\x12#.ypb.SaveAICodingReviewStateRequest\x1a .ypb.AICodingReviewStateResponse\x12L\n" +
+	"\x17SaveAICodingReviewState\x12#.ypb.SaveAICodingReviewStateRequest\x1a .ypb.AICodingReviewStateResponse\x12[\n" +
+	"\x14SubmitAICodingReview\x12 .ypb.SubmitAICodingReviewRequest\x1a!.ypb.SubmitAICodingReviewResponse\x12L\n" +
 	"\x11GetAICodingReview\x12\x1a.ypb.AICodingReviewRequest\x1a\x1b.ypb.AICodingReviewResponse\x12V\n" +
 	"\x17CreateAICodingWorkspace\x12#.ypb.CreateAICodingWorkspaceRequest\x1a\x16.ypb.AICodingWorkspace\x12V\n" +
 	"\x17UpdateAICodingWorkspace\x12#.ypb.UpdateAICodingWorkspaceRequest\x1a\x16.ypb.AICodingWorkspace\x12M\n" +
@@ -94800,7 +94956,7 @@ func file_yakgrpc_proto_rawDescGZIP() []byte {
 }
 
 var file_yakgrpc_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_yakgrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 1174)
+var file_yakgrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 1176)
 var file_yakgrpc_proto_goTypes = []any{
 	(ShellType)(0),                                            // 0: ypb.ShellType
 	(ShellScript)(0),                                          // 1: ypb.ShellScript
@@ -95975,16 +96131,18 @@ var file_yakgrpc_proto_goTypes = []any{
 	(*AICodingReviewResponse)(nil),                            // 1170: ypb.AICodingReviewResponse
 	(*AICodingReviewStateResponse)(nil),                       // 1171: ypb.AICodingReviewStateResponse
 	(*SaveAICodingReviewStateRequest)(nil),                    // 1172: ypb.SaveAICodingReviewStateRequest
-	nil,                                                       // 1173: ypb.StartIMOnboardingRequest.OptionsEntry
-	nil,                                                       // 1174: ypb.ExtractDataToFileRequest.DataEntry
-	nil,                                                       // 1175: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
-	nil,                                                       // 1176: ypb.WebShell.HeadersEntry
-	nil,                                                       // 1177: ypb.WebShell.PostsEntry
-	nil,                                                       // 1178: ypb.UpdateWebShellRequest.HeadersEntry
-	nil,                                                       // 1179: ypb.UpdateWebShellRequest.PostsEntry
-	nil,                                                       // 1180: ypb.SyntaxFlowRule.AlertMsgEntry
-	nil,                                                       // 1181: ypb.AlertMessage.ExtraEntry
-	nil,                                                       // 1182: ypb.SyntaxFlowRuleInput.AlertMsgEntry
+	(*SubmitAICodingReviewRequest)(nil),                       // 1173: ypb.SubmitAICodingReviewRequest
+	(*SubmitAICodingReviewResponse)(nil),                      // 1174: ypb.SubmitAICodingReviewResponse
+	nil,                                                       // 1175: ypb.StartIMOnboardingRequest.OptionsEntry
+	nil,                                                       // 1176: ypb.ExtractDataToFileRequest.DataEntry
+	nil,                                                       // 1177: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
+	nil,                                                       // 1178: ypb.WebShell.HeadersEntry
+	nil,                                                       // 1179: ypb.WebShell.PostsEntry
+	nil,                                                       // 1180: ypb.UpdateWebShellRequest.HeadersEntry
+	nil,                                                       // 1181: ypb.UpdateWebShellRequest.PostsEntry
+	nil,                                                       // 1182: ypb.SyntaxFlowRule.AlertMsgEntry
+	nil,                                                       // 1183: ypb.AlertMessage.ExtraEntry
+	nil,                                                       // 1184: ypb.SyntaxFlowRuleInput.AlertMsgEntry
 }
 var file_yakgrpc_proto_depIdxs = []int32{
 	793,  // 0: ypb.ExecBatchYakScriptRequest.ExtraParams:type_name -> ypb.ExecParamItem
@@ -95996,7 +96154,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	19,   // 6: ypb.SaveIMBotResponse.Bot:type_name -> ypb.IMBotConfig
 	19,   // 7: ypb.ListIMBotResponse.Bots:type_name -> ypb.IMBotConfig
 	19,   // 8: ypb.TestIMBotRequest.Bot:type_name -> ypb.IMBotConfig
-	1173, // 9: ypb.StartIMOnboardingRequest.Options:type_name -> ypb.StartIMOnboardingRequest.OptionsEntry
+	1175, // 9: ypb.StartIMOnboardingRequest.Options:type_name -> ypb.StartIMOnboardingRequest.OptionsEntry
 	19,   // 10: ypb.IMOnboardingEvent.Bot:type_name -> ypb.IMBotConfig
 	30,   // 11: ypb.StartIMControlRequest.PlatformConfigs:type_name -> ypb.IMControlRuntimeConfig
 	37,   // 12: ypb.IMControlStateEvent.State:type_name -> ypb.IMControlState
@@ -96266,7 +96424,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	658,  // 276: ypb.QueryYakScriptByNamesResponse.Data:type_name -> ypb.YakScript
 	658,  // 277: ypb.QueryYakScriptByIsCoreResponse.Data:type_name -> ypb.YakScript
 	462,  // 278: ypb.YakScriptRiskTypeListResponse.Data:type_name -> ypb.RiskTypeLists
-	1174, // 279: ypb.ExtractDataToFileRequest.Data:type_name -> ypb.ExtractDataToFileRequest.DataEntry
+	1176, // 279: ypb.ExtractDataToFileRequest.Data:type_name -> ypb.ExtractDataToFileRequest.DataEntry
 	781,  // 280: ypb.MITMContentReplacers.Rules:type_name -> ypb.MITMContentReplacer
 	654,  // 281: ypb.ExecYakitPluginsByYakScriptFilterRequest.Filter:type_name -> ypb.QueryYakScriptRequest
 	793,  // 282: ypb.ExecYakitPluginsByYakScriptFilterRequest.ExtraParams:type_name -> ypb.ExecParamItem
@@ -96280,7 +96438,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	488,  // 290: ypb.RiskTableStats.RiskLevelStats:type_name -> ypb.Fields
 	487,  // 291: ypb.Fields.Values:type_name -> ypb.FieldName
 	489,  // 292: ypb.YsoOptionsWithVerbose.Options:type_name -> ypb.YsoOption
-	1175, // 293: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptions:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
+	1177, // 293: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptions:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
 	492,  // 294: ypb.YsoClassOptionsResponseWithVerbose.Options:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose
 	494,  // 295: ypb.YsoClassOptionsResponse.Options:type_name -> ypb.YsoClassGeneraterOptions
 	492,  // 296: ypb.YsoOptionsRequerstWithVerbose.Options:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose
@@ -96292,8 +96450,8 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	509,  // 302: ypb.HistoryHTTPFuzzerTasksResponse.Data:type_name -> ypb.HistoryHTTPFuzzerTaskDetail
 	734,  // 303: ypb.HistoryHTTPFuzzerTasksResponse.Pagination:type_name -> ypb.Paging
 	734,  // 304: ypb.QueryHistoryHTTPFuzzerTaskExParams.Pagination:type_name -> ypb.Paging
-	1176, // 305: ypb.WebShell.Headers:type_name -> ypb.WebShell.HeadersEntry
-	1177, // 306: ypb.WebShell.Posts:type_name -> ypb.WebShell.PostsEntry
+	1178, // 305: ypb.WebShell.Headers:type_name -> ypb.WebShell.HeadersEntry
+	1179, // 306: ypb.WebShell.Posts:type_name -> ypb.WebShell.PostsEntry
 	518,  // 307: ypb.WebShell.ShellOptions:type_name -> ypb.ShellOptions
 	2,    // 308: ypb.ShellGenerate.EncMode:type_name -> ypb.EncMode
 	1,    // 309: ypb.ShellGenerate.Script:type_name -> ypb.ShellScript
@@ -96301,8 +96459,8 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	734,  // 311: ypb.QueryWebShellsResponse.Pagination:type_name -> ypb.Paging
 	516,  // 312: ypb.QueryWebShellsResponse.Data:type_name -> ypb.WebShell
 	518,  // 313: ypb.UpdateWebShellRequest.ShellOptions:type_name -> ypb.ShellOptions
-	1178, // 314: ypb.UpdateWebShellRequest.Headers:type_name -> ypb.UpdateWebShellRequest.HeadersEntry
-	1179, // 315: ypb.UpdateWebShellRequest.Posts:type_name -> ypb.UpdateWebShellRequest.PostsEntry
+	1180, // 314: ypb.UpdateWebShellRequest.Headers:type_name -> ypb.UpdateWebShellRequest.HeadersEntry
+	1181, // 315: ypb.UpdateWebShellRequest.Posts:type_name -> ypb.UpdateWebShellRequest.PostsEntry
 	529,  // 316: ypb.QueryDNSLogByTokenResponse.Events:type_name -> ypb.DNSLogEvent
 	533,  // 317: ypb.AvailableLocalAddrResponse.Interfaces:type_name -> ypb.NetInterface
 	558,  // 318: ypb.ConfigGlobalReverseParams.ConnectParams:type_name -> ypb.GetTunnelServerExternalIPParams
@@ -96517,9 +96675,9 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	853,  // 527: ypb.ExportFingerprintRequest.Filter:type_name -> ypb.FingerprintFilter
 	734,  // 528: ypb.QuerySyntaxFlowRuleRequest.Pagination:type_name -> ypb.Paging
 	872,  // 529: ypb.QuerySyntaxFlowRuleRequest.Filter:type_name -> ypb.SyntaxFlowRuleFilter
-	1180, // 530: ypb.SyntaxFlowRule.AlertMsg:type_name -> ypb.SyntaxFlowRule.AlertMsgEntry
-	1181, // 531: ypb.AlertMessage.Extra:type_name -> ypb.AlertMessage.ExtraEntry
-	1182, // 532: ypb.SyntaxFlowRuleInput.AlertMsg:type_name -> ypb.SyntaxFlowRuleInput.AlertMsgEntry
+	1182, // 530: ypb.SyntaxFlowRule.AlertMsg:type_name -> ypb.SyntaxFlowRule.AlertMsgEntry
+	1183, // 531: ypb.AlertMessage.Extra:type_name -> ypb.AlertMessage.ExtraEntry
+	1184, // 532: ypb.SyntaxFlowRuleInput.AlertMsg:type_name -> ypb.SyntaxFlowRuleInput.AlertMsgEntry
 	874,  // 533: ypb.SSARiskDiffRequest.BaseLine:type_name -> ypb.SSARiskDiffItem
 	874,  // 534: ypb.SSARiskDiffRequest.Compare:type_name -> ypb.SSARiskDiffItem
 	930,  // 535: ypb.SSARiskDiffResponse.BaseRisk:type_name -> ypb.SSARisk
@@ -96770,1417 +96928,1420 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	1168, // 780: ypb.AICodingReviewResponse.Files:type_name -> ypb.AICodingReviewFile
 	1169, // 781: ypb.AICodingReviewResponse.Commits:type_name -> ypb.AICodingReviewCommit
 	1167, // 782: ypb.SaveAICodingReviewStateRequest.Review:type_name -> ypb.AICodingReviewRequest
-	464,  // 783: ypb.ExtractDataToFileRequest.DataEntry.value:type_name -> ypb.ExtractableData
-	493,  // 784: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry.value:type_name -> ypb.YsoClassOptionsResponseWithVerbose
-	870,  // 785: ypb.SyntaxFlowRule.AlertMsgEntry.value:type_name -> ypb.AlertMessage
-	870,  // 786: ypb.SyntaxFlowRuleInput.AlertMsgEntry.value:type_name -> ypb.AlertMessage
-	9,    // 787: ypb.Yak.Version:input_type -> ypb.Empty
-	811,  // 788: ypb.Yak.YakVersionAtLeast:input_type -> ypb.YakVersionAtLeastRequest
-	787,  // 789: ypb.Yak.Echo:input_type -> ypb.EchoRequest
-	789,  // 790: ypb.Yak.Handshake:input_type -> ypb.HandshakeRequest
-	9,    // 791: ypb.Yak.VerifySystemCertificate:input_type -> ypb.Empty
-	9,    // 792: ypb.Yak.InstallMITMCertificate:input_type -> ypb.Empty
-	776,  // 793: ypb.Yak.MITM:input_type -> ypb.MITMRequest
-	774,  // 794: ypb.Yak.SetMITMFilter:input_type -> ypb.SetMITMFilterRequest
-	9,    // 795: ypb.Yak.GetMITMFilter:input_type -> ypb.Empty
-	9,    // 796: ypb.Yak.ResetMITMFilter:input_type -> ypb.Empty
-	9,    // 797: ypb.Yak.DownloadMITMCert:input_type -> ypb.Empty
-	9,    // 798: ypb.Yak.DownloadMITMGMCert:input_type -> ypb.Empty
-	1027, // 799: ypb.Yak.WatchProcessConnection:input_type -> ypb.WatchProcessRequest
-	1031, // 800: ypb.Yak.MITMV2:input_type -> ypb.MITMV2Request
-	1085, // 801: ypb.Yak.GetMITMDiagnostics:input_type -> ypb.GetMITMDiagnosticsRequest
-	791,  // 802: ypb.Yak.OpenPort:input_type -> ypb.Input
-	794,  // 803: ypb.Yak.Exec:input_type -> ypb.ExecRequest
-	698,  // 804: ypb.Yak.QueryExecHistory:input_type -> ypb.ExecHistoryRequest
-	9,    // 805: ypb.Yak.RemoveExecHistory:input_type -> ypb.Empty
-	701,  // 806: ypb.Yak.SavePluginExecutionHistory:input_type -> ypb.SavePluginExecutionHistoryRequest
-	9,    // 807: ypb.Yak.GetPluginExecutionUsageRanking:input_type -> ypb.Empty
-	9,    // 808: ypb.Yak.LoadNucleiTemplates:input_type -> ypb.Empty
-	9,    // 809: ypb.Yak.AutoUpdateYakModule:input_type -> ypb.Empty
-	794,  // 810: ypb.Yak.ExecYakScript:input_type -> ypb.ExecRequest
-	13,   // 811: ypb.Yak.ExecBatchYakScript:input_type -> ypb.ExecBatchYakScriptRequest
-	9,    // 812: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:input_type -> ypb.Empty
-	430,  // 813: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	430,  // 814: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	431,  // 815: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
-	654,  // 816: ypb.Yak.QueryYakScript:input_type -> ypb.QueryYakScriptRequest
-	654,  // 817: ypb.Yak.QueryYakScriptByYakScriptName:input_type -> ypb.QueryYakScriptRequest
-	658,  // 818: ypb.Yak.SaveYakScript:input_type -> ypb.YakScript
-	12,   // 819: ypb.Yak.DeleteYakScript:input_type -> ypb.DeleteYakScriptRequest
-	15,   // 820: ypb.Yak.GetYakScriptById:input_type -> ypb.GetYakScriptByIdRequest
-	16,   // 821: ypb.Yak.GetYakScriptByName:input_type -> ypb.GetYakScriptByNameRequest
-	17,   // 822: ypb.Yak.GetYakScriptByOnlineID:input_type -> ypb.GetYakScriptByOnlineIDRequest
-	12,   // 823: ypb.Yak.IgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
-	12,   // 824: ypb.Yak.UnIgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
-	591,  // 825: ypb.Yak.ExportYakScript:input_type -> ypb.ExportYakScriptRequest
-	592,  // 826: ypb.Yak.ExportYakScriptStream:input_type -> ypb.ExportYakScriptStreamRequest
-	593,  // 827: ypb.Yak.ImportYakScriptStream:input_type -> ypb.ImportYakScriptStreamRequest
-	514,  // 828: ypb.Yak.ExecutePacketYakScript:input_type -> ypb.ExecutePacketYakScriptParams
-	515,  // 829: ypb.Yak.ExecuteBatchPacketYakScript:input_type -> ypb.ExecuteBatchPacketYakScriptParams
-	9,    // 830: ypb.Yak.GetYakScriptTags:input_type -> ypb.Empty
-	452,  // 831: ypb.Yak.QueryYakScriptLocalAndUser:input_type -> ypb.QueryYakScriptLocalAndUserRequest
-	454,  // 832: ypb.Yak.QueryYakScriptByOnlineGroup:input_type -> ypb.QueryYakScriptByOnlineGroupRequest
-	9,    // 833: ypb.Yak.QueryYakScriptLocalAll:input_type -> ypb.Empty
-	455,  // 834: ypb.Yak.QueryYakScriptByNames:input_type -> ypb.QueryYakScriptByNamesRequest
-	456,  // 835: ypb.Yak.QueryYakScriptByIsCore:input_type -> ypb.QueryYakScriptByIsCoreRequest
-	459,  // 836: ypb.Yak.QueryYakScriptRiskDetailByCWE:input_type -> ypb.QueryYakScriptRiskDetailByCWERequest
-	9,    // 837: ypb.Yak.YakScriptRiskTypeList:input_type -> ypb.Empty
-	660,  // 838: ypb.Yak.SaveNewYakScript:input_type -> ypb.SaveNewYakScriptRequest
-	661,  // 839: ypb.Yak.SaveYakScriptToOnline:input_type -> ypb.SaveYakScriptToOnlineRequest
-	664,  // 840: ypb.Yak.ExportLocalYakScript:input_type -> ypb.ExportLocalYakScriptRequest
-	664,  // 841: ypb.Yak.ExportLocalYakScriptStream:input_type -> ypb.ExportLocalYakScriptRequest
-	667,  // 842: ypb.Yak.ImportYakScript:input_type -> ypb.ImportYakScriptRequest
-	669,  // 843: ypb.Yak.SetYakScriptSkipUpdate:input_type -> ypb.SetYakScriptSkipUpdateRequest
-	654,  // 844: ypb.Yak.QueryYakScriptSkipUpdate:input_type -> ypb.QueryYakScriptRequest
-	671,  // 845: ypb.Yak.QueryYakScriptGroup:input_type -> ypb.QueryYakScriptGroupRequest
-	674,  // 846: ypb.Yak.SaveYakScriptGroup:input_type -> ypb.SaveYakScriptGroupRequest
-	675,  // 847: ypb.Yak.RenameYakScriptGroup:input_type -> ypb.RenameYakScriptGroupRequest
-	676,  // 848: ypb.Yak.DeleteYakScriptGroup:input_type -> ypb.DeleteYakScriptGroupRequest
-	654,  // 849: ypb.Yak.GetYakScriptGroup:input_type -> ypb.QueryYakScriptRequest
-	678,  // 850: ypb.Yak.ResetYakScriptGroup:input_type -> ypb.ResetYakScriptGroupRequest
-	679,  // 851: ypb.Yak.SetGroup:input_type -> ypb.SetGroupRequest
-	735,  // 852: ypb.Yak.GetHTTPFlowByHash:input_type -> ypb.GetHTTPFlowByHashRequest
-	736,  // 853: ypb.Yak.GetHTTPFlowById:input_type -> ypb.GetHTTPFlowByIdRequest
-	738,  // 854: ypb.Yak.GetHTTPFlowBodyById:input_type -> ypb.GetHTTPFlowBodyByIdRequest
-	737,  // 855: ypb.Yak.GetHTTPFlowByIds:input_type -> ypb.GetHTTPFlowByIdsRequest
-	740,  // 856: ypb.Yak.QueryHTTPFlows:input_type -> ypb.QueryHTTPFlowRequest
-	756,  // 857: ypb.Yak.DeleteHTTPFlows:input_type -> ypb.DeleteHTTPFlowRequest
-	478,  // 858: ypb.Yak.SetTagForHTTPFlow:input_type -> ypb.SetTagForHTTPFlowRequest
-	757,  // 859: ypb.Yak.QueryHTTPFlowsIds:input_type -> ypb.QueryHTTPFlowsIdsRequest
-	766,  // 860: ypb.Yak.HTTPFlowsFieldGroup:input_type -> ypb.HTTPFlowsFieldGroupRequest
-	768,  // 861: ypb.Yak.HTTPFlowsShare:input_type -> ypb.HTTPFlowsShareRequest
-	770,  // 862: ypb.Yak.HTTPFlowsExtract:input_type -> ypb.HTTPFlowsExtractRequest
-	799,  // 863: ypb.Yak.GetHTTPFlowBare:input_type -> ypb.HTTPFlowBareRequest
-	754,  // 864: ypb.Yak.ExportHTTPFlows:input_type -> ypb.ExportHTTPFlowsRequest
-	741,  // 865: ypb.Yak.HTTPFlowsToOnline:input_type -> ypb.HTTPFlowsToOnlineRequest
-	740,  // 866: ypb.Yak.QueryHTTPFlowsProcessNames:input_type -> ypb.QueryHTTPFlowRequest
-	742,  // 867: ypb.Yak.HTTPFlowsToOnlineBatch:input_type -> ypb.HTTPFlowsToOnlineBatchRequest
-	744,  // 868: ypb.Yak.HTTPFlowsFromOnline:input_type -> ypb.HTTPFlowsFromOnlineRequest
-	746,  // 869: ypb.Yak.BatchSetHTTPFlowIssueFields:input_type -> ypb.BatchSetHTTPFlowIssueFieldsRequest
-	748,  // 870: ypb.Yak.AnalyzeHTTPFlow:input_type -> ypb.AnalyzeHTTPFlowRequest
-	724,  // 871: ypb.Yak.ExtractUrl:input_type -> ypb.FuzzerRequest
-	508,  // 872: ypb.Yak.GetHistoryHTTPFuzzerTask:input_type -> ypb.GetHistoryHTTPFuzzerTaskRequest
-	9,    // 873: ypb.Yak.QueryHistoryHTTPFuzzerTask:input_type -> ypb.Empty
-	513,  // 874: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:input_type -> ypb.QueryHistoryHTTPFuzzerTaskExParams
-	484,  // 875: ypb.Yak.DeleteHistoryHTTPFuzzerTask:input_type -> ypb.DeleteHistoryHTTPFuzzerTaskRequest
-	1104, // 876: ypb.Yak.FetchHTTPPreviewResource:input_type -> ypb.HTTPPreviewResourceRequest
-	724,  // 877: ypb.Yak.HTTPFuzzer:input_type -> ypb.FuzzerRequest
-	720,  // 878: ypb.Yak.HTTPFuzzerSequence:input_type -> ypb.FuzzerRequests
-	722,  // 879: ypb.Yak.HTTPFuzzerGroup:input_type -> ypb.GroupHTTPFuzzerRequest
-	717,  // 880: ypb.Yak.PreloadHTTPFuzzerParams:input_type -> ypb.PreloadHTTPFuzzerParamsRequest
-	710,  // 881: ypb.Yak.RenderVariables:input_type -> ypb.RenderVariablesRequest
-	712,  // 882: ypb.Yak.MatchHTTPResponse:input_type -> ypb.MatchHTTPResponseParams
-	716,  // 883: ypb.Yak.ExtractHTTPResponse:input_type -> ypb.ExtractHTTPResponseParams
-	728,  // 884: ypb.Yak.RedirectRequest:input_type -> ypb.RedirectRequestParams
-	567,  // 885: ypb.Yak.HTTPRequestMutate:input_type -> ypb.HTTPRequestMutateParams
-	568,  // 886: ypb.Yak.HTTPResponseMutate:input_type -> ypb.HTTPResponseMutateParams
-	443,  // 887: ypb.Yak.FixUploadPacket:input_type -> ypb.FixUploadPacketRequest
-	443,  // 888: ypb.Yak.IsMultipartFormDataRequest:input_type -> ypb.FixUploadPacketRequest
-	373,  // 889: ypb.Yak.GenerateExtractRule:input_type -> ypb.GenerateExtractRuleRequest
-	372,  // 890: ypb.Yak.ExtractData:input_type -> ypb.ExtractDataRequest
-	801,  // 891: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:input_type -> ypb.ImportHTTPFuzzerTaskFromYamlRequest
-	803,  // 892: ypb.Yak.ExportHTTPFuzzerTaskToYaml:input_type -> ypb.ExportHTTPFuzzerTaskToYamlRequest
-	805,  // 893: ypb.Yak.RenderHTTPFuzzerPacket:input_type -> ypb.RenderHTTPFuzzerPacketRequest
-	363,  // 894: ypb.Yak.SaveFuzzerLabel:input_type -> ypb.SaveFuzzerLabelRequest
-	9,    // 895: ypb.Yak.QueryFuzzerLabel:input_type -> ypb.Empty
-	366,  // 896: ypb.Yak.DeleteFuzzerLabel:input_type -> ypb.DeleteFuzzerLabelRequest
-	367,  // 897: ypb.Yak.SaveFuzzerConfig:input_type -> ypb.SaveFuzzerConfigRequest
-	368,  // 898: ypb.Yak.QueryFuzzerConfig:input_type -> ypb.QueryFuzzerConfigRequest
-	371,  // 899: ypb.Yak.DeleteFuzzerConfig:input_type -> ypb.DeleteFuzzerConfigRequest
-	376,  // 900: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:input_type -> ypb.QueryHTTPFuzzerResponseByTaskIdRequest
-	380,  // 901: ypb.Yak.CreateWebsocketFuzzer:input_type -> ypb.ClientWebsocketRequest
-	378,  // 902: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.QueryWebsocketFlowByHTTPFlowWebsocketHashRequest
-	379,  // 903: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.DeleteWebsocketFlowByHTTPFlowWebsocketHashRequest
-	9,    // 904: ypb.Yak.DeleteWebsocketFlowAll:input_type -> ypb.Empty
-	731,  // 905: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:input_type -> ypb.FuzzerResponse
-	704,  // 906: ypb.Yak.StringFuzzer:input_type -> ypb.StringFuzzerRequest
-	706,  // 907: ypb.Yak.HTTPRequestAnalyzer:input_type -> ypb.HTTPRequestAnalysisMaterial
-	683,  // 908: ypb.Yak.CreateSnippet:input_type -> ypb.SnippetsRequest
-	684,  // 909: ypb.Yak.UpdateSnippet:input_type -> ypb.EditSnippetsRequest
-	685,  // 910: ypb.Yak.DeleteSnippets:input_type -> ypb.QuerySnippetsRequest
-	685,  // 911: ypb.Yak.QuerySnippets:input_type -> ypb.QuerySnippetsRequest
-	687,  // 912: ypb.Yak.Codec:input_type -> ypb.CodecRequest
-	689,  // 913: ypb.Yak.NewCodec:input_type -> ypb.CodecRequestFlow
-	9,    // 914: ypb.Yak.GetAllCodecMethods:input_type -> ypb.Empty
-	690,  // 915: ypb.Yak.SaveCodecFlow:input_type -> ypb.CustomizeCodecFlow
-	691,  // 916: ypb.Yak.UpdateCodecFlow:input_type -> ypb.UpdateCodecFlowRequest
-	692,  // 917: ypb.Yak.DeleteCodecFlow:input_type -> ypb.DeleteCodecFlowRequest
-	9,    // 918: ypb.Yak.GetAllCodecFlow:input_type -> ypb.Empty
-	255,  // 919: ypb.Yak.PacketPrettifyHelper:input_type -> ypb.PacketPrettifyHelperRequest
-	648,  // 920: ypb.Yak.QueryPayload:input_type -> ypb.QueryPayloadRequest
-	646,  // 921: ypb.Yak.QueryPayloadFromFile:input_type -> ypb.QueryPayloadFromFileRequest
-	636,  // 922: ypb.Yak.DeletePayloadByFolder:input_type -> ypb.NameRequest
-	644,  // 923: ypb.Yak.DeletePayloadByGroup:input_type -> ypb.DeletePayloadByGroupRequest
-	645,  // 924: ypb.Yak.DeletePayload:input_type -> ypb.DeletePayloadRequest
-	640,  // 925: ypb.Yak.SavePayload:input_type -> ypb.SavePayloadRequest
-	640,  // 926: ypb.Yak.SavePayloadStream:input_type -> ypb.SavePayloadRequest
-	640,  // 927: ypb.Yak.SavePayloadToFileStream:input_type -> ypb.SavePayloadRequest
-	640,  // 928: ypb.Yak.SaveLargePayloadToFileStream:input_type -> ypb.SavePayloadRequest
-	635,  // 929: ypb.Yak.RenamePayloadFolder:input_type -> ypb.RenameRequest
-	635,  // 930: ypb.Yak.RenamePayloadGroup:input_type -> ypb.RenameRequest
-	641,  // 931: ypb.Yak.UpdatePayload:input_type -> ypb.UpdatePayloadRequest
-	642,  // 932: ypb.Yak.UpdatePayloadToFile:input_type -> ypb.UpdatePayloadToFileRequest
-	643,  // 933: ypb.Yak.BackUpOrCopyPayloads:input_type -> ypb.BackUpOrCopyPayloadsRequest
-	9,    // 934: ypb.Yak.GetAllPayloadGroup:input_type -> ypb.Empty
-	639,  // 935: ypb.Yak.UpdateAllPayloadGroup:input_type -> ypb.UpdateAllPayloadGroupRequest
-	651,  // 936: ypb.Yak.GetAllPayload:input_type -> ypb.GetAllPayloadRequest
-	651,  // 937: ypb.Yak.GetAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
-	651,  // 938: ypb.Yak.ExportAllPayload:input_type -> ypb.GetAllPayloadRequest
-	651,  // 939: ypb.Yak.ExportAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
-	636,  // 940: ypb.Yak.CreatePayloadFolder:input_type -> ypb.NameRequest
-	636,  // 941: ypb.Yak.RemoveDuplicatePayloads:input_type -> ypb.NameRequest
-	636,  // 942: ypb.Yak.CoverPayloadGroupToDatabase:input_type -> ypb.NameRequest
-	636,  // 943: ypb.Yak.ConvertPayloadGroupToDatabase:input_type -> ypb.NameRequest
-	9,    // 944: ypb.Yak.MigratePayloads:input_type -> ypb.Empty
-	402,  // 945: ypb.Yak.ExportPayloadBatch:input_type -> ypb.ExportPayloadBatchRequest
-	403,  // 946: ypb.Yak.UploadPayloadToOnline:input_type -> ypb.UploadPayloadToOnlineRequest
-	404,  // 947: ypb.Yak.DownloadPayload:input_type -> ypb.DownloadPayloadRequest
-	407,  // 948: ypb.Yak.ExportPayloadDBAndFile:input_type -> ypb.ExportPayloadDBAndFileRequest
-	9,    // 949: ypb.Yak.GetYakitCompletionRaw:input_type -> ypb.Empty
-	631,  // 950: ypb.Yak.GetYakVMBuildInMethodCompletion:input_type -> ypb.GetYakVMBuildInMethodCompletionRequest
-	396,  // 951: ypb.Yak.StaticAnalyzeError:input_type -> ypb.StaticAnalyzeErrorRequest
-	397,  // 952: ypb.Yak.YaklangCompileAndFormat:input_type -> ypb.YaklangCompileAndFormatRequest
-	386,  // 953: ypb.Yak.YaklangLanguageSuggestion:input_type -> ypb.YaklangLanguageSuggestionRequest
-	386,  // 954: ypb.Yak.YaklangLanguageFind:input_type -> ypb.YaklangLanguageSuggestionRequest
-	929,  // 955: ypb.Yak.FuzzTagSuggestion:input_type -> ypb.FuzzTagSuggestionRequest
-	385,  // 956: ypb.Yak.YaklangInspectInformation:input_type -> ypb.YaklangInspectInformationRequest
-	395,  // 957: ypb.Yak.YaklangGetCliCodeFromDatabase:input_type -> ypb.YaklangGetCliCodeFromDatabaseRequest
-	791,  // 958: ypb.Yak.YaklangTerminal:input_type -> ypb.Input
-	625,  // 959: ypb.Yak.PortScan:input_type -> ypb.PortScanRequest
-	9,    // 960: ypb.Yak.ViewPortScanCode:input_type -> ypb.Empty
-	623,  // 961: ypb.Yak.SimpleDetect:input_type -> ypb.RecordPortScanRequest
-	623,  // 962: ypb.Yak.SaveCancelSimpleDetect:input_type -> ypb.RecordPortScanRequest
-	624,  // 963: ypb.Yak.SimpleDetectCreatReport:input_type -> ypb.CreatReportRequest
-	437,  // 964: ypb.Yak.QuerySimpleDetectUnfinishedTask:input_type -> ypb.QueryUnfinishedTaskRequest
-	441,  // 965: ypb.Yak.GetSimpleDetectRecordRequestById:input_type -> ypb.GetUnfinishedTaskDetailByIdRequest
-	438,  // 966: ypb.Yak.DeleteSimpleDetectUnfinishedTask:input_type -> ypb.DeleteUnfinishedTaskRequest
-	442,  // 967: ypb.Yak.RecoverSimpleDetectTask:input_type -> ypb.RecoverUnfinishedTaskRequest
-	9,    // 968: ypb.Yak.GetSimpleDetectUnfinishedTask:input_type -> ypb.Empty
-	430,  // 969: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	430,  // 970: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	431,  // 971: ypb.Yak.RecoverSimpleDetectUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
-	627,  // 972: ypb.Yak.QueryPorts:input_type -> ypb.QueryPortsRequest
-	626,  // 973: ypb.Yak.DeletePorts:input_type -> ypb.DeletePortsRequest
-	570,  // 974: ypb.Yak.QueryHosts:input_type -> ypb.QueryHostsRequest
-	571,  // 975: ypb.Yak.DeleteHosts:input_type -> ypb.DeleteHostsRequest
-	573,  // 976: ypb.Yak.QueryDomains:input_type -> ypb.QueryDomainsRequest
-	574,  // 977: ypb.Yak.DeleteDomains:input_type -> ypb.DeleteDomainsRequest
-	9,    // 978: ypb.Yak.QueryPortsGroup:input_type -> ypb.Empty
-	619,  // 979: ypb.Yak.UpdateFromYakitResource:input_type -> ypb.UpdateFromYakitResourceRequest
-	620,  // 980: ypb.Yak.UpdateFromGithub:input_type -> ypb.UpdateFromGithubRequest
-	607,  // 981: ypb.Yak.AddToMenu:input_type -> ypb.AddToMenuRequest
-	606,  // 982: ypb.Yak.RemoveFromMenu:input_type -> ypb.RemoveFromMenuRequest
-	605,  // 983: ypb.Yak.YakScriptIsInMenu:input_type -> ypb.YakScriptIsInMenuRequest
-	9,    // 984: ypb.Yak.GetAllMenuItem:input_type -> ypb.Empty
-	9,    // 985: ypb.Yak.DeleteAllMenuItem:input_type -> ypb.Empty
-	610,  // 986: ypb.Yak.ImportMenuItem:input_type -> ypb.ImportMenuItemRequest
-	9,    // 987: ypb.Yak.ExportMenuItem:input_type -> ypb.Empty
-	603,  // 988: ypb.Yak.GetMenuItemById:input_type -> ypb.GetMenuItemByIdRequest
-	599,  // 989: ypb.Yak.QueryGroupsByYakScriptId:input_type -> ypb.QueryGroupsByYakScriptIdRequest
-	608,  // 990: ypb.Yak.AddMenus:input_type -> ypb.AddMenuRequest
-	609,  // 991: ypb.Yak.QueryAllMenuItem:input_type -> ypb.QueryAllMenuItemRequest
-	609,  // 992: ypb.Yak.DeleteAllMenu:input_type -> ypb.QueryAllMenuItemRequest
-	612,  // 993: ypb.Yak.AddToNavigation:input_type -> ypb.AddToNavigationRequest
-	615,  // 994: ypb.Yak.GetAllNavigationItem:input_type -> ypb.GetAllNavigationRequest
-	615,  // 995: ypb.Yak.DeleteAllNavigation:input_type -> ypb.GetAllNavigationRequest
-	617,  // 996: ypb.Yak.AddOneNavigation:input_type -> ypb.AddOneNavigationRequest
-	618,  // 997: ypb.Yak.QueryNavigationGroups:input_type -> ypb.QueryNavigationGroupsRequest
-	597,  // 998: ypb.Yak.SaveMarkdownDocument:input_type -> ypb.SaveMarkdownDocumentRequest
-	596,  // 999: ypb.Yak.GetMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
-	596,  // 1000: ypb.Yak.DeleteMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
-	588,  // 1001: ypb.Yak.StartBasicCrawler:input_type -> ypb.StartBasicCrawlerRequest
-	9,    // 1002: ypb.Yak.ViewBasicCrawlerCode:input_type -> ypb.Empty
-	587,  // 1003: ypb.Yak.GenerateWebsiteTree:input_type -> ypb.GenerateWebsiteTreeRequest
-	584,  // 1004: ypb.Yak.QueryYakScriptExecResult:input_type -> ypb.QueryYakScriptExecResultRequest
-	9,    // 1005: ypb.Yak.QueryYakScriptNameInExecResult:input_type -> ypb.Empty
-	582,  // 1006: ypb.Yak.DeleteYakScriptExecResult:input_type -> ypb.DeleteYakScriptExecResultRequest
-	9,    // 1007: ypb.Yak.DeleteYakScriptExec:input_type -> ypb.Empty
-	566,  // 1008: ypb.Yak.StartBrute:input_type -> ypb.StartBruteParams
-	9,    // 1009: ypb.Yak.GetAvailableBruteTypes:input_type -> ypb.Empty
-	558,  // 1010: ypb.Yak.GetTunnelServerExternalIP:input_type -> ypb.GetTunnelServerExternalIPParams
-	556,  // 1011: ypb.Yak.VerifyTunnelServerDomain:input_type -> ypb.VerifyTunnelServerDomainParams
-	560,  // 1012: ypb.Yak.StartFacades:input_type -> ypb.StartFacadesParams
-	563,  // 1013: ypb.Yak.StartFacadesWithYsoObject:input_type -> ypb.StartFacadesWithYsoParams
-	561,  // 1014: ypb.Yak.ApplyClassToFacades:input_type -> ypb.ApplyClassToFacadesParamsWithVerbose
-	502,  // 1015: ypb.Yak.BytesToBase64:input_type -> ypb.BytesToBase64Request
-	534,  // 1016: ypb.Yak.ConfigGlobalReverse:input_type -> ypb.ConfigGlobalReverseParams
-	9,    // 1017: ypb.Yak.AvailableLocalAddr:input_type -> ypb.Empty
-	9,    // 1018: ypb.Yak.GetGlobalReverseServer:input_type -> ypb.Empty
-	539,  // 1019: ypb.Yak.QueryRisks:input_type -> ypb.QueryRisksRequest
-	536,  // 1020: ypb.Yak.QueryRisk:input_type -> ypb.QueryRiskRequest
-	535,  // 1021: ypb.Yak.DeleteRisk:input_type -> ypb.DeleteRiskRequest
-	9,    // 1022: ypb.Yak.QueryAvailableRiskType:input_type -> ypb.Empty
-	9,    // 1023: ypb.Yak.QueryAvailableRiskLevel:input_type -> ypb.Empty
-	9,    // 1024: ypb.Yak.QueryRiskTableStats:input_type -> ypb.Empty
-	9,    // 1025: ypb.Yak.ResetRiskTableStats:input_type -> ypb.Empty
-	9,    // 1026: ypb.Yak.QueryAvailableTarget:input_type -> ypb.Empty
-	541,  // 1027: ypb.Yak.QueryNewRisk:input_type -> ypb.QueryNewRiskRequest
-	547,  // 1028: ypb.Yak.NewRiskRead:input_type -> ypb.NewRiskReadRequest
-	548,  // 1029: ypb.Yak.UploadRiskToOnline:input_type -> ypb.UploadRiskToOnlineRequest
-	549,  // 1030: ypb.Yak.UploadRiskToOnlineBatch:input_type -> ypb.UploadRiskToOnlineBatchRequest
-	551,  // 1031: ypb.Yak.SetTagForRisk:input_type -> ypb.SetTagForRiskRequest
-	9,    // 1032: ypb.Yak.QueryRiskTags:input_type -> ypb.Empty
-	9,    // 1033: ypb.Yak.RiskFieldGroup:input_type -> ypb.Empty
-	548,  // 1034: ypb.Yak.RiskFeedbackToOnline:input_type -> ypb.UploadRiskToOnlineRequest
-	552,  // 1035: ypb.Yak.RisksFromOnline:input_type -> ypb.RisksFromOnlineRequest
-	554,  // 1036: ypb.Yak.BatchSetRiskTags:input_type -> ypb.BatchSetRiskTagsRequest
-	476,  // 1037: ypb.Yak.QueryReports:input_type -> ypb.QueryReportsRequest
-	473,  // 1038: ypb.Yak.QueryReport:input_type -> ypb.QueryReportRequest
-	474,  // 1039: ypb.Yak.DeleteReport:input_type -> ypb.DeleteReportRequest
-	9,    // 1040: ypb.Yak.QueryAvailableReportFrom:input_type -> ypb.Empty
-	581,  // 1041: ypb.Yak.DownloadReport:input_type -> ypb.DownloadReportRequest
-	9,    // 1042: ypb.Yak.GetAllYsoGadgetOptions:input_type -> ypb.Empty
-	496,  // 1043: ypb.Yak.GetAllYsoClassOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	496,  // 1044: ypb.Yak.GetAllYsoClassGeneraterOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	496,  // 1045: ypb.Yak.GenerateYsoCode:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	496,  // 1046: ypb.Yak.GenerateYsoBytes:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	498,  // 1047: ypb.Yak.YsoDump:input_type -> ypb.YsoBytesObject
-	516,  // 1048: ypb.Yak.CreateWebShell:input_type -> ypb.WebShell
-	524,  // 1049: ypb.Yak.DeleteWebShell:input_type -> ypb.DeleteWebShellRequest
-	516,  // 1050: ypb.Yak.UpdateWebShell:input_type -> ypb.WebShell
-	521,  // 1051: ypb.Yak.QueryWebShells:input_type -> ypb.QueryWebShellsRequest
-	519,  // 1052: ypb.Yak.Ping:input_type -> ypb.WebShellRequest
-	519,  // 1053: ypb.Yak.GetBasicInfo:input_type -> ypb.WebShellRequest
-	517,  // 1054: ypb.Yak.GenerateWebShell:input_type -> ypb.ShellGenerate
-	525,  // 1055: ypb.Yak.SetYakBridgeLogServer:input_type -> ypb.YakDNSLogBridgeAddr
-	9,    // 1056: ypb.Yak.GetCurrentYakBridgeLogServer:input_type -> ypb.Empty
-	525,  // 1057: ypb.Yak.RequireDNSLogDomain:input_type -> ypb.YakDNSLogBridgeAddr
-	526,  // 1058: ypb.Yak.RequireDNSLogDomainByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
-	527,  // 1059: ypb.Yak.QueryDNSLogByToken:input_type -> ypb.QueryDNSLogByTokenRequest
-	526,  // 1060: ypb.Yak.QueryDNSLogTokenByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
-	9,    // 1061: ypb.Yak.RequireICMPRandomLength:input_type -> ypb.Empty
-	504,  // 1062: ypb.Yak.QueryICMPTrigger:input_type -> ypb.QueryICMPTriggerRequest
-	9,    // 1063: ypb.Yak.RequireRandomPortToken:input_type -> ypb.Empty
-	482,  // 1064: ypb.Yak.QueryRandomPortTrigger:input_type -> ypb.QueryRandomPortTriggerRequest
-	9,    // 1065: ypb.Yak.QuerySupportedDnsLogPlatforms:input_type -> ypb.Empty
-	9,    // 1066: ypb.Yak.GetAvailableYakScriptTags:input_type -> ypb.Empty
-	9,    // 1067: ypb.Yak.ForceUpdateAvailableYakScriptTags:input_type -> ypb.Empty
-	468,  // 1068: ypb.Yak.ExecYakitPluginsByYakScriptFilter:input_type -> ypb.ExecYakitPluginsByYakScriptFilterRequest
-	469,  // 1069: ypb.Yak.GenerateYakCodeByPacket:input_type -> ypb.GenerateYakCodeByPacketRequest
-	470,  // 1070: ypb.Yak.GenerateCSRFPocByPacket:input_type -> ypb.GenerateCSRFPocByPacketRequest
-	9,    // 1071: ypb.Yak.ExportMITMReplacerRules:input_type -> ypb.Empty
-	466,  // 1072: ypb.Yak.ImportMITMReplacerRules:input_type -> ypb.ImportMITMReplacerRulesRequest
-	9,    // 1073: ypb.Yak.GetCurrentRules:input_type -> ypb.Empty
-	465,  // 1074: ypb.Yak.SetCurrentRules:input_type -> ypb.MITMContentReplacers
-	1035, // 1075: ypb.Yak.QueryMITMReplacerRules:input_type -> ypb.QueryMITMReplacerRulesRequest
-	9,    // 1076: ypb.Yak.DeduplicateMITMReplacerRules:input_type -> ypb.Empty
-	809,  // 1077: ypb.Yak.GenerateURL:input_type -> ypb.GenerateURLRequest
-	463,  // 1078: ypb.Yak.ExtractDataToFile:input_type -> ypb.ExtractDataToFileRequest
-	446,  // 1079: ypb.Yak.AutoDecode:input_type -> ypb.AutoDecodeRequest
-	9,    // 1080: ypb.Yak.GetSystemProxy:input_type -> ypb.Empty
-	428,  // 1081: ypb.Yak.SetSystemProxy:input_type -> ypb.SetSystemProxyRequest
-	424,  // 1082: ypb.Yak.GetKey:input_type -> ypb.GetKeyRequest
-	423,  // 1083: ypb.Yak.SetKey:input_type -> ypb.SetKeyRequest
-	424,  // 1084: ypb.Yak.DelKey:input_type -> ypb.GetKeyRequest
-	9,    // 1085: ypb.Yak.GetAllProcessEnvKey:input_type -> ypb.Empty
-	423,  // 1086: ypb.Yak.SetProcessEnvKey:input_type -> ypb.SetKeyRequest
-	424,  // 1087: ypb.Yak.GetProjectKey:input_type -> ypb.GetKeyRequest
-	423,  // 1088: ypb.Yak.SetProjectKey:input_type -> ypb.SetKeyRequest
-	9,    // 1089: ypb.Yak.GetOnlineProfile:input_type -> ypb.Empty
-	422,  // 1090: ypb.Yak.SetOnlineProfile:input_type -> ypb.OnlineProfile
-	411,  // 1091: ypb.Yak.DownloadOnlinePluginById:input_type -> ypb.DownloadOnlinePluginByIdRequest
-	412,  // 1092: ypb.Yak.DownloadOnlinePluginByIds:input_type -> ypb.DownloadOnlinePluginByIdsRequest
-	410,  // 1093: ypb.Yak.DownloadOnlinePluginAll:input_type -> ypb.DownloadOnlinePluginByTokenRequest
-	406,  // 1094: ypb.Yak.DeletePluginByUserID:input_type -> ypb.DeletePluginByUserIDRequest
-	9,    // 1095: ypb.Yak.DeleteAllLocalPlugins:input_type -> ypb.Empty
-	9,    // 1096: ypb.Yak.GetYakScriptTagsAndType:input_type -> ypb.Empty
-	408,  // 1097: ypb.Yak.DeleteLocalPluginsByWhere:input_type -> ypb.DeleteLocalPluginsByWhereRequest
-	415,  // 1098: ypb.Yak.DownloadOnlinePluginByScriptNames:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
-	413,  // 1099: ypb.Yak.DownloadOnlinePlugins:input_type -> ypb.DownloadOnlinePluginsRequest
-	413,  // 1100: ypb.Yak.DownloadOnlinePluginBatch:input_type -> ypb.DownloadOnlinePluginsRequest
-	415,  // 1101: ypb.Yak.DownloadOnlinePluginByPluginName:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
-	418,  // 1102: ypb.Yak.DownloadOnlinePluginByUUID:input_type -> ypb.DownloadOnlinePluginByUUIDRequest
-	419,  // 1103: ypb.Yak.QueryOnlinePlugins:input_type -> ypb.QueryOnlinePluginsRequest
-	383,  // 1104: ypb.Yak.ExecPacketScan:input_type -> ypb.ExecPacketScanRequest
-	9,    // 1105: ypb.Yak.GetEngineDefaultProxy:input_type -> ypb.Empty
-	382,  // 1106: ypb.Yak.SetEngineDefaultProxy:input_type -> ypb.DefaultProxyResult
-	9,    // 1107: ypb.Yak.GetMachineID:input_type -> ypb.Empty
-	9,    // 1108: ypb.Yak.GetLicense:input_type -> ypb.Empty
-	797,  // 1109: ypb.Yak.CheckLicense:input_type -> ypb.CheckLicenseRequest
-	358,  // 1110: ypb.Yak.GetRequestBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
-	358,  // 1111: ypb.Yak.GetResponseBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
-	357,  // 1112: ypb.Yak.GetHTTPPacketBody:input_type -> ypb.GetHTTPPacketBodyRequest
-	359,  // 1113: ypb.Yak.EncodeHTTPPacketContent:input_type -> ypb.EncodeHTTPPacketContentRequest
-	355,  // 1114: ypb.Yak.RegisterFacadesHTTP:input_type -> ypb.RegisterFacadesHTTPRequest
-	354,  // 1115: ypb.Yak.ResetAndInvalidUserData:input_type -> ypb.ResetAndInvalidUserDataRequest
-	351,  // 1116: ypb.Yak.CreateYaklangShell:input_type -> ypb.YaklangShellRequest
-	350,  // 1117: ypb.Yak.AttachCombinedOutput:input_type -> ypb.AttachCombinedOutputRequest
-	9,    // 1118: ypb.Yak.IsPrivilegedForNetRaw:input_type -> ypb.Empty
-	9,    // 1119: ypb.Yak.PromotePermissionForUserPcap:input_type -> ypb.Empty
-	344,  // 1120: ypb.Yak.SetCurrentProject:input_type -> ypb.SetCurrentProjectRequest
-	9,    // 1121: ypb.Yak.GetCurrentProject:input_type -> ypb.Empty
-	345,  // 1122: ypb.Yak.GetCurrentProjectEx:input_type -> ypb.GetCurrentProjectExRequest
-	341,  // 1123: ypb.Yak.GetProjects:input_type -> ypb.GetProjectsRequest
-	339,  // 1124: ypb.Yak.NewProject:input_type -> ypb.NewProjectRequest
-	339,  // 1125: ypb.Yak.UpdateProject:input_type -> ypb.NewProjectRequest
-	338,  // 1126: ypb.Yak.IsProjectNameValid:input_type -> ypb.IsProjectNameValidRequest
-	337,  // 1127: ypb.Yak.RemoveProject:input_type -> ypb.RemoveProjectRequest
-	346,  // 1128: ypb.Yak.DeleteProject:input_type -> ypb.DeleteProjectRequest
-	9,    // 1129: ypb.Yak.GetDefaultProject:input_type -> ypb.Empty
-	347,  // 1130: ypb.Yak.GetDefaultProjectEx:input_type -> ypb.GetDefaultProjectExRequest
-	348,  // 1131: ypb.Yak.QueryProjectDetail:input_type -> ypb.QueryProjectDetailRequest
-	9,    // 1132: ypb.Yak.GetTemporaryProject:input_type -> ypb.Empty
-	349,  // 1133: ypb.Yak.GetTemporaryProjectEx:input_type -> ypb.GetTemporaryProjectExRequest
-	1148, // 1134: ypb.Yak.SaveTemporaryProjectAsProject:input_type -> ypb.SaveTemporaryProjectAsProjectRequest
-	333,  // 1135: ypb.Yak.ExportProject:input_type -> ypb.ExportProjectRequest
-	335,  // 1136: ypb.Yak.ImportProject:input_type -> ypb.ImportProjectRequest
-	9,    // 1137: ypb.Yak.MigrateLegacyDatabase:input_type -> ypb.Empty
-	323,  // 1138: ypb.Yak.QueryMITMRuleExtractedData:input_type -> ypb.QueryMITMRuleExtractedDataRequest
-	330,  // 1139: ypb.Yak.QueryMITMExtractedAggregate:input_type -> ypb.QueryMITMExtractedAggregateRequest
-	325,  // 1140: ypb.Yak.ExportMITMRuleExtractedData:input_type -> ypb.ExportMITMRuleExtractedDataRequest
-	327,  // 1141: ypb.Yak.DeleteMITMRuleExtractedData:input_type -> ypb.DeleteMITMRuleExtractedDataRequest
-	328,  // 1142: ypb.Yak.DeduplicateMITMRuleExtractedData:input_type -> ypb.DeduplicateMITMRuleExtractedDataRequest
-	307,  // 1143: ypb.Yak.ImportChaosMakerRules:input_type -> ypb.ImportChaosMakerRulesRequest
-	315,  // 1144: ypb.Yak.QueryChaosMakerRule:input_type -> ypb.QueryChaosMakerRuleRequest
-	314,  // 1145: ypb.Yak.DeleteChaosMakerRuleByID:input_type -> ypb.DeleteChaosMakerRuleByIDRequest
-	311,  // 1146: ypb.Yak.ExecuteChaosMakerRule:input_type -> ypb.ExecuteChaosMakerRuleRequest
-	309,  // 1147: ypb.Yak.IsRemoteAddrAvailable:input_type -> ypb.IsRemoteAddrAvailableRequest
-	309,  // 1148: ypb.Yak.ConnectVulinboxAgent:input_type -> ypb.IsRemoteAddrAvailableRequest
-	275,  // 1149: ypb.Yak.GetRegisteredVulinboxAgent:input_type -> ypb.GetRegisteredAgentRequest
-	274,  // 1150: ypb.Yak.DisconnectVulinboxAgent:input_type -> ypb.DisconnectVulinboxAgentRequest
-	320,  // 1151: ypb.Yak.IsCVEDatabaseReady:input_type -> ypb.IsCVEDatabaseReadyRequest
-	318,  // 1152: ypb.Yak.UpdateCVEDatabase:input_type -> ypb.UpdateCVEDatabaseRequest
-	317,  // 1153: ypb.Yak.ExportsProfileDatabase:input_type -> ypb.ExportsProfileDatabaseRequest
-	316,  // 1154: ypb.Yak.ImportsProfileDatabase:input_type -> ypb.ImportsProfileDatabaseRequest
-	300,  // 1155: ypb.Yak.QueryCVE:input_type -> ypb.QueryCVERequest
-	299,  // 1156: ypb.Yak.GetCVE:input_type -> ypb.GetCVERequest
-	305,  // 1157: ypb.Yak.SaveTextToTemporalFile:input_type -> ypb.SaveTextToTemporalFileRequest
-	297,  // 1158: ypb.Yak.IsScrecorderReady:input_type -> ypb.IsScrecorderReadyRequest
-	296,  // 1159: ypb.Yak.InstallScrecorder:input_type -> ypb.InstallScrecorderRequest
-	295,  // 1160: ypb.Yak.StartScrecorder:input_type -> ypb.StartScrecorderRequest
-	290,  // 1161: ypb.Yak.QueryScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
-	290,  // 1162: ypb.Yak.DeleteScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
-	291,  // 1163: ypb.Yak.UploadScreenRecorders:input_type -> ypb.UploadScreenRecorderRequest
-	292,  // 1164: ypb.Yak.GetOneScreenRecorders:input_type -> ypb.GetOneScreenRecorderRequest
-	293,  // 1165: ypb.Yak.UpdateScreenRecorders:input_type -> ypb.UpdateScreenRecorderRequest
-	280,  // 1166: ypb.Yak.IsVulinboxReady:input_type -> ypb.IsVulinboxReadyRequest
-	282,  // 1167: ypb.Yak.InstallVulinbox:input_type -> ypb.InstallVulinboxRequest
-	283,  // 1168: ypb.Yak.StartVulinbox:input_type -> ypb.StartVulinboxRequest
-	284,  // 1169: ypb.Yak.GenQualityInspectionReport:input_type -> ypb.GenQualityInspectionReportRequest
-	288,  // 1170: ypb.Yak.HTTPRequestBuilder:input_type -> ypb.HTTPRequestBuilderParams
-	285,  // 1171: ypb.Yak.DebugPlugin:input_type -> ypb.DebugPluginRequest
-	277,  // 1172: ypb.Yak.SmokingEvaluatePlugin:input_type -> ypb.SmokingEvaluatePluginRequest
-	807,  // 1173: ypb.Yak.SmokingEvaluatePluginBatch:input_type -> ypb.SmokingEvaluatePluginBatchRequest
-	9,    // 1174: ypb.Yak.GetSystemDefaultDnsServers:input_type -> ypb.Empty
-	272,  // 1175: ypb.Yak.DiagnoseNetwork:input_type -> ypb.DiagnoseNetworkRequest
-	257,  // 1176: ypb.Yak.DiagnoseNetworkDNS:input_type -> ypb.DiagnoseNetworkDNSRequest
-	814,  // 1177: ypb.Yak.TraceRoute:input_type -> ypb.TraceRouteRequest
-	259,  // 1178: ypb.Yak.GetGlobalNetworkConfig:input_type -> ypb.GetGlobalNetworkConfigRequest
-	262,  // 1179: ypb.Yak.SetGlobalNetworkConfig:input_type -> ypb.GlobalNetworkConfig
-	258,  // 1180: ypb.Yak.ResetGlobalNetworkConfig:input_type -> ypb.ResetGlobalNetworkConfigRequest
-	9,    // 1181: ypb.Yak.GetGlobalProxyRulesConfig:input_type -> ypb.Empty
-	269,  // 1182: ypb.Yak.SetGlobalProxyRulesConfig:input_type -> ypb.SetGlobalProxyRulesConfigRequest
-	265,  // 1183: ypb.Yak.CheckProxyAlive:input_type -> ypb.CheckProxyAliveRequest
-	260,  // 1184: ypb.Yak.ValidP12PassWord:input_type -> ypb.ValidP12PassWordRequest
-	251,  // 1185: ypb.Yak.RequestYakURL:input_type -> ypb.RequestYakURLParams
-	1099, // 1186: ypb.Yak.ExecuteBrowserExtensionTask:input_type -> ypb.BrowserExtensionTaskRequest
-	832,  // 1187: ypb.Yak.ReadFile:input_type -> ypb.ReadFileRequest
-	9,    // 1188: ypb.Yak.GetCHeadersDir:input_type -> ypb.Empty
-	9,    // 1189: ypb.Yak.ListCHeaders:input_type -> ypb.Empty
-	837,  // 1190: ypb.Yak.ListCHeaderEntries:input_type -> ypb.ListCHeaderEntriesRequest
-	840,  // 1191: ypb.Yak.ImportCHeaderPack:input_type -> ypb.ImportCHeaderPackRequest
-	841,  // 1192: ypb.Yak.DeleteCHeaderPack:input_type -> ypb.DeleteCHeaderPackRequest
-	842,  // 1193: ypb.Yak.PreviewCHeaderFile:input_type -> ypb.PreviewCHeaderFileRequest
-	844,  // 1194: ypb.Yak.DownloadOfficialCHeaders:input_type -> ypb.DownloadOfficialCHeadersRequest
-	237,  // 1195: ypb.Yak.GetPcapMetadata:input_type -> ypb.PcapMetadataRequest
-	248,  // 1196: ypb.Yak.PcapX:input_type -> ypb.PcapXRequest
-	247,  // 1197: ypb.Yak.QueryTrafficSession:input_type -> ypb.QueryTrafficSessionRequest
-	239,  // 1198: ypb.Yak.QueryTrafficPacket:input_type -> ypb.QueryTrafficPacketRequest
-	240,  // 1199: ypb.Yak.QueryTrafficTCPReassembled:input_type -> ypb.QueryTrafficTCPReassembledRequest
-	812,  // 1200: ypb.Yak.ParseTraffic:input_type -> ypb.ParseTrafficRequest
-	1121, // 1201: ypb.Yak.ImportPCAPFile:input_type -> ypb.ImportPCAPFileRequest
-	1124, // 1202: ypb.Yak.QueryPCAPDatabase:input_type -> ypb.QueryPCAPDatabaseRequest
-	1128, // 1203: ypb.Yak.QueryPCAPPackets:input_type -> ypb.QueryPCAPPacketsRequest
-	1135, // 1204: ypb.Yak.GetPCAPPacketDetail:input_type -> ypb.GetPCAPPacketDetailRequest
-	1137, // 1205: ypb.Yak.ReadPCAPBytes:input_type -> ypb.ReadPCAPBytesRequest
-	1139, // 1206: ypb.Yak.ExportPCAPData:input_type -> ypb.ExportPCAPDataRequest
-	1141, // 1207: ypb.Yak.DeletePCAPDatabase:input_type -> ypb.DeletePCAPDatabaseRequest
-	235,  // 1208: ypb.Yak.DuplexConnection:input_type -> ypb.DuplexConnectionRequest
-	234,  // 1209: ypb.Yak.HybridScan:input_type -> ypb.HybridScanRequest
-	228,  // 1210: ypb.Yak.QueryHybridScanTask:input_type -> ypb.QueryHybridScanTaskRequest
-	225,  // 1211: ypb.Yak.DeleteHybridScanTask:input_type -> ypb.DeleteHybridScanTaskRequest
-	222,  // 1212: ypb.Yak.GetSpaceEngineStatus:input_type -> ypb.GetSpaceEngineStatusRequest
-	221,  // 1213: ypb.Yak.GetSpaceEngineAccountStatus:input_type -> ypb.GetSpaceEngineAccountStatusRequest
-	271,  // 1214: ypb.Yak.GetSpaceEngineAccountStatusV2:input_type -> ypb.ThirdPartyApplicationConfig
-	224,  // 1215: ypb.Yak.FetchPortAssetFromSpaceEngine:input_type -> ypb.FetchPortAssetFromSpaceEngineRequest
-	816,  // 1216: ypb.Yak.EvaluateExpression:input_type -> ypb.EvaluateExpressionRequest
-	818,  // 1217: ypb.Yak.EvaluateMultiExpression:input_type -> ypb.EvaluateMultiExpressionRequest
-	9,    // 1218: ypb.Yak.GetThirdPartyAppConfigTemplate:input_type -> ypb.Empty
-	9,    // 1219: ypb.Yak.CheckHahValidAiConfig:input_type -> ypb.Empty
-	1001, // 1220: ypb.Yak.ListAiModel:input_type -> ypb.ListAiModelRequest
-	1004, // 1221: ypb.Yak.AIConfigHealthCheck:input_type -> ypb.AIConfigHealthCheckRequest
-	1006, // 1222: ypb.Yak.ProbeReasoningEffort:input_type -> ypb.ProbeReasoningEffortRequest
-	1115, // 1223: ypb.Yak.ProbeModelVision:input_type -> ypb.ProbeModelVisionRequest
-	9,    // 1224: ypb.Yak.GetAIGlobalConfig:input_type -> ypb.Empty
-	1017, // 1225: ypb.Yak.SetAIGlobalConfig:input_type -> ypb.AIGlobalConfig
-	9,    // 1226: ypb.Yak.ListAIProviders:input_type -> ypb.Empty
-	1010, // 1227: ypb.Yak.QueryAIProvider:input_type -> ypb.QueryAIProvidersRequest
-	1013, // 1228: ypb.Yak.UpsertAIProvider:input_type -> ypb.UpsertAIProviderRequest
-	1015, // 1229: ypb.Yak.DeleteAIProvider:input_type -> ypb.DeleteAIProviderRequest
-	9,    // 1230: ypb.Yak.GetAIThirdPartyAppConfigTemplate:input_type -> ypb.Empty
-	823,  // 1231: ypb.Yak.GetApiKeyByOnline:input_type -> ypb.GetApiKeyByOnlineRequest
-	825,  // 1232: ypb.Yak.UpdateApiKey:input_type -> ypb.UpdateApiKeyRequest
-	826,  // 1233: ypb.Yak.GetFingerprint:input_type -> ypb.GetFingerprintRequest
-	828,  // 1234: ypb.Yak.AddFingerprint:input_type -> ypb.AddFingerprintRequest
-	830,  // 1235: ypb.Yak.ModifyFingerprint:input_type -> ypb.ModifyFingerprintRequest
-	854,  // 1236: ypb.Yak.QueryFingerprint:input_type -> ypb.QueryFingerprintRequest
-	856,  // 1237: ypb.Yak.DeleteFingerprint:input_type -> ypb.DeleteFingerprintRequest
-	858,  // 1238: ypb.Yak.UpdateFingerprint:input_type -> ypb.UpdateFingerprintRequest
-	857,  // 1239: ypb.Yak.CreateFingerprint:input_type -> ypb.CreateFingerprintRequest
-	9,    // 1240: ypb.Yak.RecoverBuiltinFingerprint:input_type -> ypb.Empty
-	859,  // 1241: ypb.Yak.CreateFingerprintGroup:input_type -> ypb.FingerprintGroup
-	9,    // 1242: ypb.Yak.GetAllFingerprintGroup:input_type -> ypb.Empty
-	861,  // 1243: ypb.Yak.RenameFingerprintGroup:input_type -> ypb.RenameFingerprintGroupRequest
-	862,  // 1244: ypb.Yak.DeleteFingerprintGroup:input_type -> ypb.DeleteFingerprintGroupRequest
-	863,  // 1245: ypb.Yak.BatchUpdateFingerprintToGroup:input_type -> ypb.BatchUpdateFingerprintToGroupRequest
-	864,  // 1246: ypb.Yak.GetFingerprintGroupSetByFilter:input_type -> ypb.GetFingerprintGroupSetRequest
-	865,  // 1247: ypb.Yak.ExportFingerprint:input_type -> ypb.ExportFingerprintRequest
-	866,  // 1248: ypb.Yak.ImportFingerprint:input_type -> ypb.ImportFingerprintRequest
-	846,  // 1249: ypb.Yak.GetReverseShellProgramList:input_type -> ypb.GetReverseShellProgramListRequest
-	848,  // 1250: ypb.Yak.GenerateReverseShellCommand:input_type -> ypb.GenerateReverseShellCommandRequest
-	868,  // 1251: ypb.Yak.QuerySyntaxFlowRule:input_type -> ypb.QuerySyntaxFlowRuleRequest
-	883,  // 1252: ypb.Yak.CreateSyntaxFlowRule:input_type -> ypb.CreateSyntaxFlowRuleRequest
-	883,  // 1253: ypb.Yak.CreateSyntaxFlowRuleEx:input_type -> ypb.CreateSyntaxFlowRuleRequest
-	885,  // 1254: ypb.Yak.UpdateSyntaxFlowRule:input_type -> ypb.UpdateSyntaxFlowRuleRequest
-	885,  // 1255: ypb.Yak.UpdateSyntaxFlowRuleEx:input_type -> ypb.UpdateSyntaxFlowRuleRequest
-	888,  // 1256: ypb.Yak.DeleteSyntaxFlowRule:input_type -> ypb.DeleteSyntaxFlowRuleRequest
-	889,  // 1257: ypb.Yak.CheckSyntaxFlowRuleUpdate:input_type -> ypb.CheckSyntaxFlowRuleUpdateRequest
-	891,  // 1258: ypb.Yak.ApplySyntaxFlowRuleUpdate:input_type -> ypb.ApplySyntaxFlowRuleUpdateRequest
-	895,  // 1259: ypb.Yak.QuerySyntaxFlowRuleGroup:input_type -> ypb.QuerySyntaxFlowRuleGroupRequest
-	902,  // 1260: ypb.Yak.DeleteSyntaxFlowRuleGroup:input_type -> ypb.DeleteSyntaxFlowRuleGroupRequest
-	897,  // 1261: ypb.Yak.CreateSyntaxFlowRuleGroup:input_type -> ypb.CreateSyntaxFlowGroupRequest
-	898,  // 1262: ypb.Yak.UpdateSyntaxFlowRuleGroup:input_type -> ypb.UpdateSyntaxFlowRuleGroupRequest
-	899,  // 1263: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:input_type -> ypb.UpdateSyntaxFlowRuleAndGroupRequest
-	900,  // 1264: ypb.Yak.QuerySyntaxFlowSameGroup:input_type -> ypb.QuerySyntaxFlowSameGroupRequest
-	903,  // 1265: ypb.Yak.SyntaxFlowRuleToOnline:input_type -> ypb.SyntaxFlowRuleToOnlineRequest
-	905,  // 1266: ypb.Yak.DownloadSyntaxFlowRule:input_type -> ypb.DownloadSyntaxFlowRuleRequest
-	906,  // 1267: ypb.Yak.SyntaxFlowScan:input_type -> ypb.SyntaxFlowScanRequest
-	907,  // 1268: ypb.Yak.QuerySyntaxFlowScanTask:input_type -> ypb.QuerySyntaxFlowScanTaskRequest
-	911,  // 1269: ypb.Yak.DeleteSyntaxFlowScanTask:input_type -> ypb.DeleteSyntaxFlowScanTaskRequest
-	915,  // 1270: ypb.Yak.QuerySyntaxFlowResult:input_type -> ypb.QuerySyntaxFlowResultRequest
-	918,  // 1271: ypb.Yak.DeleteSyntaxFlowResult:input_type -> ypb.DeleteSyntaxFlowResultRequest
-	879,  // 1272: ypb.Yak.QuerySSAPrograms:input_type -> ypb.QuerySSAProgramRequest
-	880,  // 1273: ypb.Yak.UpdateSSAProgram:input_type -> ypb.UpdateSSAProgramRequest
-	881,  // 1274: ypb.Yak.DeleteSSAPrograms:input_type -> ypb.DeleteSSAProgramRequest
-	932,  // 1275: ypb.Yak.QuerySSARisks:input_type -> ypb.QuerySSARisksRequest
-	934,  // 1276: ypb.Yak.QueryNewSSARisks:input_type -> ypb.QueryNewSSARisksRequest
-	936,  // 1277: ypb.Yak.DeleteSSARisks:input_type -> ypb.DeleteSSARisksRequest
-	937,  // 1278: ypb.Yak.UpdateSSARiskTags:input_type -> ypb.UpdateSSARiskTagsRequest
-	9,    // 1279: ypb.Yak.GetSSARiskFieldGroup:input_type -> ypb.Empty
-	938,  // 1280: ypb.Yak.GetSSARiskFieldGroupEx:input_type -> ypb.GetSSARiskFieldGroupRequest
-	940,  // 1281: ypb.Yak.NewSSARiskRead:input_type -> ypb.NewSSARiskReadRequest
-	942,  // 1282: ypb.Yak.ExportSSARisk:input_type -> ypb.ExportSSARiskRequest
-	944,  // 1283: ypb.Yak.ImportSSARisk:input_type -> ypb.ImportSSARiskRequest
-	875,  // 1284: ypb.Yak.SSARiskDiff:input_type -> ypb.SSARiskDiffRequest
-	949,  // 1285: ypb.Yak.CreateSSARiskDisposals:input_type -> ypb.CreateSSARiskDisposalsRequest
-	951,  // 1286: ypb.Yak.QuerySSARiskDisposals:input_type -> ypb.QuerySSARiskDisposalsRequest
-	953,  // 1287: ypb.Yak.UpdateSSARiskDisposals:input_type -> ypb.UpdateSSARiskDisposalsRequest
-	955,  // 1288: ypb.Yak.DeleteSSARiskDisposals:input_type -> ypb.DeleteSSARiskDisposalsRequest
-	957,  // 1289: ypb.Yak.GetSSARiskDisposal:input_type -> ypb.GetSSARiskDisposalRequest
-	946,  // 1290: ypb.Yak.SSARiskFeedbackToOnline:input_type -> ypb.SSARiskFeedbackToOnlineRequest
-	1041, // 1291: ypb.Yak.GenerateSSAReport:input_type -> ypb.GenerateSSAReportRequest
-	1048, // 1292: ypb.Yak.CreateSSAProject:input_type -> ypb.CreateSSAProjectRequest
-	1050, // 1293: ypb.Yak.UpdateSSAProject:input_type -> ypb.UpdateSSAProjectRequest
-	1052, // 1294: ypb.Yak.DeleteSSAProject:input_type -> ypb.DeleteSSAProjectRequest
-	1054, // 1295: ypb.Yak.QuerySSAProject:input_type -> ypb.QuerySSAProjectRequest
-	1056, // 1296: ypb.Yak.MigrateSSAProject:input_type -> ypb.MigrateSSAProjectRequest
-	1058, // 1297: ypb.Yak.GetSSAWorkbenchDashboard:input_type -> ypb.GetSSAWorkbenchDashboardRequest
-	9,    // 1298: ypb.Yak.GetAllPluginEnv:input_type -> ypb.Empty
-	920,  // 1299: ypb.Yak.QueryPluginEnv:input_type -> ypb.QueryPluginEnvRequest
-	921,  // 1300: ypb.Yak.CreatePluginEnv:input_type -> ypb.PluginEnvData
-	921,  // 1301: ypb.Yak.SetPluginEnv:input_type -> ypb.PluginEnvData
-	922,  // 1302: ypb.Yak.DeletePluginEnv:input_type -> ypb.DeletePluginEnvRequest
-	923,  // 1303: ypb.Yak.GetAllFuzztagInfo:input_type -> ypb.GetAllFuzztagInfoRequest
-	927,  // 1304: ypb.Yak.GenerateFuzztag:input_type -> ypb.GenerateFuzztagRequest
-	959,  // 1305: ypb.Yak.ExportSyntaxFlows:input_type -> ypb.ExportSyntaxFlowsRequest
-	960,  // 1306: ypb.Yak.ImportSyntaxFlows:input_type -> ypb.ImportSyntaxFlowsRequest
-	962,  // 1307: ypb.Yak.CreateHotPatchTemplate:input_type -> ypb.HotPatchTemplate
-	965,  // 1308: ypb.Yak.DeleteHotPatchTemplate:input_type -> ypb.DeleteHotPatchTemplateRequest
-	964,  // 1309: ypb.Yak.UpdateHotPatchTemplate:input_type -> ypb.UpdateHotPatchTemplateRequest
-	963,  // 1310: ypb.Yak.QueryHotPatchTemplate:input_type -> ypb.HotPatchTemplateRequest
-	970,  // 1311: ypb.Yak.QueryHotPatchTemplateList:input_type -> ypb.QueryHotPatchTemplateListRequest
-	9,    // 1312: ypb.Yak.GetHotPatchTemplateTags:input_type -> ypb.Empty
-	9,    // 1313: ypb.Yak.GetGlobalHotPatchConfig:input_type -> ypb.Empty
-	975,  // 1314: ypb.Yak.SetGlobalHotPatchConfig:input_type -> ypb.SetGlobalHotPatchConfigRequest
-	9,    // 1315: ypb.Yak.ResetGlobalHotPatchConfig:input_type -> ypb.Empty
-	976,  // 1316: ypb.Yak.GroupTableColumn:input_type -> ypb.GroupTableColumnRequest
-	978,  // 1317: ypb.Yak.UploadHotPatchTemplateToOnline:input_type -> ypb.UploadHotPatchTemplateToOnlineRequest
-	979,  // 1318: ypb.Yak.DownloadHotPatchTemplate:input_type -> ypb.DownloadHotPatchTemplateRequest
-	980,  // 1319: ypb.Yak.ExportHotPatchTemplateStream:input_type -> ypb.ExportHotPatchTemplateStreamRequest
-	981,  // 1320: ypb.Yak.ImportHotPatchTemplateStream:input_type -> ypb.ImportHotPatchTemplateStreamRequest
-	774,  // 1321: ypb.Yak.SetMITMHijackFilter:input_type -> ypb.SetMITMFilterRequest
-	9,    // 1322: ypb.Yak.GetMITMHijackFilter:input_type -> ypb.Empty
-	9,    // 1323: ypb.Yak.ResetMITMHijackFilter:input_type -> ypb.Empty
-	982,  // 1324: ypb.Yak.ExportHTTPFlowStream:input_type -> ypb.ExportHTTPFlowStreamRequest
-	984,  // 1325: ypb.Yak.ImportHTTPFlowStream:input_type -> ypb.ImportHTTPFlowStreamRequest
-	989,  // 1326: ypb.Yak.CreateNote:input_type -> ypb.CreateNoteRequest
-	991,  // 1327: ypb.Yak.UpdateNote:input_type -> ypb.UpdateNoteRequest
-	992,  // 1328: ypb.Yak.DeleteNote:input_type -> ypb.DeleteNoteRequest
-	993,  // 1329: ypb.Yak.QueryNote:input_type -> ypb.QueryNoteRequest
-	995,  // 1330: ypb.Yak.SearchNoteContent:input_type -> ypb.SearchNoteContentRequest
-	997,  // 1331: ypb.Yak.ImportNote:input_type -> ypb.ImportNoteRequest
-	999,  // 1332: ypb.Yak.ExportNote:input_type -> ypb.ExportNoteRequest
-	152,  // 1333: ypb.Yak.StartAIReAct:input_type -> ypb.AIInputEvent
-	1107, // 1334: ypb.Yak.ReadAIImage:input_type -> ypb.AIImageRequest
-	152,  // 1335: ypb.Yak.StartAITask:input_type -> ypb.AIInputEvent
-	164,  // 1336: ypb.Yak.QueryAITask:input_type -> ypb.AITaskQueryRequest
-	166,  // 1337: ypb.Yak.DeleteAITask:input_type -> ypb.AITaskDeleteRequest
-	161,  // 1338: ypb.Yak.QueryAIEvent:input_type -> ypb.AIEventQueryRequest
-	163,  // 1339: ypb.Yak.DeleteAIEvent:input_type -> ypb.AIEventDeleteRequest
-	172,  // 1340: ypb.Yak.QueryAISession:input_type -> ypb.QueryAISessionRequest
-	174,  // 1341: ypb.Yak.QueryAICommandRuleHit:input_type -> ypb.QueryAICommandRuleHitRequest
-	177,  // 1342: ypb.Yak.UpdateAISessionTitle:input_type -> ypb.UpdateAISessionTitleRequest
-	178,  // 1343: ypb.Yak.UpdateAISessionIMMeta:input_type -> ypb.UpdateAISessionIMMetaRequest
-	181,  // 1344: ypb.Yak.DeleteAISession:input_type -> ypb.DeleteAISessionRequest
-	167,  // 1345: ypb.Yak.GetRandomAIMaterials:input_type -> ypb.GetRandomAIMaterialsRequest
-	206,  // 1346: ypb.Yak.ExportAILogs:input_type -> ypb.ExportAILogsRequest
-	185,  // 1347: ypb.Yak.CreateAIReActSchedule:input_type -> ypb.CreateAIReActScheduleRequest
-	186,  // 1348: ypb.Yak.UpdateAIReActSchedule:input_type -> ypb.UpdateAIReActScheduleRequest
-	187,  // 1349: ypb.Yak.DeleteAIReActSchedule:input_type -> ypb.DeleteAIReActScheduleRequest
-	188,  // 1350: ypb.Yak.GetAIReActSchedule:input_type -> ypb.GetAIReActScheduleRequest
-	190,  // 1351: ypb.Yak.QueryAIReActSchedules:input_type -> ypb.QueryAIReActSchedulesRequest
-	192,  // 1352: ypb.Yak.SetAIReActScheduleEnabled:input_type -> ypb.SetAIReActScheduleEnabledRequest
-	193,  // 1353: ypb.Yak.PreviewAIReActScheduleTimes:input_type -> ypb.PreviewAIReActScheduleTimesRequest
-	195,  // 1354: ypb.Yak.RunAIReActScheduleNow:input_type -> ypb.RunAIReActScheduleNowRequest
-	210,  // 1355: ypb.Yak.CreateAIMemoryEntity:input_type -> ypb.CreateAIMemoryEntityRequest
-	211,  // 1356: ypb.Yak.UpdateAIMemoryEntity:input_type -> ypb.AIMemoryEntity
-	216,  // 1357: ypb.Yak.DeleteAIMemoryEntity:input_type -> ypb.DeleteAIMemoryEntityRequest
-	215,  // 1358: ypb.Yak.GetAIMemoryEntity:input_type -> ypb.GetAIMemoryEntityRequest
-	213,  // 1359: ypb.Yak.QueryAIMemoryEntity:input_type -> ypb.QueryAIMemoryEntityRequest
-	217,  // 1360: ypb.Yak.CountAIMemoryEntityTags:input_type -> ypb.CountAIMemoryEntityTagsRequest
-	154,  // 1361: ypb.Yak.StartAITriage:input_type -> ypb.AITriageInputEvent
-	197,  // 1362: ypb.Yak.CreateAIForge:input_type -> ypb.AIForge
-	197,  // 1363: ypb.Yak.UpdateAIForge:input_type -> ypb.AIForge
-	196,  // 1364: ypb.Yak.DeleteAIForge:input_type -> ypb.AIForgeFilter
-	198,  // 1365: ypb.Yak.QueryAIForge:input_type -> ypb.QueryAIForgeRequest
-	202,  // 1366: ypb.Yak.GetAIForge:input_type -> ypb.GetAIForgeRequest
-	200,  // 1367: ypb.Yak.ExportAIForge:input_type -> ypb.ExportAIForgeRequest
-	201,  // 1368: ypb.Yak.ImportAIForge:input_type -> ypb.ImportAIForgeRequest
-	204,  // 1369: ypb.Yak.QueryAIFocus:input_type -> ypb.QueryAIFocusRequest
-	219,  // 1370: ypb.Yak.StartMcpServer:input_type -> ypb.StartMcpServerRequest
-	9,    // 1371: ypb.Yak.GetToolSetList:input_type -> ypb.Empty
-	147,  // 1372: ypb.Yak.GetAIToolList:input_type -> ypb.GetAIToolListRequest
-	1109, // 1373: ypb.Yak.QueryAITool:input_type -> ypb.QueryAIToolRequest
-	141,  // 1374: ypb.Yak.DeleteAITool:input_type -> ypb.DeleteAIToolRequest
-	138,  // 1375: ypb.Yak.SaveAITool:input_type -> ypb.SaveAIToolRequest
-	138,  // 1376: ypb.Yak.SaveAIToolV2:input_type -> ypb.SaveAIToolRequest
-	140,  // 1377: ypb.Yak.UpdateAITool:input_type -> ypb.UpdateAIToolRequest
-	142,  // 1378: ypb.Yak.ToggleAIToolFavorite:input_type -> ypb.ToggleAIToolFavoriteRequest
-	136,  // 1379: ypb.Yak.AIToolGenerateMetadata:input_type -> ypb.AIToolGenerateMetadataRequest
-	148,  // 1380: ypb.Yak.ExportAITool:input_type -> ypb.ExportAIToolRequest
-	149,  // 1381: ypb.Yak.ImportAITool:input_type -> ypb.ImportAIToolRequest
-	9,    // 1382: ypb.Yak.IsLlamaServerReady:input_type -> ypb.Empty
-	1019, // 1383: ypb.Yak.IsLocalModelReady:input_type -> ypb.IsLocalModelReadyRequest
-	1021, // 1384: ypb.Yak.InstallLlamaServer:input_type -> ypb.InstallLlamaServerRequest
-	1022, // 1385: ypb.Yak.StartLocalModel:input_type -> ypb.StartLocalModelRequest
-	86,   // 1386: ypb.Yak.StopLocalModel:input_type -> ypb.StopLocalModelRequest
-	1023, // 1387: ypb.Yak.DownloadLocalModel:input_type -> ypb.DownloadLocalModelRequest
-	9,    // 1388: ypb.Yak.GetSupportedLocalModels:input_type -> ypb.Empty
-	84,   // 1389: ypb.Yak.AddLocalModel:input_type -> ypb.AddLocalModelRequest
-	85,   // 1390: ypb.Yak.DeleteLocalModel:input_type -> ypb.DeleteLocalModelRequest
-	83,   // 1391: ypb.Yak.UpdateLocalModel:input_type -> ypb.UpdateLocalModelRequest
-	9,    // 1392: ypb.Yak.GetAllStartedLocalModels:input_type -> ypb.Empty
-	82,   // 1393: ypb.Yak.ClearAllModels:input_type -> ypb.ClearAllModelsRequest
-	130,  // 1394: ypb.Yak.IsSearchVectorDatabaseReady:input_type -> ypb.IsSearchVectorDatabaseReadyRequest
-	132,  // 1395: ypb.Yak.InitSearchVectorDatabase:input_type -> ypb.InitSearchVectorDatabaseRequest
-	9,    // 1396: ypb.Yak.GetAllVectorStoreCollections:input_type -> ypb.Empty
-	127,  // 1397: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:input_type -> ypb.GetAllVectorStoreCollectionsWithFilterRequest
-	117,  // 1398: ypb.Yak.DeleteSearchVectorDatabase:input_type -> ypb.DeleteSearchVectorDatabaseRequest
-	126,  // 1399: ypb.Yak.UpdateVectorStoreCollection:input_type -> ypb.UpdateVectorStoreCollectionRequest
-	120,  // 1400: ypb.Yak.ListVectorStoreEntries:input_type -> ypb.ListVectorStoreEntriesRequest
-	121,  // 1401: ypb.Yak.CreateVectorStoreEntry:input_type -> ypb.CreateVectorStoreEntryRequest
-	124,  // 1402: ypb.Yak.GetDocumentByVectorStoreEntryID:input_type -> ypb.GetDocumentByVectorStoreEntryIDRequest
-	9,    // 1403: ypb.Yak.ListThirdPartyBinary:input_type -> ypb.Empty
-	90,   // 1404: ypb.Yak.InstallThirdPartyBinary:input_type -> ypb.InstallThirdPartyBinaryRequest
-	91,   // 1405: ypb.Yak.UninstallThirdPartyBinary:input_type -> ypb.UninstallThirdPartyBinaryRequest
-	92,   // 1406: ypb.Yak.IsThirdPartyBinaryReady:input_type -> ypb.IsThirdPartyBinaryReadyRequest
-	94,   // 1407: ypb.Yak.StartThirdPartyBinary:input_type -> ypb.StartThirdPartyBinaryRequest
-	1038, // 1408: ypb.Yak.PluginTrace:input_type -> ypb.PluginTraceRequest
-	9,    // 1409: ypb.Yak.GetKnowledgeBaseNameList:input_type -> ypb.Empty
-	102,  // 1410: ypb.Yak.GetKnowledgeBase:input_type -> ypb.GetKnowledgeBaseRequest
-	1112, // 1411: ypb.Yak.QueryKnowledgeBase:input_type -> ypb.QueryKnowledgeBaseRequest
-	9,    // 1412: ypb.Yak.GetKnowledgeBaseTypeList:input_type -> ypb.Empty
-	116,  // 1413: ypb.Yak.DeleteKnowledgeBase:input_type -> ypb.DeleteKnowledgeBaseRequest
-	105,  // 1414: ypb.Yak.CreateKnowledgeBase:input_type -> ypb.CreateKnowledgeBaseRequest
-	43,   // 1415: ypb.Yak.CreateKnowledgeBaseV2:input_type -> ypb.CreateKnowledgeBaseV2Request
-	106,  // 1416: ypb.Yak.UpdateKnowledgeBase:input_type -> ypb.UpdateKnowledgeBaseRequest
-	107,  // 1417: ypb.Yak.DeleteKnowledgeBaseEntry:input_type -> ypb.DeleteKnowledgeBaseEntryRequest
-	113,  // 1418: ypb.Yak.CreateKnowledgeBaseEntry:input_type -> ypb.CreateKnowledgeBaseEntryRequest
-	114,  // 1419: ypb.Yak.UpdateKnowledgeBaseEntry:input_type -> ypb.UpdateKnowledgeBaseEntryRequest
-	109,  // 1420: ypb.Yak.SearchKnowledgeBaseEntry:input_type -> ypb.SearchKnowledgeBaseEntryRequest
-	110,  // 1421: ypb.Yak.QueryKnowledgeBaseByAI:input_type -> ypb.QueryKnowledgeBaseByAIRequest
-	98,   // 1422: ypb.Yak.BuildVectorIndexForKnowledgeBase:input_type -> ypb.BuildVectorIndexForKnowledgeBaseRequest
-	97,   // 1423: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:input_type -> ypb.BuildVectorIndexForKnowledgeBaseEntryRequest
-	95,   // 1424: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:input_type -> ypb.GenerateQuestionIndexForKnowledgeBaseRequest
-	9,    // 1425: ypb.Yak.ListEntityRepository:input_type -> ypb.Empty
-	68,   // 1426: ypb.Yak.QueryEntity:input_type -> ypb.QueryEntityRequest
-	66,   // 1427: ypb.Yak.CreateEntity:input_type -> ypb.Entity
-	66,   // 1428: ypb.Yak.UpdateEntity:input_type -> ypb.Entity
-	70,   // 1429: ypb.Yak.DeleteEntity:input_type -> ypb.DeleteEntityRequest
-	73,   // 1430: ypb.Yak.QueryRelationship:input_type -> ypb.QueryRelationshipRequest
-	71,   // 1431: ypb.Yak.CreateRelationship:input_type -> ypb.Relationship
-	71,   // 1432: ypb.Yak.UpdateRelationship:input_type -> ypb.Relationship
-	75,   // 1433: ypb.Yak.DeleteRelationship:input_type -> ypb.DeleteRelationshipRequest
-	76,   // 1434: ypb.Yak.QuerySubERM:input_type -> ypb.QuerySubERMRequest
-	78,   // 1435: ypb.Yak.GenerateERMDot:input_type -> ypb.GenerateERMDotRequest
-	45,   // 1436: ypb.Yak.ExportKnowledgeBase:input_type -> ypb.ExportKnowledgeBaseRequest
-	46,   // 1437: ypb.Yak.ImportKnowledgeBase:input_type -> ypb.ImportKnowledgeBaseRequest
-	50,   // 1438: ypb.Yak.AddMCPServer:input_type -> ypb.AddMCPServerRequest
-	51,   // 1439: ypb.Yak.DeleteMCPServer:input_type -> ypb.DeleteMCPServerRequest
-	52,   // 1440: ypb.Yak.UpdateMCPServer:input_type -> ypb.UpdateMCPServerRequest
-	54,   // 1441: ypb.Yak.GetAllMCPServers:input_type -> ypb.GetAllMCPServersRequest
-	53,   // 1442: ypb.Yak.UpdateMCPServerToolConfig:input_type -> ypb.UpdateMCPServerToolConfigRequest
-	60,   // 1443: ypb.Yak.GetMCPToolList:input_type -> ypb.GetMCPToolListRequest
-	63,   // 1444: ypb.Yak.GetMCPToolDetail:input_type -> ypb.GetMCPToolDetailRequest
-	62,   // 1445: ypb.Yak.SetMCPToolEnabled:input_type -> ypb.SetMCPToolEnabledRequest
-	1072, // 1446: ypb.Yak.QueryMCPToolCallHistory:input_type -> ypb.QueryMCPToolCallHistoryRequest
-	1076, // 1447: ypb.Yak.GetMCPToolCallHistoryDetail:input_type -> ypb.GetMCPToolCallHistoryDetailRequest
-	1077, // 1448: ypb.Yak.DeleteMCPToolCallHistory:input_type -> ypb.DeleteMCPToolCallHistoryRequest
-	48,   // 1449: ypb.Yak.RAGCollectionSearch:input_type -> ypb.RAGCollectionSearchRequest
-	42,   // 1450: ypb.Yak.DownloadRAGs:input_type -> ypb.DownloadRAGsRequest
-	20,   // 1451: ypb.Yak.SaveIMBot:input_type -> ypb.SaveIMBotRequest
-	22,   // 1452: ypb.Yak.ListIMBots:input_type -> ypb.ListIMBotRequest
-	24,   // 1453: ypb.Yak.DeleteIMBot:input_type -> ypb.DeleteIMBotRequest
-	26,   // 1454: ypb.Yak.TestIMBot:input_type -> ypb.TestIMBotRequest
-	28,   // 1455: ypb.Yak.StartIMOnboarding:input_type -> ypb.StartIMOnboardingRequest
-	31,   // 1456: ypb.Yak.StartIMControl:input_type -> ypb.StartIMControlRequest
-	33,   // 1457: ypb.Yak.StopIMControl:input_type -> ypb.StopIMControlRequest
-	35,   // 1458: ypb.Yak.SubscribeIMControlState:input_type -> ypb.SubscribeIMControlStateRequest
-	40,   // 1459: ypb.Yak.UpdateIMControlConfig:input_type -> ypb.UpdateIMControlConfigRequest
-	1068, // 1460: ypb.Yak.SubscribeHTTPFlows:input_type -> ypb.SubscribeHTTPFlowsRequest
-	9,    // 1461: ypb.Yak.GetAIReActRecommendedSkills:input_type -> ypb.Empty
-	1080, // 1462: ypb.Yak.UpdateAIReActRecommendedSkill:input_type -> ypb.UpdateAIReActRecommendedSkillRequest
-	1081, // 1463: ypb.Yak.ResetAIReActRecommendedSkill:input_type -> ypb.ResetAIReActRecommendedSkillRequest
-	1090, // 1464: ypb.Yak.QueryContextMenuActions:input_type -> ypb.QueryContextMenuActionsRequest
-	1093, // 1465: ypb.Yak.SetContextMenuActionBinding:input_type -> ypb.SetContextMenuActionBindingRequest
-	1094, // 1466: ypb.Yak.ExecuteContextMenuAction:input_type -> ypb.ExecuteContextMenuActionRequest
-	1097, // 1467: ypb.Yak.UploadToTemporaryFile:input_type -> ypb.UploadToTemporaryFileRequest
-	1102, // 1468: ypb.Yak.GetAISessionCurrentResources:input_type -> ypb.GetAISessionCurrentResourcesRequest
-	1167, // 1469: ypb.Yak.GetAICodingReviewState:input_type -> ypb.AICodingReviewRequest
-	1172, // 1470: ypb.Yak.SaveAICodingReviewState:input_type -> ypb.SaveAICodingReviewStateRequest
-	1167, // 1471: ypb.Yak.GetAICodingReview:input_type -> ypb.AICodingReviewRequest
-	1155, // 1472: ypb.Yak.CreateAICodingWorkspace:input_type -> ypb.CreateAICodingWorkspaceRequest
-	1156, // 1473: ypb.Yak.UpdateAICodingWorkspace:input_type -> ypb.UpdateAICodingWorkspaceRequest
-	1158, // 1474: ypb.Yak.GetAICodingWorkspace:input_type -> ypb.AICodingWorkspaceRequest
-	9,    // 1475: ypb.Yak.QueryAICodingWorkspaces:input_type -> ypb.Empty
-	1158, // 1476: ypb.Yak.ListAICodingWorktrees:input_type -> ypb.AICodingWorkspaceRequest
-	1161, // 1477: ypb.Yak.GetAICodingWorktree:input_type -> ypb.GetAICodingWorktreeRequest
-	1166, // 1478: ypb.Yak.DeleteAICodingWorktree:input_type -> ypb.DeleteAICodingWorktreeRequest
-	1158, // 1479: ypb.Yak.ListAICodingBranches:input_type -> ypb.AICodingWorkspaceRequest
-	1158, // 1480: ypb.Yak.ListAICodingSessions:input_type -> ypb.AICodingWorkspaceRequest
-	1117, // 1481: ypb.Yak.GetAIModelContext:input_type -> ypb.GetAIModelContextRequest
-	1118, // 1482: ypb.Yak.SetAIModelContext:input_type -> ypb.SetAIModelContextRequest
-	1143, // 1483: ypb.Yak.CreateAIWorkSpace:input_type -> ypb.AIWorkSpace
-	1143, // 1484: ypb.Yak.UpdateAIWorkSpace:input_type -> ypb.AIWorkSpace
-	1147, // 1485: ypb.Yak.DeleteAIWorkSpace:input_type -> ypb.DeleteAIWorkSpaceRequest
-	1145, // 1486: ypb.Yak.QueryAIWorkSpace:input_type -> ypb.QueryAIWorkSpaceRequest
-	1149, // 1487: ypb.Yak.MoveAISessionWorkSpace:input_type -> ypb.MoveAISessionWorkSpaceRequest
-	10,   // 1488: ypb.Yak.Version:output_type -> ypb.VersionResponse
-	11,   // 1489: ypb.Yak.YakVersionAtLeast:output_type -> ypb.GeneralResponse
-	788,  // 1490: ypb.Yak.Echo:output_type -> ypb.EchoResposne
-	790,  // 1491: ypb.Yak.Handshake:output_type -> ypb.HandshakeResponse
-	18,   // 1492: ypb.Yak.VerifySystemCertificate:output_type -> ypb.VerifySystemCertificateResponse
-	11,   // 1493: ypb.Yak.InstallMITMCertificate:output_type -> ypb.GeneralResponse
-	783,  // 1494: ypb.Yak.MITM:output_type -> ypb.MITMResponse
-	775,  // 1495: ypb.Yak.SetMITMFilter:output_type -> ypb.SetMITMFilterResponse
-	774,  // 1496: ypb.Yak.GetMITMFilter:output_type -> ypb.SetMITMFilterRequest
-	774,  // 1497: ypb.Yak.ResetMITMFilter:output_type -> ypb.SetMITMFilterRequest
-	486,  // 1498: ypb.Yak.DownloadMITMCert:output_type -> ypb.MITMCert
-	486,  // 1499: ypb.Yak.DownloadMITMGMCert:output_type -> ypb.MITMCert
-	1030, // 1500: ypb.Yak.WatchProcessConnection:output_type -> ypb.WatchProcessResponse
-	1032, // 1501: ypb.Yak.MITMV2:output_type -> ypb.MITMV2Response
-	1086, // 1502: ypb.Yak.GetMITMDiagnostics:output_type -> ypb.GetMITMDiagnosticsResponse
-	792,  // 1503: ypb.Yak.OpenPort:output_type -> ypb.Output
-	795,  // 1504: ypb.Yak.Exec:output_type -> ypb.ExecResult
-	699,  // 1505: ypb.Yak.QueryExecHistory:output_type -> ypb.ExecHistoryRecordResponse
-	9,    // 1506: ypb.Yak.RemoveExecHistory:output_type -> ypb.Empty
-	9,    // 1507: ypb.Yak.SavePluginExecutionHistory:output_type -> ypb.Empty
-	702,  // 1508: ypb.Yak.GetPluginExecutionUsageRanking:output_type -> ypb.PluginExecutionUsageRankingResponse
-	9,    // 1509: ypb.Yak.LoadNucleiTemplates:output_type -> ypb.Empty
-	795,  // 1510: ypb.Yak.AutoUpdateYakModule:output_type -> ypb.ExecResult
-	795,  // 1511: ypb.Yak.ExecYakScript:output_type -> ypb.ExecResult
-	14,   // 1512: ypb.Yak.ExecBatchYakScript:output_type -> ypb.ExecBatchYakScriptResult
-	434,  // 1513: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:output_type -> ypb.GetExecBatchYakScriptUnfinishedTaskResponse
-	13,   // 1514: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
-	13,   // 1515: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
-	14,   // 1516: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:output_type -> ypb.ExecBatchYakScriptResult
-	656,  // 1517: ypb.Yak.QueryYakScript:output_type -> ypb.QueryYakScriptResponse
-	658,  // 1518: ypb.Yak.QueryYakScriptByYakScriptName:output_type -> ypb.YakScript
-	658,  // 1519: ypb.Yak.SaveYakScript:output_type -> ypb.YakScript
-	9,    // 1520: ypb.Yak.DeleteYakScript:output_type -> ypb.Empty
-	658,  // 1521: ypb.Yak.GetYakScriptById:output_type -> ypb.YakScript
-	658,  // 1522: ypb.Yak.GetYakScriptByName:output_type -> ypb.YakScript
-	658,  // 1523: ypb.Yak.GetYakScriptByOnlineID:output_type -> ypb.YakScript
-	9,    // 1524: ypb.Yak.IgnoreYakScript:output_type -> ypb.Empty
-	9,    // 1525: ypb.Yak.UnIgnoreYakScript:output_type -> ypb.Empty
-	594,  // 1526: ypb.Yak.ExportYakScript:output_type -> ypb.ExportYakScriptResponse
-	795,  // 1527: ypb.Yak.ExportYakScriptStream:output_type -> ypb.ExecResult
-	795,  // 1528: ypb.Yak.ImportYakScriptStream:output_type -> ypb.ExecResult
-	795,  // 1529: ypb.Yak.ExecutePacketYakScript:output_type -> ypb.ExecResult
-	14,   // 1530: ypb.Yak.ExecuteBatchPacketYakScript:output_type -> ypb.ExecBatchYakScriptResult
-	450,  // 1531: ypb.Yak.GetYakScriptTags:output_type -> ypb.GetYakScriptTagsResponse
-	453,  // 1532: ypb.Yak.QueryYakScriptLocalAndUser:output_type -> ypb.QueryYakScriptLocalAndUserResponse
-	453,  // 1533: ypb.Yak.QueryYakScriptByOnlineGroup:output_type -> ypb.QueryYakScriptLocalAndUserResponse
-	453,  // 1534: ypb.Yak.QueryYakScriptLocalAll:output_type -> ypb.QueryYakScriptLocalAndUserResponse
-	457,  // 1535: ypb.Yak.QueryYakScriptByNames:output_type -> ypb.QueryYakScriptByNamesResponse
-	458,  // 1536: ypb.Yak.QueryYakScriptByIsCore:output_type -> ypb.QueryYakScriptByIsCoreResponse
-	460,  // 1537: ypb.Yak.QueryYakScriptRiskDetailByCWE:output_type -> ypb.QueryYakScriptRiskDetailByCWEResponse
-	461,  // 1538: ypb.Yak.YakScriptRiskTypeList:output_type -> ypb.YakScriptRiskTypeListResponse
-	658,  // 1539: ypb.Yak.SaveNewYakScript:output_type -> ypb.YakScript
-	662,  // 1540: ypb.Yak.SaveYakScriptToOnline:output_type -> ypb.SaveYakScriptToOnlineResponse
-	665,  // 1541: ypb.Yak.ExportLocalYakScript:output_type -> ypb.ExportLocalYakScriptResponse
-	666,  // 1542: ypb.Yak.ExportLocalYakScriptStream:output_type -> ypb.ExportYakScriptLocalResponse
-	668,  // 1543: ypb.Yak.ImportYakScript:output_type -> ypb.ImportYakScriptResult
-	9,    // 1544: ypb.Yak.SetYakScriptSkipUpdate:output_type -> ypb.Empty
-	670,  // 1545: ypb.Yak.QueryYakScriptSkipUpdate:output_type -> ypb.QueryYakScriptSkipUpdateResponse
-	672,  // 1546: ypb.Yak.QueryYakScriptGroup:output_type -> ypb.QueryYakScriptGroupResponse
-	9,    // 1547: ypb.Yak.SaveYakScriptGroup:output_type -> ypb.Empty
-	9,    // 1548: ypb.Yak.RenameYakScriptGroup:output_type -> ypb.Empty
-	9,    // 1549: ypb.Yak.DeleteYakScriptGroup:output_type -> ypb.Empty
-	677,  // 1550: ypb.Yak.GetYakScriptGroup:output_type -> ypb.GetYakScriptGroupResponse
-	9,    // 1551: ypb.Yak.ResetYakScriptGroup:output_type -> ypb.Empty
-	9,    // 1552: ypb.Yak.SetGroup:output_type -> ypb.Empty
-	761,  // 1553: ypb.Yak.GetHTTPFlowByHash:output_type -> ypb.HTTPFlow
-	761,  // 1554: ypb.Yak.GetHTTPFlowById:output_type -> ypb.HTTPFlow
-	764,  // 1555: ypb.Yak.GetHTTPFlowBodyById:output_type -> ypb.GetHTTPFlowBodyByIdResponse
-	760,  // 1556: ypb.Yak.GetHTTPFlowByIds:output_type -> ypb.HTTPFlows
-	765,  // 1557: ypb.Yak.QueryHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
-	9,    // 1558: ypb.Yak.DeleteHTTPFlows:output_type -> ypb.Empty
-	9,    // 1559: ypb.Yak.SetTagForHTTPFlow:output_type -> ypb.Empty
-	758,  // 1560: ypb.Yak.QueryHTTPFlowsIds:output_type -> ypb.QueryHTTPFlowsIdsResponse
-	767,  // 1561: ypb.Yak.HTTPFlowsFieldGroup:output_type -> ypb.HTTPFlowsFieldGroupResponse
-	769,  // 1562: ypb.Yak.HTTPFlowsShare:output_type -> ypb.HTTPFlowsShareResponse
-	9,    // 1563: ypb.Yak.HTTPFlowsExtract:output_type -> ypb.Empty
-	800,  // 1564: ypb.Yak.GetHTTPFlowBare:output_type -> ypb.HTTPFlowBareResponse
-	765,  // 1565: ypb.Yak.ExportHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
-	9,    // 1566: ypb.Yak.HTTPFlowsToOnline:output_type -> ypb.Empty
-	755,  // 1567: ypb.Yak.QueryHTTPFlowsProcessNames:output_type -> ypb.QueryHTTPFlowsProcessNamesResponse
-	743,  // 1568: ypb.Yak.HTTPFlowsToOnlineBatch:output_type -> ypb.HTTPFlowsToOnlineBatchResponse
-	745,  // 1569: ypb.Yak.HTTPFlowsFromOnline:output_type -> ypb.HTTPFlowsFromOnlineProgress
-	747,  // 1570: ypb.Yak.BatchSetHTTPFlowIssueFields:output_type -> ypb.BatchSetHTTPFlowIssueFieldsResponse
-	751,  // 1571: ypb.Yak.AnalyzeHTTPFlow:output_type -> ypb.AnalyzeHTTPFlowResponse
-	729,  // 1572: ypb.Yak.ExtractUrl:output_type -> ypb.ExtractedUrl
-	509,  // 1573: ypb.Yak.GetHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTaskDetail
-	511,  // 1574: ypb.Yak.QueryHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTasks
-	512,  // 1575: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:output_type -> ypb.HistoryHTTPFuzzerTasksResponse
-	9,    // 1576: ypb.Yak.DeleteHistoryHTTPFuzzerTask:output_type -> ypb.Empty
-	1105, // 1577: ypb.Yak.FetchHTTPPreviewResource:output_type -> ypb.HTTPPreviewResourceResponse
-	731,  // 1578: ypb.Yak.HTTPFuzzer:output_type -> ypb.FuzzerResponse
-	730,  // 1579: ypb.Yak.HTTPFuzzerSequence:output_type -> ypb.FuzzerSequenceResponse
-	723,  // 1580: ypb.Yak.HTTPFuzzerGroup:output_type -> ypb.GroupHTTPFuzzerResponse
-	718,  // 1581: ypb.Yak.PreloadHTTPFuzzerParams:output_type -> ypb.PreloadHTTPFuzzerParamsResponse
-	711,  // 1582: ypb.Yak.RenderVariables:output_type -> ypb.RenderVariablesResponse
-	713,  // 1583: ypb.Yak.MatchHTTPResponse:output_type -> ypb.MatchHTTPResponseResult
-	715,  // 1584: ypb.Yak.ExtractHTTPResponse:output_type -> ypb.ExtractHTTPResponseResult
-	731,  // 1585: ypb.Yak.RedirectRequest:output_type -> ypb.FuzzerResponse
-	569,  // 1586: ypb.Yak.HTTPRequestMutate:output_type -> ypb.MutateResult
-	569,  // 1587: ypb.Yak.HTTPResponseMutate:output_type -> ypb.MutateResult
-	444,  // 1588: ypb.Yak.FixUploadPacket:output_type -> ypb.FixUploadPacketResponse
-	445,  // 1589: ypb.Yak.IsMultipartFormDataRequest:output_type -> ypb.IsMultipartFormDataRequestResult
-	374,  // 1590: ypb.Yak.GenerateExtractRule:output_type -> ypb.GenerateExtractRuleResponse
-	362,  // 1591: ypb.Yak.ExtractData:output_type -> ypb.ExtractDataResponse
-	802,  // 1592: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:output_type -> ypb.ImportHTTPFuzzerTaskFromYamlResponse
-	804,  // 1593: ypb.Yak.ExportHTTPFuzzerTaskToYaml:output_type -> ypb.ExportHTTPFuzzerTaskToYamlResponse
-	806,  // 1594: ypb.Yak.RenderHTTPFuzzerPacket:output_type -> ypb.RenderHTTPFuzzerPacketResponse
-	9,    // 1595: ypb.Yak.SaveFuzzerLabel:output_type -> ypb.Empty
-	364,  // 1596: ypb.Yak.QueryFuzzerLabel:output_type -> ypb.QueryFuzzerLabelResponse
-	9,    // 1597: ypb.Yak.DeleteFuzzerLabel:output_type -> ypb.Empty
-	850,  // 1598: ypb.Yak.SaveFuzzerConfig:output_type -> ypb.DbOperateMessage
-	369,  // 1599: ypb.Yak.QueryFuzzerConfig:output_type -> ypb.QueryFuzzerConfigResponse
-	850,  // 1600: ypb.Yak.DeleteFuzzerConfig:output_type -> ypb.DbOperateMessage
-	377,  // 1601: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:output_type -> ypb.QueryHTTPFuzzerResponseByTaskIdResponse
-	381,  // 1602: ypb.Yak.CreateWebsocketFuzzer:output_type -> ypb.ClientWebsocketResponse
-	772,  // 1603: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.WebsocketFlows
-	9,    // 1604: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.Empty
-	9,    // 1605: ypb.Yak.DeleteWebsocketFlowAll:output_type -> ypb.Empty
-	761,  // 1606: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:output_type -> ypb.HTTPFlow
-	705,  // 1607: ypb.Yak.StringFuzzer:output_type -> ypb.StringFuzzerResponse
-	708,  // 1608: ypb.Yak.HTTPRequestAnalyzer:output_type -> ypb.HTTPRequestAnalysis
-	9,    // 1609: ypb.Yak.CreateSnippet:output_type -> ypb.Empty
-	9,    // 1610: ypb.Yak.UpdateSnippet:output_type -> ypb.Empty
-	9,    // 1611: ypb.Yak.DeleteSnippets:output_type -> ypb.Empty
-	686,  // 1612: ypb.Yak.QuerySnippets:output_type -> ypb.SnippetsResponse
-	694,  // 1613: ypb.Yak.Codec:output_type -> ypb.CodecResponse
-	694,  // 1614: ypb.Yak.NewCodec:output_type -> ypb.CodecResponse
-	695,  // 1615: ypb.Yak.GetAllCodecMethods:output_type -> ypb.CodecMethods
-	9,    // 1616: ypb.Yak.SaveCodecFlow:output_type -> ypb.Empty
-	9,    // 1617: ypb.Yak.UpdateCodecFlow:output_type -> ypb.Empty
-	9,    // 1618: ypb.Yak.DeleteCodecFlow:output_type -> ypb.Empty
-	693,  // 1619: ypb.Yak.GetAllCodecFlow:output_type -> ypb.GetCodecFlowResponse
-	256,  // 1620: ypb.Yak.PacketPrettifyHelper:output_type -> ypb.PacketPrettifyHelperResponse
-	649,  // 1621: ypb.Yak.QueryPayload:output_type -> ypb.QueryPayloadResponse
-	647,  // 1622: ypb.Yak.QueryPayloadFromFile:output_type -> ypb.QueryPayloadFromFileResponse
-	9,    // 1623: ypb.Yak.DeletePayloadByFolder:output_type -> ypb.Empty
-	9,    // 1624: ypb.Yak.DeletePayloadByGroup:output_type -> ypb.Empty
-	9,    // 1625: ypb.Yak.DeletePayload:output_type -> ypb.Empty
-	9,    // 1626: ypb.Yak.SavePayload:output_type -> ypb.Empty
-	401,  // 1627: ypb.Yak.SavePayloadStream:output_type -> ypb.SavePayloadProgress
-	401,  // 1628: ypb.Yak.SavePayloadToFileStream:output_type -> ypb.SavePayloadProgress
-	401,  // 1629: ypb.Yak.SaveLargePayloadToFileStream:output_type -> ypb.SavePayloadProgress
-	9,    // 1630: ypb.Yak.RenamePayloadFolder:output_type -> ypb.Empty
-	9,    // 1631: ypb.Yak.RenamePayloadGroup:output_type -> ypb.Empty
-	9,    // 1632: ypb.Yak.UpdatePayload:output_type -> ypb.Empty
-	9,    // 1633: ypb.Yak.UpdatePayloadToFile:output_type -> ypb.Empty
-	9,    // 1634: ypb.Yak.BackUpOrCopyPayloads:output_type -> ypb.Empty
-	638,  // 1635: ypb.Yak.GetAllPayloadGroup:output_type -> ypb.GetAllPayloadGroupResponse
-	9,    // 1636: ypb.Yak.UpdateAllPayloadGroup:output_type -> ypb.Empty
-	652,  // 1637: ypb.Yak.GetAllPayload:output_type -> ypb.GetAllPayloadResponse
-	653,  // 1638: ypb.Yak.GetAllPayloadFromFile:output_type -> ypb.GetAllPayloadFromFileResponse
-	652,  // 1639: ypb.Yak.ExportAllPayload:output_type -> ypb.GetAllPayloadResponse
-	652,  // 1640: ypb.Yak.ExportAllPayloadFromFile:output_type -> ypb.GetAllPayloadResponse
-	9,    // 1641: ypb.Yak.CreatePayloadFolder:output_type -> ypb.Empty
-	401,  // 1642: ypb.Yak.RemoveDuplicatePayloads:output_type -> ypb.SavePayloadProgress
-	401,  // 1643: ypb.Yak.CoverPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
-	401,  // 1644: ypb.Yak.ConvertPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
-	401,  // 1645: ypb.Yak.MigratePayloads:output_type -> ypb.SavePayloadProgress
-	652,  // 1646: ypb.Yak.ExportPayloadBatch:output_type -> ypb.GetAllPayloadResponse
-	405,  // 1647: ypb.Yak.UploadPayloadToOnline:output_type -> ypb.DownloadProgress
-	405,  // 1648: ypb.Yak.DownloadPayload:output_type -> ypb.DownloadProgress
-	652,  // 1649: ypb.Yak.ExportPayloadDBAndFile:output_type -> ypb.GetAllPayloadResponse
-	630,  // 1650: ypb.Yak.GetYakitCompletionRaw:output_type -> ypb.YakitCompletionRawResponse
-	634,  // 1651: ypb.Yak.GetYakVMBuildInMethodCompletion:output_type -> ypb.GetYakVMBuildInMethodCompletionResponse
-	400,  // 1652: ypb.Yak.StaticAnalyzeError:output_type -> ypb.StaticAnalyzeErrorResponse
-	398,  // 1653: ypb.Yak.YaklangCompileAndFormat:output_type -> ypb.YaklangCompileAndFormatResponse
-	389,  // 1654: ypb.Yak.YaklangLanguageSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
-	390,  // 1655: ypb.Yak.YaklangLanguageFind:output_type -> ypb.YaklangLanguageFindResponse
-	389,  // 1656: ypb.Yak.FuzzTagSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
-	391,  // 1657: ypb.Yak.YaklangInspectInformation:output_type -> ypb.YaklangInspectInformationResponse
-	394,  // 1658: ypb.Yak.YaklangGetCliCodeFromDatabase:output_type -> ypb.YaklangGetCliCodeFromDatabaseResponse
-	792,  // 1659: ypb.Yak.YaklangTerminal:output_type -> ypb.Output
-	795,  // 1660: ypb.Yak.PortScan:output_type -> ypb.ExecResult
-	621,  // 1661: ypb.Yak.ViewPortScanCode:output_type -> ypb.SimpleScript
-	795,  // 1662: ypb.Yak.SimpleDetect:output_type -> ypb.ExecResult
-	9,    // 1663: ypb.Yak.SaveCancelSimpleDetect:output_type -> ypb.Empty
-	795,  // 1664: ypb.Yak.SimpleDetectCreatReport:output_type -> ypb.ExecResult
-	440,  // 1665: ypb.Yak.QuerySimpleDetectUnfinishedTask:output_type -> ypb.QueryUnfinishedTaskResponse
-	623,  // 1666: ypb.Yak.GetSimpleDetectRecordRequestById:output_type -> ypb.RecordPortScanRequest
-	9,    // 1667: ypb.Yak.DeleteSimpleDetectUnfinishedTask:output_type -> ypb.Empty
-	795,  // 1668: ypb.Yak.RecoverSimpleDetectTask:output_type -> ypb.ExecResult
-	435,  // 1669: ypb.Yak.GetSimpleDetectUnfinishedTask:output_type -> ypb.GetSimpleDetectUnfinishedTaskResponse
-	623,  // 1670: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
-	623,  // 1671: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
-	795,  // 1672: ypb.Yak.RecoverSimpleDetectUnfinishedTask:output_type -> ypb.ExecResult
-	628,  // 1673: ypb.Yak.QueryPorts:output_type -> ypb.QueryPortsResponse
-	9,    // 1674: ypb.Yak.DeletePorts:output_type -> ypb.Empty
-	572,  // 1675: ypb.Yak.QueryHosts:output_type -> ypb.QueryHostsResponse
-	9,    // 1676: ypb.Yak.DeleteHosts:output_type -> ypb.Empty
-	575,  // 1677: ypb.Yak.QueryDomains:output_type -> ypb.QueryDomainsResponse
-	9,    // 1678: ypb.Yak.DeleteDomains:output_type -> ypb.Empty
-	577,  // 1679: ypb.Yak.QueryPortsGroup:output_type -> ypb.QueryPortsGroupResponse
-	9,    // 1680: ypb.Yak.UpdateFromYakitResource:output_type -> ypb.Empty
-	9,    // 1681: ypb.Yak.UpdateFromGithub:output_type -> ypb.Empty
-	9,    // 1682: ypb.Yak.AddToMenu:output_type -> ypb.Empty
-	9,    // 1683: ypb.Yak.RemoveFromMenu:output_type -> ypb.Empty
-	9,    // 1684: ypb.Yak.YakScriptIsInMenu:output_type -> ypb.Empty
-	604,  // 1685: ypb.Yak.GetAllMenuItem:output_type -> ypb.MenuByGroup
-	9,    // 1686: ypb.Yak.DeleteAllMenuItem:output_type -> ypb.Empty
-	9,    // 1687: ypb.Yak.ImportMenuItem:output_type -> ypb.Empty
-	611,  // 1688: ypb.Yak.ExportMenuItem:output_type -> ypb.ExportMenuItemResult
-	600,  // 1689: ypb.Yak.GetMenuItemById:output_type -> ypb.MenuItem
-	598,  // 1690: ypb.Yak.QueryGroupsByYakScriptId:output_type -> ypb.GroupNames
-	9,    // 1691: ypb.Yak.AddMenus:output_type -> ypb.Empty
-	604,  // 1692: ypb.Yak.QueryAllMenuItem:output_type -> ypb.MenuByGroup
-	9,    // 1693: ypb.Yak.DeleteAllMenu:output_type -> ypb.Empty
-	9,    // 1694: ypb.Yak.AddToNavigation:output_type -> ypb.Empty
-	616,  // 1695: ypb.Yak.GetAllNavigationItem:output_type -> ypb.GetAllNavigationItemResponse
-	9,    // 1696: ypb.Yak.DeleteAllNavigation:output_type -> ypb.Empty
-	9,    // 1697: ypb.Yak.AddOneNavigation:output_type -> ypb.Empty
-	598,  // 1698: ypb.Yak.QueryNavigationGroups:output_type -> ypb.GroupNames
-	9,    // 1699: ypb.Yak.SaveMarkdownDocument:output_type -> ypb.Empty
-	595,  // 1700: ypb.Yak.GetMarkdownDocument:output_type -> ypb.GetMarkdownDocumentResponse
-	9,    // 1701: ypb.Yak.DeleteMarkdownDocument:output_type -> ypb.Empty
-	795,  // 1702: ypb.Yak.StartBasicCrawler:output_type -> ypb.ExecResult
-	621,  // 1703: ypb.Yak.ViewBasicCrawlerCode:output_type -> ypb.SimpleScript
-	586,  // 1704: ypb.Yak.GenerateWebsiteTree:output_type -> ypb.GenerateWebsiteTreeResponse
-	585,  // 1705: ypb.Yak.QueryYakScriptExecResult:output_type -> ypb.QueryYakScriptExecResultResponse
-	583,  // 1706: ypb.Yak.QueryYakScriptNameInExecResult:output_type -> ypb.YakScriptNames
-	9,    // 1707: ypb.Yak.DeleteYakScriptExecResult:output_type -> ypb.Empty
-	9,    // 1708: ypb.Yak.DeleteYakScriptExec:output_type -> ypb.Empty
-	795,  // 1709: ypb.Yak.StartBrute:output_type -> ypb.ExecResult
-	565,  // 1710: ypb.Yak.GetAvailableBruteTypes:output_type -> ypb.GetAvailableBruteTypesResponse
-	559,  // 1711: ypb.Yak.GetTunnelServerExternalIP:output_type -> ypb.GetTunnelServerExternalIPResponse
-	557,  // 1712: ypb.Yak.VerifyTunnelServerDomain:output_type -> ypb.VerifyTunnelServerDomainResponse
-	795,  // 1713: ypb.Yak.StartFacades:output_type -> ypb.ExecResult
-	795,  // 1714: ypb.Yak.StartFacadesWithYsoObject:output_type -> ypb.ExecResult
-	9,    // 1715: ypb.Yak.ApplyClassToFacades:output_type -> ypb.Empty
-	503,  // 1716: ypb.Yak.BytesToBase64:output_type -> ypb.BytesToBase64Response
-	9,    // 1717: ypb.Yak.ConfigGlobalReverse:output_type -> ypb.Empty
-	532,  // 1718: ypb.Yak.AvailableLocalAddr:output_type -> ypb.AvailableLocalAddrResponse
-	531,  // 1719: ypb.Yak.GetGlobalReverseServer:output_type -> ypb.GetGlobalReverseServerResponse
-	540,  // 1720: ypb.Yak.QueryRisks:output_type -> ypb.QueryRisksResponse
-	538,  // 1721: ypb.Yak.QueryRisk:output_type -> ypb.Risk
-	9,    // 1722: ypb.Yak.DeleteRisk:output_type -> ypb.Empty
-	488,  // 1723: ypb.Yak.QueryAvailableRiskType:output_type -> ypb.Fields
-	488,  // 1724: ypb.Yak.QueryAvailableRiskLevel:output_type -> ypb.Fields
-	485,  // 1725: ypb.Yak.QueryRiskTableStats:output_type -> ypb.RiskTableStats
-	9,    // 1726: ypb.Yak.ResetRiskTableStats:output_type -> ypb.Empty
-	488,  // 1727: ypb.Yak.QueryAvailableTarget:output_type -> ypb.Fields
-	542,  // 1728: ypb.Yak.QueryNewRisk:output_type -> ypb.QueryNewRiskResponse
-	9,    // 1729: ypb.Yak.NewRiskRead:output_type -> ypb.Empty
-	9,    // 1730: ypb.Yak.UploadRiskToOnline:output_type -> ypb.Empty
-	550,  // 1731: ypb.Yak.UploadRiskToOnlineBatch:output_type -> ypb.UploadRiskToOnlineBatchResponse
-	9,    // 1732: ypb.Yak.SetTagForRisk:output_type -> ypb.Empty
-	543,  // 1733: ypb.Yak.QueryRiskTags:output_type -> ypb.QueryRiskTagsResponse
-	544,  // 1734: ypb.Yak.RiskFieldGroup:output_type -> ypb.RiskFieldGroupResponse
-	9,    // 1735: ypb.Yak.RiskFeedbackToOnline:output_type -> ypb.Empty
-	553,  // 1736: ypb.Yak.RisksFromOnline:output_type -> ypb.RisksFromOnlineProgress
-	555,  // 1737: ypb.Yak.BatchSetRiskTags:output_type -> ypb.BatchSetRiskTagsResponse
-	475,  // 1738: ypb.Yak.QueryReports:output_type -> ypb.QueryReportsResponse
-	477,  // 1739: ypb.Yak.QueryReport:output_type -> ypb.Report
-	9,    // 1740: ypb.Yak.DeleteReport:output_type -> ypb.Empty
-	488,  // 1741: ypb.Yak.QueryAvailableReportFrom:output_type -> ypb.Fields
-	9,    // 1742: ypb.Yak.DownloadReport:output_type -> ypb.Empty
-	490,  // 1743: ypb.Yak.GetAllYsoGadgetOptions:output_type -> ypb.YsoOptionsWithVerbose
-	490,  // 1744: ypb.Yak.GetAllYsoClassOptions:output_type -> ypb.YsoOptionsWithVerbose
-	493,  // 1745: ypb.Yak.GetAllYsoClassGeneraterOptions:output_type -> ypb.YsoClassOptionsResponseWithVerbose
-	500,  // 1746: ypb.Yak.GenerateYsoCode:output_type -> ypb.YsoCodeResponse
-	501,  // 1747: ypb.Yak.GenerateYsoBytes:output_type -> ypb.YsoBytesResponse
-	499,  // 1748: ypb.Yak.YsoDump:output_type -> ypb.YsoDumpResponse
-	516,  // 1749: ypb.Yak.CreateWebShell:output_type -> ypb.WebShell
-	9,    // 1750: ypb.Yak.DeleteWebShell:output_type -> ypb.Empty
-	516,  // 1751: ypb.Yak.UpdateWebShell:output_type -> ypb.WebShell
-	522,  // 1752: ypb.Yak.QueryWebShells:output_type -> ypb.QueryWebShellsResponse
-	520,  // 1753: ypb.Yak.Ping:output_type -> ypb.WebShellResponse
-	520,  // 1754: ypb.Yak.GetBasicInfo:output_type -> ypb.WebShellResponse
-	520,  // 1755: ypb.Yak.GenerateWebShell:output_type -> ypb.WebShellResponse
-	9,    // 1756: ypb.Yak.SetYakBridgeLogServer:output_type -> ypb.Empty
-	525,  // 1757: ypb.Yak.GetCurrentYakBridgeLogServer:output_type -> ypb.YakDNSLogBridgeAddr
-	530,  // 1758: ypb.Yak.RequireDNSLogDomain:output_type -> ypb.DNSLogRootDomain
-	530,  // 1759: ypb.Yak.RequireDNSLogDomainByScript:output_type -> ypb.DNSLogRootDomain
-	528,  // 1760: ypb.Yak.QueryDNSLogByToken:output_type -> ypb.QueryDNSLogByTokenResponse
-	528,  // 1761: ypb.Yak.QueryDNSLogTokenByScript:output_type -> ypb.QueryDNSLogByTokenResponse
-	480,  // 1762: ypb.Yak.RequireICMPRandomLength:output_type -> ypb.RequireICMPRandomLengthResponse
-	505,  // 1763: ypb.Yak.QueryICMPTrigger:output_type -> ypb.QueryICMPTriggerResponse
-	483,  // 1764: ypb.Yak.RequireRandomPortToken:output_type -> ypb.RandomPortInfo
-	481,  // 1765: ypb.Yak.QueryRandomPortTrigger:output_type -> ypb.RandomPortTriggerNotification
-	506,  // 1766: ypb.Yak.QuerySupportedDnsLogPlatforms:output_type -> ypb.QuerySupportedDnsLogPlatformsResponse
-	488,  // 1767: ypb.Yak.GetAvailableYakScriptTags:output_type -> ypb.Fields
-	9,    // 1768: ypb.Yak.ForceUpdateAvailableYakScriptTags:output_type -> ypb.Empty
-	795,  // 1769: ypb.Yak.ExecYakitPluginsByYakScriptFilter:output_type -> ypb.ExecResult
-	472,  // 1770: ypb.Yak.GenerateYakCodeByPacket:output_type -> ypb.GenerateYakCodeByPacketResponse
-	471,  // 1771: ypb.Yak.GenerateCSRFPocByPacket:output_type -> ypb.GenerateCSRFPocByPacketResponse
-	467,  // 1772: ypb.Yak.ExportMITMReplacerRules:output_type -> ypb.ExportMITMReplacerRulesResponse
-	9,    // 1773: ypb.Yak.ImportMITMReplacerRules:output_type -> ypb.Empty
-	465,  // 1774: ypb.Yak.GetCurrentRules:output_type -> ypb.MITMContentReplacers
-	9,    // 1775: ypb.Yak.SetCurrentRules:output_type -> ypb.Empty
-	1036, // 1776: ypb.Yak.QueryMITMReplacerRules:output_type -> ypb.QueryMITMReplacerRulesResponse
-	850,  // 1777: ypb.Yak.DeduplicateMITMReplacerRules:output_type -> ypb.DbOperateMessage
-	810,  // 1778: ypb.Yak.GenerateURL:output_type -> ypb.GenerateURLResponse
-	449,  // 1779: ypb.Yak.ExtractDataToFile:output_type -> ypb.ExtractDataToFileResult
-	448,  // 1780: ypb.Yak.AutoDecode:output_type -> ypb.AutoDecodeResponse
-	429,  // 1781: ypb.Yak.GetSystemProxy:output_type -> ypb.GetSystemProxyResult
-	9,    // 1782: ypb.Yak.SetSystemProxy:output_type -> ypb.Empty
-	425,  // 1783: ypb.Yak.GetKey:output_type -> ypb.GetKeyResult
-	9,    // 1784: ypb.Yak.SetKey:output_type -> ypb.Empty
-	9,    // 1785: ypb.Yak.DelKey:output_type -> ypb.Empty
-	427,  // 1786: ypb.Yak.GetAllProcessEnvKey:output_type -> ypb.GetProcessEnvKeyResult
-	9,    // 1787: ypb.Yak.SetProcessEnvKey:output_type -> ypb.Empty
-	425,  // 1788: ypb.Yak.GetProjectKey:output_type -> ypb.GetKeyResult
-	9,    // 1789: ypb.Yak.SetProjectKey:output_type -> ypb.Empty
-	422,  // 1790: ypb.Yak.GetOnlineProfile:output_type -> ypb.OnlineProfile
-	9,    // 1791: ypb.Yak.SetOnlineProfile:output_type -> ypb.Empty
-	9,    // 1792: ypb.Yak.DownloadOnlinePluginById:output_type -> ypb.Empty
-	9,    // 1793: ypb.Yak.DownloadOnlinePluginByIds:output_type -> ypb.Empty
-	409,  // 1794: ypb.Yak.DownloadOnlinePluginAll:output_type -> ypb.DownloadOnlinePluginProgress
-	9,    // 1795: ypb.Yak.DeletePluginByUserID:output_type -> ypb.Empty
-	9,    // 1796: ypb.Yak.DeleteAllLocalPlugins:output_type -> ypb.Empty
-	680,  // 1797: ypb.Yak.GetYakScriptTagsAndType:output_type -> ypb.GetYakScriptTagsAndTypeResponse
-	9,    // 1798: ypb.Yak.DeleteLocalPluginsByWhere:output_type -> ypb.Empty
-	416,  // 1799: ypb.Yak.DownloadOnlinePluginByScriptNames:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
-	409,  // 1800: ypb.Yak.DownloadOnlinePlugins:output_type -> ypb.DownloadOnlinePluginProgress
-	9,    // 1801: ypb.Yak.DownloadOnlinePluginBatch:output_type -> ypb.Empty
-	416,  // 1802: ypb.Yak.DownloadOnlinePluginByPluginName:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
-	658,  // 1803: ypb.Yak.DownloadOnlinePluginByUUID:output_type -> ypb.YakScript
-	420,  // 1804: ypb.Yak.QueryOnlinePlugins:output_type -> ypb.QueryOnlinePluginsResponse
-	795,  // 1805: ypb.Yak.ExecPacketScan:output_type -> ypb.ExecResult
-	382,  // 1806: ypb.Yak.GetEngineDefaultProxy:output_type -> ypb.DefaultProxyResult
-	9,    // 1807: ypb.Yak.SetEngineDefaultProxy:output_type -> ypb.Empty
-	375,  // 1808: ypb.Yak.GetMachineID:output_type -> ypb.GetMachineIDResponse
-	796,  // 1809: ypb.Yak.GetLicense:output_type -> ypb.GetLicenseResponse
-	9,    // 1810: ypb.Yak.CheckLicense:output_type -> ypb.Empty
-	361,  // 1811: ypb.Yak.GetRequestBodyByHTTPFlowID:output_type -> ypb.Bytes
-	361,  // 1812: ypb.Yak.GetResponseBodyByHTTPFlowID:output_type -> ypb.Bytes
-	361,  // 1813: ypb.Yak.GetHTTPPacketBody:output_type -> ypb.Bytes
-	360,  // 1814: ypb.Yak.EncodeHTTPPacketContent:output_type -> ypb.EncodeHTTPPacketContentResponse
-	356,  // 1815: ypb.Yak.RegisterFacadesHTTP:output_type -> ypb.RegisterFacadesHTTPResponse
-	9,    // 1816: ypb.Yak.ResetAndInvalidUserData:output_type -> ypb.Empty
-	353,  // 1817: ypb.Yak.CreateYaklangShell:output_type -> ypb.YaklangShellResponse
-	795,  // 1818: ypb.Yak.AttachCombinedOutput:output_type -> ypb.ExecResult
-	336,  // 1819: ypb.Yak.IsPrivilegedForNetRaw:output_type -> ypb.IsPrivilegedForNetRawResponse
-	9,    // 1820: ypb.Yak.PromotePermissionForUserPcap:output_type -> ypb.Empty
-	9,    // 1821: ypb.Yak.SetCurrentProject:output_type -> ypb.Empty
-	342,  // 1822: ypb.Yak.GetCurrentProject:output_type -> ypb.ProjectDescription
-	342,  // 1823: ypb.Yak.GetCurrentProjectEx:output_type -> ypb.ProjectDescription
-	343,  // 1824: ypb.Yak.GetProjects:output_type -> ypb.GetProjectsResponse
-	340,  // 1825: ypb.Yak.NewProject:output_type -> ypb.NewProjectResponse
-	340,  // 1826: ypb.Yak.UpdateProject:output_type -> ypb.NewProjectResponse
-	9,    // 1827: ypb.Yak.IsProjectNameValid:output_type -> ypb.Empty
-	9,    // 1828: ypb.Yak.RemoveProject:output_type -> ypb.Empty
-	9,    // 1829: ypb.Yak.DeleteProject:output_type -> ypb.Empty
-	342,  // 1830: ypb.Yak.GetDefaultProject:output_type -> ypb.ProjectDescription
-	342,  // 1831: ypb.Yak.GetDefaultProjectEx:output_type -> ypb.ProjectDescription
-	342,  // 1832: ypb.Yak.QueryProjectDetail:output_type -> ypb.ProjectDescription
-	342,  // 1833: ypb.Yak.GetTemporaryProject:output_type -> ypb.ProjectDescription
-	342,  // 1834: ypb.Yak.GetTemporaryProjectEx:output_type -> ypb.ProjectDescription
-	342,  // 1835: ypb.Yak.SaveTemporaryProjectAsProject:output_type -> ypb.ProjectDescription
-	334,  // 1836: ypb.Yak.ExportProject:output_type -> ypb.ProjectIOProgress
-	334,  // 1837: ypb.Yak.ImportProject:output_type -> ypb.ProjectIOProgress
-	9,    // 1838: ypb.Yak.MigrateLegacyDatabase:output_type -> ypb.Empty
-	322,  // 1839: ypb.Yak.QueryMITMRuleExtractedData:output_type -> ypb.QueryMITMRuleExtractedDataResponse
-	332,  // 1840: ypb.Yak.QueryMITMExtractedAggregate:output_type -> ypb.QueryMITMExtractedAggregateResponse
-	326,  // 1841: ypb.Yak.ExportMITMRuleExtractedData:output_type -> ypb.ExportMITMRuleExtractedDataResponse
-	9,    // 1842: ypb.Yak.DeleteMITMRuleExtractedData:output_type -> ypb.Empty
-	329,  // 1843: ypb.Yak.DeduplicateMITMRuleExtractedData:output_type -> ypb.DeduplicateMITMRuleExtractedDataResponse
-	9,    // 1844: ypb.Yak.ImportChaosMakerRules:output_type -> ypb.Empty
-	313,  // 1845: ypb.Yak.QueryChaosMakerRule:output_type -> ypb.QueryChaosMakerRuleResponse
-	9,    // 1846: ypb.Yak.DeleteChaosMakerRuleByID:output_type -> ypb.Empty
-	795,  // 1847: ypb.Yak.ExecuteChaosMakerRule:output_type -> ypb.ExecResult
-	310,  // 1848: ypb.Yak.IsRemoteAddrAvailable:output_type -> ypb.IsRemoteAddrAvailableResponse
-	310,  // 1849: ypb.Yak.ConnectVulinboxAgent:output_type -> ypb.IsRemoteAddrAvailableResponse
-	276,  // 1850: ypb.Yak.GetRegisteredVulinboxAgent:output_type -> ypb.GetRegisteredAgentResponse
-	9,    // 1851: ypb.Yak.DisconnectVulinboxAgent:output_type -> ypb.Empty
-	319,  // 1852: ypb.Yak.IsCVEDatabaseReady:output_type -> ypb.IsCVEDatabaseReadyResponse
-	795,  // 1853: ypb.Yak.UpdateCVEDatabase:output_type -> ypb.ExecResult
-	795,  // 1854: ypb.Yak.ExportsProfileDatabase:output_type -> ypb.ExecResult
-	795,  // 1855: ypb.Yak.ImportsProfileDatabase:output_type -> ypb.ExecResult
-	304,  // 1856: ypb.Yak.QueryCVE:output_type -> ypb.QueryCVEResponse
-	302,  // 1857: ypb.Yak.GetCVE:output_type -> ypb.CVEDetailEx
-	306,  // 1858: ypb.Yak.SaveTextToTemporalFile:output_type -> ypb.SaveTextToTemporalFileResponse
-	298,  // 1859: ypb.Yak.IsScrecorderReady:output_type -> ypb.IsScrecorderReadyResponse
-	795,  // 1860: ypb.Yak.InstallScrecorder:output_type -> ypb.ExecResult
-	795,  // 1861: ypb.Yak.StartScrecorder:output_type -> ypb.ExecResult
-	294,  // 1862: ypb.Yak.QueryScreenRecorders:output_type -> ypb.QueryScreenRecorderResponse
-	9,    // 1863: ypb.Yak.DeleteScreenRecorders:output_type -> ypb.Empty
-	9,    // 1864: ypb.Yak.UploadScreenRecorders:output_type -> ypb.Empty
-	289,  // 1865: ypb.Yak.GetOneScreenRecorders:output_type -> ypb.ScreenRecorder
-	9,    // 1866: ypb.Yak.UpdateScreenRecorders:output_type -> ypb.Empty
-	281,  // 1867: ypb.Yak.IsVulinboxReady:output_type -> ypb.IsVulinboxReadyResponse
-	795,  // 1868: ypb.Yak.InstallVulinbox:output_type -> ypb.ExecResult
-	795,  // 1869: ypb.Yak.StartVulinbox:output_type -> ypb.ExecResult
-	795,  // 1870: ypb.Yak.GenQualityInspectionReport:output_type -> ypb.ExecResult
-	287,  // 1871: ypb.Yak.HTTPRequestBuilder:output_type -> ypb.HTTPRequestBuilderResponse
-	795,  // 1872: ypb.Yak.DebugPlugin:output_type -> ypb.ExecResult
-	279,  // 1873: ypb.Yak.SmokingEvaluatePlugin:output_type -> ypb.SmokingEvaluatePluginResponse
-	808,  // 1874: ypb.Yak.SmokingEvaluatePluginBatch:output_type -> ypb.SmokingEvaluatePluginBatchResponse
-	798,  // 1875: ypb.Yak.GetSystemDefaultDnsServers:output_type -> ypb.DefaultDnsServerResponse
-	273,  // 1876: ypb.Yak.DiagnoseNetwork:output_type -> ypb.DiagnoseNetworkResponse
-	273,  // 1877: ypb.Yak.DiagnoseNetworkDNS:output_type -> ypb.DiagnoseNetworkResponse
-	815,  // 1878: ypb.Yak.TraceRoute:output_type -> ypb.TraceRouteResponse
-	262,  // 1879: ypb.Yak.GetGlobalNetworkConfig:output_type -> ypb.GlobalNetworkConfig
-	9,    // 1880: ypb.Yak.SetGlobalNetworkConfig:output_type -> ypb.Empty
-	9,    // 1881: ypb.Yak.ResetGlobalNetworkConfig:output_type -> ypb.Empty
-	268,  // 1882: ypb.Yak.GetGlobalProxyRulesConfig:output_type -> ypb.GlobalProxyRulesConfig
-	9,    // 1883: ypb.Yak.SetGlobalProxyRulesConfig:output_type -> ypb.Empty
-	266,  // 1884: ypb.Yak.CheckProxyAlive:output_type -> ypb.CheckProxyAliveResponse
-	261,  // 1885: ypb.Yak.ValidP12PassWord:output_type -> ypb.ValidP12PassWordResponse
-	254,  // 1886: ypb.Yak.RequestYakURL:output_type -> ypb.RequestYakURLResponse
-	1100, // 1887: ypb.Yak.ExecuteBrowserExtensionTask:output_type -> ypb.BrowserExtensionTaskEvent
-	833,  // 1888: ypb.Yak.ReadFile:output_type -> ypb.ReadFileResponse
-	834,  // 1889: ypb.Yak.GetCHeadersDir:output_type -> ypb.GetCHeadersDirResponse
-	836,  // 1890: ypb.Yak.ListCHeaders:output_type -> ypb.ListCHeadersResponse
-	839,  // 1891: ypb.Yak.ListCHeaderEntries:output_type -> ypb.ListCHeaderEntriesResponse
-	11,   // 1892: ypb.Yak.ImportCHeaderPack:output_type -> ypb.GeneralResponse
-	11,   // 1893: ypb.Yak.DeleteCHeaderPack:output_type -> ypb.GeneralResponse
-	843,  // 1894: ypb.Yak.PreviewCHeaderFile:output_type -> ypb.PreviewCHeaderFileResponse
-	845,  // 1895: ypb.Yak.DownloadOfficialCHeaders:output_type -> ypb.DownloadOfficialCHeadersResponse
-	238,  // 1896: ypb.Yak.GetPcapMetadata:output_type -> ypb.PcapMetadata
-	250,  // 1897: ypb.Yak.PcapX:output_type -> ypb.PcapXResponse
-	242,  // 1898: ypb.Yak.QueryTrafficSession:output_type -> ypb.QueryTrafficSessionResponse
-	244,  // 1899: ypb.Yak.QueryTrafficPacket:output_type -> ypb.QueryTrafficPacketResponse
-	246,  // 1900: ypb.Yak.QueryTrafficTCPReassembled:output_type -> ypb.QueryTrafficTCPReassembledResponse
-	813,  // 1901: ypb.Yak.ParseTraffic:output_type -> ypb.ParseTrafficResponse
-	1122, // 1902: ypb.Yak.ImportPCAPFile:output_type -> ypb.ImportPCAPFileResponse
-	1125, // 1903: ypb.Yak.QueryPCAPDatabase:output_type -> ypb.QueryPCAPDatabaseResponse
-	1129, // 1904: ypb.Yak.QueryPCAPPackets:output_type -> ypb.QueryPCAPPacketsResponse
-	1136, // 1905: ypb.Yak.GetPCAPPacketDetail:output_type -> ypb.PCAPPacketDetail
-	1138, // 1906: ypb.Yak.ReadPCAPBytes:output_type -> ypb.ReadPCAPBytesResponse
-	1140, // 1907: ypb.Yak.ExportPCAPData:output_type -> ypb.ExportPCAPDataResponse
-	1142, // 1908: ypb.Yak.DeletePCAPDatabase:output_type -> ypb.DeletePCAPDatabaseResponse
-	236,  // 1909: ypb.Yak.DuplexConnection:output_type -> ypb.DuplexConnectionResponse
-	230,  // 1910: ypb.Yak.HybridScan:output_type -> ypb.HybridScanResponse
-	227,  // 1911: ypb.Yak.QueryHybridScanTask:output_type -> ypb.QueryHybridScanTaskResponse
-	9,    // 1912: ypb.Yak.DeleteHybridScanTask:output_type -> ypb.Empty
-	223,  // 1913: ypb.Yak.GetSpaceEngineStatus:output_type -> ypb.SpaceEngineStatus
-	223,  // 1914: ypb.Yak.GetSpaceEngineAccountStatus:output_type -> ypb.SpaceEngineStatus
-	223,  // 1915: ypb.Yak.GetSpaceEngineAccountStatusV2:output_type -> ypb.SpaceEngineStatus
-	795,  // 1916: ypb.Yak.FetchPortAssetFromSpaceEngine:output_type -> ypb.ExecResult
-	817,  // 1917: ypb.Yak.EvaluateExpression:output_type -> ypb.EvaluateExpressionResponse
-	819,  // 1918: ypb.Yak.EvaluateMultiExpression:output_type -> ypb.EvaluateMultiExpressionResponse
-	822,  // 1919: ypb.Yak.GetThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
-	11,   // 1920: ypb.Yak.CheckHahValidAiConfig:output_type -> ypb.GeneralResponse
-	1002, // 1921: ypb.Yak.ListAiModel:output_type -> ypb.ListAiModelResponse
-	1005, // 1922: ypb.Yak.AIConfigHealthCheck:output_type -> ypb.AIConfigHealthCheckResponse
-	1007, // 1923: ypb.Yak.ProbeReasoningEffort:output_type -> ypb.ProbeReasoningEffortResponse
-	1116, // 1924: ypb.Yak.ProbeModelVision:output_type -> ypb.ProbeModelVisionResponse
-	1017, // 1925: ypb.Yak.GetAIGlobalConfig:output_type -> ypb.AIGlobalConfig
-	9,    // 1926: ypb.Yak.SetAIGlobalConfig:output_type -> ypb.Empty
-	1012, // 1927: ypb.Yak.ListAIProviders:output_type -> ypb.ListAIProvidersResponse
-	1011, // 1928: ypb.Yak.QueryAIProvider:output_type -> ypb.QueryAIProvidersResponse
-	1014, // 1929: ypb.Yak.UpsertAIProvider:output_type -> ypb.UpsertAIProviderResponse
-	9,    // 1930: ypb.Yak.DeleteAIProvider:output_type -> ypb.Empty
-	822,  // 1931: ypb.Yak.GetAIThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
-	824,  // 1932: ypb.Yak.GetApiKeyByOnline:output_type -> ypb.GetApiKeyByOnlineResponse
-	9,    // 1933: ypb.Yak.UpdateApiKey:output_type -> ypb.Empty
-	827,  // 1934: ypb.Yak.GetFingerprint:output_type -> ypb.GetFingerprintResponse
-	829,  // 1935: ypb.Yak.AddFingerprint:output_type -> ypb.AddFingerprintResponse
-	831,  // 1936: ypb.Yak.ModifyFingerprint:output_type -> ypb.ModifyFingerprintResponse
-	855,  // 1937: ypb.Yak.QueryFingerprint:output_type -> ypb.QueryFingerprintResponse
-	850,  // 1938: ypb.Yak.DeleteFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1939: ypb.Yak.UpdateFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1940: ypb.Yak.CreateFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1941: ypb.Yak.RecoverBuiltinFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1942: ypb.Yak.CreateFingerprintGroup:output_type -> ypb.DbOperateMessage
-	860,  // 1943: ypb.Yak.GetAllFingerprintGroup:output_type -> ypb.FingerprintGroups
-	850,  // 1944: ypb.Yak.RenameFingerprintGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1945: ypb.Yak.DeleteFingerprintGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1946: ypb.Yak.BatchUpdateFingerprintToGroup:output_type -> ypb.DbOperateMessage
-	860,  // 1947: ypb.Yak.GetFingerprintGroupSetByFilter:output_type -> ypb.FingerprintGroups
-	867,  // 1948: ypb.Yak.ExportFingerprint:output_type -> ypb.DataTransferProgress
-	867,  // 1949: ypb.Yak.ImportFingerprint:output_type -> ypb.DataTransferProgress
-	847,  // 1950: ypb.Yak.GetReverseShellProgramList:output_type -> ypb.GetReverseShellProgramListResponse
-	849,  // 1951: ypb.Yak.GenerateReverseShellCommand:output_type -> ypb.GenerateReverseShellCommandResponse
-	887,  // 1952: ypb.Yak.QuerySyntaxFlowRule:output_type -> ypb.QuerySyntaxFlowRuleResponse
-	850,  // 1953: ypb.Yak.CreateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
-	884,  // 1954: ypb.Yak.CreateSyntaxFlowRuleEx:output_type -> ypb.CreateSyntaxFlowRuleResponse
-	850,  // 1955: ypb.Yak.UpdateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
-	886,  // 1956: ypb.Yak.UpdateSyntaxFlowRuleEx:output_type -> ypb.UpdateSyntaxFlowRuleResponse
-	850,  // 1957: ypb.Yak.DeleteSyntaxFlowRule:output_type -> ypb.DbOperateMessage
-	890,  // 1958: ypb.Yak.CheckSyntaxFlowRuleUpdate:output_type -> ypb.CheckSyntaxFlowRuleUpdateResponse
-	892,  // 1959: ypb.Yak.ApplySyntaxFlowRuleUpdate:output_type -> ypb.ApplySyntaxFlowRuleUpdateResponse
-	896,  // 1960: ypb.Yak.QuerySyntaxFlowRuleGroup:output_type -> ypb.QuerySyntaxFlowRuleGroupResponse
-	850,  // 1961: ypb.Yak.DeleteSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1962: ypb.Yak.CreateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1963: ypb.Yak.UpdateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1964: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:output_type -> ypb.DbOperateMessage
-	901,  // 1965: ypb.Yak.QuerySyntaxFlowSameGroup:output_type -> ypb.QuerySyntaxFlowSameGroupResponse
-	904,  // 1966: ypb.Yak.SyntaxFlowRuleToOnline:output_type -> ypb.SyntaxFlowRuleOnlineProgress
-	904,  // 1967: ypb.Yak.DownloadSyntaxFlowRule:output_type -> ypb.SyntaxFlowRuleOnlineProgress
-	912,  // 1968: ypb.Yak.SyntaxFlowScan:output_type -> ypb.SyntaxFlowScanResponse
-	909,  // 1969: ypb.Yak.QuerySyntaxFlowScanTask:output_type -> ypb.QuerySyntaxFlowScanTaskResponse
-	850,  // 1970: ypb.Yak.DeleteSyntaxFlowScanTask:output_type -> ypb.DbOperateMessage
-	916,  // 1971: ypb.Yak.QuerySyntaxFlowResult:output_type -> ypb.QuerySyntaxFlowResultResponse
-	919,  // 1972: ypb.Yak.DeleteSyntaxFlowResult:output_type -> ypb.DeleteSyntaxFlowResultResponse
-	882,  // 1973: ypb.Yak.QuerySSAPrograms:output_type -> ypb.QuerySSAProgramResponse
-	850,  // 1974: ypb.Yak.UpdateSSAProgram:output_type -> ypb.DbOperateMessage
-	850,  // 1975: ypb.Yak.DeleteSSAPrograms:output_type -> ypb.DbOperateMessage
-	933,  // 1976: ypb.Yak.QuerySSARisks:output_type -> ypb.QuerySSARisksResponse
-	935,  // 1977: ypb.Yak.QueryNewSSARisks:output_type -> ypb.QueryNewSSARisksResponse
-	850,  // 1978: ypb.Yak.DeleteSSARisks:output_type -> ypb.DbOperateMessage
-	850,  // 1979: ypb.Yak.UpdateSSARiskTags:output_type -> ypb.DbOperateMessage
-	939,  // 1980: ypb.Yak.GetSSARiskFieldGroup:output_type -> ypb.SSARiskFieldGroupResponse
-	939,  // 1981: ypb.Yak.GetSSARiskFieldGroupEx:output_type -> ypb.SSARiskFieldGroupResponse
-	941,  // 1982: ypb.Yak.NewSSARiskRead:output_type -> ypb.NewSSARiskReadResponse
-	943,  // 1983: ypb.Yak.ExportSSARisk:output_type -> ypb.ExportSSARiskResponse
-	945,  // 1984: ypb.Yak.ImportSSARisk:output_type -> ypb.ImportSSARiskResponse
-	876,  // 1985: ypb.Yak.SSARiskDiff:output_type -> ypb.SSARiskDiffResponse
-	950,  // 1986: ypb.Yak.CreateSSARiskDisposals:output_type -> ypb.CreateSSARiskDisposalsResponse
-	952,  // 1987: ypb.Yak.QuerySSARiskDisposals:output_type -> ypb.QuerySSARiskDisposalsResponse
-	954,  // 1988: ypb.Yak.UpdateSSARiskDisposals:output_type -> ypb.UpdateSSARiskDisposalsResponse
-	956,  // 1989: ypb.Yak.DeleteSSARiskDisposals:output_type -> ypb.DeleteSSARiskDisposalsResponse
-	958,  // 1990: ypb.Yak.GetSSARiskDisposal:output_type -> ypb.GetSSARiskDisposalResponse
-	9,    // 1991: ypb.Yak.SSARiskFeedbackToOnline:output_type -> ypb.Empty
-	1042, // 1992: ypb.Yak.GenerateSSAReport:output_type -> ypb.GenerateSSAReportResponse
-	1049, // 1993: ypb.Yak.CreateSSAProject:output_type -> ypb.CreateSSAProjectResponse
-	1051, // 1994: ypb.Yak.UpdateSSAProject:output_type -> ypb.UpdateSSAProjectResponse
-	1053, // 1995: ypb.Yak.DeleteSSAProject:output_type -> ypb.DeleteSSAProjectResponse
-	1055, // 1996: ypb.Yak.QuerySSAProject:output_type -> ypb.QuerySSAProjectResponse
-	1057, // 1997: ypb.Yak.MigrateSSAProject:output_type -> ypb.MigrateSSAProjectResponse
-	1064, // 1998: ypb.Yak.GetSSAWorkbenchDashboard:output_type -> ypb.GetSSAWorkbenchDashboardResponse
-	921,  // 1999: ypb.Yak.GetAllPluginEnv:output_type -> ypb.PluginEnvData
-	921,  // 2000: ypb.Yak.QueryPluginEnv:output_type -> ypb.PluginEnvData
-	9,    // 2001: ypb.Yak.CreatePluginEnv:output_type -> ypb.Empty
-	9,    // 2002: ypb.Yak.SetPluginEnv:output_type -> ypb.Empty
-	9,    // 2003: ypb.Yak.DeletePluginEnv:output_type -> ypb.Empty
-	924,  // 2004: ypb.Yak.GetAllFuzztagInfo:output_type -> ypb.GetAllFuzztagInfoResponse
-	928,  // 2005: ypb.Yak.GenerateFuzztag:output_type -> ypb.GenerateFuzztagResponse
-	961,  // 2006: ypb.Yak.ExportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
-	961,  // 2007: ypb.Yak.ImportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
-	966,  // 2008: ypb.Yak.CreateHotPatchTemplate:output_type -> ypb.CreateHotPatchTemplateResponse
-	967,  // 2009: ypb.Yak.DeleteHotPatchTemplate:output_type -> ypb.DeleteHotPatchTemplateResponse
-	968,  // 2010: ypb.Yak.UpdateHotPatchTemplate:output_type -> ypb.UpdateHotPatchTemplateResponse
-	969,  // 2011: ypb.Yak.QueryHotPatchTemplate:output_type -> ypb.QueryHotPatchTemplateResponse
-	971,  // 2012: ypb.Yak.QueryHotPatchTemplateList:output_type -> ypb.QueryHotPatchTemplateListResponse
-	972,  // 2013: ypb.Yak.GetHotPatchTemplateTags:output_type -> ypb.GetHotPatchTemplateTagsResponse
-	974,  // 2014: ypb.Yak.GetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
-	974,  // 2015: ypb.Yak.SetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
-	974,  // 2016: ypb.Yak.ResetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
-	977,  // 2017: ypb.Yak.GroupTableColumn:output_type -> ypb.GroupTableColumnResponse
-	9,    // 2018: ypb.Yak.UploadHotPatchTemplateToOnline:output_type -> ypb.Empty
-	9,    // 2019: ypb.Yak.DownloadHotPatchTemplate:output_type -> ypb.Empty
-	795,  // 2020: ypb.Yak.ExportHotPatchTemplateStream:output_type -> ypb.ExecResult
-	795,  // 2021: ypb.Yak.ImportHotPatchTemplateStream:output_type -> ypb.ExecResult
-	775,  // 2022: ypb.Yak.SetMITMHijackFilter:output_type -> ypb.SetMITMFilterResponse
-	774,  // 2023: ypb.Yak.GetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
-	774,  // 2024: ypb.Yak.ResetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
-	983,  // 2025: ypb.Yak.ExportHTTPFlowStream:output_type -> ypb.ExportHTTPFlowStreamResponse
-	985,  // 2026: ypb.Yak.ImportHTTPFlowStream:output_type -> ypb.ImportHTTPFlowStreamResponse
-	990,  // 2027: ypb.Yak.CreateNote:output_type -> ypb.CreateNoteResponse
-	850,  // 2028: ypb.Yak.UpdateNote:output_type -> ypb.DbOperateMessage
-	850,  // 2029: ypb.Yak.DeleteNote:output_type -> ypb.DbOperateMessage
-	994,  // 2030: ypb.Yak.QueryNote:output_type -> ypb.QueryNoteResponse
-	996,  // 2031: ypb.Yak.SearchNoteContent:output_type -> ypb.SearchNoteContentResponse
-	998,  // 2032: ypb.Yak.ImportNote:output_type -> ypb.ImportNoteResponse
-	1000, // 2033: ypb.Yak.ExportNote:output_type -> ypb.ExportNoteResponse
-	150,  // 2034: ypb.Yak.StartAIReAct:output_type -> ypb.AIOutputEvent
-	1108, // 2035: ypb.Yak.ReadAIImage:output_type -> ypb.AIImageResponse
-	150,  // 2036: ypb.Yak.StartAITask:output_type -> ypb.AIOutputEvent
-	165,  // 2037: ypb.Yak.QueryAITask:output_type -> ypb.AITaskQueryResponse
-	850,  // 2038: ypb.Yak.DeleteAITask:output_type -> ypb.DbOperateMessage
-	162,  // 2039: ypb.Yak.QueryAIEvent:output_type -> ypb.AIEventQueryResponse
-	850,  // 2040: ypb.Yak.DeleteAIEvent:output_type -> ypb.DbOperateMessage
-	173,  // 2041: ypb.Yak.QueryAISession:output_type -> ypb.QueryAISessionResponse
-	176,  // 2042: ypb.Yak.QueryAICommandRuleHit:output_type -> ypb.QueryAICommandRuleHitResponse
-	850,  // 2043: ypb.Yak.UpdateAISessionTitle:output_type -> ypb.DbOperateMessage
-	850,  // 2044: ypb.Yak.UpdateAISessionIMMeta:output_type -> ypb.DbOperateMessage
-	850,  // 2045: ypb.Yak.DeleteAISession:output_type -> ypb.DbOperateMessage
-	168,  // 2046: ypb.Yak.GetRandomAIMaterials:output_type -> ypb.GetRandomAIMaterialsResponse
-	207,  // 2047: ypb.Yak.ExportAILogs:output_type -> ypb.ExportAILogsResponse
-	184,  // 2048: ypb.Yak.CreateAIReActSchedule:output_type -> ypb.AIReActSchedule
-	184,  // 2049: ypb.Yak.UpdateAIReActSchedule:output_type -> ypb.AIReActSchedule
-	850,  // 2050: ypb.Yak.DeleteAIReActSchedule:output_type -> ypb.DbOperateMessage
-	184,  // 2051: ypb.Yak.GetAIReActSchedule:output_type -> ypb.AIReActSchedule
-	191,  // 2052: ypb.Yak.QueryAIReActSchedules:output_type -> ypb.QueryAIReActSchedulesResponse
-	184,  // 2053: ypb.Yak.SetAIReActScheduleEnabled:output_type -> ypb.AIReActSchedule
-	194,  // 2054: ypb.Yak.PreviewAIReActScheduleTimes:output_type -> ypb.PreviewAIReActScheduleTimesResponse
-	9,    // 2055: ypb.Yak.RunAIReActScheduleNow:output_type -> ypb.Empty
-	9,    // 2056: ypb.Yak.CreateAIMemoryEntity:output_type -> ypb.Empty
-	850,  // 2057: ypb.Yak.UpdateAIMemoryEntity:output_type -> ypb.DbOperateMessage
-	850,  // 2058: ypb.Yak.DeleteAIMemoryEntity:output_type -> ypb.DbOperateMessage
-	211,  // 2059: ypb.Yak.GetAIMemoryEntity:output_type -> ypb.AIMemoryEntity
-	214,  // 2060: ypb.Yak.QueryAIMemoryEntity:output_type -> ypb.QueryAIMemoryEntityResponse
-	218,  // 2061: ypb.Yak.CountAIMemoryEntityTags:output_type -> ypb.CountAIMemoryEntityTagsResponse
-	150,  // 2062: ypb.Yak.StartAITriage:output_type -> ypb.AIOutputEvent
-	850,  // 2063: ypb.Yak.CreateAIForge:output_type -> ypb.DbOperateMessage
-	850,  // 2064: ypb.Yak.UpdateAIForge:output_type -> ypb.DbOperateMessage
-	850,  // 2065: ypb.Yak.DeleteAIForge:output_type -> ypb.DbOperateMessage
-	199,  // 2066: ypb.Yak.QueryAIForge:output_type -> ypb.QueryAIForgeResponse
-	197,  // 2067: ypb.Yak.GetAIForge:output_type -> ypb.AIForge
-	47,   // 2068: ypb.Yak.ExportAIForge:output_type -> ypb.GeneralProgress
-	47,   // 2069: ypb.Yak.ImportAIForge:output_type -> ypb.GeneralProgress
-	205,  // 2070: ypb.Yak.QueryAIFocus:output_type -> ypb.QueryAIFocusResponse
-	220,  // 2071: ypb.Yak.StartMcpServer:output_type -> ypb.StartMcpServerResponse
-	133,  // 2072: ypb.Yak.GetToolSetList:output_type -> ypb.GetToolSetListResponse
-	146,  // 2073: ypb.Yak.GetAIToolList:output_type -> ypb.GetAIToolListResponse
-	1110, // 2074: ypb.Yak.QueryAITool:output_type -> ypb.QueryAIToolResponse
-	850,  // 2075: ypb.Yak.DeleteAITool:output_type -> ypb.DbOperateMessage
-	850,  // 2076: ypb.Yak.SaveAITool:output_type -> ypb.DbOperateMessage
-	139,  // 2077: ypb.Yak.SaveAIToolV2:output_type -> ypb.SaveAIToolV2Response
-	850,  // 2078: ypb.Yak.UpdateAITool:output_type -> ypb.DbOperateMessage
-	143,  // 2079: ypb.Yak.ToggleAIToolFavorite:output_type -> ypb.ToggleAIToolFavoriteResponse
-	137,  // 2080: ypb.Yak.AIToolGenerateMetadata:output_type -> ypb.AIToolGenerateMetadataResponse
-	47,   // 2081: ypb.Yak.ExportAITool:output_type -> ypb.GeneralProgress
-	47,   // 2082: ypb.Yak.ImportAITool:output_type -> ypb.GeneralProgress
-	1018, // 2083: ypb.Yak.IsLlamaServerReady:output_type -> ypb.IsLlamaServerReadyResponse
-	1020, // 2084: ypb.Yak.IsLocalModelReady:output_type -> ypb.IsLocalModelReadyResponse
-	795,  // 2085: ypb.Yak.InstallLlamaServer:output_type -> ypb.ExecResult
-	795,  // 2086: ypb.Yak.StartLocalModel:output_type -> ypb.ExecResult
-	11,   // 2087: ypb.Yak.StopLocalModel:output_type -> ypb.GeneralResponse
-	795,  // 2088: ypb.Yak.DownloadLocalModel:output_type -> ypb.ExecResult
-	1025, // 2089: ypb.Yak.GetSupportedLocalModels:output_type -> ypb.GetSupportedLocalModelsResponse
-	11,   // 2090: ypb.Yak.AddLocalModel:output_type -> ypb.GeneralResponse
-	11,   // 2091: ypb.Yak.DeleteLocalModel:output_type -> ypb.GeneralResponse
-	11,   // 2092: ypb.Yak.UpdateLocalModel:output_type -> ypb.GeneralResponse
-	81,   // 2093: ypb.Yak.GetAllStartedLocalModels:output_type -> ypb.GetAllStartedLocalModelsResponse
-	11,   // 2094: ypb.Yak.ClearAllModels:output_type -> ypb.GeneralResponse
-	131,  // 2095: ypb.Yak.IsSearchVectorDatabaseReady:output_type -> ypb.IsSearchVectorDatabaseReadyResponse
-	795,  // 2096: ypb.Yak.InitSearchVectorDatabase:output_type -> ypb.ExecResult
-	129,  // 2097: ypb.Yak.GetAllVectorStoreCollections:output_type -> ypb.GetAllVectorStoreCollectionsResponse
-	128,  // 2098: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:output_type -> ypb.GetAllVectorStoreCollectionsWithFilterResponse
-	11,   // 2099: ypb.Yak.DeleteSearchVectorDatabase:output_type -> ypb.GeneralResponse
-	11,   // 2100: ypb.Yak.UpdateVectorStoreCollection:output_type -> ypb.GeneralResponse
-	123,  // 2101: ypb.Yak.ListVectorStoreEntries:output_type -> ypb.ListVectorStoreEntriesResponse
-	11,   // 2102: ypb.Yak.CreateVectorStoreEntry:output_type -> ypb.GeneralResponse
-	125,  // 2103: ypb.Yak.GetDocumentByVectorStoreEntryID:output_type -> ypb.GetDocumentByVectorStoreEntryIDResponse
-	89,   // 2104: ypb.Yak.ListThirdPartyBinary:output_type -> ypb.ListThirdPartyBinaryResponse
-	795,  // 2105: ypb.Yak.InstallThirdPartyBinary:output_type -> ypb.ExecResult
-	11,   // 2106: ypb.Yak.UninstallThirdPartyBinary:output_type -> ypb.GeneralResponse
-	93,   // 2107: ypb.Yak.IsThirdPartyBinaryReady:output_type -> ypb.IsThirdPartyBinaryReadyResponse
-	795,  // 2108: ypb.Yak.StartThirdPartyBinary:output_type -> ypb.ExecResult
-	1039, // 2109: ypb.Yak.PluginTrace:output_type -> ypb.PluginTraceResponse
-	99,   // 2110: ypb.Yak.GetKnowledgeBaseNameList:output_type -> ypb.GetKnowledgeBaseNameListResponse
-	104,  // 2111: ypb.Yak.GetKnowledgeBase:output_type -> ypb.GetKnowledgeBaseResponse
-	1113, // 2112: ypb.Yak.QueryKnowledgeBase:output_type -> ypb.QueryKnowledgeBaseResponse
-	101,  // 2113: ypb.Yak.GetKnowledgeBaseTypeList:output_type -> ypb.GetKnowledgeBaseTypeListResponse
-	11,   // 2114: ypb.Yak.DeleteKnowledgeBase:output_type -> ypb.GeneralResponse
-	11,   // 2115: ypb.Yak.CreateKnowledgeBase:output_type -> ypb.GeneralResponse
-	44,   // 2116: ypb.Yak.CreateKnowledgeBaseV2:output_type -> ypb.CreateKnowledgeBaseV2Response
-	11,   // 2117: ypb.Yak.UpdateKnowledgeBase:output_type -> ypb.GeneralResponse
-	11,   // 2118: ypb.Yak.DeleteKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	11,   // 2119: ypb.Yak.CreateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	11,   // 2120: ypb.Yak.UpdateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	112,  // 2121: ypb.Yak.SearchKnowledgeBaseEntry:output_type -> ypb.SearchKnowledgeBaseEntryResponse
-	111,  // 2122: ypb.Yak.QueryKnowledgeBaseByAI:output_type -> ypb.QueryKnowledgeBaseByAIResponse
-	11,   // 2123: ypb.Yak.BuildVectorIndexForKnowledgeBase:output_type -> ypb.GeneralResponse
-	11,   // 2124: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	96,   // 2125: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:output_type -> ypb.GenerateQuestionIndexForKnowledgeBaseResponse
-	65,   // 2126: ypb.Yak.ListEntityRepository:output_type -> ypb.ListEntityRepositoryResponse
-	69,   // 2127: ypb.Yak.QueryEntity:output_type -> ypb.QueryEntityResponse
-	850,  // 2128: ypb.Yak.CreateEntity:output_type -> ypb.DbOperateMessage
-	850,  // 2129: ypb.Yak.UpdateEntity:output_type -> ypb.DbOperateMessage
-	850,  // 2130: ypb.Yak.DeleteEntity:output_type -> ypb.DbOperateMessage
-	74,   // 2131: ypb.Yak.QueryRelationship:output_type -> ypb.QueryRelationshipResponse
-	850,  // 2132: ypb.Yak.CreateRelationship:output_type -> ypb.DbOperateMessage
-	850,  // 2133: ypb.Yak.UpdateRelationship:output_type -> ypb.DbOperateMessage
-	850,  // 2134: ypb.Yak.DeleteRelationship:output_type -> ypb.DbOperateMessage
-	77,   // 2135: ypb.Yak.QuerySubERM:output_type -> ypb.QuerySubERMResponse
-	79,   // 2136: ypb.Yak.GenerateERMDot:output_type -> ypb.GenerateERMDotResponse
-	47,   // 2137: ypb.Yak.ExportKnowledgeBase:output_type -> ypb.GeneralProgress
-	47,   // 2138: ypb.Yak.ImportKnowledgeBase:output_type -> ypb.GeneralProgress
-	11,   // 2139: ypb.Yak.AddMCPServer:output_type -> ypb.GeneralResponse
-	11,   // 2140: ypb.Yak.DeleteMCPServer:output_type -> ypb.GeneralResponse
-	11,   // 2141: ypb.Yak.UpdateMCPServer:output_type -> ypb.GeneralResponse
-	58,   // 2142: ypb.Yak.GetAllMCPServers:output_type -> ypb.GetAllMCPServersResponse
-	11,   // 2143: ypb.Yak.UpdateMCPServerToolConfig:output_type -> ypb.GeneralResponse
-	61,   // 2144: ypb.Yak.GetMCPToolList:output_type -> ypb.GetMCPToolListResponse
-	59,   // 2145: ypb.Yak.GetMCPToolDetail:output_type -> ypb.MCPClientToolConfig
-	11,   // 2146: ypb.Yak.SetMCPToolEnabled:output_type -> ypb.GeneralResponse
-	1075, // 2147: ypb.Yak.QueryMCPToolCallHistory:output_type -> ypb.QueryMCPToolCallHistoryResponse
-	1073, // 2148: ypb.Yak.GetMCPToolCallHistoryDetail:output_type -> ypb.MCPToolCallHistory
-	9,    // 2149: ypb.Yak.DeleteMCPToolCallHistory:output_type -> ypb.Empty
-	49,   // 2150: ypb.Yak.RAGCollectionSearch:output_type -> ypb.RAGCollectionSearchResponse
-	795,  // 2151: ypb.Yak.DownloadRAGs:output_type -> ypb.ExecResult
-	21,   // 2152: ypb.Yak.SaveIMBot:output_type -> ypb.SaveIMBotResponse
-	23,   // 2153: ypb.Yak.ListIMBots:output_type -> ypb.ListIMBotResponse
-	25,   // 2154: ypb.Yak.DeleteIMBot:output_type -> ypb.DeleteIMBotResponse
-	27,   // 2155: ypb.Yak.TestIMBot:output_type -> ypb.TestIMBotResponse
-	29,   // 2156: ypb.Yak.StartIMOnboarding:output_type -> ypb.IMOnboardingEvent
-	32,   // 2157: ypb.Yak.StartIMControl:output_type -> ypb.StartIMControlResponse
-	34,   // 2158: ypb.Yak.StopIMControl:output_type -> ypb.StopIMControlResponse
-	36,   // 2159: ypb.Yak.SubscribeIMControlState:output_type -> ypb.IMControlStateEvent
-	41,   // 2160: ypb.Yak.UpdateIMControlConfig:output_type -> ypb.UpdateIMControlConfigResponse
-	1071, // 2161: ypb.Yak.SubscribeHTTPFlows:output_type -> ypb.HTTPFlowLiveEvent
-	1079, // 2162: ypb.Yak.GetAIReActRecommendedSkills:output_type -> ypb.GetAIReActRecommendedSkillsResponse
-	1078, // 2163: ypb.Yak.UpdateAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
-	1078, // 2164: ypb.Yak.ResetAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
-	1091, // 2165: ypb.Yak.QueryContextMenuActions:output_type -> ypb.QueryContextMenuActionsResponse
-	1092, // 2166: ypb.Yak.SetContextMenuActionBinding:output_type -> ypb.ContextMenuAction
-	1096, // 2167: ypb.Yak.ExecuteContextMenuAction:output_type -> ypb.ContextMenuActionEvent
-	1098, // 2168: ypb.Yak.UploadToTemporaryFile:output_type -> ypb.UploadToTemporaryFileResponse
-	1103, // 2169: ypb.Yak.GetAISessionCurrentResources:output_type -> ypb.GetAISessionCurrentResourcesResponse
-	1171, // 2170: ypb.Yak.GetAICodingReviewState:output_type -> ypb.AICodingReviewStateResponse
-	1171, // 2171: ypb.Yak.SaveAICodingReviewState:output_type -> ypb.AICodingReviewStateResponse
-	1170, // 2172: ypb.Yak.GetAICodingReview:output_type -> ypb.AICodingReviewResponse
-	1154, // 2173: ypb.Yak.CreateAICodingWorkspace:output_type -> ypb.AICodingWorkspace
-	1154, // 2174: ypb.Yak.UpdateAICodingWorkspace:output_type -> ypb.AICodingWorkspace
-	1154, // 2175: ypb.Yak.GetAICodingWorkspace:output_type -> ypb.AICodingWorkspace
-	1157, // 2176: ypb.Yak.QueryAICodingWorkspaces:output_type -> ypb.QueryAICodingWorkspacesResponse
-	1160, // 2177: ypb.Yak.ListAICodingWorktrees:output_type -> ypb.ListAICodingWorktreesResponse
-	1159, // 2178: ypb.Yak.GetAICodingWorktree:output_type -> ypb.AICodingWorktree
-	9,    // 2179: ypb.Yak.DeleteAICodingWorktree:output_type -> ypb.Empty
-	1165, // 2180: ypb.Yak.ListAICodingBranches:output_type -> ypb.ListAICodingBranchesResponse
-	1163, // 2181: ypb.Yak.ListAICodingSessions:output_type -> ypb.ListAICodingSessionsResponse
-	1119, // 2182: ypb.Yak.GetAIModelContext:output_type -> ypb.AIModelContextResponse
-	1119, // 2183: ypb.Yak.SetAIModelContext:output_type -> ypb.AIModelContextResponse
-	850,  // 2184: ypb.Yak.CreateAIWorkSpace:output_type -> ypb.DbOperateMessage
-	850,  // 2185: ypb.Yak.UpdateAIWorkSpace:output_type -> ypb.DbOperateMessage
-	850,  // 2186: ypb.Yak.DeleteAIWorkSpace:output_type -> ypb.DbOperateMessage
-	1146, // 2187: ypb.Yak.QueryAIWorkSpace:output_type -> ypb.QueryAIWorkSpaceResponse
-	1143, // 2188: ypb.Yak.MoveAISessionWorkSpace:output_type -> ypb.AIWorkSpace
-	1488, // [1488:2189] is the sub-list for method output_type
-	787,  // [787:1488] is the sub-list for method input_type
-	787,  // [787:787] is the sub-list for extension type_name
-	787,  // [787:787] is the sub-list for extension extendee
-	0,    // [0:787] is the sub-list for field type_name
+	1167, // 783: ypb.SubmitAICodingReviewRequest.Review:type_name -> ypb.AICodingReviewRequest
+	464,  // 784: ypb.ExtractDataToFileRequest.DataEntry.value:type_name -> ypb.ExtractableData
+	493,  // 785: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry.value:type_name -> ypb.YsoClassOptionsResponseWithVerbose
+	870,  // 786: ypb.SyntaxFlowRule.AlertMsgEntry.value:type_name -> ypb.AlertMessage
+	870,  // 787: ypb.SyntaxFlowRuleInput.AlertMsgEntry.value:type_name -> ypb.AlertMessage
+	9,    // 788: ypb.Yak.Version:input_type -> ypb.Empty
+	811,  // 789: ypb.Yak.YakVersionAtLeast:input_type -> ypb.YakVersionAtLeastRequest
+	787,  // 790: ypb.Yak.Echo:input_type -> ypb.EchoRequest
+	789,  // 791: ypb.Yak.Handshake:input_type -> ypb.HandshakeRequest
+	9,    // 792: ypb.Yak.VerifySystemCertificate:input_type -> ypb.Empty
+	9,    // 793: ypb.Yak.InstallMITMCertificate:input_type -> ypb.Empty
+	776,  // 794: ypb.Yak.MITM:input_type -> ypb.MITMRequest
+	774,  // 795: ypb.Yak.SetMITMFilter:input_type -> ypb.SetMITMFilterRequest
+	9,    // 796: ypb.Yak.GetMITMFilter:input_type -> ypb.Empty
+	9,    // 797: ypb.Yak.ResetMITMFilter:input_type -> ypb.Empty
+	9,    // 798: ypb.Yak.DownloadMITMCert:input_type -> ypb.Empty
+	9,    // 799: ypb.Yak.DownloadMITMGMCert:input_type -> ypb.Empty
+	1027, // 800: ypb.Yak.WatchProcessConnection:input_type -> ypb.WatchProcessRequest
+	1031, // 801: ypb.Yak.MITMV2:input_type -> ypb.MITMV2Request
+	1085, // 802: ypb.Yak.GetMITMDiagnostics:input_type -> ypb.GetMITMDiagnosticsRequest
+	791,  // 803: ypb.Yak.OpenPort:input_type -> ypb.Input
+	794,  // 804: ypb.Yak.Exec:input_type -> ypb.ExecRequest
+	698,  // 805: ypb.Yak.QueryExecHistory:input_type -> ypb.ExecHistoryRequest
+	9,    // 806: ypb.Yak.RemoveExecHistory:input_type -> ypb.Empty
+	701,  // 807: ypb.Yak.SavePluginExecutionHistory:input_type -> ypb.SavePluginExecutionHistoryRequest
+	9,    // 808: ypb.Yak.GetPluginExecutionUsageRanking:input_type -> ypb.Empty
+	9,    // 809: ypb.Yak.LoadNucleiTemplates:input_type -> ypb.Empty
+	9,    // 810: ypb.Yak.AutoUpdateYakModule:input_type -> ypb.Empty
+	794,  // 811: ypb.Yak.ExecYakScript:input_type -> ypb.ExecRequest
+	13,   // 812: ypb.Yak.ExecBatchYakScript:input_type -> ypb.ExecBatchYakScriptRequest
+	9,    // 813: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:input_type -> ypb.Empty
+	430,  // 814: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	430,  // 815: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	431,  // 816: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
+	654,  // 817: ypb.Yak.QueryYakScript:input_type -> ypb.QueryYakScriptRequest
+	654,  // 818: ypb.Yak.QueryYakScriptByYakScriptName:input_type -> ypb.QueryYakScriptRequest
+	658,  // 819: ypb.Yak.SaveYakScript:input_type -> ypb.YakScript
+	12,   // 820: ypb.Yak.DeleteYakScript:input_type -> ypb.DeleteYakScriptRequest
+	15,   // 821: ypb.Yak.GetYakScriptById:input_type -> ypb.GetYakScriptByIdRequest
+	16,   // 822: ypb.Yak.GetYakScriptByName:input_type -> ypb.GetYakScriptByNameRequest
+	17,   // 823: ypb.Yak.GetYakScriptByOnlineID:input_type -> ypb.GetYakScriptByOnlineIDRequest
+	12,   // 824: ypb.Yak.IgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
+	12,   // 825: ypb.Yak.UnIgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
+	591,  // 826: ypb.Yak.ExportYakScript:input_type -> ypb.ExportYakScriptRequest
+	592,  // 827: ypb.Yak.ExportYakScriptStream:input_type -> ypb.ExportYakScriptStreamRequest
+	593,  // 828: ypb.Yak.ImportYakScriptStream:input_type -> ypb.ImportYakScriptStreamRequest
+	514,  // 829: ypb.Yak.ExecutePacketYakScript:input_type -> ypb.ExecutePacketYakScriptParams
+	515,  // 830: ypb.Yak.ExecuteBatchPacketYakScript:input_type -> ypb.ExecuteBatchPacketYakScriptParams
+	9,    // 831: ypb.Yak.GetYakScriptTags:input_type -> ypb.Empty
+	452,  // 832: ypb.Yak.QueryYakScriptLocalAndUser:input_type -> ypb.QueryYakScriptLocalAndUserRequest
+	454,  // 833: ypb.Yak.QueryYakScriptByOnlineGroup:input_type -> ypb.QueryYakScriptByOnlineGroupRequest
+	9,    // 834: ypb.Yak.QueryYakScriptLocalAll:input_type -> ypb.Empty
+	455,  // 835: ypb.Yak.QueryYakScriptByNames:input_type -> ypb.QueryYakScriptByNamesRequest
+	456,  // 836: ypb.Yak.QueryYakScriptByIsCore:input_type -> ypb.QueryYakScriptByIsCoreRequest
+	459,  // 837: ypb.Yak.QueryYakScriptRiskDetailByCWE:input_type -> ypb.QueryYakScriptRiskDetailByCWERequest
+	9,    // 838: ypb.Yak.YakScriptRiskTypeList:input_type -> ypb.Empty
+	660,  // 839: ypb.Yak.SaveNewYakScript:input_type -> ypb.SaveNewYakScriptRequest
+	661,  // 840: ypb.Yak.SaveYakScriptToOnline:input_type -> ypb.SaveYakScriptToOnlineRequest
+	664,  // 841: ypb.Yak.ExportLocalYakScript:input_type -> ypb.ExportLocalYakScriptRequest
+	664,  // 842: ypb.Yak.ExportLocalYakScriptStream:input_type -> ypb.ExportLocalYakScriptRequest
+	667,  // 843: ypb.Yak.ImportYakScript:input_type -> ypb.ImportYakScriptRequest
+	669,  // 844: ypb.Yak.SetYakScriptSkipUpdate:input_type -> ypb.SetYakScriptSkipUpdateRequest
+	654,  // 845: ypb.Yak.QueryYakScriptSkipUpdate:input_type -> ypb.QueryYakScriptRequest
+	671,  // 846: ypb.Yak.QueryYakScriptGroup:input_type -> ypb.QueryYakScriptGroupRequest
+	674,  // 847: ypb.Yak.SaveYakScriptGroup:input_type -> ypb.SaveYakScriptGroupRequest
+	675,  // 848: ypb.Yak.RenameYakScriptGroup:input_type -> ypb.RenameYakScriptGroupRequest
+	676,  // 849: ypb.Yak.DeleteYakScriptGroup:input_type -> ypb.DeleteYakScriptGroupRequest
+	654,  // 850: ypb.Yak.GetYakScriptGroup:input_type -> ypb.QueryYakScriptRequest
+	678,  // 851: ypb.Yak.ResetYakScriptGroup:input_type -> ypb.ResetYakScriptGroupRequest
+	679,  // 852: ypb.Yak.SetGroup:input_type -> ypb.SetGroupRequest
+	735,  // 853: ypb.Yak.GetHTTPFlowByHash:input_type -> ypb.GetHTTPFlowByHashRequest
+	736,  // 854: ypb.Yak.GetHTTPFlowById:input_type -> ypb.GetHTTPFlowByIdRequest
+	738,  // 855: ypb.Yak.GetHTTPFlowBodyById:input_type -> ypb.GetHTTPFlowBodyByIdRequest
+	737,  // 856: ypb.Yak.GetHTTPFlowByIds:input_type -> ypb.GetHTTPFlowByIdsRequest
+	740,  // 857: ypb.Yak.QueryHTTPFlows:input_type -> ypb.QueryHTTPFlowRequest
+	756,  // 858: ypb.Yak.DeleteHTTPFlows:input_type -> ypb.DeleteHTTPFlowRequest
+	478,  // 859: ypb.Yak.SetTagForHTTPFlow:input_type -> ypb.SetTagForHTTPFlowRequest
+	757,  // 860: ypb.Yak.QueryHTTPFlowsIds:input_type -> ypb.QueryHTTPFlowsIdsRequest
+	766,  // 861: ypb.Yak.HTTPFlowsFieldGroup:input_type -> ypb.HTTPFlowsFieldGroupRequest
+	768,  // 862: ypb.Yak.HTTPFlowsShare:input_type -> ypb.HTTPFlowsShareRequest
+	770,  // 863: ypb.Yak.HTTPFlowsExtract:input_type -> ypb.HTTPFlowsExtractRequest
+	799,  // 864: ypb.Yak.GetHTTPFlowBare:input_type -> ypb.HTTPFlowBareRequest
+	754,  // 865: ypb.Yak.ExportHTTPFlows:input_type -> ypb.ExportHTTPFlowsRequest
+	741,  // 866: ypb.Yak.HTTPFlowsToOnline:input_type -> ypb.HTTPFlowsToOnlineRequest
+	740,  // 867: ypb.Yak.QueryHTTPFlowsProcessNames:input_type -> ypb.QueryHTTPFlowRequest
+	742,  // 868: ypb.Yak.HTTPFlowsToOnlineBatch:input_type -> ypb.HTTPFlowsToOnlineBatchRequest
+	744,  // 869: ypb.Yak.HTTPFlowsFromOnline:input_type -> ypb.HTTPFlowsFromOnlineRequest
+	746,  // 870: ypb.Yak.BatchSetHTTPFlowIssueFields:input_type -> ypb.BatchSetHTTPFlowIssueFieldsRequest
+	748,  // 871: ypb.Yak.AnalyzeHTTPFlow:input_type -> ypb.AnalyzeHTTPFlowRequest
+	724,  // 872: ypb.Yak.ExtractUrl:input_type -> ypb.FuzzerRequest
+	508,  // 873: ypb.Yak.GetHistoryHTTPFuzzerTask:input_type -> ypb.GetHistoryHTTPFuzzerTaskRequest
+	9,    // 874: ypb.Yak.QueryHistoryHTTPFuzzerTask:input_type -> ypb.Empty
+	513,  // 875: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:input_type -> ypb.QueryHistoryHTTPFuzzerTaskExParams
+	484,  // 876: ypb.Yak.DeleteHistoryHTTPFuzzerTask:input_type -> ypb.DeleteHistoryHTTPFuzzerTaskRequest
+	1104, // 877: ypb.Yak.FetchHTTPPreviewResource:input_type -> ypb.HTTPPreviewResourceRequest
+	724,  // 878: ypb.Yak.HTTPFuzzer:input_type -> ypb.FuzzerRequest
+	720,  // 879: ypb.Yak.HTTPFuzzerSequence:input_type -> ypb.FuzzerRequests
+	722,  // 880: ypb.Yak.HTTPFuzzerGroup:input_type -> ypb.GroupHTTPFuzzerRequest
+	717,  // 881: ypb.Yak.PreloadHTTPFuzzerParams:input_type -> ypb.PreloadHTTPFuzzerParamsRequest
+	710,  // 882: ypb.Yak.RenderVariables:input_type -> ypb.RenderVariablesRequest
+	712,  // 883: ypb.Yak.MatchHTTPResponse:input_type -> ypb.MatchHTTPResponseParams
+	716,  // 884: ypb.Yak.ExtractHTTPResponse:input_type -> ypb.ExtractHTTPResponseParams
+	728,  // 885: ypb.Yak.RedirectRequest:input_type -> ypb.RedirectRequestParams
+	567,  // 886: ypb.Yak.HTTPRequestMutate:input_type -> ypb.HTTPRequestMutateParams
+	568,  // 887: ypb.Yak.HTTPResponseMutate:input_type -> ypb.HTTPResponseMutateParams
+	443,  // 888: ypb.Yak.FixUploadPacket:input_type -> ypb.FixUploadPacketRequest
+	443,  // 889: ypb.Yak.IsMultipartFormDataRequest:input_type -> ypb.FixUploadPacketRequest
+	373,  // 890: ypb.Yak.GenerateExtractRule:input_type -> ypb.GenerateExtractRuleRequest
+	372,  // 891: ypb.Yak.ExtractData:input_type -> ypb.ExtractDataRequest
+	801,  // 892: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:input_type -> ypb.ImportHTTPFuzzerTaskFromYamlRequest
+	803,  // 893: ypb.Yak.ExportHTTPFuzzerTaskToYaml:input_type -> ypb.ExportHTTPFuzzerTaskToYamlRequest
+	805,  // 894: ypb.Yak.RenderHTTPFuzzerPacket:input_type -> ypb.RenderHTTPFuzzerPacketRequest
+	363,  // 895: ypb.Yak.SaveFuzzerLabel:input_type -> ypb.SaveFuzzerLabelRequest
+	9,    // 896: ypb.Yak.QueryFuzzerLabel:input_type -> ypb.Empty
+	366,  // 897: ypb.Yak.DeleteFuzzerLabel:input_type -> ypb.DeleteFuzzerLabelRequest
+	367,  // 898: ypb.Yak.SaveFuzzerConfig:input_type -> ypb.SaveFuzzerConfigRequest
+	368,  // 899: ypb.Yak.QueryFuzzerConfig:input_type -> ypb.QueryFuzzerConfigRequest
+	371,  // 900: ypb.Yak.DeleteFuzzerConfig:input_type -> ypb.DeleteFuzzerConfigRequest
+	376,  // 901: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:input_type -> ypb.QueryHTTPFuzzerResponseByTaskIdRequest
+	380,  // 902: ypb.Yak.CreateWebsocketFuzzer:input_type -> ypb.ClientWebsocketRequest
+	378,  // 903: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.QueryWebsocketFlowByHTTPFlowWebsocketHashRequest
+	379,  // 904: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.DeleteWebsocketFlowByHTTPFlowWebsocketHashRequest
+	9,    // 905: ypb.Yak.DeleteWebsocketFlowAll:input_type -> ypb.Empty
+	731,  // 906: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:input_type -> ypb.FuzzerResponse
+	704,  // 907: ypb.Yak.StringFuzzer:input_type -> ypb.StringFuzzerRequest
+	706,  // 908: ypb.Yak.HTTPRequestAnalyzer:input_type -> ypb.HTTPRequestAnalysisMaterial
+	683,  // 909: ypb.Yak.CreateSnippet:input_type -> ypb.SnippetsRequest
+	684,  // 910: ypb.Yak.UpdateSnippet:input_type -> ypb.EditSnippetsRequest
+	685,  // 911: ypb.Yak.DeleteSnippets:input_type -> ypb.QuerySnippetsRequest
+	685,  // 912: ypb.Yak.QuerySnippets:input_type -> ypb.QuerySnippetsRequest
+	687,  // 913: ypb.Yak.Codec:input_type -> ypb.CodecRequest
+	689,  // 914: ypb.Yak.NewCodec:input_type -> ypb.CodecRequestFlow
+	9,    // 915: ypb.Yak.GetAllCodecMethods:input_type -> ypb.Empty
+	690,  // 916: ypb.Yak.SaveCodecFlow:input_type -> ypb.CustomizeCodecFlow
+	691,  // 917: ypb.Yak.UpdateCodecFlow:input_type -> ypb.UpdateCodecFlowRequest
+	692,  // 918: ypb.Yak.DeleteCodecFlow:input_type -> ypb.DeleteCodecFlowRequest
+	9,    // 919: ypb.Yak.GetAllCodecFlow:input_type -> ypb.Empty
+	255,  // 920: ypb.Yak.PacketPrettifyHelper:input_type -> ypb.PacketPrettifyHelperRequest
+	648,  // 921: ypb.Yak.QueryPayload:input_type -> ypb.QueryPayloadRequest
+	646,  // 922: ypb.Yak.QueryPayloadFromFile:input_type -> ypb.QueryPayloadFromFileRequest
+	636,  // 923: ypb.Yak.DeletePayloadByFolder:input_type -> ypb.NameRequest
+	644,  // 924: ypb.Yak.DeletePayloadByGroup:input_type -> ypb.DeletePayloadByGroupRequest
+	645,  // 925: ypb.Yak.DeletePayload:input_type -> ypb.DeletePayloadRequest
+	640,  // 926: ypb.Yak.SavePayload:input_type -> ypb.SavePayloadRequest
+	640,  // 927: ypb.Yak.SavePayloadStream:input_type -> ypb.SavePayloadRequest
+	640,  // 928: ypb.Yak.SavePayloadToFileStream:input_type -> ypb.SavePayloadRequest
+	640,  // 929: ypb.Yak.SaveLargePayloadToFileStream:input_type -> ypb.SavePayloadRequest
+	635,  // 930: ypb.Yak.RenamePayloadFolder:input_type -> ypb.RenameRequest
+	635,  // 931: ypb.Yak.RenamePayloadGroup:input_type -> ypb.RenameRequest
+	641,  // 932: ypb.Yak.UpdatePayload:input_type -> ypb.UpdatePayloadRequest
+	642,  // 933: ypb.Yak.UpdatePayloadToFile:input_type -> ypb.UpdatePayloadToFileRequest
+	643,  // 934: ypb.Yak.BackUpOrCopyPayloads:input_type -> ypb.BackUpOrCopyPayloadsRequest
+	9,    // 935: ypb.Yak.GetAllPayloadGroup:input_type -> ypb.Empty
+	639,  // 936: ypb.Yak.UpdateAllPayloadGroup:input_type -> ypb.UpdateAllPayloadGroupRequest
+	651,  // 937: ypb.Yak.GetAllPayload:input_type -> ypb.GetAllPayloadRequest
+	651,  // 938: ypb.Yak.GetAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
+	651,  // 939: ypb.Yak.ExportAllPayload:input_type -> ypb.GetAllPayloadRequest
+	651,  // 940: ypb.Yak.ExportAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
+	636,  // 941: ypb.Yak.CreatePayloadFolder:input_type -> ypb.NameRequest
+	636,  // 942: ypb.Yak.RemoveDuplicatePayloads:input_type -> ypb.NameRequest
+	636,  // 943: ypb.Yak.CoverPayloadGroupToDatabase:input_type -> ypb.NameRequest
+	636,  // 944: ypb.Yak.ConvertPayloadGroupToDatabase:input_type -> ypb.NameRequest
+	9,    // 945: ypb.Yak.MigratePayloads:input_type -> ypb.Empty
+	402,  // 946: ypb.Yak.ExportPayloadBatch:input_type -> ypb.ExportPayloadBatchRequest
+	403,  // 947: ypb.Yak.UploadPayloadToOnline:input_type -> ypb.UploadPayloadToOnlineRequest
+	404,  // 948: ypb.Yak.DownloadPayload:input_type -> ypb.DownloadPayloadRequest
+	407,  // 949: ypb.Yak.ExportPayloadDBAndFile:input_type -> ypb.ExportPayloadDBAndFileRequest
+	9,    // 950: ypb.Yak.GetYakitCompletionRaw:input_type -> ypb.Empty
+	631,  // 951: ypb.Yak.GetYakVMBuildInMethodCompletion:input_type -> ypb.GetYakVMBuildInMethodCompletionRequest
+	396,  // 952: ypb.Yak.StaticAnalyzeError:input_type -> ypb.StaticAnalyzeErrorRequest
+	397,  // 953: ypb.Yak.YaklangCompileAndFormat:input_type -> ypb.YaklangCompileAndFormatRequest
+	386,  // 954: ypb.Yak.YaklangLanguageSuggestion:input_type -> ypb.YaklangLanguageSuggestionRequest
+	386,  // 955: ypb.Yak.YaklangLanguageFind:input_type -> ypb.YaklangLanguageSuggestionRequest
+	929,  // 956: ypb.Yak.FuzzTagSuggestion:input_type -> ypb.FuzzTagSuggestionRequest
+	385,  // 957: ypb.Yak.YaklangInspectInformation:input_type -> ypb.YaklangInspectInformationRequest
+	395,  // 958: ypb.Yak.YaklangGetCliCodeFromDatabase:input_type -> ypb.YaklangGetCliCodeFromDatabaseRequest
+	791,  // 959: ypb.Yak.YaklangTerminal:input_type -> ypb.Input
+	625,  // 960: ypb.Yak.PortScan:input_type -> ypb.PortScanRequest
+	9,    // 961: ypb.Yak.ViewPortScanCode:input_type -> ypb.Empty
+	623,  // 962: ypb.Yak.SimpleDetect:input_type -> ypb.RecordPortScanRequest
+	623,  // 963: ypb.Yak.SaveCancelSimpleDetect:input_type -> ypb.RecordPortScanRequest
+	624,  // 964: ypb.Yak.SimpleDetectCreatReport:input_type -> ypb.CreatReportRequest
+	437,  // 965: ypb.Yak.QuerySimpleDetectUnfinishedTask:input_type -> ypb.QueryUnfinishedTaskRequest
+	441,  // 966: ypb.Yak.GetSimpleDetectRecordRequestById:input_type -> ypb.GetUnfinishedTaskDetailByIdRequest
+	438,  // 967: ypb.Yak.DeleteSimpleDetectUnfinishedTask:input_type -> ypb.DeleteUnfinishedTaskRequest
+	442,  // 968: ypb.Yak.RecoverSimpleDetectTask:input_type -> ypb.RecoverUnfinishedTaskRequest
+	9,    // 969: ypb.Yak.GetSimpleDetectUnfinishedTask:input_type -> ypb.Empty
+	430,  // 970: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	430,  // 971: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	431,  // 972: ypb.Yak.RecoverSimpleDetectUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
+	627,  // 973: ypb.Yak.QueryPorts:input_type -> ypb.QueryPortsRequest
+	626,  // 974: ypb.Yak.DeletePorts:input_type -> ypb.DeletePortsRequest
+	570,  // 975: ypb.Yak.QueryHosts:input_type -> ypb.QueryHostsRequest
+	571,  // 976: ypb.Yak.DeleteHosts:input_type -> ypb.DeleteHostsRequest
+	573,  // 977: ypb.Yak.QueryDomains:input_type -> ypb.QueryDomainsRequest
+	574,  // 978: ypb.Yak.DeleteDomains:input_type -> ypb.DeleteDomainsRequest
+	9,    // 979: ypb.Yak.QueryPortsGroup:input_type -> ypb.Empty
+	619,  // 980: ypb.Yak.UpdateFromYakitResource:input_type -> ypb.UpdateFromYakitResourceRequest
+	620,  // 981: ypb.Yak.UpdateFromGithub:input_type -> ypb.UpdateFromGithubRequest
+	607,  // 982: ypb.Yak.AddToMenu:input_type -> ypb.AddToMenuRequest
+	606,  // 983: ypb.Yak.RemoveFromMenu:input_type -> ypb.RemoveFromMenuRequest
+	605,  // 984: ypb.Yak.YakScriptIsInMenu:input_type -> ypb.YakScriptIsInMenuRequest
+	9,    // 985: ypb.Yak.GetAllMenuItem:input_type -> ypb.Empty
+	9,    // 986: ypb.Yak.DeleteAllMenuItem:input_type -> ypb.Empty
+	610,  // 987: ypb.Yak.ImportMenuItem:input_type -> ypb.ImportMenuItemRequest
+	9,    // 988: ypb.Yak.ExportMenuItem:input_type -> ypb.Empty
+	603,  // 989: ypb.Yak.GetMenuItemById:input_type -> ypb.GetMenuItemByIdRequest
+	599,  // 990: ypb.Yak.QueryGroupsByYakScriptId:input_type -> ypb.QueryGroupsByYakScriptIdRequest
+	608,  // 991: ypb.Yak.AddMenus:input_type -> ypb.AddMenuRequest
+	609,  // 992: ypb.Yak.QueryAllMenuItem:input_type -> ypb.QueryAllMenuItemRequest
+	609,  // 993: ypb.Yak.DeleteAllMenu:input_type -> ypb.QueryAllMenuItemRequest
+	612,  // 994: ypb.Yak.AddToNavigation:input_type -> ypb.AddToNavigationRequest
+	615,  // 995: ypb.Yak.GetAllNavigationItem:input_type -> ypb.GetAllNavigationRequest
+	615,  // 996: ypb.Yak.DeleteAllNavigation:input_type -> ypb.GetAllNavigationRequest
+	617,  // 997: ypb.Yak.AddOneNavigation:input_type -> ypb.AddOneNavigationRequest
+	618,  // 998: ypb.Yak.QueryNavigationGroups:input_type -> ypb.QueryNavigationGroupsRequest
+	597,  // 999: ypb.Yak.SaveMarkdownDocument:input_type -> ypb.SaveMarkdownDocumentRequest
+	596,  // 1000: ypb.Yak.GetMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
+	596,  // 1001: ypb.Yak.DeleteMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
+	588,  // 1002: ypb.Yak.StartBasicCrawler:input_type -> ypb.StartBasicCrawlerRequest
+	9,    // 1003: ypb.Yak.ViewBasicCrawlerCode:input_type -> ypb.Empty
+	587,  // 1004: ypb.Yak.GenerateWebsiteTree:input_type -> ypb.GenerateWebsiteTreeRequest
+	584,  // 1005: ypb.Yak.QueryYakScriptExecResult:input_type -> ypb.QueryYakScriptExecResultRequest
+	9,    // 1006: ypb.Yak.QueryYakScriptNameInExecResult:input_type -> ypb.Empty
+	582,  // 1007: ypb.Yak.DeleteYakScriptExecResult:input_type -> ypb.DeleteYakScriptExecResultRequest
+	9,    // 1008: ypb.Yak.DeleteYakScriptExec:input_type -> ypb.Empty
+	566,  // 1009: ypb.Yak.StartBrute:input_type -> ypb.StartBruteParams
+	9,    // 1010: ypb.Yak.GetAvailableBruteTypes:input_type -> ypb.Empty
+	558,  // 1011: ypb.Yak.GetTunnelServerExternalIP:input_type -> ypb.GetTunnelServerExternalIPParams
+	556,  // 1012: ypb.Yak.VerifyTunnelServerDomain:input_type -> ypb.VerifyTunnelServerDomainParams
+	560,  // 1013: ypb.Yak.StartFacades:input_type -> ypb.StartFacadesParams
+	563,  // 1014: ypb.Yak.StartFacadesWithYsoObject:input_type -> ypb.StartFacadesWithYsoParams
+	561,  // 1015: ypb.Yak.ApplyClassToFacades:input_type -> ypb.ApplyClassToFacadesParamsWithVerbose
+	502,  // 1016: ypb.Yak.BytesToBase64:input_type -> ypb.BytesToBase64Request
+	534,  // 1017: ypb.Yak.ConfigGlobalReverse:input_type -> ypb.ConfigGlobalReverseParams
+	9,    // 1018: ypb.Yak.AvailableLocalAddr:input_type -> ypb.Empty
+	9,    // 1019: ypb.Yak.GetGlobalReverseServer:input_type -> ypb.Empty
+	539,  // 1020: ypb.Yak.QueryRisks:input_type -> ypb.QueryRisksRequest
+	536,  // 1021: ypb.Yak.QueryRisk:input_type -> ypb.QueryRiskRequest
+	535,  // 1022: ypb.Yak.DeleteRisk:input_type -> ypb.DeleteRiskRequest
+	9,    // 1023: ypb.Yak.QueryAvailableRiskType:input_type -> ypb.Empty
+	9,    // 1024: ypb.Yak.QueryAvailableRiskLevel:input_type -> ypb.Empty
+	9,    // 1025: ypb.Yak.QueryRiskTableStats:input_type -> ypb.Empty
+	9,    // 1026: ypb.Yak.ResetRiskTableStats:input_type -> ypb.Empty
+	9,    // 1027: ypb.Yak.QueryAvailableTarget:input_type -> ypb.Empty
+	541,  // 1028: ypb.Yak.QueryNewRisk:input_type -> ypb.QueryNewRiskRequest
+	547,  // 1029: ypb.Yak.NewRiskRead:input_type -> ypb.NewRiskReadRequest
+	548,  // 1030: ypb.Yak.UploadRiskToOnline:input_type -> ypb.UploadRiskToOnlineRequest
+	549,  // 1031: ypb.Yak.UploadRiskToOnlineBatch:input_type -> ypb.UploadRiskToOnlineBatchRequest
+	551,  // 1032: ypb.Yak.SetTagForRisk:input_type -> ypb.SetTagForRiskRequest
+	9,    // 1033: ypb.Yak.QueryRiskTags:input_type -> ypb.Empty
+	9,    // 1034: ypb.Yak.RiskFieldGroup:input_type -> ypb.Empty
+	548,  // 1035: ypb.Yak.RiskFeedbackToOnline:input_type -> ypb.UploadRiskToOnlineRequest
+	552,  // 1036: ypb.Yak.RisksFromOnline:input_type -> ypb.RisksFromOnlineRequest
+	554,  // 1037: ypb.Yak.BatchSetRiskTags:input_type -> ypb.BatchSetRiskTagsRequest
+	476,  // 1038: ypb.Yak.QueryReports:input_type -> ypb.QueryReportsRequest
+	473,  // 1039: ypb.Yak.QueryReport:input_type -> ypb.QueryReportRequest
+	474,  // 1040: ypb.Yak.DeleteReport:input_type -> ypb.DeleteReportRequest
+	9,    // 1041: ypb.Yak.QueryAvailableReportFrom:input_type -> ypb.Empty
+	581,  // 1042: ypb.Yak.DownloadReport:input_type -> ypb.DownloadReportRequest
+	9,    // 1043: ypb.Yak.GetAllYsoGadgetOptions:input_type -> ypb.Empty
+	496,  // 1044: ypb.Yak.GetAllYsoClassOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	496,  // 1045: ypb.Yak.GetAllYsoClassGeneraterOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	496,  // 1046: ypb.Yak.GenerateYsoCode:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	496,  // 1047: ypb.Yak.GenerateYsoBytes:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	498,  // 1048: ypb.Yak.YsoDump:input_type -> ypb.YsoBytesObject
+	516,  // 1049: ypb.Yak.CreateWebShell:input_type -> ypb.WebShell
+	524,  // 1050: ypb.Yak.DeleteWebShell:input_type -> ypb.DeleteWebShellRequest
+	516,  // 1051: ypb.Yak.UpdateWebShell:input_type -> ypb.WebShell
+	521,  // 1052: ypb.Yak.QueryWebShells:input_type -> ypb.QueryWebShellsRequest
+	519,  // 1053: ypb.Yak.Ping:input_type -> ypb.WebShellRequest
+	519,  // 1054: ypb.Yak.GetBasicInfo:input_type -> ypb.WebShellRequest
+	517,  // 1055: ypb.Yak.GenerateWebShell:input_type -> ypb.ShellGenerate
+	525,  // 1056: ypb.Yak.SetYakBridgeLogServer:input_type -> ypb.YakDNSLogBridgeAddr
+	9,    // 1057: ypb.Yak.GetCurrentYakBridgeLogServer:input_type -> ypb.Empty
+	525,  // 1058: ypb.Yak.RequireDNSLogDomain:input_type -> ypb.YakDNSLogBridgeAddr
+	526,  // 1059: ypb.Yak.RequireDNSLogDomainByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
+	527,  // 1060: ypb.Yak.QueryDNSLogByToken:input_type -> ypb.QueryDNSLogByTokenRequest
+	526,  // 1061: ypb.Yak.QueryDNSLogTokenByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
+	9,    // 1062: ypb.Yak.RequireICMPRandomLength:input_type -> ypb.Empty
+	504,  // 1063: ypb.Yak.QueryICMPTrigger:input_type -> ypb.QueryICMPTriggerRequest
+	9,    // 1064: ypb.Yak.RequireRandomPortToken:input_type -> ypb.Empty
+	482,  // 1065: ypb.Yak.QueryRandomPortTrigger:input_type -> ypb.QueryRandomPortTriggerRequest
+	9,    // 1066: ypb.Yak.QuerySupportedDnsLogPlatforms:input_type -> ypb.Empty
+	9,    // 1067: ypb.Yak.GetAvailableYakScriptTags:input_type -> ypb.Empty
+	9,    // 1068: ypb.Yak.ForceUpdateAvailableYakScriptTags:input_type -> ypb.Empty
+	468,  // 1069: ypb.Yak.ExecYakitPluginsByYakScriptFilter:input_type -> ypb.ExecYakitPluginsByYakScriptFilterRequest
+	469,  // 1070: ypb.Yak.GenerateYakCodeByPacket:input_type -> ypb.GenerateYakCodeByPacketRequest
+	470,  // 1071: ypb.Yak.GenerateCSRFPocByPacket:input_type -> ypb.GenerateCSRFPocByPacketRequest
+	9,    // 1072: ypb.Yak.ExportMITMReplacerRules:input_type -> ypb.Empty
+	466,  // 1073: ypb.Yak.ImportMITMReplacerRules:input_type -> ypb.ImportMITMReplacerRulesRequest
+	9,    // 1074: ypb.Yak.GetCurrentRules:input_type -> ypb.Empty
+	465,  // 1075: ypb.Yak.SetCurrentRules:input_type -> ypb.MITMContentReplacers
+	1035, // 1076: ypb.Yak.QueryMITMReplacerRules:input_type -> ypb.QueryMITMReplacerRulesRequest
+	9,    // 1077: ypb.Yak.DeduplicateMITMReplacerRules:input_type -> ypb.Empty
+	809,  // 1078: ypb.Yak.GenerateURL:input_type -> ypb.GenerateURLRequest
+	463,  // 1079: ypb.Yak.ExtractDataToFile:input_type -> ypb.ExtractDataToFileRequest
+	446,  // 1080: ypb.Yak.AutoDecode:input_type -> ypb.AutoDecodeRequest
+	9,    // 1081: ypb.Yak.GetSystemProxy:input_type -> ypb.Empty
+	428,  // 1082: ypb.Yak.SetSystemProxy:input_type -> ypb.SetSystemProxyRequest
+	424,  // 1083: ypb.Yak.GetKey:input_type -> ypb.GetKeyRequest
+	423,  // 1084: ypb.Yak.SetKey:input_type -> ypb.SetKeyRequest
+	424,  // 1085: ypb.Yak.DelKey:input_type -> ypb.GetKeyRequest
+	9,    // 1086: ypb.Yak.GetAllProcessEnvKey:input_type -> ypb.Empty
+	423,  // 1087: ypb.Yak.SetProcessEnvKey:input_type -> ypb.SetKeyRequest
+	424,  // 1088: ypb.Yak.GetProjectKey:input_type -> ypb.GetKeyRequest
+	423,  // 1089: ypb.Yak.SetProjectKey:input_type -> ypb.SetKeyRequest
+	9,    // 1090: ypb.Yak.GetOnlineProfile:input_type -> ypb.Empty
+	422,  // 1091: ypb.Yak.SetOnlineProfile:input_type -> ypb.OnlineProfile
+	411,  // 1092: ypb.Yak.DownloadOnlinePluginById:input_type -> ypb.DownloadOnlinePluginByIdRequest
+	412,  // 1093: ypb.Yak.DownloadOnlinePluginByIds:input_type -> ypb.DownloadOnlinePluginByIdsRequest
+	410,  // 1094: ypb.Yak.DownloadOnlinePluginAll:input_type -> ypb.DownloadOnlinePluginByTokenRequest
+	406,  // 1095: ypb.Yak.DeletePluginByUserID:input_type -> ypb.DeletePluginByUserIDRequest
+	9,    // 1096: ypb.Yak.DeleteAllLocalPlugins:input_type -> ypb.Empty
+	9,    // 1097: ypb.Yak.GetYakScriptTagsAndType:input_type -> ypb.Empty
+	408,  // 1098: ypb.Yak.DeleteLocalPluginsByWhere:input_type -> ypb.DeleteLocalPluginsByWhereRequest
+	415,  // 1099: ypb.Yak.DownloadOnlinePluginByScriptNames:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
+	413,  // 1100: ypb.Yak.DownloadOnlinePlugins:input_type -> ypb.DownloadOnlinePluginsRequest
+	413,  // 1101: ypb.Yak.DownloadOnlinePluginBatch:input_type -> ypb.DownloadOnlinePluginsRequest
+	415,  // 1102: ypb.Yak.DownloadOnlinePluginByPluginName:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
+	418,  // 1103: ypb.Yak.DownloadOnlinePluginByUUID:input_type -> ypb.DownloadOnlinePluginByUUIDRequest
+	419,  // 1104: ypb.Yak.QueryOnlinePlugins:input_type -> ypb.QueryOnlinePluginsRequest
+	383,  // 1105: ypb.Yak.ExecPacketScan:input_type -> ypb.ExecPacketScanRequest
+	9,    // 1106: ypb.Yak.GetEngineDefaultProxy:input_type -> ypb.Empty
+	382,  // 1107: ypb.Yak.SetEngineDefaultProxy:input_type -> ypb.DefaultProxyResult
+	9,    // 1108: ypb.Yak.GetMachineID:input_type -> ypb.Empty
+	9,    // 1109: ypb.Yak.GetLicense:input_type -> ypb.Empty
+	797,  // 1110: ypb.Yak.CheckLicense:input_type -> ypb.CheckLicenseRequest
+	358,  // 1111: ypb.Yak.GetRequestBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
+	358,  // 1112: ypb.Yak.GetResponseBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
+	357,  // 1113: ypb.Yak.GetHTTPPacketBody:input_type -> ypb.GetHTTPPacketBodyRequest
+	359,  // 1114: ypb.Yak.EncodeHTTPPacketContent:input_type -> ypb.EncodeHTTPPacketContentRequest
+	355,  // 1115: ypb.Yak.RegisterFacadesHTTP:input_type -> ypb.RegisterFacadesHTTPRequest
+	354,  // 1116: ypb.Yak.ResetAndInvalidUserData:input_type -> ypb.ResetAndInvalidUserDataRequest
+	351,  // 1117: ypb.Yak.CreateYaklangShell:input_type -> ypb.YaklangShellRequest
+	350,  // 1118: ypb.Yak.AttachCombinedOutput:input_type -> ypb.AttachCombinedOutputRequest
+	9,    // 1119: ypb.Yak.IsPrivilegedForNetRaw:input_type -> ypb.Empty
+	9,    // 1120: ypb.Yak.PromotePermissionForUserPcap:input_type -> ypb.Empty
+	344,  // 1121: ypb.Yak.SetCurrentProject:input_type -> ypb.SetCurrentProjectRequest
+	9,    // 1122: ypb.Yak.GetCurrentProject:input_type -> ypb.Empty
+	345,  // 1123: ypb.Yak.GetCurrentProjectEx:input_type -> ypb.GetCurrentProjectExRequest
+	341,  // 1124: ypb.Yak.GetProjects:input_type -> ypb.GetProjectsRequest
+	339,  // 1125: ypb.Yak.NewProject:input_type -> ypb.NewProjectRequest
+	339,  // 1126: ypb.Yak.UpdateProject:input_type -> ypb.NewProjectRequest
+	338,  // 1127: ypb.Yak.IsProjectNameValid:input_type -> ypb.IsProjectNameValidRequest
+	337,  // 1128: ypb.Yak.RemoveProject:input_type -> ypb.RemoveProjectRequest
+	346,  // 1129: ypb.Yak.DeleteProject:input_type -> ypb.DeleteProjectRequest
+	9,    // 1130: ypb.Yak.GetDefaultProject:input_type -> ypb.Empty
+	347,  // 1131: ypb.Yak.GetDefaultProjectEx:input_type -> ypb.GetDefaultProjectExRequest
+	348,  // 1132: ypb.Yak.QueryProjectDetail:input_type -> ypb.QueryProjectDetailRequest
+	9,    // 1133: ypb.Yak.GetTemporaryProject:input_type -> ypb.Empty
+	349,  // 1134: ypb.Yak.GetTemporaryProjectEx:input_type -> ypb.GetTemporaryProjectExRequest
+	1148, // 1135: ypb.Yak.SaveTemporaryProjectAsProject:input_type -> ypb.SaveTemporaryProjectAsProjectRequest
+	333,  // 1136: ypb.Yak.ExportProject:input_type -> ypb.ExportProjectRequest
+	335,  // 1137: ypb.Yak.ImportProject:input_type -> ypb.ImportProjectRequest
+	9,    // 1138: ypb.Yak.MigrateLegacyDatabase:input_type -> ypb.Empty
+	323,  // 1139: ypb.Yak.QueryMITMRuleExtractedData:input_type -> ypb.QueryMITMRuleExtractedDataRequest
+	330,  // 1140: ypb.Yak.QueryMITMExtractedAggregate:input_type -> ypb.QueryMITMExtractedAggregateRequest
+	325,  // 1141: ypb.Yak.ExportMITMRuleExtractedData:input_type -> ypb.ExportMITMRuleExtractedDataRequest
+	327,  // 1142: ypb.Yak.DeleteMITMRuleExtractedData:input_type -> ypb.DeleteMITMRuleExtractedDataRequest
+	328,  // 1143: ypb.Yak.DeduplicateMITMRuleExtractedData:input_type -> ypb.DeduplicateMITMRuleExtractedDataRequest
+	307,  // 1144: ypb.Yak.ImportChaosMakerRules:input_type -> ypb.ImportChaosMakerRulesRequest
+	315,  // 1145: ypb.Yak.QueryChaosMakerRule:input_type -> ypb.QueryChaosMakerRuleRequest
+	314,  // 1146: ypb.Yak.DeleteChaosMakerRuleByID:input_type -> ypb.DeleteChaosMakerRuleByIDRequest
+	311,  // 1147: ypb.Yak.ExecuteChaosMakerRule:input_type -> ypb.ExecuteChaosMakerRuleRequest
+	309,  // 1148: ypb.Yak.IsRemoteAddrAvailable:input_type -> ypb.IsRemoteAddrAvailableRequest
+	309,  // 1149: ypb.Yak.ConnectVulinboxAgent:input_type -> ypb.IsRemoteAddrAvailableRequest
+	275,  // 1150: ypb.Yak.GetRegisteredVulinboxAgent:input_type -> ypb.GetRegisteredAgentRequest
+	274,  // 1151: ypb.Yak.DisconnectVulinboxAgent:input_type -> ypb.DisconnectVulinboxAgentRequest
+	320,  // 1152: ypb.Yak.IsCVEDatabaseReady:input_type -> ypb.IsCVEDatabaseReadyRequest
+	318,  // 1153: ypb.Yak.UpdateCVEDatabase:input_type -> ypb.UpdateCVEDatabaseRequest
+	317,  // 1154: ypb.Yak.ExportsProfileDatabase:input_type -> ypb.ExportsProfileDatabaseRequest
+	316,  // 1155: ypb.Yak.ImportsProfileDatabase:input_type -> ypb.ImportsProfileDatabaseRequest
+	300,  // 1156: ypb.Yak.QueryCVE:input_type -> ypb.QueryCVERequest
+	299,  // 1157: ypb.Yak.GetCVE:input_type -> ypb.GetCVERequest
+	305,  // 1158: ypb.Yak.SaveTextToTemporalFile:input_type -> ypb.SaveTextToTemporalFileRequest
+	297,  // 1159: ypb.Yak.IsScrecorderReady:input_type -> ypb.IsScrecorderReadyRequest
+	296,  // 1160: ypb.Yak.InstallScrecorder:input_type -> ypb.InstallScrecorderRequest
+	295,  // 1161: ypb.Yak.StartScrecorder:input_type -> ypb.StartScrecorderRequest
+	290,  // 1162: ypb.Yak.QueryScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
+	290,  // 1163: ypb.Yak.DeleteScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
+	291,  // 1164: ypb.Yak.UploadScreenRecorders:input_type -> ypb.UploadScreenRecorderRequest
+	292,  // 1165: ypb.Yak.GetOneScreenRecorders:input_type -> ypb.GetOneScreenRecorderRequest
+	293,  // 1166: ypb.Yak.UpdateScreenRecorders:input_type -> ypb.UpdateScreenRecorderRequest
+	280,  // 1167: ypb.Yak.IsVulinboxReady:input_type -> ypb.IsVulinboxReadyRequest
+	282,  // 1168: ypb.Yak.InstallVulinbox:input_type -> ypb.InstallVulinboxRequest
+	283,  // 1169: ypb.Yak.StartVulinbox:input_type -> ypb.StartVulinboxRequest
+	284,  // 1170: ypb.Yak.GenQualityInspectionReport:input_type -> ypb.GenQualityInspectionReportRequest
+	288,  // 1171: ypb.Yak.HTTPRequestBuilder:input_type -> ypb.HTTPRequestBuilderParams
+	285,  // 1172: ypb.Yak.DebugPlugin:input_type -> ypb.DebugPluginRequest
+	277,  // 1173: ypb.Yak.SmokingEvaluatePlugin:input_type -> ypb.SmokingEvaluatePluginRequest
+	807,  // 1174: ypb.Yak.SmokingEvaluatePluginBatch:input_type -> ypb.SmokingEvaluatePluginBatchRequest
+	9,    // 1175: ypb.Yak.GetSystemDefaultDnsServers:input_type -> ypb.Empty
+	272,  // 1176: ypb.Yak.DiagnoseNetwork:input_type -> ypb.DiagnoseNetworkRequest
+	257,  // 1177: ypb.Yak.DiagnoseNetworkDNS:input_type -> ypb.DiagnoseNetworkDNSRequest
+	814,  // 1178: ypb.Yak.TraceRoute:input_type -> ypb.TraceRouteRequest
+	259,  // 1179: ypb.Yak.GetGlobalNetworkConfig:input_type -> ypb.GetGlobalNetworkConfigRequest
+	262,  // 1180: ypb.Yak.SetGlobalNetworkConfig:input_type -> ypb.GlobalNetworkConfig
+	258,  // 1181: ypb.Yak.ResetGlobalNetworkConfig:input_type -> ypb.ResetGlobalNetworkConfigRequest
+	9,    // 1182: ypb.Yak.GetGlobalProxyRulesConfig:input_type -> ypb.Empty
+	269,  // 1183: ypb.Yak.SetGlobalProxyRulesConfig:input_type -> ypb.SetGlobalProxyRulesConfigRequest
+	265,  // 1184: ypb.Yak.CheckProxyAlive:input_type -> ypb.CheckProxyAliveRequest
+	260,  // 1185: ypb.Yak.ValidP12PassWord:input_type -> ypb.ValidP12PassWordRequest
+	251,  // 1186: ypb.Yak.RequestYakURL:input_type -> ypb.RequestYakURLParams
+	1099, // 1187: ypb.Yak.ExecuteBrowserExtensionTask:input_type -> ypb.BrowserExtensionTaskRequest
+	832,  // 1188: ypb.Yak.ReadFile:input_type -> ypb.ReadFileRequest
+	9,    // 1189: ypb.Yak.GetCHeadersDir:input_type -> ypb.Empty
+	9,    // 1190: ypb.Yak.ListCHeaders:input_type -> ypb.Empty
+	837,  // 1191: ypb.Yak.ListCHeaderEntries:input_type -> ypb.ListCHeaderEntriesRequest
+	840,  // 1192: ypb.Yak.ImportCHeaderPack:input_type -> ypb.ImportCHeaderPackRequest
+	841,  // 1193: ypb.Yak.DeleteCHeaderPack:input_type -> ypb.DeleteCHeaderPackRequest
+	842,  // 1194: ypb.Yak.PreviewCHeaderFile:input_type -> ypb.PreviewCHeaderFileRequest
+	844,  // 1195: ypb.Yak.DownloadOfficialCHeaders:input_type -> ypb.DownloadOfficialCHeadersRequest
+	237,  // 1196: ypb.Yak.GetPcapMetadata:input_type -> ypb.PcapMetadataRequest
+	248,  // 1197: ypb.Yak.PcapX:input_type -> ypb.PcapXRequest
+	247,  // 1198: ypb.Yak.QueryTrafficSession:input_type -> ypb.QueryTrafficSessionRequest
+	239,  // 1199: ypb.Yak.QueryTrafficPacket:input_type -> ypb.QueryTrafficPacketRequest
+	240,  // 1200: ypb.Yak.QueryTrafficTCPReassembled:input_type -> ypb.QueryTrafficTCPReassembledRequest
+	812,  // 1201: ypb.Yak.ParseTraffic:input_type -> ypb.ParseTrafficRequest
+	1121, // 1202: ypb.Yak.ImportPCAPFile:input_type -> ypb.ImportPCAPFileRequest
+	1124, // 1203: ypb.Yak.QueryPCAPDatabase:input_type -> ypb.QueryPCAPDatabaseRequest
+	1128, // 1204: ypb.Yak.QueryPCAPPackets:input_type -> ypb.QueryPCAPPacketsRequest
+	1135, // 1205: ypb.Yak.GetPCAPPacketDetail:input_type -> ypb.GetPCAPPacketDetailRequest
+	1137, // 1206: ypb.Yak.ReadPCAPBytes:input_type -> ypb.ReadPCAPBytesRequest
+	1139, // 1207: ypb.Yak.ExportPCAPData:input_type -> ypb.ExportPCAPDataRequest
+	1141, // 1208: ypb.Yak.DeletePCAPDatabase:input_type -> ypb.DeletePCAPDatabaseRequest
+	235,  // 1209: ypb.Yak.DuplexConnection:input_type -> ypb.DuplexConnectionRequest
+	234,  // 1210: ypb.Yak.HybridScan:input_type -> ypb.HybridScanRequest
+	228,  // 1211: ypb.Yak.QueryHybridScanTask:input_type -> ypb.QueryHybridScanTaskRequest
+	225,  // 1212: ypb.Yak.DeleteHybridScanTask:input_type -> ypb.DeleteHybridScanTaskRequest
+	222,  // 1213: ypb.Yak.GetSpaceEngineStatus:input_type -> ypb.GetSpaceEngineStatusRequest
+	221,  // 1214: ypb.Yak.GetSpaceEngineAccountStatus:input_type -> ypb.GetSpaceEngineAccountStatusRequest
+	271,  // 1215: ypb.Yak.GetSpaceEngineAccountStatusV2:input_type -> ypb.ThirdPartyApplicationConfig
+	224,  // 1216: ypb.Yak.FetchPortAssetFromSpaceEngine:input_type -> ypb.FetchPortAssetFromSpaceEngineRequest
+	816,  // 1217: ypb.Yak.EvaluateExpression:input_type -> ypb.EvaluateExpressionRequest
+	818,  // 1218: ypb.Yak.EvaluateMultiExpression:input_type -> ypb.EvaluateMultiExpressionRequest
+	9,    // 1219: ypb.Yak.GetThirdPartyAppConfigTemplate:input_type -> ypb.Empty
+	9,    // 1220: ypb.Yak.CheckHahValidAiConfig:input_type -> ypb.Empty
+	1001, // 1221: ypb.Yak.ListAiModel:input_type -> ypb.ListAiModelRequest
+	1004, // 1222: ypb.Yak.AIConfigHealthCheck:input_type -> ypb.AIConfigHealthCheckRequest
+	1006, // 1223: ypb.Yak.ProbeReasoningEffort:input_type -> ypb.ProbeReasoningEffortRequest
+	1115, // 1224: ypb.Yak.ProbeModelVision:input_type -> ypb.ProbeModelVisionRequest
+	9,    // 1225: ypb.Yak.GetAIGlobalConfig:input_type -> ypb.Empty
+	1017, // 1226: ypb.Yak.SetAIGlobalConfig:input_type -> ypb.AIGlobalConfig
+	9,    // 1227: ypb.Yak.ListAIProviders:input_type -> ypb.Empty
+	1010, // 1228: ypb.Yak.QueryAIProvider:input_type -> ypb.QueryAIProvidersRequest
+	1013, // 1229: ypb.Yak.UpsertAIProvider:input_type -> ypb.UpsertAIProviderRequest
+	1015, // 1230: ypb.Yak.DeleteAIProvider:input_type -> ypb.DeleteAIProviderRequest
+	9,    // 1231: ypb.Yak.GetAIThirdPartyAppConfigTemplate:input_type -> ypb.Empty
+	823,  // 1232: ypb.Yak.GetApiKeyByOnline:input_type -> ypb.GetApiKeyByOnlineRequest
+	825,  // 1233: ypb.Yak.UpdateApiKey:input_type -> ypb.UpdateApiKeyRequest
+	826,  // 1234: ypb.Yak.GetFingerprint:input_type -> ypb.GetFingerprintRequest
+	828,  // 1235: ypb.Yak.AddFingerprint:input_type -> ypb.AddFingerprintRequest
+	830,  // 1236: ypb.Yak.ModifyFingerprint:input_type -> ypb.ModifyFingerprintRequest
+	854,  // 1237: ypb.Yak.QueryFingerprint:input_type -> ypb.QueryFingerprintRequest
+	856,  // 1238: ypb.Yak.DeleteFingerprint:input_type -> ypb.DeleteFingerprintRequest
+	858,  // 1239: ypb.Yak.UpdateFingerprint:input_type -> ypb.UpdateFingerprintRequest
+	857,  // 1240: ypb.Yak.CreateFingerprint:input_type -> ypb.CreateFingerprintRequest
+	9,    // 1241: ypb.Yak.RecoverBuiltinFingerprint:input_type -> ypb.Empty
+	859,  // 1242: ypb.Yak.CreateFingerprintGroup:input_type -> ypb.FingerprintGroup
+	9,    // 1243: ypb.Yak.GetAllFingerprintGroup:input_type -> ypb.Empty
+	861,  // 1244: ypb.Yak.RenameFingerprintGroup:input_type -> ypb.RenameFingerprintGroupRequest
+	862,  // 1245: ypb.Yak.DeleteFingerprintGroup:input_type -> ypb.DeleteFingerprintGroupRequest
+	863,  // 1246: ypb.Yak.BatchUpdateFingerprintToGroup:input_type -> ypb.BatchUpdateFingerprintToGroupRequest
+	864,  // 1247: ypb.Yak.GetFingerprintGroupSetByFilter:input_type -> ypb.GetFingerprintGroupSetRequest
+	865,  // 1248: ypb.Yak.ExportFingerprint:input_type -> ypb.ExportFingerprintRequest
+	866,  // 1249: ypb.Yak.ImportFingerprint:input_type -> ypb.ImportFingerprintRequest
+	846,  // 1250: ypb.Yak.GetReverseShellProgramList:input_type -> ypb.GetReverseShellProgramListRequest
+	848,  // 1251: ypb.Yak.GenerateReverseShellCommand:input_type -> ypb.GenerateReverseShellCommandRequest
+	868,  // 1252: ypb.Yak.QuerySyntaxFlowRule:input_type -> ypb.QuerySyntaxFlowRuleRequest
+	883,  // 1253: ypb.Yak.CreateSyntaxFlowRule:input_type -> ypb.CreateSyntaxFlowRuleRequest
+	883,  // 1254: ypb.Yak.CreateSyntaxFlowRuleEx:input_type -> ypb.CreateSyntaxFlowRuleRequest
+	885,  // 1255: ypb.Yak.UpdateSyntaxFlowRule:input_type -> ypb.UpdateSyntaxFlowRuleRequest
+	885,  // 1256: ypb.Yak.UpdateSyntaxFlowRuleEx:input_type -> ypb.UpdateSyntaxFlowRuleRequest
+	888,  // 1257: ypb.Yak.DeleteSyntaxFlowRule:input_type -> ypb.DeleteSyntaxFlowRuleRequest
+	889,  // 1258: ypb.Yak.CheckSyntaxFlowRuleUpdate:input_type -> ypb.CheckSyntaxFlowRuleUpdateRequest
+	891,  // 1259: ypb.Yak.ApplySyntaxFlowRuleUpdate:input_type -> ypb.ApplySyntaxFlowRuleUpdateRequest
+	895,  // 1260: ypb.Yak.QuerySyntaxFlowRuleGroup:input_type -> ypb.QuerySyntaxFlowRuleGroupRequest
+	902,  // 1261: ypb.Yak.DeleteSyntaxFlowRuleGroup:input_type -> ypb.DeleteSyntaxFlowRuleGroupRequest
+	897,  // 1262: ypb.Yak.CreateSyntaxFlowRuleGroup:input_type -> ypb.CreateSyntaxFlowGroupRequest
+	898,  // 1263: ypb.Yak.UpdateSyntaxFlowRuleGroup:input_type -> ypb.UpdateSyntaxFlowRuleGroupRequest
+	899,  // 1264: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:input_type -> ypb.UpdateSyntaxFlowRuleAndGroupRequest
+	900,  // 1265: ypb.Yak.QuerySyntaxFlowSameGroup:input_type -> ypb.QuerySyntaxFlowSameGroupRequest
+	903,  // 1266: ypb.Yak.SyntaxFlowRuleToOnline:input_type -> ypb.SyntaxFlowRuleToOnlineRequest
+	905,  // 1267: ypb.Yak.DownloadSyntaxFlowRule:input_type -> ypb.DownloadSyntaxFlowRuleRequest
+	906,  // 1268: ypb.Yak.SyntaxFlowScan:input_type -> ypb.SyntaxFlowScanRequest
+	907,  // 1269: ypb.Yak.QuerySyntaxFlowScanTask:input_type -> ypb.QuerySyntaxFlowScanTaskRequest
+	911,  // 1270: ypb.Yak.DeleteSyntaxFlowScanTask:input_type -> ypb.DeleteSyntaxFlowScanTaskRequest
+	915,  // 1271: ypb.Yak.QuerySyntaxFlowResult:input_type -> ypb.QuerySyntaxFlowResultRequest
+	918,  // 1272: ypb.Yak.DeleteSyntaxFlowResult:input_type -> ypb.DeleteSyntaxFlowResultRequest
+	879,  // 1273: ypb.Yak.QuerySSAPrograms:input_type -> ypb.QuerySSAProgramRequest
+	880,  // 1274: ypb.Yak.UpdateSSAProgram:input_type -> ypb.UpdateSSAProgramRequest
+	881,  // 1275: ypb.Yak.DeleteSSAPrograms:input_type -> ypb.DeleteSSAProgramRequest
+	932,  // 1276: ypb.Yak.QuerySSARisks:input_type -> ypb.QuerySSARisksRequest
+	934,  // 1277: ypb.Yak.QueryNewSSARisks:input_type -> ypb.QueryNewSSARisksRequest
+	936,  // 1278: ypb.Yak.DeleteSSARisks:input_type -> ypb.DeleteSSARisksRequest
+	937,  // 1279: ypb.Yak.UpdateSSARiskTags:input_type -> ypb.UpdateSSARiskTagsRequest
+	9,    // 1280: ypb.Yak.GetSSARiskFieldGroup:input_type -> ypb.Empty
+	938,  // 1281: ypb.Yak.GetSSARiskFieldGroupEx:input_type -> ypb.GetSSARiskFieldGroupRequest
+	940,  // 1282: ypb.Yak.NewSSARiskRead:input_type -> ypb.NewSSARiskReadRequest
+	942,  // 1283: ypb.Yak.ExportSSARisk:input_type -> ypb.ExportSSARiskRequest
+	944,  // 1284: ypb.Yak.ImportSSARisk:input_type -> ypb.ImportSSARiskRequest
+	875,  // 1285: ypb.Yak.SSARiskDiff:input_type -> ypb.SSARiskDiffRequest
+	949,  // 1286: ypb.Yak.CreateSSARiskDisposals:input_type -> ypb.CreateSSARiskDisposalsRequest
+	951,  // 1287: ypb.Yak.QuerySSARiskDisposals:input_type -> ypb.QuerySSARiskDisposalsRequest
+	953,  // 1288: ypb.Yak.UpdateSSARiskDisposals:input_type -> ypb.UpdateSSARiskDisposalsRequest
+	955,  // 1289: ypb.Yak.DeleteSSARiskDisposals:input_type -> ypb.DeleteSSARiskDisposalsRequest
+	957,  // 1290: ypb.Yak.GetSSARiskDisposal:input_type -> ypb.GetSSARiskDisposalRequest
+	946,  // 1291: ypb.Yak.SSARiskFeedbackToOnline:input_type -> ypb.SSARiskFeedbackToOnlineRequest
+	1041, // 1292: ypb.Yak.GenerateSSAReport:input_type -> ypb.GenerateSSAReportRequest
+	1048, // 1293: ypb.Yak.CreateSSAProject:input_type -> ypb.CreateSSAProjectRequest
+	1050, // 1294: ypb.Yak.UpdateSSAProject:input_type -> ypb.UpdateSSAProjectRequest
+	1052, // 1295: ypb.Yak.DeleteSSAProject:input_type -> ypb.DeleteSSAProjectRequest
+	1054, // 1296: ypb.Yak.QuerySSAProject:input_type -> ypb.QuerySSAProjectRequest
+	1056, // 1297: ypb.Yak.MigrateSSAProject:input_type -> ypb.MigrateSSAProjectRequest
+	1058, // 1298: ypb.Yak.GetSSAWorkbenchDashboard:input_type -> ypb.GetSSAWorkbenchDashboardRequest
+	9,    // 1299: ypb.Yak.GetAllPluginEnv:input_type -> ypb.Empty
+	920,  // 1300: ypb.Yak.QueryPluginEnv:input_type -> ypb.QueryPluginEnvRequest
+	921,  // 1301: ypb.Yak.CreatePluginEnv:input_type -> ypb.PluginEnvData
+	921,  // 1302: ypb.Yak.SetPluginEnv:input_type -> ypb.PluginEnvData
+	922,  // 1303: ypb.Yak.DeletePluginEnv:input_type -> ypb.DeletePluginEnvRequest
+	923,  // 1304: ypb.Yak.GetAllFuzztagInfo:input_type -> ypb.GetAllFuzztagInfoRequest
+	927,  // 1305: ypb.Yak.GenerateFuzztag:input_type -> ypb.GenerateFuzztagRequest
+	959,  // 1306: ypb.Yak.ExportSyntaxFlows:input_type -> ypb.ExportSyntaxFlowsRequest
+	960,  // 1307: ypb.Yak.ImportSyntaxFlows:input_type -> ypb.ImportSyntaxFlowsRequest
+	962,  // 1308: ypb.Yak.CreateHotPatchTemplate:input_type -> ypb.HotPatchTemplate
+	965,  // 1309: ypb.Yak.DeleteHotPatchTemplate:input_type -> ypb.DeleteHotPatchTemplateRequest
+	964,  // 1310: ypb.Yak.UpdateHotPatchTemplate:input_type -> ypb.UpdateHotPatchTemplateRequest
+	963,  // 1311: ypb.Yak.QueryHotPatchTemplate:input_type -> ypb.HotPatchTemplateRequest
+	970,  // 1312: ypb.Yak.QueryHotPatchTemplateList:input_type -> ypb.QueryHotPatchTemplateListRequest
+	9,    // 1313: ypb.Yak.GetHotPatchTemplateTags:input_type -> ypb.Empty
+	9,    // 1314: ypb.Yak.GetGlobalHotPatchConfig:input_type -> ypb.Empty
+	975,  // 1315: ypb.Yak.SetGlobalHotPatchConfig:input_type -> ypb.SetGlobalHotPatchConfigRequest
+	9,    // 1316: ypb.Yak.ResetGlobalHotPatchConfig:input_type -> ypb.Empty
+	976,  // 1317: ypb.Yak.GroupTableColumn:input_type -> ypb.GroupTableColumnRequest
+	978,  // 1318: ypb.Yak.UploadHotPatchTemplateToOnline:input_type -> ypb.UploadHotPatchTemplateToOnlineRequest
+	979,  // 1319: ypb.Yak.DownloadHotPatchTemplate:input_type -> ypb.DownloadHotPatchTemplateRequest
+	980,  // 1320: ypb.Yak.ExportHotPatchTemplateStream:input_type -> ypb.ExportHotPatchTemplateStreamRequest
+	981,  // 1321: ypb.Yak.ImportHotPatchTemplateStream:input_type -> ypb.ImportHotPatchTemplateStreamRequest
+	774,  // 1322: ypb.Yak.SetMITMHijackFilter:input_type -> ypb.SetMITMFilterRequest
+	9,    // 1323: ypb.Yak.GetMITMHijackFilter:input_type -> ypb.Empty
+	9,    // 1324: ypb.Yak.ResetMITMHijackFilter:input_type -> ypb.Empty
+	982,  // 1325: ypb.Yak.ExportHTTPFlowStream:input_type -> ypb.ExportHTTPFlowStreamRequest
+	984,  // 1326: ypb.Yak.ImportHTTPFlowStream:input_type -> ypb.ImportHTTPFlowStreamRequest
+	989,  // 1327: ypb.Yak.CreateNote:input_type -> ypb.CreateNoteRequest
+	991,  // 1328: ypb.Yak.UpdateNote:input_type -> ypb.UpdateNoteRequest
+	992,  // 1329: ypb.Yak.DeleteNote:input_type -> ypb.DeleteNoteRequest
+	993,  // 1330: ypb.Yak.QueryNote:input_type -> ypb.QueryNoteRequest
+	995,  // 1331: ypb.Yak.SearchNoteContent:input_type -> ypb.SearchNoteContentRequest
+	997,  // 1332: ypb.Yak.ImportNote:input_type -> ypb.ImportNoteRequest
+	999,  // 1333: ypb.Yak.ExportNote:input_type -> ypb.ExportNoteRequest
+	152,  // 1334: ypb.Yak.StartAIReAct:input_type -> ypb.AIInputEvent
+	1107, // 1335: ypb.Yak.ReadAIImage:input_type -> ypb.AIImageRequest
+	152,  // 1336: ypb.Yak.StartAITask:input_type -> ypb.AIInputEvent
+	164,  // 1337: ypb.Yak.QueryAITask:input_type -> ypb.AITaskQueryRequest
+	166,  // 1338: ypb.Yak.DeleteAITask:input_type -> ypb.AITaskDeleteRequest
+	161,  // 1339: ypb.Yak.QueryAIEvent:input_type -> ypb.AIEventQueryRequest
+	163,  // 1340: ypb.Yak.DeleteAIEvent:input_type -> ypb.AIEventDeleteRequest
+	172,  // 1341: ypb.Yak.QueryAISession:input_type -> ypb.QueryAISessionRequest
+	174,  // 1342: ypb.Yak.QueryAICommandRuleHit:input_type -> ypb.QueryAICommandRuleHitRequest
+	177,  // 1343: ypb.Yak.UpdateAISessionTitle:input_type -> ypb.UpdateAISessionTitleRequest
+	178,  // 1344: ypb.Yak.UpdateAISessionIMMeta:input_type -> ypb.UpdateAISessionIMMetaRequest
+	181,  // 1345: ypb.Yak.DeleteAISession:input_type -> ypb.DeleteAISessionRequest
+	167,  // 1346: ypb.Yak.GetRandomAIMaterials:input_type -> ypb.GetRandomAIMaterialsRequest
+	206,  // 1347: ypb.Yak.ExportAILogs:input_type -> ypb.ExportAILogsRequest
+	185,  // 1348: ypb.Yak.CreateAIReActSchedule:input_type -> ypb.CreateAIReActScheduleRequest
+	186,  // 1349: ypb.Yak.UpdateAIReActSchedule:input_type -> ypb.UpdateAIReActScheduleRequest
+	187,  // 1350: ypb.Yak.DeleteAIReActSchedule:input_type -> ypb.DeleteAIReActScheduleRequest
+	188,  // 1351: ypb.Yak.GetAIReActSchedule:input_type -> ypb.GetAIReActScheduleRequest
+	190,  // 1352: ypb.Yak.QueryAIReActSchedules:input_type -> ypb.QueryAIReActSchedulesRequest
+	192,  // 1353: ypb.Yak.SetAIReActScheduleEnabled:input_type -> ypb.SetAIReActScheduleEnabledRequest
+	193,  // 1354: ypb.Yak.PreviewAIReActScheduleTimes:input_type -> ypb.PreviewAIReActScheduleTimesRequest
+	195,  // 1355: ypb.Yak.RunAIReActScheduleNow:input_type -> ypb.RunAIReActScheduleNowRequest
+	210,  // 1356: ypb.Yak.CreateAIMemoryEntity:input_type -> ypb.CreateAIMemoryEntityRequest
+	211,  // 1357: ypb.Yak.UpdateAIMemoryEntity:input_type -> ypb.AIMemoryEntity
+	216,  // 1358: ypb.Yak.DeleteAIMemoryEntity:input_type -> ypb.DeleteAIMemoryEntityRequest
+	215,  // 1359: ypb.Yak.GetAIMemoryEntity:input_type -> ypb.GetAIMemoryEntityRequest
+	213,  // 1360: ypb.Yak.QueryAIMemoryEntity:input_type -> ypb.QueryAIMemoryEntityRequest
+	217,  // 1361: ypb.Yak.CountAIMemoryEntityTags:input_type -> ypb.CountAIMemoryEntityTagsRequest
+	154,  // 1362: ypb.Yak.StartAITriage:input_type -> ypb.AITriageInputEvent
+	197,  // 1363: ypb.Yak.CreateAIForge:input_type -> ypb.AIForge
+	197,  // 1364: ypb.Yak.UpdateAIForge:input_type -> ypb.AIForge
+	196,  // 1365: ypb.Yak.DeleteAIForge:input_type -> ypb.AIForgeFilter
+	198,  // 1366: ypb.Yak.QueryAIForge:input_type -> ypb.QueryAIForgeRequest
+	202,  // 1367: ypb.Yak.GetAIForge:input_type -> ypb.GetAIForgeRequest
+	200,  // 1368: ypb.Yak.ExportAIForge:input_type -> ypb.ExportAIForgeRequest
+	201,  // 1369: ypb.Yak.ImportAIForge:input_type -> ypb.ImportAIForgeRequest
+	204,  // 1370: ypb.Yak.QueryAIFocus:input_type -> ypb.QueryAIFocusRequest
+	219,  // 1371: ypb.Yak.StartMcpServer:input_type -> ypb.StartMcpServerRequest
+	9,    // 1372: ypb.Yak.GetToolSetList:input_type -> ypb.Empty
+	147,  // 1373: ypb.Yak.GetAIToolList:input_type -> ypb.GetAIToolListRequest
+	1109, // 1374: ypb.Yak.QueryAITool:input_type -> ypb.QueryAIToolRequest
+	141,  // 1375: ypb.Yak.DeleteAITool:input_type -> ypb.DeleteAIToolRequest
+	138,  // 1376: ypb.Yak.SaveAITool:input_type -> ypb.SaveAIToolRequest
+	138,  // 1377: ypb.Yak.SaveAIToolV2:input_type -> ypb.SaveAIToolRequest
+	140,  // 1378: ypb.Yak.UpdateAITool:input_type -> ypb.UpdateAIToolRequest
+	142,  // 1379: ypb.Yak.ToggleAIToolFavorite:input_type -> ypb.ToggleAIToolFavoriteRequest
+	136,  // 1380: ypb.Yak.AIToolGenerateMetadata:input_type -> ypb.AIToolGenerateMetadataRequest
+	148,  // 1381: ypb.Yak.ExportAITool:input_type -> ypb.ExportAIToolRequest
+	149,  // 1382: ypb.Yak.ImportAITool:input_type -> ypb.ImportAIToolRequest
+	9,    // 1383: ypb.Yak.IsLlamaServerReady:input_type -> ypb.Empty
+	1019, // 1384: ypb.Yak.IsLocalModelReady:input_type -> ypb.IsLocalModelReadyRequest
+	1021, // 1385: ypb.Yak.InstallLlamaServer:input_type -> ypb.InstallLlamaServerRequest
+	1022, // 1386: ypb.Yak.StartLocalModel:input_type -> ypb.StartLocalModelRequest
+	86,   // 1387: ypb.Yak.StopLocalModel:input_type -> ypb.StopLocalModelRequest
+	1023, // 1388: ypb.Yak.DownloadLocalModel:input_type -> ypb.DownloadLocalModelRequest
+	9,    // 1389: ypb.Yak.GetSupportedLocalModels:input_type -> ypb.Empty
+	84,   // 1390: ypb.Yak.AddLocalModel:input_type -> ypb.AddLocalModelRequest
+	85,   // 1391: ypb.Yak.DeleteLocalModel:input_type -> ypb.DeleteLocalModelRequest
+	83,   // 1392: ypb.Yak.UpdateLocalModel:input_type -> ypb.UpdateLocalModelRequest
+	9,    // 1393: ypb.Yak.GetAllStartedLocalModels:input_type -> ypb.Empty
+	82,   // 1394: ypb.Yak.ClearAllModels:input_type -> ypb.ClearAllModelsRequest
+	130,  // 1395: ypb.Yak.IsSearchVectorDatabaseReady:input_type -> ypb.IsSearchVectorDatabaseReadyRequest
+	132,  // 1396: ypb.Yak.InitSearchVectorDatabase:input_type -> ypb.InitSearchVectorDatabaseRequest
+	9,    // 1397: ypb.Yak.GetAllVectorStoreCollections:input_type -> ypb.Empty
+	127,  // 1398: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:input_type -> ypb.GetAllVectorStoreCollectionsWithFilterRequest
+	117,  // 1399: ypb.Yak.DeleteSearchVectorDatabase:input_type -> ypb.DeleteSearchVectorDatabaseRequest
+	126,  // 1400: ypb.Yak.UpdateVectorStoreCollection:input_type -> ypb.UpdateVectorStoreCollectionRequest
+	120,  // 1401: ypb.Yak.ListVectorStoreEntries:input_type -> ypb.ListVectorStoreEntriesRequest
+	121,  // 1402: ypb.Yak.CreateVectorStoreEntry:input_type -> ypb.CreateVectorStoreEntryRequest
+	124,  // 1403: ypb.Yak.GetDocumentByVectorStoreEntryID:input_type -> ypb.GetDocumentByVectorStoreEntryIDRequest
+	9,    // 1404: ypb.Yak.ListThirdPartyBinary:input_type -> ypb.Empty
+	90,   // 1405: ypb.Yak.InstallThirdPartyBinary:input_type -> ypb.InstallThirdPartyBinaryRequest
+	91,   // 1406: ypb.Yak.UninstallThirdPartyBinary:input_type -> ypb.UninstallThirdPartyBinaryRequest
+	92,   // 1407: ypb.Yak.IsThirdPartyBinaryReady:input_type -> ypb.IsThirdPartyBinaryReadyRequest
+	94,   // 1408: ypb.Yak.StartThirdPartyBinary:input_type -> ypb.StartThirdPartyBinaryRequest
+	1038, // 1409: ypb.Yak.PluginTrace:input_type -> ypb.PluginTraceRequest
+	9,    // 1410: ypb.Yak.GetKnowledgeBaseNameList:input_type -> ypb.Empty
+	102,  // 1411: ypb.Yak.GetKnowledgeBase:input_type -> ypb.GetKnowledgeBaseRequest
+	1112, // 1412: ypb.Yak.QueryKnowledgeBase:input_type -> ypb.QueryKnowledgeBaseRequest
+	9,    // 1413: ypb.Yak.GetKnowledgeBaseTypeList:input_type -> ypb.Empty
+	116,  // 1414: ypb.Yak.DeleteKnowledgeBase:input_type -> ypb.DeleteKnowledgeBaseRequest
+	105,  // 1415: ypb.Yak.CreateKnowledgeBase:input_type -> ypb.CreateKnowledgeBaseRequest
+	43,   // 1416: ypb.Yak.CreateKnowledgeBaseV2:input_type -> ypb.CreateKnowledgeBaseV2Request
+	106,  // 1417: ypb.Yak.UpdateKnowledgeBase:input_type -> ypb.UpdateKnowledgeBaseRequest
+	107,  // 1418: ypb.Yak.DeleteKnowledgeBaseEntry:input_type -> ypb.DeleteKnowledgeBaseEntryRequest
+	113,  // 1419: ypb.Yak.CreateKnowledgeBaseEntry:input_type -> ypb.CreateKnowledgeBaseEntryRequest
+	114,  // 1420: ypb.Yak.UpdateKnowledgeBaseEntry:input_type -> ypb.UpdateKnowledgeBaseEntryRequest
+	109,  // 1421: ypb.Yak.SearchKnowledgeBaseEntry:input_type -> ypb.SearchKnowledgeBaseEntryRequest
+	110,  // 1422: ypb.Yak.QueryKnowledgeBaseByAI:input_type -> ypb.QueryKnowledgeBaseByAIRequest
+	98,   // 1423: ypb.Yak.BuildVectorIndexForKnowledgeBase:input_type -> ypb.BuildVectorIndexForKnowledgeBaseRequest
+	97,   // 1424: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:input_type -> ypb.BuildVectorIndexForKnowledgeBaseEntryRequest
+	95,   // 1425: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:input_type -> ypb.GenerateQuestionIndexForKnowledgeBaseRequest
+	9,    // 1426: ypb.Yak.ListEntityRepository:input_type -> ypb.Empty
+	68,   // 1427: ypb.Yak.QueryEntity:input_type -> ypb.QueryEntityRequest
+	66,   // 1428: ypb.Yak.CreateEntity:input_type -> ypb.Entity
+	66,   // 1429: ypb.Yak.UpdateEntity:input_type -> ypb.Entity
+	70,   // 1430: ypb.Yak.DeleteEntity:input_type -> ypb.DeleteEntityRequest
+	73,   // 1431: ypb.Yak.QueryRelationship:input_type -> ypb.QueryRelationshipRequest
+	71,   // 1432: ypb.Yak.CreateRelationship:input_type -> ypb.Relationship
+	71,   // 1433: ypb.Yak.UpdateRelationship:input_type -> ypb.Relationship
+	75,   // 1434: ypb.Yak.DeleteRelationship:input_type -> ypb.DeleteRelationshipRequest
+	76,   // 1435: ypb.Yak.QuerySubERM:input_type -> ypb.QuerySubERMRequest
+	78,   // 1436: ypb.Yak.GenerateERMDot:input_type -> ypb.GenerateERMDotRequest
+	45,   // 1437: ypb.Yak.ExportKnowledgeBase:input_type -> ypb.ExportKnowledgeBaseRequest
+	46,   // 1438: ypb.Yak.ImportKnowledgeBase:input_type -> ypb.ImportKnowledgeBaseRequest
+	50,   // 1439: ypb.Yak.AddMCPServer:input_type -> ypb.AddMCPServerRequest
+	51,   // 1440: ypb.Yak.DeleteMCPServer:input_type -> ypb.DeleteMCPServerRequest
+	52,   // 1441: ypb.Yak.UpdateMCPServer:input_type -> ypb.UpdateMCPServerRequest
+	54,   // 1442: ypb.Yak.GetAllMCPServers:input_type -> ypb.GetAllMCPServersRequest
+	53,   // 1443: ypb.Yak.UpdateMCPServerToolConfig:input_type -> ypb.UpdateMCPServerToolConfigRequest
+	60,   // 1444: ypb.Yak.GetMCPToolList:input_type -> ypb.GetMCPToolListRequest
+	63,   // 1445: ypb.Yak.GetMCPToolDetail:input_type -> ypb.GetMCPToolDetailRequest
+	62,   // 1446: ypb.Yak.SetMCPToolEnabled:input_type -> ypb.SetMCPToolEnabledRequest
+	1072, // 1447: ypb.Yak.QueryMCPToolCallHistory:input_type -> ypb.QueryMCPToolCallHistoryRequest
+	1076, // 1448: ypb.Yak.GetMCPToolCallHistoryDetail:input_type -> ypb.GetMCPToolCallHistoryDetailRequest
+	1077, // 1449: ypb.Yak.DeleteMCPToolCallHistory:input_type -> ypb.DeleteMCPToolCallHistoryRequest
+	48,   // 1450: ypb.Yak.RAGCollectionSearch:input_type -> ypb.RAGCollectionSearchRequest
+	42,   // 1451: ypb.Yak.DownloadRAGs:input_type -> ypb.DownloadRAGsRequest
+	20,   // 1452: ypb.Yak.SaveIMBot:input_type -> ypb.SaveIMBotRequest
+	22,   // 1453: ypb.Yak.ListIMBots:input_type -> ypb.ListIMBotRequest
+	24,   // 1454: ypb.Yak.DeleteIMBot:input_type -> ypb.DeleteIMBotRequest
+	26,   // 1455: ypb.Yak.TestIMBot:input_type -> ypb.TestIMBotRequest
+	28,   // 1456: ypb.Yak.StartIMOnboarding:input_type -> ypb.StartIMOnboardingRequest
+	31,   // 1457: ypb.Yak.StartIMControl:input_type -> ypb.StartIMControlRequest
+	33,   // 1458: ypb.Yak.StopIMControl:input_type -> ypb.StopIMControlRequest
+	35,   // 1459: ypb.Yak.SubscribeIMControlState:input_type -> ypb.SubscribeIMControlStateRequest
+	40,   // 1460: ypb.Yak.UpdateIMControlConfig:input_type -> ypb.UpdateIMControlConfigRequest
+	1068, // 1461: ypb.Yak.SubscribeHTTPFlows:input_type -> ypb.SubscribeHTTPFlowsRequest
+	9,    // 1462: ypb.Yak.GetAIReActRecommendedSkills:input_type -> ypb.Empty
+	1080, // 1463: ypb.Yak.UpdateAIReActRecommendedSkill:input_type -> ypb.UpdateAIReActRecommendedSkillRequest
+	1081, // 1464: ypb.Yak.ResetAIReActRecommendedSkill:input_type -> ypb.ResetAIReActRecommendedSkillRequest
+	1090, // 1465: ypb.Yak.QueryContextMenuActions:input_type -> ypb.QueryContextMenuActionsRequest
+	1093, // 1466: ypb.Yak.SetContextMenuActionBinding:input_type -> ypb.SetContextMenuActionBindingRequest
+	1094, // 1467: ypb.Yak.ExecuteContextMenuAction:input_type -> ypb.ExecuteContextMenuActionRequest
+	1097, // 1468: ypb.Yak.UploadToTemporaryFile:input_type -> ypb.UploadToTemporaryFileRequest
+	1102, // 1469: ypb.Yak.GetAISessionCurrentResources:input_type -> ypb.GetAISessionCurrentResourcesRequest
+	1167, // 1470: ypb.Yak.GetAICodingReviewState:input_type -> ypb.AICodingReviewRequest
+	1172, // 1471: ypb.Yak.SaveAICodingReviewState:input_type -> ypb.SaveAICodingReviewStateRequest
+	1173, // 1472: ypb.Yak.SubmitAICodingReview:input_type -> ypb.SubmitAICodingReviewRequest
+	1167, // 1473: ypb.Yak.GetAICodingReview:input_type -> ypb.AICodingReviewRequest
+	1155, // 1474: ypb.Yak.CreateAICodingWorkspace:input_type -> ypb.CreateAICodingWorkspaceRequest
+	1156, // 1475: ypb.Yak.UpdateAICodingWorkspace:input_type -> ypb.UpdateAICodingWorkspaceRequest
+	1158, // 1476: ypb.Yak.GetAICodingWorkspace:input_type -> ypb.AICodingWorkspaceRequest
+	9,    // 1477: ypb.Yak.QueryAICodingWorkspaces:input_type -> ypb.Empty
+	1158, // 1478: ypb.Yak.ListAICodingWorktrees:input_type -> ypb.AICodingWorkspaceRequest
+	1161, // 1479: ypb.Yak.GetAICodingWorktree:input_type -> ypb.GetAICodingWorktreeRequest
+	1166, // 1480: ypb.Yak.DeleteAICodingWorktree:input_type -> ypb.DeleteAICodingWorktreeRequest
+	1158, // 1481: ypb.Yak.ListAICodingBranches:input_type -> ypb.AICodingWorkspaceRequest
+	1158, // 1482: ypb.Yak.ListAICodingSessions:input_type -> ypb.AICodingWorkspaceRequest
+	1117, // 1483: ypb.Yak.GetAIModelContext:input_type -> ypb.GetAIModelContextRequest
+	1118, // 1484: ypb.Yak.SetAIModelContext:input_type -> ypb.SetAIModelContextRequest
+	1143, // 1485: ypb.Yak.CreateAIWorkSpace:input_type -> ypb.AIWorkSpace
+	1143, // 1486: ypb.Yak.UpdateAIWorkSpace:input_type -> ypb.AIWorkSpace
+	1147, // 1487: ypb.Yak.DeleteAIWorkSpace:input_type -> ypb.DeleteAIWorkSpaceRequest
+	1145, // 1488: ypb.Yak.QueryAIWorkSpace:input_type -> ypb.QueryAIWorkSpaceRequest
+	1149, // 1489: ypb.Yak.MoveAISessionWorkSpace:input_type -> ypb.MoveAISessionWorkSpaceRequest
+	10,   // 1490: ypb.Yak.Version:output_type -> ypb.VersionResponse
+	11,   // 1491: ypb.Yak.YakVersionAtLeast:output_type -> ypb.GeneralResponse
+	788,  // 1492: ypb.Yak.Echo:output_type -> ypb.EchoResposne
+	790,  // 1493: ypb.Yak.Handshake:output_type -> ypb.HandshakeResponse
+	18,   // 1494: ypb.Yak.VerifySystemCertificate:output_type -> ypb.VerifySystemCertificateResponse
+	11,   // 1495: ypb.Yak.InstallMITMCertificate:output_type -> ypb.GeneralResponse
+	783,  // 1496: ypb.Yak.MITM:output_type -> ypb.MITMResponse
+	775,  // 1497: ypb.Yak.SetMITMFilter:output_type -> ypb.SetMITMFilterResponse
+	774,  // 1498: ypb.Yak.GetMITMFilter:output_type -> ypb.SetMITMFilterRequest
+	774,  // 1499: ypb.Yak.ResetMITMFilter:output_type -> ypb.SetMITMFilterRequest
+	486,  // 1500: ypb.Yak.DownloadMITMCert:output_type -> ypb.MITMCert
+	486,  // 1501: ypb.Yak.DownloadMITMGMCert:output_type -> ypb.MITMCert
+	1030, // 1502: ypb.Yak.WatchProcessConnection:output_type -> ypb.WatchProcessResponse
+	1032, // 1503: ypb.Yak.MITMV2:output_type -> ypb.MITMV2Response
+	1086, // 1504: ypb.Yak.GetMITMDiagnostics:output_type -> ypb.GetMITMDiagnosticsResponse
+	792,  // 1505: ypb.Yak.OpenPort:output_type -> ypb.Output
+	795,  // 1506: ypb.Yak.Exec:output_type -> ypb.ExecResult
+	699,  // 1507: ypb.Yak.QueryExecHistory:output_type -> ypb.ExecHistoryRecordResponse
+	9,    // 1508: ypb.Yak.RemoveExecHistory:output_type -> ypb.Empty
+	9,    // 1509: ypb.Yak.SavePluginExecutionHistory:output_type -> ypb.Empty
+	702,  // 1510: ypb.Yak.GetPluginExecutionUsageRanking:output_type -> ypb.PluginExecutionUsageRankingResponse
+	9,    // 1511: ypb.Yak.LoadNucleiTemplates:output_type -> ypb.Empty
+	795,  // 1512: ypb.Yak.AutoUpdateYakModule:output_type -> ypb.ExecResult
+	795,  // 1513: ypb.Yak.ExecYakScript:output_type -> ypb.ExecResult
+	14,   // 1514: ypb.Yak.ExecBatchYakScript:output_type -> ypb.ExecBatchYakScriptResult
+	434,  // 1515: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:output_type -> ypb.GetExecBatchYakScriptUnfinishedTaskResponse
+	13,   // 1516: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
+	13,   // 1517: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
+	14,   // 1518: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:output_type -> ypb.ExecBatchYakScriptResult
+	656,  // 1519: ypb.Yak.QueryYakScript:output_type -> ypb.QueryYakScriptResponse
+	658,  // 1520: ypb.Yak.QueryYakScriptByYakScriptName:output_type -> ypb.YakScript
+	658,  // 1521: ypb.Yak.SaveYakScript:output_type -> ypb.YakScript
+	9,    // 1522: ypb.Yak.DeleteYakScript:output_type -> ypb.Empty
+	658,  // 1523: ypb.Yak.GetYakScriptById:output_type -> ypb.YakScript
+	658,  // 1524: ypb.Yak.GetYakScriptByName:output_type -> ypb.YakScript
+	658,  // 1525: ypb.Yak.GetYakScriptByOnlineID:output_type -> ypb.YakScript
+	9,    // 1526: ypb.Yak.IgnoreYakScript:output_type -> ypb.Empty
+	9,    // 1527: ypb.Yak.UnIgnoreYakScript:output_type -> ypb.Empty
+	594,  // 1528: ypb.Yak.ExportYakScript:output_type -> ypb.ExportYakScriptResponse
+	795,  // 1529: ypb.Yak.ExportYakScriptStream:output_type -> ypb.ExecResult
+	795,  // 1530: ypb.Yak.ImportYakScriptStream:output_type -> ypb.ExecResult
+	795,  // 1531: ypb.Yak.ExecutePacketYakScript:output_type -> ypb.ExecResult
+	14,   // 1532: ypb.Yak.ExecuteBatchPacketYakScript:output_type -> ypb.ExecBatchYakScriptResult
+	450,  // 1533: ypb.Yak.GetYakScriptTags:output_type -> ypb.GetYakScriptTagsResponse
+	453,  // 1534: ypb.Yak.QueryYakScriptLocalAndUser:output_type -> ypb.QueryYakScriptLocalAndUserResponse
+	453,  // 1535: ypb.Yak.QueryYakScriptByOnlineGroup:output_type -> ypb.QueryYakScriptLocalAndUserResponse
+	453,  // 1536: ypb.Yak.QueryYakScriptLocalAll:output_type -> ypb.QueryYakScriptLocalAndUserResponse
+	457,  // 1537: ypb.Yak.QueryYakScriptByNames:output_type -> ypb.QueryYakScriptByNamesResponse
+	458,  // 1538: ypb.Yak.QueryYakScriptByIsCore:output_type -> ypb.QueryYakScriptByIsCoreResponse
+	460,  // 1539: ypb.Yak.QueryYakScriptRiskDetailByCWE:output_type -> ypb.QueryYakScriptRiskDetailByCWEResponse
+	461,  // 1540: ypb.Yak.YakScriptRiskTypeList:output_type -> ypb.YakScriptRiskTypeListResponse
+	658,  // 1541: ypb.Yak.SaveNewYakScript:output_type -> ypb.YakScript
+	662,  // 1542: ypb.Yak.SaveYakScriptToOnline:output_type -> ypb.SaveYakScriptToOnlineResponse
+	665,  // 1543: ypb.Yak.ExportLocalYakScript:output_type -> ypb.ExportLocalYakScriptResponse
+	666,  // 1544: ypb.Yak.ExportLocalYakScriptStream:output_type -> ypb.ExportYakScriptLocalResponse
+	668,  // 1545: ypb.Yak.ImportYakScript:output_type -> ypb.ImportYakScriptResult
+	9,    // 1546: ypb.Yak.SetYakScriptSkipUpdate:output_type -> ypb.Empty
+	670,  // 1547: ypb.Yak.QueryYakScriptSkipUpdate:output_type -> ypb.QueryYakScriptSkipUpdateResponse
+	672,  // 1548: ypb.Yak.QueryYakScriptGroup:output_type -> ypb.QueryYakScriptGroupResponse
+	9,    // 1549: ypb.Yak.SaveYakScriptGroup:output_type -> ypb.Empty
+	9,    // 1550: ypb.Yak.RenameYakScriptGroup:output_type -> ypb.Empty
+	9,    // 1551: ypb.Yak.DeleteYakScriptGroup:output_type -> ypb.Empty
+	677,  // 1552: ypb.Yak.GetYakScriptGroup:output_type -> ypb.GetYakScriptGroupResponse
+	9,    // 1553: ypb.Yak.ResetYakScriptGroup:output_type -> ypb.Empty
+	9,    // 1554: ypb.Yak.SetGroup:output_type -> ypb.Empty
+	761,  // 1555: ypb.Yak.GetHTTPFlowByHash:output_type -> ypb.HTTPFlow
+	761,  // 1556: ypb.Yak.GetHTTPFlowById:output_type -> ypb.HTTPFlow
+	764,  // 1557: ypb.Yak.GetHTTPFlowBodyById:output_type -> ypb.GetHTTPFlowBodyByIdResponse
+	760,  // 1558: ypb.Yak.GetHTTPFlowByIds:output_type -> ypb.HTTPFlows
+	765,  // 1559: ypb.Yak.QueryHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
+	9,    // 1560: ypb.Yak.DeleteHTTPFlows:output_type -> ypb.Empty
+	9,    // 1561: ypb.Yak.SetTagForHTTPFlow:output_type -> ypb.Empty
+	758,  // 1562: ypb.Yak.QueryHTTPFlowsIds:output_type -> ypb.QueryHTTPFlowsIdsResponse
+	767,  // 1563: ypb.Yak.HTTPFlowsFieldGroup:output_type -> ypb.HTTPFlowsFieldGroupResponse
+	769,  // 1564: ypb.Yak.HTTPFlowsShare:output_type -> ypb.HTTPFlowsShareResponse
+	9,    // 1565: ypb.Yak.HTTPFlowsExtract:output_type -> ypb.Empty
+	800,  // 1566: ypb.Yak.GetHTTPFlowBare:output_type -> ypb.HTTPFlowBareResponse
+	765,  // 1567: ypb.Yak.ExportHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
+	9,    // 1568: ypb.Yak.HTTPFlowsToOnline:output_type -> ypb.Empty
+	755,  // 1569: ypb.Yak.QueryHTTPFlowsProcessNames:output_type -> ypb.QueryHTTPFlowsProcessNamesResponse
+	743,  // 1570: ypb.Yak.HTTPFlowsToOnlineBatch:output_type -> ypb.HTTPFlowsToOnlineBatchResponse
+	745,  // 1571: ypb.Yak.HTTPFlowsFromOnline:output_type -> ypb.HTTPFlowsFromOnlineProgress
+	747,  // 1572: ypb.Yak.BatchSetHTTPFlowIssueFields:output_type -> ypb.BatchSetHTTPFlowIssueFieldsResponse
+	751,  // 1573: ypb.Yak.AnalyzeHTTPFlow:output_type -> ypb.AnalyzeHTTPFlowResponse
+	729,  // 1574: ypb.Yak.ExtractUrl:output_type -> ypb.ExtractedUrl
+	509,  // 1575: ypb.Yak.GetHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTaskDetail
+	511,  // 1576: ypb.Yak.QueryHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTasks
+	512,  // 1577: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:output_type -> ypb.HistoryHTTPFuzzerTasksResponse
+	9,    // 1578: ypb.Yak.DeleteHistoryHTTPFuzzerTask:output_type -> ypb.Empty
+	1105, // 1579: ypb.Yak.FetchHTTPPreviewResource:output_type -> ypb.HTTPPreviewResourceResponse
+	731,  // 1580: ypb.Yak.HTTPFuzzer:output_type -> ypb.FuzzerResponse
+	730,  // 1581: ypb.Yak.HTTPFuzzerSequence:output_type -> ypb.FuzzerSequenceResponse
+	723,  // 1582: ypb.Yak.HTTPFuzzerGroup:output_type -> ypb.GroupHTTPFuzzerResponse
+	718,  // 1583: ypb.Yak.PreloadHTTPFuzzerParams:output_type -> ypb.PreloadHTTPFuzzerParamsResponse
+	711,  // 1584: ypb.Yak.RenderVariables:output_type -> ypb.RenderVariablesResponse
+	713,  // 1585: ypb.Yak.MatchHTTPResponse:output_type -> ypb.MatchHTTPResponseResult
+	715,  // 1586: ypb.Yak.ExtractHTTPResponse:output_type -> ypb.ExtractHTTPResponseResult
+	731,  // 1587: ypb.Yak.RedirectRequest:output_type -> ypb.FuzzerResponse
+	569,  // 1588: ypb.Yak.HTTPRequestMutate:output_type -> ypb.MutateResult
+	569,  // 1589: ypb.Yak.HTTPResponseMutate:output_type -> ypb.MutateResult
+	444,  // 1590: ypb.Yak.FixUploadPacket:output_type -> ypb.FixUploadPacketResponse
+	445,  // 1591: ypb.Yak.IsMultipartFormDataRequest:output_type -> ypb.IsMultipartFormDataRequestResult
+	374,  // 1592: ypb.Yak.GenerateExtractRule:output_type -> ypb.GenerateExtractRuleResponse
+	362,  // 1593: ypb.Yak.ExtractData:output_type -> ypb.ExtractDataResponse
+	802,  // 1594: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:output_type -> ypb.ImportHTTPFuzzerTaskFromYamlResponse
+	804,  // 1595: ypb.Yak.ExportHTTPFuzzerTaskToYaml:output_type -> ypb.ExportHTTPFuzzerTaskToYamlResponse
+	806,  // 1596: ypb.Yak.RenderHTTPFuzzerPacket:output_type -> ypb.RenderHTTPFuzzerPacketResponse
+	9,    // 1597: ypb.Yak.SaveFuzzerLabel:output_type -> ypb.Empty
+	364,  // 1598: ypb.Yak.QueryFuzzerLabel:output_type -> ypb.QueryFuzzerLabelResponse
+	9,    // 1599: ypb.Yak.DeleteFuzzerLabel:output_type -> ypb.Empty
+	850,  // 1600: ypb.Yak.SaveFuzzerConfig:output_type -> ypb.DbOperateMessage
+	369,  // 1601: ypb.Yak.QueryFuzzerConfig:output_type -> ypb.QueryFuzzerConfigResponse
+	850,  // 1602: ypb.Yak.DeleteFuzzerConfig:output_type -> ypb.DbOperateMessage
+	377,  // 1603: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:output_type -> ypb.QueryHTTPFuzzerResponseByTaskIdResponse
+	381,  // 1604: ypb.Yak.CreateWebsocketFuzzer:output_type -> ypb.ClientWebsocketResponse
+	772,  // 1605: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.WebsocketFlows
+	9,    // 1606: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.Empty
+	9,    // 1607: ypb.Yak.DeleteWebsocketFlowAll:output_type -> ypb.Empty
+	761,  // 1608: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:output_type -> ypb.HTTPFlow
+	705,  // 1609: ypb.Yak.StringFuzzer:output_type -> ypb.StringFuzzerResponse
+	708,  // 1610: ypb.Yak.HTTPRequestAnalyzer:output_type -> ypb.HTTPRequestAnalysis
+	9,    // 1611: ypb.Yak.CreateSnippet:output_type -> ypb.Empty
+	9,    // 1612: ypb.Yak.UpdateSnippet:output_type -> ypb.Empty
+	9,    // 1613: ypb.Yak.DeleteSnippets:output_type -> ypb.Empty
+	686,  // 1614: ypb.Yak.QuerySnippets:output_type -> ypb.SnippetsResponse
+	694,  // 1615: ypb.Yak.Codec:output_type -> ypb.CodecResponse
+	694,  // 1616: ypb.Yak.NewCodec:output_type -> ypb.CodecResponse
+	695,  // 1617: ypb.Yak.GetAllCodecMethods:output_type -> ypb.CodecMethods
+	9,    // 1618: ypb.Yak.SaveCodecFlow:output_type -> ypb.Empty
+	9,    // 1619: ypb.Yak.UpdateCodecFlow:output_type -> ypb.Empty
+	9,    // 1620: ypb.Yak.DeleteCodecFlow:output_type -> ypb.Empty
+	693,  // 1621: ypb.Yak.GetAllCodecFlow:output_type -> ypb.GetCodecFlowResponse
+	256,  // 1622: ypb.Yak.PacketPrettifyHelper:output_type -> ypb.PacketPrettifyHelperResponse
+	649,  // 1623: ypb.Yak.QueryPayload:output_type -> ypb.QueryPayloadResponse
+	647,  // 1624: ypb.Yak.QueryPayloadFromFile:output_type -> ypb.QueryPayloadFromFileResponse
+	9,    // 1625: ypb.Yak.DeletePayloadByFolder:output_type -> ypb.Empty
+	9,    // 1626: ypb.Yak.DeletePayloadByGroup:output_type -> ypb.Empty
+	9,    // 1627: ypb.Yak.DeletePayload:output_type -> ypb.Empty
+	9,    // 1628: ypb.Yak.SavePayload:output_type -> ypb.Empty
+	401,  // 1629: ypb.Yak.SavePayloadStream:output_type -> ypb.SavePayloadProgress
+	401,  // 1630: ypb.Yak.SavePayloadToFileStream:output_type -> ypb.SavePayloadProgress
+	401,  // 1631: ypb.Yak.SaveLargePayloadToFileStream:output_type -> ypb.SavePayloadProgress
+	9,    // 1632: ypb.Yak.RenamePayloadFolder:output_type -> ypb.Empty
+	9,    // 1633: ypb.Yak.RenamePayloadGroup:output_type -> ypb.Empty
+	9,    // 1634: ypb.Yak.UpdatePayload:output_type -> ypb.Empty
+	9,    // 1635: ypb.Yak.UpdatePayloadToFile:output_type -> ypb.Empty
+	9,    // 1636: ypb.Yak.BackUpOrCopyPayloads:output_type -> ypb.Empty
+	638,  // 1637: ypb.Yak.GetAllPayloadGroup:output_type -> ypb.GetAllPayloadGroupResponse
+	9,    // 1638: ypb.Yak.UpdateAllPayloadGroup:output_type -> ypb.Empty
+	652,  // 1639: ypb.Yak.GetAllPayload:output_type -> ypb.GetAllPayloadResponse
+	653,  // 1640: ypb.Yak.GetAllPayloadFromFile:output_type -> ypb.GetAllPayloadFromFileResponse
+	652,  // 1641: ypb.Yak.ExportAllPayload:output_type -> ypb.GetAllPayloadResponse
+	652,  // 1642: ypb.Yak.ExportAllPayloadFromFile:output_type -> ypb.GetAllPayloadResponse
+	9,    // 1643: ypb.Yak.CreatePayloadFolder:output_type -> ypb.Empty
+	401,  // 1644: ypb.Yak.RemoveDuplicatePayloads:output_type -> ypb.SavePayloadProgress
+	401,  // 1645: ypb.Yak.CoverPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
+	401,  // 1646: ypb.Yak.ConvertPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
+	401,  // 1647: ypb.Yak.MigratePayloads:output_type -> ypb.SavePayloadProgress
+	652,  // 1648: ypb.Yak.ExportPayloadBatch:output_type -> ypb.GetAllPayloadResponse
+	405,  // 1649: ypb.Yak.UploadPayloadToOnline:output_type -> ypb.DownloadProgress
+	405,  // 1650: ypb.Yak.DownloadPayload:output_type -> ypb.DownloadProgress
+	652,  // 1651: ypb.Yak.ExportPayloadDBAndFile:output_type -> ypb.GetAllPayloadResponse
+	630,  // 1652: ypb.Yak.GetYakitCompletionRaw:output_type -> ypb.YakitCompletionRawResponse
+	634,  // 1653: ypb.Yak.GetYakVMBuildInMethodCompletion:output_type -> ypb.GetYakVMBuildInMethodCompletionResponse
+	400,  // 1654: ypb.Yak.StaticAnalyzeError:output_type -> ypb.StaticAnalyzeErrorResponse
+	398,  // 1655: ypb.Yak.YaklangCompileAndFormat:output_type -> ypb.YaklangCompileAndFormatResponse
+	389,  // 1656: ypb.Yak.YaklangLanguageSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
+	390,  // 1657: ypb.Yak.YaklangLanguageFind:output_type -> ypb.YaklangLanguageFindResponse
+	389,  // 1658: ypb.Yak.FuzzTagSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
+	391,  // 1659: ypb.Yak.YaklangInspectInformation:output_type -> ypb.YaklangInspectInformationResponse
+	394,  // 1660: ypb.Yak.YaklangGetCliCodeFromDatabase:output_type -> ypb.YaklangGetCliCodeFromDatabaseResponse
+	792,  // 1661: ypb.Yak.YaklangTerminal:output_type -> ypb.Output
+	795,  // 1662: ypb.Yak.PortScan:output_type -> ypb.ExecResult
+	621,  // 1663: ypb.Yak.ViewPortScanCode:output_type -> ypb.SimpleScript
+	795,  // 1664: ypb.Yak.SimpleDetect:output_type -> ypb.ExecResult
+	9,    // 1665: ypb.Yak.SaveCancelSimpleDetect:output_type -> ypb.Empty
+	795,  // 1666: ypb.Yak.SimpleDetectCreatReport:output_type -> ypb.ExecResult
+	440,  // 1667: ypb.Yak.QuerySimpleDetectUnfinishedTask:output_type -> ypb.QueryUnfinishedTaskResponse
+	623,  // 1668: ypb.Yak.GetSimpleDetectRecordRequestById:output_type -> ypb.RecordPortScanRequest
+	9,    // 1669: ypb.Yak.DeleteSimpleDetectUnfinishedTask:output_type -> ypb.Empty
+	795,  // 1670: ypb.Yak.RecoverSimpleDetectTask:output_type -> ypb.ExecResult
+	435,  // 1671: ypb.Yak.GetSimpleDetectUnfinishedTask:output_type -> ypb.GetSimpleDetectUnfinishedTaskResponse
+	623,  // 1672: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
+	623,  // 1673: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
+	795,  // 1674: ypb.Yak.RecoverSimpleDetectUnfinishedTask:output_type -> ypb.ExecResult
+	628,  // 1675: ypb.Yak.QueryPorts:output_type -> ypb.QueryPortsResponse
+	9,    // 1676: ypb.Yak.DeletePorts:output_type -> ypb.Empty
+	572,  // 1677: ypb.Yak.QueryHosts:output_type -> ypb.QueryHostsResponse
+	9,    // 1678: ypb.Yak.DeleteHosts:output_type -> ypb.Empty
+	575,  // 1679: ypb.Yak.QueryDomains:output_type -> ypb.QueryDomainsResponse
+	9,    // 1680: ypb.Yak.DeleteDomains:output_type -> ypb.Empty
+	577,  // 1681: ypb.Yak.QueryPortsGroup:output_type -> ypb.QueryPortsGroupResponse
+	9,    // 1682: ypb.Yak.UpdateFromYakitResource:output_type -> ypb.Empty
+	9,    // 1683: ypb.Yak.UpdateFromGithub:output_type -> ypb.Empty
+	9,    // 1684: ypb.Yak.AddToMenu:output_type -> ypb.Empty
+	9,    // 1685: ypb.Yak.RemoveFromMenu:output_type -> ypb.Empty
+	9,    // 1686: ypb.Yak.YakScriptIsInMenu:output_type -> ypb.Empty
+	604,  // 1687: ypb.Yak.GetAllMenuItem:output_type -> ypb.MenuByGroup
+	9,    // 1688: ypb.Yak.DeleteAllMenuItem:output_type -> ypb.Empty
+	9,    // 1689: ypb.Yak.ImportMenuItem:output_type -> ypb.Empty
+	611,  // 1690: ypb.Yak.ExportMenuItem:output_type -> ypb.ExportMenuItemResult
+	600,  // 1691: ypb.Yak.GetMenuItemById:output_type -> ypb.MenuItem
+	598,  // 1692: ypb.Yak.QueryGroupsByYakScriptId:output_type -> ypb.GroupNames
+	9,    // 1693: ypb.Yak.AddMenus:output_type -> ypb.Empty
+	604,  // 1694: ypb.Yak.QueryAllMenuItem:output_type -> ypb.MenuByGroup
+	9,    // 1695: ypb.Yak.DeleteAllMenu:output_type -> ypb.Empty
+	9,    // 1696: ypb.Yak.AddToNavigation:output_type -> ypb.Empty
+	616,  // 1697: ypb.Yak.GetAllNavigationItem:output_type -> ypb.GetAllNavigationItemResponse
+	9,    // 1698: ypb.Yak.DeleteAllNavigation:output_type -> ypb.Empty
+	9,    // 1699: ypb.Yak.AddOneNavigation:output_type -> ypb.Empty
+	598,  // 1700: ypb.Yak.QueryNavigationGroups:output_type -> ypb.GroupNames
+	9,    // 1701: ypb.Yak.SaveMarkdownDocument:output_type -> ypb.Empty
+	595,  // 1702: ypb.Yak.GetMarkdownDocument:output_type -> ypb.GetMarkdownDocumentResponse
+	9,    // 1703: ypb.Yak.DeleteMarkdownDocument:output_type -> ypb.Empty
+	795,  // 1704: ypb.Yak.StartBasicCrawler:output_type -> ypb.ExecResult
+	621,  // 1705: ypb.Yak.ViewBasicCrawlerCode:output_type -> ypb.SimpleScript
+	586,  // 1706: ypb.Yak.GenerateWebsiteTree:output_type -> ypb.GenerateWebsiteTreeResponse
+	585,  // 1707: ypb.Yak.QueryYakScriptExecResult:output_type -> ypb.QueryYakScriptExecResultResponse
+	583,  // 1708: ypb.Yak.QueryYakScriptNameInExecResult:output_type -> ypb.YakScriptNames
+	9,    // 1709: ypb.Yak.DeleteYakScriptExecResult:output_type -> ypb.Empty
+	9,    // 1710: ypb.Yak.DeleteYakScriptExec:output_type -> ypb.Empty
+	795,  // 1711: ypb.Yak.StartBrute:output_type -> ypb.ExecResult
+	565,  // 1712: ypb.Yak.GetAvailableBruteTypes:output_type -> ypb.GetAvailableBruteTypesResponse
+	559,  // 1713: ypb.Yak.GetTunnelServerExternalIP:output_type -> ypb.GetTunnelServerExternalIPResponse
+	557,  // 1714: ypb.Yak.VerifyTunnelServerDomain:output_type -> ypb.VerifyTunnelServerDomainResponse
+	795,  // 1715: ypb.Yak.StartFacades:output_type -> ypb.ExecResult
+	795,  // 1716: ypb.Yak.StartFacadesWithYsoObject:output_type -> ypb.ExecResult
+	9,    // 1717: ypb.Yak.ApplyClassToFacades:output_type -> ypb.Empty
+	503,  // 1718: ypb.Yak.BytesToBase64:output_type -> ypb.BytesToBase64Response
+	9,    // 1719: ypb.Yak.ConfigGlobalReverse:output_type -> ypb.Empty
+	532,  // 1720: ypb.Yak.AvailableLocalAddr:output_type -> ypb.AvailableLocalAddrResponse
+	531,  // 1721: ypb.Yak.GetGlobalReverseServer:output_type -> ypb.GetGlobalReverseServerResponse
+	540,  // 1722: ypb.Yak.QueryRisks:output_type -> ypb.QueryRisksResponse
+	538,  // 1723: ypb.Yak.QueryRisk:output_type -> ypb.Risk
+	9,    // 1724: ypb.Yak.DeleteRisk:output_type -> ypb.Empty
+	488,  // 1725: ypb.Yak.QueryAvailableRiskType:output_type -> ypb.Fields
+	488,  // 1726: ypb.Yak.QueryAvailableRiskLevel:output_type -> ypb.Fields
+	485,  // 1727: ypb.Yak.QueryRiskTableStats:output_type -> ypb.RiskTableStats
+	9,    // 1728: ypb.Yak.ResetRiskTableStats:output_type -> ypb.Empty
+	488,  // 1729: ypb.Yak.QueryAvailableTarget:output_type -> ypb.Fields
+	542,  // 1730: ypb.Yak.QueryNewRisk:output_type -> ypb.QueryNewRiskResponse
+	9,    // 1731: ypb.Yak.NewRiskRead:output_type -> ypb.Empty
+	9,    // 1732: ypb.Yak.UploadRiskToOnline:output_type -> ypb.Empty
+	550,  // 1733: ypb.Yak.UploadRiskToOnlineBatch:output_type -> ypb.UploadRiskToOnlineBatchResponse
+	9,    // 1734: ypb.Yak.SetTagForRisk:output_type -> ypb.Empty
+	543,  // 1735: ypb.Yak.QueryRiskTags:output_type -> ypb.QueryRiskTagsResponse
+	544,  // 1736: ypb.Yak.RiskFieldGroup:output_type -> ypb.RiskFieldGroupResponse
+	9,    // 1737: ypb.Yak.RiskFeedbackToOnline:output_type -> ypb.Empty
+	553,  // 1738: ypb.Yak.RisksFromOnline:output_type -> ypb.RisksFromOnlineProgress
+	555,  // 1739: ypb.Yak.BatchSetRiskTags:output_type -> ypb.BatchSetRiskTagsResponse
+	475,  // 1740: ypb.Yak.QueryReports:output_type -> ypb.QueryReportsResponse
+	477,  // 1741: ypb.Yak.QueryReport:output_type -> ypb.Report
+	9,    // 1742: ypb.Yak.DeleteReport:output_type -> ypb.Empty
+	488,  // 1743: ypb.Yak.QueryAvailableReportFrom:output_type -> ypb.Fields
+	9,    // 1744: ypb.Yak.DownloadReport:output_type -> ypb.Empty
+	490,  // 1745: ypb.Yak.GetAllYsoGadgetOptions:output_type -> ypb.YsoOptionsWithVerbose
+	490,  // 1746: ypb.Yak.GetAllYsoClassOptions:output_type -> ypb.YsoOptionsWithVerbose
+	493,  // 1747: ypb.Yak.GetAllYsoClassGeneraterOptions:output_type -> ypb.YsoClassOptionsResponseWithVerbose
+	500,  // 1748: ypb.Yak.GenerateYsoCode:output_type -> ypb.YsoCodeResponse
+	501,  // 1749: ypb.Yak.GenerateYsoBytes:output_type -> ypb.YsoBytesResponse
+	499,  // 1750: ypb.Yak.YsoDump:output_type -> ypb.YsoDumpResponse
+	516,  // 1751: ypb.Yak.CreateWebShell:output_type -> ypb.WebShell
+	9,    // 1752: ypb.Yak.DeleteWebShell:output_type -> ypb.Empty
+	516,  // 1753: ypb.Yak.UpdateWebShell:output_type -> ypb.WebShell
+	522,  // 1754: ypb.Yak.QueryWebShells:output_type -> ypb.QueryWebShellsResponse
+	520,  // 1755: ypb.Yak.Ping:output_type -> ypb.WebShellResponse
+	520,  // 1756: ypb.Yak.GetBasicInfo:output_type -> ypb.WebShellResponse
+	520,  // 1757: ypb.Yak.GenerateWebShell:output_type -> ypb.WebShellResponse
+	9,    // 1758: ypb.Yak.SetYakBridgeLogServer:output_type -> ypb.Empty
+	525,  // 1759: ypb.Yak.GetCurrentYakBridgeLogServer:output_type -> ypb.YakDNSLogBridgeAddr
+	530,  // 1760: ypb.Yak.RequireDNSLogDomain:output_type -> ypb.DNSLogRootDomain
+	530,  // 1761: ypb.Yak.RequireDNSLogDomainByScript:output_type -> ypb.DNSLogRootDomain
+	528,  // 1762: ypb.Yak.QueryDNSLogByToken:output_type -> ypb.QueryDNSLogByTokenResponse
+	528,  // 1763: ypb.Yak.QueryDNSLogTokenByScript:output_type -> ypb.QueryDNSLogByTokenResponse
+	480,  // 1764: ypb.Yak.RequireICMPRandomLength:output_type -> ypb.RequireICMPRandomLengthResponse
+	505,  // 1765: ypb.Yak.QueryICMPTrigger:output_type -> ypb.QueryICMPTriggerResponse
+	483,  // 1766: ypb.Yak.RequireRandomPortToken:output_type -> ypb.RandomPortInfo
+	481,  // 1767: ypb.Yak.QueryRandomPortTrigger:output_type -> ypb.RandomPortTriggerNotification
+	506,  // 1768: ypb.Yak.QuerySupportedDnsLogPlatforms:output_type -> ypb.QuerySupportedDnsLogPlatformsResponse
+	488,  // 1769: ypb.Yak.GetAvailableYakScriptTags:output_type -> ypb.Fields
+	9,    // 1770: ypb.Yak.ForceUpdateAvailableYakScriptTags:output_type -> ypb.Empty
+	795,  // 1771: ypb.Yak.ExecYakitPluginsByYakScriptFilter:output_type -> ypb.ExecResult
+	472,  // 1772: ypb.Yak.GenerateYakCodeByPacket:output_type -> ypb.GenerateYakCodeByPacketResponse
+	471,  // 1773: ypb.Yak.GenerateCSRFPocByPacket:output_type -> ypb.GenerateCSRFPocByPacketResponse
+	467,  // 1774: ypb.Yak.ExportMITMReplacerRules:output_type -> ypb.ExportMITMReplacerRulesResponse
+	9,    // 1775: ypb.Yak.ImportMITMReplacerRules:output_type -> ypb.Empty
+	465,  // 1776: ypb.Yak.GetCurrentRules:output_type -> ypb.MITMContentReplacers
+	9,    // 1777: ypb.Yak.SetCurrentRules:output_type -> ypb.Empty
+	1036, // 1778: ypb.Yak.QueryMITMReplacerRules:output_type -> ypb.QueryMITMReplacerRulesResponse
+	850,  // 1779: ypb.Yak.DeduplicateMITMReplacerRules:output_type -> ypb.DbOperateMessage
+	810,  // 1780: ypb.Yak.GenerateURL:output_type -> ypb.GenerateURLResponse
+	449,  // 1781: ypb.Yak.ExtractDataToFile:output_type -> ypb.ExtractDataToFileResult
+	448,  // 1782: ypb.Yak.AutoDecode:output_type -> ypb.AutoDecodeResponse
+	429,  // 1783: ypb.Yak.GetSystemProxy:output_type -> ypb.GetSystemProxyResult
+	9,    // 1784: ypb.Yak.SetSystemProxy:output_type -> ypb.Empty
+	425,  // 1785: ypb.Yak.GetKey:output_type -> ypb.GetKeyResult
+	9,    // 1786: ypb.Yak.SetKey:output_type -> ypb.Empty
+	9,    // 1787: ypb.Yak.DelKey:output_type -> ypb.Empty
+	427,  // 1788: ypb.Yak.GetAllProcessEnvKey:output_type -> ypb.GetProcessEnvKeyResult
+	9,    // 1789: ypb.Yak.SetProcessEnvKey:output_type -> ypb.Empty
+	425,  // 1790: ypb.Yak.GetProjectKey:output_type -> ypb.GetKeyResult
+	9,    // 1791: ypb.Yak.SetProjectKey:output_type -> ypb.Empty
+	422,  // 1792: ypb.Yak.GetOnlineProfile:output_type -> ypb.OnlineProfile
+	9,    // 1793: ypb.Yak.SetOnlineProfile:output_type -> ypb.Empty
+	9,    // 1794: ypb.Yak.DownloadOnlinePluginById:output_type -> ypb.Empty
+	9,    // 1795: ypb.Yak.DownloadOnlinePluginByIds:output_type -> ypb.Empty
+	409,  // 1796: ypb.Yak.DownloadOnlinePluginAll:output_type -> ypb.DownloadOnlinePluginProgress
+	9,    // 1797: ypb.Yak.DeletePluginByUserID:output_type -> ypb.Empty
+	9,    // 1798: ypb.Yak.DeleteAllLocalPlugins:output_type -> ypb.Empty
+	680,  // 1799: ypb.Yak.GetYakScriptTagsAndType:output_type -> ypb.GetYakScriptTagsAndTypeResponse
+	9,    // 1800: ypb.Yak.DeleteLocalPluginsByWhere:output_type -> ypb.Empty
+	416,  // 1801: ypb.Yak.DownloadOnlinePluginByScriptNames:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
+	409,  // 1802: ypb.Yak.DownloadOnlinePlugins:output_type -> ypb.DownloadOnlinePluginProgress
+	9,    // 1803: ypb.Yak.DownloadOnlinePluginBatch:output_type -> ypb.Empty
+	416,  // 1804: ypb.Yak.DownloadOnlinePluginByPluginName:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
+	658,  // 1805: ypb.Yak.DownloadOnlinePluginByUUID:output_type -> ypb.YakScript
+	420,  // 1806: ypb.Yak.QueryOnlinePlugins:output_type -> ypb.QueryOnlinePluginsResponse
+	795,  // 1807: ypb.Yak.ExecPacketScan:output_type -> ypb.ExecResult
+	382,  // 1808: ypb.Yak.GetEngineDefaultProxy:output_type -> ypb.DefaultProxyResult
+	9,    // 1809: ypb.Yak.SetEngineDefaultProxy:output_type -> ypb.Empty
+	375,  // 1810: ypb.Yak.GetMachineID:output_type -> ypb.GetMachineIDResponse
+	796,  // 1811: ypb.Yak.GetLicense:output_type -> ypb.GetLicenseResponse
+	9,    // 1812: ypb.Yak.CheckLicense:output_type -> ypb.Empty
+	361,  // 1813: ypb.Yak.GetRequestBodyByHTTPFlowID:output_type -> ypb.Bytes
+	361,  // 1814: ypb.Yak.GetResponseBodyByHTTPFlowID:output_type -> ypb.Bytes
+	361,  // 1815: ypb.Yak.GetHTTPPacketBody:output_type -> ypb.Bytes
+	360,  // 1816: ypb.Yak.EncodeHTTPPacketContent:output_type -> ypb.EncodeHTTPPacketContentResponse
+	356,  // 1817: ypb.Yak.RegisterFacadesHTTP:output_type -> ypb.RegisterFacadesHTTPResponse
+	9,    // 1818: ypb.Yak.ResetAndInvalidUserData:output_type -> ypb.Empty
+	353,  // 1819: ypb.Yak.CreateYaklangShell:output_type -> ypb.YaklangShellResponse
+	795,  // 1820: ypb.Yak.AttachCombinedOutput:output_type -> ypb.ExecResult
+	336,  // 1821: ypb.Yak.IsPrivilegedForNetRaw:output_type -> ypb.IsPrivilegedForNetRawResponse
+	9,    // 1822: ypb.Yak.PromotePermissionForUserPcap:output_type -> ypb.Empty
+	9,    // 1823: ypb.Yak.SetCurrentProject:output_type -> ypb.Empty
+	342,  // 1824: ypb.Yak.GetCurrentProject:output_type -> ypb.ProjectDescription
+	342,  // 1825: ypb.Yak.GetCurrentProjectEx:output_type -> ypb.ProjectDescription
+	343,  // 1826: ypb.Yak.GetProjects:output_type -> ypb.GetProjectsResponse
+	340,  // 1827: ypb.Yak.NewProject:output_type -> ypb.NewProjectResponse
+	340,  // 1828: ypb.Yak.UpdateProject:output_type -> ypb.NewProjectResponse
+	9,    // 1829: ypb.Yak.IsProjectNameValid:output_type -> ypb.Empty
+	9,    // 1830: ypb.Yak.RemoveProject:output_type -> ypb.Empty
+	9,    // 1831: ypb.Yak.DeleteProject:output_type -> ypb.Empty
+	342,  // 1832: ypb.Yak.GetDefaultProject:output_type -> ypb.ProjectDescription
+	342,  // 1833: ypb.Yak.GetDefaultProjectEx:output_type -> ypb.ProjectDescription
+	342,  // 1834: ypb.Yak.QueryProjectDetail:output_type -> ypb.ProjectDescription
+	342,  // 1835: ypb.Yak.GetTemporaryProject:output_type -> ypb.ProjectDescription
+	342,  // 1836: ypb.Yak.GetTemporaryProjectEx:output_type -> ypb.ProjectDescription
+	342,  // 1837: ypb.Yak.SaveTemporaryProjectAsProject:output_type -> ypb.ProjectDescription
+	334,  // 1838: ypb.Yak.ExportProject:output_type -> ypb.ProjectIOProgress
+	334,  // 1839: ypb.Yak.ImportProject:output_type -> ypb.ProjectIOProgress
+	9,    // 1840: ypb.Yak.MigrateLegacyDatabase:output_type -> ypb.Empty
+	322,  // 1841: ypb.Yak.QueryMITMRuleExtractedData:output_type -> ypb.QueryMITMRuleExtractedDataResponse
+	332,  // 1842: ypb.Yak.QueryMITMExtractedAggregate:output_type -> ypb.QueryMITMExtractedAggregateResponse
+	326,  // 1843: ypb.Yak.ExportMITMRuleExtractedData:output_type -> ypb.ExportMITMRuleExtractedDataResponse
+	9,    // 1844: ypb.Yak.DeleteMITMRuleExtractedData:output_type -> ypb.Empty
+	329,  // 1845: ypb.Yak.DeduplicateMITMRuleExtractedData:output_type -> ypb.DeduplicateMITMRuleExtractedDataResponse
+	9,    // 1846: ypb.Yak.ImportChaosMakerRules:output_type -> ypb.Empty
+	313,  // 1847: ypb.Yak.QueryChaosMakerRule:output_type -> ypb.QueryChaosMakerRuleResponse
+	9,    // 1848: ypb.Yak.DeleteChaosMakerRuleByID:output_type -> ypb.Empty
+	795,  // 1849: ypb.Yak.ExecuteChaosMakerRule:output_type -> ypb.ExecResult
+	310,  // 1850: ypb.Yak.IsRemoteAddrAvailable:output_type -> ypb.IsRemoteAddrAvailableResponse
+	310,  // 1851: ypb.Yak.ConnectVulinboxAgent:output_type -> ypb.IsRemoteAddrAvailableResponse
+	276,  // 1852: ypb.Yak.GetRegisteredVulinboxAgent:output_type -> ypb.GetRegisteredAgentResponse
+	9,    // 1853: ypb.Yak.DisconnectVulinboxAgent:output_type -> ypb.Empty
+	319,  // 1854: ypb.Yak.IsCVEDatabaseReady:output_type -> ypb.IsCVEDatabaseReadyResponse
+	795,  // 1855: ypb.Yak.UpdateCVEDatabase:output_type -> ypb.ExecResult
+	795,  // 1856: ypb.Yak.ExportsProfileDatabase:output_type -> ypb.ExecResult
+	795,  // 1857: ypb.Yak.ImportsProfileDatabase:output_type -> ypb.ExecResult
+	304,  // 1858: ypb.Yak.QueryCVE:output_type -> ypb.QueryCVEResponse
+	302,  // 1859: ypb.Yak.GetCVE:output_type -> ypb.CVEDetailEx
+	306,  // 1860: ypb.Yak.SaveTextToTemporalFile:output_type -> ypb.SaveTextToTemporalFileResponse
+	298,  // 1861: ypb.Yak.IsScrecorderReady:output_type -> ypb.IsScrecorderReadyResponse
+	795,  // 1862: ypb.Yak.InstallScrecorder:output_type -> ypb.ExecResult
+	795,  // 1863: ypb.Yak.StartScrecorder:output_type -> ypb.ExecResult
+	294,  // 1864: ypb.Yak.QueryScreenRecorders:output_type -> ypb.QueryScreenRecorderResponse
+	9,    // 1865: ypb.Yak.DeleteScreenRecorders:output_type -> ypb.Empty
+	9,    // 1866: ypb.Yak.UploadScreenRecorders:output_type -> ypb.Empty
+	289,  // 1867: ypb.Yak.GetOneScreenRecorders:output_type -> ypb.ScreenRecorder
+	9,    // 1868: ypb.Yak.UpdateScreenRecorders:output_type -> ypb.Empty
+	281,  // 1869: ypb.Yak.IsVulinboxReady:output_type -> ypb.IsVulinboxReadyResponse
+	795,  // 1870: ypb.Yak.InstallVulinbox:output_type -> ypb.ExecResult
+	795,  // 1871: ypb.Yak.StartVulinbox:output_type -> ypb.ExecResult
+	795,  // 1872: ypb.Yak.GenQualityInspectionReport:output_type -> ypb.ExecResult
+	287,  // 1873: ypb.Yak.HTTPRequestBuilder:output_type -> ypb.HTTPRequestBuilderResponse
+	795,  // 1874: ypb.Yak.DebugPlugin:output_type -> ypb.ExecResult
+	279,  // 1875: ypb.Yak.SmokingEvaluatePlugin:output_type -> ypb.SmokingEvaluatePluginResponse
+	808,  // 1876: ypb.Yak.SmokingEvaluatePluginBatch:output_type -> ypb.SmokingEvaluatePluginBatchResponse
+	798,  // 1877: ypb.Yak.GetSystemDefaultDnsServers:output_type -> ypb.DefaultDnsServerResponse
+	273,  // 1878: ypb.Yak.DiagnoseNetwork:output_type -> ypb.DiagnoseNetworkResponse
+	273,  // 1879: ypb.Yak.DiagnoseNetworkDNS:output_type -> ypb.DiagnoseNetworkResponse
+	815,  // 1880: ypb.Yak.TraceRoute:output_type -> ypb.TraceRouteResponse
+	262,  // 1881: ypb.Yak.GetGlobalNetworkConfig:output_type -> ypb.GlobalNetworkConfig
+	9,    // 1882: ypb.Yak.SetGlobalNetworkConfig:output_type -> ypb.Empty
+	9,    // 1883: ypb.Yak.ResetGlobalNetworkConfig:output_type -> ypb.Empty
+	268,  // 1884: ypb.Yak.GetGlobalProxyRulesConfig:output_type -> ypb.GlobalProxyRulesConfig
+	9,    // 1885: ypb.Yak.SetGlobalProxyRulesConfig:output_type -> ypb.Empty
+	266,  // 1886: ypb.Yak.CheckProxyAlive:output_type -> ypb.CheckProxyAliveResponse
+	261,  // 1887: ypb.Yak.ValidP12PassWord:output_type -> ypb.ValidP12PassWordResponse
+	254,  // 1888: ypb.Yak.RequestYakURL:output_type -> ypb.RequestYakURLResponse
+	1100, // 1889: ypb.Yak.ExecuteBrowserExtensionTask:output_type -> ypb.BrowserExtensionTaskEvent
+	833,  // 1890: ypb.Yak.ReadFile:output_type -> ypb.ReadFileResponse
+	834,  // 1891: ypb.Yak.GetCHeadersDir:output_type -> ypb.GetCHeadersDirResponse
+	836,  // 1892: ypb.Yak.ListCHeaders:output_type -> ypb.ListCHeadersResponse
+	839,  // 1893: ypb.Yak.ListCHeaderEntries:output_type -> ypb.ListCHeaderEntriesResponse
+	11,   // 1894: ypb.Yak.ImportCHeaderPack:output_type -> ypb.GeneralResponse
+	11,   // 1895: ypb.Yak.DeleteCHeaderPack:output_type -> ypb.GeneralResponse
+	843,  // 1896: ypb.Yak.PreviewCHeaderFile:output_type -> ypb.PreviewCHeaderFileResponse
+	845,  // 1897: ypb.Yak.DownloadOfficialCHeaders:output_type -> ypb.DownloadOfficialCHeadersResponse
+	238,  // 1898: ypb.Yak.GetPcapMetadata:output_type -> ypb.PcapMetadata
+	250,  // 1899: ypb.Yak.PcapX:output_type -> ypb.PcapXResponse
+	242,  // 1900: ypb.Yak.QueryTrafficSession:output_type -> ypb.QueryTrafficSessionResponse
+	244,  // 1901: ypb.Yak.QueryTrafficPacket:output_type -> ypb.QueryTrafficPacketResponse
+	246,  // 1902: ypb.Yak.QueryTrafficTCPReassembled:output_type -> ypb.QueryTrafficTCPReassembledResponse
+	813,  // 1903: ypb.Yak.ParseTraffic:output_type -> ypb.ParseTrafficResponse
+	1122, // 1904: ypb.Yak.ImportPCAPFile:output_type -> ypb.ImportPCAPFileResponse
+	1125, // 1905: ypb.Yak.QueryPCAPDatabase:output_type -> ypb.QueryPCAPDatabaseResponse
+	1129, // 1906: ypb.Yak.QueryPCAPPackets:output_type -> ypb.QueryPCAPPacketsResponse
+	1136, // 1907: ypb.Yak.GetPCAPPacketDetail:output_type -> ypb.PCAPPacketDetail
+	1138, // 1908: ypb.Yak.ReadPCAPBytes:output_type -> ypb.ReadPCAPBytesResponse
+	1140, // 1909: ypb.Yak.ExportPCAPData:output_type -> ypb.ExportPCAPDataResponse
+	1142, // 1910: ypb.Yak.DeletePCAPDatabase:output_type -> ypb.DeletePCAPDatabaseResponse
+	236,  // 1911: ypb.Yak.DuplexConnection:output_type -> ypb.DuplexConnectionResponse
+	230,  // 1912: ypb.Yak.HybridScan:output_type -> ypb.HybridScanResponse
+	227,  // 1913: ypb.Yak.QueryHybridScanTask:output_type -> ypb.QueryHybridScanTaskResponse
+	9,    // 1914: ypb.Yak.DeleteHybridScanTask:output_type -> ypb.Empty
+	223,  // 1915: ypb.Yak.GetSpaceEngineStatus:output_type -> ypb.SpaceEngineStatus
+	223,  // 1916: ypb.Yak.GetSpaceEngineAccountStatus:output_type -> ypb.SpaceEngineStatus
+	223,  // 1917: ypb.Yak.GetSpaceEngineAccountStatusV2:output_type -> ypb.SpaceEngineStatus
+	795,  // 1918: ypb.Yak.FetchPortAssetFromSpaceEngine:output_type -> ypb.ExecResult
+	817,  // 1919: ypb.Yak.EvaluateExpression:output_type -> ypb.EvaluateExpressionResponse
+	819,  // 1920: ypb.Yak.EvaluateMultiExpression:output_type -> ypb.EvaluateMultiExpressionResponse
+	822,  // 1921: ypb.Yak.GetThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
+	11,   // 1922: ypb.Yak.CheckHahValidAiConfig:output_type -> ypb.GeneralResponse
+	1002, // 1923: ypb.Yak.ListAiModel:output_type -> ypb.ListAiModelResponse
+	1005, // 1924: ypb.Yak.AIConfigHealthCheck:output_type -> ypb.AIConfigHealthCheckResponse
+	1007, // 1925: ypb.Yak.ProbeReasoningEffort:output_type -> ypb.ProbeReasoningEffortResponse
+	1116, // 1926: ypb.Yak.ProbeModelVision:output_type -> ypb.ProbeModelVisionResponse
+	1017, // 1927: ypb.Yak.GetAIGlobalConfig:output_type -> ypb.AIGlobalConfig
+	9,    // 1928: ypb.Yak.SetAIGlobalConfig:output_type -> ypb.Empty
+	1012, // 1929: ypb.Yak.ListAIProviders:output_type -> ypb.ListAIProvidersResponse
+	1011, // 1930: ypb.Yak.QueryAIProvider:output_type -> ypb.QueryAIProvidersResponse
+	1014, // 1931: ypb.Yak.UpsertAIProvider:output_type -> ypb.UpsertAIProviderResponse
+	9,    // 1932: ypb.Yak.DeleteAIProvider:output_type -> ypb.Empty
+	822,  // 1933: ypb.Yak.GetAIThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
+	824,  // 1934: ypb.Yak.GetApiKeyByOnline:output_type -> ypb.GetApiKeyByOnlineResponse
+	9,    // 1935: ypb.Yak.UpdateApiKey:output_type -> ypb.Empty
+	827,  // 1936: ypb.Yak.GetFingerprint:output_type -> ypb.GetFingerprintResponse
+	829,  // 1937: ypb.Yak.AddFingerprint:output_type -> ypb.AddFingerprintResponse
+	831,  // 1938: ypb.Yak.ModifyFingerprint:output_type -> ypb.ModifyFingerprintResponse
+	855,  // 1939: ypb.Yak.QueryFingerprint:output_type -> ypb.QueryFingerprintResponse
+	850,  // 1940: ypb.Yak.DeleteFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1941: ypb.Yak.UpdateFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1942: ypb.Yak.CreateFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1943: ypb.Yak.RecoverBuiltinFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1944: ypb.Yak.CreateFingerprintGroup:output_type -> ypb.DbOperateMessage
+	860,  // 1945: ypb.Yak.GetAllFingerprintGroup:output_type -> ypb.FingerprintGroups
+	850,  // 1946: ypb.Yak.RenameFingerprintGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1947: ypb.Yak.DeleteFingerprintGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1948: ypb.Yak.BatchUpdateFingerprintToGroup:output_type -> ypb.DbOperateMessage
+	860,  // 1949: ypb.Yak.GetFingerprintGroupSetByFilter:output_type -> ypb.FingerprintGroups
+	867,  // 1950: ypb.Yak.ExportFingerprint:output_type -> ypb.DataTransferProgress
+	867,  // 1951: ypb.Yak.ImportFingerprint:output_type -> ypb.DataTransferProgress
+	847,  // 1952: ypb.Yak.GetReverseShellProgramList:output_type -> ypb.GetReverseShellProgramListResponse
+	849,  // 1953: ypb.Yak.GenerateReverseShellCommand:output_type -> ypb.GenerateReverseShellCommandResponse
+	887,  // 1954: ypb.Yak.QuerySyntaxFlowRule:output_type -> ypb.QuerySyntaxFlowRuleResponse
+	850,  // 1955: ypb.Yak.CreateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
+	884,  // 1956: ypb.Yak.CreateSyntaxFlowRuleEx:output_type -> ypb.CreateSyntaxFlowRuleResponse
+	850,  // 1957: ypb.Yak.UpdateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
+	886,  // 1958: ypb.Yak.UpdateSyntaxFlowRuleEx:output_type -> ypb.UpdateSyntaxFlowRuleResponse
+	850,  // 1959: ypb.Yak.DeleteSyntaxFlowRule:output_type -> ypb.DbOperateMessage
+	890,  // 1960: ypb.Yak.CheckSyntaxFlowRuleUpdate:output_type -> ypb.CheckSyntaxFlowRuleUpdateResponse
+	892,  // 1961: ypb.Yak.ApplySyntaxFlowRuleUpdate:output_type -> ypb.ApplySyntaxFlowRuleUpdateResponse
+	896,  // 1962: ypb.Yak.QuerySyntaxFlowRuleGroup:output_type -> ypb.QuerySyntaxFlowRuleGroupResponse
+	850,  // 1963: ypb.Yak.DeleteSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1964: ypb.Yak.CreateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1965: ypb.Yak.UpdateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1966: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:output_type -> ypb.DbOperateMessage
+	901,  // 1967: ypb.Yak.QuerySyntaxFlowSameGroup:output_type -> ypb.QuerySyntaxFlowSameGroupResponse
+	904,  // 1968: ypb.Yak.SyntaxFlowRuleToOnline:output_type -> ypb.SyntaxFlowRuleOnlineProgress
+	904,  // 1969: ypb.Yak.DownloadSyntaxFlowRule:output_type -> ypb.SyntaxFlowRuleOnlineProgress
+	912,  // 1970: ypb.Yak.SyntaxFlowScan:output_type -> ypb.SyntaxFlowScanResponse
+	909,  // 1971: ypb.Yak.QuerySyntaxFlowScanTask:output_type -> ypb.QuerySyntaxFlowScanTaskResponse
+	850,  // 1972: ypb.Yak.DeleteSyntaxFlowScanTask:output_type -> ypb.DbOperateMessage
+	916,  // 1973: ypb.Yak.QuerySyntaxFlowResult:output_type -> ypb.QuerySyntaxFlowResultResponse
+	919,  // 1974: ypb.Yak.DeleteSyntaxFlowResult:output_type -> ypb.DeleteSyntaxFlowResultResponse
+	882,  // 1975: ypb.Yak.QuerySSAPrograms:output_type -> ypb.QuerySSAProgramResponse
+	850,  // 1976: ypb.Yak.UpdateSSAProgram:output_type -> ypb.DbOperateMessage
+	850,  // 1977: ypb.Yak.DeleteSSAPrograms:output_type -> ypb.DbOperateMessage
+	933,  // 1978: ypb.Yak.QuerySSARisks:output_type -> ypb.QuerySSARisksResponse
+	935,  // 1979: ypb.Yak.QueryNewSSARisks:output_type -> ypb.QueryNewSSARisksResponse
+	850,  // 1980: ypb.Yak.DeleteSSARisks:output_type -> ypb.DbOperateMessage
+	850,  // 1981: ypb.Yak.UpdateSSARiskTags:output_type -> ypb.DbOperateMessage
+	939,  // 1982: ypb.Yak.GetSSARiskFieldGroup:output_type -> ypb.SSARiskFieldGroupResponse
+	939,  // 1983: ypb.Yak.GetSSARiskFieldGroupEx:output_type -> ypb.SSARiskFieldGroupResponse
+	941,  // 1984: ypb.Yak.NewSSARiskRead:output_type -> ypb.NewSSARiskReadResponse
+	943,  // 1985: ypb.Yak.ExportSSARisk:output_type -> ypb.ExportSSARiskResponse
+	945,  // 1986: ypb.Yak.ImportSSARisk:output_type -> ypb.ImportSSARiskResponse
+	876,  // 1987: ypb.Yak.SSARiskDiff:output_type -> ypb.SSARiskDiffResponse
+	950,  // 1988: ypb.Yak.CreateSSARiskDisposals:output_type -> ypb.CreateSSARiskDisposalsResponse
+	952,  // 1989: ypb.Yak.QuerySSARiskDisposals:output_type -> ypb.QuerySSARiskDisposalsResponse
+	954,  // 1990: ypb.Yak.UpdateSSARiskDisposals:output_type -> ypb.UpdateSSARiskDisposalsResponse
+	956,  // 1991: ypb.Yak.DeleteSSARiskDisposals:output_type -> ypb.DeleteSSARiskDisposalsResponse
+	958,  // 1992: ypb.Yak.GetSSARiskDisposal:output_type -> ypb.GetSSARiskDisposalResponse
+	9,    // 1993: ypb.Yak.SSARiskFeedbackToOnline:output_type -> ypb.Empty
+	1042, // 1994: ypb.Yak.GenerateSSAReport:output_type -> ypb.GenerateSSAReportResponse
+	1049, // 1995: ypb.Yak.CreateSSAProject:output_type -> ypb.CreateSSAProjectResponse
+	1051, // 1996: ypb.Yak.UpdateSSAProject:output_type -> ypb.UpdateSSAProjectResponse
+	1053, // 1997: ypb.Yak.DeleteSSAProject:output_type -> ypb.DeleteSSAProjectResponse
+	1055, // 1998: ypb.Yak.QuerySSAProject:output_type -> ypb.QuerySSAProjectResponse
+	1057, // 1999: ypb.Yak.MigrateSSAProject:output_type -> ypb.MigrateSSAProjectResponse
+	1064, // 2000: ypb.Yak.GetSSAWorkbenchDashboard:output_type -> ypb.GetSSAWorkbenchDashboardResponse
+	921,  // 2001: ypb.Yak.GetAllPluginEnv:output_type -> ypb.PluginEnvData
+	921,  // 2002: ypb.Yak.QueryPluginEnv:output_type -> ypb.PluginEnvData
+	9,    // 2003: ypb.Yak.CreatePluginEnv:output_type -> ypb.Empty
+	9,    // 2004: ypb.Yak.SetPluginEnv:output_type -> ypb.Empty
+	9,    // 2005: ypb.Yak.DeletePluginEnv:output_type -> ypb.Empty
+	924,  // 2006: ypb.Yak.GetAllFuzztagInfo:output_type -> ypb.GetAllFuzztagInfoResponse
+	928,  // 2007: ypb.Yak.GenerateFuzztag:output_type -> ypb.GenerateFuzztagResponse
+	961,  // 2008: ypb.Yak.ExportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
+	961,  // 2009: ypb.Yak.ImportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
+	966,  // 2010: ypb.Yak.CreateHotPatchTemplate:output_type -> ypb.CreateHotPatchTemplateResponse
+	967,  // 2011: ypb.Yak.DeleteHotPatchTemplate:output_type -> ypb.DeleteHotPatchTemplateResponse
+	968,  // 2012: ypb.Yak.UpdateHotPatchTemplate:output_type -> ypb.UpdateHotPatchTemplateResponse
+	969,  // 2013: ypb.Yak.QueryHotPatchTemplate:output_type -> ypb.QueryHotPatchTemplateResponse
+	971,  // 2014: ypb.Yak.QueryHotPatchTemplateList:output_type -> ypb.QueryHotPatchTemplateListResponse
+	972,  // 2015: ypb.Yak.GetHotPatchTemplateTags:output_type -> ypb.GetHotPatchTemplateTagsResponse
+	974,  // 2016: ypb.Yak.GetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
+	974,  // 2017: ypb.Yak.SetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
+	974,  // 2018: ypb.Yak.ResetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
+	977,  // 2019: ypb.Yak.GroupTableColumn:output_type -> ypb.GroupTableColumnResponse
+	9,    // 2020: ypb.Yak.UploadHotPatchTemplateToOnline:output_type -> ypb.Empty
+	9,    // 2021: ypb.Yak.DownloadHotPatchTemplate:output_type -> ypb.Empty
+	795,  // 2022: ypb.Yak.ExportHotPatchTemplateStream:output_type -> ypb.ExecResult
+	795,  // 2023: ypb.Yak.ImportHotPatchTemplateStream:output_type -> ypb.ExecResult
+	775,  // 2024: ypb.Yak.SetMITMHijackFilter:output_type -> ypb.SetMITMFilterResponse
+	774,  // 2025: ypb.Yak.GetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
+	774,  // 2026: ypb.Yak.ResetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
+	983,  // 2027: ypb.Yak.ExportHTTPFlowStream:output_type -> ypb.ExportHTTPFlowStreamResponse
+	985,  // 2028: ypb.Yak.ImportHTTPFlowStream:output_type -> ypb.ImportHTTPFlowStreamResponse
+	990,  // 2029: ypb.Yak.CreateNote:output_type -> ypb.CreateNoteResponse
+	850,  // 2030: ypb.Yak.UpdateNote:output_type -> ypb.DbOperateMessage
+	850,  // 2031: ypb.Yak.DeleteNote:output_type -> ypb.DbOperateMessage
+	994,  // 2032: ypb.Yak.QueryNote:output_type -> ypb.QueryNoteResponse
+	996,  // 2033: ypb.Yak.SearchNoteContent:output_type -> ypb.SearchNoteContentResponse
+	998,  // 2034: ypb.Yak.ImportNote:output_type -> ypb.ImportNoteResponse
+	1000, // 2035: ypb.Yak.ExportNote:output_type -> ypb.ExportNoteResponse
+	150,  // 2036: ypb.Yak.StartAIReAct:output_type -> ypb.AIOutputEvent
+	1108, // 2037: ypb.Yak.ReadAIImage:output_type -> ypb.AIImageResponse
+	150,  // 2038: ypb.Yak.StartAITask:output_type -> ypb.AIOutputEvent
+	165,  // 2039: ypb.Yak.QueryAITask:output_type -> ypb.AITaskQueryResponse
+	850,  // 2040: ypb.Yak.DeleteAITask:output_type -> ypb.DbOperateMessage
+	162,  // 2041: ypb.Yak.QueryAIEvent:output_type -> ypb.AIEventQueryResponse
+	850,  // 2042: ypb.Yak.DeleteAIEvent:output_type -> ypb.DbOperateMessage
+	173,  // 2043: ypb.Yak.QueryAISession:output_type -> ypb.QueryAISessionResponse
+	176,  // 2044: ypb.Yak.QueryAICommandRuleHit:output_type -> ypb.QueryAICommandRuleHitResponse
+	850,  // 2045: ypb.Yak.UpdateAISessionTitle:output_type -> ypb.DbOperateMessage
+	850,  // 2046: ypb.Yak.UpdateAISessionIMMeta:output_type -> ypb.DbOperateMessage
+	850,  // 2047: ypb.Yak.DeleteAISession:output_type -> ypb.DbOperateMessage
+	168,  // 2048: ypb.Yak.GetRandomAIMaterials:output_type -> ypb.GetRandomAIMaterialsResponse
+	207,  // 2049: ypb.Yak.ExportAILogs:output_type -> ypb.ExportAILogsResponse
+	184,  // 2050: ypb.Yak.CreateAIReActSchedule:output_type -> ypb.AIReActSchedule
+	184,  // 2051: ypb.Yak.UpdateAIReActSchedule:output_type -> ypb.AIReActSchedule
+	850,  // 2052: ypb.Yak.DeleteAIReActSchedule:output_type -> ypb.DbOperateMessage
+	184,  // 2053: ypb.Yak.GetAIReActSchedule:output_type -> ypb.AIReActSchedule
+	191,  // 2054: ypb.Yak.QueryAIReActSchedules:output_type -> ypb.QueryAIReActSchedulesResponse
+	184,  // 2055: ypb.Yak.SetAIReActScheduleEnabled:output_type -> ypb.AIReActSchedule
+	194,  // 2056: ypb.Yak.PreviewAIReActScheduleTimes:output_type -> ypb.PreviewAIReActScheduleTimesResponse
+	9,    // 2057: ypb.Yak.RunAIReActScheduleNow:output_type -> ypb.Empty
+	9,    // 2058: ypb.Yak.CreateAIMemoryEntity:output_type -> ypb.Empty
+	850,  // 2059: ypb.Yak.UpdateAIMemoryEntity:output_type -> ypb.DbOperateMessage
+	850,  // 2060: ypb.Yak.DeleteAIMemoryEntity:output_type -> ypb.DbOperateMessage
+	211,  // 2061: ypb.Yak.GetAIMemoryEntity:output_type -> ypb.AIMemoryEntity
+	214,  // 2062: ypb.Yak.QueryAIMemoryEntity:output_type -> ypb.QueryAIMemoryEntityResponse
+	218,  // 2063: ypb.Yak.CountAIMemoryEntityTags:output_type -> ypb.CountAIMemoryEntityTagsResponse
+	150,  // 2064: ypb.Yak.StartAITriage:output_type -> ypb.AIOutputEvent
+	850,  // 2065: ypb.Yak.CreateAIForge:output_type -> ypb.DbOperateMessage
+	850,  // 2066: ypb.Yak.UpdateAIForge:output_type -> ypb.DbOperateMessage
+	850,  // 2067: ypb.Yak.DeleteAIForge:output_type -> ypb.DbOperateMessage
+	199,  // 2068: ypb.Yak.QueryAIForge:output_type -> ypb.QueryAIForgeResponse
+	197,  // 2069: ypb.Yak.GetAIForge:output_type -> ypb.AIForge
+	47,   // 2070: ypb.Yak.ExportAIForge:output_type -> ypb.GeneralProgress
+	47,   // 2071: ypb.Yak.ImportAIForge:output_type -> ypb.GeneralProgress
+	205,  // 2072: ypb.Yak.QueryAIFocus:output_type -> ypb.QueryAIFocusResponse
+	220,  // 2073: ypb.Yak.StartMcpServer:output_type -> ypb.StartMcpServerResponse
+	133,  // 2074: ypb.Yak.GetToolSetList:output_type -> ypb.GetToolSetListResponse
+	146,  // 2075: ypb.Yak.GetAIToolList:output_type -> ypb.GetAIToolListResponse
+	1110, // 2076: ypb.Yak.QueryAITool:output_type -> ypb.QueryAIToolResponse
+	850,  // 2077: ypb.Yak.DeleteAITool:output_type -> ypb.DbOperateMessage
+	850,  // 2078: ypb.Yak.SaveAITool:output_type -> ypb.DbOperateMessage
+	139,  // 2079: ypb.Yak.SaveAIToolV2:output_type -> ypb.SaveAIToolV2Response
+	850,  // 2080: ypb.Yak.UpdateAITool:output_type -> ypb.DbOperateMessage
+	143,  // 2081: ypb.Yak.ToggleAIToolFavorite:output_type -> ypb.ToggleAIToolFavoriteResponse
+	137,  // 2082: ypb.Yak.AIToolGenerateMetadata:output_type -> ypb.AIToolGenerateMetadataResponse
+	47,   // 2083: ypb.Yak.ExportAITool:output_type -> ypb.GeneralProgress
+	47,   // 2084: ypb.Yak.ImportAITool:output_type -> ypb.GeneralProgress
+	1018, // 2085: ypb.Yak.IsLlamaServerReady:output_type -> ypb.IsLlamaServerReadyResponse
+	1020, // 2086: ypb.Yak.IsLocalModelReady:output_type -> ypb.IsLocalModelReadyResponse
+	795,  // 2087: ypb.Yak.InstallLlamaServer:output_type -> ypb.ExecResult
+	795,  // 2088: ypb.Yak.StartLocalModel:output_type -> ypb.ExecResult
+	11,   // 2089: ypb.Yak.StopLocalModel:output_type -> ypb.GeneralResponse
+	795,  // 2090: ypb.Yak.DownloadLocalModel:output_type -> ypb.ExecResult
+	1025, // 2091: ypb.Yak.GetSupportedLocalModels:output_type -> ypb.GetSupportedLocalModelsResponse
+	11,   // 2092: ypb.Yak.AddLocalModel:output_type -> ypb.GeneralResponse
+	11,   // 2093: ypb.Yak.DeleteLocalModel:output_type -> ypb.GeneralResponse
+	11,   // 2094: ypb.Yak.UpdateLocalModel:output_type -> ypb.GeneralResponse
+	81,   // 2095: ypb.Yak.GetAllStartedLocalModels:output_type -> ypb.GetAllStartedLocalModelsResponse
+	11,   // 2096: ypb.Yak.ClearAllModels:output_type -> ypb.GeneralResponse
+	131,  // 2097: ypb.Yak.IsSearchVectorDatabaseReady:output_type -> ypb.IsSearchVectorDatabaseReadyResponse
+	795,  // 2098: ypb.Yak.InitSearchVectorDatabase:output_type -> ypb.ExecResult
+	129,  // 2099: ypb.Yak.GetAllVectorStoreCollections:output_type -> ypb.GetAllVectorStoreCollectionsResponse
+	128,  // 2100: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:output_type -> ypb.GetAllVectorStoreCollectionsWithFilterResponse
+	11,   // 2101: ypb.Yak.DeleteSearchVectorDatabase:output_type -> ypb.GeneralResponse
+	11,   // 2102: ypb.Yak.UpdateVectorStoreCollection:output_type -> ypb.GeneralResponse
+	123,  // 2103: ypb.Yak.ListVectorStoreEntries:output_type -> ypb.ListVectorStoreEntriesResponse
+	11,   // 2104: ypb.Yak.CreateVectorStoreEntry:output_type -> ypb.GeneralResponse
+	125,  // 2105: ypb.Yak.GetDocumentByVectorStoreEntryID:output_type -> ypb.GetDocumentByVectorStoreEntryIDResponse
+	89,   // 2106: ypb.Yak.ListThirdPartyBinary:output_type -> ypb.ListThirdPartyBinaryResponse
+	795,  // 2107: ypb.Yak.InstallThirdPartyBinary:output_type -> ypb.ExecResult
+	11,   // 2108: ypb.Yak.UninstallThirdPartyBinary:output_type -> ypb.GeneralResponse
+	93,   // 2109: ypb.Yak.IsThirdPartyBinaryReady:output_type -> ypb.IsThirdPartyBinaryReadyResponse
+	795,  // 2110: ypb.Yak.StartThirdPartyBinary:output_type -> ypb.ExecResult
+	1039, // 2111: ypb.Yak.PluginTrace:output_type -> ypb.PluginTraceResponse
+	99,   // 2112: ypb.Yak.GetKnowledgeBaseNameList:output_type -> ypb.GetKnowledgeBaseNameListResponse
+	104,  // 2113: ypb.Yak.GetKnowledgeBase:output_type -> ypb.GetKnowledgeBaseResponse
+	1113, // 2114: ypb.Yak.QueryKnowledgeBase:output_type -> ypb.QueryKnowledgeBaseResponse
+	101,  // 2115: ypb.Yak.GetKnowledgeBaseTypeList:output_type -> ypb.GetKnowledgeBaseTypeListResponse
+	11,   // 2116: ypb.Yak.DeleteKnowledgeBase:output_type -> ypb.GeneralResponse
+	11,   // 2117: ypb.Yak.CreateKnowledgeBase:output_type -> ypb.GeneralResponse
+	44,   // 2118: ypb.Yak.CreateKnowledgeBaseV2:output_type -> ypb.CreateKnowledgeBaseV2Response
+	11,   // 2119: ypb.Yak.UpdateKnowledgeBase:output_type -> ypb.GeneralResponse
+	11,   // 2120: ypb.Yak.DeleteKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	11,   // 2121: ypb.Yak.CreateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	11,   // 2122: ypb.Yak.UpdateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	112,  // 2123: ypb.Yak.SearchKnowledgeBaseEntry:output_type -> ypb.SearchKnowledgeBaseEntryResponse
+	111,  // 2124: ypb.Yak.QueryKnowledgeBaseByAI:output_type -> ypb.QueryKnowledgeBaseByAIResponse
+	11,   // 2125: ypb.Yak.BuildVectorIndexForKnowledgeBase:output_type -> ypb.GeneralResponse
+	11,   // 2126: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	96,   // 2127: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:output_type -> ypb.GenerateQuestionIndexForKnowledgeBaseResponse
+	65,   // 2128: ypb.Yak.ListEntityRepository:output_type -> ypb.ListEntityRepositoryResponse
+	69,   // 2129: ypb.Yak.QueryEntity:output_type -> ypb.QueryEntityResponse
+	850,  // 2130: ypb.Yak.CreateEntity:output_type -> ypb.DbOperateMessage
+	850,  // 2131: ypb.Yak.UpdateEntity:output_type -> ypb.DbOperateMessage
+	850,  // 2132: ypb.Yak.DeleteEntity:output_type -> ypb.DbOperateMessage
+	74,   // 2133: ypb.Yak.QueryRelationship:output_type -> ypb.QueryRelationshipResponse
+	850,  // 2134: ypb.Yak.CreateRelationship:output_type -> ypb.DbOperateMessage
+	850,  // 2135: ypb.Yak.UpdateRelationship:output_type -> ypb.DbOperateMessage
+	850,  // 2136: ypb.Yak.DeleteRelationship:output_type -> ypb.DbOperateMessage
+	77,   // 2137: ypb.Yak.QuerySubERM:output_type -> ypb.QuerySubERMResponse
+	79,   // 2138: ypb.Yak.GenerateERMDot:output_type -> ypb.GenerateERMDotResponse
+	47,   // 2139: ypb.Yak.ExportKnowledgeBase:output_type -> ypb.GeneralProgress
+	47,   // 2140: ypb.Yak.ImportKnowledgeBase:output_type -> ypb.GeneralProgress
+	11,   // 2141: ypb.Yak.AddMCPServer:output_type -> ypb.GeneralResponse
+	11,   // 2142: ypb.Yak.DeleteMCPServer:output_type -> ypb.GeneralResponse
+	11,   // 2143: ypb.Yak.UpdateMCPServer:output_type -> ypb.GeneralResponse
+	58,   // 2144: ypb.Yak.GetAllMCPServers:output_type -> ypb.GetAllMCPServersResponse
+	11,   // 2145: ypb.Yak.UpdateMCPServerToolConfig:output_type -> ypb.GeneralResponse
+	61,   // 2146: ypb.Yak.GetMCPToolList:output_type -> ypb.GetMCPToolListResponse
+	59,   // 2147: ypb.Yak.GetMCPToolDetail:output_type -> ypb.MCPClientToolConfig
+	11,   // 2148: ypb.Yak.SetMCPToolEnabled:output_type -> ypb.GeneralResponse
+	1075, // 2149: ypb.Yak.QueryMCPToolCallHistory:output_type -> ypb.QueryMCPToolCallHistoryResponse
+	1073, // 2150: ypb.Yak.GetMCPToolCallHistoryDetail:output_type -> ypb.MCPToolCallHistory
+	9,    // 2151: ypb.Yak.DeleteMCPToolCallHistory:output_type -> ypb.Empty
+	49,   // 2152: ypb.Yak.RAGCollectionSearch:output_type -> ypb.RAGCollectionSearchResponse
+	795,  // 2153: ypb.Yak.DownloadRAGs:output_type -> ypb.ExecResult
+	21,   // 2154: ypb.Yak.SaveIMBot:output_type -> ypb.SaveIMBotResponse
+	23,   // 2155: ypb.Yak.ListIMBots:output_type -> ypb.ListIMBotResponse
+	25,   // 2156: ypb.Yak.DeleteIMBot:output_type -> ypb.DeleteIMBotResponse
+	27,   // 2157: ypb.Yak.TestIMBot:output_type -> ypb.TestIMBotResponse
+	29,   // 2158: ypb.Yak.StartIMOnboarding:output_type -> ypb.IMOnboardingEvent
+	32,   // 2159: ypb.Yak.StartIMControl:output_type -> ypb.StartIMControlResponse
+	34,   // 2160: ypb.Yak.StopIMControl:output_type -> ypb.StopIMControlResponse
+	36,   // 2161: ypb.Yak.SubscribeIMControlState:output_type -> ypb.IMControlStateEvent
+	41,   // 2162: ypb.Yak.UpdateIMControlConfig:output_type -> ypb.UpdateIMControlConfigResponse
+	1071, // 2163: ypb.Yak.SubscribeHTTPFlows:output_type -> ypb.HTTPFlowLiveEvent
+	1079, // 2164: ypb.Yak.GetAIReActRecommendedSkills:output_type -> ypb.GetAIReActRecommendedSkillsResponse
+	1078, // 2165: ypb.Yak.UpdateAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
+	1078, // 2166: ypb.Yak.ResetAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
+	1091, // 2167: ypb.Yak.QueryContextMenuActions:output_type -> ypb.QueryContextMenuActionsResponse
+	1092, // 2168: ypb.Yak.SetContextMenuActionBinding:output_type -> ypb.ContextMenuAction
+	1096, // 2169: ypb.Yak.ExecuteContextMenuAction:output_type -> ypb.ContextMenuActionEvent
+	1098, // 2170: ypb.Yak.UploadToTemporaryFile:output_type -> ypb.UploadToTemporaryFileResponse
+	1103, // 2171: ypb.Yak.GetAISessionCurrentResources:output_type -> ypb.GetAISessionCurrentResourcesResponse
+	1171, // 2172: ypb.Yak.GetAICodingReviewState:output_type -> ypb.AICodingReviewStateResponse
+	1171, // 2173: ypb.Yak.SaveAICodingReviewState:output_type -> ypb.AICodingReviewStateResponse
+	1174, // 2174: ypb.Yak.SubmitAICodingReview:output_type -> ypb.SubmitAICodingReviewResponse
+	1170, // 2175: ypb.Yak.GetAICodingReview:output_type -> ypb.AICodingReviewResponse
+	1154, // 2176: ypb.Yak.CreateAICodingWorkspace:output_type -> ypb.AICodingWorkspace
+	1154, // 2177: ypb.Yak.UpdateAICodingWorkspace:output_type -> ypb.AICodingWorkspace
+	1154, // 2178: ypb.Yak.GetAICodingWorkspace:output_type -> ypb.AICodingWorkspace
+	1157, // 2179: ypb.Yak.QueryAICodingWorkspaces:output_type -> ypb.QueryAICodingWorkspacesResponse
+	1160, // 2180: ypb.Yak.ListAICodingWorktrees:output_type -> ypb.ListAICodingWorktreesResponse
+	1159, // 2181: ypb.Yak.GetAICodingWorktree:output_type -> ypb.AICodingWorktree
+	9,    // 2182: ypb.Yak.DeleteAICodingWorktree:output_type -> ypb.Empty
+	1165, // 2183: ypb.Yak.ListAICodingBranches:output_type -> ypb.ListAICodingBranchesResponse
+	1163, // 2184: ypb.Yak.ListAICodingSessions:output_type -> ypb.ListAICodingSessionsResponse
+	1119, // 2185: ypb.Yak.GetAIModelContext:output_type -> ypb.AIModelContextResponse
+	1119, // 2186: ypb.Yak.SetAIModelContext:output_type -> ypb.AIModelContextResponse
+	850,  // 2187: ypb.Yak.CreateAIWorkSpace:output_type -> ypb.DbOperateMessage
+	850,  // 2188: ypb.Yak.UpdateAIWorkSpace:output_type -> ypb.DbOperateMessage
+	850,  // 2189: ypb.Yak.DeleteAIWorkSpace:output_type -> ypb.DbOperateMessage
+	1146, // 2190: ypb.Yak.QueryAIWorkSpace:output_type -> ypb.QueryAIWorkSpaceResponse
+	1143, // 2191: ypb.Yak.MoveAISessionWorkSpace:output_type -> ypb.AIWorkSpace
+	1490, // [1490:2192] is the sub-list for method output_type
+	788,  // [788:1490] is the sub-list for method input_type
+	788,  // [788:788] is the sub-list for extension type_name
+	788,  // [788:788] is the sub-list for extension extendee
+	0,    // [0:788] is the sub-list for field type_name
 }
 
 func init() { file_yakgrpc_proto_init() }
@@ -98213,7 +98374,7 @@ func file_yakgrpc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_yakgrpc_proto_rawDesc), len(file_yakgrpc_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   1174,
+			NumMessages:   1176,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

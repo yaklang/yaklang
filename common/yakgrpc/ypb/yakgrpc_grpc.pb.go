@@ -703,6 +703,7 @@ const (
 	Yak_GetAISessionCurrentResources_FullMethodName               = "/ypb.Yak/GetAISessionCurrentResources"
 	Yak_GetAICodingReviewState_FullMethodName                     = "/ypb.Yak/GetAICodingReviewState"
 	Yak_SaveAICodingReviewState_FullMethodName                    = "/ypb.Yak/SaveAICodingReviewState"
+	Yak_SubmitAICodingReview_FullMethodName                       = "/ypb.Yak/SubmitAICodingReview"
 	Yak_GetAICodingReview_FullMethodName                          = "/ypb.Yak/GetAICodingReview"
 	Yak_CreateAICodingWorkspace_FullMethodName                    = "/ypb.Yak/CreateAICodingWorkspace"
 	Yak_UpdateAICodingWorkspace_FullMethodName                    = "/ypb.Yak/UpdateAICodingWorkspace"
@@ -1608,6 +1609,7 @@ type YakClient interface {
 	// Model-specific compression budgets, available before a session starts.
 	GetAICodingReviewState(ctx context.Context, in *AICodingReviewRequest, opts ...grpc.CallOption) (*AICodingReviewStateResponse, error)
 	SaveAICodingReviewState(ctx context.Context, in *SaveAICodingReviewStateRequest, opts ...grpc.CallOption) (*AICodingReviewStateResponse, error)
+	SubmitAICodingReview(ctx context.Context, in *SubmitAICodingReviewRequest, opts ...grpc.CallOption) (*SubmitAICodingReviewResponse, error)
 	GetAICodingReview(ctx context.Context, in *AICodingReviewRequest, opts ...grpc.CallOption) (*AICodingReviewResponse, error)
 	CreateAICodingWorkspace(ctx context.Context, in *CreateAICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error)
 	UpdateAICodingWorkspace(ctx context.Context, in *UpdateAICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error)
@@ -9495,6 +9497,16 @@ func (c *yakClient) SaveAICodingReviewState(ctx context.Context, in *SaveAICodin
 	return out, nil
 }
 
+func (c *yakClient) SubmitAICodingReview(ctx context.Context, in *SubmitAICodingReviewRequest, opts ...grpc.CallOption) (*SubmitAICodingReviewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubmitAICodingReviewResponse)
+	err := c.cc.Invoke(ctx, Yak_SubmitAICodingReview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *yakClient) GetAICodingReview(ctx context.Context, in *AICodingReviewRequest, opts ...grpc.CallOption) (*AICodingReviewResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AICodingReviewResponse)
@@ -10551,6 +10563,7 @@ type YakServer interface {
 	// Model-specific compression budgets, available before a session starts.
 	GetAICodingReviewState(context.Context, *AICodingReviewRequest) (*AICodingReviewStateResponse, error)
 	SaveAICodingReviewState(context.Context, *SaveAICodingReviewStateRequest) (*AICodingReviewStateResponse, error)
+	SubmitAICodingReview(context.Context, *SubmitAICodingReviewRequest) (*SubmitAICodingReviewResponse, error)
 	GetAICodingReview(context.Context, *AICodingReviewRequest) (*AICodingReviewResponse, error)
 	CreateAICodingWorkspace(context.Context, *CreateAICodingWorkspaceRequest) (*AICodingWorkspace, error)
 	UpdateAICodingWorkspace(context.Context, *UpdateAICodingWorkspaceRequest) (*AICodingWorkspace, error)
@@ -12632,6 +12645,9 @@ func (UnimplementedYakServer) GetAICodingReviewState(context.Context, *AICodingR
 }
 func (UnimplementedYakServer) SaveAICodingReviewState(context.Context, *SaveAICodingReviewStateRequest) (*AICodingReviewStateResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SaveAICodingReviewState not implemented")
+}
+func (UnimplementedYakServer) SubmitAICodingReview(context.Context, *SubmitAICodingReviewRequest) (*SubmitAICodingReviewResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SubmitAICodingReview not implemented")
 }
 func (UnimplementedYakServer) GetAICodingReview(context.Context, *AICodingReviewRequest) (*AICodingReviewResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAICodingReview not implemented")
@@ -24070,6 +24086,24 @@ func _Yak_SaveAICodingReviewState_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_SubmitAICodingReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubmitAICodingReviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).SubmitAICodingReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_SubmitAICodingReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).SubmitAICodingReview(ctx, req.(*SubmitAICodingReviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Yak_GetAICodingReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AICodingReviewRequest)
 	if err := dec(in); err != nil {
@@ -26618,6 +26652,10 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SaveAICodingReviewState",
 			Handler:    _Yak_SaveAICodingReviewState_Handler,
+		},
+		{
+			MethodName: "SubmitAICodingReview",
+			Handler:    _Yak_SubmitAICodingReview_Handler,
 		},
 		{
 			MethodName: "GetAICodingReview",

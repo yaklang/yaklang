@@ -43,7 +43,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 	project, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer project.Close()
-	require.NoError(t, profile.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
+	require.NoError(t, profile.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
 	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -65,7 +65,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 	tools := yakscripttools.ConvertTools([]*schema.AIYakTool{toolDefinition})
 	require.Len(t, tools, 1)
 	manager, _ := aicommon.NewMockEKManagerAndToken()
-	runtime := New(func() *gorm.DB { return project }, func() *gorm.DB { return profile }).(*reActSessionRuntime)
+	runtime := New(func() *gorm.DB { return project }, WithProfileDatabase(func() *gorm.DB { return profile })).(*reActSessionRuntime)
 	runtime.newReAct = aireact.NewTestReAct
 	id := "coding-input-" + uuid.NewString()
 	toolDone := make(chan struct{}, 1)
@@ -120,9 +120,13 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 				}
 				target := filepath.Join(cfg.Coding.PrimaryProjectDir, filename)
 				data, _ := os.ReadFile(target)
-				if string(data) != "updated in worktree\n" {
+				wanted := "updated in worktree\n"
+				if strings.Contains(prompt, "REVIEW_SECOND_TURN") {
+					wanted = "reviewed in worktree\n"
+				}
+				if string(data) != wanted {
 					action = map[string]any{"@action": "directly_call_tool", "directly_call_tool_name": "write_file",
-						"directly_call_tool_params": map[string]any{"file": target, "content": "updated in worktree\n", "force": true},
+						"directly_call_tool_params": map[string]any{"file": target, "content": wanted, "force": true},
 						"human_readable_thought":    "edit the isolated checkout"}
 				}
 			} else if aicommon.IsVerifySatisfactionPrompt(prompt) {
@@ -175,6 +179,40 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 	require.NoError(t, err)
 	require.Equal(t, "user's uncommitted change\n", string(original))
 	require.NoFileExists(t, filepath.Join(secondary, filename))
+	// The review is persisted against real tool output, then delivered through the
+	// same attached FreeInput connection. The model remains deterministic; Git,
+	// task scheduling, review validation and file writes are production paths.
+	review := &ypb.AICodingReviewRequest{SessionID: id, Range: "session"}
+	comparison, err := yakit.GetCodingReview(ctx, profile, review)
+	require.NoError(t, err)
+	require.Len(t, comparison.Files, 1)
+	draft := yakit.CodingReviewDraft{Suggestions: []yakit.CodingReviewSuggestion{{ID: "second", Scope: "overall", Text: "REVIEW_SECOND_TURN: change hello.txt to reviewed in worktree", Selected: true, ComparisonVersion: comparison.Version}}}
+	raw, _ := json.Marshal(draft)
+	state, err := yakit.SaveCodingReviewState(ctx, profile, &ypb.SaveAICodingReviewStateRequest{Review: review, StateJSON: string(raw)})
+	require.NoError(t, err)
+	submission := &ypb.SubmitAICodingReviewRequest{Review: review, Revision: state.Revision, ComparisonVersion: comparison.Version, SuggestionIDs: []string{"second"}, SubmissionID: uuid.NewString()}
+	result, err := yakit.SubmitCodingReview(ctx, profile, submission, func(ctx context.Context, session, prompt, inputID string) (string, error) {
+		attached, err := runtime.Connect(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{TimelineSessionID: session, Attach: true}}, func(*schema.AiOutputEvent) error { return nil })
+		if err != nil {
+			return yakit.ReviewDeliveryFailed, err
+		}
+		defer attached.Close()
+		err = attached.Send(&ypb.AIInputEvent{IsFreeInput: true, FreeInput: prompt, AttachedResourceInfo: []*ypb.AttachedResourceInfo{{Type: aicommon.USER_FREE_INPUT_UUID, Value: inputID}}})
+		return yakit.ReviewDeliveryAccepted, err
+	})
+	require.NoError(t, err)
+	require.Equal(t, yakit.ReviewDeliveryAccepted, result.Status)
+	require.Eventually(t, func() bool {
+		data, _ := os.ReadFile(filepath.Join(saved.CodingWorkingDirectory, filename))
+		return string(data) == "reviewed in worktree\n"
+	}, 10*time.Second, 20*time.Millisecond)
+	next, err := yakit.GetCodingReview(ctx, profile, review)
+	require.NoError(t, err)
+	require.NotEqual(t, comparison.Version, next.Version)
+	original, err = os.ReadFile(filepath.Join(source, filename))
+	require.NoError(t, err)
+	require.Equal(t, "user's uncommitted change\n", string(original))
+
 }
 
 // Optional inspection artifact, generated from the same request exercised by the

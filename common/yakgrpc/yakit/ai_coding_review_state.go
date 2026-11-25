@@ -73,6 +73,9 @@ func ParseCodingReviewDraft(raw string) (*CodingReviewDraft, error) {
 	if len(raw) > 2*1024*1024 {
 		return nil, fmt.Errorf("review draft exceeds 2 MiB")
 	}
+	if !json.Valid([]byte(raw)) {
+		return nil, fmt.Errorf("invalid review JSON")
+	}
 	var draft CodingReviewDraft
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -97,6 +100,15 @@ func ParseCodingReviewDraft(raw string) (*CodingReviewDraft, error) {
 		if s.Scope == "line" && (s.Start < 1 || s.End < s.Start || (s.Side != "before" && s.Side != "after")) {
 			return nil, fmt.Errorf("invalid review line anchor")
 		}
+	}
+	if draft.Suggestions == nil {
+		draft.Suggestions = []CodingReviewSuggestion{}
+	}
+	if draft.ViewedVersions == nil {
+		draft.ViewedVersions = map[string]string{}
+	}
+	if draft.ViewedHunks == nil {
+		draft.ViewedHunks = []string{}
 	}
 	return &draft, nil
 }
@@ -160,6 +172,11 @@ func SaveCodingReviewState(ctx context.Context, db *gorm.DB, req *ypb.SaveAICodi
 func deleteCodingReviewStates(db *gorm.DB, sessionIDs []string) error {
 	if len(sessionIDs) == 0 || !db.HasTable(&schema.AICodingReviewState{}) {
 		return nil
+	}
+	if db.HasTable(&schema.AICodingReviewSubmission{}) {
+		if err := db.Unscoped().Where("session_id IN (?)", sessionIDs).Delete(&schema.AICodingReviewSubmission{}).Error; err != nil {
+			return err
+		}
 	}
 	return db.Unscoped().Where("session_id IN (?)", sessionIDs).Delete(&schema.AICodingReviewState{}).Error
 }

@@ -89,7 +89,7 @@ func GetCodingReview(ctx context.Context, db *gorm.DB, req *ypb.AICodingReviewRe
 	}
 	result := &ypb.AICodingReviewResponse{SessionID: binding.SessionID, WorkspaceID: binding.WorkspaceID, ProjectDirs: binding.WorkspaceRoots, ProjectIndex: int32(index), Base: comparison.Base, Head: comparison.Head, Version: comparison.Version, Range: comparison.Range, InitialDirty: baseline.InitialDirty, BaselineLate: baseline.Late, IsGit: baseline.GitRoot != ""}
 	for _, file := range comparison.Files {
-		result.Files = append(result.Files, &ypb.AICodingReviewFile{Path: file.Path, OldPath: file.OldPath, Status: file.Status, Before: file.Before, After: file.After, Notice: file.Notice})
+		result.Files = append(result.Files, &ypb.AICodingReviewFile{Path: file.Path, OldPath: file.OldPath, Status: file.Status, Before: file.Before, After: file.After, Notice: file.Notice, Version: file.Version})
 	}
 	for _, commit := range comparison.Commits {
 		result.Commits = append(result.Commits, &ypb.AICodingReviewCommit{ID: commit.ID, Title: commit.Title})
