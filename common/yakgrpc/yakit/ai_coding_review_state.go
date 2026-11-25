@@ -155,12 +155,13 @@ func SaveCodingReviewState(ctx context.Context, db *gorm.DB, req *ypb.SaveAICodi
 		item = schema.AICodingReviewState{ReviewKey: key, SessionID: req.GetReview().GetSessionID(), Revision: 1, StateJSON: string(raw)}
 		err = db.Create(&item).Error
 	} else {
-		result := db.Model(&item).Where("revision = ?", item.Revision).Updates(map[string]interface{}{"revision": item.Revision + 1, "state_json": string(raw)})
+		nextRevision := item.Revision + 1
+		result := db.Model(&item).Where("revision = ?", item.Revision).Updates(map[string]interface{}{"revision": nextRevision, "state_json": string(raw)})
 		err = result.Error
 		if err == nil && result.RowsAffected != 1 {
 			return nil, status.Error(codes.Aborted, "Review revision conflict")
 		}
-		item.Revision++
+		item.Revision = nextRevision
 		item.StateJSON = string(raw)
 	}
 	if err != nil {
