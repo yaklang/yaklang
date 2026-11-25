@@ -1165,6 +1165,8 @@ service Yak {
   // attached throughout an AI session.
   rpc GetAISessionCurrentResources(GetAISessionCurrentResourcesRequest) returns (GetAISessionCurrentResourcesResponse);
   // Model-specific compression budgets, available before a session starts.
+  rpc GetAICodingReviewState(AICodingReviewRequest) returns (AICodingReviewStateResponse);
+  rpc SaveAICodingReviewState(SaveAICodingReviewStateRequest) returns (AICodingReviewStateResponse);
   rpc GetAICodingReview(AICodingReviewRequest) returns (AICodingReviewResponse);
   rpc CreateAICodingWorkspace(CreateAICodingWorkspaceRequest) returns (AICodingWorkspace);
   rpc UpdateAICodingWorkspace(UpdateAICodingWorkspaceRequest) returns (AICodingWorkspace);
@@ -11423,4 +11425,14 @@ message AICodingReviewResponse {
   bool InitialDirty = 11;
   bool BaselineLate = 12;
   bool IsGit = 13;
+}
+
+message AICodingReviewStateResponse {
+ int64 Revision = 1;
+ string StateJSON = 2;
+}
+message SaveAICodingReviewStateRequest {
+ AICodingReviewRequest Review = 1;
+ int64 ExpectedRevision = 2;
+ string StateJSON = 3;
 }

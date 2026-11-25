@@ -44,3 +44,13 @@ type AICodingWorktree struct {
 	State            string
 	LastError        string `gorm:"type:text"`
 }
+
+// AICodingReviewState is scoped to a session directory and comparison range.
+// Revision prevents an older tab from overwriting another reviewer's draft.
+type AICodingReviewState struct {
+	gorm.Model
+	ReviewKey string `gorm:"unique_index;not null"`
+	SessionID string `gorm:"index;not null"`
+	Revision  int64
+	StateJSON string `gorm:"type:text"`
+}

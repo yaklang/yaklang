@@ -18,7 +18,7 @@ func TestCodingReviewRPC(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}).Error)
 	server, ctx := &Server{profileDatabase: db}, context.Background()
 	roots := []string{t.TempDir(), t.TempDir()}
 	for _, root := range roots {
@@ -49,9 +49,33 @@ func TestCodingReviewRPC(t *testing.T) {
 	require.Error(t, err)
 	_, err = server.GetAICodingReview(ctx, &ypb.AICodingReviewRequest{SessionID: "review-session", ProjectIndex: 2})
 	require.Error(t, err)
+
+	reviewReq := &ypb.AICodingReviewRequest{SessionID: "review-session", Range: "session"}
+	state, err := server.GetAICodingReviewState(ctx, reviewReq)
+	require.NoError(t, err)
+	require.Zero(t, state.Revision)
+	raw := `{"suggestions":[{"id":"comment-1","scope":"line","path":"a.txt","side":"after","start":1,"end":1,"text":"keep this draft","selected":true}],"viewedVersions":{"a.txt":"v1"},"viewedHunks":["h1"]}`
+	saved, err := server.SaveAICodingReviewState(ctx, &ypb.SaveAICodingReviewStateRequest{Review: reviewReq, StateJSON: raw})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, saved.Revision)
+	// Another tab cannot overwrite the newer revision.
+	_, err = server.SaveAICodingReviewState(ctx, &ypb.SaveAICodingReviewStateRequest{Review: reviewReq, StateJSON: raw})
+	require.Error(t, err)
+	restored, err := (&Server{profileDatabase: db}).GetAICodingReviewState(ctx, reviewReq)
+	require.NoError(t, err)
+	require.JSONEq(t, raw, restored.StateJSON)
+	other, err := server.GetAICodingReviewState(ctx, &ypb.AICodingReviewRequest{SessionID: "review-session", ProjectIndex: 1})
+	require.NoError(t, err)
+	require.Zero(t, other.Revision)
+	_, err = server.SaveAICodingReviewState(ctx, &ypb.SaveAICodingReviewStateRequest{Review: reviewReq, ExpectedRevision: 1, StateJSON: `{"suggestions":[{"id":"bad","scope":"line","text":"bad","start":0}]}`})
+	require.Error(t, err)
+
 	result, err := yakit.DeleteCodingSessions(ctx, db, []string{"review-session"}, func() error { return nil })
 	require.NoError(t, err)
 	require.EqualValues(t, 1, result.DeletedSessions)
+	var count int
+	require.NoError(t, db.Model(&schema.AICodingReviewState{}).Count(&count).Error)
+	require.Zero(t, count)
 	_, err = server.GetAICodingReview(ctx, &ypb.AICodingReviewRequest{SessionID: "review-session"})
 	require.Error(t, err)
 }
