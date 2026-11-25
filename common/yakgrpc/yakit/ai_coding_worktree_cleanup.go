@@ -109,6 +109,13 @@ func DeleteAICodingWorktree(ctx context.Context, db *gorm.DB, workspaceID, id st
 		return tx.Error
 	}
 	defer tx.Rollback()
+	var reviewSessions []string
+	for _, binding := range bindings {
+		reviewSessions = append(reviewSessions, binding.SessionID)
+	}
+	if err := deleteCodingReviewStates(tx, reviewSessions); err != nil {
+		return err
+	}
 	if err := tx.Unscoped().Where("worktree_id = ?", id).Delete(&schema.AICodingSession{}).Error; err != nil {
 		return err
 	}
@@ -176,6 +183,9 @@ func DeleteCodingSessions(ctx context.Context, db *gorm.DB, sessionIDs []string,
 		return result, tx.Error
 	}
 	defer tx.Rollback()
+	if err := deleteCodingReviewStates(tx, sessionIDs); err != nil {
+		return result, err
+	}
 	deleted := tx.Unscoped().Where("session_id IN (?)", sessionIDs).Delete(&schema.AICodingSession{})
 	if deleted.Error != nil {
 		return result, deleted.Error
