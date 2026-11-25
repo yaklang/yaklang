@@ -1,0 +1,130 @@
+package coding
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func reviewTestGit(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+func reviewRepo(t *testing.T) string {
+	root := t.TempDir()
+	reviewTestGit(t, root, "init")
+	reviewTestGit(t, root, "config", "user.name", "Review Test")
+	reviewTestGit(t, root, "config", "user.email", "review@example.invalid")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.ts"), []byte("export const fruit = 'apple'\n"), 0600))
+	reviewTestGit(t, root, "add", ".")
+	reviewTestGit(t, root, "commit", "-m", "initial")
+	return root
+}
+func TestReviewBaselinePreservesIndexAndDirtyState(t *testing.T) {
+	root := reviewRepo(t)
+	ctx := context.Background()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.ts"), []byte("preexisting staged\n"), 0600))
+	reviewTestGit(t, root, "add", "a.ts")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.ts"), []byte("preexisting unstaged\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "untracked.ts"), []byte("preexisting untracked\n"), 0600))
+	index := reviewTestGit(t, root, "diff", "--cached")
+	status := reviewTestGit(t, root, "status", "--porcelain")
+	baseline := CaptureReviewBaseline(ctx, root, "session", "")
+	require.Empty(t, baseline.Error)
+	require.True(t, baseline.InitialDirty)
+	require.Equal(t, index, reviewTestGit(t, root, "diff", "--cached"))
+	require.Equal(t, status, reviewTestGit(t, root, "status", "--porcelain"))
+	comparison, err := CompareReview(ctx, baseline, ReviewRangeSession, "")
+	require.NoError(t, err)
+	require.Empty(t, comparison.Files)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "untracked.ts"), []byte("agent change\n"), 0600))
+	comparison, err = CompareReview(ctx, baseline, ReviewRangeSession, "")
+	require.NoError(t, err)
+	require.Len(t, comparison.Files, 1)
+	require.Equal(t, "preexisting untracked\n", comparison.Files[0].Before)
+	require.Equal(t, "agent change\n", comparison.Files[0].After)
+	require.NoError(t, ReleaseReviewBaseline(ctx, baseline))
+	require.NoError(t, ReleaseReviewBaseline(ctx, baseline))
+}
+func TestReviewWorktreeBaseIncludesCommitsAndDirtyChanges(t *testing.T) {
+	root := reviewRepo(t)
+	ctx := context.Background()
+	base := reviewTestGit(t, root, "rev-parse", "HEAD")
+	baseline := CaptureReviewBaseline(ctx, root, "session", base)
+	require.Empty(t, baseline.Error)
+	reviewTestGit(t, root, "mv", "a.ts", "renamed.ts")
+	reviewTestGit(t, root, "commit", "-m", "rename")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "new.ts"), []byte("new\n"), 0600))
+	comparison, err := CompareReview(ctx, baseline, ReviewRangeSession, "")
+	require.NoError(t, err)
+	require.Len(t, comparison.Files, 2)
+	require.Equal(t, "?", comparison.Files[0].Status)
+	require.Equal(t, "R", comparison.Files[1].Status)
+	require.Equal(t, "a.ts", comparison.Files[1].OldPath)
+	working, err := CompareReview(ctx, baseline, ReviewRangeWorking, "")
+	require.NoError(t, err)
+	require.Len(t, working.Files, 1)
+	committed, err := CompareReview(ctx, baseline, ReviewRangeCommit, "HEAD")
+	require.NoError(t, err)
+	require.Len(t, committed.Files, 1)
+	require.NotEqual(t, working.Version, comparison.Version)
+	initial, err := CompareReview(ctx, baseline, ReviewRangeCommit, base)
+	require.NoError(t, err)
+	require.Len(t, initial.Files, 1)
+	require.Equal(t, "A", initial.Files[0].Status)
+	_, err = CompareReview(ctx, baseline, "invalid", "")
+	require.Error(t, err)
+	_, err = CompareReview(ctx, baseline, ReviewRangeCommit, "--help")
+	require.Error(t, err)
+}
+func TestReviewScopesProjectSubdirectoryAndRejectsEscapes(t *testing.T) {
+	root := reviewRepo(t)
+	ctx := context.Background()
+	sub := filepath.Join(root, "src")
+	require.NoError(t, os.Mkdir(sub, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "b.ts"), []byte("before"), 0600))
+	reviewTestGit(t, root, "add", ".")
+	reviewTestGit(t, root, "commit", "-m", "subdir")
+	baseline := CaptureReviewBaseline(ctx, sub, "session", "")
+	require.Empty(t, baseline.Error)
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "b.ts"), []byte("after"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.ts"), []byte("outside"), 0600))
+	comparison, err := CompareReview(ctx, baseline, ReviewRangeSession, "")
+	require.NoError(t, err)
+	require.Len(t, comparison.Files, 1)
+	require.Equal(t, "b.ts", comparison.Files[0].Path)
+	_, err = reviewLocalSource(sub, "../a.ts")
+	require.Error(t, err)
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(sub, "link")))
+	_, err = reviewLocalSource(sub, "link/secret")
+	require.Error(t, err)
+}
+func TestReviewPlainDirectoryBinaryLargeAndCancellation(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+	baseline := CaptureReviewBaseline(ctx, root, "session", "")
+	require.Empty(t, baseline.Error)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "binary"), []byte{0, 1, 2}, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "large"), []byte(strings.Repeat("x", ReviewFileLimit+1)), 0600))
+	comparison, err := CompareReview(ctx, baseline, ReviewRangeSession, "")
+	require.NoError(t, err)
+	require.Len(t, comparison.Files, 2)
+	require.Equal(t, "binary-file", comparison.Files[0].Notice)
+	require.Equal(t, "file-too-large", comparison.Files[1].Notice)
+	_, err = CompareReview(ctx, baseline, ReviewRangeWorking, "")
+	require.Error(t, err)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = CompareReview(canceled, baseline, ReviewRangeSession, "")
+	require.Error(t, err)
+}

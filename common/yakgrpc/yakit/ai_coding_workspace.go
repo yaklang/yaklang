@@ -278,6 +278,9 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 			if err := validateCodingBinding(ctx, profileDB, binding, progress); err != nil {
 				return err
 			}
+			if err := EnsureCodingReviewBaselines(ctx, profileDB, binding, true); err != nil {
+				return err
+			}
 			applyCodingBinding(params, binding)
 			return nil
 		}
@@ -409,6 +412,9 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 		if err := ensureCodingWorktree(ctx, profileDB, reserved, progress); err != nil {
 			return err
 		}
+	}
+	if err := EnsureCodingReviewBaselines(ctx, profileDB, binding, false); err != nil {
+		return err
 	}
 	applyCodingBinding(params, binding)
 	return nil

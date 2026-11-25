@@ -94,6 +94,13 @@ func DeleteAICodingWorktree(ctx context.Context, db *gorm.DB, workspaceID, id st
 	if count > 0 && item.State != "creating" && item.State != "failed" && item.State != "deleting" {
 		return fmt.Errorf("worktree is used by %d session(s); delete the associated sessions first", count)
 	}
+	var bindings []*schema.AICodingSession
+	if err := db.Where("worktree_id = ?", id).Find(&bindings).Error; err != nil {
+		return err
+	}
+	if err := releaseCodingReviewBaselines(ctx, bindings); err != nil {
+		return err
+	}
 	if err := removeCodingWorktreeFiles(ctx, db, item); err != nil {
 		return err
 	}

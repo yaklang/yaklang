@@ -15,6 +15,7 @@ type AICodingWorkspace struct {
 // AICodingSession freezes source/effective directories at the first session start.
 // Stored in the profile DB so the workspace can enumerate sessions across project DBs.
 type AICodingSession struct {
+	ReviewBaselines string `gorm:"type:text"`
 	gorm.Model
 	SessionTitle     string
 	SessionDeletedAt int64
