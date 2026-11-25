@@ -34,6 +34,12 @@ func TestCodingReviewSubmission(t *testing.T) {
 	raw, _ := json.Marshal(draft)
 	saved, err := SaveCodingReviewState(ctx, db, &ypb.SaveAICodingReviewStateRequest{Review: review, StateJSON: string(raw)})
 	require.NoError(t, err)
+	saved, err = SaveCodingReviewState(ctx, db, &ypb.SaveAICodingReviewStateRequest{Review: review, ExpectedRevision: saved.Revision, StateJSON: string(raw)})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, saved.Revision)
+	stored, err := GetCodingReviewState(ctx, db, review)
+	require.NoError(t, err)
+	require.Equal(t, stored.Revision, saved.Revision)
 	req := &ypb.SubmitAICodingReviewRequest{Review: review, Revision: saved.Revision, ComparisonVersion: comparison.Version, SuggestionIDs: []string{"line"}, SubmissionID: uuid.NewString()}
 	calls := 0
 	deliver := func(_ context.Context, session, prompt, id string) (string, error) {
