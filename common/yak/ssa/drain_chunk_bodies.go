@@ -77,6 +77,12 @@ func (c *drainBodyChunk) trace(phase, name string, rows, locals int) {
 	}
 }
 
+// MarkBodyClosed records that no later builder can append to this body.
+func (f *Function) MarkBodyClosed() { f.bodyClosed.Store(true) }
+
+// IsBodyClosed reports whether the body is immutable and reloadable by id.
+func (f *Function) IsBodyClosed() bool { return f != nil && f.bodyClosed.Load() }
+
 func (c *drainBodyChunk) addFinished(fn *Function) error {
 	c.built++
 	drained := fn.IsFinished()
@@ -84,6 +90,9 @@ func (c *drainBodyChunk) addFinished(fn *Function) error {
 		drained = !fn.hasPending()
 	}
 	if drained && !fn.hasPending() && !fn.IsExtern() && !isLongLivedPackageFunction(fn) && fn.GetName() != "init" && fn.GetName() != "main" && !isLiveContainerFunction(fn) {
+		// This is the closure proof the two-pass body release needs: nothing can
+		// emit into this body any more, so it may be dropped and reloaded by id.
+		fn.bodyClosed.Store(true)
 		c.batch = append(c.batch, fn)
 	}
 	if c.built%c.size == 0 {

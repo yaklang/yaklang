@@ -464,6 +464,11 @@ type Function struct {
 	// the instruction store may evict the function's persisted boundary
 	// values and reload them from the database on demand.
 	compileSealed atomic.Bool
+	// bodyClosed marks a function body that can no longer receive new
+	// instructions: it is finished, has no pending builder work, is not a live
+	// container and is not a long-lived package entry. Only a closed body may be
+	// dropped and later reloaded from its persisted id.
+	bodyClosed atomic.Bool
 
 	// Type
 	typeMu sync.RWMutex
