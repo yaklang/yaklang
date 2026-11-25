@@ -45,6 +45,7 @@ type ReviewBaseline struct {
 	Files        map[string]ReviewSource `json:"files,omitempty"`
 }
 type ReviewFile struct {
+	Version string `json:"version"`
 	Path    string `json:"path"`
 	OldPath string `json:"old_path,omitempty"`
 	Status  string `json:"status"`
@@ -490,6 +491,7 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 		if budget > ReviewTotalLimit {
 			item.Before, item.After, item.Notice = "", "", "comparison-too-large"
 		}
+		item.Version = reviewHash([]byte(path + "\x00" + oldPath + "\x00" + status + "\x00" + before.Digest + "\x00" + after.Digest))
 		result.Files = append(result.Files, item)
 		digests = append(digests, change.path+"\x00"+change.status+"\x00"+before.Digest+"\x00"+after.Digest)
 	}
