@@ -371,6 +371,10 @@ func (c *drainBodyChunk) flush() error {
 			c.rEvict++
 		}
 	}
+	closedBodies := c.releaseClosedBodyScopes()
+	if closedBodies > 0 {
+		c.trace("body-closed", "", closedBodies, 0)
+	}
 	if c.stats != nil {
 		fmt.Fprintf(c.stats, "%d reject program=%q scanned=%d ok=%d lazy=%d kind=%d cold=%d member=%d members=%d users=%d vars=%d func=%d evicted=%d/%d\n",
 			time.Now().UnixMilli(), c.prog.GetProgramName(), c.scanned, c.accepted,
