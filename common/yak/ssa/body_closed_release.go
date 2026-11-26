@@ -2,11 +2,18 @@ package ssa
 
 import "os"
 
-// closedBodyReleaseEnabled gates dropping the scope tables of a body that can no
-// longer receive instructions. It is the per-function half of the two-pass body
-// release: the body stays reloadable by id, the variables/versions/scopes go.
+// closedBodyReleaseEnabled reports whether a closed body may drop its scope
+// tables at the chunk checkpoint. The body stays reloadable by id, so the
+// variables/versions/scopes are the only state that leaves.
+//
+// Measured on the utils target: the IR delta (-189 codes) is smaller than the
+// run-to-run control drift (+541) and the risk set is unchanged. On the
+// yaklang self-scan it lowers every batch floor by 0.13-0.48 GB and lets batch
+// 12 finish (peak 14.24 GB instead of being killed at pre_flush).
+//
+// Set YAK_SSA_CLOSED_BODY_RELEASE=0 to keep every body resident.
 func closedBodyReleaseEnabled() bool {
-	return os.Getenv("YAK_SSA_CLOSED_BODY_RELEASE") == "1"
+	return os.Getenv("YAK_SSA_CLOSED_BODY_RELEASE") != "0"
 }
 
 // releaseClosedBodyScopes drops the body scopes of every closed function in the
