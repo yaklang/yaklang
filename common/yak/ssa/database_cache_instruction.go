@@ -2,7 +2,9 @@ package ssa
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"runtime"
+	"sort"
 	"sync"
 	"time"
 
@@ -336,12 +338,60 @@ func (s *instructionStore) Get(id int64) Instruction {
 	return nil
 }
 
+// instructionReloadStats summarizes what is being re-materialized. Reloads are
+// the price of releasing bodies, so the shape decides what should stay resident
+// and what must be stored more cheaply instead.
+var instructionReloadStats struct {
+	mu      sync.Mutex
+	total   int64
+	byOp    map[string]int64
+	fromMem int64
+}
+
+func noteInstructionReload(inst Instruction, fromResident bool) {
+	if inst == nil {
+		return
+	}
+	instructionReloadStats.mu.Lock()
+	instructionReloadStats.total++
+	if instructionReloadStats.byOp == nil {
+		instructionReloadStats.byOp = make(map[string]int64, 32)
+	}
+	if fromResident {
+		instructionReloadStats.fromMem++
+	}
+	instructionReloadStats.byOp[Opcode(inst.GetOpcode()).String()]++
+	shouldLog := instructionReloadStats.total%20000 == 0
+	var total, fromMem int64
+	var top []string
+	if shouldLog {
+		total, fromMem = instructionReloadStats.total, instructionReloadStats.fromMem
+		type kv struct {
+			k string
+			v int64
+		}
+		all := make([]kv, 0, len(instructionReloadStats.byOp))
+		for k, v := range instructionReloadStats.byOp {
+			all = append(all, kv{k, v})
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i].v > all[j].v })
+		for i := 0; i < len(all) && i < 5; i++ {
+			top = append(top, fmt.Sprintf("%s:%d", all[i].k, all[i].v))
+		}
+	}
+	instructionReloadStats.mu.Unlock()
+	if shouldLog {
+		log.Infof("[ssa-reload] total=%d residentHit=%d top=%v", total, fromMem, top)
+	}
+}
+
 func (s *instructionStore) reloadPersistedInstruction(id int64) Instruction {
 	if s == nil || id <= 0 || !s.isPersisted(id) {
 		return nil
 	}
 	if s.residentReloads != nil {
 		if inst, ok := s.residentReloads.Get(id); ok && inst != nil {
+			noteInstructionReload(inst, true)
 			return inst
 		}
 	}
@@ -349,6 +399,7 @@ func (s *instructionStore) reloadPersistedInstruction(id int64) Instruction {
 	if err != nil || utils.IsNil(inst) {
 		return nil
 	}
+	noteInstructionReload(inst, false)
 	if s.residentReloads != nil {
 		s.residentReloads.Set(id, inst)
 	}

@@ -60,9 +60,12 @@ const (
 	// 10s every 5 minutes is about 3% duty cycle. The previous 30s sample
 	// every minute kept the process-wide profiler on for half the scan and
 	// showed up as ~17% of the Hue CPU profile.
-	pprofCPUInterval    = 5 * time.Minute
-	pprofCPUDuration    = 10 * time.Second
-	pprofInterval       = 60 * time.Second
+	pprofCPUInterval = 5 * time.Minute
+	pprofCPUDuration = 10 * time.Second
+	// A full heap profile of a 20 GB heap costs about 1 GB of transient
+	// allocations while the runtime encodes it, so sampling every minute is a
+	// measurable tax on the compiler. Five minutes keeps the shape without it.
+	pprofInterval       = 5 * time.Minute
 	pprofHTTPTimeout    = 10 * time.Minute
 	pprofListenAttempts = 8
 	pprofAllocInterval  = 15 * time.Minute
