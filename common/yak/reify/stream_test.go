@@ -216,3 +216,60 @@ func TestLiftStreamCancellationAndMultiBatchMatchesSingleBatch(t *testing.T) {
 	)
 	require.Error(t, err)
 }
+
+func TestLiftStreamAndSaveFastWithProgress(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	ctx := context.Background()
+	textSection := ".text"
+	if runtime.GOOS == "darwin" {
+		textSection = "__TEXT,__text"
+	}
+
+	var phases []reify.ProgressInfo
+	var buf bytes.Buffer
+	res, err := reify.LiftStream(ctx, bin, &buf,
+		reify.WithMode(reify.ModeSource),
+		reify.WithSection(textSection),
+		reify.WithBatchSize(2),
+		reify.WithFast(),
+		reify.WithProgress(func(info reify.ProgressInfo) {
+			phases = append(phases, info)
+		}),
+	)
+	require.NoError(t, err)
+	require.Positive(t, res.Functions)
+	require.Contains(t, buf.String(), "combine(")
+	require.NotEmpty(t, phases)
+	for _, p := range phases {
+		require.Equal(t, string(reify.ModeSource), p.Phase)
+	}
+	require.Equal(t, phases[len(phases)-1].Total, phases[len(phases)-1].Completed)
+
+	db, cleanup := isolatedStreamDB(t)
+	defer cleanup()
+	programName := "reify-stream-fast-" + uuid.NewString()
+	defer ssadb.DeleteProgram(db, programName)
+
+	var savePhases []reify.ProgressInfo
+	saveRes, err := reify.Save(ctx, bin, programName,
+		reify.WithSection(textSection),
+		reify.WithBatchSize(2),
+		reify.WithFast(),
+		reify.WithProgress(func(info reify.ProgressInfo) {
+			savePhases = append(savePhases, info)
+		}),
+	)
+	require.NoError(t, err)
+	require.Positive(t, saveRes.Functions)
+	require.NotEmpty(t, savePhases)
+	require.Equal(t, "save", savePhases[len(savePhases)-1].Phase)
+	require.Equal(t, savePhases[len(savePhases)-1].Total, savePhases[len(savePhases)-1].Completed)
+
+	program, err := ssaapi.FromDatabase(programName)
+	require.NoError(t, err)
+	matched, err := program.SyntaxFlowWithError("combine(* as $args) as $call")
+	require.NoError(t, err)
+	calls, ok := matched.GetSFResult().SymbolTable.Get("call")
+	require.True(t, ok)
+	require.NotEmpty(t, calls)
+}

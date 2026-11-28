@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/yaklang/gorm"
@@ -93,6 +96,8 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
 				cli.StringFlag{Name: "lowir-pass", Usage: "Comma-separated LowIR pass names"},
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
+				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
+				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
 				formatFlag(),
 			},
 			Action: env.lift,
@@ -111,6 +116,8 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
 				cli.StringFlag{Name: "lowir-pass", Usage: "Comma-separated LowIR pass names"},
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
+				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
+				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster saving"},
 				formatFlag(),
 			},
 			Action: env.save,
@@ -388,6 +395,10 @@ func (e *commandEnv) save(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
+	if progOpt, finishProg := ttyProgress(e.stderr); progOpt != nil {
+		defer finishProg()
+		options = append(options, progOpt)
+	}
 	staged := "reify-staging-" + uuid.NewString()
 	options = append(options, reify.WithProgramName(staged))
 	result, err := reify.Save(e.ctx, c.Args().First(), staged, options...)
@@ -453,6 +464,12 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	}
 	if passes := splitPassNames(c.String("ssa-pass")); len(passes) > 0 {
 		options = append(options, reify.WithSSAPasses(passes...))
+	}
+	if workers := c.Int("workers"); workers > 0 {
+		options = append(options, reify.WithWorkers(workers))
+	}
+	if c.Bool("fast") {
+		options = append(options, reify.WithFast())
 	}
 	return options, nil
 }
@@ -559,8 +576,11 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return err
 	}
 	if !c.Bool("json") && mode != reify.ModeAll {
-		bw := bufio.NewWriterSize(e.stdout, 256*1024)
 		streamOptions := append([]reify.Option(nil), options...)
+		if progOpt, finishProg := ttyProgress(e.stderr); progOpt != nil {
+			defer finishProg()
+			streamOptions = append(streamOptions, progOpt)
+		}
 		streamOptions = append(streamOptions, reify.WithBeforeStream(func(w io.Writer, header reify.StreamHeader) error {
 			arch := string(header.Target.Architecture)
 			switch header.Mode {
@@ -579,29 +599,31 @@ func (e *commandEnv) lift(c *cli.Context) error {
 			}
 			return nil
 		}))
-		streamed, err := reify.LiftStream(e.ctx, c.Args().First(), bw, streamOptions...)
+		streamed, err := reify.LiftStream(e.ctx, c.Args().First(), e.stdout, streamOptions...)
 		if err != nil {
 			return err
 		}
+		var tail bytes.Buffer
 		switch streamed.Mode {
 		case reify.ModeASM:
-			fmt.Fprintf(bw, "Instructions: %d\n", streamed.Instructions)
-			fmt.Fprintf(bw, "Diagnostics: %d\n", len(streamed.Diagnostics))
+			fmt.Fprintf(&tail, "Instructions: %d\n", streamed.Instructions)
+			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
 		case reify.ModeLowIR:
-			fmt.Fprintf(bw, "Functions: %d\n", streamed.Functions)
-			fmt.Fprintf(bw, "Blocks: %d\n", streamed.Blocks)
-			fmt.Fprintf(bw, "Instructions: %d\n", streamed.Instructions)
-			fmt.Fprintf(bw, "Values: %d\n", streamed.Values)
-			fmt.Fprintf(bw, "Diagnostics: %d\n", len(streamed.Diagnostics))
+			fmt.Fprintf(&tail, "Functions: %d\n", streamed.Functions)
+			fmt.Fprintf(&tail, "Blocks: %d\n", streamed.Blocks)
+			fmt.Fprintf(&tail, "Instructions: %d\n", streamed.Instructions)
+			fmt.Fprintf(&tail, "Values: %d\n", streamed.Values)
+			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
 		case reify.ModeSSAIR, reify.ModeSource:
-			fmt.Fprintf(bw, "Functions: %d\n", streamed.Functions)
-			fmt.Fprintf(bw, "Diagnostics: %d\n", len(streamed.Diagnostics))
+			fmt.Fprintf(&tail, "Functions: %d\n", streamed.Functions)
+			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
 		}
-		reify.WriteLanguage(bw, streamed.Language)
+		reify.WriteLanguage(&tail, streamed.Language)
 		for _, diagnostic := range streamed.Diagnostics {
-			fmt.Fprintf(bw, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
+			fmt.Fprintf(&tail, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
 		}
-		return bw.Flush()
+		_, err = io.Copy(e.stdout, &tail)
+		return err
 	}
 
 	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
@@ -630,6 +652,46 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return err
 	}
 	return bw.Flush()
+}
+
+func ttyProgress(w io.Writer) (reify.Option, func()) {
+	f, ok := w.(*os.File)
+	if !ok {
+		return nil, func() {}
+	}
+	fi, err := f.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return nil, func() {}
+	}
+	var (
+		mu       sync.Mutex
+		lastTick time.Time
+		shown    bool
+	)
+	opt := reify.WithProgress(func(p reify.ProgressInfo) {
+		if p.Total <= 0 {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if p.Completed < p.Total && !lastTick.IsZero() && now.Sub(lastTick) < 250*time.Millisecond {
+			return
+		}
+		lastTick = now
+		shown = true
+		pct := (p.Completed * 100) / p.Total
+		fmt.Fprintf(f, "\r[reify] %s %d/%d batches (%d%%)", p.Phase, p.Completed, p.Total, pct)
+	})
+	finish := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if shown {
+			fmt.Fprint(f, "\r                                                      \r")
+			shown = false
+		}
+	}
+	return opt, finish
 }
 
 func scopeFor(result *reify.Result, mode reify.Mode) string {

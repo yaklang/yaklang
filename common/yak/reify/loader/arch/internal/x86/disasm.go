@@ -3,6 +3,7 @@ package x86
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"golang.org/x/arch/x86/x86asm"
@@ -41,10 +42,44 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 	}, nil
 }
 
+const hexDigits = "0123456789abcdef"
+
 func renderAssembly(profile Profile, decoded []instruction, syntax core.AsmSyntax) string {
 	var text strings.Builder
+	text.Grow(len(decoded) * 48)
+	var addrBuf [20]byte
+	var hexBuf [64]byte
 	for _, instruction := range decoded {
-		fmt.Fprintf(&text, "0x%x  %-24s  %s\n", instruction.address, formatInstructionBytes(instruction.raw), instruction.text(profile, syntax))
+		text.WriteString("0x")
+		text.Write(strconv.AppendUint(addrBuf[:0], instruction.address, 16))
+		text.WriteString("  ")
+		hexLen := len(instruction.raw) * 3
+		if hexLen > 0 {
+			hexLen--
+		}
+		if hexLen <= len(hexBuf) {
+			pos := 0
+			for index, value := range instruction.raw {
+				if index > 0 {
+					hexBuf[pos] = ' '
+					pos++
+				}
+				hexBuf[pos] = hexDigits[value>>4]
+				hexBuf[pos+1] = hexDigits[value&0x0f]
+				pos += 2
+			}
+			text.Write(hexBuf[:hexLen])
+		} else {
+			hexStr := formatInstructionBytes(instruction.raw)
+			hexLen = len(hexStr)
+			text.WriteString(hexStr)
+		}
+		for pad := hexLen; pad < 24; pad++ {
+			text.WriteByte(' ')
+		}
+		text.WriteString("  ")
+		text.WriteString(instruction.text(profile, syntax))
+		text.WriteByte('\n')
 	}
 	return text.String()
 }
@@ -68,12 +103,19 @@ func (i instruction) text(profile Profile, syntax core.AsmSyntax) string {
 }
 
 func formatInstructionBytes(raw []byte) string {
-	var text strings.Builder
+	if len(raw) == 0 {
+		return ""
+	}
+	buf := make([]byte, len(raw)*3-1)
+	pos := 0
 	for index, value := range raw {
 		if index > 0 {
-			text.WriteByte(' ')
+			buf[pos] = ' '
+			pos++
 		}
-		fmt.Fprintf(&text, "%02x", value)
+		buf[pos] = hexDigits[value>>4]
+		buf[pos+1] = hexDigits[value&0x0f]
+		pos += 2
 	}
-	return text.String()
+	return string(buf)
 }
