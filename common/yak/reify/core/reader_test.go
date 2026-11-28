@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -210,5 +212,100 @@ func TestByteReaderNormalizesShortReads(t *testing.T) {
 	n, err := reader.ReadAt(make([]byte, 4), 0)
 	if n != 2 || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("short read without an error: %d %v", n, err)
+	}
+}
+
+type countingReaderAt struct {
+	data  []byte
+	reads atomic.Int64
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	c.reads.Add(1)
+	if off < 0 || off >= int64(len(c.data)) {
+		if len(p) == 0 {
+			return 0, nil
+		}
+		return 0, io.EOF
+	}
+	n := copy(p, c.data[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestByteReaderPageCacheAndConcurrency(t *testing.T) {
+	raw := make([]byte, 200*1024)
+	for i := range raw {
+		raw[i] = byte((i*31 + 7) & 0xff)
+	}
+	backing := &countingReaderAt{data: raw}
+	reader, err := NewByteReader("cached.bin", backing, int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordered, err := reader.WithOrder(LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := ordered.Slice(pageCacheSize-8, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Cross-64KiB-boundary read from sliced view.
+	gotCross, err := sub.Bytes(0, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotCross, raw[pageCacheSize-8:pageCacheSize+8]) {
+		t.Fatalf("cross-page slice mismatch")
+	}
+
+	// Scalar ordered reads from cached pages must match direct backing.
+	for _, off := range []uint64{0, 15, pageCacheSize - 4, pageCacheSize, uint64(len(raw) - 8)} {
+		gotU64, err := ordered.Uint64(off)
+		if err != nil {
+			t.Fatalf("Uint64(%d): %v", off, err)
+		}
+		wantU64 := binary.LittleEndian.Uint64(raw[off : off+8])
+		if gotU64 != wantU64 {
+			t.Fatalf("Uint64(%d) = %#x, want %#x", off, gotU64, wantU64)
+		}
+	}
+
+	// Concurrent reads across all 4 pages must hit cache cleanly under -race.
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			var buf [15]byte
+			for off := id * 17; off+len(buf) <= len(raw); off += 257 {
+				n, err := ordered.ReadAt(buf[:], int64(off))
+				if err != nil || n != len(buf) {
+					t.Errorf("ReadAt(%d): %d %v", off, n, err)
+					return
+				}
+				if !bytes.Equal(buf[:], raw[off:off+len(buf)]) {
+					t.Errorf("data mismatch at %d", off)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	// All 4 64 KiB pages should require at most 4 underlying ReadAt calls.
+	if reads := backing.reads.Load(); reads > 4 {
+		t.Fatalf("expected <=4 backing ReadAt calls with 64KiB page cache, got %d", reads)
+	}
+
+	// Truncated read at EOF must still return partial bytes + io.EOF.
+	tail := make([]byte, 10)
+	n, err := ordered.ReadAt(tail, int64(len(raw)-4))
+	if n != 4 || !errors.Is(err, io.EOF) || !bytes.Equal(tail[:4], raw[len(raw)-4:]) {
+		t.Fatalf("EOF read mismatch: n=%d err=%v", n, err)
 	}
 }

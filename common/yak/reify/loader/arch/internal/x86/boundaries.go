@@ -40,6 +40,9 @@ type boundaryScanner struct {
 	chunkStart  uint64
 	chunkLen    uint64
 	chunkBuf    []byte
+	visited     map[uint64]bool
+	work        []uint64
+	calls       []uint64
 	stats       core.BoundaryStats
 }
 
@@ -58,6 +61,7 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		hints:   hints,
 		image:   image,
 		entries: make(map[uint64]*boundary),
+		visited: make(map[uint64]bool, 64),
 	}
 	scanner.addSymbols()
 	scanner.addEHFrame()
@@ -71,10 +75,13 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	scanner.finishRanges()
 	scanner.addTailScan()
 	scanner.finishRanges()
-	// Release temporary scan buffer before returning.
+	// Release temporary scan buffers before returning.
 	scanner.chunkBuf = nil
 	scanner.sortedAddrs = nil
 	scanner.pending = nil
+	scanner.visited = nil
+	scanner.work = nil
+	scanner.calls = nil
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
 	for _, boundary := range scanner.entries {
@@ -210,25 +217,28 @@ func (s *boundaryScanner) readBytesAt(region *core.Region, address uint64, need 
 		}
 		return s.chunkBuf[start:end]
 	}
+	readOffset := offset &^ 0xffff
+	regionAvail := region.Size - readOffset
 	chunkSize := uint64(scannerChunkSize)
-	if chunkSize < need {
-		chunkSize = need
+	if neededSpan := (offset - readOffset) + need; chunkSize < neededSpan {
+		chunkSize = neededSpan
 	}
-	if avail < chunkSize {
-		chunkSize = avail
+	if regionAvail < chunkSize {
+		chunkSize = regionAvail
 	}
 	if uint64(cap(s.chunkBuf)) < chunkSize {
 		s.chunkBuf = make([]byte, int(chunkSize))
 	}
-	n, err := s.reader.ReadAt(s.chunkBuf[:int(chunkSize)], int64(region.Offset+offset))
-	if n == 0 || (err != nil && n < int(need)) {
+	n, err := s.reader.ReadAt(s.chunkBuf[:int(chunkSize)], int64(region.Offset+readOffset))
+	if n == 0 || (err != nil && uint64(n) < (offset-readOffset)+need) {
 		s.chunkLen = 0
 		return nil
 	}
 	s.chunkRegion = region.Address
-	s.chunkStart = address
+	s.chunkStart = region.Address + readOffset
 	s.chunkLen = uint64(n)
-	return s.chunkBuf[:n]
+	start := int(address - s.chunkStart)
+	return s.chunkBuf[start:n]
 }
 
 func (s *boundaryScanner) decode(address uint64) (x86asm.Inst, bool) {
@@ -315,9 +325,15 @@ func (s *boundaryScanner) walkDirectCalls() {
 }
 
 func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
-	work := []uint64{start}
-	visited := make(map[uint64]bool)
-	calls := make([]uint64, 0)
+	if s.visited == nil {
+		s.visited = make(map[uint64]bool, 64)
+	} else {
+		clear(s.visited)
+	}
+	s.work = append(s.work[:0], start)
+	s.calls = s.calls[:0]
+	work := s.work
+	visited := s.visited
 	maxEnd := start
 	for len(work) > 0 {
 		address := work[len(work)-1]
@@ -341,9 +357,9 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		switch inst.Op {
 		case x86asm.CALL:
 			if target, ok := directX86Target(inst, address); ok {
-				calls = append(calls, target)
+				s.calls = append(s.calls, target)
 			} else if target, ok := s.indirectGOTTarget(inst, address); ok {
-				calls = append(calls, target)
+				s.calls = append(s.calls, target)
 			}
 		case x86asm.JMP:
 			if target, ok := directX86Target(inst, address); ok {
@@ -371,7 +387,8 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		}
 		work = append(work, next)
 	}
-	return maxEnd, calls
+	s.work = work[:0]
+	return maxEnd, s.calls
 }
 
 func directX86Target(inst x86asm.Inst, address uint64) (uint64, bool) {
