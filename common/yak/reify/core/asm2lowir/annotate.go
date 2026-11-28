@@ -15,25 +15,20 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 	if a == nil || a.Image == nil || ir == nil {
 		return
 	}
-	if len(a.Image.Symbols) == 0 && len(a.Image.Relocations) == 0 {
+	hasSymbols := len(a.Image.Symbols) > 0
+	hasRelocs := len(a.Image.Relocations) > 0
+	if !hasSymbols && !hasRelocs {
 		return
 	}
+	var definitions map[core.ValueID]*core.Instruction
 	for functionIndex := range ir.Functions {
 		function := &ir.Functions[functionIndex]
-		// Value IDs span blocks but start over in each decoded function.
-		definitions := make(map[core.ValueID]core.Instruction)
-		for _, block := range function.Blocks {
-			for _, instruction := range block.Instructions {
-				for _, result := range instruction.Results {
-					definitions[result.ID] = instruction
-				}
-			}
-		}
-		if function.Name == "" {
+		if function.Name == "" && hasSymbols {
 			if symbol, ok := a.Image.SymbolAt(function.Address); ok && symbol.Kind == sym.SymbolFunction {
 				function.Name = symbol.Name
 			}
 		}
+		defsLoaded := false
 		for blockIndex := range function.Blocks {
 			block := &function.Blocks[blockIndex]
 			for instructionIndex := range block.Instructions {
@@ -41,16 +36,51 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 				if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
 					continue
 				}
-				if name := relocationCallName(a, instruction.Address); name != "" {
-					instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
+				if hasRelocs {
+					if name := relocationCallName(a, instruction.Address); name != "" {
+						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
+						continue
+					}
+				}
+				if !hasSymbols {
 					continue
 				}
-				if name := callSymbolName(a, instruction.Operands[0], definitions); name != "" {
-					instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
+				callee := instruction.Operands[0]
+				switch callee.Kind {
+				case core.OperandConstant:
+					if name := functionSymbol(a, literalValue(callee.Literal)); name != "" {
+						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
+					}
+				case core.OperandValue:
+					if !defsLoaded {
+						definitions = populateValueDefinitions(definitions, function)
+						defsLoaded = true
+					}
+					if name := callSymbolNameFromDefs(a, callee, definitions); name != "" {
+						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
+					}
 				}
 			}
 		}
 	}
+}
+
+func populateValueDefinitions(definitions map[core.ValueID]*core.Instruction, function *core.Function) map[core.ValueID]*core.Instruction {
+	if definitions == nil {
+		definitions = make(map[core.ValueID]*core.Instruction, 64)
+	} else {
+		clear(definitions)
+	}
+	for blockIndex := range function.Blocks {
+		block := &function.Blocks[blockIndex]
+		for instIndex := range block.Instructions {
+			instruction := &block.Instructions[instIndex]
+			for _, result := range instruction.Results {
+				definitions[result.ID] = instruction
+			}
+		}
+	}
+	return definitions
 }
 
 // relocationCallName returns the symbol a relocatable object's call relocation
@@ -74,7 +104,7 @@ func relocationCallName(a *core.Artifact, address uint64) string {
 	return ""
 }
 
-func callSymbolName(a *core.Artifact, operand core.Operand, definitions map[core.ValueID]core.Instruction) string {
+func callSymbolNameFromDefs(a *core.Artifact, operand core.Operand, definitions map[core.ValueID]*core.Instruction) string {
 	switch operand.Kind {
 	case core.OperandConstant:
 		return functionSymbol(a, literalValue(operand.Literal))
@@ -114,7 +144,7 @@ func callSymbolName(a *core.Artifact, operand core.Operand, definitions map[core
 	return ""
 }
 
-func constantFromDefinitions(definitions map[core.ValueID]core.Instruction, id core.ValueID) (uint64, bool) {
+func constantFromDefinitions(definitions map[core.ValueID]*core.Instruction, id core.ValueID) (uint64, bool) {
 	for depth := 0; depth < 8; depth++ {
 		definition, ok := definitions[id]
 		if !ok {

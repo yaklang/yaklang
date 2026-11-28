@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 
 	"golang.org/x/arch/x86/x86asm"
 
@@ -58,25 +59,41 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 	if request.Reader == nil {
 		return nil, fmt.Errorf("%s: parse request has no reader", profile.Name)
 	}
-	result := make([]instruction, 0)
-	var code [15]byte
 	total := request.Reader.Size()
+	capHint := int(total)/4 + 1
+	if capHint > 65536 {
+		capHint = 65536
+	}
+	result := make([]instruction, 0, capHint)
+	var chunk [4096]byte
+	var chunkOff int64
+	var chunkLen int
 	address := request.Address
 	for offset := int64(0); offset < total; {
-		if offset&0xfff == 0 {
+		rel := int(offset - chunkOff)
+		avail := chunkLen - rel
+		if chunkLen == 0 || avail <= 0 || (avail < 15 && offset+int64(avail) < total) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			rn, err := request.Reader.ReadAt(chunk[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			if rn == 0 {
+				diagnostics.add("decode-error", fmt.Sprintf("reader returned no bytes at 0x%x", address))
+				break
+			}
+			chunkOff = offset
+			chunkLen = rn
+			rel = 0
+			avail = rn
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		if avail > 15 {
+			avail = 15
 		}
-		if n == 0 {
-			diagnostics.add("decode-error", fmt.Sprintf("reader returned no bytes at 0x%x", address))
-			break
-		}
-		instruction, size, err := decodeInstruction(profile, code[:n], address)
+		code := chunk[rel : rel+avail]
+		instruction, size, err := decodeInstruction(profile, code, address)
 		if err != nil {
 			diagnostics.add("decode-error", fmt.Sprintf("cannot decode instruction at 0x%x: %v", address, err))
 			break
@@ -129,16 +146,22 @@ type function struct {
 	blocks []block
 }
 
+func hasDecodedAddress(decoded []instruction, target uint64) bool {
+	idx := sort.Search(len(decoded), func(i int) bool { return decoded[i].address >= target })
+	return idx < len(decoded) && decoded[idx].address == target
+}
+
 func buildFunctions(decoded []instruction, diagnostics *diagnostics) ([]function, map[uint64]core.BlockID) {
-	byAddress := make(map[uint64]int, len(decoded))
-	for index, instruction := range decoded {
-		byAddress[instruction.address] = index
+	if len(decoded) == 0 {
+		return nil, nil
 	}
 	start := decoded[0].address
 	end := decoded[len(decoded)-1].address + uint64(decoded[len(decoded)-1].size)
-	starts := map[uint64]bool{start: true}
+	startHint := len(decoded)/6 + 2
+	starts := make(map[uint64]bool, startHint)
+	starts[start] = true
 	addStart := func(target uint64, source uint64) {
-		if _, ok := byAddress[target]; ok {
+		if hasDecodedAddress(decoded, target) {
 			starts[target] = true
 			return
 		}
@@ -148,8 +171,9 @@ func buildFunctions(decoded []instruction, diagnostics *diagnostics) ([]function
 		}
 		diagnostics.add("branch-target-misaligned", fmt.Sprintf("control transfer at 0x%x targets 0x%x inside an instruction", source, target))
 	}
-	for _, instruction := range decoded {
+	for index, instruction := range decoded {
 		next := instruction.address + uint64(instruction.size)
+		hasNext := index+1 < len(decoded) && decoded[index+1].address == next
 		if instruction.endbr != "" {
 			continue
 		}
@@ -157,7 +181,7 @@ func buildFunctions(decoded []instruction, diagnostics *diagnostics) ([]function
 			if target, ok := directTarget(instruction); ok {
 				addStart(target, instruction.address)
 			}
-			if _, ok := byAddress[next]; ok {
+			if hasNext {
 				starts[next] = true
 			}
 			continue
@@ -166,34 +190,38 @@ func buildFunctions(decoded []instruction, diagnostics *diagnostics) ([]function
 			if target, ok := directTarget(instruction); ok {
 				addStart(target, instruction.address)
 			}
-			if _, ok := byAddress[next]; ok {
+			if hasNext {
 				starts[next] = true
 			}
 			continue
 		}
 		if instruction.inst.Op == x86asm.CALL {
 			if target, ok := directTarget(instruction); ok {
-				if _, exists := byAddress[target]; exists {
+				if hasDecodedAddress(decoded, target) {
 					starts[target] = true
 				}
 			}
 		}
-		if isTerminator(instruction) {
-			if _, ok := byAddress[next]; ok {
-				starts[next] = true
-			}
+		if isTerminator(instruction) && hasNext {
+			starts[next] = true
 		}
 	}
 
 	blocks := make([]block, 0, len(starts))
-	var current *block
-	for _, instruction := range decoded {
-		if starts[instruction.address] || current == nil {
-			blocks = append(blocks, block{start: instruction.address})
-			current = &blocks[len(blocks)-1]
+	segStart := 0
+	for index := range decoded {
+		if index > 0 && starts[decoded[index].address] {
+			blocks = append(blocks, block{
+				start:        decoded[segStart].address,
+				instructions: decoded[segStart:index:index],
+			})
+			segStart = index
 		}
-		current.instructions = append(current.instructions, instruction)
 	}
+	blocks = append(blocks, block{
+		start:        decoded[segStart].address,
+		instructions: decoded[segStart:len(decoded):len(decoded)],
+	})
 	blockIDs := make(map[uint64]core.BlockID, len(blocks))
 	for index := range blocks {
 		blockIDs[blocks[index].start] = core.BlockID(index + 1)
