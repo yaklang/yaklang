@@ -126,6 +126,17 @@ type Config struct {
 	// BeforeStream is invoked by LiftStream once headers/summaries are ready and
 	// right before writing the representation body.
 	BeforeStream func(w io.Writer, header StreamHeader) error
+	// Fast skips whole-program inter-procedural pre-pass in multi-batch LiftStream/Save.
+	Fast bool
+	// Progress receives periodic batch progress updates during LiftStream and Save.
+	Progress func(ProgressInfo)
+}
+
+// ProgressInfo reports batch progress during LiftStream or Save.
+type ProgressInfo struct {
+	Phase     string
+	Completed int
+	Total     int
 }
 
 // Option customizes Lift.
@@ -202,6 +213,17 @@ func WithBatchSize(n int) Option {
 // representation text in LiftStream.
 func WithBeforeStream(fn func(w io.Writer, header StreamHeader) error) Option {
 	return func(config *Config) { config.BeforeStream = fn }
+}
+
+// WithFast skips the Pass-1 whole-program inter-procedural summary in
+// multi-batch LiftStream and Save for lower latency on large binaries.
+func WithFast() Option {
+	return func(config *Config) { config.Fast = true }
+}
+
+// WithProgress registers a batch progress callback for LiftStream and Save.
+func WithProgress(fn func(ProgressInfo)) Option {
+	return func(config *Config) { config.Progress = fn }
 }
 
 // resolveFormat validates a forced format name against the register.
@@ -724,10 +746,12 @@ func pointerReader(artifact *core.Artifact) func(uint64, uint16) (uint64, bool) 
 		if delta+uint64(width) > section.FileSize {
 			return 0, false
 		}
-		data, err := artifact.Reader.Bytes(section.FileOffset+delta, uint64(width))
-		if err != nil || len(data) != width {
+		var raw [8]byte
+		n, err := artifact.Reader.ReadAt(raw[:width], int64(section.FileOffset+delta))
+		if (err != nil && err != io.EOF) || n != width {
 			return 0, false
 		}
+		data := raw[:width]
 		var value uint64
 		if artifact.Target.ByteOrder == core.BigEndian {
 			for _, b := range data {

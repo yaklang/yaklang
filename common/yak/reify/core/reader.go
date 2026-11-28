@@ -1,11 +1,116 @@
 package core
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
+	"sync"
 )
+
+const (
+	pageCacheShift  = 16
+	pageCacheSize   = 1 << pageCacheShift // 64 KiB pages
+	pageCacheMask   = pageCacheSize - 1
+	pageCacheShards = 16
+	pageCacheSlots  = 8 // max 8 MiB per open ByteReader
+)
+
+type pageSlot struct {
+	page  uint64
+	valid int
+	data  []byte
+}
+
+type pageShard struct {
+	mu    sync.Mutex
+	hand  int
+	slots [pageCacheSlots]pageSlot
+}
+
+type pageCache struct {
+	src      io.ReaderAt
+	rootSize uint64
+	shards   [pageCacheShards]pageShard
+}
+
+func newPageCache(src io.ReaderAt, size uint64) *pageCache {
+	return &pageCache{src: src, rootSize: size}
+}
+
+func (c *pageCache) readAt(p []byte, off uint64) (int, error) {
+	total := 0
+	for len(p) > 0 && off < c.rootSize {
+		pageIdx := off >> pageCacheShift
+		pageOff := int(off & pageCacheMask)
+		n, err := c.readPageSlice(p, pageIdx, pageOff)
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n == 0 {
+			return total, io.ErrUnexpectedEOF
+		}
+		p = p[n:]
+		off += uint64(n)
+	}
+	return total, nil
+}
+
+func (c *pageCache) readPageSlice(dst []byte, pageIdx uint64, pageOff int) (int, error) {
+	shard := &c.shards[pageIdx&(pageCacheShards-1)]
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+
+	for i := range shard.slots {
+		if shard.slots[i].valid > 0 && shard.slots[i].page == pageIdx {
+			if pageOff >= shard.slots[i].valid {
+				return 0, io.EOF
+			}
+			return copy(dst, shard.slots[i].data[pageOff:shard.slots[i].valid]), nil
+		}
+	}
+
+	victim := shard.hand
+	slot := &shard.slots[victim]
+	if slot.data == nil {
+		slot.data = make([]byte, pageCacheSize)
+	}
+	pageStart := pageIdx << pageCacheShift
+	expect := pageCacheSize
+	if rem := c.rootSize - pageStart; rem < uint64(expect) {
+		expect = int(rem)
+	}
+	rn, rerr := c.src.ReadAt(slot.data[:expect], int64(pageStart))
+	if rerr != nil && !(rerr == io.EOF && rn == expect) {
+		slot.valid = 0
+		copied := 0
+		if rn > pageOff {
+			copied = copy(dst, slot.data[pageOff:rn])
+		}
+		return copied, rerr
+	}
+	if rn < expect {
+		slot.valid = 0
+		copied := 0
+		if rn > pageOff {
+			copied = copy(dst, slot.data[pageOff:rn])
+		}
+		if rerr == nil {
+			rerr = io.ErrUnexpectedEOF
+		}
+		return copied, rerr
+	}
+
+	slot.page = pageIdx
+	slot.valid = rn
+	shard.hand = (victim + 1) % pageCacheSlots
+	if pageOff >= rn {
+		return 0, io.EOF
+	}
+	return copy(dst, slot.data[pageOff:rn]), nil
+}
 
 // ByteReader is the per-input byte view shared by loaders and parsers. It
 // bounds every access to the declared input size and applies one byte order to
@@ -18,6 +123,7 @@ type ByteReader struct {
 	size  uint64
 	order ByteOrder
 	owned bool
+	cache *pageCache
 }
 
 func NewByteReader(name string, src io.ReaderAt, size int64) (*ByteReader, error) {
@@ -27,7 +133,11 @@ func NewByteReader(name string, src io.ReaderAt, size int64) (*ByteReader, error
 	if size < 0 {
 		return nil, fmt.Errorf("byte reader size must be non-negative")
 	}
-	return &ByteReader{name: name, src: src, size: uint64(size), order: ByteOrderUnknown}, nil
+	var cache *pageCache
+	if _, inMem := src.(*bytes.Reader); !inMem && size >= 4096 {
+		cache = newPageCache(src, uint64(size))
+	}
+	return &ByteReader{name: name, src: src, size: uint64(size), order: ByteOrderUnknown, cache: cache}, nil
 }
 
 func (r *ByteReader) Name() string { return r.name }
@@ -96,6 +206,27 @@ func (r *ByteReader) Close() error {
 	return nil
 }
 
+func (r *ByteReader) readUnderlying(p []byte, absolute uint64) (int, error) {
+	if r.cache != nil && len(p) < pageCacheSize*2 {
+		return r.cache.readAt(p, absolute)
+	}
+	return r.src.ReadAt(p, int64(absolute))
+}
+
+func (r *ByteReader) readSmall(offset, size uint64, buf []byte) error {
+	if err := r.CheckRange(offset, size); err != nil {
+		return err
+	}
+	n, err := r.readUnderlying(buf[:int(size)], r.base+offset)
+	if err != nil && !(err == io.EOF && n == int(size)) {
+		return err
+	}
+	if n != int(size) {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
 // ReadAt implements io.ReaderAt with the declared size as a hard boundary.
 func (r *ByteReader) ReadAt(p []byte, off int64) (int, error) {
 	if r == nil {
@@ -110,16 +241,19 @@ func (r *ByteReader) ReadAt(p []byte, off int64) (int, error) {
 		}
 		return 0, io.EOF
 	}
+	if len(p) == 0 {
+		return 0, nil
+	}
 	absolute := r.base + uint64(off)
 	remain := r.size - uint64(off)
 	if uint64(len(p)) > remain {
-		n, err := r.src.ReadAt(p[:int(remain)], int64(absolute))
+		n, err := r.readUnderlying(p[:int(remain)], absolute)
 		if err == nil || err == io.EOF {
 			err = io.EOF
 		}
 		return n, err
 	}
-	n, err := r.src.ReadAt(p, int64(absolute))
+	n, err := r.readUnderlying(p, absolute)
 	if err == nil && n < len(p) {
 		err = io.ErrUnexpectedEOF
 	}
@@ -138,7 +272,7 @@ func (r *ByteReader) Bytes(offset, size uint64) ([]byte, error) {
 	if size == 0 {
 		return raw, nil
 	}
-	n, err := r.src.ReadAt(raw, int64(r.base+offset))
+	n, err := r.readUnderlying(raw, r.base+offset)
 	if err != nil && !(err == io.EOF && n == len(raw)) {
 		return nil, err
 	}
@@ -149,47 +283,47 @@ func (r *ByteReader) Bytes(offset, size uint64) ([]byte, error) {
 }
 
 func (r *ByteReader) Uint8(offset uint64) (uint8, error) {
-	raw, err := r.Bytes(offset, 1)
-	if err != nil {
+	var raw [1]byte
+	if err := r.readSmall(offset, 1, raw[:]); err != nil {
 		return 0, err
 	}
 	return raw[0], nil
 }
 
 func (r *ByteReader) Uint16(offset uint64) (uint16, error) {
-	raw, err := r.Bytes(offset, 2)
-	if err != nil {
+	var raw [2]byte
+	if err := r.readSmall(offset, 2, raw[:]); err != nil {
 		return 0, err
 	}
 	order, err := r.binaryOrder()
 	if err != nil {
 		return 0, err
 	}
-	return order.Uint16(raw), nil
+	return order.Uint16(raw[:]), nil
 }
 
 func (r *ByteReader) Uint32(offset uint64) (uint32, error) {
-	raw, err := r.Bytes(offset, 4)
-	if err != nil {
+	var raw [4]byte
+	if err := r.readSmall(offset, 4, raw[:]); err != nil {
 		return 0, err
 	}
 	order, err := r.binaryOrder()
 	if err != nil {
 		return 0, err
 	}
-	return order.Uint32(raw), nil
+	return order.Uint32(raw[:]), nil
 }
 
 func (r *ByteReader) Uint64(offset uint64) (uint64, error) {
-	raw, err := r.Bytes(offset, 8)
-	if err != nil {
+	var raw [8]byte
+	if err := r.readSmall(offset, 8, raw[:]); err != nil {
 		return 0, err
 	}
 	order, err := r.binaryOrder()
 	if err != nil {
 		return 0, err
 	}
-	return order.Uint64(raw), nil
+	return order.Uint64(raw[:]), nil
 }
 
 func (r *ByteReader) binaryOrder() (binary.ByteOrder, error) {

@@ -23,19 +23,22 @@ import (
 )
 
 const (
-	defaultStreamBatchSize     = 64
-	defaultStreamBatchMaxBytes = 128 << 10
-	defaultSSABatchSize        = 64
-	defaultSSABatchMaxBytes    = 32 << 10
-	defaultSaveBatchSize       = 256
-	defaultSaveBatchMaxBytes   = 256 << 10
-	heavyBatchBytesThreshold   = 64 << 10
-	defaultMaxWorkers          = 8
-	defaultSSAMaxWorkers       = 8
-	maxOrderedWindow           = 32
-	streamBufSize              = 256 * 1024
-	maxPooledBatchBufCap       = 4 << 20
-	largeProjectThreshold      = 16 << 20
+	defaultStreamBatchSize      = 64
+	defaultStreamBatchMaxBytes  = 128 << 10
+	defaultSSABatchSize         = 64
+	defaultSSABatchMaxBytes     = 32 << 10
+	defaultSummaryBatchSize     = 256
+	defaultSummaryBatchMaxBytes = 128 << 10
+	defaultSaveBatchSize        = 256
+	defaultSaveBatchMaxBytes    = 256 << 10
+	heavyBatchBytesThreshold    = 64 << 10
+	saveAuxFlushInterval        = 16
+	defaultMaxWorkers           = 8
+	defaultSSAMaxWorkers        = 8
+	maxOrderedWindow            = 32
+	streamBufSize               = 256 * 1024
+	maxPooledBatchBufCap        = 4 << 20
+	largeProjectThreshold       = 16 << 20
 )
 
 type funcBatch struct {
@@ -217,7 +220,10 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 		}
 		headerWritten = true
 		if settings.BeforeStream != nil {
-			return settings.BeforeStream(bw, header)
+			if err := settings.BeforeStream(bw, header); err != nil {
+				return err
+			}
+			return bw.Flush()
 		}
 		return nil
 	}
@@ -229,11 +235,11 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 
 	switch settings.Mode {
 	case ModeASM:
-		if err := streamASM(ctx, bw, emitHeader, artifact, boundaries, asmOptions, workers, settings.BatchSize, res); err != nil {
+		if err := streamASM(ctx, bw, emitHeader, artifact, boundaries, asmOptions, workers, settings.BatchSize, settings.Progress, res); err != nil {
 			return nil, err
 		}
 	case ModeLowIR:
-		if err := streamLowIR(ctx, bw, emitHeader, artifact, boundaries, asmOptions, workers, settings.BatchSize, res); err != nil {
+		if err := streamLowIR(ctx, bw, emitHeader, artifact, boundaries, asmOptions, workers, settings.BatchSize, settings.Progress, res); err != nil {
 			return nil, err
 		}
 	case ModeSSAIR, ModeSource:
@@ -299,9 +305,10 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	baseConvertOpts := buildBaseConvertOptions(artifact, settings, ModeSSAIR)
 
 	var summary *ssapass.ProgramSummary
-	if totalBatches > 1 && ssapass.HasInterproceduralPass(settings.SSAPasses) {
+	if !settings.Fast && totalBatches > 1 && ssapass.HasInterproceduralPass(settings.SSAPasses) {
+		summaryBatches := buildBatches(boundaries, settings.BatchSize, defaultSummaryBatchSize, defaultSummaryBatchMaxBytes)
 		var err error
-		summary, err = buildProgramSummary(ctx, artifact, boundaries, batches, asmOptions, baseConvertOpts, workers)
+		summary, err = buildProgramSummary(ctx, artifact, boundaries, summaryBatches, asmOptions, baseConvertOpts, workers, settings.Progress)
 		if err != nil {
 			return nil, err
 		}
@@ -438,11 +445,14 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 		program.Cache.FlushCompileUnit(unitKey)
 		program.Cache.FlushInstructionSaver()
 		program.ReleasePersistedOrdinaryValues()
-		program.Cache.FlushAuxSavers()
-		program.Cache.FlushInstructionSaver()
-		program.ReleasePersistedOrdinaryValues()
-		program.ReleaseSettledIndexes()
-		program.CheckMemoryPressure(b+1, totalBatches)
+		pressured := program.CheckMemoryPressure(b+1, totalBatches)
+		if pressured || (b+1)%saveAuxFlushInterval == 0 || b+1 == totalBatches {
+			program.Cache.FlushAuxSavers()
+			program.Cache.FlushInstructionSaver()
+			program.ReleasePersistedOrdinaryValues()
+			program.ReleaseSettledIndexes()
+		}
+		reportProgress(settings.Progress, "save", b+1, totalBatches)
 	}
 
 	if res.Functions == 0 {
@@ -458,7 +468,7 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	return res, nil
 }
 
-func streamASM(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, workers, explicitBatchSize int, res *StreamResult) error {
+func streamASM(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, workers, explicitBatchSize int, progress func(ProgressInfo), res *StreamResult) error {
 	batches := buildBatches(boundaries, explicitBatchSize, defaultStreamBatchSize, defaultStreamBatchMaxBytes)
 	type asmChunk struct {
 		text  string
@@ -474,7 +484,8 @@ func streamASM(ctx context.Context, w io.Writer, emitHeader func() error, artifa
 			}
 			return asmChunk{text: dis.Text, insts: dis.Instructions, diags: dis.Diagnostics}, nil
 		},
-		func(_ int, chunk asmChunk) error {
+		func(b int, chunk asmChunk) error {
+			reportProgress(progress, string(ModeASM), b+1, len(batches))
 			res.Instructions += chunk.insts
 			res.Diagnostics = append(res.Diagnostics, chunk.diags...)
 			if chunk.insts == 0 && res.Instructions == 0 && len(batches) == 1 {
@@ -496,7 +507,7 @@ func streamASM(ctx context.Context, w io.Writer, emitHeader func() error, artifa
 	return nil
 }
 
-func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, workers, explicitBatchSize int, res *StreamResult) error {
+func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, workers, explicitBatchSize int, progress func(ProgressInfo), res *StreamResult) error {
 	batches := buildBatches(boundaries, explicitBatchSize, defaultStreamBatchSize, defaultStreamBatchMaxBytes)
 	type lowirChunk struct {
 		header string
@@ -540,10 +551,11 @@ func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, arti
 			chunk.body = buf
 			return chunk, nil
 		},
-		func(_ int, chunk *lowirChunk) error {
+		func(b int, chunk *lowirChunk) error {
 			if chunk.body != nil {
 				defer releaseBatchBuf(chunk.body)
 			}
+			reportProgress(progress, string(ModeLowIR), b+1, len(batches))
 			res.Diagnostics = append(res.Diagnostics, chunk.diags...)
 			if chunk.funcs == 0 {
 				return nil
@@ -622,9 +634,18 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 	}
 
 	var summary *ssapass.ProgramSummary
-	if ssapass.HasInterproceduralPass(settings.SSAPasses) {
+	if !settings.Fast && ssapass.HasInterproceduralPass(settings.SSAPasses) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if totalBatches >= 4 {
+			if err := emitHeader(); err != nil {
+				return err
+			}
+		}
+		summaryBatches := buildBatches(boundaries, settings.BatchSize, defaultSummaryBatchSize, defaultSummaryBatchMaxBytes)
 		var err error
-		summary, err = buildProgramSummary(ctx, artifact, boundaries, batches, asmOptions, baseConvertOpts, workers)
+		summary, err = buildProgramSummary(ctx, artifact, boundaries, summaryBatches, asmOptions, baseConvertOpts, workers, settings.Progress)
 		if err != nil {
 			return err
 		}
@@ -727,10 +748,11 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 			chunk.body = buf
 			return chunk, nil
 		},
-		func(_ int, chunk *renderedBatch) error {
+		func(b int, chunk *renderedBatch) error {
 			if chunk.body != nil {
 				defer releaseBatchBuf(chunk.body)
 			}
+			reportProgress(settings.Progress, string(settings.Mode), b+1, totalBatches)
 			res.Diagnostics = append(res.Diagnostics, chunk.diagnostics...)
 			if settings.Mode == ModeSource {
 				res.Functions += chunk.srcFuncs
@@ -837,7 +859,7 @@ func startSavePrefetch(ctx context.Context, artifact *core.Artifact, boundaries 
 	return ready, stop
 }
 
-func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, batches []funcBatch, asmOptions []asm2lowir.Option, baseConvertOpts []lowir2ssa.Option, workers int) (*ssapass.ProgramSummary, error) {
+func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, batches []funcBatch, asmOptions []asm2lowir.Option, baseConvertOpts []lowir2ssa.Option, workers int, progress func(ProgressInfo)) (*ssapass.ProgramSummary, error) {
 	if len(batches) == 0 {
 		summary := ssapass.NewProgramSummary()
 		summary.Finalize()
@@ -864,6 +886,7 @@ func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundarie
 	}
 
 	summary := ssapass.NewProgramSummary()
+	completedCount := 0
 	var mu sync.Mutex
 	var errOnce sync.Once
 	var firstErr error
@@ -904,6 +927,10 @@ func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundarie
 					if isHeavy {
 						<-heavySem
 					}
+					mu.Lock()
+					completedCount++
+					reportProgress(progress, "summary", completedCount, len(batches))
+					mu.Unlock()
 					continue
 				}
 				conv, err := lowir2ssa.Convert(runCtx, parsed.IR, baseConvertOpts...)
@@ -923,6 +950,8 @@ func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundarie
 				}
 				mu.Lock()
 				summary.Merge(local)
+				completedCount++
+				reportProgress(progress, "summary", completedCount, len(batches))
 				mu.Unlock()
 			}
 		}()
@@ -1098,13 +1127,21 @@ func resolveWorkers(workers, maxDefault int) int {
 		return workers
 	}
 	n := runtime.GOMAXPROCS(0)
-	if n < 1 {
-		return 1
+	auto := (n * 3) / 4
+	if auto < 1 {
+		auto = 1
 	}
-	if n > maxDefault {
+	if auto > maxDefault {
 		return maxDefault
 	}
-	return n
+	return auto
+}
+
+func reportProgress(cb func(ProgressInfo), phase string, completed, total int) {
+	if cb == nil {
+		return
+	}
+	cb(ProgressInfo{Phase: phase, Completed: completed, Total: total})
 }
 
 func languageLimitDiagnostics(artifact *core.Artifact) []core.Diagnostic {
