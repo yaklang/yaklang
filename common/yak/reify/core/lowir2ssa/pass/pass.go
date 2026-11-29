@@ -11,6 +11,7 @@ import (
 // disagree about a spelling.
 const (
 	PassRemoveCanary     = "remove-canary"
+	PassCleanRuntimeCFG  = "clean-runtime-cfg"
 	PassFoldConstants    = "fold-constants"
 	PassDuplicateReturns = "duplicate-return-blocks"
 	PassRemoveStackFrame = "remove-stackframe"
@@ -89,6 +90,10 @@ func init() {
 		RemoveStackCanary(function, facts)
 		return nil
 	}})
+	Register(Pass{Name: PassCleanRuntimeCFG, Description: "remove runtime morestack guards and noreturn fallthroughs", Apply: func(function *core.Function, facts core.ArchFacts) error {
+		CleanRuntimeCFG(function, facts)
+		return nil
+	}})
 	Register(Pass{Name: PassFoldConstants, Description: "fold arithmetic on constants", Apply: func(function *core.Function, _ core.ArchFacts) error {
 		FoldConstants(function)
 		return nil
@@ -125,5 +130,5 @@ func init() {
 
 // DefaultNames returns the default LowIR pass pipeline.
 func DefaultNames() []string {
-	return []string{PassFoldConstants, PassRemoveCanary, PassDuplicateReturns, PassRemoveStackFrame, PassFoldReturnTails, PassDropUnreachable, PassSplitSelect, PassReversePostorder}
+	return []string{PassFoldConstants, PassRemoveCanary, PassCleanRuntimeCFG, PassDuplicateReturns, PassRemoveStackFrame, PassFoldReturnTails, PassDropUnreachable, PassSplitSelect, PassReversePostorder}
 }
