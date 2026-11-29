@@ -207,9 +207,9 @@ func pgSteps(namespace string) []queryStep {
 			{"ir_codes", "by_expression", true, false, "btree", true, true, "CREATE UNIQUE INDEX expression", "id > 0", "lower(name)", int64(2), nil, "lower(name)", true},
 			{"ir_codes", "by_expression", true, false, "btree", true, true, "CREATE UNIQUE INDEX expression", "id > 0", "lower(name)", int64(1), "id", "id DESC", true},
 		}},
-		{match: "SELECT t.relname,k.conname", columns: 9, values: [][]driver.Value{
-			{"ir_codes", "pk", "p", "PRIMARY KEY (id, name)", true, false, false, int64(2), "name"},
-			{"ir_codes", "pk", "p", "PRIMARY KEY (id, name)", true, false, false, int64(1), "id"},
+		{match: "SELECT t.relname,k.conname", columns: 10, values: [][]driver.Value{
+			{"ir_codes", "pk", "p", "PRIMARY KEY (id, name)", true, false, false, int64(2), "name", int64(2)},
+			{"ir_codes", "pk", "p", "PRIMARY KEY (id, name)", true, false, false, int64(1), "id", int64(1)},
 		}},
 	}
 }
@@ -275,7 +275,7 @@ func TestInspectPostgresPhysicalCatalogAndCanonicalOrder(t *testing.T) {
 	if !index.Unique || !*index.Valid || !*index.Ready || index.Parts[0].Position != 1 || index.Parts[1].Column != nil || *index.Parts[1].SQL != "lower(name)" || *index.Predicate != "id > 0" {
 		t.Fatal("index semantics lost")
 	}
-	if table.Constraints[0].Columns[0].Name != "id" || *table.Constraints[0].Deferrable {
+	if table.Constraints[0].Columns[0].Name == nil || *table.Constraints[0].Columns[0].Name != "id" || *table.Constraints[0].Deferrable {
 		t.Fatal("ordered constraint semantics lost")
 	}
 	if snapshot.Consistency != "unguarded_multi_statement_observation" || snapshot.Visibility != "catalog_visibility_not_qualified" {
@@ -297,6 +297,53 @@ func TestInspectPostgresPhysicalCatalogAndCanonicalOrder(t *testing.T) {
 	b, _ := json.Marshal(snapshot2)
 	if string(a) != string(b) {
 		t.Fatal("equivalent catalog facts did not serialize canonically")
+	}
+}
+
+func TestInspectPostgresExclusionExpressionsPreserveOrder(t *testing.T) {
+	steps := pgSteps("public")
+	definition := "EXCLUDE USING gist (id WITH =, (id + 1) WITH =)"
+	steps[4].values = [][]driver.Value{
+		{"ir_codes", "exclude_expression", "x", definition, true, false, false, int64(2), nil, int64(0)},
+		{"ir_codes", "exclude_expression", "x", definition, true, false, false, int64(1), "id", int64(1)},
+	}
+	db, state := recordDB(t, steps)
+	snapshot, err := Inspect(context.Background(), db, Postgres, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRecording(t, state)
+	constraint := findTable(t, snapshot, "ir_codes").Constraints[0]
+	if constraint.Definition == nil || *constraint.Definition != definition || len(constraint.Columns) != 2 ||
+		constraint.Columns[0].Position != 1 || constraint.Columns[0].Name == nil || *constraint.Columns[0].Name != "id" ||
+		constraint.Columns[1].Position != 2 || constraint.Columns[1].Name != nil {
+		t.Fatalf("exclusion expression or key order lost: %+v", constraint)
+	}
+}
+
+func TestInspectPostgresRejectsBrokenConstraintReferences(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		attribute driver.Value
+		column    driver.Value
+	}{
+		{"ordinary_missing_column", "p", int64(1), nil},
+		{"non_exclusion_expression", "p", int64(0), nil},
+		{"expression_with_column", "x", int64(0), "id"},
+		{"missing_attribute", "x", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := pgSteps("public")
+			steps[4].values = [][]driver.Value{{"ir_codes", "broken", tc.kind, "constraint", true, false, false, int64(1), tc.column, tc.attribute}}
+			db, state := recordDB(t, steps)
+			snapshot, err := Inspect(context.Background(), db, Postgres, "public")
+			requireCode(t, err, InvalidCatalog)
+			if snapshot != nil || db.Stats().InUse != 0 {
+				t.Fatal("broken reference retained partial facts or pinned connection")
+			}
+			checkRecording(t, state)
+		})
 	}
 }
 

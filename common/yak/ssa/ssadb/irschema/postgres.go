@@ -125,7 +125,7 @@ WHERE n.nspname=$1 AND t.relname IN `+in, args, func(rows *sql.Rows) error {
 	}
 	return c.rows("postgres.constraints", `SELECT t.relname,k.conname,k.contype::text,
 pg_catalog.pg_get_constraintdef(k.oid,true),k.convalidated,k.condeferrable,k.condeferred,
-p.position,a.attname
+p.position,a.attname,p.attnum
 FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class t ON t.oid=k.conrelid
 JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
 LEFT JOIN LATERAL pg_catalog.unnest(k.conkey) WITH ORDINALITY p(attnum,position) ON true
@@ -134,9 +134,9 @@ WHERE n.nspname=$1 AND t.relname IN `+in, args, func(rows *sql.Rows) error {
 		var tableName, definition string
 		var constraint Constraint
 		var validated, deferrable, deferred bool
-		var position sql.NullInt64
+		var position, attribute sql.NullInt64
 		var column sql.NullString
-		if err := rows.Scan(&tableName, &constraint.Name, &constraint.Type, &definition, &validated, &deferrable, &deferred, &position, &column); err != nil {
+		if err := rows.Scan(&tableName, &constraint.Name, &constraint.Type, &definition, &validated, &deferrable, &deferred, &position, &column, &attribute); err != nil {
 			return err
 		}
 		if err := c.metadata("postgres.constraints", tableName, constraint.Name, constraint.Type, definition, column.String); err != nil {
@@ -145,11 +145,19 @@ WHERE n.nspname=$1 AND t.relname IN `+in, args, func(rows *sql.Rows) error {
 		constraint.Definition, constraint.Validated = pointer(definition), pointer(validated)
 		constraint.Deferrable, constraint.InitiallyDeferred = pointer(deferrable), pointer(deferred)
 		var key *KeyColumn
-		if position.Valid != column.Valid || (position.Valid && (position.Int64 < 1 || position.Int64 > maxRowsPerQuery)) {
+		if position.Valid != attribute.Valid || (!position.Valid && column.Valid) {
 			return failure(InvalidCatalog, "postgres.constraints")
 		}
 		if position.Valid {
-			key = &KeyColumn{Position: int(position.Int64), Name: column.String}
+			// PostgreSQL records expression EXCLUDE elements as conkey=0.
+			// A missing name for an ordinary attribute still indicates a broken
+			// catalog reference, rather than an expression observation.
+			if position.Int64 < 1 || position.Int64 > maxRowsPerQuery || attribute.Int64 < 0 ||
+				(attribute.Int64 == 0 && (constraint.Type != "x" || column.Valid)) ||
+				(attribute.Int64 > 0 && (!column.Valid || column.String == "")) {
+				return failure(InvalidCatalog, "postgres.constraints")
+			}
+			key = &KeyColumn{Position: int(position.Int64), Name: nullableText(column)}
 		}
 		return c.constraint(tableName, constraint, key, "postgres.constraints")
 	})
