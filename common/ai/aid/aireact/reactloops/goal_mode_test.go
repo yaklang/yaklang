@@ -3,10 +3,12 @@ package reactloops
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/utils/omap"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 // registerFinishAndAnswer installs the finish + directly_answer actions on a
@@ -231,4 +233,31 @@ func TestWorkActionDuringGoalAcceptanceReturnsToNormalMode(t *testing.T) {
 	require.False(t, terminated)
 	require.True(t, op.IsContinued())
 	require.Equal(t, aicommon.LoopPromptModeGoalAcceptance, loop.promptMode)
+}
+
+// TestShouldBlockFinishByDeadlineUsesTaskWindow locks the decoupling: the time
+// gate reads the loop task's own window, not a session-level Config deadline.
+func TestShouldBlockFinishByDeadlineUsesTaskWindow(t *testing.T) {
+	loop, _, cfg, task := newTodoGateTestLoop(t, nil)
+	cfg.enableGoalMode = true
+
+	require.False(t, loop.ShouldBlockFinishByDeadline(), "a task without a window must not be gated")
+
+	carrier, ok := task.(aicommon.GoalTimeWindowCarrier)
+	require.True(t, ok)
+	window := aicommon.NewGoalTimeWindow(task.GetId(), true)
+	window.Start(time.Now(), int64(time.Hour/time.Second), aicommon.GoalWindowSourceDeclared)
+	carrier.SetGoalTimeWindow(window)
+	require.True(t, loop.ShouldBlockFinishByDeadline())
+
+	changed, err := window.ApplyPatch(&ypb.AIGoalTimePatch{
+		Action:       ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE,
+		DeadlineUnix: time.Now().Add(-time.Minute).Unix(),
+	}, 3600, time.Now())
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.False(t, loop.ShouldBlockFinishByDeadline(), "an expired task window must stop blocking finish")
+
+	loop.Set(SubAgentDepthLoopVar, 1)
+	require.False(t, loop.ShouldBlockFinishByDeadline(), "a sub-agent must never be gated")
 }
