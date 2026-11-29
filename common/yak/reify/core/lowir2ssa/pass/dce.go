@@ -36,6 +36,33 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 	}
 
 	nBlocks := len(function.Blocks)
+	totalInsts := 0
+	maxVal := core.ValueID(0)
+	hasFlagsWrite := false
+	for i := range function.Blocks {
+		insts := function.Blocks[i].Instructions
+		totalInsts += len(insts)
+		for j := range insts {
+			inst := insts[j]
+			if !hasFlagsWrite && writesFlags(inst, isFlagsReg) {
+				hasFlagsWrite = true
+			}
+			for _, res := range inst.Results {
+				if res.ID > maxVal {
+					maxVal = res.ID
+				}
+			}
+			for _, op := range inst.Operands {
+				if op.Kind == core.OperandValue && op.Value > maxVal {
+					maxVal = op.Value
+				}
+			}
+		}
+	}
+	if !hasFlagsWrite {
+		return 0
+	}
+
 	blockIdx := make(map[core.BlockID]int, nBlocks)
 	for i, b := range function.Blocks {
 		blockIdx[b.ID] = i
@@ -94,10 +121,14 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 	}
 
 	// Pass 1: mark dead flag-register writes and count surviving uses of ValueIDs.
+	deadBuf := make([]bool, totalInsts)
 	dead := make([][]bool, nBlocks)
-	uses := make(map[core.ValueID]int)
+	offset := 0
+	uses := make([]int32, int(maxVal)+1)
 	for i, b := range function.Blocks {
-		dead[i] = make([]bool, len(b.Instructions))
+		nInst := len(b.Instructions)
+		dead[i] = deadBuf[offset : offset+nInst]
+		offset += nInst
 		live := liveOut[i]
 		for j := len(b.Instructions) - 1; j >= 0; j-- {
 			inst := b.Instructions[j]
@@ -117,7 +148,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 				continue
 			}
 			for _, op := range inst.Operands {
-				if op.Kind == core.OperandValue && op.Value != 0 {
+				if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
 					uses[op.Value]++
 				}
 			}
@@ -130,13 +161,13 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		changed = false
 		for i, b := range function.Blocks {
 			for j, inst := range b.Instructions {
-				if dead[i][j] || !isDeadFlagIntrinsic(inst, uses) {
+				if dead[i][j] || !isDeadFlagIntrinsic(inst, uses, maxVal) {
 					continue
 				}
 				dead[i][j] = true
 				changed = true
 				for _, op := range inst.Operands {
-					if op.Kind == core.OperandValue && op.Value != 0 {
+					if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
 						uses[op.Value]--
 					}
 				}
@@ -201,7 +232,7 @@ func readsFlags(inst core.Instruction, isFlagsReg func(string) bool) bool {
 	return false
 }
 
-func isDeadFlagIntrinsic(inst core.Instruction, uses map[core.ValueID]int) bool {
+func isDeadFlagIntrinsic(inst core.Instruction, uses []int32, maxVal core.ValueID) bool {
 	if inst.Kind != core.OpIntrinsic || len(inst.Results) != 1 {
 		return false
 	}
@@ -211,5 +242,9 @@ func isDeadFlagIntrinsic(inst core.Instruction, uses map[core.ValueID]int) bool 
 	if !strings.HasPrefix(inst.Operands[0].Name, core.FlagsIntrinsicPrefix) {
 		return false
 	}
-	return uses[inst.Results[0].ID] <= 0
+	id := inst.Results[0].ID
+	if id <= 0 || id > maxVal {
+		return true
+	}
+	return uses[id] <= 0
 }

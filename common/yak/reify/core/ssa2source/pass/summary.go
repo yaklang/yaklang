@@ -357,8 +357,8 @@ func (s *ProgramSummary) trimInternalCallsOn(functions []*ssa.Function) {
 		if !ok {
 			return
 		}
-		if arity > 6 {
-			arity = 6
+		if arity < 0 {
+			arity = 0
 		}
 		if len(call.Args) > arity {
 			call.Args = call.Args[:arity]
@@ -520,6 +520,9 @@ func applyFunctionDefineOn(functions []*ssa.Function) {
 	eachCallInFunctions(functions, func(_ *ssa.Function, call *ssa.Call) {
 		definition, ok := definitionForCall(call)
 		if !ok {
+			if isKnownVoidRuntimeSymbol(internalCallName(call)) {
+				call.SetType(ssa.CreateNullType())
+			}
 			return
 		}
 		call.SetType(ssaType(definition.Return))
