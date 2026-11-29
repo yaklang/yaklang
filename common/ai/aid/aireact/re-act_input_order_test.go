@@ -45,6 +45,7 @@ func TestSendInputEventAndWaitAcceptedAppliesAgentPolicySynchronously(t *testing
 
 	cfg := aicommon.NewConfig(ctx)
 	react := &ReAct{config: cfg}
+	cfg.RefreshGoalDeadlineForTask()
 	deadline := time.Now().Add(time.Hour).Unix()
 
 	err := react.SendInputEventAndWaitAccepted(&ypb.AIInputEvent{
@@ -194,6 +195,7 @@ func TestReActStrategyHotpatchKeepsGoalTimePatchDeadline(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(runtime.WaitLifecycleStopped)
+	runtime.config.RefreshGoalDeadlineForTask()
 
 	patchedDeadline := time.Now().Add(10 * time.Minute).Unix()
 	in <- &ypb.AIInputEvent{

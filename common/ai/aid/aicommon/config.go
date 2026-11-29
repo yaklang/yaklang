@@ -391,13 +391,10 @@ type Config struct {
 	GoalMinIterations      int64
 	GoalDurationSeconds    int64  // Declared goal window length in seconds; -1 = never auto-finish, 0 = disabled
 	GoalAcceptanceCriteria string // Goal mode acceptance criteria; non-empty enables one main-model review turn
-	// GoalDeadline is the runtime state of the current task's goal window:
-	// zero means the time gate is closed, the far-future sentinel from
-	// computeGoalDeadline(-1) means never ending, anything else is a finite
-	// deadline. GoalTimePatch may read GoalDurationSeconds but only ever writes
-	// this field, so a runtime command can never rewrite declared config.
-	GoalDeadline             time.Time
-	goalTimeRevision         uint64
+	// goalTime owns the task-scoped goal time windows. The deadline itself is
+	// stored on each AIStatefulTaskBase; Config only keeps the declared policy
+	// and routes imperative commands to the owning task.
+	goalTime                 *GoalTimeManager
 	agentPolicyRevision      uint64
 	agentPolicyEmitHandler   func()
 	agentPolicyHotpatchMu    sync.Mutex

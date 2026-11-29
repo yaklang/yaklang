@@ -1,6 +1,7 @@
 package aicommon
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 func (c *Config) GetTimeline() *Timeline {
@@ -190,14 +192,36 @@ func (c *Config) GetGoalDurationSeconds() int64 {
 
 // GoalTimeState is the authoritative runtime goal-time view exposed to clients.
 // DurationSeconds returns the declared config value as-is; runtime commands only
-// move GoalDeadline, so clients read Started plus DeadlineUnix to render the
-// current window.
+// move the main task's window, so clients read Started plus DeadlineUnix to
+// render the current window.
 type GoalTimeState struct {
 	Revision        uint64
+	TaskID          string
+	Active          bool
 	Started         bool
 	NeverEnding     bool
 	DurationSeconds int64
+	StartedAtUnix   int64
 	DeadlineUnix    int64
+	Source          string
+}
+
+func (c *Config) goalTimeManagerLocked() *GoalTimeManager {
+	if c.goalTime == nil {
+		c.goalTime = NewGoalTimeManager()
+	}
+	return c.goalTime
+}
+
+// GoalTimeManager returns the session goal-time manager that routes imperative
+// commands to task-owned windows.
+func (c *Config) GoalTimeManager() *GoalTimeManager {
+	if c == nil {
+		return nil
+	}
+	c.m.Lock()
+	defer c.m.Unlock()
+	return c.goalTimeManagerLocked()
 }
 
 func (c *Config) GetGoalTimeState() GoalTimeState {
@@ -206,23 +230,13 @@ func (c *Config) GetGoalTimeState() GoalTimeState {
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
-
-	state := GoalTimeState{
-		Revision:        c.goalTimeRevision,
-		Started:         !c.GoalDeadline.IsZero(),
-		NeverEnding:     c.GoalDurationSeconds == -1,
-		DurationSeconds: c.GoalDurationSeconds,
-	}
-	if !state.Started || state.NeverEnding {
-		return state
-	}
-	state.DeadlineUnix = c.GoalDeadline.Unix()
-	return state
+	return c.goalTimeManagerLocked().State(c.GoalDurationSeconds)
 }
 
 // setGoalDurationSeconds replaces the declared window length. It deliberately
-// does not materialize a deadline: a window belongs to a task, so only
-// RefreshGoalDeadlineForTask (task start) and GoalTimePatch may set it.
+// does not materialize a deadline for a positive value: a countdown belongs to
+// a task, so it is opened at task start. Mode changes (0 and -1) still apply to
+// the main task's window immediately, preserving the historical contract.
 func (c *Config) setGoalDurationSeconds(seconds int64) {
 	if c == nil {
 		return
@@ -231,9 +245,11 @@ func (c *Config) setGoalDurationSeconds(seconds int64) {
 		c.m = new(sync.Mutex)
 	}
 	c.m.Lock()
-	changed := applyDeclaredGoalDuration(&c.GoalDurationSeconds, &c.GoalDeadline, seconds)
+	previous := c.GoalDurationSeconds
+	changed := previous != seconds
+	c.GoalDurationSeconds = seconds
 	if changed {
-		c.goalTimeRevision++
+		c.goalTimeManagerLocked().ApplyDeclaredDuration(previous, seconds)
 	}
 	c.m.Unlock()
 	if changed {
@@ -241,9 +257,9 @@ func (c *Config) setGoalDurationSeconds(seconds int64) {
 	}
 }
 
-// RefreshGoalDeadlineForTask restarts the goal time window for a new top-level
-// task from the declared duration. This is the only place, besides
-// GoalTimePatch, that materializes a deadline.
+// RefreshGoalDeadlineForTask restarts a detached main window from the declared
+// duration. It is retained for legacy callers and tests; task execution uses
+// BeginGoalTimeForTask so the window is owned by the task itself.
 func (c *Config) RefreshGoalDeadlineForTask() bool {
 	if c == nil {
 		return false
@@ -252,11 +268,28 @@ func (c *Config) RefreshGoalDeadlineForTask() bool {
 		c.m = new(sync.Mutex)
 	}
 	c.m.Lock()
-	deadline := computeGoalDeadline(time.Now(), c.GoalDurationSeconds)
-	changed := !c.GoalDeadline.Equal(deadline)
-	c.GoalDeadline = deadline
+	changed := c.goalTimeManagerLocked().RefreshMain(c.GoalDurationSeconds, time.Now())
+	c.m.Unlock()
 	if changed {
-		c.goalTimeRevision++
+		c.notifyAgentPolicySnapshotEmit()
+	}
+	return changed
+}
+
+// BeginGoalTimeForTask creates (or reuses) the goal time window owned by task.
+// Only a main task is exposed through snapshot/SimpleInfoMap; secondary tasks
+// are still registered so a GoalTimePatch can address them by TaskId.
+func (c *Config) BeginGoalTimeForTask(task AIStatefulTask, main bool) bool {
+	if c == nil || task == nil {
+		return false
+	}
+	if c.m == nil {
+		c.m = new(sync.Mutex)
+	}
+	c.m.Lock()
+	window, changed := c.goalTimeManagerLocked().RegisterTask(task.GetId(), main, c.GoalDurationSeconds, time.Now())
+	if carrier, ok := task.(GoalTimeWindowCarrier); ok {
+		carrier.SetGoalTimeWindow(window)
 	}
 	c.m.Unlock()
 	if changed {
@@ -265,25 +298,36 @@ func (c *Config) RefreshGoalDeadlineForTask() bool {
 	return changed
 }
 
-// applyDeclaredGoalDuration replaces the declared window length. A positive
-// length never materializes a deadline: a countdown belongs to a task, so it is
-// opened at task start. Mode changes still apply immediately, because turning
-// the gate off must stop blocking finish now and never-ending must stop
-// counting down now.
-func applyDeclaredGoalDuration(duration *int64, deadline *time.Time, seconds int64) bool {
-	if *duration == seconds {
-		return false
+// EndGoalTimeForTask removes the task's window. The deadline disappears with
+// the task; no other task inherits it.
+func (c *Config) EndGoalTimeForTask(task AIStatefulTask) {
+	if c == nil || task == nil {
+		return
 	}
-	*duration = seconds
-	switch seconds {
-	case 0:
-		*deadline = time.Time{}
-	case -1:
-		if !deadline.IsZero() {
-			*deadline = goalNeverEndingDeadline
-		}
+	if c.m == nil {
+		c.m = new(sync.Mutex)
 	}
-	return true
+	c.m.Lock()
+	defer c.m.Unlock()
+	c.goalTimeManagerLocked().Unregister(task.GetId())
+}
+
+// EndGoalTimeForTaskIfSecondary removes a finished secondary task's window
+// without touching the main task's window.
+func (c *Config) EndGoalTimeForTaskIfSecondary(task AIStatefulTask) {
+	if c == nil || task == nil {
+		return
+	}
+	if c.m == nil {
+		c.m = new(sync.Mutex)
+	}
+	c.m.Lock()
+	defer c.m.Unlock()
+	manager := c.goalTimeManagerLocked()
+	if main := manager.MainWindow(); main != nil && main.TaskID() == task.GetId() {
+		return
+	}
+	manager.Unregister(task.GetId())
 }
 
 func (c *Config) GetGoalAcceptanceCriteria() string {
@@ -295,20 +339,20 @@ func (c *Config) GetGoalAcceptanceCriteria() string {
 	return c.GoalAcceptanceCriteria
 }
 
-// GetGoalDeadline returns the computed deadline for the goal time window.
-// Returns the zero time if the time window has not been started or is disabled.
+// GetGoalDeadline returns the main task's current deadline. Returns the zero
+// time when no main task owns a window.
 func (c *Config) GetGoalDeadline() time.Time {
 	if c == nil {
 		return time.Time{}
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
-	return c.GoalDeadline
+	return c.goalTimeManagerLocked().MainDeadline()
 }
 
-// StartGoalDeadline initializes a missing deadline for legacy callers that set
-// GoalDurationSeconds directly. Task start goes through
-// RefreshGoalDeadlineForTask; finish checks must not start or extend the window.
+// StartGoalDeadline initializes a missing detached main deadline for legacy
+// callers that set GoalDurationSeconds directly. Task start goes through
+// BeginGoalTimeForTask; finish checks must not start or extend the window.
 func (c *Config) StartGoalDeadline() {
 	if c == nil {
 		return
@@ -318,14 +362,28 @@ func (c *Config) StartGoalDeadline() {
 		c.m.Unlock()
 		return
 	}
-	if !c.GoalDeadline.IsZero() {
-		c.m.Unlock()
-		return // already started
-	}
-	c.GoalDeadline = computeGoalDeadline(time.Now(), c.GoalDurationSeconds)
-	c.goalTimeRevision++
+	manager := c.goalTimeManagerLocked()
+	changed := manager.StartMain(c.GoalDurationSeconds, time.Now())
 	c.m.Unlock()
-	c.notifyAgentPolicySnapshotEmit()
+	if changed {
+		c.notifyAgentPolicySnapshotEmit()
+	}
+}
+
+// ApplyGoalTimePatch applies an imperative command to one task's window. An
+// empty taskID targets the main task only; a non-empty taskID targets exactly
+// that active task. There is no all-task or next-task fallback.
+func (c *Config) ApplyGoalTimePatch(taskID string, patch *ypb.AIGoalTimePatch) error {
+	if c == nil {
+		return fmt.Errorf("goal time config is nil")
+	}
+	if patch == nil {
+		return fmt.Errorf("goal time patch is nil")
+	}
+	c.m.Lock()
+	defer c.m.Unlock()
+	_, err := c.goalTimeManagerLocked().ApplyPatch(taskID, patch, c.GoalDurationSeconds, time.Now())
+	return err
 }
 
 // goalNeverEndingDeadline is the far-future sentinel that represents an open
@@ -347,16 +405,14 @@ func isGoalNeverEndingDeadline(deadline time.Time) bool {
 	return !deadline.IsZero() && deadline.Equal(goalNeverEndingDeadline)
 }
 
-// IsGoalDeadlinePassed reports whether the goal time window has elapsed.
-// Returns false if the deadline has not been started or is disabled.
+// IsGoalDeadlinePassed reports whether the main task's goal time window has
+// elapsed. Returns false if the window has not been started or is disabled.
 func (c *Config) IsGoalDeadlinePassed() bool {
 	if c == nil {
 		return false
 	}
-	c.m.Lock()
-	deadline := c.GoalDeadline
-	c.m.Unlock()
-	if deadline.IsZero() {
+	deadline := c.GetGoalDeadline()
+	if deadline.IsZero() || isGoalNeverEndingDeadline(deadline) {
 		return false
 	}
 	return time.Now().After(deadline)

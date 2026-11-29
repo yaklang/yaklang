@@ -203,6 +203,11 @@ type AIStatefulTaskBase struct {
 	taskKind AITaskKind
 	// recoveryData carries recovery-specific parameters when taskKind == AITaskKind_Recovery.
 	recoveryData *RecoveryTaskData
+
+	// goalTimeWindow is the task-scoped goal deadline. It is created when the
+	// task starts executing and only lives as long as the task does.
+	goalTimeWindowMu sync.Mutex
+	goalTimeWindow   *GoalTimeWindow
 }
 
 func (s *AIStatefulTaskBase) GetFocusMode() string {
@@ -643,6 +648,24 @@ func (s *AIStatefulTaskBase) SetRecoveryData(data *RecoveryTaskData) {
 		return
 	}
 	s.recoveryData = data
+}
+
+func (s *AIStatefulTaskBase) GetGoalTimeWindow() *GoalTimeWindow {
+	if s == nil {
+		return nil
+	}
+	s.goalTimeWindowMu.Lock()
+	defer s.goalTimeWindowMu.Unlock()
+	return s.goalTimeWindow
+}
+
+func (s *AIStatefulTaskBase) SetGoalTimeWindow(window *GoalTimeWindow) {
+	if s == nil {
+		return
+	}
+	s.goalTimeWindowMu.Lock()
+	s.goalTimeWindow = window
+	s.goalTimeWindowMu.Unlock()
 }
 
 func (s *AIStatefulTaskBase) IsFinished() bool {

@@ -140,6 +140,7 @@ func TestGoalTimeModeSwitchToCriteriaClearsTimeWindow(t *testing.T) {
 // duration, so the patched deadline survives until the next task start.
 func TestExecutionStrategyKeepsPatchUntilNextTaskStart(t *testing.T) {
 	c := NewTestConfig(context.Background())
+	c.RefreshGoalDeadlineForTask()
 	patchedDeadline := time.Now().Add(10 * time.Minute).Unix()
 	require.NoError(t, c.DispatchHotPatch(&ypb.AIInputEvent{
 		IsConfigHotpatch: true,
