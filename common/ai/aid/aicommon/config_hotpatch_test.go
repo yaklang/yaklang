@@ -583,6 +583,7 @@ func TestHotPatch_ExecutionStrategyAppliesGoalTimePatchInOneDispatch(t *testing.
 		c.HotPatchBroadcaster.Unsubscribe(propagated)
 	})
 
+	c.RefreshGoalDeadlineForTask()
 	deadline := time.Now().Add(30 * time.Minute).Unix()
 	c.EventInputChan.SafeFeed(&ypb.AIInputEvent{
 		IsConfigHotpatch: true,
@@ -646,6 +647,7 @@ func TestHotPatch_ExecutionStrategySyncSeesCombinedPolicyState(t *testing.T) {
 	})
 	c.StartEventLoop(ctx)
 
+	c.RefreshGoalDeadlineForTask()
 	deadline := time.Now().Add(2 * time.Hour).Unix()
 	c.EventInputChan.SafeFeed(&ypb.AIInputEvent{
 		IsConfigHotpatch: true,
@@ -683,9 +685,9 @@ func TestHotPatch_ExecutionStrategySyncSeesCombinedPolicyState(t *testing.T) {
 func TestGoalTimePatch_SupportsExplicitActionsWithoutOneof(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(120)(c))
-	// No task has started yet, so EXTEND has to reopen the window from the
-	// declared length plus the requested extension.
-	require.True(t, c.GetGoalDeadline().IsZero())
+	// A legacy detached main window is the only patch target when no task has
+	// started yet.
+	require.True(t, c.RefreshGoalDeadlineForTask())
 	extendStartedAt := time.Now()
 
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
@@ -727,9 +729,7 @@ func TestGoalTimePatch_SupportsExplicitActionsWithoutOneof(t *testing.T) {
 func TestGoalTimePatch_ExtendingExpiredDeadlineReopensFromNow(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(60)(c))
-	c.m.Lock()
-	c.GoalDeadline = time.Now().Add(-time.Minute)
-	c.m.Unlock()
+	setTestGoalDeadline(t, c, time.Now().Add(-time.Minute))
 
 	startedAt := time.Now()
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
@@ -742,6 +742,7 @@ func TestGoalTimePatch_ExtendingExpiredDeadlineReopensFromNow(t *testing.T) {
 func TestGoalTimePatch_SetDeadlineEnablesDisabledWindow(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.Zero(t, c.GetGoalDurationSeconds())
+	require.False(t, c.RefreshGoalDeadlineForTask())
 
 	target := time.Now().Add(2 * time.Minute)
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/yaklang/yaklang/common/consts"
 
@@ -109,6 +108,8 @@ func (c *Config) SimpleInfoMap() map[string]interface{} {
 		"GoalTimeStarted":             goalTime.Started,
 		"GoalTimeNeverEnding":         goalTime.NeverEnding,
 		"GoalDeadlineUnix":            goalTime.DeadlineUnix,
+		"GoalTimeActive":              goalTime.Active,
+		"GoalTimeTaskID":              goalTime.TaskID,
 	}
 }
 
@@ -302,7 +303,7 @@ func (c *Config) ProcessHotPatchMessage(e *ypb.AIInputEvent) []ConfigOption {
 
 	if e.HotpatchType == HotPatchType_GoalTime {
 		if patch := e.GetGoalTimePatch(); patch != nil {
-			aiOption = append(aiOption, WithGoalTimePatch(patch))
+			aiOption = append(aiOption, WithGoalTimePatchForTask(e.GetTaskId(), patch))
 		}
 		return c.withAgentPolicySnapshotEmit(aiOption)
 	}
@@ -342,9 +343,7 @@ type executionPolicyDraft struct {
 	enableGoalMode               bool
 	goalMinIterations            int64
 	goalAcceptanceCriteria       string
-	goalDurationSeconds          int64     // declared config; GoalTimePatch only reads it
-	goalDeadline                 time.Time // runtime window; the only field patches write
-	goalTimeRevision             uint64
+	goalDurationSeconds          int64 // declared config; GoalTimePatch never writes it
 }
 
 func (c *Config) currentExecutionPolicyDraft() executionPolicyDraft {
@@ -356,8 +355,6 @@ func (c *Config) currentExecutionPolicyDraft() executionPolicyDraft {
 		goalMinIterations:            c.GoalMinIterations,
 		goalAcceptanceCriteria:       c.GoalAcceptanceCriteria,
 		goalDurationSeconds:          c.GoalDurationSeconds,
-		goalDeadline:                 c.GoalDeadline,
-		goalTimeRevision:             c.goalTimeRevision,
 	}
 }
 
@@ -365,13 +362,9 @@ func (d *executionPolicyDraft) applyExecutionStrategy(strategy *ypb.AIExecutionS
 	if err := validateExecutionStrategy(strategy); err != nil {
 		return err
 	}
-	// Strategy is the declarative source: it replaces the declared length and
-	// leaves the running window alone. GoalTimePatch never writes the declared
-	// value, and declared config never materializes a deadline, so neither
-	// direction can corrupt the other.
-	if applyDeclaredGoalDuration(&d.goalDurationSeconds, &d.goalDeadline, strategy.GetGoalDurationSeconds()) {
-		d.goalTimeRevision++
-	}
+	// Strategy is the declarative source: it replaces the declared default for
+	// future tasks and never re-times a running task's window.
+	d.goalDurationSeconds = strategy.GetGoalDurationSeconds()
 	d.enableDispatchSubReactAgents = strategy.GetEnableMultiAgent()
 	d.preferDispatchSubReactAgents = strategy.GetEnableMultiAgent()
 	d.maxSubAgents = normalizeMaxSubAgentsLocked(strategy.GetMaxSubAgents())
@@ -381,109 +374,6 @@ func (d *executionPolicyDraft) applyExecutionStrategy(strategy *ypb.AIExecutionS
 	return nil
 }
 
-func (d *executionPolicyDraft) applyGoalTimePatch(patch *ypb.AIGoalTimePatch, now time.Time) error {
-	if patch == nil {
-		return nil
-	}
-	var (
-		changed bool
-		err     error
-	)
-	switch patch.GetAction() {
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_EXTEND:
-		changed, err = d.extendGoalTime(patch.GetExtendSeconds(), now)
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE:
-		changed, err = d.setGoalDeadline(patch.GetDeadlineUnix())
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_DISABLE:
-		changed = d.disableGoalTime()
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_NEVER_ENDING:
-		changed = d.disableGoalDeadlineExpiry(now)
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DURATION:
-		changed, err = d.replaceGoalDuration(patch.GetDurationSeconds(), now)
-	default:
-		return fmt.Errorf("unsupported goal time action: %s", patch.GetAction())
-	}
-	if err != nil {
-		return err
-	}
-	if changed {
-		d.goalTimeRevision++
-	}
-	return nil
-}
-
-func (d *executionPolicyDraft) extendGoalTime(delta int64, now time.Time) (bool, error) {
-	if delta == 0 {
-		return false, fmt.Errorf("goal time extension must not be zero")
-	}
-	switch {
-	case isGoalNeverEndingDeadline(d.goalDeadline):
-		return false, nil
-	case d.goalDeadline.IsZero():
-		// No window is open. Read the declared length to reopen one; the
-		// declared value itself is never written back.
-		switch {
-		case d.goalDurationSeconds == 0:
-			return false, fmt.Errorf("goal time window is disabled")
-		case d.goalDurationSeconds == -1:
-			d.goalDeadline = computeGoalDeadline(now, -1)
-		default:
-			nextDuration := d.goalDurationSeconds + delta
-			if nextDuration <= 0 {
-				return false, fmt.Errorf("goal duration must remain positive")
-			}
-			d.goalDeadline = computeGoalDeadline(now, nextDuration)
-		}
-	default:
-		base := d.goalDeadline
-		if base.Before(now) {
-			base = now
-		}
-		d.goalDeadline = base.Add(time.Duration(delta) * time.Second)
-		if d.goalDeadline.Before(now) {
-			d.goalDeadline = now
-		}
-	}
-	return true, nil
-}
-
-func (d *executionPolicyDraft) setGoalDeadline(deadlineUnix int64) (bool, error) {
-	if deadlineUnix <= 0 {
-		return false, fmt.Errorf("goal deadline unix timestamp must be positive")
-	}
-	d.goalDeadline = time.Unix(deadlineUnix, 0)
-	return true, nil
-}
-
-func (d *executionPolicyDraft) disableGoalTime() bool {
-	changed := !d.goalDeadline.IsZero()
-	d.goalDeadline = time.Time{}
-	return changed
-}
-
-func (d *executionPolicyDraft) disableGoalDeadlineExpiry(now time.Time) bool {
-	d.goalDeadline = computeGoalDeadline(now, -1)
-	return true
-}
-
-// replaceGoalDuration starts a fresh window of the requested length from now.
-// It is the only imperative action that can move a disabled (0) or never-ending
-// (-1) window back to a finite one, because SET_DEADLINE cannot express that
-// intent without also rewriting the duration.
-//
-// Unlike the declarative ExecutionStrategy duration, this always restarts the
-// window: the caller explicitly asked for "this much time from now".
-func (d *executionPolicyDraft) replaceGoalDuration(seconds int64, now time.Time) (bool, error) {
-	if err := validateGoalDurationSeconds(seconds); err != nil {
-		return false, err
-	}
-	if seconds <= 0 {
-		return false, fmt.Errorf("goal duration must be positive for SET_DURATION; use DISABLE or NEVER_ENDING instead")
-	}
-	d.goalDeadline = computeGoalDeadline(now, seconds)
-	return true, nil
-}
-
 func (d executionPolicyDraft) commit(c *Config) {
 	c.EnableDispatchSubReactAgents = d.enableDispatchSubReactAgents
 	c.PreferDispatchSubReactAgents = d.preferDispatchSubReactAgents
@@ -491,9 +381,9 @@ func (d executionPolicyDraft) commit(c *Config) {
 	c.EnableGoalMode = d.enableGoalMode
 	c.GoalMinIterations = d.goalMinIterations
 	c.GoalAcceptanceCriteria = d.goalAcceptanceCriteria
+	previousDuration := c.GoalDurationSeconds
 	c.GoalDurationSeconds = d.goalDurationSeconds
-	c.GoalDeadline = d.goalDeadline
-	c.goalTimeRevision = d.goalTimeRevision
+	c.goalTimeManagerLocked().ApplyDeclaredDuration(previousDuration, d.goalDurationSeconds)
 }
 
 // DispatchHotPatch applies agent policy commands before the event loop advances,
@@ -589,28 +479,20 @@ func (c *Config) applyExecutionStrategy(strategy *ypb.AIExecutionStrategy) error
 	return nil
 }
 
-// WithGoalTimePatch applies an imperative runtime goal-time mutation.
+// WithGoalTimePatch applies an imperative runtime goal-time mutation to the
+// main task. Use WithGoalTimePatchForTask to address a specific active task.
 func WithGoalTimePatch(patch *ypb.AIGoalTimePatch) ConfigOption {
 	return func(c *Config) error {
-		return c.applyGoalTimePatch(patch)
+		return c.ApplyGoalTimePatch("", patch)
 	}
 }
 
-func (c *Config) applyGoalTimePatch(patch *ypb.AIGoalTimePatch) error {
-	if c == nil {
-		return fmt.Errorf("goal time config is nil")
+// WithGoalTimePatchForTask applies an imperative goal-time mutation to one
+// active task. An empty taskID is equivalent to WithGoalTimePatch.
+func WithGoalTimePatchForTask(taskID string, patch *ypb.AIGoalTimePatch) ConfigOption {
+	return func(c *Config) error {
+		return c.ApplyGoalTimePatch(taskID, patch)
 	}
-	if patch == nil {
-		return fmt.Errorf("goal time patch is nil")
-	}
-	c.m.Lock()
-	defer c.m.Unlock()
-	next := c.currentExecutionPolicyDraft()
-	if err := next.applyGoalTimePatch(patch, time.Now()); err != nil {
-		return err
-	}
-	next.commit(c)
-	return nil
 }
 
 // mergeHotpatchSessionStartParams overlays hotpatch Params onto cached session start_params.

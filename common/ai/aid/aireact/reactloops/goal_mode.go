@@ -2,6 +2,7 @@ package reactloops
 
 import (
 	"strings"
+	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 )
@@ -82,24 +83,52 @@ func (r *ReActLoop) ApplyGoalModeGate(operator *LoopActionHandlerOperator, itera
 
 // --- Gate 2: Time Window ---
 
+// goalTimeWindow returns the window owned by this loop's task. A nested loop or
+// a task that never started a goal window returns nil, so it is never gated by
+// another task's deadline.
+func (r *ReActLoop) goalTimeWindow() *aicommon.GoalTimeWindow {
+	if r == nil || r.IsSubAgent() {
+		return nil
+	}
+	task := r.GetCurrentTask()
+	if task == nil {
+		return nil
+	}
+	carrier, ok := task.(aicommon.GoalTimeWindowCarrier)
+	if !ok {
+		return nil
+	}
+	return carrier.GetGoalTimeWindow()
+}
+
+// goalDeadline returns this loop's task deadline. It is used by the finish
+// action to report the remaining time without consulting session config.
+func (r *ReActLoop) goalDeadline() time.Time {
+	window := r.goalTimeWindow()
+	if window == nil {
+		return time.Time{}
+	}
+	return window.Deadline()
+}
+
 // ShouldBlockFinishByDeadline reports whether the finish should be blocked
-// because the goal time window has not elapsed yet. The runtime deadline is the
-// only source of truth: a zero deadline means the time gate is closed, while the
-// never-ending sentinel is a deadline that never passes.
-// A task start (re)opens the window; GoalTimePatch may close or move it. This
-// check only observes it and never starts or extends the window.
+// because this task's goal time window has not elapsed yet. The task-owned
+// deadline is the only source of truth: a zero deadline means the time gate is
+// closed, while the never-ending sentinel is a deadline that never passes.
+// This check only observes the window and never starts or extends it.
 func (r *ReActLoop) ShouldBlockFinishByDeadline() bool {
 	if !r.IsGoalModeEnabled() {
 		return false
 	}
-	cfg, ok := r.config.(*aicommon.Config)
-	if !ok {
-		return false
+	window := r.goalTimeWindow()
+	if window == nil {
+		return false // this loop/task does not own a goal time window
 	}
-	if cfg.GetGoalDeadline().IsZero() {
+	deadline := window.Deadline()
+	if deadline.IsZero() {
 		return false // time window gate is closed
 	}
-	return !cfg.IsGoalDeadlinePassed()
+	return !window.Passed(time.Now())
 }
 
 // --- Gate 3: Acceptance Criteria ---

@@ -144,16 +144,19 @@ func (r *ReAct) processReActTask(task aicommon.AIStatefulTask) {
 	// Recovery tasks have a different execution path: they skip the ReAct loop
 	// and directly invoke plan-and-execute with the recovery parameters.
 	if task.GetTaskKind() == aicommon.AITaskKind_Recovery {
+		r.beginGoalTimeForTask(task, false)
+		defer r.config.EndGoalTimeForTask(task)
 		r.processRecoveryTask(task)
 		return
 	}
 	restoreExecutionPolicy := r.applyTaskExecutionPolicy(task)
 	defer restoreExecutionPolicy()
 
-	// A new top-level task owns its own goal time window: restart the window
-	// from GoalDurationSeconds so a previous task's deadline never leaks into
-	// this one. Sub-agents and recovery tasks stay outside goal mode.
-	r.refreshGoalTimeForTask(task)
+	// A new top-level task owns its own goal time window: create it from
+	// GoalDurationSeconds so a previous task's deadline never leaks into this
+	// one. Sub-agents stay outside goal mode and never create a window.
+	r.beginGoalTimeForTask(task, true)
+	defer r.config.EndGoalTimeForTask(task)
 
 	skipStatusFallback := utils.NewAtomicBool()
 	defer func() {
@@ -206,21 +209,25 @@ func (r *ReAct) processReActTask(task aicommon.AIStatefulTask) {
 	}
 }
 
-// refreshGoalTimeForTask restarts the goal time window when a top-level task
-// starts executing. Goal time is task-scoped runtime state: the declared window
-// length lives in Config, but the deadline must belong to the task that is
-// running now. Sub-agents and recovery tasks never enter goal mode, so they
-// must not create or move a window.
-func (r *ReAct) refreshGoalTimeForTask(task aicommon.AIStatefulTask) {
+// beginGoalTimeForTask registers the task-owned goal time window. The deadline
+// lives on the task; Config only routes commands and exposes the main task to
+// snapshots. Sub-agents never own a window.
+func (r *ReAct) beginGoalTimeForTask(task aicommon.AIStatefulTask, main bool) {
 	if r == nil || r.config == nil || task == nil {
 		return
 	}
-	if task.IsSubAgent() || task.GetTaskKind() == aicommon.AITaskKind_Recovery {
+	if task.IsSubAgent() {
 		return
 	}
-	if r.config.RefreshGoalDeadlineForTask() && r.config.DebugEvent {
-		log.Infof("goal time window restarted for task %s: duration=%ds deadline=%v",
-			task.GetId(), r.config.GetGoalDurationSeconds(), r.config.GetGoalDeadline())
+	if r.config.BeginGoalTimeForTask(task, main) && r.config.DebugEvent {
+		deadline := time.Time{}
+		if carrier, ok := task.(aicommon.GoalTimeWindowCarrier); ok {
+			if window := carrier.GetGoalTimeWindow(); window != nil {
+				deadline = window.Deadline()
+			}
+		}
+		log.Infof("goal time window started for task %s (main=%v): duration=%ds deadline=%v",
+			task.GetId(), main, r.config.GetGoalDurationSeconds(), deadline)
 	}
 }
 
@@ -395,9 +402,13 @@ func (r *ReAct) ExecuteLoopTask(taskTypeName string, task aicommon.AIStatefulTas
 	defaultOptions := reactloops.BasicAICommonConfigOption(r.config)
 	defaultOptions = append(defaultOptions,
 		reactloops.WithOnAsyncTaskTrigger(func(i *reactloops.LoopAction, task aicommon.AIStatefulTask) {
+			// Async handoffs are independently patchable: register them as
+			// secondary windows without touching the main task's deadline.
+			r.beginGoalTimeForTask(task, false)
 			r.SetCurrentPlanExecutionTask(task)
 		}),
 		reactloops.WithOnAsyncTaskFinished(func(task aicommon.AIStatefulTask) {
+			r.config.EndGoalTimeForTaskIfSecondary(task)
 			r.SetCurrentPlanExecutionTask(nil)
 		}),
 		reactloops.WithOnPostIteraction(func(loop *reactloops.ReActLoop, iteration int, task aicommon.AIStatefulTask, isDone bool, reason any, operator *reactloops.OnPostIterationOperator) {

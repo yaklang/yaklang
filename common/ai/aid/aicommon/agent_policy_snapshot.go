@@ -42,6 +42,12 @@ type AgentGoalTimeLimitSnapshot struct {
 	DeadlineAt                int64  `json:"deadline_at"`
 	ConfiguredDurationSeconds int64  `json:"configured_duration_seconds"`
 	Revision                  uint64 `json:"revision"`
+
+	// Additive: describes which task owns the window. The legacy fields above
+	// keep reporting the main task's values so existing clients are unaffected.
+	Active    bool   `json:"active"`
+	TaskID    string `json:"task_id,omitempty"`
+	StartedAt int64  `json:"started_at,omitempty"`
 }
 
 type AgentMultiAgentPolicySnapshot struct {
@@ -73,15 +79,25 @@ func (c *Config) BuildAgentPolicySnapshot() *AgentPolicySnapshot {
 	defer c.m.Unlock()
 
 	c.agentPolicyRevision++
-	// Enabled reports whether the time gate is actually in force, so it follows
-	// the runtime deadline: a goal that only configures iterations or acceptance
-	// criteria never opens a window and must never report enabled, and a window
-	// that has not started yet or was disabled by a GoalTimePatch is not enabled
-	// either. ConfiguredDurationSeconds still tells clients what the user asked
-	// for.
-	goalDeadline := c.GoalDeadline
+	// Enabled reports whether the main task currently owns a goal time window.
+	// The deadline now lives on the task; a window that has not started yet, or
+	// whose task has already ended, is not enabled. ConfiguredDurationSeconds
+	// still tells clients what the user asked for as the default.
+	goalWindow := c.goalTimeManagerLocked().MainWindow()
+	goalDeadline := time.Time{}
 	goalTimeMode := GoalTimeLimitModeDisabled
 	goalDeadlineAt := int64(0)
+	goalTaskID := ""
+	goalStartedAt := int64(0)
+	goalActive := false
+	if goalWindow != nil {
+		goalDeadline = goalWindow.Deadline()
+		goalTaskID = goalWindow.TaskID()
+		goalActive = goalTaskID != ""
+		if startedAt := goalWindow.StartedAt(); !startedAt.IsZero() {
+			goalStartedAt = startedAt.Unix()
+		}
+	}
 	switch {
 	case isGoalNeverEndingDeadline(goalDeadline):
 		goalTimeMode = GoalTimeLimitModeNeverEnding
@@ -105,7 +121,10 @@ func (c *Config) BuildAgentPolicySnapshot() *AgentPolicySnapshot {
 				Mode:                      goalTimeMode,
 				DeadlineAt:                goalDeadlineAt,
 				ConfiguredDurationSeconds: c.GoalDurationSeconds,
-				Revision:                  c.goalTimeRevision,
+				Revision:                  c.goalTimeManagerLocked().revisionValue(),
+				Active:                    goalActive,
+				TaskID:                    goalTaskID,
+				StartedAt:                 goalStartedAt,
 			},
 		},
 		MultiAgent: AgentMultiAgentPolicySnapshot{

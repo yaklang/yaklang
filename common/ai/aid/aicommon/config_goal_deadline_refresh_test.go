@@ -17,7 +17,7 @@ func TestRefreshGoalDeadlineRestartsWindowForNewTask(t *testing.T) {
 	require.NoError(t, WithGoalDurationSeconds(3600)(c))
 
 	firstDeadline := time.Now().Add(-time.Minute)
-	c.GoalDeadline = firstDeadline // simulate a window that already elapsed
+	setTestGoalDeadline(t, c, firstDeadline) // simulate a window that already elapsed
 
 	require.True(t, c.RefreshGoalDeadlineForTask())
 	refreshed := c.GetGoalDeadline()
@@ -36,6 +36,7 @@ func TestRefreshGoalDeadlineRestartsWindowForNewTask(t *testing.T) {
 func TestRefreshGoalDeadlineSupersedesPatch(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(3600)(c))
+	require.True(t, c.RefreshGoalDeadlineForTask())
 
 	patched := time.Now().Add(3 * time.Hour).Truncate(time.Second)
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
@@ -63,7 +64,7 @@ func TestRefreshGoalDeadlineClearsDisabledWindow(t *testing.T) {
 	require.True(t, c.GetGoalDeadline().IsZero())
 
 	// Simulate a stale deadline from an older window plus a disabled duration.
-	c.GoalDeadline = time.Now().Add(time.Minute)
+	setTestGoalDeadline(t, c, time.Now().Add(time.Minute))
 	c.GoalDurationSeconds = 0
 
 	require.True(t, c.RefreshGoalDeadlineForTask())
@@ -80,7 +81,7 @@ func TestRefreshGoalDeadlineForNeverEndingKeepsSentinel(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(-1)(c))
 
-	c.GoalDeadline = time.Now().Add(-time.Hour) // stale finite window
+	setTestGoalDeadline(t, c, time.Now().Add(-time.Hour)) // stale finite window
 
 	require.True(t, c.RefreshGoalDeadlineForTask())
 	require.False(t, c.IsGoalDeadlinePassed())
@@ -94,6 +95,7 @@ func TestRefreshGoalDeadlineForNeverEndingKeepsSentinel(t *testing.T) {
 func TestExecutionStrategyDurationChangeRebuildsWindow(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(3600)(c))
+	require.True(t, c.RefreshGoalDeadlineForTask())
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
 		Action:        ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_EXTEND,
 		ExtendSeconds: 600,
@@ -115,6 +117,7 @@ func TestExecutionStrategyDurationChangeRebuildsWindow(t *testing.T) {
 func TestRepeatedStrategyValueKeepsCurrentDeadline(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(3600)(c))
+	require.True(t, c.RefreshGoalDeadlineForTask())
 	patched := time.Now().Add(20 * time.Minute).Truncate(time.Second)
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
 		Action:       ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE,
@@ -141,11 +144,14 @@ func TestGoalTimePatchSetDurationReopensWindow(t *testing.T) {
 			name: "from_disabled",
 			setup: func(c *Config) {
 				require.NoError(t, WithGoalDurationSeconds(0)(c))
+				require.False(t, c.RefreshGoalDeadlineForTask())
 			},
 		},
 		{
 			name: "from_never_ending_via_patch",
 			setup: func(c *Config) {
+				require.NoError(t, WithGoalDurationSeconds(3600)(c))
+				require.True(t, c.RefreshGoalDeadlineForTask())
 				require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
 					Action: ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_NEVER_ENDING,
 				})(c))
@@ -155,6 +161,7 @@ func TestGoalTimePatchSetDurationReopensWindow(t *testing.T) {
 			name: "from_never_ending_via_strategy",
 			setup: func(c *Config) {
 				require.NoError(t, WithGoalDurationSeconds(-1)(c))
+				require.True(t, c.RefreshGoalDeadlineForTask())
 			},
 		},
 	} {
@@ -192,9 +199,7 @@ func TestGoalTimePatchSetDurationReopensWindow(t *testing.T) {
 func TestGoalTimePatchSetDurationAlwaysRestarts(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(3600)(c))
-	c.m.Lock()
-	c.GoalDeadline = time.Now().Add(time.Minute)
-	c.m.Unlock()
+	setTestGoalDeadline(t, c, time.Now().Add(time.Minute))
 
 	startedAt := time.Now()
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
@@ -226,6 +231,7 @@ func TestGoalTimePatchSetDurationRejectsNonPositive(t *testing.T) {
 func TestGoalTimePatchExtendDoesNotWriteDeclaredDuration(t *testing.T) {
 	c := NewTestConfig(context.Background())
 	require.NoError(t, WithGoalDurationSeconds(600)(c))
+	require.True(t, c.RefreshGoalDeadlineForTask())
 
 	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
 		Action:        ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_EXTEND,
@@ -353,4 +359,15 @@ func TestSemanticGoalNeverEnablesTimeLimit(t *testing.T) {
 	require.Equal(t, GoalTimeLimitModeDisabled, snapshot.Goal.TimeLimit.Mode)
 	require.Zero(t, snapshot.Goal.TimeLimit.DeadlineAt)
 	require.Zero(t, snapshot.Goal.TimeLimit.ConfiguredDurationSeconds)
+}
+
+func setTestGoalDeadline(t *testing.T, c *Config, deadline time.Time) {
+	t.Helper()
+	if c.GetGoalDeadline().IsZero() {
+		require.True(t, c.RefreshGoalDeadlineForTask())
+	}
+	require.NoError(t, WithGoalTimePatch(&ypb.AIGoalTimePatch{
+		Action:       ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE,
+		DeadlineUnix: deadline.Unix(),
+	})(c))
 }

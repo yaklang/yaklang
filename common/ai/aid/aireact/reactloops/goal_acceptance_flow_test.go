@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/mock"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 type goalAcceptanceTimelineInvoker struct {
@@ -29,15 +30,20 @@ func TestGoalDeadlineStartsAtTaskStartAndFinishOnlyReadsIt(t *testing.T) {
 	require.True(t, cfg.GetGoalDeadline().IsZero(), "declared config must not open the window")
 	require.False(t, loop.ShouldBlockFinishByDeadline(), "a closed window must not block finish")
 
-	require.True(t, cfg.RefreshGoalDeadlineForTask())
-	deadline := cfg.GetGoalDeadline()
+	task := aicommon.NewStatefulTaskBase("goal-acceptance-window", "input", ctx, nil, true)
+	loop.SetCurrentTask(task)
+	require.True(t, cfg.BeginGoalTimeForTask(task, true))
+	deadline := task.GetGoalTimeWindow().Deadline()
 	require.WithinDuration(t, time.Now().Add(3*time.Hour), deadline, time.Second)
 	require.False(t, loop.ShouldBlockFinishAtIteration(1))
 	require.True(t, loop.ShouldBlockFinishByDeadline())
 	require.Equal(t, deadline, cfg.GetGoalDeadline())
 	// A delayed first finish must observe the expired deadline, not start a new one.
-	cfg.GoalDeadline = time.Now().Add(-time.Minute)
-	expired := cfg.GetGoalDeadline()
+	require.NoError(t, cfg.ApplyGoalTimePatch(task.GetId(), &ypb.AIGoalTimePatch{
+		Action:       ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE,
+		DeadlineUnix: time.Now().Add(-time.Minute).Unix(),
+	}))
+	expired := task.GetGoalTimeWindow().Deadline()
 	require.False(t, loop.ShouldBlockFinishByDeadline())
 	require.Equal(t, expired, cfg.GetGoalDeadline())
 }
