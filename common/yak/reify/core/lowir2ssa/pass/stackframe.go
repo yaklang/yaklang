@@ -72,7 +72,7 @@ func removeBlockFrames(function *core.Function, frame core.FrameModel, removed m
 		if window > 8 {
 			window = 8
 		}
-		hasPrologue := blockIndex == 0
+		hasPrologue := blockIndex == 0 || (blockIndex == 1 && isSingleJumpTo(function.Blocks[0], function.Blocks[1].ID))
 		for index := 0; index < window && !hasPrologue; index++ {
 			if frameHasCalleePush(groups[index], frame) || frameHasFramePointer(groups[index], frame) {
 				hasPrologue = true
@@ -148,6 +148,13 @@ func blockFrameGroups(function *core.Function, blockIndex int) []frameGroup {
 		instructions: items[start:len(items):len(items)],
 	})
 	return groups
+}
+
+func isSingleJumpTo(block core.Block, target core.BlockID) bool {
+	return len(block.Instructions) == 1 &&
+		block.Instructions[0].Kind == core.OpJump &&
+		len(block.Instructions[0].Targets) == 1 &&
+		block.Instructions[0].Targets[0] == target
 }
 
 func frameTerminatorKind(function *core.Function, blockIndex int) core.Opcode {

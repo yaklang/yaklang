@@ -3,17 +3,24 @@
 package pass
 
 import (
+	"strings"
+
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // ApplyFunctionDefine sets the return type and known argument types of calls
-// whose target matches a C definition. It returns the number of matched calls.
+// whose target matches a C definition or well-known runtime noreturn/void
+// symbol. It returns the number of matched calls.
 func ApplyFunctionDefine(program *ssa.Program) int {
 	matched := 0
 	eachCall(program, func(_ *ssa.Function, call *ssa.Call) {
 		definition, ok := definitionForCall(call)
 		if !ok {
+			if isKnownVoidRuntimeSymbol(internalCallName(call)) {
+				call.SetType(ssa.CreateNullType())
+				matched++
+			}
 			return
 		}
 		matched++
@@ -55,6 +62,36 @@ func definitionForCall(call *ssa.Call) (symbol.Definition, bool) {
 		return symbol.Definition{}, false
 	}
 	return symbol.Lookup(function.GetName())
+}
+
+// isKnownVoidRuntimeSymbol reports whether symbol names a runtime panic, exit,
+// stack-split, or write-barrier helper whose return value should not bind to an
+// unused register temporary.
+func isKnownVoidRuntimeSymbol(name string) bool {
+	s := strings.TrimSpace(name)
+	if s == "" {
+		return false
+	}
+	s = strings.TrimSuffix(s, "@plt")
+	s = strings.TrimSuffix(s, ".abi0")
+	s = strings.TrimSuffix(s, ".abiinternal")
+	switch s {
+	case "os.Exit", "syscall.Exit",
+		"runtime.gopanic", "runtime.throw", "runtime.fatalthrow",
+		"runtime.morestack", "runtime.morestack_noctxt", "runtime.morestackc",
+		"runtime.gcWriteBarrier", "runtime.badmorestackg0", "runtime.badmorestackgsignal",
+		"exit", "_exit", "_Exit", "quick_exit", "abort", "_abort",
+		"__assert_fail", "__assert_rtn", "__stack_chk_fail",
+		"__chk_fail", "__fortify_fail", "__cxa_throw", "__cxa_rethrow",
+		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit":
+		return true
+	}
+	return strings.HasPrefix(s, "runtime.panic") ||
+		strings.HasPrefix(s, "runtime.fatal") ||
+		strings.HasPrefix(s, "runtime.morestack_") ||
+		strings.HasPrefix(s, "runtime.gcWriteBarrier") ||
+		strings.HasPrefix(s, "core::panicking::panic") ||
+		strings.HasPrefix(s, "std::rt::begin_panic")
 }
 
 func ssaType(typ symbol.Type) ssa.Type {

@@ -47,12 +47,13 @@ func RenderTo(ctx context.Context, w io.Writer, program *ssa.Program) (err error
 	}()
 	var renderErr error
 	var text strings.Builder
+	var scratch strings.Builder
 	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			renderErr = ctxErr
 			return false
 		}
-		if err := renderOneFunction(w, &text, function); err != nil {
+		if err := renderOneFunction(w, &text, &scratch, function); err != nil {
 			renderErr = err
 			return false
 		}
@@ -69,10 +70,11 @@ func RenderFunctionTo(w io.Writer, function *ssa.Function) (err error) {
 		}
 	}()
 	var text strings.Builder
-	return renderOneFunction(w, &text, function)
+	var scratch strings.Builder
+	return renderOneFunction(w, &text, &scratch, function)
 }
 
-func renderOneFunction(w io.Writer, text *strings.Builder, function *ssa.Function) error {
+func renderOneFunction(w io.Writer, text, scratch *strings.Builder, function *ssa.Function) error {
 	if function == nil || function.IsExtern() {
 		return nil
 	}
@@ -80,7 +82,7 @@ func renderOneFunction(w io.Writer, text *strings.Builder, function *ssa.Functio
 		return nil
 	}
 	text.Reset()
-	renderFunction(text, function)
+	renderFunction(text, scratch, function)
 	cleaned, err := cleanSource(function, text.String())
 	if err != nil {
 		return err
@@ -183,7 +185,7 @@ func renumberSourceInto(out *strings.Builder, function *ssa.Function, source str
 	}
 }
 
-func renderFunction(text *strings.Builder, function *ssa.Function) {
+func renderFunction(text, body *strings.Builder, function *ssa.Function) {
 	params := make([]string, 0, len(function.Params))
 	usesFrame := false
 	for _, id := range function.Params {
@@ -213,12 +215,18 @@ func renderFunction(text *strings.Builder, function *ssa.Function) {
 	} else {
 		fmt.Fprintf(text, "%s %s(%s) {\n", signature, function.GetName(), strings.Join(params, ", "))
 	}
-	var body strings.Builder
-	newStructurer(function).render(&body)
-	if usesFrame || strings.Contains(body.String(), "frame") {
+	if body == nil {
+		body = &strings.Builder{}
+	} else {
+		body.Reset()
+	}
+	rc := newRenderCtx(function)
+	newStructurerWithCtx(function, rc).render(body)
+	bodyText := body.String()
+	if usesFrame || rc.usesFrame || strings.Contains(bodyText, "frame") {
 		text.WriteString("    void *frame; /* stack frame base */\n")
 	}
-	text.WriteString(body.String())
+	text.WriteString(bodyText)
 	text.WriteString("}\n")
 }
 
@@ -300,9 +308,13 @@ func parseSourceDeclaration(line string) (id int64, ok bool) {
 	if pos >= len(line) || !isASCIIIdentStart(line[pos]) {
 		return 0, false
 	}
+	typeStart := pos
 	pos++
 	for pos < len(line) {
 		if isSourceSpace(line[pos]) {
+			if line[typeStart:pos] == "return" || line[typeStart:pos] == "goto" {
+				return 0, false
+			}
 			q := pos + 1
 			for q < len(line) && isSourceSpace(line[q]) {
 				q++
@@ -452,7 +464,9 @@ func replaceSourceValues(line string, replacements map[string]string) string {
 
 func cleanSource(function *ssa.Function, text string) (string, error) {
 	lines := strings.Split(text, "\n")
-	lines = inlineFrameBaseAliases(lines)
+	if strings.Contains(text, "entry_r") {
+		lines = inlineFrameBaseAliases(lines)
+	}
 	if !strings.Contains(function.GetVerboseName(), "frame-kept") {
 		lines = pruneDeadAssignments(function, lines)
 	}
@@ -499,7 +513,7 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 		}
 	}
 	for round := 0; round < 4; round++ {
-		definitions := make(map[int64]int, len(lines))
+		definitions = make(map[int64]int, len(lines))
 		for index, line := range lines {
 			if id, _, ok := parseSourceAssignment(line); ok {
 				if _, exists := definitions[id]; !exists {
@@ -544,22 +558,9 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 		insertAt += len(declarations)
 	}
 	filteredText := strings.Join(lines, "\n")
-	definitions = make(map[int64]int, len(lines))
 	params := make(map[int64]bool, len(function.Params))
 	for _, id := range function.Params {
 		params[id] = true
-	}
-	for index, line := range lines {
-		if id, _, ok := parseSourceAssignment(line); ok {
-			if _, exists := definitions[id]; !exists {
-				definitions[id] = index
-			}
-		}
-		if id, ok := parseSourceDeclaration(line); ok {
-			if _, exists := definitions[id]; !exists {
-				definitions[id] = index
-			}
-		}
 	}
 	var forwardErr error
 	for index, line := range lines {
@@ -835,36 +836,458 @@ func assignmentHasSideEffect(function *ssa.Function, id int64) bool {
 	}
 }
 
-func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, indent string) {
+type renderCtx struct {
+	function    *ssa.Function
+	usedCache   map[int64]bool
+	usedVisited map[int64]bool
+	phiRefs     map[int64]int
+	inlinedExpr map[int64]string
+	usesFrame   bool
+}
+
+func newRenderCtx(function *ssa.Function) *renderCtx {
+	if function == nil {
+		return nil
+	}
+	rc := &renderCtx{
+		function:    function,
+		usedCache:   make(map[int64]bool, 64),
+		usedVisited: make(map[int64]bool, 16),
+		phiRefs:     phiEdgeValues(function),
+		inlinedExpr: make(map[int64]string),
+	}
+	rc.computeInlinedPointerExprs()
+	return rc
+}
+
+func (rc *renderCtx) isValueUsed(value ssa.Value) bool {
+	if rc == nil {
+		return valueUsed(value)
+	}
+	if value == nil {
+		return false
+	}
+	id := value.GetId()
+	if cached, ok := rc.usedCache[id]; ok {
+		return cached
+	}
+	clear(rc.usedVisited)
+	res := valueUsedSeen(value, rc.usedVisited)
+	rc.usedCache[id] = res
+	return res
+}
+
+func (rc *renderCtx) exprForValue(value ssa.Value) string {
+	if value == nil {
+		return "nil"
+	}
+	if rc != nil {
+		if s, ok := rc.inlinedExpr[value.GetId()]; ok {
+			return s
+		}
+	}
+	if constant, ok := ssa.ToConstInst(value); ok && constant != nil {
+		return constText(constant)
+	}
+	if parameter, ok := ssa.ToParameter(value); ok && parameter != nil {
+		name := parameter.GetName()
+		if rc != nil && name == "frame" {
+			rc.usesFrame = true
+		}
+		return name
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
+		return rc.castExpr(cast)
+	}
+	if block, ok := ssa.ToBasicBlock(value); ok && block != nil {
+		return block.GetName()
+	}
+	if function, ok := ssa.ToFunction(value); ok && function != nil {
+		return function.GetName()
+	}
+	return assignName(value)
+}
+
+func (rc *renderCtx) exprByID(instruction ssa.Instruction, id int64) string {
+	if instruction == nil || id == 0 {
+		return "nil"
+	}
+	if rc != nil {
+		if s, ok := rc.inlinedExpr[id]; ok {
+			return s
+		}
+	}
+	value, ok := instruction.GetValueById(id)
+	if !ok || value == nil {
+		return fmt.Sprintf("v%d", id)
+	}
+	return rc.exprForValue(value)
+}
+
+func (rc *renderCtx) binaryExpr(value *ssa.BinOp) string {
+	if value == nil {
+		return "0x0"
+	}
+	left := rc.exprByID(value, value.X)
+	right := rc.exprByID(value, value.Y)
+	if sameRootValue(value, value.X, value.Y) {
+		switch value.Op {
+		case ssa.OpXor, ssa.OpSub:
+			return "0x0"
+		case ssa.OpAnd, ssa.OpOr:
+			return left
+		}
+	}
+	switch value.Op {
+	case ssa.OpAdd:
+		if isIntegerConstant(value, value.Y, 0) {
+			return left
+		}
+		if isIntegerConstant(value, value.X, 0) {
+			return right
+		}
+		if signed, ok := signedIntegerConstant(value, value.Y); ok && signed < 0 {
+			return left + " - 0x" + strconv.FormatUint(uint64(-signed), 16)
+		}
+		if signed, ok := signedIntegerConstant(value, value.X); ok && signed < 0 {
+			return right + " - 0x" + strconv.FormatUint(uint64(-signed), 16)
+		}
+	case ssa.OpSub:
+		if isIntegerConstant(value, value.Y, 0) {
+			return left
+		}
+		if strings.ContainsAny(right, "+-") && rc != nil && rc.inlinedExpr[rootValueID(value, value.Y)] != "" {
+			right = "(" + right + ")"
+		}
+	case ssa.OpMul:
+		if isIntegerConstant(value, value.Y, 1) {
+			return left
+		}
+		if isIntegerConstant(value, value.X, 1) {
+			return right
+		}
+	case ssa.OpShl, ssa.OpShr:
+		if isIntegerConstant(value, value.Y, 0) {
+			return left
+		}
+	}
+	symbol := binarySymbol(value.Op)
+	return left + " " + symbol + " " + right
+}
+
+func (rc *renderCtx) castExpr(cast *ssa.TypeCast) string {
+	if cast == nil {
+		return "0x0"
+	}
+	if constant, ok := constantSource(cast, cast.Value); ok {
+		return castConstantText(cast, constant)
+	}
+	innerValue, ok := cast.GetValueById(cast.Value)
+	if !ok || innerValue == nil {
+		return cCast(cast.GetType(), rc.exprByID(cast, cast.Value))
+	}
+	// If the inner cast expression was inlined as a complex pointer expression,
+	// apply identity pointer elimination directly.
+	if rc != nil && rc.inlinedExpr[cast.Value] != "" {
+		if isPointerType(cast.GetType()) && sameType(cast.GetType(), innerValue.GetType()) {
+			return rc.inlinedExpr[cast.Value]
+		}
+		return cCast(cast.GetType(), rc.inlinedExpr[cast.Value])
+	}
+	if bin, isBin := innerValue.(*ssa.BinOp); isBin && binaryFoldsAway(bin) {
+		if isPointerType(cast.GetType()) {
+			return "NULL"
+		}
+		if isBooleanType(cast.GetType()) {
+			return "false"
+		}
+		return "0x0"
+	}
+	// Identity pointer casts (e.g., (void *)frame where frame is already ptr64) carry no information.
+	if isPointerType(cast.GetType()) && sameType(cast.GetType(), innerValue.GetType()) {
+		return rc.exprForValue(innerValue)
+	}
+	// Collapse multi-step widening chains when they cleanly return to the underlying type.
+	outerName := cTypeName(cast.GetType())
+	outerBits := typeBits(cast.GetType())
+	cur := innerValue
+	for depth := 0; depth < 4; depth++ {
+		innerCast, isCast := ssa.ToTypeCast(cur)
+		if !isCast || innerCast == nil {
+			break
+		}
+		src, srcOK := innerCast.GetValueById(innerCast.Value)
+		if !srcOK || src == nil {
+			break
+		}
+		if sameType(cast.GetType(), innerCast.GetType()) {
+			return rc.exprForValue(innerCast)
+		}
+		srcBits := typeBits(src.GetType())
+		curBits := typeBits(innerCast.GetType())
+		if depth == 0 && sameType(cast.GetType(), src.GetType()) {
+			return rc.exprForValue(src)
+		}
+		if depth > 0 && outerBits > 0 && outerBits <= srcBits && cTypeName(src.GetType()) == outerName &&
+			sameIntegerSignedness(cast.GetType(), src.GetType()) {
+			return rc.exprForValue(src)
+		}
+		if depth == 0 && srcBits > 0 && curBits >= srcBits && outerBits >= curBits &&
+			sameIntegerSignedness(innerCast.GetType(), src.GetType()) {
+			return cCast(cast.GetType(), rc.exprForValue(src))
+		}
+		if srcBits > 0 && curBits >= srcBits && (outerBits == 0 || curBits >= outerBits) &&
+			sameIntegerSignedness(innerCast.GetType(), src.GetType()) {
+			cur = src
+			continue
+		}
+		break
+	}
+	return cCast(cast.GetType(), rc.exprForValue(innerValue))
+}
+
+func (rc *renderCtx) derefExpr(read *ssa.UnOp) string {
+	if read == nil {
+		return "*(void *)(unknown)"
+	}
+	return fmt.Sprintf("*(%s *)(%s)", cTypeName(read.GetType()), rc.exprByID(read, read.X))
+}
+
+func (rc *renderCtx) storeExpr(store *ssa.BinOp) string {
+	if store == nil {
+		return "*(void *)(unknown) = unknown"
+	}
+	return fmt.Sprintf("*(%s *)(%s) = %s", cTypeName(store.GetType()), rc.exprByID(store, store.X), rc.exprByID(store, store.Y))
+}
+
+func (rc *renderCtx) callExpr(call *ssa.Call) string {
+	if call == nil {
+		return "call()"
+	}
+	target := rc.exprByID(call, call.Method)
+	args := call.GetValuesByIDs(call.Args)
+	if target == "select" && len(args) == 3 {
+		return fmt.Sprintf("(%s ? %s : %s)", rc.exprForValue(args[0]), rc.exprForValue(args[1]), rc.exprForValue(args[2]))
+	}
+	parts := make([]string, 0, len(args))
+	for _, value := range args {
+		parts = append(parts, rc.exprForValue(value))
+	}
+	return fmt.Sprintf("%s(%s)", target, strings.Join(parts, ", "))
+}
+
+func (rc *renderCtx) conditionExpr(instruction ssa.Instruction, id int64) string {
+	if instruction == nil || id == 0 {
+		return "true"
+	}
+	value, ok := instruction.GetValueById(id)
+	if !ok || value == nil {
+		return fmt.Sprintf("v%d", id)
+	}
+	switch typed := value.(type) {
+	case *ssa.BinOp:
+		return rc.binaryExpr(typed)
+	case *ssa.UnOp:
+		if typed.Op == ssa.OpNot {
+			if inverted, ok := rc.invertedCmp(typed); ok {
+				return inverted
+			}
+		}
+		return unarySymbol(typed.Op) + rc.exprByID(typed, typed.X)
+	case *ssa.TypeCast:
+		return cCast(typed.GetType(), rc.conditionExpr(typed, typed.Value))
+	default:
+		return rc.exprForValue(value)
+	}
+}
+
+func (rc *renderCtx) negatedCond(instruction ssa.Instruction, id int64) string {
+	if instruction != nil {
+		if value, ok := instruction.GetValueById(id); ok && value != nil {
+			if inverted, ok := rc.invertVal(value); ok {
+				return inverted
+			}
+		}
+	}
+	return "!(" + rc.conditionExpr(instruction, id) + ")"
+}
+
+func (rc *renderCtx) invertedCmp(value *ssa.UnOp) (string, bool) {
+	if value == nil {
+		return "", false
+	}
+	inner, ok := value.GetValueById(value.X)
+	if !ok || inner == nil {
+		return "", false
+	}
+	comparison, ok := inner.(*ssa.BinOp)
+	if !ok || comparison == nil {
+		return "", false
+	}
+	op, ok := oppositeComparison(comparison.Op)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s %s %s", rc.exprByID(comparison, comparison.X), op, rc.exprByID(comparison, comparison.Y)), true
+}
+
+func (rc *renderCtx) invertVal(value ssa.Value) (string, bool) {
+	switch typed := value.(type) {
+	case *ssa.BinOp:
+		op, ok := oppositeComparison(typed.Op)
+		if !ok {
+			return "", false
+		}
+		return fmt.Sprintf("%s %s %s", rc.exprByID(typed, typed.X), op, rc.exprByID(typed, typed.Y)), true
+	case *ssa.TypeCast:
+		inner, ok := typed.GetValueById(typed.Value)
+		if !ok || inner == nil {
+			return "", false
+		}
+		return rc.invertVal(inner)
+	}
+	return "", false
+}
+
+// computeInlinedPointerExprs marks single-use same-block pointer-offset additions
+// and subtractions to fold directly into Load/Store/pointer chains instead of
+// emitting transient vN = ptr + 0x10; lines.
+func (rc *renderCtx) computeInlinedPointerExprs() {
+	if rc == nil || rc.function == nil {
+		return
+	}
+	for _, blockID := range rc.function.Blocks {
+		block, ok := rc.function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, instID := range block.Insts {
+			inst, ok := rc.function.GetInstructionById(instID)
+			if !ok || inst == nil {
+				continue
+			}
+			bin, ok := inst.(*ssa.BinOp)
+			if !ok || bin == nil || (bin.Op != ssa.OpAdd && bin.Op != ssa.OpSub) {
+				continue
+			}
+			if !isPointerType(bin.GetType()) || binaryFoldsAway(bin) {
+				continue
+			}
+			if rc.phiRefs[bin.GetId()] > 0 {
+				continue
+			}
+			if usesEntryBaseParam(bin, bin.X) || usesEntryBaseParam(bin, bin.Y) {
+				continue
+			}
+			if !rc.canInlinePointerBinOp(bin, blockID) {
+				continue
+			}
+			rc.inlinedExpr[bin.GetId()] = rc.binaryExpr(bin)
+		}
+	}
+}
+
+func usesEntryBaseParam(ref ssa.Instruction, id int64) bool {
+	val, ok := ref.GetValueById(id)
+	for depth := 0; depth < 4 && ok && val != nil; depth++ {
+		if cast, isCast := ssa.ToTypeCast(val); isCast && cast != nil {
+			val, ok = ref.GetValueById(cast.Value)
+			continue
+		}
+		if p, isParam := ssa.ToParameter(val); isParam && p != nil {
+			return strings.HasPrefix(p.GetName(), "entry_")
+		}
+		break
+	}
+	return false
+}
+
+func (rc *renderCtx) canInlinePointerBinOp(bin *ssa.BinOp, blockID int64) bool {
+	cur := ssa.Node(bin)
+	var finalUser ssa.Instruction
+	for depth := 0; depth < 6; depth++ {
+		users := cur.GetUsers()
+		if len(users) != 1 {
+			return false
+		}
+		u := users[0]
+		if u == nil || u.GetBlock() == nil || u.GetBlock().GetId() != blockID {
+			return false
+		}
+		if cast, isCast := u.(*ssa.TypeCast); isCast && cast != nil {
+			if !isPointerType(cast.GetType()) || !sameType(cast.GetType(), cur.(ssa.Value).GetType()) {
+				return false
+			}
+			if rc.phiRefs[cast.GetId()] > 0 {
+				return false
+			}
+			cur = cast
+			continue
+		}
+		finalUser = u
+		break
+	}
+	if finalUser == nil {
+		return false
+	}
+	curID := cur.(ssa.Value).GetId()
+	switch typed := finalUser.(type) {
+	case *ssa.UnOp:
+		return typed.Op == ssa.OpLoad && typed.X == curID
+	case *ssa.BinOp:
+		if typed.Op == ssa.OpStore {
+			return typed.X == curID && rootValueID(typed, typed.X) != rootValueID(typed, typed.Y)
+		}
+		if (typed.Op == ssa.OpAdd || typed.Op == ssa.OpSub) && isPointerType(typed.GetType()) {
+			return rootValueID(typed, typed.X) != rootValueID(typed, typed.Y)
+		}
+		return false
+	case *ssa.Call:
+		count := 0
+		for _, a := range typed.Args {
+			if a == curID {
+				count++
+			}
+		}
+		return count == 1
+	default:
+		return false
+	}
+}
+
+func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, indent string, rc *renderCtx) {
 	switch value := instruction.(type) {
 	case *ssa.ConstInst:
 		// Constants are rendered at their use sites.
 	case *ssa.BinOp:
 		if value.Op == ssa.OpStore {
-			fmt.Fprintf(text, "%s%s;\n", indent, storeExpression(value))
+			fmt.Fprintf(text, "%s%s;\n", indent, rc.storeExpr(value))
 			break
 		}
-		if !valueUsed(value) {
+		if rc != nil && rc.inlinedExpr[value.GetId()] != "" {
 			break
 		}
-		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), binaryExpression(value))
+		if !rc.isValueUsed(value) {
+			break
+		}
+		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), rc.binaryExpr(value))
 	case *ssa.UnOp:
 		if value.Op == ssa.OpLoad || value.Op == ssa.OpSpill {
 			// A memory read is an event at a fixed point in the instruction
 			// stream, so it keeps a line of its own. Inlining it at the use site
 			// would move the read past a later write.
-			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), derefExpression(value))
+			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), rc.derefExpr(value))
 			break
 		}
-		if !valueUsed(value) {
+		if !rc.isValueUsed(value) {
 			break
 		}
-		fmt.Fprintf(text, "%s%s = %s%s;\n", indent, assignName(value), unarySymbol(value.Op), valueNameByID(value, value.X))
+		fmt.Fprintf(text, "%s%s = %s%s;\n", indent, assignName(value), unarySymbol(value.Op), rc.exprByID(value, value.X))
 	case *ssa.Call:
-		expression := callExpression(value)
+		expression := rc.callExpr(value)
 		if isVoidType(value.GetType()) {
 			fmt.Fprintf(text, "%s%s;\n", indent, expression)
-		} else if valueUsed(value) {
+		} else if rc.isValueUsed(value) {
 			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), expression)
 		} else {
 			fmt.Fprintf(text, "%s%s;\n", indent, expression)
@@ -878,17 +1301,22 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		log.Errorf("ssa2source: unexpected side effect %q in %s", value.GetName(), functionOf(value))
 		fmt.Fprintf(text, "%s/* unexpected side effect: %s */\n", indent, sanitizeComment(value.GetName()))
 	case *ssa.Undefined:
-		if !valueUsed(value) {
+		if !rc.isValueUsed(value) {
 			break
 		}
 		fmt.Fprintf(text, "%s%s = undefined; /* undefined source */\n", indent, assignName(value))
 	case *ssa.Parameter:
 		fmt.Fprintf(text, "%s%s = parameter;\n", indent, assignName(value))
 	case *ssa.Panic:
-		fmt.Fprintf(text, "%spanic(%s);\n", indent, valueNameByID(value, value.Info))
+		fmt.Fprintf(text, "%spanic(%s);\n", indent, rc.exprByID(value, value.Info))
 	case *ssa.Return:
-		if values := joinValues(value.GetValues()); values != "" {
-			fmt.Fprintf(text, "%sreturn %s;\n", indent, values)
+		if len(value.GetValues()) > 0 {
+			vals := value.GetValues()
+			parts := make([]string, 0, len(vals))
+			for _, v := range vals {
+				parts = append(parts, rc.exprForValue(v))
+			}
+			fmt.Fprintf(text, "%sreturn %s;\n", indent, strings.Join(parts, ", "))
 		} else {
 			text.WriteString(indent + "return;\n")
 		}
