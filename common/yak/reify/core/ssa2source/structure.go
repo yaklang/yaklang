@@ -17,6 +17,7 @@ type loopInfo struct {
 
 type structurer struct {
 	function    *ssa.Function
+	rc          *renderCtx
 	blocks      map[int64]*ssa.BasicBlock
 	order       []int64
 	succs       map[int64][]int64
@@ -30,14 +31,21 @@ type structurer struct {
 	loopExit    int64
 	emitted     map[int64]bool
 	rendered    map[int64]int
+	visitMarks  map[int64]uint32
+	visitGen    uint32
 	// printedMergePhi marks a phi already written by the arm that supplies it.
 	printedMergePhi map[int64]bool
 	text            *strings.Builder
 }
 
 func newStructurer(function *ssa.Function) *structurer {
+	return newStructurerWithCtx(function, nil)
+}
+
+func newStructurerWithCtx(function *ssa.Function, rc *renderCtx) *structurer {
 	s := &structurer{
 		function:        function,
+		rc:              rc,
 		blocks:          make(map[int64]*ssa.BasicBlock, len(function.Blocks)),
 		order:           make([]int64, 0, len(function.Blocks)),
 		succs:           make(map[int64][]int64, len(function.Blocks)),
@@ -48,6 +56,7 @@ func newStructurer(function *ssa.Function) *structurer {
 		printedMergePhi: make(map[int64]bool),
 		emitted:         make(map[int64]bool, len(function.Blocks)),
 		rendered:        make(map[int64]int, len(function.Blocks)),
+		visitMarks:      make(map[int64]uint32, len(function.Blocks)),
 	}
 	for _, id := range function.Blocks {
 		block, ok := function.GetBasicBlockByID(id)
@@ -406,31 +415,77 @@ func (s *structurer) emitRegionInternal(id int64, indent string, stop map[int64]
 	}
 }
 
+func (s *structurer) condExpr(inst ssa.Instruction, id int64) string {
+	if s.rc != nil {
+		return s.rc.conditionExpr(inst, id)
+	}
+	return conditionExpression(inst, id)
+}
+
+func (s *structurer) negCond(inst ssa.Instruction, id int64) string {
+	if s.rc != nil {
+		return s.rc.negatedCond(inst, id)
+	}
+	return negatedCondition(inst, id)
+}
+
+func (s *structurer) valName(value ssa.Value) string {
+	if s.rc != nil {
+		return s.rc.exprForValue(value)
+	}
+	return valueName(value)
+}
+
+func (s *structurer) valUsed(value ssa.Value) bool {
+	if s.rc != nil {
+		return s.rc.isValueUsed(value)
+	}
+	return valueUsed(value)
+}
+
 func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent string, stop map[int64]bool) {
-	condition := conditionExpression(instruction, instruction.Cond)
+	condition := s.condExpr(instruction, instruction.Cond)
+	negCondition := s.negCond(instruction, instruction.Cond)
 	join := s.ipdom[block.GetId()]
 	if join != 0 && join != block.GetId() && (stop[join] || s.emitted[join] || !s.reachesJoin(instruction.True, join, stop) || !s.reachesJoin(instruction.False, join, stop)) {
 		join = 0
 	}
 	if join == 0 {
-		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-		s.emitBranch(instruction.True, indent+"  ", stop)
-		fmt.Fprintf(s.text, "%s} else {\n", indent)
-		s.emitBranch(instruction.False, indent+"  ", stop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		thenGuard := s.isGuardExitArm(instruction.True, stop)
+		elseGuard := s.isGuardExitArm(instruction.False, stop)
+		if thenGuard && !elseGuard {
+			s.emitGuardedEarlyExit(condition, indent, instruction.True, instruction.False, stop)
+			return
+		}
+		if elseGuard && !thenGuard {
+			s.emitGuardedEarlyExit(negCondition, indent, instruction.False, instruction.True, stop)
+			return
+		}
+		s.emitBalancedBranches(condition, negCondition, indent,
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.True, indent+"  ", stop) },
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.False, indent+"  ", stop) },
+		)
 		return
 	}
 	branchStop := copyStop(stop)
 	branchStop[join] = true
 	switch {
 	case instruction.True == join:
-		fmt.Fprintf(s.text, "%sif (!(%s)) {\n", indent, condition)
-		s.emitBranch(instruction.False, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		var arm strings.Builder
+		s.captureBranch(&arm, instruction.False, indent+"  ", branchStop)
+		if arm.Len() > 0 {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, negCondition)
+			s.text.WriteString(arm.String())
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		}
 	case instruction.False == join:
-		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-		s.emitBranch(instruction.True, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		var arm strings.Builder
+		s.captureBranch(&arm, instruction.True, indent+"  ", branchStop)
+		if arm.Len() > 0 {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+			s.text.WriteString(arm.String())
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		}
 	default:
 		if s.armEndsAt(instruction.True, join) && s.armEndsAt(instruction.False, join) {
 			// One merge value and nothing else in the arms: the diamond is the
@@ -442,23 +497,183 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 			}
 			// Both arms merge directly. The values they supply are the phi edges, so
 			// print them at the end of each arm and let the merge continue.
-			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-			s.emitBranch(instruction.True, indent+"  ", branchStop)
-			s.printMergeEdges(s.blocks[join], instruction.True, indent+"  ")
-			fmt.Fprintf(s.text, "%s} else {\n", indent)
-			s.emitBranch(instruction.False, indent+"  ", branchStop)
-			s.printMergeEdges(s.blocks[join], instruction.False, indent+"  ")
-			fmt.Fprintf(s.text, "%s}\n", indent)
+			s.emitBalancedBranches(condition, negCondition, indent,
+				func(buf *strings.Builder) {
+					s.captureBranch(buf, instruction.True, indent+"  ", branchStop)
+					saved := s.text
+					s.text = buf
+					s.printMergeEdges(s.blocks[join], instruction.True, indent+"  ")
+					s.text = saved
+				},
+				func(buf *strings.Builder) {
+					s.captureBranch(buf, instruction.False, indent+"  ", branchStop)
+					saved := s.text
+					s.text = buf
+					s.printMergeEdges(s.blocks[join], instruction.False, indent+"  ")
+					s.text = saved
+				},
+			)
 			s.emitRegion(join, indent, stop)
 			return
 		}
-		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-		s.emitBranch(instruction.True, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s} else {\n", indent)
-		s.emitBranch(instruction.False, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		s.emitBalancedBranches(condition, negCondition, indent,
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.True, indent+"  ", branchStop) },
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.False, indent+"  ", branchStop) },
+		)
 	}
 	s.emitRegion(join, indent, stop)
+}
+
+func (s *structurer) captureBranch(buf *strings.Builder, id int64, indent string, stop map[int64]bool) {
+	saved := s.text
+	s.text = buf
+	s.emitBranch(id, indent, stop)
+	s.text = saved
+}
+
+func (s *structurer) isGuardExitArm(id int64, stop map[int64]bool) bool {
+	if id == 0 || stop[id] || s.emitted[id] || s.loops[id] != nil {
+		return false
+	}
+	block := s.blocks[id]
+	if block == nil || len(s.preds[id]) != 1 || len(s.succs[id]) != 0 {
+		return false
+	}
+	return blockReturn(block) || blockPanic(block)
+}
+
+func (s *structurer) emitGuardedEarlyExit(condition, indent string, guardID, contID int64, stop map[int64]bool) {
+	var guardBuf strings.Builder
+	s.captureBranch(&guardBuf, guardID, indent+"  ", stop)
+	if guardBuf.Len() > 0 {
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+		s.text.WriteString(guardBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	}
+	s.emitBranch(contID, indent, stop)
+}
+
+func (s *structurer) emitBalancedBranches(condition, negCondition, indent string, buildThen, buildElse func(*strings.Builder)) {
+	var thenBuf, elseBuf strings.Builder
+	buildThen(&thenBuf)
+	buildElse(&elseBuf)
+
+	thenEmpty := thenBuf.Len() == 0
+	elseEmpty := elseBuf.Len() == 0
+	switch {
+	case thenEmpty && elseEmpty:
+		return
+	case thenEmpty:
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, negCondition)
+		s.text.WriteString(elseBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	case elseEmpty:
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+		s.text.WriteString(thenBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	default:
+		if dedented, ok := dedentSingleIfBlock(elseBuf.String(), indent); ok {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+			s.text.WriteString(thenBuf.String())
+			fmt.Fprintf(s.text, "%s} else %s", indent, dedented)
+			return
+		}
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+		s.text.WriteString(thenBuf.String())
+		fmt.Fprintf(s.text, "%s} else {\n", indent)
+		s.text.WriteString(elseBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	}
+}
+
+// dedentSingleIfBlock checks whether text holds solely one `if (...) { ... } [else ...]`
+// statement indented one level deeper than indent, and returns it shifted left by
+// 2 spaces without the leading outer indent so callers can emit `} else if (...) {`.
+func dedentSingleIfBlock(text, outerIndent string) (string, bool) {
+	innerIndent := outerIndent + "  "
+	if !strings.HasPrefix(text, innerIndent+"if (") || !strings.HasSuffix(text, innerIndent+"}\n") {
+		return "", false
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) < 2 {
+		return "", false
+	}
+	depth := 0
+	for i, line := range lines {
+		if !strings.HasPrefix(line, innerIndent) {
+			return "", false
+		}
+		if i > 0 && depth == 0 {
+			rest := line[len(innerIndent):]
+			if !strings.HasPrefix(rest, "} else") {
+				return "", false
+			}
+		}
+		depth += braceDeltaOutsideQuotes(line)
+		if depth < 0 {
+			return "", false
+		}
+	}
+	if depth != 0 {
+		return "", false
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	for i, line := range lines {
+		trimmed := line[2:]
+		if i == 0 {
+			trimmed = strings.TrimPrefix(trimmed, outerIndent)
+		}
+		out.WriteString(trimmed)
+		out.WriteByte('\n')
+	}
+	return out.String(), true
+}
+
+func braceDeltaOutsideQuotes(line string) int {
+	delta := 0
+	inString := false
+	inChar := false
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inString || inChar {
+			if c == '\\' {
+				escaped = true
+			} else if inString && c == '"' {
+				inString = false
+			} else if inChar && c == '\'' {
+				inChar = false
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			break
+		}
+		if c == '/' && i+1 < len(line) && line[i+1] == '*' {
+			end := strings.Index(line[i+2:], "*/")
+			if end < 0 {
+				break
+			}
+			i += end + 3
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '\'':
+			inChar = true
+		case '{':
+			delta++
+		case '}':
+			delta--
+		}
+	}
+	return delta
 }
 
 func (s *structurer) emitBranch(id int64, indent string, stop map[int64]bool) {
@@ -481,7 +696,8 @@ func (s *structurer) reachesJoin(start, join int64, stop map[int64]bool) bool {
 	if start == 0 {
 		return false
 	}
-	visited := map[int64]bool{}
+	s.visitGen++
+	gen := s.visitGen
 	stack := []int64{start}
 	for len(stack) > 0 {
 		node := stack[len(stack)-1]
@@ -489,10 +705,10 @@ func (s *structurer) reachesJoin(start, join int64, stop map[int64]bool) bool {
 		if node == join {
 			return true
 		}
-		if node == 0 || visited[node] || stop[node] || s.loopHeaders[node] {
+		if node == 0 || s.visitMarks[node] == gen || stop[node] || s.loopHeaders[node] {
 			continue
 		}
-		visited[node] = true
+		s.visitMarks[node] = gen
 		block := s.blocks[node]
 		if block == nil || blockReturn(block) || blockPanic(block) {
 			continue
@@ -539,13 +755,13 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 	bodyStart := int64(0)
 	exit := loop.exit
 	if ifInstruction != nil {
-		condition = conditionExpression(ifInstruction, ifInstruction.Cond)
+		condition = s.condExpr(ifInstruction, ifInstruction.Cond)
 		switch {
 		case loop.body[ifInstruction.True] && !loop.body[ifInstruction.False]:
 			bodyStart = ifInstruction.True
 			exit = ifInstruction.False
 		case loop.body[ifInstruction.False] && !loop.body[ifInstruction.True]:
-			condition = negatedCondition(ifInstruction, ifInstruction.Cond)
+			condition = s.negCond(ifInstruction, ifInstruction.Cond)
 			bodyStart = ifInstruction.False
 			exit = ifInstruction.True
 		case loop.body[ifInstruction.True] && loop.body[ifInstruction.False]:
@@ -554,7 +770,7 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 			// emits that path as "exit when the test is true", so the continuation
 			// condition is the negation and the false arm reaches the body. The
 			// test itself is re-rendered at the back edge.
-			condition = negatedCondition(ifInstruction, ifInstruction.Cond)
+			condition = s.negCond(ifInstruction, ifInstruction.Cond)
 			bodyStart = ifInstruction.False
 		default:
 			bodyStart = ifInstruction.True
@@ -576,7 +792,15 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 		fmt.Fprintf(s.text, "%swhile (true) {\n", indent)
 		s.renderBlockInstructions(header, indent+"  ", conditionID)
 		if ifInstruction != nil && exit != 0 {
-			fmt.Fprintf(s.text, "%s  if (!(%s)) {\n", indent, condition)
+			exitCond := s.negCond(ifInstruction, ifInstruction.Cond)
+			if condition != "true" {
+				// Negate the loop-stay condition so break triggers on the exit edge.
+				exitCond = s.condExpr(ifInstruction, ifInstruction.Cond)
+				if condition == exitCond {
+					exitCond = s.negCond(ifInstruction, ifInstruction.Cond)
+				}
+			}
+			fmt.Fprintf(s.text, "%s  if (%s) {\n", indent, exitCond)
 			fmt.Fprintf(s.text, "%s    break;\n", indent)
 			fmt.Fprintf(s.text, "%s  }\n", indent)
 		}
@@ -624,7 +848,7 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 			continue
 		}
 		phi, ok := ssa.ToPhi(instruction)
-		if !ok || phi == nil || !valueUsed(phi) {
+		if !ok || phi == nil || !s.valUsed(phi) {
 			continue
 		}
 		phis = append(phis, phi)
@@ -638,14 +862,17 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 		if len(values) == 0 {
 			continue
 		}
+		lhs := assignName(phi)
 		if len(values) == 1 {
 			if !backEdge {
 				name := assignName(values[0])
-				if _, isConst := ssa.ToConstInst(values[0]); isConst {
+				if _, isConst := ssa.ToConstInst(values[0]); isConst || isZeroFoldedValue(values[0]) {
 					// A constant has no assignment line of its own, so it is written here.
-					name = valueName(values[0])
+					name = s.valName(values[0])
 				}
-				fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), name)
+				if lhs != name {
+					fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, name)
+				}
 			}
 			continue
 		}
@@ -653,14 +880,65 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 		if backEdge {
 			value = values[len(values)-1]
 		}
-		fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), valueName(value))
+		rhs := s.valName(value)
+		if lhs != rhs {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, rhs)
+		}
 	}
+}
+
+func isZeroFoldedValue(v ssa.Value) bool {
+	if v == nil {
+		return false
+	}
+	if bin, ok := v.(*ssa.BinOp); ok && binaryFoldsAway(bin) {
+		return true
+	}
+	if cast, ok := ssa.ToTypeCast(v); ok && cast != nil {
+		if inner, ok := cast.GetValueById(cast.Value); ok {
+			return isZeroFoldedValue(inner)
+		}
+	}
+	return false
+}
+
+func isNoreturnCallInst(instruction ssa.Instruction) bool {
+	call, ok := ssa.ToCall(instruction)
+	if !ok || call == nil {
+		return false
+	}
+	val, ok := call.GetValueById(call.Method)
+	if !ok || val == nil {
+		return false
+	}
+	name := val.GetName()
+	if fn, ok := ssa.ToFunction(val); ok && fn != nil {
+		name = fn.GetName()
+	}
+	norm := strings.TrimSpace(name)
+	norm = strings.TrimSuffix(norm, "@plt")
+	norm = strings.TrimSuffix(norm, ".abi0")
+	norm = strings.TrimSuffix(norm, ".abiinternal")
+	switch norm {
+	case "os.Exit", "syscall.Exit",
+		"runtime.gopanic", "runtime.throw", "runtime.fatalthrow",
+		"exit", "_exit", "_Exit", "quick_exit", "abort", "_abort",
+		"__assert_fail", "__assert_rtn", "__stack_chk_fail",
+		"__chk_fail", "__fortify_fail", "__cxa_throw", "__cxa_rethrow",
+		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit":
+		return true
+	}
+	return strings.HasPrefix(norm, "runtime.panic") ||
+		strings.HasPrefix(norm, "runtime.fatal") ||
+		strings.HasPrefix(norm, "core::panicking::panic") ||
+		strings.HasPrefix(norm, "std::rt::begin_panic")
 }
 
 func (s *structurer) renderBlockInstructions(block *ssa.BasicBlock, indent string, skipCondition int64) {
 	if s.loops[block.GetId()] == nil {
 		s.renderMergePhis(block, indent)
 	}
+	lastWasNoreturn := false
 	for _, instructionID := range block.Insts {
 		instruction, ok := s.function.GetInstructionById(instructionID)
 		if !ok || instruction == nil {
@@ -673,7 +951,11 @@ func (s *structurer) renderBlockInstructions(block *ssa.BasicBlock, indent strin
 		if skipCondition != 0 && instruction.GetId() == skipCondition {
 			continue
 		}
-		renderInstructionAt(s.text, instruction, indent)
+		if ret, isRet := instruction.(*ssa.Return); isRet && ret != nil && len(ret.GetValues()) == 0 && lastWasNoreturn {
+			continue
+		}
+		renderInstructionAt(s.text, instruction, indent, s.rc)
+		lastWasNoreturn = isNoreturnCallInst(instruction)
 	}
 }
 
@@ -724,7 +1006,7 @@ func (s *structurer) renderMergePhis(block *ssa.BasicBlock, indent string) {
 			continue
 		}
 		phi, ok := ssa.ToPhi(instruction)
-		if !ok || phi == nil || !valueUsed(phi) {
+		if !ok || phi == nil || !s.valUsed(phi) {
 			continue
 		}
 		values := phi.GetValues()
@@ -732,11 +1014,14 @@ func (s *structurer) renderMergePhis(block *ssa.BasicBlock, indent string) {
 			continue
 		}
 		name := assignName(representativePhiValue(values))
-		if _, isConst := ssa.ToConstInst(values[0]); isConst {
+		if _, isConst := ssa.ToConstInst(values[0]); isConst || isZeroFoldedValue(values[0]) {
 			// A constant has no assignment line of its own, so it is written here.
-			name = valueName(values[0])
+			name = s.valName(values[0])
 		}
-		fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), name)
+		lhs := assignName(phi)
+		if lhs != name {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, name)
+		}
 	}
 }
 
@@ -812,7 +1097,11 @@ func (s *structurer) printMergeEdges(joinBlock *ssa.BasicBlock, pred int64, inde
 		if !ok || value == nil {
 			continue
 		}
-		fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), valueName(value))
+		lhs := assignName(phi)
+		rhs := s.valName(value)
+		if lhs != rhs {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, rhs)
+		}
 		s.printedMergePhi[phi.GetId()] = true
 	}
 }
@@ -842,7 +1131,7 @@ func (s *structurer) emitMergeTernary(join, thenBlock, elseBlock int64, conditio
 	if !ok {
 		return false
 	}
-	fmt.Fprintf(s.text, "%s%s = (%s ? %s : %s);\n", indent, assignName(phi), condition, valueName(whenTrue), valueName(whenFalse))
+	fmt.Fprintf(s.text, "%s%s = (%s ? %s : %s);\n", indent, assignName(phi), condition, s.valName(whenTrue), s.valName(whenFalse))
 	s.printedMergePhi[phiID] = true
 	return true
 }

@@ -37,8 +37,8 @@ func TrimInternalCalls(program *ssa.Program) int {
 			return
 		}
 		limit := arity
-		if limit > 6 {
-			limit = 6
+		if limit < 0 {
+			limit = 0
 		}
 		if len(call.Args) > limit {
 			call.Args = call.Args[:limit]
