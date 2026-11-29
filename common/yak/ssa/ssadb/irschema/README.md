@@ -58,7 +58,11 @@ PostgreSQL 12+ collection includes namespace/database OIDs and owner, server
 version number, table relkind, column ordinal/formatted type/default/nullability/
 identity/generated flags, index method/uniqueness/primary/validity/readiness,
 full index definition, predicate/expressions, ordered key/include positions and
-constraint definition/validation/deferrability/ordered columns. It does not read
+constraint definition/validation/deferrability/ordered columns.
+An exclusion-constraint expression retains its ordinal with `KeyColumn.Name`
+set to nil; its full observed SQL remains in the constraint definition and
+associated index. Ordinary missing column references still fail inspection.
+The inspector does not read
 `pg_control_system`, so database/namespace OIDs are not an immutable physical
 instance identity. Column collation and sequence options/ownership are explicitly
 unsupported in this first capture. Raw deparsed SQL is not normalized across

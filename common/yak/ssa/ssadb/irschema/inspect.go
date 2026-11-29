@@ -104,8 +104,10 @@ type Constraint struct {
 }
 
 type KeyColumn struct {
-	Position int    `json:"position"`
-	Name     string `json:"name"`
+	Position int `json:"position"`
+	// Name is nil for a PostgreSQL exclusion-constraint expression. The full
+	// observed expression remains in Constraint.Definition and its index.
+	Name *string `json:"name"`
 }
 
 type ErrorCode string
@@ -342,7 +344,8 @@ func (c *capture) canonicalize() error {
 			constraint := &table.Constraints[j]
 			sort.Slice(constraint.Columns, func(i, j int) bool { return constraint.Columns[i].Position < constraint.Columns[j].Position })
 			for k, column := range constraint.Columns {
-				if column.Name == "" || column.Position < 1 || (k > 0 && constraint.Columns[k-1].Position == column.Position) {
+				if (column.Name == nil && constraint.Type != "x") || (column.Name != nil && *column.Name == "") ||
+					column.Position < 1 || (k > 0 && constraint.Columns[k-1].Position == column.Position) {
 					return failure(InvalidCatalog, "constraint_columns")
 				}
 			}
