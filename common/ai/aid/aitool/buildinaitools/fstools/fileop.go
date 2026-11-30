@@ -386,5 +386,14 @@ func CreateFSOperator(fsys filesys_interface.FileSystem) ([]*aitool.Tool, error)
 	// 	log.Errorf("register tree tool: %v", err)
 	// }
 
+	if err := registerMDRReportCoverTool(factory, fsys); err != nil {
+		return nil, err
+	}
+	if err := registerMDRDailyReportTool(factory, fsys); err != nil {
+		return nil, err
+	}
+	if err := registerMDRWeeklyReportTool(factory, fsys); err != nil {
+		return nil, err
+	}
 	return factory.Tools(), nil
 }
