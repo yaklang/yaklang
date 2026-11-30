@@ -470,6 +470,8 @@ func ParseCapabilityDetails(jsonStr string) []CapabilityDetail {
 }
 
 func searchToolsAndForges(r aicommon.AIInvokeRuntime, loop *ReActLoop, query string, keywords []string, limit int, result *CapabilitySearchResult, markdown *strings.Builder) {
+	searchConfiguredIMSender(r, query, result, markdown)
+
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
 		markdown.WriteString("### Tools & Forges\nDatabase not available.\n\n")
@@ -551,6 +553,49 @@ func searchToolsAndForges(r aicommon.AIInvokeRuntime, loop *ReActLoop, query str
 			markdown.WriteString("\n")
 		}
 	}
+}
+
+// searchConfiguredIMSender keeps the built-in IM sender discoverable even
+// though capability search's database index only contains persisted tool
+// records. Go-registered tools live in the runtime tool manager instead.
+func searchConfiguredIMSender(r aicommon.AIInvokeRuntime, query string, result *CapabilitySearchResult, markdown *strings.Builder) {
+	queryLower := strings.ToLower(query)
+	hasPlatform := strings.Contains(queryLower, "飞书") || strings.Contains(queryLower, "feishu") ||
+		strings.Contains(queryLower, "lark") || strings.Contains(queryLower, "钉钉") || strings.Contains(queryLower, "dingtalk")
+	hasSendIntent := strings.Contains(queryLower, "发送") || strings.Contains(queryLower, "推送") ||
+		strings.Contains(queryLower, "通知") || strings.Contains(queryLower, "消息") ||
+		strings.Contains(queryLower, "send") || strings.Contains(queryLower, "通道")
+	if !hasPlatform || !hasSendIntent || r == nil || r.GetConfig() == nil {
+		return
+	}
+	for _, name := range result.MatchedToolNames {
+		if name == "send_im_message" {
+			return
+		}
+	}
+
+	toolManager := r.GetConfig().GetAiToolManager()
+	if toolManager == nil {
+		return
+	}
+	tool, err := toolManager.GetToolByName("send_im_message")
+	if err != nil || tool == nil {
+		return
+	}
+
+	name := tool.Name
+	if tool.VerboseName != "" {
+		name = tool.VerboseName + " (" + tool.Name + ")"
+	}
+	description := utils.ShrinkString(tool.Description, 200)
+	markdown.WriteString(fmt.Sprintf("### Matched Runtime Tools for: %s\n", query))
+	markdown.WriteString(fmt.Sprintf("- **%s**: %s\n\n", name, description))
+	result.MatchedToolNames = append(result.MatchedToolNames, tool.Name)
+	result.Details = append(result.Details, CapabilityDetail{
+		CapabilityName: tool.Name,
+		CapabilityType: "tool",
+		Description:    description,
+	})
 }
 
 func searchSkillsFromLoader(r aicommon.AIInvokeRuntime, query string, limit int, result *CapabilitySearchResult, markdown *strings.Builder) {

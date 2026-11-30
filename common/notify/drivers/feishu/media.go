@@ -1,9 +1,13 @@
 package feishu
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +22,109 @@ import (
 
 // maxAttachmentBytes 单个附件最大字节数（25MB，与参考项目一致）。
 const maxAttachmentBytes = 25 * 1024 * 1024
+
+type uploadFileResp struct {
+	Code int    `json:"code"`
+	Msg  string `json:"msg"`
+	Data struct {
+		FileKey string `json:"file_key"`
+	} `json:"data"`
+}
+
+// UploadFile uploads one local file for use in a Feishu message.
+// The 25 MiB cap keeps this buffered multipart request within the existing
+// attachment limit used by the Feishu media helpers.
+func (c *Client) UploadFile(cfg *notify.SendConfig, attachment notify.Attachment) (string, error) {
+	if strings.TrimSpace(attachment.Path) == "" {
+		return "", fmt.Errorf("feishu: attachment path is required")
+	}
+	file, err := os.Open(attachment.Path)
+	if err != nil {
+		return "", fmt.Errorf("feishu: open attachment: %w", err)
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("feishu: stat attachment: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("feishu: attachment must be a regular file")
+	}
+	if info.Size() <= 0 {
+		return "", fmt.Errorf("feishu: attachment is empty")
+	}
+	if info.Size() > maxAttachmentBytes {
+		return "", fmt.Errorf("feishu: attachment too large: %d bytes (max %d)", info.Size(), maxAttachmentBytes)
+	}
+
+	fileName := strings.TrimSpace(attachment.Name)
+	if fileName == "" {
+		fileName = filepath.Base(attachment.Path)
+	}
+	if fileName == "" || fileName == "." || fileName == string(filepath.Separator) {
+		return "", fmt.Errorf("feishu: attachment file name is invalid")
+	}
+
+	var body bytes.Buffer
+	multipartWriter := multipart.NewWriter(&body)
+	if err := multipartWriter.WriteField("file_type", "stream"); err != nil {
+		return "", fmt.Errorf("feishu: build upload form: %w", err)
+	}
+	if err := multipartWriter.WriteField("file_name", fileName); err != nil {
+		return "", fmt.Errorf("feishu: build upload form: %w", err)
+	}
+	part, err := multipartWriter.CreateFormFile("file", fileName)
+	if err != nil {
+		return "", fmt.Errorf("feishu: build upload form: %w", err)
+	}
+	copied, err := io.Copy(part, io.LimitReader(file, maxAttachmentBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("feishu: read attachment: %w", err)
+	}
+	if copied <= 0 {
+		return "", fmt.Errorf("feishu: attachment is empty")
+	}
+	if copied > maxAttachmentBytes {
+		return "", fmt.Errorf("feishu: attachment too large (max %d bytes)", maxAttachmentBytes)
+	}
+	if err := multipartWriter.Close(); err != nil {
+		return "", fmt.Errorf("feishu: finalize upload form: %w", err)
+	}
+
+	cfg = c.effectiveConfig(cfg)
+	token, err := c.tokens.getToken()
+	if err != nil {
+		return "", err
+	}
+	headers := map[string]string{
+		"Authorization": "Bearer " + token,
+		"Content-Type":  multipartWriter.FormDataContentType(),
+	}
+	raw, err := httpclient.Request(
+		"POST", c.base()+"/open-apis/im/v1/files", headers, nil, body.Bytes(),
+		buildHTTPOpts(cfg.Proxy, cfg.Timeout)...,
+	)
+	if err != nil {
+		return "", fmt.Errorf("feishu: upload file: %w", err)
+	}
+	statusCode := lowhttp.GetStatusCodeFromResponse(raw)
+	respBody := lowhttp.GetHTTPPacketBody(raw)
+	if statusCode != 200 {
+		return "", fmt.Errorf("feishu: upload status %d: %s", statusCode, string(respBody))
+	}
+	var resp uploadFileResp
+	if err := json.Unmarshal(respBody, &resp); err != nil {
+		return "", fmt.Errorf("feishu: decode upload response: %w", err)
+	}
+	if resp.Code != 0 {
+		return "", fmt.Errorf("feishu: upload failed code=%d msg=%s", resp.Code, resp.Msg)
+	}
+	if resp.Data.FileKey == "" {
+		return "", fmt.Errorf("feishu: upload response did not include file_key")
+	}
+	return resp.Data.FileKey, nil
+}
 
 // allowedImageMIME 图片 MIME 白名单。
 var allowedImageMIME = map[string]bool{

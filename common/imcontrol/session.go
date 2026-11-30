@@ -13,8 +13,8 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/notify"
-	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/notify/credential"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -75,11 +75,14 @@ type imSession struct {
 	// curRunCtx 当前 turn 的运行上下文（readAgentOutput 回调 presenter 时用）。
 	curRunCtx *RunContext
 
-	// pendingInteractive 记录最近一次等待用户确认的交互请求，供无卡片平台通过 /yes /no 回复。
+	// pendingInteractive 记录最近一次等待用户确认或补充信息的交互请求。
 	pendingMu                 sync.Mutex
 	pendingInteractiveID      string
+	pendingInteractiveType    string
 	pendingInteractiveTitle   string
 	pendingInteractiveContent string
+	pendingInteractiveOptions []IMInteractiveOption
+	pendingInteractiveReplyTo string
 	pendingInteractiveAt      time.Time
 }
 
@@ -259,15 +262,22 @@ func (s *imSession) resetForNew() {
 	s.clearPendingInteraction()
 }
 
-func (s *imSession) setPendingInteraction(req *IMInteractiveRequest) {
+func (s *imSession) setPendingInteraction(req *IMInteractiveRequest, replyTo ...string) {
 	if s == nil || req == nil {
 		return
+	}
+	replyMessageID := ""
+	if len(replyTo) > 0 {
+		replyMessageID = strings.TrimSpace(replyTo[0])
 	}
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	s.pendingInteractiveID = strings.TrimSpace(req.ID)
+	s.pendingInteractiveType = strings.TrimSpace(req.Type)
 	s.pendingInteractiveTitle = strings.TrimSpace(req.Title)
 	s.pendingInteractiveContent = strings.TrimSpace(req.Content)
+	s.pendingInteractiveOptions = append([]IMInteractiveOption(nil), req.Options...)
+	s.pendingInteractiveReplyTo = replyMessageID
 	s.pendingInteractiveAt = now()
 }
 
@@ -284,6 +294,19 @@ func (s *imSession) pendingInteraction() (string, bool) {
 	return id, true
 }
 
+func (s *imSession) pendingClarification() (id, replyTo string, options []IMInteractiveOption, ok bool) {
+	if s == nil {
+		return "", "", nil, false
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if strings.TrimSpace(s.pendingInteractiveID) == "" || s.pendingInteractiveType != "require_user_interactive" {
+		return "", "", nil, false
+	}
+	return s.pendingInteractiveID, s.pendingInteractiveReplyTo,
+		append([]IMInteractiveOption(nil), s.pendingInteractiveOptions...), true
+}
+
 func (s *imSession) clearPendingInteraction() {
 	if s == nil {
 		return
@@ -291,8 +314,31 @@ func (s *imSession) clearPendingInteraction() {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	s.pendingInteractiveID = ""
+	s.pendingInteractiveType = ""
 	s.pendingInteractiveTitle = ""
 	s.pendingInteractiveContent = ""
+	s.pendingInteractiveOptions = nil
+	s.pendingInteractiveReplyTo = ""
+	s.pendingInteractiveAt = time.Time{}
+}
+
+// clearPendingInteractionIf prevents a fast next interaction from being
+// removed by the response handler for the interaction that just completed.
+func (s *imSession) clearPendingInteractionIf(interactiveID string) {
+	if s == nil || strings.TrimSpace(interactiveID) == "" {
+		return
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if s.pendingInteractiveID != strings.TrimSpace(interactiveID) {
+		return
+	}
+	s.pendingInteractiveID = ""
+	s.pendingInteractiveType = ""
+	s.pendingInteractiveTitle = ""
+	s.pendingInteractiveContent = ""
+	s.pendingInteractiveOptions = nil
+	s.pendingInteractiveReplyTo = ""
 	s.pendingInteractiveAt = time.Time{}
 }
 
@@ -672,6 +718,7 @@ func (e *Engine) readAgentOutput(sess *imSession, stream AIReActStream) {
 			if p, rc := getPresenterCtx(); p != nil && rc != nil {
 				p.Flush(rc)
 			}
+			sess.clearPendingInteraction()
 			if err != context.Canceled {
 				log.Debugf("im engine: agent stream ended for %s: %v", sess.sessionKey, err)
 			}

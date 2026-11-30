@@ -115,6 +115,10 @@ func (p *textRunPresenter) OnRunInteraction(ctx *RunContext, req *IMInteractiveR
 	if req.Title != "" {
 		content = "**" + req.Title + "**\n\n" + content
 	}
+	if req.Type == "require_user_interactive" {
+		p.sendText(ctx, "## 等待补充信息\n\n"+content+"\n\n请回复选项编号/文字或直接补充说明；发送 `/stop` 可中止当前任务。")
+		return
+	}
 	p.sendText(ctx, "## 等待手动确认\n\n"+content+"\n\n**操作**\n- 发送 `/yes` 继续执行\n- 发送 `/no` 拒绝并停止当前任务\n- 发送 `/stop` 中止当前任务")
 }
 

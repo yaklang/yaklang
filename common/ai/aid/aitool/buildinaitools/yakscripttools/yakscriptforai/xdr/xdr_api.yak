@@ -19,8 +19,8 @@ XDR 开放接口查询工具。告警查询会在本次脚本执行中完成分�
 - `page-size`：每页条数，默认 10，最大 1000。
 - `max-pages`：本次查询最多请求页数，默认 5，最大 10。
 - `max-fetch-alerts`：本次最多暂存的告警数，默认 1000，最大 5000。达到上限或页数上限时会标记 `upstream_has_more=true`。
-- `chunk-size`：每次最多返回多少条，默认 10，最大 50。
-- `max-output-bytes`：单次工具输出 JSON 字节数上限，默认 16000，允许 4000–32000。长文本字段也会截断并标记；字节上限不是精确 token 数。
+- `chunk-size`：每次最多返回多少条，默认 20，最大 50。
+- `max-output-bytes`：单次工具输出 JSON 字节数上限，默认 32000，允许 4000–32000。长文本字段也会截断并标记；字节上限不是精确 token 数。
 - `continuation-id` / `offset`：续取或清理缓存时使用。续取时 `offset` 应使用上次结果中的 `next_offset`。
 
 ## 智能体续取规则
@@ -52,8 +52,8 @@ handleStates = cli.String("handle-states", cli.setVerboseName("处置状态"), c
 pageSize = cli.Int("page-size", cli.setVerboseName("每页条数"), cli.setDefault(10), cli.setHelp("每页条数，最大 1000"))
 maxPages = cli.Int("max-pages", cli.setVerboseName("最大页数"), cli.setDefault(5), cli.setHelp("本次最多请求页数，最大 10"))
 maxFetchAlerts = cli.Int("max-fetch-alerts", cli.setVerboseName("最多暂存告警数"), cli.setDefault(1000), cli.setHelp("本次最多拉取并暂存的告警数，最大 5000"))
-chunkSize = cli.Int("chunk-size", cli.setVerboseName("每次返回条数"), cli.setDefault(10), cli.setHelp("单次最多返回告警数，最大 50；仍受输出字符上限约束"))
-maxOutputBytes = cli.Int("max-output-bytes", cli.setVerboseName("单次输出字节上限"), cli.setDefault(16000), cli.setHelp("单次序列化 JSON 输出字节上限，允许 4000–32000；不是精确 token 数"))
+chunkSize = cli.Int("chunk-size", cli.setVerboseName("每次返回条数"), cli.setDefault(20), cli.setHelp("单次最多返回告警数，默认 20，最大 50；仍受输出字节上限约束"))
+maxOutputBytes = cli.Int("max-output-bytes", cli.setVerboseName("单次输出字节上限"), cli.setDefault(32000), cli.setHelp("单次序列化 JSON 输出字节上限，默认 32000，允许 4000–32000；不是精确 token 数"))
 continuationId = cli.String("continuation-id", cli.setVerboseName("续取 ID"), cli.setDefault(""), cli.setHelp("continue_alerts 或 clear_alerts_cache 使用上次返回的 result_id"))
 offset = cli.Int("offset", cli.setVerboseName("续取偏移量"), cli.setDefault(0), cli.setHelp("continue_alerts 使用上次返回的 next_offset"))
 searchContent = cli.String("search-content", cli.setVerboseName("情报检索内容"), cli.setDefault(""), cli.setHelp("get_intel 使用的 IOC 或攻击者 IP"))

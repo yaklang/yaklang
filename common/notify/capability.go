@@ -4,6 +4,7 @@ type Capabilities struct {
 	SendText          bool
 	SendMarkdown      bool
 	SendCard          bool
+	SendFile          bool
 	UpdateCard        bool
 	StreamCard        bool
 	CardActions       bool

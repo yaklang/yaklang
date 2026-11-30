@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/utils"
@@ -107,7 +108,21 @@ func ConvertCliParameterToToolChecked(toolName string, prog *ssaapi.Program) (*m
 		case "cli.setRequired":
 			field["required"] = getConstBool(opt.GetOperand(1))
 		case "cli.setDefault":
-			field["default"] = opt.GetOperand(1).GetConstValue()
+			defaultValue := opt.GetOperand(1).GetConstValue()
+			if field["type"] == "array" {
+				if value, ok := defaultValue.(string); ok {
+					if value == "" {
+						defaultValue = []string{}
+					} else {
+						defaultValue = strings.Split(value, ",")
+					}
+				}
+			}
+			field["default"] = defaultValue
+		case "cli.setMultipleSelect":
+			if field["type"] == "array" && !getConstBool(opt.GetOperand(1)) {
+				field["maxItems"] = 1
+			}
 		case "cli.setSelectOption":
 			enum = append(enum, getConstString(opt.GetOperand(2)))
 		case "cli.setJsonSchema":
@@ -135,11 +150,20 @@ func ConvertCliParameterToToolChecked(toolName string, prog *ssaapi.Program) (*m
 		}
 
 		if len(enum) > 0 {
-			old, ok := field["enum"].([]string)
+			enumSchema := field
+			if field["type"] == "array" {
+				itemSchema, ok := field["items"].(map[string]any)
+				if !ok {
+					itemSchema = make(map[string]any)
+					field["items"] = itemSchema
+				}
+				enumSchema = itemSchema
+			}
+			old, ok := enumSchema["enum"].([]string)
 			if ok {
-				field["enum"] = append(old, enum...)
+				enumSchema["enum"] = append(old, enum...)
 			} else {
-				field["enum"] = enum
+				enumSchema["enum"] = enum
 			}
 		}
 	}

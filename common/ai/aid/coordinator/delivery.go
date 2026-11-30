@@ -23,8 +23,18 @@ type Delivery struct {
 type ResultDelivery func(context.Context, *Session, Snapshot) (Delivery, error)
 type deliveryOption struct{ handler ResultDelivery }
 
+// ReportValidator checks a report document against a caller-supplied template.
+// It is optional so ordinary coordinator sessions keep their current behavior.
+type ReportValidator func(string) error
+
+type reportValidatorOption struct{ validator ReportValidator }
+
 func WithResultDelivery(handler ResultDelivery) aicommon.ConfigOption {
 	return aicommon.WithAppendOtherOption(deliveryOption{handler: handler})
+}
+
+func WithReportValidator(validator ReportValidator) aicommon.ConfigOption {
+	return aicommon.WithAppendOtherOption(reportValidatorOption{validator: validator})
 }
 
 var errDeliveryChanged = errors.New("new work arrived during result delivery")
@@ -71,6 +81,9 @@ func (s *Session) deliverResult(ctx context.Context) (bool, error) {
 }
 
 func (c *Controller) saveDelivery(ctx context.Context, basis Snapshot, output Delivery) (ReportDraft, error) {
+	if err := c.validateReport(output.Content); err != nil {
+		return ReportDraft{}, err
+	}
 	c.editMu.Lock()
 	defer c.editMu.Unlock()
 	check := func() error {

@@ -20,6 +20,16 @@ type ReportDraft struct {
 	DeliveryContentType string `json:"delivery_content_type,omitempty"`
 }
 
+func (c *Controller) validateReport(document string) error {
+	if c.reportValidator == nil {
+		return nil
+	}
+	if err := c.reportValidator(document); err != nil {
+		return fmt.Errorf("report template validation failed: %w", err)
+	}
+	return nil
+}
+
 func (c *Controller) reportReadyLocked() error {
 	if err := c.canFinishLocked(); err != nil {
 		return err
@@ -64,6 +74,9 @@ func atomicReportWrite(path, document string) error {
 func (c *Controller) CreateReport(ctx context.Context, title, document string) (map[string]any, error) {
 	if strings.TrimSpace(title) == "" || strings.TrimSpace(document) == "" {
 		return nil, fmt.Errorf("report title and document must be nonempty")
+	}
+	if err := c.validateReport(document); err != nil {
+		return nil, err
 	}
 	c.editMu.Lock()
 	defer c.editMu.Unlock()
@@ -145,6 +158,9 @@ func (c *Controller) ModifyReport(ctx context.Context, params map[string]any) (P
 			return r, err
 		}
 	}
+	if err := c.validateReport(document); err != nil {
+		return r, err
+	}
 	if document == draft.Document {
 		r.Status = "unchanged"
 		// Explicit revalidation may keep the prose while adopting the requirements
@@ -196,6 +212,25 @@ func (c *Controller) SubmitReport(observedUser, observedMessage uint64) (ReportD
 	if r.UserRevision != c.state.UserRevision || r.MessageSequence != c.state.NextMessage {
 		c.mu.Unlock()
 		return r, fmt.Errorf("report predates user requirements; revise it first")
+	}
+	if r.Submitted {
+		c.mu.Unlock()
+		return r, fmt.Errorf("report already submitted")
+	}
+	c.mu.Unlock()
+	if err := c.validateReport(r.Document); err != nil {
+		return r, err
+	}
+	c.mu.Lock()
+	// Recheck the submission boundary after running the caller-supplied validator.
+	if err := c.reportReadyLocked(); err != nil {
+		c.mu.Unlock()
+		return ReportDraft{}, err
+	}
+	r = c.state.Report
+	if observedUser != c.state.UserRevision || observedMessage != c.state.NextMessage || r.UserRevision != c.state.UserRevision || r.MessageSequence != c.state.NextMessage {
+		c.mu.Unlock()
+		return r, fmt.Errorf("new messages or user requirements arrived during report validation")
 	}
 	if r.Submitted {
 		c.mu.Unlock()

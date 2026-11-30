@@ -33,7 +33,8 @@ type recoverableTimelineEvent struct {
 }
 
 func isLoopControlTermination(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, errRepeatedEmptyTodoAdjustments)
 }
 
 // noteRecoverableFailure 按 action 和错误内容累计相同失败。

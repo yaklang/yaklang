@@ -226,6 +226,7 @@ func syncBuildInForgeInternal() error {
 	registerBuildInForge("用户行为审计")
 	registerBuildInForge("威胁情报预警")
 	registerBuildInForge("应急响应助手")
+	registerBuildInForge("应急响应处置")
 	registerBuildInForge("代码审计")
 	registerBuildInForge("渗透测试")
 	registerBuildInForge("银狐木马排查")

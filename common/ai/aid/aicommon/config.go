@@ -3739,7 +3739,7 @@ func (c *Config) GeneratePrimaryAICallback(model *ypb.AIModelConfig) (*PrimaryAI
 	if cb, err := generateAICallback(callbacks.QualityPriorityRaw, binding.ModelConfig); err != nil {
 		return nil, err
 	} else if cb != nil {
-		binding.Quality = c.wrapper(cb, consts.TierIntelligent)
+		binding.Quality = c.wrapperWithModel(cb, consts.TierIntelligent, binding.ModelConfig)
 		binding.Callback = binding.Quality
 		return binding, nil
 	}

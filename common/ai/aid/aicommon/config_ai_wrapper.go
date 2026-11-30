@@ -14,6 +14,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 type tierAwareConsumptionCaller struct {
@@ -29,6 +30,48 @@ type tierUsageMetrics struct {
 	CacheHitTokens int64
 	TokenSource    string
 	HaveRealUsage  bool
+}
+
+func requestInputTokenCount(request *AIRequest) int64 {
+	if request == nil {
+		return 0
+	}
+	tokens := int64(ytoken.CalcTokenCount(request.GetPrompt()))
+	if request.imageBudget != nil {
+		tokens += request.imageBudget.NonTextTokens
+	}
+	return tokens + request.extraToolSchemaTokenCount()
+}
+
+func (c *Config) requestContextTokenLimit(tier consts.ModelTier, modelConfig *ypb.AIModelConfig) int64 {
+	if c == nil {
+		return 0
+	}
+	base := c.GetTimelineContentSizeLimit()
+	if base <= 0 {
+		return 0
+	}
+	if tier == consts.TierIntelligent {
+		if modelConfig.GetProvider() != nil {
+			provider, model := modelConfig.GetProvider().GetType(), modelConfig.GetModelName()
+			if key := aispec.ModelContextIdentity(modelConfig); key != "" {
+				return c.EffectiveModelContextLimit(provider, model, base, key)
+			}
+		}
+		if provider, model, key := c.PrimaryModelContext(); key != "" {
+			return c.EffectiveModelContextLimit(provider, model, base, key)
+		}
+	}
+	return c.EffectiveTimelineTokenLimit(c.AiServerName, c.AiModelName, base)
+}
+
+func newLocalPromptOverflowError(inputTokens, limitTokens int64) error {
+	return &aispec.PromptOverflowError{PromptOverflowEvidence: aispec.PromptOverflowEvidence{
+		InputTokens: inputTokens, RequestTokens: inputTokens, MaxContextTokens: limitTokens,
+		Confidence: aispec.PromptOverflowMedium, Source: aispec.PromptOverflowSourceCallback,
+		MatchedPattern: "local_context_budget",
+		Message:        fmt.Sprintf("local preflight measured %d input tokens, exceeding the configured %d-token context budget", inputTokens, limitTokens),
+	}}
 }
 
 func (c *tierAwareConsumptionCaller) NewAIResponse() *AIResponse {
@@ -113,7 +156,7 @@ func appendPresetPrompt(request *AIRequest, tagName, description, prompt string)
 	request.SetPrompt(request.GetPrompt() + preset)
 }
 
-func (c *Config) prepareWrappedAIRequest(request *AIRequest, tier consts.ModelTier) (int, error) {
+func (c *Config) prepareWrappedAIRequest(request *AIRequest, tier consts.ModelTier) (int64, error) {
 	request.SetModelTier(string(tier))
 	if c.PromptHook != nil {
 		request.SetPrompt(c.PromptHook(request.GetPrompt()))
@@ -140,10 +183,14 @@ func (c *Config) prepareWrappedAIRequest(request *AIRequest, tier consts.ModelTi
 	if err := request.CheckImageBudget(); err != nil {
 		return 0, err
 	}
-	return ytoken.CalcTokenCount(request.GetPrompt()), nil
+	return requestInputTokenCount(request), nil
 }
 
 func (c *Config) wrapper(callback AICallbackType, tier consts.ModelTier) AICallbackType {
+	return c.wrapperWithModel(callback, tier, nil)
+}
+
+func (c *Config) wrapperWithModel(callback AICallbackType, tier consts.ModelTier, modelConfig *ypb.AIModelConfig) AICallbackType {
 	return func(caller AICallerConfigIf, request *AIRequest) (rsp *AIResponse, err error) {
 		requestCtx, stopRequestCtx := combineAIRequestAndConfigContext(c.Ctx, request.GetContext())
 		defer stopRequestCtx()
@@ -161,13 +208,21 @@ func (c *Config) wrapper(callback AICallbackType, tier consts.ModelTier) AICallb
 		if err != nil {
 			return nil, err
 		}
+		if request.imageBudget == nil {
+			// ReAct compresses its Timeline before this point. This final check also
+			// covers prompt hooks, presets, helper calls, and native tool schemas.
+			limit := c.requestContextTokenLimit(tier, modelConfig)
+			if limit > 0 && tokenSize > limit {
+				return nil, newLocalPromptOverflowError(tokenSize, limit)
+			}
+		}
 
 		replay, replayed := c.beginAIRequestReplay(caller, request)
 		if replayed != nil {
 			return replayed, nil
 		}
 
-		return c.invokeWrappedAIWithRetry(requestCtx, caller, callback, request, tier, tokenSize, replay)
+		return c.invokeWrappedAIWithRetry(requestCtx, caller, callback, request, tier, int(tokenSize), replay)
 	}
 }
 

@@ -1,9 +1,11 @@
-__DESC__ = "只读查询 360 本地安全大脑的威胁告警与安全事件，按 R5.0 API 规范分页返回真实记录及覆盖情况，供智能体进行证据化研判。"
+__DESC__ = "只读查询 360 本地安全大脑的威胁告警与安全事件，按 R5.0 API 规范分页采集，并仅向智能体返回限量、精简后的研判字段和覆盖情况。"
 __VERBOSE_NAME__ = "360 Local Security Brain Collector"
 __VERBOSE_NAME_ZH__ = "360 本地安全大脑告警与事件采集"
 __KEYWORDS__ = "360,security brain,alarm,event,incident,triage,openapi,read only"
 __USAGE__ = <<<USAGE_BLOCK
-只读查询 360 本地安全大脑中的威胁告警和安全事件。本工具按随附的 R5.0 API 规范调用接口，不修改告警或事件状态，也不执行处置。
+只读查询 360 本地安全大脑的威胁告警和安全事件。本工具按 R5.0 API 规范分别调用告警与事件查询接口，不修改告警或事件状态，也不执行处置。
+告警使用 `/__rest/discover/search`，安全事件使用 `/__rest/hqlite/1.0/search`；两类明细均从 `data.search.data` 提取，`data.highlight.data` 仅作为高亮片段，不作为记录。
+告警先通过 360 的 `dimensions` 聚合接口统计全部 `alarm_level` 分布，再单独查询重点等级明细；一般低等级告警不会逐条发送给模型，但命中 `risk=高` 的记录会保留。重点明细过滤条件包含 `alarm_level` 严重及以上、或 `risk=高`。
 
 ## 连接配置
 - `xdr-base-url`：360 本地安全大脑地址，例如 `https://host:port`。
@@ -13,11 +15,12 @@ __USAGE__ = <<<USAGE_BLOCK
 ## 查询参数
 - `time-window`：滚动窗口，默认 `24h`；支持正整数加 `d`、`h` 或 `m`，例如 `7d`、`2h`、`30m`。
 - `start-time` / `end-time`：可选 RFC3339 时间（需带时区），例如 `2026-11-14T09:00:00+08:00`；提供后覆盖对应边界。
-- `page-size`：每页条数，默认 20，范围 1–1000。
-- `max-pages`：告警和事件各自最多查询页数，默认 3，范围 1–10。
+- `page-size`：每类数据每页条数，默认 100，范围 1–1000。
+- `max-pages`：告警和安全事件各自最多查询页数，默认 1，范围 1–10。
+- `max-output-records`：每类最多返回给智能体的精简记录数，默认 30，范围 1–200。
 
 ## 返回
-JSON 分开包含 `alarm_query` 和 `event_query`。每类都返回接口 `total`、实际成功页数、拉取条数、`has_more`、`complete`、错误和记录。告警使用 `/__rest/discover/search`，安全事件使用 `/__rest/hqlite/1.0/search`。若接口未返回总量，覆盖状态会标为未知/不完整；不得把部分样本当作全量。
+告警结果包含全量等级分布、重点等级明细的筛选条件与分页覆盖情况；安全事件返回分页统计和精简明细。明细只保留研判相关字段，长文本和数组会截断，每类输出限制为 24000 字节。重点告警明细不代表全部告警明细；`detail_query.complete` 只表示重点过滤条件下的分页是否完整。任一查询失败时会保留其他成功结果并分别报告错误，不得把查询失败或部分样本说成零条/全量。
 USAGE_BLOCK
 
 yakit.AutoInitYakit()
@@ -27,8 +30,9 @@ xdrApiKey = cli.String("x-api-key", cli.setVerboseName("API Key"), cli.setDefaul
 timeWindow = cli.String("time-window", cli.setVerboseName("时间窗口"), cli.setDefault("24h"), cli.setHelp("正整数+d/h/m，例如 24h、7d、30m"))
 startTime = cli.String("start-time", cli.setVerboseName("起始时间"), cli.setDefault(""), cli.setHelp("可选 RFC3339 时间，需带时区"))
 endTime = cli.String("end-time", cli.setVerboseName("结束时间"), cli.setDefault(""), cli.setHelp("可选 RFC3339 时间，需带时区"))
-pageSize = cli.Int("page-size", cli.setVerboseName("每页条数"), cli.setDefault(20), cli.setHelp("每页条数，范围 1–1000"))
-maxPages = cli.Int("max-pages", cli.setVerboseName("每类最大页数"), cli.setDefault(3), cli.setHelp("告警与事件分别最多查询页数，范围 1–10"))
+pageSize = cli.Int("page-size", cli.setVerboseName("每类每页条数"), cli.setDefault(100), cli.setHelp("每类数据每页条数，范围 1–1000"))
+maxPages = cli.Int("max-pages", cli.setVerboseName("每类最大页数"), cli.setDefault(1), cli.setHelp("告警和安全事件各自最多查询页数，范围 1–10"))
+maxOutputRecords = cli.Int("max-output-records", cli.setVerboseName("每类输出记录上限"), cli.setDefault(30), cli.setHelp("每类最多返回给智能体的精简记录数，范围 1–200"))
 cli.check()
 
 if xdrBaseUrl == "" || xdrApiKey == "" {
@@ -36,17 +40,24 @@ if xdrBaseUrl == "" || xdrApiKey == "" {
     return
 }
 if pageSize <= 0 {
-    pageSize = 20
+    pageSize = 100
 }
 if pageSize > 1000 {
     pageSize = 1000
 }
 if maxPages <= 0 {
-    maxPages = 3
+    maxPages = 1
 }
 if maxPages > 10 {
     maxPages = 10
 }
+if maxOutputRecords <= 0 {
+    maxOutputRecords = 30
+}
+if maxOutputRecords > 200 {
+    maxOutputRecords = 200
+}
+maxOutputBytes = 24000
 
 now = time.Now()
 windowEnd = now
@@ -168,8 +179,170 @@ postJson = func(path, requestBody) {
     return parsed
 }
 
+summaryFields = [
+    "id", "_id", "@trigger_alert_id", "incident_id", "incident_type",
+    "alarm_name", "event_name", "event_name_array", "sae_rule_name",
+    "alarm_content", "alarm_advice", "description", "event_content", "response",
+    "alarm_level", "@original_alarm_level", "event_level", "threat_level", "risk",
+    "confidence", "threat_confidence", "attack_result", "final_attack_result",
+    "occur_time", "event_time", "start_time", "end_time", "@timestamp", "timestamp",
+    "src_address", "src_address_array", "src_address_city", "src_address_segment_name",
+    "dst_address", "dst_address_array", "dst_port", "src_port", "protocol",
+    "intrant", "attacker_array", "victim_array", "domain_name", "ioc", "ioc_detail_host",
+    "rule_id", "rule_tags", "rule_name_list", "matched_siem_ice_rule_ids", "matched_ice_rule_type",
+    "alarm_count", "alarm_type", "alarm_source", "alarm_stage", "priority",
+    "merge_key", "alert_merge_key", "direction_key", "organization_id_path", "source_type",
+    "attack_direction", "attack_phase", "attack_id_array", "original_attack_result",
+    "data_source", "data_source_array",
+    "dev_name", "dev_ip_list", "app_name", "app_type", "handle_status",
+    "ATTCK_Mapping", "threat_feature_list", "sim_entities", "related_intranet_ip_entity",
+    "related_internet_ip_entity", "related_account_entity", "related_machine_entity",
+    "@related_evidence", "tactic_id", "attacker_type", "victim_type",
+    "src_address_asset_name", "src_address_asset_importance", "dst_address_asset_name",
+]
+
+compactRecord = func(row) {
+    compact = {}
+    for _, key := range summaryFields {
+        value = row[key]
+        serialized = json.dumps(value)
+        if str.TrimSpace(serialized) == "null" {
+            continue
+        }
+        fieldLimit = 240
+        if key == "alarm_content" || key == "event_content" || key == "description" {
+            fieldLimit = 900
+        } else if key == "alarm_advice" || key == "attack_result" || key == "final_attack_result" {
+            fieldLimit = 700
+        } else if key == "rule_name_list" || key == "event_name_array" || key == "data_source_array" || key == "attacker_array" || key == "victim_array" || key == "ATTCK_Mapping" || key == "threat_feature_list" || key == "sim_entities" || key == "related_intranet_ip_entity" || key == "src_address_array" || key == "dst_address_array" {
+            fieldLimit = 400
+        }
+        if len(serialized) > fieldLimit {
+            display = sprint(value)
+            if len(display) > fieldLimit {
+                display = display[:fieldLimit] + "...[truncated]"
+            }
+            compact[key] = display
+        } else {
+            compact[key] = value
+        }
+    }
+    return compact
+}
+
+queryAlarmTotal = func(requestBody) {
+    response = postJson("/__rest/discover/search", requestBody)
+    if response["err"] != nil {
+        return {"ok": false, "total": nil, "error": response["err"]}
+    }
+    httpStatus = int(response["_http_status"])
+    if httpStatus < 200 || httpStatus >= 300 {
+        return {"ok": false, "total": nil, "error": sprintf("HTTP %v returned by XDR", httpStatus)}
+    }
+    statusCodeText = str.TrimSpace(json.dumps(response["statusCode"]))
+    if statusCodeText != "0" && statusCodeText != "0.0" && statusCodeText != "\"0\"" {
+        return {"ok": false, "total": nil, "error": sprintf("360 API 业务响应未成功，messages=%v", response["messages"])}
+    }
+    searchData = response["data"]["search"]
+    if searchData == nil {
+        return {"ok": false, "total": nil, "error": "总量查询响应缺少 data.search"}
+    }
+    totalValue = searchData["total"]
+    totalText = str.TrimSpace(json.dumps(totalValue))
+    if totalText == "null" {
+        return {"ok": false, "total": nil, "error": "总量查询响应缺少 data.search.total"}
+    }
+    try {
+        return {"ok": true, "total": int(totalValue), "error": ""}
+    } catch e {
+        return {"ok": false, "total": nil, "error": sprintf("无法解析 search.total: %v", e)}
+    }
+}
+
+queryAlarmLevelDistribution = func(requestBody) {
+    response = postJson("/__rest/discover/search", requestBody)
+    if response["err"] != nil {
+        return {"ok": false, "total": 0, "levels": [], "error": response["err"]}
+    }
+    httpStatus = int(response["_http_status"])
+    if httpStatus < 200 || httpStatus >= 300 {
+        return {"ok": false, "total": 0, "levels": [], "error": sprintf("HTTP %v returned by XDR", httpStatus)}
+    }
+    statusCodeText = str.TrimSpace(json.dumps(response["statusCode"]))
+    if statusCodeText != "0" && statusCodeText != "0.0" && statusCodeText != "\"0\"" {
+        return {"ok": false, "total": 0, "levels": [], "error": sprintf("360 API 业务响应未成功，messages=%v", response["messages"])}
+    }
+    aggregationData = response["data"]["aggs"]
+    aggregationText = str.TrimSpace(json.dumps(aggregationData))
+    if aggregationText == "null" {
+        return {"ok": false, "total": 0, "levels": [], "error": "等级聚合响应缺少 data.aggs"}
+    }
+
+    levels = []
+    levelKeys = []
+    totalCount = 0
+    highLevelCount = 0
+    for _, item := range aggregationData {
+        values = item["value"]
+        if values == nil || len(values) == 0 {
+            return {"ok": false, "total": totalCount, "levels": levels, "error": "等级聚合项缺少 value[0]"}
+        }
+        try {
+            count = int(values[0])
+            levelKey = item["key"]
+            totalCount += count
+            levels.Push({"level": levelKey, "count": count})
+            levelKeys.Push(levelKey)
+            if isHighAlarmLevel(levelKey) {
+                highLevelCount += count
+            }
+        } catch e {
+            return {"ok": false, "total": totalCount, "levels": levels, "error": sprintf("无法解析等级聚合数量: %v", e)}
+        }
+    }
+    return {"ok": true, "total": totalCount, "levels": levels, "level_keys": levelKeys, "high_level_count": highLevelCount, "error": ""}
+}
+
+isHighAlarmLevel = func(level) {
+    value = str.ToLower(str.TrimSpace(sprint(level)))
+    return value == "2" || value == "2.0" || value == "3" || value == "3.0" || value == "高" || value == "严重" || value == "紧急" || value == "危急" || value == "致命" || value == "高危" || value == "high" || value == "critical"
+}
+
+buildHighAlarmLevelFilter = func(levels) {
+    clauses = []
+    numericLevelFound = false
+    for levelValue in levels {
+        level = str.TrimSpace(sprint(levelValue))
+        if !isHighAlarmLevel(level) {
+            continue
+        }
+        if level == "2" || level == "2.0" || level == "3" || level == "3.0" {
+            numericLevelFound = true
+            break
+        }
+        clauses.Push(sprintf("alarm_level = %v", json.dumps(level)))
+    }
+    if numericLevelFound {
+        return {"filter": "alarm_level >= 2", "recognized": true}
+    }
+    if len(clauses) == 0 {
+        return {"filter": "", "recognized": false}
+    }
+    expression = ""
+    for _, clause := range clauses {
+        if expression != "" {
+            expression += " OR "
+        }
+        expression += clause
+    }
+    return {"filter": sprintf("(%s)", expression), "recognized": true}
+}
+
 queryPaged = func(path, requestBody, useScroll) {
     rows = []
+    itemsFetched = 0
+    outputBytes = 2
+    outputLimitReached = false
     pagesFetched = 0
     total = nil
     totalCount = 0
@@ -198,30 +371,50 @@ queryPaged = func(path, requestBody, useScroll) {
             break
         }
         statusCode = response["statusCode"]
-        if statusCode == nil || str.TrimSpace(sprint(statusCode)) != "0" {
-            errorMessage = sprintf("HTTP %v, statusCode=%v, messages=%v", httpStatus, statusCode, response["messages"])
+        // Yak treats numeric zero as nil in dynamic nil comparisons, so do not
+        // guard this value with `statusCode != nil`; JSON serialization preserves 0.
+        statusCodeText = str.TrimSpace(json.dumps(statusCode))
+        statusCodeOK = statusCodeText == "0" || statusCodeText == "0.0" || statusCodeText == "\"0\""
+        if !statusCodeOK {
+            errorMessage = sprintf("HTTP %v，360 API 业务响应未成功，messages=%v", httpStatus, response["messages"])
             break
         }
 
         data = response["data"]
         if data == nil {
-            data = {}
+            errorMessage = sprintf("HTTP %v，但响应缺少 data", httpStatus)
+            break
         }
         searchData = data["search"]
         if searchData == nil {
-            searchData = {}
+            errorMessage = sprintf("HTTP %v，但响应缺少 data.search", httpStatus)
+            break
         }
         pageRows = searchData["data"]
-        if pageRows == nil {
-            pageRows = []
+        pageRowsText = str.TrimSpace(json.dumps(pageRows))
+        if pageRowsText == "null" {
+            errorMessage = sprintf("HTTP %v，但响应缺少 data.search.data", httpStatus)
+            break
         }
         for _, row := range pageRows {
-            rows.Push(row)
+            itemsFetched += 1
+            if len(rows) >= maxOutputRecords || outputLimitReached {
+                continue
+            }
+            compact = compactRecord(row)
+            compactBytes = len(json.dumps(compact))
+            if outputBytes + compactBytes + 1 > maxOutputBytes {
+                outputLimitReached = true
+                continue
+            }
+            rows.Push(compact)
+            outputBytes += compactBytes + 1
         }
         pagesFetched += 1
 
         pageTotal = searchData["total"]
-        if pageTotal != nil {
+        pageTotalText = str.TrimSpace(json.dumps(pageTotal))
+        if pageTotalText != "null" {
             total = pageTotal
             try {
                 totalCount = int(pageTotal)
@@ -250,7 +443,12 @@ queryPaged = func(path, requestBody, useScroll) {
         "total": total,
         "coverage_known": totalKnown,
         "pages_fetched": pagesFetched,
-        "items_fetched": len(rows),
+        "items_fetched": itemsFetched,
+        "records_returned": len(rows),
+        "records_omitted": itemsFetched - len(rows),
+        "max_output_records": maxOutputRecords,
+        "output_limit_bytes": maxOutputBytes,
+        "output_truncated": itemsFetched > len(rows),
         "has_more": hasMore,
         "complete": errorMessage == "" && totalKnown && !hasMore,
         "error": errorMessage,
@@ -259,7 +457,48 @@ queryPaged = func(path, requestBody, useScroll) {
 }
 
 timeFilter = sprintf("开始时间 >= %v AND 开始时间 <= %v", startMillis, endMillis)
-alarmBody = {
+alarmBaseFilter = "(alarm_name exist) AND (incident_type = \"alarm_merge\")"
+alarmCountBody = {
+    "source": "alarm_merge",
+    "search": {
+        "from": 0,
+        "size": 1,
+        "columns": ["*"],
+    },
+    "timeFilter": timeFilter,
+    "filter": alarmBaseFilter,
+}
+alarmCountResult = queryAlarmTotal(alarmCountBody)
+
+alarmDistributionBody = {
+    "source": "alarm_merge",
+    "search": {
+        "from": 0,
+        "size": 1,
+        "columns": ["*"],
+    },
+    "timeFilter": timeFilter,
+    "filter": alarmBaseFilter,
+    "dimensions": [{"type": "term", "field": "alarm_level"}],
+}
+alarmDistributionResult = queryAlarmLevelDistribution(alarmDistributionBody)
+highLevelFilter = buildHighAlarmLevelFilter(alarmDistributionResult["level_keys"])
+if !alarmDistributionResult["ok"] {
+    highLevelFilter = {"filter": "", "recognized": false}
+}
+
+priorityClauses = ["risk = \"高\""]
+if highLevelFilter["recognized"] {
+    priorityClauses.Push(highLevelFilter["filter"])
+}
+priorityFilter = ""
+for clause in priorityClauses {
+    if priorityFilter != "" {
+        priorityFilter += " OR "
+    }
+    priorityFilter += clause
+}
+alarmDetailBody = {
     "source": "alarm_merge",
     "search": {
         "from": 0,
@@ -267,7 +506,50 @@ alarmBody = {
         "columns": [{"field": "start_time", "order": "desc"}, "*"],
     },
     "timeFilter": timeFilter,
-    "filter": "(alarm_name exist) AND (incident_type = \"alarm_merge\")",
+    "filter": sprintf("%s AND (%s)", alarmBaseFilter, priorityFilter),
+}
+alarmDetailsResult = queryPaged("/__rest/discover/search", alarmDetailBody, false)
+
+alarmTotal = nil
+alarmTotalSource = "unknown"
+if alarmCountResult["ok"] {
+    alarmTotal = alarmCountResult["total"]
+    alarmTotalSource = "data.search.total"
+} else if alarmDistributionResult["ok"] {
+    alarmTotal = alarmDistributionResult["total"]
+    alarmTotalSource = "sum(data.aggs)"
+}
+distributionMatchesTotal = nil
+totalMinusDistribution = nil
+distributionComplete = false
+alarmTotalText = str.TrimSpace(json.dumps(alarmTotal))
+if alarmCountResult["ok"] && alarmTotalText != "null" && alarmDistributionResult["ok"] {
+    distributionMatchesTotal = int(alarmTotal) == alarmDistributionResult["total"]
+    distributionComplete = distributionMatchesTotal
+    totalMinusDistribution = int(alarmTotal) - alarmDistributionResult["total"]
+}
+distributionTotal = nil
+highLevelCount = nil
+if alarmDistributionResult["ok"] {
+    distributionTotal = alarmDistributionResult["total"]
+    highLevelCount = alarmDistributionResult["high_level_count"]
+}
+alarmResult = {
+    "ok": alarmDistributionResult["ok"] && alarmDetailsResult["ok"],
+    "total": alarmTotal,
+    "total_source": alarmTotalSource,
+    "total_exact": alarmCountResult["ok"],
+    "total_error": alarmCountResult["error"],
+    "level_distribution": alarmDistributionResult["levels"],
+    "level_distribution_total": distributionTotal,
+    "level_distribution_complete": distributionComplete,
+    "distribution_matches_total": distributionMatchesTotal,
+    "total_minus_distribution": totalMinusDistribution,
+    "distribution_error": alarmDistributionResult["error"],
+    "priority_filter": sprintf("(%s)", priorityFilter),
+    "high_alarm_level_filter_recognized": highLevelFilter["recognized"],
+    "high_alarm_level_aggregate_count": highLevelCount,
+    "detail_query": alarmDetailsResult,
 }
 eventBody = {
     "source": "incident",
@@ -279,13 +561,12 @@ eventBody = {
     "timeFilter": timeFilter,
     "filter": "",
 }
-
-alarmResult = queryPaged("/__rest/discover/search", alarmBody, false)
 eventResult = queryPaged("/__rest/hqlite/1.0/search", eventBody, true)
 
 result = {
     "ok": alarmResult["ok"] && eventResult["ok"],
     "source": "360 Local Security Brain R5.0 API",
+    "query_scope": "alarms_and_events",
     "time_range": {
         "start": windowStart.Format("2006-01-02T15:04:05Z07:00"),
         "end": windowEnd.Format("2006-01-02T15:04:05Z07:00"),
@@ -296,4 +577,6 @@ result = {
     "alarm_query": alarmResult,
     "event_query": eventResult,
 }
-yakit.Info("XDR_SECURITY_OPS_RESULT %v", json.dumps(result))
+modelInput = json.dumps(result)
+yakit.Info("XDR_SECURITY_OPS_MODEL_INPUT %v", modelInput)
+yakit.AIOutput("%s", modelInput)

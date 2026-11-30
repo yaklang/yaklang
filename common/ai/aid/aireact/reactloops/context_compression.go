@@ -85,7 +85,7 @@ func (r *ReActLoop) emitContextCompressionAdvisoryLimit(actualTokens, limitToken
 
 func (r *ReActLoop) emitContextCompressionUnavailable(promptTokens, limitTokens int64, cause error) {
 	message := fmt.Sprintf(
-		"Context compression is unavailable for this turn (prompt: %d tokens, configured threshold: %d tokens); falling back to normal mode.",
+		"Context compression is unavailable for this turn (prompt: %d tokens, model input budget: %d tokens). Normal mode is used only when it remains within local limits; an over-budget request stops with an error.",
 		promptTokens, limitTokens,
 	)
 	if cause != nil {

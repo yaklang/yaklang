@@ -1099,6 +1099,45 @@ func BuildTaskResultSummaryFilename(index, semanticIdentifier string) string {
 	return fmt.Sprintf("task_%s_%s_result_summary.txt", safeIndex, sanitized)
 }
 
+func securityActionValue(value any) string {
+	switch values := value.(type) {
+	case string:
+		return strings.ToLower(strings.TrimSpace(values))
+	case []string:
+		if len(values) > 0 {
+			return strings.ToLower(strings.TrimSpace(values[0]))
+		}
+	case []any:
+		if len(values) > 0 {
+			return strings.ToLower(strings.TrimSpace(utils.InterfaceToString(values[0])))
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(utils.InterfaceToString(value)))
+}
+
+// requiresManualSecurityActionReview prevents session-wide YOLO/AI review
+// settings from auto-approving security response writes. Reads remain governed
+// by the selected session policy.
+func requiresManualSecurityActionReview(toolName string, params aitool.InvokeParams) bool {
+	if params == nil {
+		return false
+	}
+	action := securityActionValue(params["action"])
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "trustone_response_action":
+		switch action {
+		case "terminate_process", "block_process", "unblock_process",
+			"terminate_and_isolate_process", "recover_isolated_process",
+			"isolate_file", "recover_isolated_file", "block_ip", "unblock_ip",
+			"block_domain", "unblock_domain", "isolate_host", "release_host":
+			return true
+		}
+	case "ae_ip_block_unblock":
+		return action == "block_ip" || action == "unblock_ip"
+	}
+	return false
+}
+
 func SummaryRank(task AITask, callResult *aitool.ToolResult) string {
 	if callResult.ShrinkResult != "" {
 		return callResult.ShrinkResult

@@ -10,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/codeaudittools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/fstools"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/incidentcollectortools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/notifytools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/pcaptools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/scheduletools"
@@ -114,6 +115,9 @@ func collectBuiltinTools(yakscriptTools []*aitool.Tool) []*aitool.Tool {
 
 	// Add IM notify tools (send_im_message / configure_im_credentials) from notifytools package
 	tools = append(tools, notifytools.CreateNotifySendTools()...)
+
+	// Add the fixed, authenticated endpoint incident collection API tool.
+	tools = append(tools, incidentcollectortools.CreateIncidentCollectorTools()...)
 
 	// Add generated tools (added by code-gen when run)
 	// These functions will be generated based on aitools.tools by the code generator

@@ -1,0 +1,515 @@
+__DESC__ = "调用 TrustOne/LinkOne 响应处置接口，经用户确认后提交进程、文件、IP、域名或终端隔离动作，并查询任务执行结果。"
+__VERBOSE_NAME__ = "TrustOne 应急响应处置"
+__VERBOSE_NAME_ZH__ = "TrustOne 应急响应处置"
+__KEYWORDS__ = "TrustOne,TO,API Key,进程终止,进程阻断,文件隔离,IP封堵,域名封堵,应急响应"
+__USAGE__ = <<<USAGE_BLOCK
+本脚本根据 EDR 开放接口实现响应处置。处置任务会返回 task_id，脚本随后轮询任务详情并返回执行状态；超过等待时间仍在执行时，会返回 task_id 供后续查询。
+
+## 支持操作
+- `check_connection`：GET `/hostInfo`
+- `terminate_process`：POST `/edr/api/response/v1/kill-process`
+- `block_process`：POST `/edr/api/response/v1/block-process`
+- `unblock_process`：POST `/edr/api/response/v1/unblock-process`
+- `terminate_and_isolate_process`：POST `/edr/api/response/v1/kill-and-isolate-process`
+- `recover_isolated_process`：POST `/edr/api/response/v1/recover-isolated-process`
+- `isolate_file`：POST `/edr/api/response/v1/isolate-file`
+- `recover_isolated_file`：POST `/edr/api/response/v1/recover-isolated-file`
+- `block_ip` / `unblock_ip`：POST 对应 IP 处置接口
+- `block_domain` / `unblock_domain`：POST 对应域名处置接口
+- `query_task`：GET `/edr/api/response/v1/task-detail?task_id=...`
+- `isolate_host` / `release_host` / `query_isolation`：调用统一接口文档中的终端隔离接口
+
+## 认证
+- `linkone` 集成版使用 `X-UAP-APIKEY`，路径自动加 `/linkone-openapi/trustone`，端口填 LinkOne 控制台端口。
+- `standalone` 独立版使用 `X-CTDI-APIKEY`，不加路径前缀，端口使用 8443。
+- API Key 需在控制台生成，数据范围勾选 TrustOne，适用设备绑定运行本脚本机器的 IP。
+- 地址填写 HTTPS 基础地址及端口，不要包含路径前缀，如 `https://192.0.2.10:9443` 或 `https://192.0.2.10:8443`。
+
+## 用户确认
+所有写操作必须先向用户展示终端、对象和动作并获得明确确认，然后设置 `confirmed=true`。脚本不会自行批准处置。
+
+## 参数要点
+- 进程类动作要求 `handle-path`；`handle-pid` 和 `handle-sha1` 按接口说明选填。
+- `block_process` 会结束当前进程，并阻止该进程后续启动。
+- 文件隔离要求 `handle-path`；`handle-sha1` 选填。
+- 恢复进程或文件需要 `handle-uuid`，取自此前任务详情的 `data.ext_info.file_uuid`。
+- 查询任务需要 `task-id`。进程、文件、IP、域名等处置请求创建任务后会自动查询执行结果。
+- 本 EDR 文档中的处置接口样例为 LinkOne 路径；独立版路径和认证头按统一接口文档转换，实际环境仍应先用 `check_connection` 验证。
+USAGE_BLOCK
+
+yakit.AutoInitYakit()
+
+action = cli.String(
+    "action",
+    cli.setVerboseName("操作"),
+    cli.setDefault("check_connection"),
+    cli.setMultipleSelect(false),
+    cli.setSelectOption("检查连接", "check_connection"),
+    cli.setSelectOption("进程终止", "terminate_process"),
+    cli.setSelectOption("进程阻断", "block_process"),
+    cli.setSelectOption("解除进程阻断", "unblock_process"),
+    cli.setSelectOption("进程终止并隔离", "terminate_and_isolate_process"),
+    cli.setSelectOption("恢复隔离进程", "recover_isolated_process"),
+    cli.setSelectOption("文件隔离", "isolate_file"),
+    cli.setSelectOption("恢复隔离文件", "recover_isolated_file"),
+    cli.setSelectOption("IP 封堵", "block_ip"),
+    cli.setSelectOption("IP 解封", "unblock_ip"),
+    cli.setSelectOption("域名封堵", "block_domain"),
+    cli.setSelectOption("域名解封", "unblock_domain"),
+    cli.setSelectOption("查询任务", "query_task"),
+    cli.setSelectOption("终端隔离", "isolate_host"),
+    cli.setSelectOption("解除终端隔离", "release_host"),
+    cli.setSelectOption("查询隔离状态", "query_isolation"),
+    cli.setHelp("选择已实现的 TrustOne 操作"),
+)
+deploymentMode = cli.String(
+    "deployment-mode",
+    cli.setVerboseName("部署形态"),
+    cli.setDefault(""),
+    cli.setMultipleSelect(false),
+    cli.setSelectOption("LinkOne 集成版", "linkone"),
+    cli.setSelectOption("TrustOne 独立版", "standalone"),
+    cli.setHelp("选择 linkone 集成版或 standalone 独立版"),
+)
+trustoneBaseURL = cli.String("trustone-base-url", cli.setVerboseName("TrustOne/LinkOne 地址"), cli.setDefault(""), cli.setHelp("HTTPS 基础地址及端口，不要包含路径前缀"))
+apiKey = cli.String("api-key", cli.setVerboseName("TrustOne API Key"), cli.setDefault(""), cli.setHelp("由控制台创建；LinkOne 使用 X-UAP-APIKEY，独立版使用 X-CTDI-APIKEY"))
+deviceID = cli.String("device-id", cli.setVerboseName("终端 ID"), cli.setDefault(""), cli.setHelp("TrustOne 客户端 device_id；处置及状态查询时必填"))
+
+handlePath = cli.String("handle-path", cli.setVerboseName("对象路径"), cli.setDefault(""), cli.setHelp("进程或文件路径；按所选 action 要求填写"))
+handlePID = cli.String("handle-pid", cli.setVerboseName("进程 PID"), cli.setDefault(""), cli.setHelp("进程终止可选；指定时仅处理该 PID"))
+handleSHA1 = cli.String("handle-sha1", cli.setVerboseName("对象 SHA1"), cli.setDefault(""), cli.setHelp("进程或文件 SHA1，可选；设备会校验对象哈希"))
+handleUUID = cli.String("handle-uuid", cli.setVerboseName("隔离文件 UUID"), cli.setDefault(""), cli.setHelp("恢复隔离对象时必填，来自原任务 ext_info.file_uuid"))
+handleIP = cli.String("handle-ip", cli.setVerboseName("IP 地址"), cli.setDefault(""), cli.setHelp("IP 封堵或解封时填写"))
+handleDomain = cli.String("handle-domain", cli.setVerboseName("域名"), cli.setDefault(""), cli.setHelp("域名封堵或解封时填写"))
+taskID = cli.String("task-id", cli.setVerboseName("处置任务 ID"), cli.setDefault(""), cli.setHelp("query_task 时必填；新任务会自动轮询此接口"))
+confirmed = cli.Bool("confirmed", cli.setVerboseName("用户已确认"), cli.setDefault(false), cli.setHelp("所有写操作必须先取得用户明确确认并设置为 true"))
+pollInterval = cli.Int("poll-interval", cli.setVerboseName("结果轮询间隔秒"), cli.setDefault(2), cli.setHelp("提交任务后的轮询间隔，范围 1–10 秒"))
+pollTimeout = cli.Int("poll-timeout", cli.setVerboseName("结果等待上限秒"), cli.setDefault(30), cli.setHelp("提交任务后最多等待 1–300 秒，超时返回 task_id 供查询"))
+cli.check()
+
+emitResult = func(result) {
+    yakit.Info("TRUSTONE_RESULT %v", json.dumps(result))
+}
+emitError = func(message) {
+    yakit.Error("TRUSTONE_RESULT %v", json.dumps({"ok": false, "action": action, "message": message}))
+}
+
+action = str.TrimSpace(sprint(action))
+deploymentMode = str.TrimSpace(sprint(deploymentMode))
+
+buildPath = func(path) {
+    if deploymentMode == "linkone" {
+        return "/linkone-openapi/trustone" + path
+    }
+    return path
+}
+
+requestTrustOne = func(method, path, requestBody) {
+    base = str.TrimSpace(trustoneBaseURL)
+    if !str.HasPrefix(base, "https://") {
+        return nil, error("trustone-base-url 必须使用 https://，并填写正确的控制台端口")
+    }
+    fullURL = str.TrimRight(base, "/") + buildPath(path)
+    httpsRequest, packet, parseErr := poc.ParseUrlToHTTPRequestRaw(method, fullURL)
+    if parseErr != nil {
+        return nil, error(sprintf("构造 TrustOne 请求失败：%v", parseErr))
+    }
+    if deploymentMode == "linkone" {
+        packet = poc.ReplaceHTTPPacketHeader(packet, "X-UAP-APIKEY", apiKey)
+    } else {
+        packet = poc.ReplaceHTTPPacketHeader(packet, "X-CTDI-APIKEY", apiKey)
+    }
+    opts = [poc.timeout(20)]
+    if httpsRequest {
+        opts = append(opts, poc.https(true))
+    }
+    if method == "POST" {
+        packet = poc.ReplaceHTTPPacketHeader(packet, "Content-Type", "application/json")
+        packet = poc.ReplaceHTTPPacketBody(packet, []byte(json.dumps(requestBody)))
+    }
+    responseIns, _, requestErr := poc.HTTPEx(packet, opts...)
+    if requestErr != nil {
+        return nil, error(sprintf("TrustOne 请求失败：%v", requestErr))
+    }
+    status = poc.GetStatusCodeFromResponse(responseIns.RawPacket)
+    responseBody = poc.GetHTTPPacketBody(responseIns.RawPacket)
+    parsed = {}
+    try {
+        parsed = json.loads(string(responseBody))
+    } catch parseResponseErr {
+        return nil, error(sprintf("TrustOne 返回非 JSON（HTTP %v）：%v", status, parseResponseErr))
+    }
+    if status < 200 || status >= 300 {
+        return nil, error(sprintf("TrustOne HTTP 状态异常：%v，响应：%v", status, parsed))
+    }
+    return parsed, nil
+}
+
+checkStandardError = func(response) {
+    code = response["error_code"]
+    if code == nil {
+        code = response["errorcode"]
+    }
+    if code != nil && sprint(code) != "0" {
+        message = response["error_info"]
+        if message == nil {
+            message = response["description"]
+        }
+        return error(sprintf("TrustOne 返回错误码 %v：%v", code, message))
+    }
+    code = response["code"]
+    if code != nil && sprint(code) != "200" {
+        return error(sprintf("TrustOne 返回 code=%v，message=%v", code, response["message"]))
+    }
+    return nil
+}
+
+requestTaskDetail = func(id) {
+    encodedID = codec.EscapeQueryUrl(sprint(id))
+    response, requestErr = requestTrustOne("GET", sprintf("/edr/api/response/v1/task-detail?task_id=%v", encodedID), {})
+    if requestErr != nil {
+        return nil, requestErr
+    }
+    responseErr = checkStandardError(response)
+    if responseErr != nil {
+        return nil, responseErr
+    }
+    if response["data"] == nil {
+        return nil, error("task-detail 响应缺少 data")
+    }
+    return response["data"], nil
+}
+
+taskStatusText = func(status) {
+    messages = {
+        "0": "处置超时",
+        "1": "处置中",
+        "2": "进程终止成功",
+        "3": "进程终止失败",
+        "4": "进程隔离成功",
+        "5": "进程隔离失败",
+        "6": "隔离进程恢复成功",
+        "7": "隔离进程恢复失败",
+        "8": "文件隔离成功",
+        "9": "文件隔离失败",
+        "10": "隔离文件恢复成功",
+        "11": "隔离文件恢复失败",
+        "18": "IP 封堵成功",
+        "19": "IP 封堵失败",
+        "20": "IP 解封成功",
+        "21": "IP 解封失败",
+        "28": "域名封堵成功",
+        "29": "域名封堵失败",
+        "30": "域名解封成功",
+        "31": "域名解封失败",
+        "36": "进程阻断成功",
+        "37": "进程阻断失败",
+        "38": "解除进程阻断成功",
+        "39": "解除进程阻断失败",
+    }
+    if messages[sprint(status)] != nil {
+        return messages[sprint(status)]
+    }
+    return sprintf("处置状态码 %v", status)
+}
+
+taskOutcome = func(status) {
+    statusText = sprint(status)
+    successStatuses = {"2": true, "4": true, "6": true, "8": true, "10": true, "18": true, "20": true, "28": true, "30": true, "36": true, "38": true}
+    failureStatuses = {"0": true, "3": true, "5": true, "7": true, "9": true, "11": true, "19": true, "21": true, "29": true, "31": true, "37": true, "39": true}
+    if successStatuses[statusText] == true {
+        return "success"
+    }
+    if failureStatuses[statusText] == true {
+        return "failed"
+    }
+    if statusText == "1" {
+        return "running"
+    }
+    return "unknown"
+}
+
+queryTaskUntilDone = func(id) {
+    maxPolls = int(pollTimeout / pollInterval)
+    lastTask = nil
+    for pollIndex = 0; pollIndex < maxPolls; pollIndex++ {
+        if pollIndex > 0 {
+            time.Sleep(float64(pollInterval))
+        }
+        taskData, taskErr = requestTaskDetail(id)
+        if taskErr != nil {
+            return nil, taskErr
+        }
+        lastTask = taskData
+        status = sprint(taskData["handle_status"])
+        if status != "1" {
+            return taskData, nil
+        }
+    }
+    return lastTask, nil
+}
+
+if deploymentMode != "linkone" && deploymentMode != "standalone" {
+    emitError("deployment-mode 必须选择 linkone 或 standalone")
+    return
+}
+if trustoneBaseURL == "" || !str.HasPrefix(str.TrimSpace(trustoneBaseURL), "https://") {
+    emitError("请填写 HTTPS trustone-base-url，例如 https://192.0.2.10:9443")
+    return
+}
+if apiKey == "" {
+    emitError("请填写 TrustOne/LinkOne 控制台生成的 API Key")
+    return
+}
+if pollInterval < 1 || pollInterval > 10 || pollTimeout < 1 || pollTimeout > 300 {
+    emitError("poll-interval 需为 1–10 秒，poll-timeout 需为 1–300 秒")
+    return
+}
+if pollTimeout < pollInterval {
+    emitError("poll-timeout 不能小于 poll-interval")
+    return
+}
+
+// Map membership avoids nil loop values observed when iterating a dynamic string slice.
+validActions = {
+    "check_connection": true,
+    "terminate_process": true,
+    "block_process": true,
+    "unblock_process": true,
+    "terminate_and_isolate_process": true,
+    "recover_isolated_process": true,
+    "isolate_file": true,
+    "recover_isolated_file": true,
+    "block_ip": true,
+    "unblock_ip": true,
+    "block_domain": true,
+    "unblock_domain": true,
+    "query_task": true,
+    "isolate_host": true,
+    "release_host": true,
+    "query_isolation": true,
+}
+if validActions[action] != true {
+    emitError(sprintf("不支持的 action：%v", action))
+    return
+}
+if action != "check_connection" && action != "query_task" && deviceID == "" {
+    emitError("此操作必须填写 device-id")
+    return
+}
+writeActions = {
+    "terminate_process": true,
+    "block_process": true,
+    "unblock_process": true,
+    "terminate_and_isolate_process": true,
+    "recover_isolated_process": true,
+    "isolate_file": true,
+    "recover_isolated_file": true,
+    "block_ip": true,
+    "unblock_ip": true,
+    "block_domain": true,
+    "unblock_domain": true,
+    "isolate_host": true,
+    "release_host": true,
+}
+isWriteAction = writeActions[action] == true
+if isWriteAction && !confirmed {
+    emitError("请先向用户说明目标设备、处置对象和动作，取得明确确认后再设置 confirmed=true")
+    return
+}
+
+if action == "check_connection" {
+    response, requestErr = requestTrustOne("GET", "/hostInfo", {})
+    if requestErr != nil {
+        emitError(sprint(requestErr))
+        return
+    }
+    responseErr = checkStandardError(response)
+    if responseErr != nil {
+        emitError(sprint(responseErr))
+        return
+    }
+    emitResult({"ok": true, "action": action, "message": "TrustOne API Key 和接口连通性检查成功", "data": response})
+    return
+}
+
+if action == "isolate_host" || action == "release_host" {
+    commandType = 7
+    actionText = "隔离终端"
+    if action == "release_host" {
+        commandType = 8
+        actionText = "解除终端隔离"
+    }
+    requestBody = {}
+    requestBody["deviceid"] = deviceID
+    requestBody["cmd_type"] = commandType
+    response, requestErr = requestTrustOne("POST", "/uap/isolation", requestBody)
+    if requestErr != nil {
+        emitError(sprint(requestErr))
+        return
+    }
+    responseErr = checkStandardError(response)
+    if responseErr != nil {
+        emitError(sprint(responseErr))
+        return
+    }
+    emitResult({"ok": true, "action": action, "device_id": deviceID, "message": sprintf("%v命令已被接口接受；请用 query_isolation 确认终端实际状态", actionText), "data": response})
+    return
+}
+
+if action == "query_isolation" {
+    response, requestErr = requestTrustOne("GET", "/uap/isolation_result", {})
+    if requestErr != nil {
+        emitError(sprint(requestErr))
+        return
+    }
+    responseErr = checkStandardError(response)
+    if responseErr != nil {
+        emitError(sprint(responseErr))
+        return
+    }
+    matches = []
+    commandResults = response["cmd_result"]
+    if commandResults == nil {
+        emitResult({"ok": true, "action": action, "device_id": deviceID, "found": false, "message": "响应中没有 cmd_result 状态列表"})
+        return
+    }
+    for _, row in commandResults {
+        if sprint(row["deviceid"]) == deviceID {
+            matches = append(matches, row)
+        }
+    }
+    if len(matches) == 0 {
+        emitResult({"ok": true, "action": action, "device_id": deviceID, "found": false, "message": "响应中没有该终端的隔离状态记录"})
+        return
+    }
+    row = matches[0]
+    stateText = "状态未知"
+    if sprint(row["endpoint_ioslation"]) == "0" {
+        stateText = "未隔离"
+    } else if sprint(row["endpoint_ioslation"]) == "1" {
+        stateText = "已隔离"
+    }
+    emitResult({"ok": true, "action": action, "device_id": deviceID, "message": sprintf("终端当前状态：%v", stateText), "data": row})
+    return
+}
+
+if action == "query_task" {
+    if taskID == "" {
+        emitError("query_task 必须填写 task-id")
+        return
+    }
+    taskData, taskErr = requestTaskDetail(taskID)
+    if taskErr != nil {
+        emitError(sprint(taskErr))
+        return
+    }
+    emitResult({"ok": true, "action": action, "task_id": taskID, "outcome": taskOutcome(taskData["handle_status"]), "message": taskStatusText(taskData["handle_status"]), "data": taskData})
+    return
+}
+
+route = ""
+requestBody = {}
+requestBody["device_id"] = deviceID
+if action == "terminate_process" || action == "block_process" || action == "unblock_process" || action == "terminate_and_isolate_process" {
+    if handlePath == "" {
+        emitError("进程处置必须填写 handle-path")
+        return
+    }
+    requestBody["handle_path"] = handlePath
+    if handlePID != "" {
+        if action != "terminate_process" && action != "terminate_and_isolate_process" {
+            emitError("handle-pid 仅适用于 terminate_process 或 terminate_and_isolate_process")
+            return
+        }
+        requestBody["handle_pid"] = handlePID
+    }
+    if handleSHA1 != "" {
+        requestBody["handle_sha1"] = handleSHA1
+    }
+    if action == "terminate_process" {
+        route = "/edr/api/response/v1/kill-process"
+    } else if action == "block_process" {
+        route = "/edr/api/response/v1/block-process"
+    } else if action == "unblock_process" {
+        route = "/edr/api/response/v1/unblock-process"
+    } else {
+        route = "/edr/api/response/v1/kill-and-isolate-process"
+    }
+} else if action == "recover_isolated_process" || action == "recover_isolated_file" {
+    if handleUUID == "" {
+        emitError("恢复隔离对象必须填写之前任务返回的 ext_info.file_uuid 作为 handle-uuid")
+        return
+    }
+    requestBody["handle_uuid"] = handleUUID
+    if handlePath != "" {
+        requestBody["handle_path"] = handlePath
+    }
+    if action == "recover_isolated_process" {
+        route = "/edr/api/response/v1/recover-isolated-process"
+    } else {
+        route = "/edr/api/response/v1/recover-isolated-file"
+    }
+} else if action == "isolate_file" {
+    if handlePath == "" {
+        emitError("隔离文件必须填写 handle-path")
+        return
+    }
+    requestBody["handle_path"] = handlePath
+    if handleSHA1 != "" {
+        requestBody["handle_sha1"] = handleSHA1
+    }
+    route = "/edr/api/response/v1/isolate-file"
+} else if action == "block_ip" || action == "unblock_ip" {
+    if handleIP == "" {
+        emitError("IP 封堵或解封必须填写 handle-ip")
+        return
+    }
+    requestBody["handle_ip"] = handleIP
+    if action == "block_ip" {
+        route = "/edr/api/response/v1/block-ip"
+    } else {
+        route = "/edr/api/response/v1/unblock-ip"
+    }
+} else if action == "block_domain" || action == "unblock_domain" {
+    if handleDomain == "" {
+        emitError("域名封堵或解封必须填写 handle-domain")
+        return
+    }
+    requestBody["handle_domain"] = handleDomain
+    if action == "block_domain" {
+        route = "/edr/api/response/v1/block-domain"
+    } else {
+        route = "/edr/api/response/v1/unblock-domain"
+    }
+}
+
+response, requestErr = requestTrustOne("POST", route, requestBody)
+if requestErr != nil {
+    emitError(sprint(requestErr))
+    return
+}
+responseErr = checkStandardError(response)
+if responseErr != nil {
+    emitError(sprint(responseErr))
+    return
+}
+taskData = response["data"]
+if taskData == nil || taskData["task_id"] == nil {
+    emitError("处置接口返回成功但没有 task_id，无法查询执行结果")
+    return
+}
+createdTaskID = sprint(taskData["task_id"])
+finalTask, pollErr = queryTaskUntilDone(createdTaskID)
+if pollErr != nil {
+    emitError(sprintf("处置任务已提交，task_id=%v；查询结果失败：%v", createdTaskID, pollErr))
+    return
+}
+finalStatus = sprint(finalTask["handle_status"])
+finalMessage = taskStatusText(finalTask["handle_status"])
+finalOutcome = taskOutcome(finalTask["handle_status"])
+if finalOutcome == "running" {
+    emitResult({"ok": true, "success": nil, "action": action, "task_id": createdTaskID, "completed": false, "outcome": finalOutcome, "message": "任务仍在执行；可用 query_task 和该 task_id 继续查询", "data": finalTask})
+    return
+}
+emitResult({"ok": true, "success": finalOutcome == "success", "action": action, "task_id": createdTaskID, "completed": true, "outcome": finalOutcome, "message": finalMessage, "data": finalTask})

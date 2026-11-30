@@ -72,3 +72,20 @@ func TestDeliveryDoesNotSwallowArtifactOrCancellationFailure(t *testing.T) {
 	require.False(t, errors.Is(err, errDeliveryChanged))
 	require.False(t, c.Snapshot().Report.Submitted)
 }
+
+func TestDeliveryRejectsReportThatFailsConfiguredTemplate(t *testing.T) {
+	c := settledDeliveryController(t)
+	c.reportValidator = func(document string) error {
+		if !strings.Contains(document, "## Required section") {
+			return errors.New("missing required section")
+		}
+		return nil
+	}
+
+	_, err := c.saveDelivery(context.Background(), c.Snapshot(), Delivery{Content: "incomplete"})
+	require.ErrorContains(t, err, "missing required section")
+	require.False(t, c.Snapshot().Report.Submitted)
+
+	_, err = c.saveDelivery(context.Background(), c.Snapshot(), Delivery{Content: "## Required section\nComplete"})
+	require.NoError(t, err)
+}

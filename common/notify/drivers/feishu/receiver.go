@@ -127,6 +127,7 @@ func (c *Client) fetchWSEndpoint(ctx context.Context, cfg *notify.SendConfig) (w
 	if resp.Data.ClientConfig != nil && resp.Data.ClientConfig.PingInterval > 0 {
 		ping = time.Duration(resp.Data.ClientConfig.PingInterval) * time.Second
 	}
+	log.Infof("feishu: ws endpoint ready ping_interval=%s proxy_enabled=%t", ping, cfg.Proxy != "")
 	return resp.Data.Url, ping, nil
 }
 
@@ -172,7 +173,13 @@ func (c *Client) runWS(ctx context.Context, wsURL string, cfg *notify.SendConfig
 	if err != nil {
 		return fmt.Errorf("ws dial: %w", err)
 	}
+	connectedAt := time.Now()
+	remoteHost := "unknown"
+	if u, parseErr := neturl.Parse(wsURL); parseErr == nil && u.Host != "" {
+		remoteHost = u.Host
+	}
 	client.Start()
+	log.Infof("feishu: websocket connected host=%s service_id=%d", remoteHost, serviceID)
 	c.emitEvent(notify.Event{
 		Type:     notify.EventConnected,
 		Platform: notify.PlatformFeishu,
@@ -185,6 +192,7 @@ func (c *Client) runWS(ctx context.Context, wsURL string, cfg *notify.SendConfig
 	if effectivePing < 30*time.Second {
 		effectivePing = 30 * time.Second
 	}
+	log.Infof("feishu: websocket heartbeat configured interval=%s", effectivePing)
 	stop := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(effectivePing)
@@ -196,7 +204,11 @@ func (c *Client) runWS(ctx context.Context, wsURL string, cfg *notify.SendConfig
 			case <-stop:
 				return
 			case <-ticker.C:
-				c.writePing(client, serviceID)
+				if err := c.writePing(client, serviceID); err != nil {
+					log.Warnf("feishu: websocket heartbeat write failed service_id=%d interval=%s: %v", serviceID, effectivePing, err)
+				} else {
+					log.Debugf("feishu: websocket heartbeat sent service_id=%d", serviceID)
+				}
 			}
 		}
 	}()
@@ -221,11 +233,20 @@ func (c *Client) runWS(ctx context.Context, wsURL string, cfg *notify.SendConfig
 	defer close(stop)
 
 	<-client.Context.Done()
-	err = client.Close()
-	if isExpectedLCDisconnect(err) {
+	terminalErr := client.TerminalError()
+	closeErr := client.Close()
+	log.Infof("feishu: websocket ended host=%s service_id=%d duration=%s terminal_error=%v close_error=%v context_error=%v",
+		remoteHost, serviceID, time.Since(connectedAt).Round(time.Millisecond), terminalErr, closeErr, ctx.Err())
+	if terminalErr != nil && !isExpectedLCDisconnect(terminalErr) {
+		return fmt.Errorf("websocket read loop: %w", terminalErr)
+	}
+	if closeErr != nil && !isExpectedLCDisconnect(closeErr) {
+		return fmt.Errorf("websocket close: %w", closeErr)
+	}
+	if isExpectedLCDisconnect(closeErr) || isExpectedLCDisconnect(terminalErr) {
 		return nil
 	}
-	return err
+	return nil
 }
 
 func isExpectedLCDisconnect(err error) bool {
@@ -252,7 +273,13 @@ func (c *Client) handleLCFrame(data []byte, client *lowhttp.WebsocketClient, han
 	}
 	switch FrameType(f.Method) {
 	case FrameTypeControl:
-		// 控制帧（如 Pong），无需业务处理。
+		// 飞书应用层 Pong 可用于判断心跳是否到达服务端并成功返回。
+		headerType := Headers(f.Headers).GetString(HeaderType)
+		if headerType == string(MessageTypePong) {
+			log.Infof("feishu: websocket heartbeat pong received service_id=%d", f.Service)
+		} else {
+			log.Debugf("feishu: websocket control frame received type=%s service_id=%d", headerType, f.Service)
+		}
 		return
 	case FrameTypeData:
 		// 合包：sum>1 时按 message_id 缓存分包，收齐后拼接。
@@ -888,15 +915,19 @@ func (c *Client) writeACK(client *lowhttp.WebsocketClient, origFrame *Frame) {
 }
 
 // writePing 发心跳 ping Frame（protobuf 编码），带上 serviceID。
-func (c *Client) writePing(client *lowhttp.WebsocketClient, serviceID int32) {
+func (c *Client) writePing(client *lowhttp.WebsocketClient, serviceID int32) error {
 	f := NewPingFrame(serviceID)
 	b, err := proto.Marshal(f)
-	if err == nil {
-		// 串行化写，避免与 ACK 并发写损坏帧（对齐官方 SDK writeMessage 的 c.mu）。
-		c.wsWriteMu.Lock()
-		_ = client.WriteBinary(b)
-		c.wsWriteMu.Unlock()
+	if err != nil {
+		return fmt.Errorf("marshal heartbeat frame: %w", err)
 	}
+	// 串行化写，避免与 ACK 并发写损坏帧（对齐官方 SDK writeMessage 的 c.mu）。
+	c.wsWriteMu.Lock()
+	defer c.wsWriteMu.Unlock()
+	if err := client.WriteBinary(b); err != nil {
+		return fmt.Errorf("write heartbeat frame: %w", err)
+	}
+	return nil
 }
 
 // buildWSUpgradePacket 渲染 ws 升级报文。

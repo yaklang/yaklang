@@ -120,7 +120,8 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		}
 	}
 
-	if tool.NoNeedUserReview && securityReview == securityReviewNone {
+	forceManualReview := requiresManualSecurityActionReview(tool.Name, invokeParams)
+	if tool.NoNeedUserReview && securityReview == securityReviewNone && !forceManualReview {
 		t.emitter.EmitInfo("tool[%v] (internal helper tool) no need user review, skip review", tool.Name)
 		return &ToolCallReviewResult{
 			Tool:                  tool,
@@ -156,8 +157,8 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		reviewCheckpointSeq,
 	)
 	securityNeedsReview := securityReview != securityReviewNone
-	forceHumanSecurityReview := securityReview == securityReviewHuman
-	if securityNeedsReview {
+	forceHumanSecurityReview := securityReview == securityReviewHuman || forceManualReview
+	if securityNeedsReview || forceManualReview {
 		// A missing answer must never authorize a security escalation.
 		ep.SetDefaultSuggestion("cancel")
 	} else {
@@ -179,6 +180,9 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	if securityNeedsReview {
 		reqs["reason"] = verdictLabel(securityAction)
 		reqs["prompt"] = securityRuleReviewPrompt(*securityVerdict, tool.Name, invokeParams)
+	}
+	if forceManualReview {
+		reqs["force_manual_review"] = true
 	}
 	ep.SetReviewMaterials(reqs)
 
@@ -243,11 +247,14 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 			reviewEventNode = "require-user-interact"
 		}
 		t.emitter.EmitInteractiveJSON(ep.GetId(), reviewEventType, reviewEventNode, reqs)
-		switch securityReview {
-		case securityReviewHuman:
+		switch {
+		case forceManualReview:
+			ep.SetApprovalMeta(ApprovalSourceHuman, true, "security_response_action_requires_human")
+			ep.WaitContext(t.ctx)
+		case securityReview == securityReviewHuman:
 			ep.SetApprovalMeta(ApprovalSourceRule, true, string(securityAction))
 			ep.WaitContext(t.ctx)
-		case securityReviewAI:
+		case securityReview == securityReviewAI:
 			// Let the configured AI reviewer decide, but make a reviewer
 			// failure escalate to a human instead of auto-continuing.
 			waitCtx := utils.SetContextKey(t.ctx, SecurityAskContextKey, true)
