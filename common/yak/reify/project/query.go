@@ -414,6 +414,12 @@ func (p *Project) AddressMap(ctx context.Context, address uint64) (*AddressMappi
 	}
 	if function, err := p.functionAt(ctx, address); err == nil {
 		mapping.Function = function
+		instruction, lowInstruction, err := p.instructionAt(ctx, function, address)
+		if err != nil {
+			return nil, err
+		}
+		mapping.Instruction = instruction
+		mapping.LowIRInstruction = lowInstruction
 	} else if !errors.Is(err, ErrNoFunction) {
 		return nil, err
 	}

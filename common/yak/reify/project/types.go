@@ -201,8 +201,10 @@ type Stats struct {
 // AddressMapping is the answer to "what is at this address": the containing
 // section, file offset, function, and instruction when a layer is materialised.
 type AddressMapping struct {
-	Address    uint64    `json:"address"`
-	Section    *Section  `json:"section,omitempty"`
-	FileOffset *uint64   `json:"file_offset,omitempty"`
-	Function   *Function `json:"function,omitempty"`
+	Address          uint64            `json:"address"`
+	Section          *Section          `json:"section,omitempty"`
+	FileOffset       *uint64           `json:"file_offset,omitempty"`
+	Function         *Function         `json:"function,omitempty"`
+	Instruction      *InstructionLine  `json:"instruction,omitempty"`
+	LowIRInstruction *LowIRInstruction `json:"lowir_instruction,omitempty"`
 }
