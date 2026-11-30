@@ -616,9 +616,14 @@ func goFuncSize(a *core.Artifact, address, size uint64, arch core.Architecture) 
 func trimGoFuncPadding(data []byte, size uint64, arch core.Architecture) uint64 {
 	switch arch {
 	case core.ArchAMD64, core.Arch386, core.Arch8086:
+		// Only int3 is unambiguous fill. A trailing 0x90 cannot be told apart
+		// from the second byte of a real instruction: "eb 90" is a two-byte
+		// short jump that a Go function ends with (MemHash32 does), and
+		// trimming its 0x90 leaves a one-byte "eb" that no decoder accepts.
+		// A real trailing nop decodes as a nop, so it costs nothing.
 		for size > 1 && len(data) > 0 {
 			last := data[len(data)-1]
-			if last != 0xcc && last != 0x90 {
+			if last != 0xcc {
 				break
 			}
 			data, size = data[:len(data)-1], size-1
