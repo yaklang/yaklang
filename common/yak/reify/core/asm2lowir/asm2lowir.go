@@ -372,7 +372,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			}
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
 				Code:    code,
-				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
+				Message: fmt.Sprintf("function at 0x%x (%s, size=%d) could not be decoded: %v", boundary.Address, boundary.Source, size, err),
 			})
 			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
 			continue
@@ -1566,7 +1566,7 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 			}
 			diagnostics = append(diagnostics, core.Diagnostic{
 				Code:    code,
-				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
+				Message: fmt.Sprintf("function at 0x%x (%s, size=%d) could not be decoded: %v", boundary.Address, boundary.Source, size, err),
 			})
 			incomplete = append(incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
 			continue

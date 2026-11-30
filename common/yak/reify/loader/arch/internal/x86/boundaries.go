@@ -306,19 +306,21 @@ func (s *boundaryScanner) decodeInRegion(region *core.Region, address uint64) (x
 	if len(data) == 0 {
 		return x86asm.Inst{}, false
 	}
-	if len(data) >= 4 && data[0] == 0xf3 && data[1] == 0x0f && data[2] == 0x1e && (data[3] == 0xfa || data[3] == 0xfb) {
-		return x86asm.Inst{Op: x86asm.NOP, Len: 4}, true
-	}
-	if vectorPrefix(s.profile.Mode, data) {
-		if decoded, err := decodeVector(s.profile.Mode, data, address); err == nil && decoded.size > 0 {
-			return x86asm.Inst{Op: x86asm.NOP, Len: decoded.size}, true
-		}
-	}
-	inst, err := x86asm.Decode(data, s.profile.Mode)
-	if err != nil || inst.Len <= 0 {
+	// x86asm has no AVX tables: it decodes a VEX lead as POP or LES and then
+	// reports a length that cuts the instruction. The parser keeps its own VEX,
+	// EVEX, XOP and legacy-opaque decoders, so the walker must use the same
+	// lengths or it ends a function in the middle of a vector instruction.
+	decoded, size, err := decodeInstruction(s.profile, data, address)
+	if err != nil || size <= 0 {
 		return x86asm.Inst{}, false
 	}
-	return inst, true
+	if decoded.vector != nil || decoded.endbr != "" {
+		return x86asm.Inst{Op: x86asm.NOP, Len: size}, true
+	}
+	if decoded.inst.Len <= 0 {
+		return x86asm.Inst{}, false
+	}
+	return decoded.inst, true
 }
 
 func (s *boundaryScanner) nextBoundary(address uint64) uint64 {

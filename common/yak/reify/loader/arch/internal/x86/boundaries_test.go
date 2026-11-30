@@ -110,3 +110,34 @@ func TestDiscoverBoundaries32BitStrippedMSVCProloguesAndTailCall(t *testing.T) {
 		}
 	}
 }
+
+// TestBoundaryWalkKeepsVEXLength pins the walker to the parser's decoder. A raw
+// x86asm decode of c4-e2-7d-5a-06 returns POP with length 4, because x86asm has
+// no AVX tables, and the function then ends inside the vector instruction.
+func TestBoundaryWalkKeepsVEXLength(t *testing.T) {
+	code := make([]byte, 32)
+	copy(code, []byte{0xc4, 0xe2, 0x7d, 0x5a, 0x06, 0xc3})
+	for i := 6; i < len(code); i++ {
+		code[i] = 0xcc
+	}
+	reader, err := core.NewByteReader("vex.bin", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints := core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: uint64(len(code))}}}
+	image := &core.Image{Symbols: []sym.Symbol{{Name: "f", Address: 0x1000, Kind: sym.SymbolFunction}}}
+	result, err := discoverBoundaries(Profile64(), reader, hints, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Functions) == 0 {
+		t.Fatal("no boundaries discovered")
+	}
+	found := result.Functions[0]
+	if found.Address != 0x1000 {
+		t.Fatalf("first boundary at %#x", found.Address)
+	}
+	if found.Size != 6 {
+		t.Fatalf("function size = %d, want 6 (vector instruction plus ret)", found.Size)
+	}
+}
