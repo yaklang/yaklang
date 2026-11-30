@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/arch/internal/diag"
 )
 
 // Parser parses 64-bit ARM machine code.
@@ -80,7 +81,7 @@ type diagnostics struct {
 }
 
 func (d *diagnostics) add(code, message string) {
-	if len(d.items) < maxARM64Diagnostics {
+	if len(d.items) < maxARM64Diagnostics || diag.Unbounded(code) {
 		d.items = append(d.items, core.Diagnostic{Code: code, Message: message})
 		return
 	}
