@@ -1687,8 +1687,8 @@ func init() {
 	registerNativeCall(NativeCall_UninitializedRead, nc_func(nativeCallUninitializedRead), nc_desc(`未初始化读查询：返回前端显式标记为仅声明且在可达指令中被使用的值。用法：*<uninitializedRead()>。当前不推断被前端降为默认常量的语言变量。`))
 	registerNativeCall(NativeCall_MemLeak, nc_func(nativeCallMemLeak), nc_desc(`内存泄漏检测：堆对象在函数出口仍可能 Alive，且未通过 return 逃逸。用法：*<memLeak()> / <memLeak(target=$ptr)> / $ptr<memLeak()>。形式参数不报告。`))
 	registerNativeCall(NativeCall_NullCheck, nc_func(nativeCallNullCheck), nc_desc(`空指针检查条件：返回 if (p) / if (!p) / p==NULL / p!=NULL 等条件 SSA。用法：*<nullCheck()> / <nullCheck(target=$ptr)> / $ptr<nullCheck()>。`))
-	registerNativeCall(NativeCall_PointsTo, nc_func(nativeCallPointsTo), nc_desc(`may-points-to：返回指针可能指向的抽象对象（函数内 OUT 并集）。用法：$p<pointsTo()>。`))
-	registerNativeCall(NativeCall_Aliases, nc_func(nativeCallAliases), nc_desc(`may-alias：保留与 target 可能同对象的 receiver。用法：$a<aliases(target=$b)>。`))
+	registerNativeCall(NativeCall_PointsTo, nc_func(nativeCallPointsTo), nc_desc(`may-points-to：从字段敏感的 alias 事实库返回指针可能指向的抽象对象。用法：$p<pointsTo()>。`))
+	registerNativeCall(NativeCall_Aliases, nc_func(nativeCallAliases), nc_desc(`may-alias：按对象、字段和下标路径保留与 target 可能同对象的 receiver。用法：$a<aliases(target=$b)>。`))
 }
 
 func nativeCallNPD(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
