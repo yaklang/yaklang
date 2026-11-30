@@ -1,0 +1,9 @@
+// Hash and encode known bytes; decode both text representations back to bytes.
+plain = "yak"
+println(codec.Sha256(plain))
+b64 = codec.EncodeBase64(plain)
+println(b64)
+println(string(codec.DecodeBase64(b64)~))
+hexText = codec.EncodeToHex(plain)
+println(hexText)
+println(string(codec.DecodeHex(hexText)~))
