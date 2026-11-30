@@ -85,6 +85,9 @@ func codeArtifact(t *testing.T, code []byte) *core.Artifact {
 func TestFuncSizeTrimsOnlyAlignmentFill(t *testing.T) {
 	x86 := append([]byte{0x55, 0x48, 0x89, 0xe5, 0xc3}, bytes.Repeat([]byte{0xcc}, 11)...)
 	nops := append([]byte{0x31, 0xdb, 0x90}, bytes.Repeat([]byte{0x90}, 5)...)
+	// A short jump whose immediate is 0x90 must keep both bytes: trimming the
+	// 0x90 leaves an undecodable one-byte 0xeb.
+	shortJump := []byte{0x55, 0xeb, 0x90}
 	all := bytes.Repeat([]byte{0xcc}, 16)
 	arm := append([]byte{0xc0, 0x03, 0x5f, 0xd6}, []byte{0x1f, 0x20, 0x03, 0xd5, 0, 0, 0, 0}...)
 	for _, tc := range []struct {
@@ -95,7 +98,8 @@ func TestFuncSizeTrimsOnlyAlignmentFill(t *testing.T) {
 	}{
 		{"amd64 int3 tail", x86, core.ArchAMD64, 5},
 		{"amd64 keeps one byte", all, core.ArchAMD64, 1},
-		{"amd64 nop tail", nops, core.ArchAMD64, 2},
+		{"amd64 nop tail", nops, core.ArchAMD64, 8},
+		{"amd64 short jump keeps its immediate", shortJump, core.ArchAMD64, 3},
 		{"arm64 nop and zero tail", arm, core.ArchARM64, 4},
 		{"unknown architecture is untouched", x86, core.ArchRISCV64, uint64(len(x86))},
 	} {
