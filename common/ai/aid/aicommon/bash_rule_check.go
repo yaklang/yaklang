@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfbuildin"
@@ -22,7 +23,10 @@ const (
 
 // BashRuleVerdict is the enforcement result returned to AI callers.
 type BashRuleVerdict struct {
-	Action schema.SyntaxFlowAction `json:"action"`
+	Action          schema.SyntaxFlowAction `json:"action"`
+	RuleName        string                  `json:"rule_name,omitempty"`
+	RuleTitle       string                  `json:"rule_title,omitempty"`
+	RuleDescription string                  `json:"rule_description,omitempty"`
 }
 
 // Blocked reports whether execution must stop.
@@ -30,10 +34,64 @@ func (v BashRuleVerdict) Blocked() bool {
 	return v.Action == schema.SFR_ACTION_DENY
 }
 
+// ReasonText summarizes the matched rule for model feedback and review prompts.
+func (v BashRuleVerdict) ReasonText() string {
+	var b strings.Builder
+	if title := strings.TrimSpace(v.RuleTitle); title != "" {
+		b.WriteString(title)
+	}
+	if name := strings.TrimSpace(v.RuleName); name != "" && name != v.RuleTitle {
+		if b.Len() > 0 {
+			b.WriteString(" / ")
+		}
+		b.WriteString(name)
+	}
+	if desc := strings.TrimSpace(v.RuleDescription); desc != "" {
+		if b.Len() > 0 {
+			b.WriteString(": ")
+		}
+		b.WriteString(desc)
+	}
+	return b.String()
+}
+
+// SecurityMap is the bash-only display metadata attached to the tool result.
+func (v BashRuleVerdict) SecurityMap() map[string]any {
+	return map[string]any{
+		"action":      v.Action.String(),
+		"rule":        v.RuleName,
+		"title":       v.RuleTitle,
+		"description": v.RuleDescription,
+	}
+}
+
+// AttachSecurity merges the verdict into an already-produced bash result.
+func (v BashRuleVerdict) AttachSecurity(result *aitool.ToolResult) {
+	if result == nil || v.Action == schema.SFR_ACTION_ALLOW {
+		return
+	}
+	security := v.SecurityMap()
+	switch data := result.Data.(type) {
+	case *aitool.ToolExecutionResult:
+		if data == nil {
+			return
+		}
+		if resultMap, ok := data.Result.(map[string]any); ok && resultMap != nil {
+			resultMap["security"] = security
+		}
+	case map[string]any:
+		data["security"] = security
+	}
+}
+
 // BlockedResult is the minimal payload returned when a bash tool call is denied.
 func (v BashRuleVerdict) BlockedResult(shell string) map[string]any {
 	if shell == "" {
 		shell = "bash"
+	}
+	processError := "command denied by rule permission policy. The command was not executed. Do not retry this command through another shell, tool, encoding, path, script wrapper, MCP, or sub-agent."
+	if reason := v.ReasonText(); reason != "" {
+		processError += " Rule: " + reason
 	}
 	return map[string]any{
 		"shell":               shell,
@@ -44,9 +102,10 @@ func (v BashRuleVerdict) BlockedResult(shell string) map[string]any {
 		"exit_code":           nil,
 		"exit_code_available": false,
 		"termination_reason":  TerminationReasonBlockedByGuard,
-		"process_error":       "command denied by rule permission policy. The command was not executed. Do not retry this command through another shell, tool, encoding, path, script wrapper, MCP, or sub-agent.",
+		"process_error":       processError,
 		"security_denied":     true,
-		"verdict":             string(schema.SFR_ACTION_DENY),
+		"security":            v.SecurityMap(),
+		"verdict":             v.Action.String(),
 	}
 }
 
@@ -89,17 +148,17 @@ func CheckBashCommand(ctx context.Context, cmd string) BashRuleVerdict {
 	}
 
 	best := checkBashGuardRegexRules(cmd)
-	if best != schema.SFR_ACTION_DENY {
-		if action := runBashSyntaxFlow(ctx, cmd, loadBashSFRules()); action.Rank() > best.Rank() {
-			best = action
+	if best.Action != schema.SFR_ACTION_DENY {
+		if verdict := runBashSyntaxFlow(ctx, cmd, loadBashSFRules()); verdict.Action.Rank() > best.Action.Rank() {
+			best = verdict
 		}
 	}
-	return BashRuleVerdict{Action: best}
+	return best
 }
 
-func runBashSyntaxFlow(ctx context.Context, cmd string, rules []*schema.SyntaxFlowRule) schema.SyntaxFlowAction {
+func runBashSyntaxFlow(ctx context.Context, cmd string, rules []*schema.SyntaxFlowRule) BashRuleVerdict {
 	if len(rules) == 0 {
-		return schema.SFR_ACTION_ALLOW
+		return BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -112,13 +171,13 @@ func runBashSyntaxFlow(ctx context.Context, cmd string, rules []*schema.SyntaxFl
 	)
 	if err != nil {
 		log.Warnf("bash rule check skipped unparsable command: %v", err)
-		return schema.SFR_ACTION_ALLOW
+		return BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	}
 	if prog.GetLanguage() != ssaconfig.BASH {
-		return schema.SFR_ACTION_ALLOW
+		return BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	}
 
-	best := schema.SFR_ACTION_ALLOW
+	best := BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	for _, rule := range rules {
 		if rule == nil || strings.TrimSpace(rule.Content) == "" {
 			continue
@@ -129,21 +188,47 @@ func runBashSyntaxFlow(ctx context.Context, cmd string, rules []*schema.SyntaxFl
 			continue
 		}
 		action := schema.SyntaxFlowActionForSeverity(schema.ValidSeverityType(rule.Severity))
+		ruleName := strings.TrimSpace(rule.RuleName)
+		if ruleName == "" {
+			ruleName = strings.TrimSpace(rule.RuleId)
+		}
+		ruleTitle := strings.TrimSpace(rule.TitleZh)
+		if ruleTitle == "" {
+			ruleTitle = strings.TrimSpace(rule.Title)
+		}
+		ruleDescription := strings.TrimSpace(rule.Description)
 		res.GetAlertValues().ForEach(func(alertName string, values ssaapi.Values) bool {
 			if values == nil || values.Len() == 0 {
 				return true
 			}
 			info, _ := res.GetAlertInfo(alertName)
 			hitAction := action
-			if info != nil && info.Severity != "" {
-				hitAction = schema.SyntaxFlowActionForSeverity(schema.ValidSeverityType(info.Severity))
+			hitTitle := ruleTitle
+			hitDescription := ruleDescription
+			if info != nil {
+				if info.Severity != "" {
+					hitAction = schema.SyntaxFlowActionForSeverity(schema.ValidSeverityType(info.Severity))
+				}
+				if info.TitleZh != "" {
+					hitTitle = info.TitleZh
+				} else if info.Title != "" {
+					hitTitle = info.Title
+				}
+				if info.Description != "" {
+					hitDescription = info.Description
+				}
 			}
-			if hitAction.Rank() > best.Rank() {
-				best = hitAction
+			if hitAction.Rank() > best.Action.Rank() {
+				best = BashRuleVerdict{
+					Action:          hitAction,
+					RuleName:        ruleName,
+					RuleTitle:       hitTitle,
+					RuleDescription: hitDescription,
+				}
 			}
 			return true
 		})
-		if best == schema.SFR_ACTION_DENY {
+		if best.Action == schema.SFR_ACTION_DENY {
 			break
 		}
 	}

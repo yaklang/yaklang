@@ -88,12 +88,44 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		return nil, err
 	}
 
-	if tool.NoNeedUserReview {
+	ruleVerdict := t.applyToolCallRuleGate(tool, invokeParams)
+	securityAction := schema.SFR_ACTION_ALLOW
+	securityReview := securityReviewNone
+	var securityVerdict *BashRuleVerdict
+	if ruleVerdict != nil {
+		agreePolicy := agreePolicyFromConfig(t.config)
+		securityAction, securityReview = resolveSecurityReviewAction(agreePolicy, ruleVerdict.Action)
+		effectiveVerdict := *ruleVerdict
+		effectiveVerdict.Action = securityAction
+		securityVerdict = &effectiveVerdict
+		switch securityAction {
+		case schema.SFR_ACTION_DENY:
+			denied := &SecurityRuleDeniedError{
+				ToolName: tool.Name,
+				Reason:   effectiveVerdict.ReasonText(),
+			}
+			blocked := denied.Error()
+			t.emitter.EmitWarning(blocked)
+			t.emitSecurityBlockedResult(invokeParams, effectiveVerdict)
+			t.finishToolCallError(denied)
+			return nil, denied
+		case schema.SFR_ACTION_WARN:
+			t.emitter.EmitWarning(
+				"tool[%v] rule permission verdict=warn rule=%v: %v",
+				tool.Name,
+				effectiveVerdict.RuleName,
+				effectiveVerdict.RuleDescription,
+			)
+		}
+	}
+
+	if tool.NoNeedUserReview && securityReview == securityReviewNone {
 		t.emitter.EmitInfo("tool[%v] (internal helper tool) no need user review, skip review", tool.Name)
 		return &ToolCallReviewResult{
 			Tool:                  tool,
 			Params:                cloneEndpointParams(invokeParams),
 			DestinationIdentifier: destinationIdentifier,
+			Security:              securityVerdict,
 			caller:                t,
 		}, nil
 	}
@@ -122,7 +154,14 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		schema.EVENT_TYPE_TOOL_USE_REVIEW_REQUIRE,
 		reviewCheckpointSeq,
 	)
-	ep.SetDefaultSuggestionContinue()
+	securityNeedsReview := securityReview != securityReviewNone
+	forceHumanSecurityReview := securityReview == securityReviewHuman
+	if securityNeedsReview {
+		// A missing answer must never authorize a security escalation.
+		ep.SetDefaultSuggestion("cancel")
+	} else {
+		ep.SetDefaultSuggestionContinue()
+	}
 	reqs := map[string]any{
 		"id":               ep.GetId(),
 		"selectors":        ToolUseReviewSuggestions,
@@ -135,6 +174,11 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		reqs["batch_id"] = t.batchID
 		reqs["call_index"] = t.batchIndex
 		reqs["call_tool_id"] = t.callToolId
+	}
+	if securityNeedsReview {
+		reqs["reason"] = verdictLabel(securityAction)
+		reqs["prompt"] = securityRuleReviewPrompt(*securityVerdict, tool.Name, invokeParams)
+		reqs["options"] = securityRuleReviewOptions()
 	}
 	ep.SetReviewMaterials(reqs)
 
@@ -179,6 +223,9 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	}
 
 	reviewQuestion := fmt.Sprintf("determite tool[%v]'s params is proper? what should I do?", tool.Name)
+	if securityNeedsReview {
+		reviewQuestion = securityRuleReviewPrompt(*securityVerdict, tool.Name, invokeParams)
+	}
 	var reviewParams aitool.InvokeParams
 	if reviewCheckpoint.Finished {
 		reviewParams = aiddb.AiCheckPointGetResponseParams(reviewCheckpoint)
@@ -187,8 +234,27 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 			t.finishToolCallError(err)
 			return nil, err
 		}
-		t.emitter.EmitInteractiveJSON(ep.GetId(), schema.EVENT_TYPE_TOOL_USE_REVIEW_REQUIRE, "review-require", reqs)
-		t.config.DoWaitAgree(t.ctx, ep)
+		reviewEventType := schema.EVENT_TYPE_TOOL_USE_REVIEW_REQUIRE
+		reviewEventNode := "review-require"
+		if forceHumanSecurityReview {
+			// yolo/auto frontends skip tool_use_review_require cards. Manual
+			// security asks use the user-interactive event so they stay visible.
+			reviewEventType = schema.EVENT_TYPE_REQUIRE_USER_INTERACTIVE
+			reviewEventNode = "require-user-interact"
+		}
+		t.emitter.EmitInteractiveJSON(ep.GetId(), reviewEventType, reviewEventNode, reqs)
+		switch securityReview {
+		case securityReviewHuman:
+			ep.SetApprovalMeta(ApprovalSourceRule, true, string(securityAction))
+			ep.WaitContext(t.ctx)
+		case securityReviewAI:
+			// Let the configured AI reviewer decide, but make a reviewer
+			// failure escalate to a human instead of auto-continuing.
+			waitCtx := utils.SetContextKey(t.ctx, SecurityAskContextKey, true)
+			t.config.DoWaitAgree(waitCtx, ep)
+		default:
+			t.config.DoWaitAgree(t.ctx, ep)
+		}
 		if waitErr := toolCallerContextErr(t.ctx); waitErr != nil {
 			releaseReview()
 			// The worker can stop while its enclosing session stays alive.
@@ -199,9 +265,27 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		}
 		reviewDecidedAt := time.Now()
 		reviewParams = ep.GetParams()
+		if securityNeedsReview {
+			allowed, cancelReason := securityRuleReviewDecision(reviewParams)
+			if !allowed {
+				if reason := securityVerdict.ReasonText(); reason != "" {
+					cancelReason = strings.TrimSpace(cancelReason + "; " + reason)
+				}
+				// The visible card is a user-interactive card; close it with
+				// the raw answer before reporting the cancellation to the AI.
+				t.emitter.EmitInteractiveRelease(ep.GetId(), reviewParams)
+				t.config.CallAfterInteractiveEventReleased(ep.GetId(), reviewParams)
+				releaseReview()
+				t.emitSecurityBlockedResult(invokeParams, *securityVerdict)
+				t.finishToolCallError(cancelReason)
+				return nil, utils.Error(cancelReason)
+			}
+			// Continue through the normal review path without asking again.
+			reviewParams = aitool.InvokeParams{"suggestion": "continue"}
+		}
 		t.emitter.EmitInteractiveRelease(ep.GetId(), reviewParams)
 		t.config.CallAfterInteractiveEventReleased(ep.GetId(), reviewParams)
-		if !isFastNoopContinueReview(ep, reviewParams, reviewDecidedAt) {
+		if securityNeedsReview || !isFastNoopContinueReview(ep, reviewParams, reviewDecidedAt) {
 			t.config.CallAfterReview(ep.GetSeq(), reviewQuestion, reviewParams)
 		}
 		if reviewParams != nil {
@@ -240,8 +324,19 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		Params:                cloneEndpointParams(reviewedParams),
 		DestinationIdentifier: destinationIdentifier,
 		DirectlyAnswer:        next == HandleToolUseNext_DirectlyAnswer,
+		Security:              securityVerdict,
 		caller:                t,
 	}, nil
+}
+
+func (t *ToolCaller) emitSecurityBlockedResult(params aitool.InvokeParams, verdict BashRuleVerdict) {
+	if t == nil || t.emitter == nil {
+		return
+	}
+	t.emitter.EmitToolCallParam(t.callToolId, params)
+	t.emitter.EmitToolCallResult(t.callToolId, &aitool.ToolExecutionResult{
+		Result: verdict.BlockedResult("bash"),
+	})
 }
 
 func (t *ToolCaller) finishToolCallCancelled(reason any) {
@@ -498,6 +593,9 @@ func (t *ToolCaller) ExecuteReviewedToolCall(review *ToolCallReviewResult) (resu
 		if t.resultID > 0 {
 			toolResult.ID = t.resultID
 		}
+	}
+	if review.Security != nil && err == nil {
+		review.Security.AttachSecurity(toolResult)
 	}
 
 	if finishErr := stdoutUIWriter.Finish(); finishErr != nil {

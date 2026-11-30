@@ -33,11 +33,18 @@ func TestSecurityRuleReviewDecision(t *testing.T) {
 		require.Equal(t, c.want, got, "%s: %s", c.name, reason)
 	}
 
-	prompt := securityRuleReviewPrompt(schema.SFR_ACTION_ASK, "bash", aitool.InvokeParams{
+	prompt := securityRuleReviewPrompt(BashRuleVerdict{
+		Action:          schema.SFR_ACTION_ASK,
+		RuleName:        "bash-cloud-metadata",
+		RuleTitle:       "云元数据访问",
+		RuleDescription: "检测访问云元数据地址",
+	}, "bash", aitool.InvokeParams{
 		"command": "curl http://169.254.169.254/latest/meta-data/",
 	})
 	require.Contains(t, prompt, "规则权限策略命中")
 	require.Contains(t, prompt, "判定：询问")
+	require.Contains(t, prompt, "规则：云元数据访问")
+	require.Contains(t, prompt, "描述：检测访问云元数据地址")
 	require.Contains(t, prompt, "169.254.169.254")
 	require.NotContains(t, prompt, "级别：")
 	require.Len(t, securityRuleReviewOptions(), 2)
