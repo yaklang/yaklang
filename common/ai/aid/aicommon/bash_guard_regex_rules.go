@@ -33,6 +33,10 @@ type BashGuardRegexRule struct {
 	Match       string `json:"match,omitempty"`
 	Description string `json:"description,omitempty"`
 	Disabled    *bool  `json:"disabled,omitempty"`
+
+	action    schema.SyntaxFlowAction
+	matchMode string
+	re        *regexp.Regexp
 }
 
 // ParseBashGuardRegexRules decodes the stored GUI payload. Rows without an
@@ -77,37 +81,27 @@ func bashGuardRegexMatchMode(raw string) string {
 	}
 }
 
-type compiledBashGuardRegexRule struct {
-	action    schema.SyntaxFlowAction
-	matchMode string
-	pattern   string
-	re        *regexp.Regexp
-}
-
-func compileBashGuardRegexRules(rules []BashGuardRegexRule) []compiledBashGuardRegexRule {
-	compiled := make([]compiledBashGuardRegexRule, 0, len(rules))
+func compileBashGuardRegexRules(rules []BashGuardRegexRule) []BashGuardRegexRule {
+	compiled := make([]BashGuardRegexRule, 0, len(rules))
 	for _, rule := range rules {
 		if rule.Disabled != nil && *rule.Disabled {
 			continue
 		}
-		pattern := strings.TrimSpace(rule.Pattern)
-		if pattern == "" {
+		rule.Pattern = strings.TrimSpace(rule.Pattern)
+		if rule.Pattern == "" {
 			continue
 		}
-		entry := compiledBashGuardRegexRule{
-			action:    bashGuardRegexAction(rule.Action),
-			matchMode: bashGuardRegexMatchMode(rule.Match),
-			pattern:   pattern,
-		}
-		if entry.matchMode == bashGuardMatchRegex {
-			re, err := regexp.Compile(pattern)
+		rule.action = bashGuardRegexAction(rule.Action)
+		rule.matchMode = bashGuardRegexMatchMode(rule.Match)
+		if rule.matchMode == bashGuardMatchRegex {
+			re, err := regexp.Compile(rule.Pattern)
 			if err != nil {
 				log.Warnf("ai bash guard skipped invalid regex rule %q: %v", rule.Name, err)
 				continue
 			}
-			entry.re = re
+			rule.re = re
 		}
-		compiled = append(compiled, entry)
+		compiled = append(compiled, rule)
 	}
 	return compiled
 }
@@ -157,35 +151,48 @@ func bashGuardPrefixMatch(text, pattern string) bool {
 	}
 }
 
-func (r compiledBashGuardRegexRule) matches(text string) bool {
+func (r BashGuardRegexRule) matches(text string) bool {
 	switch r.matchMode {
 	case bashGuardMatchExact:
-		return text == r.pattern
+		return text == r.Pattern
 	case bashGuardMatchPrefix:
-		return bashGuardPrefixMatch(text, r.pattern)
+		return bashGuardPrefixMatch(text, r.Pattern)
 	default:
 		return r.re != nil && r.re.MatchString(text)
 	}
 }
 
-func checkBashGuardRegexRules(command string) schema.SyntaxFlowAction {
+func (r BashGuardRegexRule) verdict() BashRuleVerdict {
+	name := strings.TrimSpace(r.Name)
+	if name == "" {
+		name = r.Pattern
+	}
+	return BashRuleVerdict{
+		Action:          r.action,
+		RuleName:        name,
+		RuleTitle:       name,
+		RuleDescription: r.Description,
+	}
+}
+
+func checkBashGuardRegexRules(command string) BashRuleVerdict {
 	rules := loadBashGuardRegexRules()
 	if len(rules) == 0 {
-		return schema.SFR_ACTION_ALLOW
+		return BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	}
 	texts := bashCommandTexts(command)
-	best := schema.SFR_ACTION_ALLOW
+	best := BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	for _, rule := range rules {
-		if rule.action.Rank() <= best.Rank() {
+		if rule.action.Rank() <= best.Action.Rank() {
 			continue
 		}
 		for _, text := range texts {
 			if rule.matches(text) {
-				best = rule.action
+				best = rule.verdict()
 				break
 			}
 		}
-		if best == schema.SFR_ACTION_DENY {
+		if best.Action == schema.SFR_ACTION_DENY {
 			break
 		}
 	}
@@ -195,11 +202,11 @@ func checkBashGuardRegexRules(command string) schema.SyntaxFlowAction {
 var bashGuardRegexRulesCache struct {
 	mu     sync.Mutex
 	raw    string
-	rules  []compiledBashGuardRegexRule
+	rules  []BashGuardRegexRule
 	loaded bool
 }
 
-func loadBashGuardRegexRules() []compiledBashGuardRegexRule {
+func loadBashGuardRegexRules() []BashGuardRegexRule {
 	bashGuardRegexRulesCache.mu.Lock()
 	defer bashGuardRegexRulesCache.mu.Unlock()
 

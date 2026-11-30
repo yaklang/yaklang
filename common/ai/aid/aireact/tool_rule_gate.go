@@ -11,7 +11,7 @@ import (
 )
 
 // securityRuleGate hooks only the bash tool and returns ask/warn/deny verdicts.
-func securityRuleGate(ctx context.Context, toolName string, params aitool.InvokeParams) *aicommon.ToolCallRuleDecision {
+func securityRuleGate(ctx context.Context, toolName string, params aitool.InvokeParams) *aicommon.BashRuleVerdict {
 	if !strings.EqualFold(strings.TrimSpace(toolName), "bash") {
 		return nil
 	}
@@ -21,12 +21,10 @@ func securityRuleGate(ctx context.Context, toolName string, params aitool.Invoke
 	}
 
 	check := aicommon.CheckBashCommand(ctx, command)
-	switch check.Action {
-	case schema.SFR_ACTION_DENY, schema.SFR_ACTION_ASK, schema.SFR_ACTION_WARN:
-		return &aicommon.ToolCallRuleDecision{Action: check.Action}
-	default:
+	if check.Action == schema.SFR_ACTION_ALLOW {
 		return nil
 	}
+	return &check
 }
 
 // toolCallRuleGate hooks only the bash/shell tool and honors the master switch.

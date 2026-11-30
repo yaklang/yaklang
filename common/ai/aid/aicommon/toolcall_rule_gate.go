@@ -5,18 +5,11 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/schema"
 )
 
 // ToolCallRuleGate inspects an explicit tool call before review and execution.
 // Returning nil means no rule matched (equivalent to allow).
-type ToolCallRuleGate func(ctx context.Context, toolName string, params aitool.InvokeParams) *ToolCallRuleDecision
-
-// ToolCallRuleDecision is the gate result for one tool call.
-// Action is the only verdict: allow / warn / ask / deny.
-type ToolCallRuleDecision struct {
-	Action schema.SyntaxFlowAction `json:"action"`
-}
+type ToolCallRuleGate func(ctx context.Context, toolName string, params aitool.InvokeParams) *BashRuleVerdict
 
 // WithToolCaller_RuleGate installs a deterministic security gate before the
 // tool review step.
@@ -26,7 +19,7 @@ func WithToolCaller_RuleGate(gate ToolCallRuleGate) ToolCallerOption {
 	}
 }
 
-func (t *ToolCaller) applyToolCallRuleGate(tool *aitool.Tool, params aitool.InvokeParams) (decision *ToolCallRuleDecision) {
+func (t *ToolCaller) applyToolCallRuleGate(tool *aitool.Tool, params aitool.InvokeParams) (decision *BashRuleVerdict) {
 	if t == nil || t.ruleGate == nil || tool == nil {
 		return nil
 	}

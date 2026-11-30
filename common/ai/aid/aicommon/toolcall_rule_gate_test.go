@@ -19,10 +19,10 @@ func TestToolCallRuleGateApply(t *testing.T) {
 
 	t.Run("returns-decision", func(t *testing.T) {
 		caller := &ToolCaller{ctx: context.Background()}
-		caller.ruleGate = func(_ context.Context, toolName string, got aitool.InvokeParams) *ToolCallRuleDecision {
+		caller.ruleGate = func(_ context.Context, toolName string, got aitool.InvokeParams) *BashRuleVerdict {
 			require.Equal(t, "bash", toolName)
 			require.Equal(t, "rm -rf /", got["command"])
-			return &ToolCallRuleDecision{
+			return &BashRuleVerdict{
 				Action: schema.SFR_ACTION_DENY,
 			}
 		}
@@ -33,7 +33,7 @@ func TestToolCallRuleGateApply(t *testing.T) {
 
 	t.Run("panic-fails-open", func(t *testing.T) {
 		caller := &ToolCaller{ctx: context.Background()}
-		caller.ruleGate = func(context.Context, string, aitool.InvokeParams) *ToolCallRuleDecision {
+		caller.ruleGate = func(context.Context, string, aitool.InvokeParams) *BashRuleVerdict {
 			panic("broken analyzer")
 		}
 		require.Nil(t, caller.applyToolCallRuleGate(tool, params))
@@ -46,7 +46,7 @@ func TestToolCallRuleGateApply(t *testing.T) {
 
 	t.Run("nil-tool", func(t *testing.T) {
 		caller := &ToolCaller{ctx: context.Background()}
-		caller.ruleGate = func(context.Context, string, aitool.InvokeParams) *ToolCallRuleDecision {
+		caller.ruleGate = func(context.Context, string, aitool.InvokeParams) *BashRuleVerdict {
 			t.Fatal("gate must not run without a tool")
 			return nil
 		}
