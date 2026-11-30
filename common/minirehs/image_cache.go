@@ -14,7 +14,7 @@ import (
 // failures are returned to the caller; LoadImage itself never falls back to Compile.
 //
 // Writers coordinate with an exclusively created path+".lock" file. A lock left
-// by a terminated process causes a bounded wait (two minutes), then an error;
+// by a terminated process causes a bounded wait (two minutes by default), then an error;
 // remove that lock only after establishing that its writer is no longer running.
 func LoadOrCompile(path string, patterns []Pattern, opts ...Option) (Database, error) {
 	if path == "" {
@@ -67,7 +67,7 @@ func LoadOrCompile(path string, patterns []Pattern, opts ...Option) (Database, e
 	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
-	unlock, err := lockImageCache(path+".lock", 2*time.Minute)
+	unlock, err := lockImageCache(path+".lock", cfg.cacheLockWait)
 	if err != nil {
 		return nil, err
 	}

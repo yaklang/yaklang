@@ -1,7 +1,7 @@
 package fingerprint
 
 import (
-	"fmt"
+	"encoding/binary"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,26 +43,6 @@ var (
 	webPrefilterBuilds atomic.Int32
 )
 
-type resourceGetterSlot struct {
-	once sync.Once
-	res  *rule.MatchResource
-	err  error
-}
-
-func cachingGetter(getter func(string) (*rule.MatchResource, error)) func(string) (*rule.MatchResource, error) {
-	var slots sync.Map
-	return func(path string) (*rule.MatchResource, error) {
-		cached, _ := slots.LoadOrStore(path, &resourceGetterSlot{})
-		slot := cached.(*resourceGetterSlot)
-		// Cache failures too: hundreds of favicon rules must not each retry
-		// the same slow or unavailable path on a single target.
-		slot.once.Do(func() {
-			slot.res, slot.err = getter(path)
-		})
-		return slot.res, slot.err
-	}
-}
-
 func rootRegexp(r *rule.FingerPrintRule) (string, bool) {
 	if r == nil || r.Method != "regexp" || r.MatchParam == nil {
 		return "", false
@@ -95,11 +75,13 @@ func rootRegexpPaths(rules []*rule.FingerPrintRule) []string {
 
 func filterRootWebRules(rules []*rule.FingerPrintRule, pages map[string][]byte, failed map[string]bool) []*rule.FingerPrintRule {
 	keep := make([]bool, len(rules))
+	kept := 0
 	grouped := map[string][]int{}
 	for i, r := range rules {
 		path, ok := rootRegexp(r)
 		if !ok {
 			keep[i] = true
+			kept++
 			continue
 		}
 		grouped[path] = append(grouped[path], i)
@@ -111,6 +93,7 @@ func filterRootWebRules(rules []*rule.FingerPrintRule, pages map[string][]byte, 
 		if failed[path] {
 			for _, idx := range indexes {
 				keep[idx] = true
+				kept++
 			}
 			continue
 		}
@@ -126,10 +109,11 @@ func filterRootWebRules(rules []*rule.FingerPrintRule, pages map[string][]byte, 
 		for _, idx := range indexes {
 			if _, ok := allowedSet[rules[idx]]; ok {
 				keep[idx] = true
+				kept++
 			}
 		}
 	}
-	out := make([]*rule.FingerPrintRule, 0, len(rules))
+	out := make([]*rule.FingerPrintRule, 0, kept)
 	for i, r := range rules {
 		if keep[i] {
 			out = append(out, r)
@@ -139,11 +123,29 @@ func filterRootWebRules(rules []*rule.FingerPrintRule, pages map[string][]byte, 
 }
 
 func webRuleSetKey(rules []*rule.FingerPrintRule) string {
-	var b strings.Builder
+	// A prefilter depends only on the patterns and their order. Use one
+	// length-prefixed key so identical rules share the compiled filter.
+	size := 8 * len(rules)
 	for _, r := range rules {
-		b.WriteString(fmt.Sprintf("%p,", r))
+		size += len(webRegexpPattern(r))
+	}
+	var b strings.Builder
+	b.Grow(size)
+	var length [8]byte
+	for _, r := range rules {
+		pattern := webRegexpPattern(r)
+		binary.LittleEndian.PutUint64(length[:], uint64(len(pattern)))
+		b.Write(length[:])
+		b.WriteString(pattern)
 	}
 	return b.String()
+}
+
+func webRegexpPattern(r *rule.FingerPrintRule) string {
+	if r == nil || r.MatchParam == nil {
+		return ""
+	}
+	return r.MatchParam.RegexpPattern
 }
 
 func webPrefilterFor(rules []*rule.FingerPrintRule) *webPrefilter {
@@ -174,10 +176,7 @@ func compileWebPrefilter(rules []*rule.FingerPrintRule) *webPrefilter {
 	filter := &webPrefilter{}
 	patterns := make([]minirehs.Pattern, 0, len(rules))
 	for i, r := range rules {
-		expr := ""
-		if r != nil && r.MatchParam != nil {
-			expr = r.MatchParam.RegexpPattern
-		}
+		expr := webRegexpPattern(r)
 		if expr == "" || !regexp_utils.NewYakRegexpUtils(expr).CanUse() {
 			filter.force = append(filter.force, i)
 			continue
@@ -215,23 +214,21 @@ func (p *webPrefilter) allows(page []byte, rules []*rule.FingerPrintRule) []*rul
 		return rules
 	}
 	keep := make([]bool, len(rules))
+	kept := 0
 	for _, idx := range p.force {
 		if idx >= 0 && idx < len(keep) {
 			keep[idx] = true
+			kept++
 		}
 	}
 	if p.db != nil {
-		scratch, err := p.db.NewScratch()
-		if err != nil {
-			return rules
-		}
-		defer scratch.Close()
-		if err := p.db.Scan(page, scratch, func(m minirehs.Match) bool {
+		if err := p.db.Scan(page, nil, func(m minirehs.Match) bool {
 			id := int(m.ID)
 			if id >= 0 && id < len(p.compiled) {
 				idx := p.compiled[id]
-				if idx >= 0 && idx < len(keep) {
+				if idx >= 0 && idx < len(keep) && !keep[idx] {
 					keep[idx] = true
+					kept++
 				}
 			}
 			return true
@@ -239,7 +236,7 @@ func (p *webPrefilter) allows(page []byte, rules []*rule.FingerPrintRule) []*rul
 			return rules
 		}
 	}
-	selected := make([]*rule.FingerPrintRule, 0, len(rules))
+	selected := make([]*rule.FingerPrintRule, 0, kept)
 	for i, rule := range rules {
 		if keep[i] {
 			selected = append(selected, rule)
