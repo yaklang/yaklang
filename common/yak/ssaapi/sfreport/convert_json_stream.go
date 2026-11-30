@@ -155,6 +155,9 @@ func (r *Report) writeJSONDocument(w io.Writer) error {
 	s.field("report_time", r.ReportTime)
 	s.field("program_name", r.ProgramName)
 	s.field("program_lang", r.ProgramLang)
+	if r.FrontendKind != "" {
+		s.field("frontend_kind", r.FrontendKind)
+	}
 	s.field("description", r.Description)
 	s.field("repository_url", r.RepositoryURL)
 	s.field("file_count", r.FileCount)
