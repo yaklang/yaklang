@@ -1,0 +1,16 @@
+// Reverse the words, ignoring empty fields and preserving UTF-8 text.
+func reverseWords(line) {
+    fields = line.Split(" ")
+    result = ""
+    for i = len(fields)-1; i >= 0; i-- {
+        word = fields[i]
+        if word != "" {
+            if result != "" { result = result + " " }
+            result = result + word
+        }
+    }
+    return result
+}
+
+println(reverseWords("  Yak  你好 LLVM "))
+println(reverseWords("one"))

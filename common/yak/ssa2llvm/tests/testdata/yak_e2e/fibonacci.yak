@@ -1,0 +1,19 @@
+func fibRec(n) {
+    if n < 2 { return n }
+    return fibRec(n-1) + fibRec(n-2)
+}
+
+func fibIter(n) {
+    a = 0
+    b = 1
+    for i = 0; i < n; i++ {
+        next = a + b
+        a = b
+        b = next
+    }
+    return a
+}
+
+for n in [0, 1, 10] {
+    println(fibRec(n), fibIter(n))
+}
