@@ -187,11 +187,10 @@ func xopOpaque(profile Profile, code []byte) *vectorEncoding {
 	case mapID == 8 && opcode >= 0xc0 && opcode <= 0xc3:
 		name = [...]string{"vprotb", "vprotw", "vprotd", "vprotq"}[opcode-0xc0]
 		imm8 = true
-	case mapID == 8 && opcode == 0xa2:
-		name = "vpcmov"
-		imm8 = true
-	case mapID == 8 && opcode == 0xa3:
-		name = "vpperm"
+	case mapID == 8 && xopAccumulate[opcode] != "":
+		// The VPMAC family takes four operands: the is4 byte selects the
+		// fourth register. The length still ends after that byte.
+		name = xopAccumulate[opcode]
 		imm8 = true
 	default:
 		return nil
@@ -214,6 +213,33 @@ func xopOpaque(profile Profile, code []byte) *vectorEncoding {
 		encoding.memory = true
 	}
 	return encoding
+}
+
+// xopAccumulate names the map 8 multiply-accumulate and permute forms. Every
+// one of them carries an is4 byte.
+var xopAccumulate = map[byte]string{
+	0x85: "vpmacssww",
+	0x86: "vpmacsswd",
+	0x87: "vpmacssdql",
+	0x8e: "vpmacssdd",
+	0x8f: "vpmacssdqh",
+	0x95: "vpmacsww",
+	0x96: "vpmacswd",
+	0x97: "vpmacsdql",
+	0x9e: "vpmacsdd",
+	0x9f: "vpmacsdqh",
+	0xa2: "vpcmov",
+	0xa3: "vpperm",
+	0xa6: "vpmadcsswd",
+	0xa7: "vpmadcswd",
+	0xcc: "vpshlb",
+	0xcd: "vpshlw",
+	0xce: "vpshld",
+	0xcf: "vpshlq",
+	0xec: "vpshab",
+	0xed: "vpshaw",
+	0xee: "vpshad",
+	0xef: "vpshaq",
 }
 
 // legacyModRM parses a ModRM byte, its SIB byte and displacement and returns the
