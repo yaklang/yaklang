@@ -146,13 +146,7 @@ func buildSubAgentRuntime(
 	if subTaskID == "" {
 		subTaskID = BuildForkTaskID(parentTask, job)
 	}
-	subTaskName := strings.TrimSpace(job.TaskName)
-	if subTaskName == "" {
-		subTaskName = strings.TrimSpace(job.Identifier)
-	}
-	if subTaskName == "" {
-		subTaskName = strings.TrimSpace(job.Goal)
-	}
+	subTaskName := subAgentTaskName(job)
 	if subTaskName == "" {
 		subTaskName = subTaskID
 	}
@@ -194,6 +188,9 @@ func buildSubAgentRuntime(
 		subTaskOpts = append(subTaskOpts, aicommon.WithStatefulTaskBaseSkipTaskStatusChangeEmit())
 	}
 	subTask := aicommon.NewSubTaskBaseWithOptions(parentTask, subTaskID, userInput, subTaskOpts...)
+	if id := strings.TrimSpace(job.Identifier); id != "" {
+		subTask.SetSemanticIdentifier(id)
+	}
 	var taskEmitter *aicommon.Emitter
 	parentEmitter := opts.parentEmitter
 	if parentEmitter == nil {
@@ -417,13 +414,7 @@ func PrepareForkedSubAgent(
 	}
 
 	subTaskID := BuildForkTaskID(parentTask, job)
-	subTaskName := strings.TrimSpace(job.TaskName)
-	if subTaskName == "" {
-		subTaskName = strings.TrimSpace(job.Identifier)
-	}
-	if subTaskName == "" {
-		subTaskName = strings.TrimSpace(job.Goal)
-	}
+	subTaskName := subAgentTaskName(job)
 	if subTaskName == "" {
 		subTaskName = subTaskID
 	}
@@ -452,6 +443,9 @@ func PrepareForkedSubAgent(
 		aicommon.WithStatefulTaskBaseContext(jobCtx),
 	}
 	subTask := aicommon.NewSubTaskBaseWithOptions(parentTask, subTaskID, userInput, subTaskOpts...)
+	if id := strings.TrimSpace(job.Identifier); id != "" {
+		subTask.SetSemanticIdentifier(id)
+	}
 	taskEmitter := BuildForwardingEmitterForTask(parentCfg.GetEmitter(), subTask)
 	subTask.SetEmitter(taskEmitter)
 

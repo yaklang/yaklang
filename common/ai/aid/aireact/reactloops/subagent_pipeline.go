@@ -17,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"io"
 	"sort"
+	"unicode"
 )
 
 // PreparedSubAgent 是阶段 1（准备构建）的产物：一个已装配好、随时可执行的子
@@ -205,18 +206,117 @@ func armPreparedSubAgentRuntime(
 	return nil
 }
 
-// subAgentTaskName 从 job 推导子 task 的展示名。
+// subAgentTaskName 从 job 推导面向用户展示的简短自然语言任务标题，
+// 避免在模型省略 task_name 或误填 slug 时直接向界面暴露内部 identifier。
 func subAgentTaskName(job SubAgentJob) string {
-	if name := strings.TrimSpace(job.TaskName); name != "" {
-		return name
+	taskName := normalizeSubAgentDisplayLine(job.TaskName)
+	identifier := strings.TrimSpace(job.Identifier)
+	goalTitle := deriveSubAgentTaskNameFromGoal(job.Goal)
+
+	if taskName != "" {
+		if goalTitle != "" {
+			isEchoedID := identifier != "" && strings.EqualFold(taskName, identifier)
+			isSlugWithVerboseGoal := looksLikeSubAgentIdentifier(taskName) && !looksLikeSubAgentIdentifier(goalTitle)
+			if (isEchoedID || isSlugWithVerboseGoal) && !strings.EqualFold(goalTitle, identifier) {
+				return goalTitle
+			}
+		}
+		return truncateSubAgentDisplayName(taskName, 80, false)
 	}
-	if id := strings.TrimSpace(job.Identifier); id != "" {
-		return id
+	if goalTitle != "" {
+		return goalTitle
 	}
-	if g := strings.TrimSpace(job.Goal); g != "" {
-		return g
+	if identifier != "" {
+		return identifier
 	}
 	return ""
+}
+
+func deriveSubAgentTaskNameFromGoal(goal string) string {
+	line := normalizeSubAgentDisplayLine(goal)
+	if line == "" {
+		return ""
+	}
+	return truncateSubAgentDisplayName(line, 60, true)
+}
+
+func normalizeSubAgentDisplayLine(s string) string {
+	for _, rawLine := range strings.Split(s, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			line = strings.TrimSpace(strings.TrimLeft(line, "#"))
+		}
+		if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") {
+			line = strings.TrimSpace(line[2:])
+		}
+		line = strings.Join(strings.Fields(line), " ")
+		if line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func truncateSubAgentDisplayName(s string, maxRunes int, preferSentenceBreak bool) string {
+	runes := []rune(s)
+	if maxRunes <= 0 || len(runes) <= maxRunes {
+		return s
+	}
+	if preferSentenceBreak {
+		for i := 12; i < maxRunes; i++ {
+			switch runes[i] {
+			case '。', '！', '？', '；':
+				if prefix := strings.TrimSpace(string(runes[:i])); prefix != "" {
+					return prefix
+				}
+			case '.', '!', '?', ';':
+				if i+1 == len(runes) || unicode.IsSpace(runes[i+1]) {
+					if prefix := strings.TrimSpace(string(runes[:i])); prefix != "" {
+						return prefix
+					}
+				}
+			}
+		}
+	}
+	cut := maxRunes
+	if cut > 20 && runes[cut-1] < 128 && runes[cut] < 128 && !unicode.IsSpace(runes[cut-1]) && !unicode.IsSpace(runes[cut]) {
+		minIdx := cut - 20
+		for j := cut; j >= minIdx; j-- {
+			if unicode.IsSpace(runes[j]) {
+				cut = j
+				break
+			}
+		}
+	}
+	trimmed := strings.TrimRight(string(runes[:cut]), " \t,.;:!?，。；：！？-_、")
+	if trimmed == "" {
+		trimmed = strings.TrimSpace(string(runes[:maxRunes]))
+	}
+	return trimmed + "..."
+}
+
+func looksLikeSubAgentIdentifier(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	hasSeparatorOrDigit := false
+	for _, r := range s {
+		if r > 127 || unicode.IsSpace(r) {
+			return false
+		}
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '.', r == ':', r == '/':
+		case r >= '0' && r <= '9', r == '-', r == '_':
+			hasSeparatorOrDigit = true
+		default:
+			return false
+		}
+	}
+	return hasSeparatorOrDigit
 }
 
 // ─────────────────────────────────────────────────────────────────────
