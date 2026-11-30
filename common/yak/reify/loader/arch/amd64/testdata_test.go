@@ -159,7 +159,7 @@ func TestAMD64Disassembles(t *testing.T) {
 		}
 	}
 
-	partial, err := (Parser{}).Disassemble(context.Background(), amd64Request(t, 0x2000, []byte{0x90, 0x0f}))
+	partial, err := (Parser{}).Disassemble(context.Background(), amd64Request(t, 0x2000, []byte{0x90, 0xd6}))
 	if err != nil {
 		t.Fatalf("partial disassemble: %v", err)
 	}
@@ -478,7 +478,10 @@ func TestAMD64DecodeErrors(t *testing.T) {
 	if _, err := (Parser{}).Parse(context.Background(), amd64Request(t, 0x5000, []byte{0x0f})); err == nil {
 		t.Fatal("undecodable region accepted")
 	}
-	result, err := (Parser{}).Parse(context.Background(), amd64Request(t, 0x5000, []byte{0x90, 0x0f}))
+	// SALC is invalid in 64-bit mode. A region that ends inside a one-byte
+	// prefix is a truncated tail, not a decode error, so the invalid opcode
+	// has to carry its own complete encoding.
+	result, err := (Parser{}).Parse(context.Background(), amd64Request(t, 0x5000, []byte{0x90, 0xd6}))
 	if err != nil {
 		t.Fatalf("partially decodable region rejected: %v", err)
 	}

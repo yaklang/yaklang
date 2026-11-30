@@ -12,6 +12,10 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
+// errIncompleteInstruction marks a slice that ends inside an instruction. It is
+// a boundary property, not a decode failure: the region was cut mid-instruction.
+var errIncompleteInstruction = errors.New("instruction is cut by the end of the region")
+
 type block struct {
 	start        uint64
 	instructions []instruction
@@ -498,6 +502,12 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 					break
 				}
 				ins, size, err := decodeInstruction(profile, code, cur)
+				if errors.Is(err, errIncompleteInstruction) {
+					// The region ends inside an instruction. The bytes belong to the
+					// boundary's tail, not to a broken opcode, so the decode stops
+					// here instead of reporting a disassembly error.
+					break
+				}
 				if err != nil {
 					decodeErrors[cur] = err.Error()
 					diagnostics.add("decode-error", fmt.Sprintf("cannot decode instruction at 0x%x: %v", cur, err))
@@ -698,6 +708,12 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 		return instruction{}, 0, fmt.Errorf("invalid instruction length %d", inst.Len)
 	}
 	if inst.Op == 0 {
+		// x86asm returns a zero Op with Len 1 instead of an error when the
+		// buffer is shorter than the encoding. decodeReachable caps the buffer
+		// at 15 bytes, so a shorter slice means the region ends here.
+		if len(code) < 15 {
+			return instruction{}, 0, errIncompleteInstruction
+		}
 		return instruction{}, 0, fmt.Errorf("unknown opcode at byte 0x%02x", code[0])
 	}
 	return instruction{address: address, size: inst.Len, inst: inst}, inst.Len, nil
