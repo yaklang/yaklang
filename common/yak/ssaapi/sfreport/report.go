@@ -44,6 +44,10 @@ type Report struct {
 
 	ProgramName string             `json:"program_name"`
 	ProgramLang ssaconfig.Language `json:"program_lang"`
+	// FrontendKind records which broad frontend produced the program(s) this
+	// report covers: source, binary, or mixed. It lets a reader tell a lifted
+	// binary / decompiled archive apart from a plain source compile.
+	FrontendKind string `json:"frontend_kind,omitempty"`
 	// fileCountDerived and lineCountDerived mark counts computed from the
 	// accumulated File list because no scan snapshot supplied them. They do
 	// not override counts that came from a scan result.
@@ -109,6 +113,11 @@ func (r *Report) SetProgramName(programName string) {
 
 func (r *Report) SetProgramLang(lang ssaconfig.Language) {
 	r.ProgramLang = lang
+}
+
+// SetFrontendKind records the broad frontend behind the reported programs.
+func (r *Report) SetFrontendKind(kind string) {
+	r.FrontendKind = kind
 }
 
 func (r *Report) SetDescription(description string) {
