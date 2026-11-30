@@ -80,41 +80,7 @@ func FormatFunctionTo(w io.Writer, function core.Function) error {
 	for _, block := range function.Blocks {
 		fmt.Fprintf(&b, "block b%d @ 0x%x\n", block.ID, block.Address)
 		for _, instruction := range block.Instructions {
-			fmt.Fprintf(&b, "  0x%x  ", instruction.Address)
-			if len(instruction.Results) > 0 {
-				for i, result := range instruction.Results {
-					if i > 0 {
-						b.WriteString(", ")
-					}
-					fmt.Fprintf(&b, "v%d:%s", result.ID, formatValueType(result.Type))
-				}
-				b.WriteString(" = ")
-			}
-			b.WriteString(string(instruction.Kind))
-			if len(instruction.Operands) > 0 {
-				b.WriteByte(' ')
-				for i, operand := range instruction.Operands {
-					if i > 0 {
-						b.WriteString(", ")
-					}
-					b.WriteString(formatOperand(operand))
-				}
-			}
-			if len(instruction.Targets) > 0 {
-				b.WriteString(" -> ")
-				for i, target := range instruction.Targets {
-					if i > 0 {
-						b.WriteString(", ")
-					}
-					fmt.Fprintf(&b, "b%d", target)
-				}
-			}
-			if instruction.Effects != core.EffectNone {
-				b.WriteString(" [")
-				b.WriteString(formatEffects(instruction.Effects))
-				b.WriteString("]")
-			}
-			b.WriteByte('\n')
+			fmt.Fprintf(&b, "  0x%x  %s\n", instruction.Address, InstructionText(instruction))
 		}
 		if b.Len() >= 32*1024 {
 			if _, err := io.WriteString(w, b.String()); err != nil {
@@ -128,6 +94,52 @@ func FormatFunctionTo(w io.Writer, function core.Function) error {
 		return err
 	}
 	return nil
+}
+
+// InstructionText renders one instruction without the address prefix. It is
+// the same text Format uses, exported so a store can persist one line without
+// re-rendering a whole program.
+func InstructionText(instruction core.Instruction) string {
+	var b strings.Builder
+	if len(instruction.Results) > 0 {
+		results := make([]string, 0, len(instruction.Results))
+		for _, result := range instruction.Results {
+			results = append(results, fmt.Sprintf("v%d:%s", result.ID, formatValueType(result.Type)))
+		}
+		b.WriteString(strings.Join(results, ", "))
+		b.WriteString(" = ")
+	}
+	b.WriteString(string(instruction.Kind))
+	if len(instruction.Operands) > 0 {
+		b.WriteString(" ")
+		b.WriteString(OperandsText(instruction.Operands))
+	}
+	if len(instruction.Targets) > 0 {
+		targets := make([]string, 0, len(instruction.Targets))
+		for _, target := range instruction.Targets {
+			targets = append(targets, fmt.Sprintf("b%d", target))
+		}
+		b.WriteString(" -> ")
+		b.WriteString(strings.Join(targets, ", "))
+	}
+	if instruction.Effects != core.EffectNone {
+		b.WriteString(" [")
+		b.WriteString(formatEffects(instruction.Effects))
+		b.WriteString("]")
+	}
+	return b.String()
+}
+
+// OperandsText renders an operand list in the stable text form.
+func OperandsText(operands []core.Operand) string {
+	if len(operands) == 0 {
+		return ""
+	}
+	rendered := make([]string, 0, len(operands))
+	for _, operand := range operands {
+		rendered = append(rendered, formatOperand(operand))
+	}
+	return strings.Join(rendered, ", ")
 }
 
 func formatValueType(t core.ValueType) string {
