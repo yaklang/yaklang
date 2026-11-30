@@ -134,11 +134,11 @@ jobs:
           echo "::group::Finding latest Yak version"
           
           # 使用脚本获取合适的版本（匹配所有 alpha / beta 版本，排除 -yakit- 和 -irify-）
-          # 版本列表或 OSS 不可用时脚本非零退出；降级为源码编译而不是让检查失败。
-          if ! SELECTED_VERSION=$(bash ./scripts/get-yak-version.sh --pattern 'alpha|beta') || [ -z "$SELECTED_VERSION" ]; then
-            echo "::warning::No suitable Yak version found (alpha / beta); falling back to go build"
-            echo "downloaded=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          SELECTED_VERSION=$(bash ./scripts/get-yak-version.sh --pattern 'alpha|beta')
+          
+          if [ -z "$SELECTED_VERSION" ]; then
+            echo "::error::No suitable version found (alpha / beta)"
+            exit 1
           fi
           
           echo "Selected version: $SELECTED_VERSION"
@@ -173,7 +173,6 @@ jobs:
           DOWNLOAD_URL="https://aliyun-oss.yaklang.com/yak/${SELECTED_VERSION}/${BINARY_NAME}"
           echo "Downloading from: $DOWNLOAD_URL"
           
-          # -f 让 HTTP 错误码直接失败，避免把错误页当成二进制保存。
           if ! curl -fsSL "$DOWNLOAD_URL" -o yak; then
             echo "::warning::Failed to download Yak binary; falling back to go build"
             rm -f yak
@@ -186,10 +185,8 @@ jobs:
           
           echo "::group::Verifying Yak installation"
           if ! ./yak version; then
-            echo "::warning::Yak installation verification failed; falling back to go build"
-            rm -f yak
-            echo "downloaded=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Yak installation verification failed"
+            exit 1
           fi
           
           # 将 yak 移动到 PATH
@@ -226,7 +223,6 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           go build -o "$HOME/.local/bin/yak" common/yak/cmd/yak.go
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/yak" version
 
       - name: Generate Prog
         id: generate_prog
