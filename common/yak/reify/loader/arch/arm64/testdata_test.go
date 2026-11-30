@@ -365,7 +365,7 @@ func TestARM64VectorInstructionIsOpaque(t *testing.T) {
 func TestARM64DecodeErrors(t *testing.T) {
 	code := words(0xd4000000, 0x14000000)
 	result := parseARM64At(t, 0x7000, code)
-	if got := diagnosticCount(result, "decode-error"); got == 0 {
+	if got := diagnosticCount(result, "data-in-code"); got == 0 {
 		t.Fatal("undecodable word produced no diagnostic")
 	}
 }

@@ -228,8 +228,8 @@ func TestARMUndecodableWordIsKept(t *testing.T) {
 	if !ok {
 		t.Fatalf("undecodable word did not lift to a trap: %+v", trap)
 	}
-	if len(result.Diagnostics) == 0 || result.Diagnostics[0].Code != "decode-error" {
-		t.Fatalf("missing decode-error diagnostic: %+v", result.Diagnostics)
+	if len(result.Diagnostics) == 0 || result.Diagnostics[0].Code != "data-in-code" {
+		t.Fatalf("missing data-in-code diagnostic: %+v", result.Diagnostics)
 	}
 }
 
