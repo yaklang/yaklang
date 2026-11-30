@@ -33,6 +33,49 @@ type tierUsageMetrics struct {
 	HaveRealUsage  bool
 }
 
+func requestInputTokenCount(request *AIRequest) int64 {
+	if request == nil {
+		return 0
+	}
+	tokens := int64(ytoken.CalcTokenCount(request.GetPrompt()))
+	if request.imageBudget != nil {
+		tokens += request.imageBudget.NonTextTokens
+	}
+	return tokens + request.extraToolSchemaTokenCount()
+}
+
+func (c *Config) requestContextTokenLimit(tier consts.ModelTier, request *AIRequest) int64 {
+	if c == nil {
+		return 0
+	}
+	base := c.GetTimelineContentSizeLimit()
+	if base <= 0 {
+		return 0
+	}
+	if tier == consts.TierIntelligent {
+		if request != nil && request.qualityModelConfig != nil && request.qualityModelConfig.GetProvider() != nil {
+			modelConfig := request.qualityModelConfig
+			provider, model := modelConfig.GetProvider().GetType(), modelConfig.GetModelName()
+			if key := aispec.ModelContextIdentity(modelConfig); key != "" {
+				return c.EffectiveModelContextLimit(provider, model, base, key)
+			}
+		}
+		if provider, model, key := c.PrimaryModelContext(); key != "" {
+			return c.EffectiveModelContextLimit(provider, model, base, key)
+		}
+	}
+	return c.EffectiveTimelineTokenLimit(c.AiServerName, c.AiModelName, base)
+}
+
+func newLocalPromptOverflowError(inputTokens, limitTokens int64) error {
+	return &aispec.PromptOverflowError{PromptOverflowEvidence: aispec.PromptOverflowEvidence{
+		InputTokens: inputTokens, RequestTokens: inputTokens, MaxContextTokens: limitTokens,
+		Confidence: aispec.PromptOverflowMedium, Source: aispec.PromptOverflowSourceCallback,
+		MatchedPattern: "local_context_budget",
+		Message:        fmt.Sprintf("local preflight measured %d input tokens, exceeding the configured %d-token context budget", inputTokens, limitTokens),
+	}}
+}
+
 func (c *tierAwareConsumptionCaller) NewAIResponse() *AIResponse {
 	return NewAIResponse(c)
 }
@@ -157,7 +200,15 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 		if err := request.CheckImageBudget(); err != nil {
 			return nil, err
 		}
-		tokenSize := ytoken.CalcTokenCount(request.GetPrompt())
+		tokenSize := requestInputTokenCount(request)
+		if request.imageBudget == nil {
+			// ReAct compresses its Timeline before this point. This final check also
+			// covers prompt hooks, presets, helper calls, and native tool schemas.
+			limit := c.requestContextTokenLimit(tier, request)
+			if limit > 0 && tokenSize > limit {
+				return nil, newLocalPromptOverflowError(tokenSize, limit)
+			}
+		}
 
 		maxAttempts := int(c.AiAutoRetry)
 		if maxAttempts <= 0 {

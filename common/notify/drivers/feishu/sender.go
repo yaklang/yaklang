@@ -37,6 +37,7 @@ type platformMessage struct {
 	Content       string
 	Card          *notify.Card
 	NativeCard    *notify.NativeCard
+	FileKey       string
 	IsGroup       bool
 }
 
@@ -220,6 +221,15 @@ func buildFeishuContent(msg *platformMessage) (msgType, content string, err erro
 		return "interactive", string(msg.NativeCard.Body), nil
 	}
 	switch msg.MsgType {
+	case notify.MsgFile:
+		if msg.FileKey == "" {
+			return "", "", fmt.Errorf("feishu: file_key is required for file message")
+		}
+		b, err := json.Marshal(map[string]string{"file_key": msg.FileKey})
+		if err != nil {
+			return "", "", fmt.Errorf("feishu: marshal file content: %w", err)
+		}
+		return "file", string(b), nil
 	case notify.MsgText, "":
 		// 如果内容含 markdown 语法，用 Card JSON 2.0 卡片消息（markdown element 原生支持 # 标题等）
 		if containsMarkdown(msg.Content) {

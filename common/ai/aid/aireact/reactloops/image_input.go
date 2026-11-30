@@ -50,7 +50,26 @@ func (s *imagePromptSnapshot) totalTokens(prompt string) int64 {
 }
 
 func (r *ReActLoop) completeInputTokens(prompt string) int {
-	return int(r.imagePrompt.totalTokens(prompt))
+	return int(r.completeInputTokensFor(prompt, r.imagePrompt))
+}
+
+func (r *ReActLoop) completeInputTokensFor(prompt string, images *imagePromptSnapshot) int64 {
+	tokens := images.totalTokens(prompt)
+	if images == nil || images.toolTokens == 0 {
+		tokens += r.nativeToolSchemaTokenCount()
+	}
+	return tokens
+}
+
+func (r *ReActLoop) nativeToolSchemaTokenCount() int64 {
+	if r == nil || len(r.lastNativeTools) == 0 {
+		return 0
+	}
+	encoded, err := json.Marshal(r.lastNativeTools)
+	if err != nil {
+		return 0
+	}
+	return int64(aicommon.MeasureTokens(string(encoded)))
 }
 
 func (r *ReActLoop) imageEvent(state string, data map[string]any) {
@@ -245,7 +264,7 @@ func (r *ReActLoop) imageRequestOptions() []aicommon.AIRequestOption {
 	}
 	return append(opts, aicommon.WithAIRequest_ImageModel(s.model),
 		aicommon.WithAIRequest_ImageBudget(aicommon.ImageRequestBudget{InputLimit: s.inputLimit,
-			NonTextTokens: s.imageTokens + s.toolTokens, OutputReserve: s.reserve,
+			NonTextTokens: s.imageTokens, OutputReserve: s.reserve,
 			MediaBytes: s.imageBytes + s.toolBytes + int64(len(s.inputs))*imageWireOverhead, MaxBytes: s.maxBytes}),
 		aicommon.WithAIRequest_ExtraSpecOpts(func(cfg *aispec.AIConfig) {
 			cfg.PreserveImageModel = true

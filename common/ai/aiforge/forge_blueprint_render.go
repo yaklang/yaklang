@@ -205,7 +205,15 @@ func (f *ForgeBlueprint) renderResultPrompt(memory *coordinator.ContextSnapshot)
 	return f.renderResultPromptWithInvocation(memory, params)
 }
 func (f *ForgeBlueprint) renderResultPromptWithInvocation(memory *coordinator.ContextSnapshot, forgePromptParams *ForgePromptParams) (string, error) {
-	tmpl, err := template.New("result").Parse(f.ResultPrompt)
+	resultPrompt, _, err := parseReportSchemaPrompt(f.ResultPrompt)
+	if err != nil {
+		return "", err
+	}
+	return f.renderResultPromptTemplate(resultPrompt, memory, forgePromptParams)
+}
+
+func (f *ForgeBlueprint) renderResultPromptTemplate(resultPrompt string, memory *coordinator.ContextSnapshot, forgePromptParams *ForgePromptParams) (string, error) {
+	tmpl, err := template.New("result").Parse(resultPrompt)
 	if err != nil {
 		log.Errorf("parse result prompt failed: %v", err)
 		return "", err

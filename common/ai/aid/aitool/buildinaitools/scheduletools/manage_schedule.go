@@ -40,6 +40,7 @@ func scheduleResult(record *schema.AIReActSchedule) map[string]any {
 		"task_prompt":             record.Prompt,
 		"rrule":                   record.RRule,
 		"timezone":                record.Timezone,
+		"misfire_grace_seconds":   record.MisfireGraceSeconds,
 		"last_outcome":            record.LastOutcome,
 		"last_skip_reason":        record.LastSkipReason,
 		"last_error":              record.LastError,
@@ -90,7 +91,7 @@ func listSchedulesTool() (*aitool.Tool, error) {
 func updateSchedulesTool() (*aitool.Tool, error) {
 	return aitool.New(
 		UpdateScheduleToolName,
-		aitool.WithDescription("Update the durable work, name, recurrence, timezone, first run or destination of an existing scheduled AI task."),
+		aitool.WithDescription("Update the durable work, name, recurrence, timezone, first run, missed-run grace period or destination of an existing scheduled AI task."),
 		aitool.WithVerboseName("Update Scheduled AI Task"),
 		aitool.WithVerboseNameZh("修改 AI 定时任务"),
 		aitool.WithKeywords([]string{"update schedule", "edit scheduled task", "修改定时任务"}),
@@ -100,6 +101,7 @@ func updateSchedulesTool() (*aitool.Tool, error) {
 		aitool.WithStringParam("rrule", aitool.WithParam_Required(false), aitool.WithParam_Description("Replacement RFC 5545 RRULE.")),
 		aitool.WithStringParam("timezone", aitool.WithParam_Required(false)),
 		aitool.WithStringParam("start_at", aitool.WithParam_Required(false), aitool.WithParam_Description("RFC3339 or YYYY-MM-DD HH:mm in timezone.")),
+		aitool.WithIntegerParam("misfire_grace_seconds", aitool.WithParam_Min(0), aitool.WithParam_Description("Maximum lateness for one missed occurrence. Omit to keep the current value; set 0 to reset to the existing 5-minute default.")),
 		aitool.WithStringParam("target_mode", aitool.WithParam_Required(false), aitool.WithParam_Enum("continue_current_session", "new_session_per_run")),
 		aitool.WithCallback(func(ctx context.Context, params aitool.InvokeParams, runtimeConfig *aitool.ToolRuntimeConfig, stdout io.Writer, stderr io.Writer) (any, error) {
 			if err := requireScheduleRuntime(runtimeConfig); err != nil {
@@ -139,6 +141,13 @@ func updateSchedulesTool() (*aitool.Tool, error) {
 					return nil, err
 				}
 				input.Schedule.StartAt = startAt.Unix()
+			}
+			if params.Has("misfire_grace_seconds") {
+				misfireGraceSeconds := params.GetInt("misfire_grace_seconds")
+				if misfireGraceSeconds < 0 {
+					return nil, utils.Error("misfire_grace_seconds cannot be negative")
+				}
+				input.MisfireGraceSeconds = misfireGraceSeconds
 			}
 			if params.Has("target_mode") {
 				switch params.GetString("target_mode") {

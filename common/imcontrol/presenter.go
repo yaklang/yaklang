@@ -37,10 +37,18 @@ type RunEvent struct {
 
 // IMInteractiveRequest 是 agent 发出的人工审批/用户交互请求。
 type IMInteractiveRequest struct {
-	ID      string
-	Type    string
-	Title   string
-	Content string
+	ID                string
+	Type              string
+	Title             string
+	Content           string
+	Options           []IMInteractiveOption
+	ForceManualReview bool
+}
+
+// IMInteractiveOption 是 agent 向用户提供的一个交互选项。
+type IMInteractiveOption struct {
+	Label string
+	Value string
 }
 
 // RunContext 携带一个 turn 的运行时状态，在同一 turn 的所有 OnRun* 调用间共享。

@@ -134,6 +134,10 @@ Use continue_current_session when the task should reuse this chat's context and 
 			aitool.WithParam_Required(false),
 			aitool.WithParam_Description("First eligible run time in RFC3339, or YYYY-MM-DD HH:mm in timezone. For interval schedules, omit it to run first after one full interval."),
 		),
+		aitool.WithIntegerParam("misfire_grace_seconds",
+			aitool.WithParam_Min(0),
+			aitool.WithParam_Description("How long a missed occurrence may still run after its scheduled time. Omit or set 0 for the existing 5-minute default; for daily reports use 86400, for weekly reports use 604800. A late occurrence runs at most once; older occurrences are skipped."),
+		),
 		aitool.WithStringParam("target_mode",
 			aitool.WithParam_Required(false),
 			aitool.WithParam_Default("continue_current_session"),
@@ -149,6 +153,10 @@ Use continue_current_session when the task should reuse this chat's context and 
 			rruleText := strings.TrimSpace(params.GetString("rrule"))
 			if name == "" || taskPrompt == "" || rruleText == "" {
 				return nil, utils.Error("name, task_prompt and rrule are required")
+			}
+			misfireGraceSeconds := params.GetInt("misfire_grace_seconds")
+			if misfireGraceSeconds < 0 {
+				return nil, utils.Error("misfire_grace_seconds cannot be negative")
 			}
 
 			timezone := strings.TrimSpace(params.GetString("timezone"))
@@ -194,6 +202,7 @@ Use continue_current_session when the task should reuse this chat's context and 
 					Prompt:      taskPrompt,
 					StartParams: startParams,
 				},
+				MisfireGraceSeconds: misfireGraceSeconds,
 				Schedule: &ypb.AIReActScheduleSpec{
 					RRule:    rruleText,
 					Timezone: timezone,
@@ -204,14 +213,15 @@ Use continue_current_session when the task should reuse this chat's context and 
 				return nil, err
 			}
 			result := map[string]any{
-				"created":          true,
-				"schedule_uuid":    record.UUID,
-				"name":             record.Name,
-				"original_request": record.OriginalRequest,
-				"task_prompt":      record.Prompt,
-				"rrule":            record.RRule,
-				"timezone":         record.Timezone,
-				"target_mode":      record.TargetMode,
+				"created":               true,
+				"schedule_uuid":         record.UUID,
+				"name":                  record.Name,
+				"original_request":      record.OriginalRequest,
+				"task_prompt":           record.Prompt,
+				"rrule":                 record.RRule,
+				"timezone":              record.Timezone,
+				"target_mode":           record.TargetMode,
+				"misfire_grace_seconds": record.MisfireGraceSeconds,
 			}
 			if record.NextRunAt != nil {
 				result["next_run_at"] = record.NextRunAt.In(firstRun.Location()).Format(time.RFC3339)

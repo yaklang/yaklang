@@ -85,10 +85,13 @@ func NewSession(ctx context.Context, query string, opts ...aicommon.ConfigOption
 		_ = aicommon.WithFrozenBlockPartitionProducer(producer)(cfg)
 	}
 	s := &Session{Config: cfg, invoker: runtime, query: query, cancel: cancel, detached: cfg.EnableDetachedPlan, opened: map[string]bool{}, closed: map[string]bool{}, tasks: map[string]*aicommon.AIStatefulTaskBase{}}
+	var reportValidator ReportValidator
 	for _, option := range cfg.OtherOption {
 		switch option := option.(type) {
 		case deliveryOption:
 			s.delivery = option.handler
+		case reportValidatorOption:
+			reportValidator = option.validator
 		case subForgeToolsOption:
 			s.subForgeTools = option
 		}
@@ -102,6 +105,7 @@ func NewSession(ctx context.Context, query string, opts ...aicommon.ConfigOption
 		}
 	}
 	s.controller = New(ctx, s, cfg.GetPlanExecTaskConcurrency())
+	s.controller.reportValidator = reportValidator
 	s.controller.patchDir = filepath.Join(cfg.GetOrCreateWorkDir(), "artifacts", "coordinator-"+cfg.GetRuntimeId(), "plan-patches")
 	return s, nil
 }
@@ -559,6 +563,9 @@ func (s *Session) Execute(ctx context.Context, a Attempt) (result Result, retErr
 			return s.notifyTaskDiscovery(a, id)
 		})
 	})
+	if s.Config.ForgeName == "TDA威胁研判" {
+		workerOptions = append(workerOptions, tdaReadOnlyToolPolicy())
+	}
 	brief, _ := json.Marshal(map[string]any{"task_id": a.Task.ID, "attempt_id": a.ID, "name": a.Task.Name, "goal": a.Task.Goal, "accepted_predecessors": taskResultRecords(a.Predecessors), "unaccepted_prior_results": taskResultRecords(a.PriorResults)})
 
 	loop, err := NewWorkerLoop(runtime, workerOptions...)

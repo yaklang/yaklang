@@ -1029,8 +1029,12 @@ func (t *ToolCaller) CallToolWithExistedParams(tool *aitool.Tool, invokeParams a
 	t.emitter.EmitInfo("start to invoke callback function for tool:%v", tool.Name)
 	epm := t.config.GetEndpointManager()
 	config := t.config
+	// Security response writes always require a human decision, independent of
+	// the session-wide review policy. A caller-level "no review" shortcut must
+	// not bypass the confirmation gate for AE/TrustOne state-changing actions.
+	forceManualReview := requiresManualSecurityActionReview(tool.Name, invokeParams)
 	// DANGER: NoNeedUserReview
-	if tool.NoNeedUserReview {
+	if tool.NoNeedUserReview && !forceManualReview {
 		t.emitter.EmitInfo("tool[%v] (internal helper tool) no need user review, skip review", tool.Name)
 	} else {
 		releaseReview := func() {}
@@ -1066,6 +1070,9 @@ func (t *ToolCaller) CallToolWithExistedParams(tool *aitool.Tool, invokeParams a
 			reqs["batch_id"] = t.batchID
 			reqs["call_index"] = t.batchIndex
 			reqs["call_tool_id"] = t.callToolId
+		}
+		if forceManualReview {
+			reqs["force_manual_review"] = true
 		}
 		ep.SetReviewMaterials(reqs)
 		reviewCheckpoint := ep.GetCheckpoint()
@@ -1125,7 +1132,13 @@ func (t *ToolCaller) CallToolWithExistedParams(tool *aitool.Tool, invokeParams a
 			t.emitter.EmitInteractiveJSON(ep.GetId(), schema.EVENT_TYPE_TOOL_USE_REVIEW_REQUIRE, "review-require", reqs)
 
 			// wait for agree
-			config.DoWaitAgree(t.ctx, ep)
+			if forceManualReview {
+				log.Infof("forcing manual review for security response write tool=%s action=%s", tool.Name, securityActionValue(invokeParams["action"]))
+				ep.SetApprovalMeta(ApprovalSourceHuman, true, "security_response_action_requires_human")
+				ep.WaitContext(t.ctx)
+			} else {
+				config.DoWaitAgree(t.ctx, ep)
+			}
 			if waitErr := toolCallerContextErr(t.ctx); waitErr != nil {
 				releaseReview()
 				// The worker can stop while its enclosing session stays alive.
@@ -1474,6 +1487,45 @@ func BuildTaskResultSummaryFilename(index, semanticIdentifier string) string {
 		return fmt.Sprintf("task_%s_result_summary.txt", safeIndex)
 	}
 	return fmt.Sprintf("task_%s_%s_result_summary.txt", safeIndex, sanitized)
+}
+
+func securityActionValue(value any) string {
+	switch values := value.(type) {
+	case string:
+		return strings.ToLower(strings.TrimSpace(values))
+	case []string:
+		if len(values) > 0 {
+			return strings.ToLower(strings.TrimSpace(values[0]))
+		}
+	case []any:
+		if len(values) > 0 {
+			return strings.ToLower(strings.TrimSpace(utils.InterfaceToString(values[0])))
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(utils.InterfaceToString(value)))
+}
+
+// requiresManualSecurityActionReview prevents session-wide YOLO/AI review
+// settings from auto-approving security response writes. Reads remain governed
+// by the selected session policy.
+func requiresManualSecurityActionReview(toolName string, params aitool.InvokeParams) bool {
+	if params == nil {
+		return false
+	}
+	action := securityActionValue(params["action"])
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "trustone_response_action":
+		switch action {
+		case "terminate_process", "block_process", "unblock_process",
+			"terminate_and_isolate_process", "recover_isolated_process",
+			"isolate_file", "recover_isolated_file", "block_ip", "unblock_ip",
+			"block_domain", "unblock_domain", "isolate_host", "release_host":
+			return true
+		}
+	case "ae_ip_block_unblock":
+		return action == "block_ip" || action == "unblock_ip"
+	}
+	return false
 }
 
 func SummaryRank(task AITask, callResult *aitool.ToolResult) string {

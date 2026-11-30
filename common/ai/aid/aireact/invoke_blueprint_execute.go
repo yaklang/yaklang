@@ -1,12 +1,10 @@
 package aireact
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/google/uuid"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
@@ -14,7 +12,6 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/chanx"
-	"github.com/yaklang/yaklang/common/yak/yaklib"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -51,24 +48,13 @@ func (r *ReAct) executeBlueprint(ctx context.Context, request *invokePlanAndExec
 	defer r.config.InputEventManager.UnregisterMirrorOfAIInputEvent(id)
 	hotpatch := r.config.HotPatchBroadcaster.Subscribe()
 	defer r.config.HotPatchBroadcaster.Unsubscribe(hotpatch)
-	var output bytes.Buffer
-	var outputMu sync.Mutex
 	opts := aicommon.ConvertConfigToOptionsWithoutHotPatch(r.config)
 	opts = append(opts, aicommon.WithID(id), aicommon.WithContext(ctx),
 		aicommon.WithLiteForgeExecutor(nil), aicommon.WithInheritTieredAICallback(r.config, true),
 		aicommon.WithAllowPlanUserInteract(true), aicommon.WithEventInputChanx(input), aicommon.WithHotPatchOptionChan(hotpatch),
 		aicommon.WithEventHandler(func(e *schema.AiOutputEvent) {
 			e.CoordinatorId = id
-			if e.Type == schema.EVENT_TYPE_YAKIT_EXEC_RESULT && e.IsJson {
-				var result ypb.ExecResult
-				var message yaklib.YakitMessage
-				var entry yaklib.YakitLog
-				if json.Unmarshal(e.Content, &result) == nil && result.IsMessage && json.Unmarshal(result.Message, &message) == nil && message.Type == "log" && json.Unmarshal(message.Content, &entry) == nil {
-					outputMu.Lock()
-					output.WriteString(entry.String())
-					outputMu.Unlock()
-				}
-			}
+			// Stream logs to the UI without replaying the full log into model context.
 			r.config.EventHandler(e)
 		}))
 	params := request.forgeParams
@@ -93,10 +79,6 @@ func (r *ReAct) executeBlueprint(ctx context.Context, request *invokePlanAndExec
 	ctx = coordinator.WithForgeParent(ctx, r, task, id)
 	ready()
 	result, err := aicommon.ExecuteForgeFromDB(request.forgeName, ctx, params, opts...)
-	outputMu.Lock()
-	logOutput := output.String()
-	outputMu.Unlock()
-	r.AddToTimeline("forge output log", logOutput)
 	if result != nil {
 		var business *aicommon.ForgeResult
 		switch output := result.(type) {

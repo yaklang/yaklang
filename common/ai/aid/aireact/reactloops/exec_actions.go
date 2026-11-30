@@ -1,9 +1,7 @@
 package reactloops
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"strings"
@@ -437,8 +435,7 @@ func (r *ReActLoop) execOneCall(
 	}
 	if terminated, opErr := op.IsTerminated(); terminated {
 		if opErr != nil {
-			if !errors.Is(opErr, context.Canceled) &&
-				!errors.Is(opErr, context.DeadlineExceeded) {
+			if !isLoopControlTermination(opErr) {
 				emitLoopActionEvent(eventSink, call, "failed", opErr.Error())
 				result = r.recoverActionExecutionFailure(op, call, iteration, opErr)
 				return result

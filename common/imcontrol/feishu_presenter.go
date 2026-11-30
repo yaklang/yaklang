@@ -188,7 +188,7 @@ func (p *feishuRunPresenter) OnRunInteraction(ctx *RunContext, req *IMInteractiv
 	if req == nil || ctx == nil || ctx.Session == nil {
 		return
 	}
-	ctx.Session.setPendingInteraction(req)
+	ctx.Session.setPendingInteraction(req, ctx.CardMsgID)
 	content := strings.TrimSpace(req.Content)
 	if content == "" {
 		content = "AI 需要你确认后继续。"
@@ -198,7 +198,7 @@ func (p *feishuRunPresenter) OnRunInteraction(ctx *RunContext, req *IMInteractiv
 	}
 	content = "⏸ **等待手动确认**\n\n" + content
 	if p.isTextFallback() {
-		p.sendTextFallback(ctx, "⏸ 等待手动确认", content)
+		p.sendTextFallback(ctx, "⏸ 等待手动确认", content+"\n\n点击确认卡片继续；如果卡片按钮不可用，可回复 `/yes` 批准此项或 `/no` 拒绝并停止。")
 		return
 	}
 
@@ -211,11 +211,13 @@ func (p *feishuRunPresenter) OnRunInteraction(ctx *RunContext, req *IMInteractiv
 	p.dirty = false
 	p.mu.Unlock()
 	if msgID == "" || p.deps.PatchCard == nil {
+		p.sendTextFallback(ctx, "⏸ 等待手动确认", content+"\n\n点击确认卡片继续；如果卡片按钮不可用，可回复 `/yes` 批准此项或 `/no` 拒绝并停止。")
 		return
 	}
 	card := cardMessage(p.buildRunCard(ctx, content, true, p.reviewButtons(ctx, req)))
 	if err := p.deps.PatchCard(msgID, card, p.deps.Config); err != nil {
 		log.Warnf("feishu presenter: patch review card failed: %v", err)
+		p.sendTextFallback(ctx, "⏸ 等待手动确认", content+"\n\n点击确认卡片继续；如果卡片按钮不可用，可回复 `/yes` 批准此项或 `/no` 拒绝并停止。")
 	}
 }
 
@@ -388,6 +390,9 @@ func (p *feishuRunPresenter) runButtons(ctx *RunContext, _ string) []notify.Card
 }
 
 func (p *feishuRunPresenter) reviewButtons(ctx *RunContext, req *IMInteractiveRequest) []notify.CardButton {
+	if req.Type == "require_user_interactive" {
+		return p.clarificationButtons(ctx, req)
+	}
 	continueValue := map[string]any{
 		"action":         "review_decision",
 		"run_id":         ctx.RunID,
@@ -412,10 +417,55 @@ func (p *feishuRunPresenter) reviewButtons(ctx *RunContext, req *IMInteractiveRe
 			Action: "review_decision",
 		})
 	}
+	continueText := "确认继续"
+	if req.ForceManualReview {
+		continueText = "确认此项处置"
+	}
 	return []notify.CardButton{
-		{Text: "确认继续", Style: "primary", Value: continueValue},
+		{Text: continueText, Style: "primary", Value: continueValue},
 		{Text: "停止任务", Style: "danger", Value: stopValue},
 	}
+}
+
+func (p *feishuRunPresenter) clarificationButtons(ctx *RunContext, req *IMInteractiveRequest) []notify.CardButton {
+	buttons := make([]notify.CardButton, 0, len(req.Options)+1)
+	for i, option := range req.Options {
+		// 飞书卡片的列按钮适合少量选项；所有选项仍显示在正文中，超出部分可回复编号或文字。
+		if i >= 4 {
+			break
+		}
+		value := map[string]any{
+			"action":         "review_decision",
+			"decision":       "answer",
+			"run_id":         ctx.RunID,
+			"interactive_id": req.ID,
+			"suggestion":     option.Value,
+		}
+		addCardSessionContext(value, ctx)
+		if p.deps.SignToken != nil {
+			value["token"] = p.deps.SignToken(CallbackSignInput{
+				RunID: ctx.RunID, ChatID: ctx.Session.chatID,
+				Action: "review_decision",
+			})
+		}
+		buttons = append(buttons, notify.CardButton{Text: option.Label, Style: "primary", Value: value})
+	}
+	stopValue := map[string]any{
+		"action":         "review_decision",
+		"decision":       "stop",
+		"run_id":         ctx.RunID,
+		"interactive_id": req.ID,
+		"suggestion":     "stop",
+	}
+	addCardSessionContext(stopValue, ctx)
+	if p.deps.SignToken != nil {
+		stopValue["token"] = p.deps.SignToken(CallbackSignInput{
+			RunID: ctx.RunID, ChatID: ctx.Session.chatID,
+			Action: "review_decision",
+		})
+	}
+	buttons = append(buttons, notify.CardButton{Text: "⏹ 停止任务", Style: "danger", Value: stopValue})
+	return buttons
 }
 
 func (p *feishuRunPresenter) buildRunCard(ctx *RunContext, content string, streaming bool, buttons []notify.CardButton) *notify.Card {

@@ -1,0 +1,401 @@
+__DESC__ = "调用 AE 联动接口获取通信 key、封禁/解封 IP 黑名单及查询黑名单。"
+__VERBOSE_NAME__ = "AE IP 黑名单联动处置"
+__VERBOSE_NAME_ZH__ = "AE IP 黑名单联动处置"
+__KEYWORDS__ = "AE,防毒墙,IP封禁,IP解封,黑名单,应急响应,联动处置"
+__USAGE__ = <<<USAGE_BLOCK
+按 AE 联动接口文档实现通信 key 获取和 IP 黑名单新增/删除/查询的 HTTP 请求。
+
+## action
+- `get_key`：请求 `/rest/get_rule_key`，用本地 RSA 私钥按 PKCS#1 v1.5 解密返回的 Base64 通信 key。输出只报告解密状态，不返回 key 内容。
+- `block_ip`：准备 IP 黑名单数据并调用 `/rest/ip_wblist_add`。
+- `unblock_ip`：准备 IP 黑名单删除数据并调用 `/rest/ip_wblist_delete`。
+- `query_blacklist`：使用本次通信 key 加密查询参数并调用 `/rest/ip_wblist_query`，再解密返回的 data。
+- AI 查询黑名单时直接调用 `action=query_blacklist`；该操作会自行获取通信 key 并查询 `/rest/ip_wblist_query`，不要先单独调用 `get_key`，也不要用 `/rest/rule_query` 替代。查询失败时如实报告工具错误。
+
+## 重要限制
+- AE 接口要求 HTTPS 8443。本脚本不会跳过 TLS 证书校验。
+- 需要通过 `private-key-file` 指定与 AE 端配置公钥匹配的 RSA PEM 私钥。脚本只在本地读取私钥，不会把私钥内容或解密出的通信 key 写入结果。
+- 通信 key 获取与 RSA 解密已实现；Blowfish ECB 采用示例代码中的空格补齐、ECB 和十六进制编码方式。若 AE 版本的具体填充约定不同，需以接口实测为准。
+- 黑名单接口支持自动加密本次明文参数；`encrypted-data` 可用于提供已按本次通信 key 生成的十六进制密文。
+- `get_key` 请求里的设备 ID 字段文档写法不一致，可用 `key-device-id-field` 选择 `dev_id` 或 `devid`；默认按请求示例使用 `dev_id`。黑名单接口固定使用 `dev_id`。
+- 封禁和解封必须显式设置 `confirmed=true`。默认封禁时长为 60 分钟；可选永久封禁。
+
+## 示例
+- 获取 key：`action=get_key`
+- 封禁：`action=block_ip`，填写 `ip` 并设置 `confirmed=true`
+- 解封：`action=unblock_ip`，填写 `ip` 并设置 `confirmed=true`
+- 查询：`action=query_blacklist`，可填写 `filter`、`filter-type`、`rule-state`
+
+接口要求的通信 key 有效期为 10 分钟。设备类型、设备 ID 必须已在 AE 注册。
+不要把私钥 PEM 内容粘贴到对话或参数中；将 PEM 文件安全放在本机，并只填写文件路径。若私钥与 AE 端的 RSA 公钥不匹配，解密会失败。
+USAGE_BLOCK
+
+yakit.AutoInitYakit()
+
+action = cli.String("action", cli.setVerboseName("操作"), cli.setDefault("get_key"), cli.setSelectOption("获取通信密钥", "get_key"), cli.setSelectOption("封禁 IP", "block_ip"), cli.setSelectOption("解封 IP", "unblock_ip"), cli.setSelectOption("查询黑名单", "query_blacklist"), cli.setHelp("选择 get_key / block_ip / unblock_ip / query_blacklist；AI 查询黑名单时直接使用 query_blacklist"))
+aeBaseURL = cli.String("ae-base-url", cli.setVerboseName("AE 设备地址"), cli.setDefault(""), cli.setHelp("AE 设备 HTTPS 地址，格式如 https://192.0.2.10:8443"))
+typename = cli.String("typename", cli.setVerboseName("设备类型"), cli.setDefault(""), cli.setHelp("填写 AE 中注册的联动设备类型字符串，例如 DDAN；支持 DDAN、TDA、SAP、UAP、SOC、XDR"))
+deviceID = cli.String("dev-id", cli.setVerboseName("设备 ID"), cli.setDefault(""), cli.setHelp("AE 中注册的联动设备 ID，范围 1–255"))
+keyDeviceIDField = cli.String("key-device-id-field", cli.setVerboseName("取 key 的设备 ID 字段"), cli.setDefault("dev_id"), cli.setSelectOption("dev_id", "dev_id"), cli.setSelectOption("devid", "devid"), cli.setHelp("文档参数表与请求示例不一致；默认使用请求示例中的 dev_id"))
+privateKeyFile = cli.String("private-key-file", cli.setVerboseName("RSA 私钥文件"), cli.setDefault(""), cli.setHelp("本地 RSA PEM 私钥文件路径；必须与 AE 端配置的公钥匹配，不要粘贴私钥内容"))
+
+ip = cli.String("ip", cli.setVerboseName("目标 IP"), cli.setDefault(""), cli.setHelp("黑名单 IP、网段或地址范围；解封时填写要删除的 IP"))
+direction = cli.String("direction", cli.setVerboseName("流量方向"), cli.setDefault("twoway"), cli.setSelectOption("双向", "twoway"), cli.setSelectOption("仅源地址", "src"), cli.setSelectOption("仅目的地址", "dst"), cli.setHelp("twoway 双向 / src 仅源地址 / dst 仅目的地址"))
+ttlType = cli.String("ttl-type", cli.setVerboseName("封禁时长类型"), cli.setDefault("custom"), cli.setSelectOption("自定义时长", "custom"), cli.setSelectOption("永久", "always"), cli.setHelp("custom 自定义时长 / always 永久"))
+ttlValue = cli.Int("ttl-value", cli.setVerboseName("封禁时长"), cli.setDefault(60), cli.setHelp("ttl-type=custom 时填写正整数"))
+ttlUnit = cli.String("ttl-unit", cli.setVerboseName("时长单位"), cli.setDefault("min"), cli.setSelectOption("分钟", "min"), cli.setSelectOption("小时", "hour"), cli.setSelectOption("天", "day"), cli.setHelp("ttl-type=custom 时填写 min/hour/day"))
+
+queryLimit = cli.Int("limit", cli.setVerboseName("查询条数"), cli.setDefault(50), cli.setHelp("黑名单查询分页大小，范围 1–100"))
+queryOffset = cli.Int("offset", cli.setVerboseName("查询页码"), cli.setDefault(1), cli.setHelp("黑名单查询页码，从 1 开始"))
+queryFilter = cli.String("filter", cli.setVerboseName("查询过滤值"), cli.setDefault(""), cli.setHelp("可选 IP 或来源过滤值"))
+queryFilterType = cli.String("filter-type", cli.setVerboseName("过滤类型"), cli.setDefault("ip"), cli.setSelectOption("IP", "ip"), cli.setSelectOption("来源", "source"), cli.setHelp("ip 或 source；filter 为空时不发送"))
+queryRuleState = cli.String("rule-state", cli.setVerboseName("规则状态"), cli.setDefault("all"), cli.setSelectOption("全部", "all"), cli.setSelectOption("未过期", "active"), cli.setSelectOption("已过期", "expired"), cli.setHelp("all 全部 / active 未过期 / expired 已过期"))
+
+encryptedData = cli.String("encrypted-data", cli.setVerboseName("已加密 data"), cli.setDefault(""), cli.setHelp("可选：已按本次通信 key 和 AE 规则生成的十六进制密文；填写后将跳过自动加密"))
+confirmed = cli.Bool("confirmed", cli.setVerboseName("确认设备变更"), cli.setDefault(false), cli.setHelp("block_ip 和 unblock_ip 必须显式设为 true"))
+cli.check()
+
+fail = func(message) {
+    yakit.Error("AE_RESULT %v", message)
+}
+
+action = str.TrimSpace(action)
+typename = str.TrimSpace(typename)
+keyDeviceIDField = str.TrimSpace(keyDeviceIDField)
+direction = str.TrimSpace(direction)
+ttlType = str.TrimSpace(ttlType)
+ttlUnit = str.TrimSpace(ttlUnit)
+queryFilterType = str.TrimSpace(queryFilterType)
+queryRuleState = str.TrimSpace(queryRuleState)
+
+postAEJSON = func(path, requestBody) {
+    base = str.TrimSpace(aeBaseURL)
+    if !str.HasPrefix(base, "https://") {
+        return nil, error("ae-base-url 必须以 https:// 开头，并包含设备的 8443 端口")
+    }
+    fullURL = str.TrimRight(base, "/") + path
+    autoHttps, packet, parseErr := poc.ParseUrlToHTTPRequestRaw("POST", fullURL)
+    if parseErr != nil {
+        return nil, error(sprintf("构造 AE 请求失败：%v", parseErr))
+    }
+    packet = poc.ReplaceHTTPPacketHeader(packet, "Content-Type", "application/json")
+    packet = poc.ReplaceHTTPPacketBody(packet, []byte(json.dumps(requestBody)))
+    opts = [poc.timeout(20)]
+    if autoHttps {
+        opts = append(opts, poc.https(true))
+    }
+    responseIns, _, requestErr := poc.HTTPEx(packet, opts...)
+    if requestErr != nil {
+        return nil, error(sprintf("AE 请求失败：%v", requestErr))
+    }
+    status = poc.GetStatusCodeFromResponse(responseIns.RawPacket)
+    responseBody = poc.GetHTTPPacketBody(responseIns.RawPacket)
+    parsed = {}
+    try {
+        parsed = json.loads(string(responseBody))
+    } catch parseResponseErr {
+        return nil, error(sprintf("AE 返回非 JSON 响应（HTTP %v）：%v", status, parseResponseErr))
+    }
+    if status < 200 || status >= 300 {
+        return nil, error(sprintf("AE HTTP 状态码异常：%v，响应：%v", status, parsed))
+    }
+    return parsed, nil
+}
+
+checkAEErrorCode = func(operation, response) {
+    code = sprint(response["error_code"])
+    if code != "200" {
+        return error(sprintf("%v 失败：error_code=%v，description=%v", operation, code, response["description"]))
+    }
+    return nil
+}
+
+fetchEncryptedRuleKey = func() {
+    requestBody = {}
+    requestBody["typename"] = typename
+    requestBody[keyDeviceIDField] = deviceID
+    var response
+    var requestErr
+    response, requestErr = postAEJSON("/rest/get_rule_key", requestBody)
+    if requestErr != nil {
+        return "", requestErr
+    }
+    codeErr = checkAEErrorCode("获取通信 key", response)
+    if codeErr != nil {
+        return "", codeErr
+    }
+    encodedKey = str.TrimSpace(sprint(response["key"]))
+    if encodedKey == "" {
+        return "", error("get_rule_key 返回成功，但响应中没有 key 字段")
+    }
+    return encodedKey, nil
+}
+
+decryptRuleKey = func(encryptedKey) {
+    keyPath = str.TrimSpace(privateKeyFile)
+    if keyPath == "" {
+        return "", error("请通过 private-key-file 指定本地 RSA PEM 私钥文件")
+    }
+    privateKeyBytes, readErr = file.ReadFile(keyPath)
+    if readErr != nil {
+        return "", error("读取 RSA 私钥文件失败；请检查路径和文件权限")
+    }
+    privateKeyPEM = string(privateKeyBytes)
+    encryptedKeyBytes, decodeErr = codec.DecodeBase64(encryptedKey)
+    if decodeErr != nil {
+        return "", error("get_rule_key 返回的 key 不是有效的 Base64 数据")
+    }
+    plainKeyBytes, decryptErr = codec.RSADecryptWithPKCS1v15Block(privateKeyPEM, encryptedKeyBytes)
+    if decryptErr != nil {
+        return "", error(sprintf("RSA 解密通信 key 失败：%v；请确认私钥与 AE 端公钥匹配，且密钥格式为 RSA PKCS#1 v1.5", decryptErr))
+    }
+    if len(plainKeyBytes) == 0 {
+        return "", error("RSA 解密成功但通信 key 为空")
+    }
+    return string(plainKeyBytes), nil
+}
+
+getCommunicationKey = func() {
+    encryptedKey, keyErr = fetchEncryptedRuleKey()
+    if keyErr != nil {
+        return nil, keyErr
+    }
+    communicationKey, decryptErr = decryptRuleKey(encryptedKey)
+    if decryptErr != nil {
+        return nil, decryptErr
+    }
+    return {
+        "communication_key": communicationKey,
+        "encrypted_key_received": true,
+        "rsa_decryption_ready": true,
+    }, nil
+}
+
+encryptAEData = func(plainData, communicationKey) {
+    plainText = json.dumps(plainData)
+    return codec.BlowfishECBEncryptHex(plainText, communicationKey)
+}
+
+decryptAEData = func(cipherData, communicationKey) {
+    plainText, decryptErr = codec.BlowfishECBDecryptHex(cipherData, communicationKey)
+    if decryptErr != nil {
+        return nil, decryptErr
+    }
+    try {
+        return json.loads(plainText), nil
+    } catch parseErr {
+        return nil, error(sprintf("Blowfish 解密成功，但返回明文不是有效 JSON：%v", parseErr))
+    }
+}
+
+buildDeviceRequest = func() {
+    requestBody = {}
+    requestBody["typename"] = typename
+    requestBody["dev_id"] = deviceID
+    return requestBody
+}
+
+addIPBlacklist = func(cipherData) {
+    requestBody = buildDeviceRequest()
+    requestBody["list_type"] = "black"
+    requestBody["data"] = cipherData
+    return postAEJSON("/rest/ip_wblist_add", requestBody)
+}
+
+deleteIPBlacklist = func(cipherData) {
+    requestBody = buildDeviceRequest()
+    requestBody["list_type"] = "black"
+    requestBody["data"] = cipherData
+    return postAEJSON("/rest/ip_wblist_delete", requestBody)
+}
+
+queryIPBlacklist = func(cipherData) {
+    requestBody = buildDeviceRequest()
+    requestBody["list_type"] = "black"
+    requestBody["data"] = cipherData
+    return postAEJSON("/rest/ip_wblist_query", requestBody)
+}
+
+validType = typename == "DDAN" || typename == "TDA" || typename == "SAP" || typename == "UAP" || typename == "SOC" || typename == "XDR"
+if !validType {
+    fail(sprintf("typename=%v 无效，必须是 DDAN、TDA、SAP、UAP、SOC、XDR 之一", typename))
+    return
+}
+if !str.MatchAllOfRegexp(deviceID, `^[0-9]{1,3}$`) {
+    fail("dev-id 必须是 1 到 255 的已注册设备 ID")
+    return
+}
+deviceIDNumber = int(deviceID)
+if deviceIDNumber < 1 || deviceIDNumber > 255 {
+    fail("dev-id 必须是 1 到 255 的已注册设备 ID")
+    return
+}
+if keyDeviceIDField != "dev_id" && keyDeviceIDField != "devid" {
+    fail("key-device-id-field 只能是 dev_id 或 devid")
+    return
+}
+if aeBaseURL == "" {
+    fail("请填写 ae-base-url，例如 https://192.0.2.10:8443")
+    return
+}
+if action != "get_key" && action != "block_ip" && action != "unblock_ip" && action != "query_blacklist" {
+    fail(sprintf("不支持的 action：%v", action))
+    return
+}
+
+if action == "get_key" {
+    keyInfo, keyErr = getCommunicationKey()
+    if keyErr != nil {
+        fail(sprint(keyErr))
+        return
+    }
+    yakit.Info("AE_RESULT %v", json.dumps({
+        "ok": true,
+        "action": action,
+        "encrypted_key_received": keyInfo["encrypted_key_received"],
+        "communication_key_decrypted": keyInfo["rsa_decryption_ready"],
+        "rsa_decryption_ready": keyInfo["rsa_decryption_ready"],
+        "note": "通信 key 已在本地解密并保留在本次脚本运行内；出于安全原因不返回密钥内容",
+    }))
+    return
+}
+
+if (action == "block_ip" || action == "unblock_ip") && !confirmed {
+    fail("封禁或解封会修改 AE 配置；请确认目标后设置 confirmed=true")
+    return
+}
+if (action == "block_ip" || action == "unblock_ip") && ip == "" {
+    fail("block_ip 和 unblock_ip 必须填写 ip")
+    return
+}
+if action == "block_ip" {
+    if direction != "twoway" && direction != "src" && direction != "dst" {
+        fail("direction 只能是 twoway、src 或 dst")
+        return
+    }
+    if ttlType != "always" && ttlType != "custom" {
+        fail("ttl-type 只能是 always 或 custom")
+        return
+    }
+    if ttlType == "custom" {
+        if ttlValue <= 0 {
+            fail("ttl-type=custom 时 ttl-value 必须是正整数")
+            return
+        }
+        if ttlUnit != "min" && ttlUnit != "hour" && ttlUnit != "day" {
+            fail("ttl-unit 只能是 min、hour 或 day")
+            return
+        }
+    }
+}
+if action == "query_blacklist" {
+    if queryLimit < 1 || queryLimit > 100 {
+        fail("limit 必须在 1 到 100 之间")
+        return
+    }
+    if queryOffset < 1 {
+        fail("offset 必须从 1 开始")
+        return
+    }
+    if queryFilterType != "ip" && queryFilterType != "source" {
+        fail("filter-type 只能是 ip 或 source")
+        return
+    }
+    if queryRuleState != "all" && queryRuleState != "active" && queryRuleState != "expired" {
+        fail("rule-state 只能是 all、active 或 expired")
+        return
+    }
+}
+
+keyInfo, keyErr = getCommunicationKey()
+if keyErr != nil {
+    fail(sprint(keyErr))
+    return
+}
+communicationKey = keyInfo["communication_key"]
+
+plainData = {}
+if action == "block_ip" {
+    plainData["ip"] = ip
+    plainData["direction"] = direction
+    plainData["ttl_type"] = ttlType
+    if ttlType == "custom" {
+        plainData["ttl_value"] = ttlValue
+        plainData["ttl_unit"] = ttlUnit
+    }
+} else if action == "unblock_ip" {
+    plainData["ips"] = [ip]
+} else {
+    plainData["limit"] = queryLimit
+    plainData["offset"] = queryOffset
+    plainData["rule_state"] = queryRuleState
+    if queryFilter != "" {
+        plainData["filter"] = queryFilter
+        plainData["filter_type"] = queryFilterType
+    }
+}
+
+cipherData = encryptedData
+if cipherData == "" {
+    cipherData, encryptErr = encryptAEData(plainData, communicationKey)
+    if encryptErr != nil {
+        fail(sprint(encryptErr))
+        return
+    }
+}
+
+var response
+var requestErr
+var responseCode
+var responseErr
+if action == "block_ip" {
+    response, requestErr = addIPBlacklist(cipherData)
+} else if action == "unblock_ip" {
+    response, requestErr = deleteIPBlacklist(cipherData)
+} else {
+    response, requestErr = queryIPBlacklist(cipherData)
+}
+if requestErr != nil {
+    fail(sprint(requestErr))
+    return
+}
+
+responseCode = sprint(response["error_code"])
+if action == "query_blacklist" && responseCode == "202" {
+    yakit.Info("AE_RESULT %v", json.dumps({"ok": true, "action": action, "empty": true, "description": response["description"]}))
+    return
+}
+responseErr = checkAEErrorCode(action, response)
+if responseErr != nil {
+    fail(sprint(responseErr))
+    return
+}
+
+if action == "query_blacklist" {
+    encryptedResponseData = ""
+    if response["data"] != nil {
+        encryptedResponseData = str.TrimSpace(sprint(response["data"]))
+    }
+    if encryptedResponseData == "" {
+        yakit.Info("AE_RESULT %v", json.dumps({
+            "ok": true,
+            "action": action,
+            "data_decrypted": false,
+            "note": "接口返回成功，但响应中没有 data 字段",
+        }))
+        return
+    }
+    decryptedData, decryptErr = decryptAEData(encryptedResponseData, communicationKey)
+    if decryptErr != nil {
+        fail(sprintf("解密黑名单查询结果失败：%v", decryptErr))
+        return
+    }
+    yakit.Info("AE_RESULT %v", json.dumps({
+        "ok": true,
+        "action": action,
+        "data": decryptedData,
+        "data_decrypted": true,
+    }))
+} else {
+    yakit.Info("AE_RESULT %v", json.dumps({"ok": true, "action": action, "error_code": response["error_code"], "description": response["description"]}))
+}

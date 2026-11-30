@@ -115,6 +115,10 @@ var CodecExports = map[string]interface{}{
 	"DESECBEncrypt": codec.DESECBEnc,
 	"DESECBDecrypt": codec.DESECBDec,
 
+	// Blowfish ECB (space padding and hex encoding for AE integration)
+	"BlowfishECBEncryptHex": codec.BlowfishECBEncryptHex,
+	"BlowfishECBDecryptHex": codec.BlowfishECBDecryptHex,
+
 	"TripleDESEncrypt":    codec.TripleDESEncryptCBCWithZeroPadding,
 	"TripleDESDecrypt":    codec.TripleDESDecryptCBCWithZeroPadding,
 	"TripleDESCBCEncrypt": codec.TripleDESEncryptCBCWithZeroPadding,

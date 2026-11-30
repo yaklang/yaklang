@@ -113,3 +113,30 @@ func TestForgeResultGeneratorDeliversOnce(t *testing.T) {
 		require.Equal(t, 1, callbacks)
 	}
 }
+
+func TestForgeReportSchemaRetriesOneInvalidResult(t *testing.T) {
+	const prompt = `Return the report.
+
+<!-- yaklang-report-schema:v1
+{"version":1,"heading_level":2,"required_headings":["一、结论"],"forbid_extra_sections":true}
+-->`
+	blueprint := NewForgeBlueprint("validated-report", WithResultPrompt(prompt))
+	var prompts []string
+	blueprint.ResultGenerator = func(_ *ForgeExecution, prompt string) (string, error) {
+		prompts = append(prompts, prompt)
+		if len(prompts) == 1 {
+			return "missing heading", nil
+		}
+		return "## 一、结论\n报告完成。", nil
+	}
+	execution := newForgeResultTestCoordinator(t, blueprint, func(aicommon.AICallerConfigIf, *aicommon.AIRequest) (*aicommon.AIResponse, error) {
+		t.Fatal("custom report generator must own result generation")
+		return nil, nil
+	})
+	_, err := execution.deliver(execution.GetContext(), execution.Session, execution.Snapshot())
+	require.NoError(t, err)
+	require.Len(t, prompts, 2)
+	require.NotContains(t, prompts[0], reportSchemaMarker)
+	require.Contains(t, prompts[1], "缺少章节 \"一、结论\"")
+	require.Equal(t, "## 一、结论\n报告完成。", execution.Result().Formated)
+}

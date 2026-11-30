@@ -86,6 +86,7 @@ type ReActLoop struct {
 	todoCheckpointMu                sync.Mutex
 	finishTodoCheckpointScope       string
 	currentTodoProgress             map[string]*currentTodoProgress
+	emptyTodoAdjustmentCount        int
 
 	allowAIForge       func() bool
 	allowPlanAndExec   func() bool

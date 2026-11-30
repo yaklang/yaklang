@@ -18,6 +18,8 @@ import (
 
 const Name = "coordinator"
 
+const workerExecutionTimeout = 20 * time.Minute
+
 // ErrDetachedPlanPublished delegates approval to the existing detached panel.
 // Submission does not grant permission to start workers.
 var ErrDetachedPlanPublished = errors.New("detached plan published for user approval")
@@ -115,6 +117,7 @@ type Controller struct {
 	editMu           sync.Mutex
 	patchDir         string
 	explorationCheck func() error
+	reportValidator  ReportValidator
 	publishMu        sync.Mutex
 	published        uint64
 	ctx              context.Context
@@ -392,7 +395,7 @@ func (c *Controller) startLocked(ids []string) ([]Attempt, []context.Context) {
 		a.State = Running
 		a.Result = Result{}
 		a.ReviewReason = ""
-		ctx, cancel := context.WithCancel(c.ctx)
+		ctx, cancel := context.WithTimeout(c.ctx, workerExecutionTimeout)
 		c.workers[id] = cancel
 		c.state.Attempts[id] = a
 		if c.reviewAt == nil {
@@ -464,21 +467,32 @@ func (c *Controller) execute(ctx context.Context, a Attempt) {
 		}()
 		result, err = c.host.Execute(ctx, a)
 	}()
+	workerContextErr := ctx.Err()
 	c.mu.Lock()
 	current, ok := c.state.Attempts[a.Task.ID]
 	if c.closed || !ok || current.ID != a.ID {
 		if ok && current.ID == a.ID {
+			cancel := c.workers[a.Task.ID]
 			delete(c.workers, a.Task.ID)
 			c.signalLocked()
+			c.mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			return
 		}
 		c.mu.Unlock()
 		return
 	}
+	cancel := c.workers[a.Task.ID]
 	delete(c.workers, a.Task.ID)
 	current.Result = result
-	if current.State == Cancelling || ctx.Err() != nil {
+	if current.State == Cancelling || c.ctx.Err() != nil || errors.Is(workerContextErr, context.Canceled) {
 		current.State = Cancelled
 		current.Result.Error = "task cancelled"
+	} else if errors.Is(workerContextErr, context.DeadlineExceeded) {
+		current.State = Failed
+		current.Result.Error = fmt.Sprintf("worker exceeded its %s execution deadline", workerExecutionTimeout)
 	} else if err != nil || result.Error != "" || strings.TrimSpace(result.Summary) == "" {
 		current.State = Failed
 		if strings.TrimSpace(result.Summary) == "" && result.Error == "" {
@@ -501,6 +515,9 @@ func (c *Controller) execute(ctx context.Context, a Attempt) {
 	c.enqueueLocked("task_settled", a.Task.ID, a.ID, string(current.State)+": "+current.Result.Summary+" "+current.Result.Error, refs, !c.manualReview || current.State == Failed)
 	c.notifyLocked()
 	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	c.publish()
 	c.schedule()
 	if current.State == AwaitingReview {

@@ -2,6 +2,7 @@ package aicommon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -138,7 +139,7 @@ func (a *AIRequest) GetImageModel() *ypb.AIModelConfig { return a.imageModelConf
 
 type ImageRequestBudget struct {
 	InputLimit    int64
-	NonTextTokens int64
+	NonTextTokens int64 // Image or other non-text input; tool schemas are counted separately.
 	OutputReserve int64
 	MediaBytes    int64
 	MaxBytes      int64
@@ -153,7 +154,7 @@ func (a *AIRequest) CheckImageBudget() error {
 		return nil
 	}
 	b := a.imageBudget
-	tokens := int64(MeasureTokens(a.prompt)) + b.NonTextTokens
+	tokens := int64(MeasureTokens(a.prompt)) + b.NonTextTokens + a.extraToolSchemaTokenCount()
 	if tokens+b.OutputReserve > b.InputLimit {
 		return &aispec.PromptOverflowError{PromptOverflowEvidence: aispec.PromptOverflowEvidence{Source: aispec.PromptOverflowSourceCallback, MaxContextTokens: b.InputLimit, InputTokens: tokens, RequestTokens: tokens + b.OutputReserve, Message: "complete image request exceeds context budget"}}
 	}
@@ -296,6 +297,26 @@ func (a *AIRequest) GetExtraSpecOpts() []aispec.AIConfigOption {
 	// Copy so repeated reads cannot grow or mutate the request's option list.
 	opts := append([]aispec.AIConfigOption(nil), a.extraSpecOpts...)
 	return append(opts, a.retryTrace.option())
+}
+
+func (a *AIRequest) extraToolSchemaTokenCount() int64 {
+	if a == nil || len(a.extraSpecOpts) == 0 {
+		return 0
+	}
+	config := &aispec.AIConfig{}
+	for _, option := range a.extraSpecOpts {
+		if option != nil {
+			option(config)
+		}
+	}
+	if len(config.Tools) == 0 {
+		return 0
+	}
+	encoded, err := json.Marshal(config.Tools)
+	if err != nil {
+		return 0
+	}
+	return int64(MeasureTokens(string(encoded)))
 }
 
 // WithAIRequest_EnableToolCallArgumentsStream tells aicaller.go to stream

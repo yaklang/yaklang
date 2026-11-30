@@ -24,6 +24,7 @@ func Descriptor() notify.Descriptor {
 			SendText:          true,
 			SendMarkdown:      true,
 			SendCard:          true,
+			SendFile:          true,
 			UpdateCard:        true,
 			StreamCard:        true,
 			CardActions:       true,
@@ -66,12 +67,31 @@ func (d *Driver) Do(ctx context.Context, req *notify.Request) (*notify.Response,
 	}
 	switch req.Action {
 	case notify.ActionMessagesSend:
-		msg, err := feishuMessageFromRequest(req)
-		if err != nil {
-			return nil, err
-		}
-		if msg.TargetID == "" {
+		if req.Target.ID == "" {
 			return nil, fmt.Errorf("feishu: target id is required for send")
+		}
+		var msg *platformMessage
+		if req.Message != nil && len(req.Message.Files) > 0 {
+			if len(req.Message.Files) != 1 {
+				return nil, fmt.Errorf("feishu: exactly one file attachment is supported per message")
+			}
+			fileKey, err := d.client.UploadFile(d.cfg, req.Message.Files[0])
+			if err != nil {
+				return nil, err
+			}
+			msg = &platformMessage{
+				TargetID:      req.Target.ID,
+				ReceiveIDType: feishuReceiveIDType(req.Target),
+				IsGroup:       req.Target.Kind == notify.TargetChat,
+				MsgType:       notify.MsgFile,
+				FileKey:       fileKey,
+			}
+		} else {
+			var err error
+			msg, err = feishuMessageFromRequest(req)
+			if err != nil {
+				return nil, err
+			}
 		}
 		res, err := d.client.Send(msg, d.cfg)
 		if err != nil {

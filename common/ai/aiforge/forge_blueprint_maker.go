@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/yakscripttools"
 	"github.com/yaklang/yaklang/common/ai/aid/coordinator"
 
@@ -202,7 +203,7 @@ func (c *YakForgeBlueprintConfig) Build() (*ForgeBlueprint, error) {
 
 	var tools []*aitool.Tool
 	if config.Tools != "" {
-		tools = yakscripttools.GetYakScriptAiTools(strings.Split(config.Tools, ",")...)
+		tools = getForgeScopedTools(config.Tools)
 	}
 	name := config.Name
 	cliCode := config.CLIParameterRuleYaklangCode
@@ -228,4 +229,42 @@ func (c *YakForgeBlueprintConfig) Build() (*ForgeBlueprint, error) {
 	}
 	config.ForgeResult = forgeResult
 	return blueprint, nil
+}
+
+func getForgeScopedTools(rawNames string) []*aitool.Tool {
+	names := make([]string, 0)
+	wanted := make(map[string]struct{})
+	for _, rawName := range strings.Split(rawNames, ",") {
+		name := strings.TrimSpace(rawName)
+		if name == "" {
+			continue
+		}
+		if _, exists := wanted[name]; exists {
+			continue
+		}
+		wanted[name] = struct{}{}
+		names = append(names, name)
+	}
+
+	tools := yakscripttools.GetYakScriptAiTools(names...)
+	seen := make(map[string]struct{}, len(tools))
+	for _, tool := range tools {
+		if tool != nil {
+			seen[tool.Name] = struct{}{}
+		}
+	}
+	for _, tool := range buildinaitools.GetBuiltinGoTools() {
+		if tool == nil {
+			continue
+		}
+		if _, allowed := wanted[tool.Name]; !allowed {
+			continue
+		}
+		if _, exists := seen[tool.Name]; exists {
+			continue
+		}
+		seen[tool.Name] = struct{}{}
+		tools = append(tools, tool)
+	}
+	return tools
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/promptloader"
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/schema"
 )
 
@@ -53,4 +54,13 @@ func NewWorkerLoop(r aicommon.AIInvokeRuntime, opts ...reactloops.ReActLoopOptio
 		return nil, err
 	}
 	return loop, nil
+}
+
+func tdaReadOnlyToolPolicy() reactloops.ReActLoopOption {
+	return reactloops.WithToolInvokeGuard(func(name string, _ aitool.InvokeParams) (bool, string) {
+		if name == "cybersecurity-risk" {
+			return false, "TDA 威胁研判任务为只读任务，禁止向风险库写入记录；请仅基于 TDA 查询结果给出建议。"
+		}
+		return true, ""
+	})
 }

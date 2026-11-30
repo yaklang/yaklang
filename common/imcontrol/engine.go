@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -378,6 +379,9 @@ func (e *Engine) handleMessage(msg *notify.InboundMessage) {
 	// 先定位会话，让权限判断能识别群聊/话题场景；群聊会话按 chat/thread 共享。
 	sessionKey := imSessionKey(msg)
 	e.touchSession(sessionKey, msg)
+	e.mu.Lock()
+	sess := e.sessions[sessionKey]
+	e.mu.Unlock()
 
 	// 权限校验（普通消息入口与卡片回调入口一致）
 	if ok, reason := e.checkPermission(string(msg.Platform), msg.ChatID, msg.SenderID); !ok {
@@ -385,8 +389,10 @@ func (e *Engine) handleMessage(msg *notify.InboundMessage) {
 		return
 	}
 
-	// 群聊触发策略过滤（私聊不受限）
-	if !e.shouldTriggerInGroup(msg, content) {
+	// 等待澄清时，允许回复问题卡片的群聊消息作为答案；否则仍遵守群聊触发策略。
+	pendingID, pendingReplyTo, _, clarificationPending := sess.pendingClarification()
+	clarificationReply := clarificationPending && isClarificationReply(msg, pendingReplyTo)
+	if !e.shouldTriggerInGroup(msg, content) && !clarificationReply {
 		return
 	}
 	content = normalizeGroupMentionedContent(msg, content)
@@ -408,8 +414,72 @@ func (e *Engine) handleMessage(msg *notify.InboundMessage) {
 		// 未识别的斜杠命令 fall through 到 agent（与 cc-connect 一致）
 	}
 
+	// 澄清问题必须回复到当前交互 endpoint，不能作为新一轮普通输入，否则原任务会继续等待。
+	if clarificationPending {
+		if !clarificationReply {
+			e.reply(msg, "当前 AI 正在等待补充信息。请回复问题卡片、@机器人回答，或使用 /stop 中止任务。")
+			return
+		}
+		if content == "" {
+			e.reply(msg, "请用文字回复补充信息；当前暂不支持用附件回答这个问题。")
+			return
+		}
+		e.answerClarification(msg, sess, pendingID, content)
+		return
+	}
+
 	// 普通消息 → 喂给 AI agent
 	e.dispatchToAgent(msg, content)
+}
+
+func isClarificationReply(msg *notify.InboundMessage, promptMessageID string) bool {
+	if msg == nil {
+		return false
+	}
+	if msg.ChatType != "group" && msg.ChatType != "topic" {
+		return true
+	}
+	if msg.MentionBot {
+		return true
+	}
+	promptMessageID = strings.TrimSpace(promptMessageID)
+	if promptMessageID == "" {
+		return false
+	}
+	return msg.ParentID == promptMessageID || msg.RootID == promptMessageID || msg.ReplyTo == promptMessageID
+}
+
+func (e *Engine) answerClarification(msg *notify.InboundMessage, sess *imSession, interactiveID, answer string) {
+	_, _, options, ok := sess.pendingClarification()
+	if !ok {
+		return
+	}
+	answer = resolveClarificationAnswer(answer, options)
+	if err := e.sendInteractiveResponse(sess, interactiveID, map[string]any{"suggestion": answer}); err != nil {
+		log.Errorf("im engine: submit clarification answer failed session=%s: %v", sess.sessionKey, err)
+		e.reply(msg, fmt.Sprintf("❌ 提交补充信息失败：%v", err))
+		return
+	}
+	sess.clearPendingInteractionIf(interactiveID)
+	if !e.patchReviewDecisionCard(msg, "✅ 已收到补充信息，正在继续处理。") {
+		e.reply(msg, "✅ 已收到补充信息，正在继续处理。")
+	}
+}
+
+func resolveClarificationAnswer(answer string, options []IMInteractiveOption) string {
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		return answer
+	}
+	if index, err := strconv.Atoi(answer); err == nil && index >= 1 && index <= len(options) {
+		return options[index-1].Value
+	}
+	for _, option := range options {
+		if strings.EqualFold(answer, strings.TrimSpace(option.Label)) || strings.EqualFold(answer, strings.TrimSpace(option.Value)) {
+			return option.Value
+		}
+	}
+	return answer
 }
 
 func (e *Engine) tryBackfillOwnerFromPrivateMessage(msg *notify.InboundMessage) {

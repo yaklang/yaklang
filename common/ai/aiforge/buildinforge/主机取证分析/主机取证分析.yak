@@ -1,0 +1,3 @@
+case_summary = cli.Text("case-summary", cli.setVerboseName("事件背景"), cli.setHelp("提供告警摘要、调查问题、时间范围及已知主机/账号；没有原始证据时只能形成调查计划"))
+evidence_files = cli.FileNames("evidence-files", cli.setVerboseName("主机证据文件"), cli.setHelp("优先上传采集脚本生成的独立 analysis_bundle.md；也可上传解压后的 Windows/Linux 证据文件、告警日志或已有样本分析结果"))
+cli.check()
