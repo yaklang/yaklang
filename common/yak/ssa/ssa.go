@@ -245,10 +245,14 @@ type Program struct {
 	// project
 	ProjectID uint64
 	// package list
-	Name            string
-	Version         string
-	ProgramKind     ssadb.ProgramKind // is library or application
-	Language        ssaconfig.Language
+	Name        string
+	Version     string
+	ProgramKind ssadb.ProgramKind // is library or application
+	Language    ssaconfig.Language
+	// FrontendKind records which broad frontend produced this program: source
+	// (a language frontend) or binary (native lift or Java archive decompile).
+	// It is persisted so a later scan can tell the two apart.
+	FrontendKind    ssaconfig.FrontendKind
 	magicMethodName []string
 	// from pom.xml file
 	metaMu      sync.Mutex
