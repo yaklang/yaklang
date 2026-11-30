@@ -113,3 +113,30 @@ func TestVectorNamesWaveD(t *testing.T) {
 		}
 	}
 }
+
+// TestVectorAfterAddressSizePrefix checks the 67 lead that rustup binaries use
+// in front of VEX instructions. x86asm reports the prefix itself as an unknown
+// opcode, so decodeInstruction has to skip it before the VEX parse.
+func TestVectorAfterAddressSizePrefix(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code []byte
+		size int
+	}{
+		{"vex.2.f6", []byte{0x67, 0xc4, 0xe2, 0xf3, 0xf6, 0xea}, 6},
+		{"vex.1.7e", []byte{0x67, 0xc4, 0x61, 0xf9, 0x7e, 0xe8}, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instruction, size, err := decodeInstruction(Profile64(), tc.code, 0x1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if size != tc.size {
+				t.Fatalf("size = %d, want %d", size, tc.size)
+			}
+			if instruction.vector == nil || instruction.vector.name != tc.name {
+				t.Fatalf("encoding = %+v, want %s", instruction.vector, tc.name)
+			}
+		})
+	}
+}

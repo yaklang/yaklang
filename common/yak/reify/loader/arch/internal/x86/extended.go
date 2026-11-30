@@ -1023,3 +1023,34 @@ func (l *lifter) segmentMove(ins instruction, arguments []x86asm.Arg) {
 	operands = append([]core.Operand{symbolOperand("x86.segment.move")}, operands...)
 	l.emit(core.OpIntrinsic, operands, nil, nil, effects, ins.address)
 }
+
+// xtest lifts the transactional-memory probe. It reads the flags and publishes
+// the zero flag, so the compare state downstream stays visible.
+func (l *lifter) xtest(ins instruction) {
+	flags := l.readRegister(ins.address, l.profile.Flags, l.profile.Bits)
+	l.setFlags(ins, "xtest", flags)
+}
+
+// convertToInteger lifts the scalar float-to-int conversions. The source keeps
+// its own width; only the destination register is written.
+func (l *lifter) convertToInteger(ins instruction) {
+	args := args(ins)
+	if len(args) != 2 || !isGPRDestination(args[0]) || !isSource(args[1]) {
+		l.unsupported(ins)
+		return
+	}
+	bits := l.argBits(ins, args[0], l.profile.Bits)
+	destination, ok := l.place(ins, args[0], bits)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	source, ok := l.readSource(ins, args[1], 0)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	name := "x86." + x86OpName(ins.inst.Op)
+	result := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand(name), l.value(source)}, bits, core.EffectNone)
+	l.writePlace(ins, destination, result)
+}

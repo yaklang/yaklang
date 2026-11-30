@@ -512,6 +512,10 @@ func (l *lifter) lift(ins instruction) {
 			core.EffectWriteRegister|core.EffectUnknown, ins.address)
 	case x86asm.POPCNT, x86asm.LZCNT, x86asm.TZCNT:
 		l.bitCount(ins)
+	case x86asm.XTEST:
+		l.xtest(ins)
+	case x86asm.CVTSD2SI, x86asm.CVTSS2SI, x86asm.CVTTSD2SI, x86asm.CVTTSS2SI:
+		l.convertToInteger(ins)
 	case x86asm.PUSHAD:
 		l.pushAll(ins)
 	case x86asm.POPAD:
@@ -528,7 +532,9 @@ func (l *lifter) lift(ins instruction) {
 		x86asm.SLDT, x86asm.LTR, x86asm.STR, x86asm.LMSW, x86asm.SMSW,
 		x86asm.LAR, x86asm.LSL, x86asm.VERR, x86asm.VERW, x86asm.CLTS,
 		x86asm.INVD, x86asm.WBINVD, x86asm.SWAPGS, x86asm.SYSRET,
-		x86asm.SYSEXIT, x86asm.INVLPG:
+		x86asm.SYSEXIT, x86asm.INVLPG,
+		x86asm.XSAVEC, x86asm.XSAVES, x86asm.XRSTORS,
+		x86asm.STMXCSR, x86asm.LDMXCSR:
 		// Privileged or architectural-register access: keep the mnemonic, the
 		// registers it touches stay unknown.
 		l.architectural(ins)

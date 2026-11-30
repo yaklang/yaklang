@@ -28,18 +28,30 @@ type vectorEncoding struct {
 // 32-bit mode the legacy LES, LDS and BOUND opcodes share these lead bytes, so
 // the prefix only applies when the ModRM byte selects a register operand.
 func vectorPrefix(mode int, code []byte) bool {
-	if len(code) < 2 {
-		return false
+	_, ok := vectorPrefixOffset(mode, code)
+	return ok
+}
+
+// vectorPrefixOffset reports where the VEX or EVEX prefix starts. An
+// address-size override may precede it, which x86asm otherwise reports as an
+// unknown opcode.
+func vectorPrefixOffset(mode int, code []byte) (int, bool) {
+	offset := 0
+	for offset < len(code) && code[offset] == 0x67 {
+		offset++
 	}
-	switch code[0] {
+	if len(code)-offset < 2 {
+		return 0, false
+	}
+	switch code[offset] {
 	case 0xc4, 0xc5, 0x62:
 	default:
-		return false
+		return 0, false
 	}
 	if mode == 64 {
-		return true
+		return offset, true
 	}
-	return code[1]&0xc0 == 0xc0
+	return offset, code[offset+1]&0xc0 == 0xc0
 }
 
 // decodeVector decodes one VEX or EVEX instruction.
