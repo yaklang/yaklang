@@ -651,11 +651,12 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 }
 
 func decodeInstruction(profile Profile, code []byte, address uint64) (instruction, int, error) {
-	if vectorPrefix(profile.Mode, code) {
-		decoded, err := decodeVector(profile.Mode, code, address)
+	if offset, ok := vectorPrefixOffset(profile.Mode, code); ok {
+		decoded, err := decodeVector(profile.Mode, code[offset:], address)
 		if err != nil {
 			return instruction{}, 0, err
 		}
+		decoded.size += offset
 		return decoded, decoded.size, nil
 	}
 	if len(code) >= 4 && code[0] == 0xf3 && code[1] == 0x0f && code[2] == 0x1e {
@@ -685,6 +686,9 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 			name = "incsspq"
 		}
 		return instruction{address: address, size: 5, endbr: name}, 5, nil
+	}
+	if encoding := legacyOpaque(profile, code); encoding != nil {
+		return instruction{address: address, size: encoding.size, vector: encoding}, encoding.size, nil
 	}
 	inst, err := x86asm.Decode(code, profile.Mode)
 	if err != nil {
