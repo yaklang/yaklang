@@ -1,0 +1,281 @@
+package project
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// SchemaVersion is the on-disk schema of a project database. A reader rejects
+// a database with a newer version instead of guessing at its layout.
+const SchemaVersion = 1
+
+// AnalyzerVersion keys derived layers (assembly, LowIR, rendered source). A
+// project invalidates those layers whenever this value or LoaderVersion
+// changes; the base metadata stays readable.
+const AnalyzerVersion = "reify-project-analyzer-1"
+
+// LoaderVersion keys the base metadata extracted from the binary. It is
+// recorded next to AnalyzerVersion so a derived-layer invalidation can also
+// tell whether base metadata came from an older loader.
+const LoaderVersion = "reify-project-loader-1"
+
+const schemaV1 = `
+CREATE TABLE IF NOT EXISTS project_info (
+    id               INTEGER PRIMARY KEY CHECK (id = 1),
+    project_id       TEXT    NOT NULL UNIQUE,
+    schema_version   INTEGER NOT NULL,
+    analyzer_version TEXT    NOT NULL,
+    loader_version   TEXT    NOT NULL,
+    created_at       INTEGER    NOT NULL,
+    updated_at       INTEGER    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS binaries (
+    id               INTEGER PRIMARY KEY,
+    sha256           TEXT    NOT NULL UNIQUE,
+    filename         TEXT    NOT NULL,
+    source_path      TEXT    NOT NULL,
+    source_size      INTEGER NOT NULL,
+    format           TEXT    NOT NULL,
+    kind             TEXT    NOT NULL,
+    architecture     TEXT    NOT NULL,
+    os               TEXT    NOT NULL,
+    bits             INTEGER NOT NULL,
+    byte_order       TEXT    NOT NULL,
+    object_type      TEXT    NOT NULL DEFAULT '',
+    image_base       INTEGER NOT NULL DEFAULT 0,
+    entry_address    INTEGER,
+    imported_at      INTEGER    NOT NULL,
+    import_millis    INTEGER NOT NULL DEFAULT 0,
+    section_count    INTEGER NOT NULL DEFAULT 0,
+    symbol_count     INTEGER NOT NULL DEFAULT 0,
+    function_count   INTEGER NOT NULL DEFAULT 0,
+    relocation_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sections (
+    id              INTEGER PRIMARY KEY,
+    binary_id       INTEGER NOT NULL REFERENCES binaries(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    file_offset     INTEGER NOT NULL,
+    file_size       INTEGER NOT NULL,
+    virtual_address INTEGER NOT NULL,
+    memory_size     INTEGER NOT NULL,
+    flags           INTEGER NOT NULL,
+    writable        INTEGER NOT NULL,
+    executable      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sections_binary  ON sections(binary_id, id);
+CREATE INDEX IF NOT EXISTS idx_sections_address ON sections(binary_id, virtual_address);
+
+CREATE TABLE IF NOT EXISTS symbols (
+    id          INTEGER PRIMARY KEY,
+    binary_id   INTEGER NOT NULL REFERENCES binaries(id) ON DELETE CASCADE,
+    name        TEXT    NOT NULL,
+    mangled     TEXT    NOT NULL DEFAULT '',
+    address     INTEGER NOT NULL DEFAULT 0,
+    size        INTEGER NOT NULL DEFAULT 0,
+    kind        TEXT    NOT NULL,
+    imported    INTEGER NOT NULL DEFAULT 0,
+    library     TEXT    NOT NULL DEFAULT '',
+    source      TEXT    NOT NULL DEFAULT '',
+    convention  TEXT    NOT NULL DEFAULT '',
+    identity    TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_symbols_name    ON symbols(binary_id, name);
+CREATE INDEX IF NOT EXISTS idx_symbols_mangled ON symbols(binary_id, mangled);
+CREATE INDEX IF NOT EXISTS idx_symbols_address ON symbols(binary_id, address);
+CREATE INDEX IF NOT EXISTS idx_symbols_kind    ON symbols(binary_id, kind, imported);
+
+CREATE TABLE IF NOT EXISTS functions (
+    id            INTEGER PRIMARY KEY,
+    binary_id     INTEGER NOT NULL REFERENCES binaries(id) ON DELETE CASCADE,
+    name          TEXT    NOT NULL,
+    mangled       TEXT    NOT NULL DEFAULT '',
+    address       INTEGER NOT NULL,
+    size          INTEGER NOT NULL,
+    boundary      TEXT    NOT NULL DEFAULT '',
+    symbol_source TEXT    NOT NULL DEFAULT '',
+    selected_by   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_functions_address ON functions(binary_id, address);
+CREATE INDEX IF NOT EXISTS idx_functions_name    ON functions(binary_id, name);
+
+CREATE TABLE IF NOT EXISTS relocations (
+    id        INTEGER PRIMARY KEY,
+    binary_id INTEGER NOT NULL REFERENCES binaries(id) ON DELETE CASCADE,
+    address   INTEGER NOT NULL,
+    value     INTEGER NOT NULL,
+    symbol    TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_relocations_address ON relocations(binary_id, address);
+
+-- Content-addressed payload store. Large derived text (disassembly, rendered
+-- source) is split into fixed-size chunks and zlib-compressed per chunk, so a
+-- ranged read decompresses only the chunks it needs and identical bodies share
+-- one copy.
+CREATE TABLE IF NOT EXISTS payload_blobs (
+    sha256      TEXT    PRIMARY KEY,
+    size        INTEGER NOT NULL,
+    chunk_size  INTEGER NOT NULL,
+    chunk_count INTEGER NOT NULL,
+    created_at  INTEGER    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payload_chunks (
+    sha256      TEXT    NOT NULL REFERENCES payload_blobs(sha256) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    raw_offset  INTEGER NOT NULL,
+    raw_size    INTEGER NOT NULL,
+    data        BLOB    NOT NULL,
+    PRIMARY KEY (sha256, chunk_index)
+);
+
+CREATE TABLE IF NOT EXISTS asm_artifacts (
+    id                INTEGER PRIMARY KEY,
+    function_id       INTEGER NOT NULL UNIQUE REFERENCES functions(id) ON DELETE CASCADE,
+    binary_id         INTEGER NOT NULL,
+    analyzer_version  TEXT    NOT NULL,
+    loader_version    TEXT    NOT NULL,
+    instruction_count INTEGER NOT NULL,
+    byte_count        INTEGER NOT NULL,
+    text_size         INTEGER NOT NULL,
+    text_sha256       TEXT    NOT NULL REFERENCES payload_blobs(sha256),
+    parse_millis      INTEGER NOT NULL DEFAULT 0,
+    diagnostics       TEXT    NOT NULL DEFAULT '[]',
+    created_at        INTEGER    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS asm_lines (
+    id          INTEGER PRIMARY KEY,
+    artifact_id INTEGER NOT NULL REFERENCES asm_artifacts(id) ON DELETE CASCADE,
+    address     INTEGER NOT NULL,
+    byte_length INTEGER NOT NULL,
+    line_offset INTEGER NOT NULL,
+    line_length INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asm_lines_address ON asm_lines(artifact_id, address);
+
+CREATE TABLE IF NOT EXISTS lowir_artifacts (
+    id                   INTEGER PRIMARY KEY,
+    function_id          INTEGER NOT NULL UNIQUE REFERENCES functions(id) ON DELETE CASCADE,
+    binary_id            INTEGER NOT NULL,
+    analyzer_version     TEXT    NOT NULL,
+    loader_version       TEXT    NOT NULL,
+    function_name        TEXT    NOT NULL,
+    function_address     INTEGER NOT NULL,
+    function_size        INTEGER NOT NULL,
+    block_count          INTEGER NOT NULL,
+    instruction_count    INTEGER NOT NULL,
+    value_count          INTEGER NOT NULL,
+    memory_access_count  INTEGER NOT NULL DEFAULT 0,
+    call_count           INTEGER NOT NULL DEFAULT 0,
+    parse_millis         INTEGER NOT NULL DEFAULT 0,
+    diagnostics          TEXT    NOT NULL DEFAULT '[]',
+    created_at           INTEGER    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lowir_blocks (
+    id                  INTEGER PRIMARY KEY,
+    artifact_id         INTEGER NOT NULL REFERENCES lowir_artifacts(id) ON DELETE CASCADE,
+    sequence            INTEGER NOT NULL,
+    block_id            INTEGER NOT NULL,
+    address             INTEGER NOT NULL,
+    instruction_count   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lowir_blocks ON lowir_blocks(artifact_id, sequence);
+
+CREATE TABLE IF NOT EXISTS lowir_instructions (
+    id          INTEGER PRIMARY KEY,
+    artifact_id INTEGER NOT NULL REFERENCES lowir_artifacts(id) ON DELETE CASCADE,
+    block_id    INTEGER NOT NULL REFERENCES lowir_blocks(id) ON DELETE CASCADE,
+    sequence    INTEGER NOT NULL,
+    address     INTEGER NOT NULL,
+    kind        TEXT    NOT NULL,
+    text        TEXT    NOT NULL,
+    effects     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_lowir_instructions_block   ON lowir_instructions(block_id, sequence);
+CREATE INDEX IF NOT EXISTS idx_lowir_instructions_address ON lowir_instructions(artifact_id, address);
+CREATE INDEX IF NOT EXISTS idx_lowir_instructions_kind    ON lowir_instructions(artifact_id, kind);
+
+CREATE TABLE IF NOT EXISTS lowir_memory_accesses (
+    id             INTEGER PRIMARY KEY,
+    artifact_id    INTEGER NOT NULL REFERENCES lowir_artifacts(id) ON DELETE CASCADE,
+    instruction_id INTEGER NOT NULL REFERENCES lowir_instructions(id) ON DELETE CASCADE,
+    access         TEXT    NOT NULL,
+    width          INTEGER NOT NULL DEFAULT 0,
+    address_expr   TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_lowir_memory_artifact ON lowir_memory_accesses(artifact_id, access);
+
+CREATE TABLE IF NOT EXISTS lowir_calls (
+    id             INTEGER PRIMARY KEY,
+    artifact_id    INTEGER NOT NULL REFERENCES lowir_artifacts(id) ON DELETE CASCADE,
+    instruction_id INTEGER NOT NULL REFERENCES lowir_instructions(id) ON DELETE CASCADE,
+    target         TEXT    NOT NULL DEFAULT '',
+    target_address INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_lowir_calls_artifact ON lowir_calls(artifact_id, target);
+
+-- Optional rendered views (source today). This is the v1 extension point for
+-- other derived text such as SSAIR; see docs/reify-project-store.md.
+CREATE TABLE IF NOT EXISTS derived_views (
+    id               INTEGER PRIMARY KEY,
+    function_id      INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+    binary_id        INTEGER NOT NULL,
+    view             TEXT    NOT NULL,
+    analyzer_version TEXT    NOT NULL,
+    loader_version   TEXT    NOT NULL,
+    options_key      TEXT    NOT NULL DEFAULT 'default',
+    content_sha256   TEXT    NOT NULL REFERENCES payload_blobs(sha256),
+    content_size     INTEGER NOT NULL,
+    parse_millis     INTEGER NOT NULL DEFAULT 0,
+    diagnostics      TEXT    NOT NULL DEFAULT '[]',
+    created_at       INTEGER    NOT NULL,
+    UNIQUE(function_id, view, options_key)
+);
+CREATE INDEX IF NOT EXISTS idx_derived_views_function ON derived_views(function_id, view);
+`
+
+// migrate creates schema v1 on an empty database and validates the version of
+// an existing one. It runs on the writer pool, so a concurrent import cannot
+// observe a half-created schema.
+func migrate(db *sql.DB) error {
+	version, err := userVersion(db)
+	if err != nil {
+		return err
+	}
+	switch {
+	case version == 0:
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("reify project: begin schema: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(schemaV1); err != nil {
+			return fmt.Errorf("reify project: create schema: %w", err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
+			return fmt.Errorf("reify project: set schema version: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("reify project: commit schema: %w", err)
+		}
+		return nil
+	case version == SchemaVersion:
+		return nil
+	case version < SchemaVersion:
+		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
+	default:
+		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
+	}
+}
+
+func userVersion(db *sql.DB) (int, error) {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return 0, fmt.Errorf("reify project: read schema version: %w", err)
+	}
+	return version, nil
+}
