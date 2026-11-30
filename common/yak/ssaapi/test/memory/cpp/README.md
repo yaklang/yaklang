@@ -1,6 +1,6 @@
 # C++ memory samples
 
-C++ fixtures cover legal and unsafe memory use. There is no C++ frontend in this branch, so the Go test only checks the fixture inventory and the language-support boundary. It does not parse these files.
+C++ fixtures cover legal and unsafe memory use. There is no C++ frontend in this branch. The files are fixtures only; no scan test parses them.
 
 ## normal/
 
