@@ -42,6 +42,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 - `--lowir-pass NAME[,NAME...]`：只运行指定的 LowIR pass，默认运行全部默认 pass（含去 canary 和栈帧）。只影响 `ssair`、`source` 和 `all`；`lowir` 输出 asm2lowir 得到的普通 LowIR。
 - `--ssa-pass NAME[,NAME...]`：只运行指定的 SSA pass，默认运行标准 pass 序列。
 - `--format NAME`：强制使用某个 loader（`elf`、`pe`、`macho`、`coff`、`archive`、`mz`）。只在格式没有魔数时需要，例如 COM 映像。
+- `--summary`：仍然解码并提升整个输入，只输出范围、计数和诊断，不输出逐条指令正文。用于目录级回归扫描，避免正文占用磁盘和时间。只影响流式模式（`asm`、`lowir`、`ssair`、`source`）；`all` 和 `--json` 不受影响。
 
 `lift` 的区域选择：
 

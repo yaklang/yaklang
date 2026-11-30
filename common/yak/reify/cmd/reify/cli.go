@@ -174,6 +174,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.BoolFlag{Name: "c", Usage: "Print only recovered C declarations"},
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
 				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
+				cli.BoolFlag{Name: "summary", Usage: "Lift the whole input but print only the scope, counts and diagnostics"},
 				formatFlag(),
 				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; lift one function and cache its layers"},
 			},
@@ -708,25 +709,38 @@ func (e *commandEnv) lift(c *cli.Context) error {
 			defer finishProg()
 			streamOptions = append(streamOptions, progOpt)
 		}
+		// A summary run still lifts the whole input, but the per-instruction
+		// body would otherwise dominate both the wall time and the output size
+		// of a directory-wide regression scan.
+		summary := c.Bool("summary")
+		body := e.stdout
+		var headerText bytes.Buffer
+		if summary {
+			body = io.Discard
+		}
 		streamOptions = append(streamOptions, reify.WithBeforeStream(func(w io.Writer, header reify.StreamHeader) error {
+			target := w
+			if summary {
+				target = &headerText
+			}
 			arch := string(header.Target.Architecture)
 			switch header.Mode {
 			case reify.ModeASM:
-				fmt.Fprintf(w, "Scope: %s assembly\n", arch)
+				fmt.Fprintf(target, "Scope: %s assembly\n", arch)
 			case reify.ModeLowIR:
-				fmt.Fprintf(w, "Scope: %s LowIR\n", arch)
+				fmt.Fprintf(target, "Scope: %s LowIR\n", arch)
 			case reify.ModeSSAIR:
-				fmt.Fprintf(w, "Scope: %s SSair\n", arch)
+				fmt.Fprintf(target, "Scope: %s SSair\n", arch)
 			case reify.ModeSource:
-				fmt.Fprintf(w, "Scope: %s source\n", arch)
+				fmt.Fprintf(target, "Scope: %s source\n", arch)
 			}
-			fmt.Fprintf(w, "Region: address=0x%x size=%d\n", header.Region.Address, header.Region.Size)
+			fmt.Fprintf(target, "Region: address=0x%x size=%d\n", header.Region.Address, header.Region.Size)
 			if header.Mode != reify.ModeASM {
-				reify.WriteBoundaryStats(w, header.BoundaryStats)
+				reify.WriteBoundaryStats(target, header.BoundaryStats)
 			}
 			return nil
 		}))
-		streamed, err := reify.LiftStream(e.ctx, c.Args().First(), e.stdout, streamOptions...)
+		streamed, err := reify.LiftStream(e.ctx, c.Args().First(), body, streamOptions...)
 		if err != nil {
 			return err
 		}
@@ -744,6 +758,12 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		case reify.ModeSSAIR, reify.ModeSource:
 			fmt.Fprintf(&tail, "Functions: %d\n", streamed.Functions)
 			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
+		}
+		if summary {
+			_, err = io.Copy(e.stdout, &headerText)
+			if err != nil {
+				return err
+			}
 		}
 		reify.WriteLanguage(&tail, streamed.Language)
 		for _, diagnostic := range streamed.Diagnostics {
