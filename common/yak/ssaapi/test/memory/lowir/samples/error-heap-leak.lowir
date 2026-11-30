@@ -2,7 +2,7 @@
 # kind: error
 # class: leak
 # expect: hit
-# supported: structural
+# supported: semantic
 # note: malloc with no free and no return of the pointer
 target: linux/amd64 (64-bit, little-endian)
 frame: sp=rsp fp=rbp
@@ -11,4 +11,4 @@ function heap_leak @ 0x1800
 block b1 @ 0x1800
   0x1800  v1:ptr64 = call @malloc, 0x8 [call, may_trap]
   0x1801  store v1, 0x1 [write_memory]
-  0x1802  return
+  0x1802  return 0x0
