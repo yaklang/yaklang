@@ -20,8 +20,14 @@ func TestBuildWindowsUACBatchLines(t *testing.T) {
 		if !strings.Contains(joined, `call :sub > "C:\temp\stdout.txt" 2> "C:\temp\stderr.txt"`) {
 			t.Fatalf("expected stdout/stderr redirection, got:\n%s", joined)
 		}
-		if !strings.Contains(joined, `echo %yak_exit_code% > "C:\\temp\\exitcode.txt"`) {
+		if !strings.Contains(joined, `echo %ERRORLEVEL% > "C:\\temp\\exitcode.txt"`) {
 			t.Fatalf("expected exit code redirection, got:\n%s", joined)
+		}
+		callIdx := strings.Index(joined, `call :sub >`)
+		writeIdx := strings.Index(joined, `echo %ERRORLEVEL% > "C:\\temp\\exitcode.txt"`)
+		subIdx := strings.Index(joined, "\n:sub\n")
+		if callIdx < 0 || writeIdx < 0 || subIdx < 0 || !(callIdx < writeIdx && writeIdx < subIdx) {
+			t.Fatalf("expected exit code write after call :sub and before :sub, got:\n%s", joined)
 		}
 		if strings.Contains(joined, `del /f /q "%~f0" >nul 2>nul`) {
 			t.Fatalf("did not expect self-delete for sync command, got:\n%s", joined)
@@ -35,7 +41,7 @@ func TestBuildWindowsUACBatchLines(t *testing.T) {
 		if !strings.Contains(joined, `call :sub > NUL 2> NUL`) {
 			t.Fatalf("expected NUL redirection, got:\n%s", joined)
 		}
-		if strings.Contains(joined, `echo %yak_exit_code% >`) {
+		if strings.Contains(joined, `echo %yak_exit_code% >`) || strings.Contains(joined, `echo %ERRORLEVEL% >`) {
 			t.Fatalf("did not expect exit code file write, got:\n%s", joined)
 		}
 		if !strings.Contains(joined, `del /f /q "%~f0" >nul 2>nul`) {
