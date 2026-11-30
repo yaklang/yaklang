@@ -43,8 +43,16 @@ func legacyOpaque(profile Profile, code []byte) *vectorEncoding {
 		return legacyShadowStackControl(code, pos)
 	case mapID == 0 && opcode == 0xae && hasF3:
 		return legacyShadowStackAE(profile, code, pos, rex)
+	case mapID == 0x38 && opcode == 0xcf && has66:
+		return legacyGFNI(profile, code, pos, rex, "gf2p8mulb", false)
 	case mapID == 0x38:
 		return legacy0F38(profile, code, pos, opcode, rex, has66, hasF2, hasF3)
+	case mapID == 0x3a && (opcode == 0xce || opcode == 0xcf) && has66:
+		name := "gf2p8affineqb"
+		if opcode == 0xcf {
+			name = "gf2p8affineinvqb"
+		}
+		return legacyGFNI(profile, code, pos, rex, name, true)
 	case mapID == 0x3a && opcode == 0xcc:
 		// SHA1RNDS4 has no mandatory prefix; 66 is tolerated by assemblers.
 		return legacySHA(profile, code, pos, rex, "sha1rnds4", true)
@@ -111,6 +119,101 @@ func legacy0F38(profile Profile, code []byte, pos int, opcode byte, rex byte, ha
 		return legacyGPRStore(profile, code, pos, rex, "wrss")
 	}
 	return nil
+}
+
+// legacyGFNI decodes the GFNI three-byte forms. x86asm does not know them, and
+// the affine forms carry an imm8 matrix selector that fixes the length.
+func legacyGFNI(profile Profile, code []byte, pos int, rex byte, name string, imm8 bool) *vectorEncoding {
+	size, mod, reg, rm, ok := legacyModRM(code, pos)
+	if !ok {
+		return nil
+	}
+	if imm8 {
+		if size >= len(code) {
+			return nil
+		}
+		size++
+	}
+	encoding := &vectorEncoding{size: size, name: name, width: 128}
+	encoding.dest = vectorRegisterName(reg+rexR(rex), 128)
+	if mod == 3 {
+		encoding.sources = append(encoding.sources, vectorRegisterName(rm+rexB(rex), 128))
+	} else {
+		encoding.memory = true
+	}
+	return encoding
+}
+
+// xopOpaque decodes one XOP instruction. XOP replaces the 0F map byte with 8F:
+// the second byte holds the inverted R/X/B extension bits and a map id of 8,
+// 9 or 10, and the third byte mirrors the VEX byte with W, vvvv, L and pp.
+// Only the map 8 forms that compiled binaries use carry a full model; the
+// rest stay opaque but keep their length.
+func xopOpaque(profile Profile, code []byte) *vectorEncoding {
+	offset := 0
+	for offset < len(code) && code[offset] == 0x67 {
+		offset++
+	}
+	if offset+4 > len(code) || code[offset] != 0x8f {
+		return nil
+	}
+	mapByte := code[offset+1]
+	mapID := int(mapByte & 0x1f)
+	if mapID < 8 || mapID > 10 {
+		// 8F /0 is POP r/m; the map ids that XOP uses cannot encode that form.
+		return nil
+	}
+	if mapByte&0x38 == 0 {
+		return nil
+	}
+	fields := code[offset+2]
+	if fields&0x80 != 0 || fields&0x04 != 0 {
+		// The 64-bit operand and 256-bit forms are not used by the corpus.
+		return nil
+	}
+	pos := offset + 3
+	opcode := code[pos]
+	pos++
+	regExt, rmExt := 0, 0
+	if mapByte&0x80 == 0 {
+		regExt = 8
+	}
+	if mapByte&0x20 == 0 {
+		rmExt = 8
+	}
+	var name string
+	imm8 := false
+	switch {
+	case mapID == 8 && opcode >= 0xc0 && opcode <= 0xc3:
+		name = [...]string{"vprotb", "vprotw", "vprotd", "vprotq"}[opcode-0xc0]
+		imm8 = true
+	case mapID == 8 && opcode == 0xa2:
+		name = "vpcmov"
+		imm8 = true
+	case mapID == 8 && opcode == 0xa3:
+		name = "vpperm"
+		imm8 = true
+	default:
+		return nil
+	}
+	size, mod, reg, rm, ok := legacyModRM(code, pos)
+	if !ok {
+		return nil
+	}
+	if imm8 {
+		if size >= len(code) {
+			return nil
+		}
+		size++
+	}
+	encoding := &vectorEncoding{size: size, name: name, width: 128}
+	encoding.dest = vectorRegisterName(reg+regExt, 128)
+	if mod == 3 {
+		encoding.sources = append(encoding.sources, vectorRegisterName(rm+rmExt, 128))
+	} else {
+		encoding.memory = true
+	}
+	return encoding
 }
 
 // legacyModRM parses a ModRM byte, its SIB byte and displacement and returns the

@@ -43,9 +43,16 @@ func vectorPrefix(mode int, code []byte) bool {
 // unknown opcode.
 func vectorPrefixOffset(mode int, code []byte) (int, bool) {
 	offset := 0
-	for offset < len(code) && code[offset] == 0x67 {
-		offset++
+	for offset < len(code) {
+		switch code[offset] {
+		case 0x67, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65:
+			// Address-size and segment overrides precede the VEX prefix.
+			offset++
+		default:
+			goto prefix
+		}
 	}
+prefix:
 	if len(code)-offset < 2 {
 		return 0, false
 	}
@@ -292,6 +299,15 @@ func vectorName(mapID int, opcode, pp int, w bool, evex bool) string {
 			return "vzeroall"
 		}
 		return "vzeroupper"
+	}
+	if mapID == 2 && opcode == 0xcf {
+		return "gf2p8mulb"
+	}
+	if mapID == 3 && (opcode == 0xce || opcode == 0xcf) {
+		if opcode == 0xcf {
+			return "gf2p8affineinvqb"
+		}
+		return "gf2p8affineqb"
 	}
 	if opcode == 0x6f || opcode == 0x7f {
 		// The mandatory prefix selects the aligned form. EVEX splits the forms

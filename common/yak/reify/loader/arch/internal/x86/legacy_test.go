@@ -109,3 +109,64 @@ func TestLegacyOpaqueOperands(t *testing.T) {
 		t.Fatalf("movbe operands = %+v, err=%v", movbe.vector, err)
 	}
 }
+
+func TestGFNILengths(t *testing.T) {
+	cases := []struct {
+		name string
+		code []byte
+		size int
+		dest string
+		src  string
+	}{
+		{"gf2p8affineqb", []byte{0x66, 0x0f, 0x3a, 0xce, 0xe0, 0x00}, 6, "xmm4", "xmm0"},
+		{"gf2p8affineinvqb", []byte{0x66, 0x0f, 0x3a, 0xcf, 0xd8, 0x01}, 6, "xmm3", "xmm0"},
+		{"gf2p8mulb", []byte{0x66, 0x0f, 0x38, 0xcf, 0xc1}, 5, "xmm0", "xmm1"},
+	}
+	for _, tc := range cases {
+		instruction, _, err := decodeInstruction(Profile{Name: "amd64", Mode: 64, Bits: 64}, tc.code, 0x1000)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if instruction.vector == nil {
+			t.Fatalf("%s: no vector encoding", tc.name)
+		}
+		if instruction.vector.name != tc.name || instruction.size != tc.size {
+			t.Fatalf("%s: name=%q size=%d", tc.name, instruction.vector.name, instruction.size)
+		}
+		if instruction.vector.dest != tc.dest {
+			t.Fatalf("%s: dest=%q", tc.name, instruction.vector.dest)
+		}
+		if len(instruction.vector.sources) != 1 || instruction.vector.sources[0] != tc.src {
+			t.Fatalf("%s: sources=%v", tc.name, instruction.vector.sources)
+		}
+	}
+}
+
+func TestXOPLengths(t *testing.T) {
+	cases := []struct {
+		code []byte
+		name string
+		size int
+		dest string
+		src  string
+	}{
+		{[]byte{0x8f, 0xe8, 0x78, 0xc2, 0xec, 0x0e}, "vprotd", 6, "xmm5", "xmm4"},
+		{[]byte{0x8f, 0x48, 0x78, 0xc3, 0xc8, 0x38}, "vprotq", 6, "xmm9", "xmm8"},
+		{[]byte{0x8f, 0xe8, 0x78, 0xc0, 0xd0, 0x03}, "vprotb", 6, "xmm2", "xmm0"},
+	}
+	for _, tc := range cases {
+		instruction, _, err := decodeInstruction(Profile{Name: "amd64", Mode: 64, Bits: 64}, tc.code, 0x1000)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if instruction.vector == nil || instruction.vector.name != tc.name {
+			t.Fatalf("%s: encoding=%+v", tc.name, instruction.vector)
+		}
+		if instruction.size != tc.size {
+			t.Fatalf("%s: size=%d", tc.name, instruction.size)
+		}
+		if instruction.vector.dest != tc.dest || len(instruction.vector.sources) != 1 || instruction.vector.sources[0] != tc.src {
+			t.Fatalf("%s: dest=%q sources=%v", tc.name, instruction.vector.dest, instruction.vector.sources)
+		}
+	}
+}

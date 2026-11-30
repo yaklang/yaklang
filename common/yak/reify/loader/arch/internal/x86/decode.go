@@ -693,6 +693,9 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 	if encoding := legacyOpaque(profile, code); encoding != nil {
 		return instruction{address: address, size: encoding.size, vector: encoding}, encoding.size, nil
 	}
+	if encoding := xopOpaque(profile, code); encoding != nil {
+		return instruction{address: address, size: encoding.size, vector: encoding}, encoding.size, nil
+	}
 	inst, err := x86asm.Decode(code, profile.Mode)
 	if err != nil {
 		// Multi-byte NOP with REX prefix (e.g. 48 0f 1f 00).
