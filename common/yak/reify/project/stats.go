@@ -1,0 +1,59 @@
+package project
+
+import (
+	"context"
+	"fmt"
+)
+
+// Stats reports counts and logical layer volumes.
+func (p *Project) Stats(ctx context.Context) (*Stats, error) {
+	stats := &Stats{
+		ProjectID:       p.projectID,
+		DatabasePath:    p.dbPath,
+		DatabaseBytes:   databaseBytes(p.dbPath),
+		SourceBytes:     p.binary.SourceSize,
+		SchemaVersion:   p.info.SchemaVersion,
+		AnalyzerVersion: p.info.AnalyzerVersion,
+		LoaderVersion:   p.info.LoaderVersion,
+		ImportMillis:    p.binary.ImportMillis,
+	}
+	counts := []struct {
+		query string
+		dest  *int64
+	}{
+		{`SELECT COUNT(*) FROM sections WHERE binary_id = ?`, &stats.Sections},
+		{`SELECT COUNT(*) FROM symbols WHERE binary_id = ?`, &stats.Symbols},
+		{`SELECT COUNT(*) FROM functions WHERE binary_id = ?`, &stats.Functions},
+		{`SELECT COUNT(*) FROM relocations WHERE binary_id = ?`, &stats.Relocations},
+		{`SELECT COUNT(*) FROM asm_artifacts WHERE binary_id = ?`, &stats.AssemblyArtifacts},
+		{`SELECT COUNT(*) FROM lowir_artifacts WHERE binary_id = ?`, &stats.LowIRArtifacts},
+		{`SELECT COUNT(*) FROM lowir_blocks b JOIN lowir_artifacts a ON a.id = b.artifact_id WHERE a.binary_id = ?`, &stats.LowIRBlocks},
+		{`SELECT COUNT(*) FROM lowir_instructions i JOIN lowir_artifacts a ON a.id = i.artifact_id WHERE a.binary_id = ?`, &stats.LowIRInstructions},
+		{`SELECT COUNT(*) FROM lowir_memory_accesses m JOIN lowir_artifacts a ON a.id = m.artifact_id WHERE a.binary_id = ?`, &stats.MemoryAccesses},
+		{`SELECT COUNT(*) FROM lowir_calls c JOIN lowir_artifacts a ON a.id = c.artifact_id WHERE a.binary_id = ?`, &stats.Calls},
+		{`SELECT COUNT(*) FROM derived_views WHERE binary_id = ? AND view = 'source'`, &stats.SourceViews},
+		{`SELECT COUNT(*) FROM payload_blobs`, &stats.PayloadBlobs},
+		{`SELECT COUNT(*) FROM payload_chunks`, &stats.PayloadChunks},
+	}
+	for _, count := range counts {
+		if err := p.read.QueryRowContext(ctx, count.query, p.binary.ID).Scan(count.dest); err != nil {
+			return nil, fmt.Errorf("reify project: count layer rows: %w", err)
+		}
+	}
+	sums := []struct {
+		query string
+		dest  *int64
+	}{
+		{`SELECT COALESCE(SUM(p.size), 0) FROM asm_artifacts a JOIN payload_blobs p ON p.sha256 = a.text_sha256 WHERE a.binary_id = ?`, &stats.AssemblyBytes},
+		{`SELECT COALESCE(SUM(a.instruction_count), 0) FROM asm_artifacts a WHERE a.binary_id = ?`, &stats.AssemblyInstructions},
+		{`SELECT COALESCE(SUM(LENGTH(i.text)), 0) FROM lowir_instructions i JOIN lowir_artifacts a ON a.id = i.artifact_id WHERE a.binary_id = ?`, &stats.LowIRBytes},
+		{`SELECT COALESCE(SUM(v.content_size), 0) FROM derived_views v WHERE v.binary_id = ? AND v.view = 'source'`, &stats.SourceViewBytes},
+		{`SELECT COALESCE(SUM(c.raw_size), 0) FROM payload_chunks c`, &stats.PayloadBytes},
+	}
+	for _, sum := range sums {
+		if err := p.read.QueryRowContext(ctx, sum.query, p.binary.ID).Scan(sum.dest); err != nil {
+			return nil, fmt.Errorf("reify project: sum layer volume: %w", err)
+		}
+	}
+	return stats, nil
+}
