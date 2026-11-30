@@ -39,3 +39,10 @@ func (u *Undecodable) Flush(add func(code, message string)) {
 		u.count, unit, u.start))
 	u.count = 0
 }
+
+// Unbounded reports whether a diagnostic code must bypass the per-region cap.
+// A decode error ends the region, so it is the finding a caller must see; the
+// repetitive notes that filled the cap come first and would otherwise hide it.
+func Unbounded(code string) bool {
+	return code == "decode-error"
+}

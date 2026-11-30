@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/arch/internal/diag"
 )
 
 const maxDiagnostics = 64
@@ -19,7 +20,7 @@ type diagnostics struct {
 }
 
 func (d *diagnostics) add(code, message string) {
-	if len(d.items) < maxDiagnostics {
+	if len(d.items) < maxDiagnostics || diag.Unbounded(code) {
 		d.items = append(d.items, core.Diagnostic{Code: code, Message: message})
 		return
 	}

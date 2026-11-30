@@ -53,3 +53,22 @@ func TestZeroOpcodeWithFullWindowIsAnError(t *testing.T) {
 		t.Fatalf("expected a decode-error for the undecodable window, got %v", result.Diagnostics)
 	}
 }
+
+// TestDecodeErrorSurvivesDiagnosticCap keeps the one finding that ends a region
+// visible after the repetitive notes filled the cap.
+func TestDecodeErrorSurvivesDiagnosticCap(t *testing.T) {
+	d := &diagnostics{profile: Profile64()}
+	for i := 0; i < maxDiagnostics; i++ {
+		d.add("block-falls-off-region", "note")
+	}
+	d.add("decode-error", "cannot decode instruction at 0x1000")
+	found := false
+	for _, diagnostic := range d.finish() {
+		if diagnostic.Code == "decode-error" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("decode error was dropped after %d notes", maxDiagnostics)
+	}
+}
