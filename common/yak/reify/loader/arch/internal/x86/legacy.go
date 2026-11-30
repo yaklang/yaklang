@@ -43,6 +43,8 @@ func legacyOpaque(profile Profile, code []byte) *vectorEncoding {
 		return legacyShadowStackControl(code, pos)
 	case mapID == 0 && opcode == 0xae && hasF3:
 		return legacyShadowStackAE(profile, code, pos, rex)
+	case mapID == 0 && (opcode == 0xa6 || opcode == 0xa7) && hasF3:
+		return legacyPadlock(profile, code, pos, opcode)
 	case mapID == 0x38 && opcode == 0xcf && has66:
 		return legacyGFNI(profile, code, pos, rex, "gf2p8mulb", false)
 	case mapID == 0x38:
@@ -240,6 +242,46 @@ var xopAccumulate = map[byte]string{
 	0xed: "vpshaw",
 	0xee: "vpshad",
 	0xef: "vpshaq",
+}
+
+// legacyPadlock decodes the VIA PadLock ACE forms that OpenSSL emits behind an
+// F3 prefix: rep xsha1/xsha256/montmul (0F A6) and rep xcrypt*/xstore (0F A7).
+// All operands are implicit, so only the length and the name matter.
+func legacyPadlock(profile Profile, code []byte, pos int, opcode byte) *vectorEncoding {
+	if pos >= len(code) || code[pos]>>6 != 3 {
+		return nil
+	}
+	reg := int(code[pos] >> 3 & 0x07)
+	name := ""
+	if opcode == 0xa6 {
+		switch reg {
+		case 0:
+			name = "montmul"
+		case 1:
+			name = "xsha1"
+		case 2:
+			name = "xsha256"
+		}
+	} else {
+		switch reg {
+		case 0:
+			name = "xstore"
+		case 1:
+			name = "xcrypt-ecb"
+		case 2:
+			name = "xcrypt-cbc"
+		case 3:
+			name = "xcrypt-cfb"
+		case 4:
+			name = "xcrypt-ofb"
+		case 5:
+			name = "xcrypt-ctr"
+		}
+	}
+	if name == "" {
+		return nil
+	}
+	return &vectorEncoding{size: pos + 1, name: name, width: 128}
 }
 
 // legacyModRM parses a ModRM byte, its SIB byte and displacement and returns the

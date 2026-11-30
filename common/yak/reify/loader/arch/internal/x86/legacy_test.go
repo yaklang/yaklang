@@ -170,3 +170,25 @@ func TestXOPLengths(t *testing.T) {
 		}
 	}
 }
+
+func TestPadlockLengths(t *testing.T) {
+	cases := []struct {
+		code []byte
+		name string
+		size int
+	}{
+		{[]byte{0xf3, 0x0f, 0xa7, 0xc8}, "xcrypt-ecb", 4},
+		{[]byte{0xf3, 0x0f, 0xa7, 0xd0}, "xcrypt-cbc", 4},
+		{[]byte{0xf3, 0x0f, 0xa6, 0xc8}, "xsha1", 4},
+		{[]byte{0xf3, 0x0f, 0xa6, 0xd0}, "xsha256", 4},
+	}
+	for _, tc := range cases {
+		instruction, size, err := decodeInstruction(Profile{Name: "amd64", Mode: 64, Bits: 64}, tc.code, 0x1000)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if instruction.vector == nil || instruction.vector.name != tc.name || size != tc.size {
+			t.Fatalf("%s: encoding=%+v size=%d", tc.name, instruction.vector, size)
+		}
+	}
+}
