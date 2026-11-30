@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/schema"
 )
 
@@ -23,6 +24,10 @@ func TestCheckBashCommand(t *testing.T) {
 		blocked := result.BlockedResult("bash")
 		require.Equal(t, "blocked_by_bash_guard", blocked["termination_reason"])
 		require.Equal(t, "deny", blocked["verdict"])
+		security, ok := blocked["security"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "deny", security["action"])
+		require.NotEmpty(t, security["rule"])
 		require.NotContains(t, blocked, "check")
 	})
 
@@ -30,4 +35,29 @@ func TestCheckBashCommand(t *testing.T) {
 		result := CheckBashCommand(context.Background(), "   ")
 		require.Equal(t, schema.SFR_ACTION_ALLOW, result.Action)
 	})
+}
+
+func TestBashRuleVerdictAttachSecurity(t *testing.T) {
+	result := &aitool.ToolResult{
+		Data: &aitool.ToolExecutionResult{
+			Result: map[string]any{"exit_code": 0},
+		},
+	}
+	BashRuleVerdict{
+		Action:          schema.SFR_ACTION_WARN,
+		RuleName:        "bash-cloud-metadata",
+		RuleTitle:       "云元数据访问",
+		RuleDescription: "检测访问云元数据地址",
+	}.AttachSecurity(result)
+
+	execResult, ok := result.Data.(*aitool.ToolExecutionResult)
+	require.True(t, ok)
+	resultMap, ok := execResult.Result.(map[string]any)
+	require.True(t, ok)
+	security, ok := resultMap["security"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "warn", security["action"])
+	require.Equal(t, "bash-cloud-metadata", security["rule"])
+	require.Equal(t, "云元数据访问", security["title"])
+	require.Equal(t, "检测访问云元数据地址", security["description"])
 }

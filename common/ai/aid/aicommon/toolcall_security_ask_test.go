@@ -19,8 +19,8 @@ func newSecurityAskTestCaller(t *testing.T, ctx context.Context, cfg *Config) *T
 		WithToolCaller_AICallerConfig(cfg),
 		WithToolCaller_Task(cfg.DefaultTask),
 		WithToolCaller_Emitter(cfg.GetEmitter()),
-		WithToolCaller_RuleGate(func(context.Context, string, aitool.InvokeParams) *ToolCallRuleDecision {
-			return &ToolCallRuleDecision{
+		WithToolCaller_RuleGate(func(context.Context, string, aitool.InvokeParams) *BashRuleVerdict {
+			return &BashRuleVerdict{
 				Action: schema.SFR_ACTION_ASK,
 			}
 		}),

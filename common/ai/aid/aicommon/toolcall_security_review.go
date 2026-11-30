@@ -51,15 +51,29 @@ func resolveSecurityReviewAction(policy AgreePolicyType, action schema.SyntaxFlo
 	}
 }
 
-func securityRuleReviewPrompt(action schema.SyntaxFlowAction, toolName string, params aitool.InvokeParams) string {
+func securityRuleReviewPrompt(verdict BashRuleVerdict, toolName string, params aitool.InvokeParams) string {
 	var b strings.Builder
 	b.WriteString("规则权限策略命中，需要确认\n\n")
 	b.WriteString("工具：")
 	b.WriteString(toolName)
 	b.WriteString("\n")
 	b.WriteString("判定：")
-	b.WriteString(verdictLabel(action))
+	b.WriteString(verdictLabel(verdict.Action))
 	b.WriteString("\n")
+	ruleTitle := strings.TrimSpace(verdict.RuleTitle)
+	if ruleTitle == "" {
+		ruleTitle = strings.TrimSpace(verdict.RuleName)
+	}
+	if ruleTitle != "" {
+		b.WriteString("规则：")
+		b.WriteString(ruleTitle)
+		b.WriteString("\n")
+	}
+	if description := strings.TrimSpace(verdict.RuleDescription); description != "" {
+		b.WriteString("描述：")
+		b.WriteString(description)
+		b.WriteString("\n")
+	}
 	if toolName == "bash" {
 		if cmd := strings.TrimSpace(utils.InterfaceToString(params["command"])); cmd != "" {
 			b.WriteString("\n命令：\n")
