@@ -87,7 +87,9 @@ func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrint
 		if err != nil {
 			return nil, err
 		}
-		return extractResourceValue(resource, field)
+		return extractResourceValue(resource, field, func() *httpResource {
+			return parseHTTPResource(resource.Data)
+		})
 	}, rule)
 }
 

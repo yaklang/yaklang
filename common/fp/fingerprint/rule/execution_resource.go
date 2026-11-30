@@ -16,10 +16,59 @@ type resourceField struct {
 }
 
 type executionResource struct {
-	once   sync.Once
-	raw    *MatchResource
-	err    error
-	fields sync.Map
+	once     sync.Once
+	raw      *MatchResource
+	err      error
+	httpOnce sync.Once
+	http     *httpResource
+	fields   sync.Map
+}
+
+type httpResource struct {
+	header string
+	body   []byte
+	items  []httpHeaderItem
+	server string
+}
+
+type httpHeaderItem struct {
+	lowerName string
+	value     string
+}
+
+func parseHTTPResource(data []byte) *httpResource {
+	part := &httpResource{}
+	var serverValues map[string]string
+	// The body is an immutable view of the response owned by this match.
+	part.header, part.body = lowhttp.SplitHTTPHeadersAndBodyFromPacketView(data, func(line string) {
+		name, value := lowhttp.SplitHTTPHeader(line)
+		if name == "" {
+			return
+		}
+		part.items = append(part.items, httpHeaderItem{lowerName: strings.ToLower(name), value: value})
+		if strings.EqualFold(name, "server") {
+			if serverValues == nil {
+				serverValues = make(map[string]string)
+			}
+			serverValues[name] = value
+		}
+	})
+	// Keep the header lookup's exact-name preference and last value per name.
+	if value, ok := serverValues["server"]; ok {
+		part.server = value
+	} else {
+		for _, value := range serverValues {
+			part.server = value
+		}
+	}
+	return part
+}
+
+func (r *executionResource) parseHTTP() *httpResource {
+	r.httpOnce.Do(func() {
+		r.http = parseHTTPResource(r.raw.Data)
+	})
+	return r.http
 }
 
 // Executor shares fetched responses and extracted fields among the rules for
@@ -61,7 +110,7 @@ func (e *Executor) value(path string, field resourceField) (any, error) {
 	if cached, ok := resource.fields.Load(field); ok {
 		return cached, nil
 	}
-	value, err := extractResourceValue(resource.raw, field)
+	value, err := extractResourceValue(resource.raw, field, resource.parseHTTP)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +118,7 @@ func (e *Executor) value(path string, field resourceField) (any, error) {
 	return cached, nil
 }
 
-func extractResourceValue(resource *MatchResource, field resourceField) (any, error) {
+func extractResourceValue(resource *MatchResource, field resourceField, parseHTTP func() *httpResource) (any, error) {
 	data := resource.Data
 	switch field.kind {
 	case ConstPort:
@@ -79,28 +128,23 @@ func extractResourceValue(resource *MatchResource, field resourceField) (any, er
 	case ConstProtocol:
 		return resource.Protocol, nil
 	case ConstMd5:
-		_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-		return codec.Md5(body), nil
+		return codec.Md5(parseHTTP().body), nil
 	case "header_item":
 		var values []string
-		lowhttp.SplitHTTPPacket(data, nil, nil, func(line string) string {
-			if key, value := lowhttp.SplitHTTPHeader(line); key != "" && strings.Contains(strings.ToLower(key), field.header) {
-				values = append(values, value)
+		for _, item := range parseHTTP().items {
+			if strings.Contains(item.lowerName, field.header) {
+				values = append(values, item.value)
 			}
-			return line
-		})
+		}
 		return values, nil
 	case ConstHeader, ConstHeaders:
-		header, _ := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-		return header, nil
+		return parseHTTP().header, nil
 	case ConstBody:
-		_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-		return string(body), nil
+		return string(parseHTTP().body), nil
 	case ConstTitle:
-		_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-		return utils.ExtractTitleFromHTMLTitle(string(body), ""), nil
+		return utils.ExtractTitleFromHTMLTitleBytes(parseHTTP().body, ""), nil
 	case ConstServer:
-		return lowhttp.GetHTTPPacketHeader(data, "server"), nil
+		return parseHTTP().server, nil
 	case ConstBanner:
 		return string(data), nil
 	default:
