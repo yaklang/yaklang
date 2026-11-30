@@ -18,6 +18,7 @@ var Exports = map[string]any{
 	"SSAMode":                      SSAMode,
 	"withMode":                     WithMode,
 	"withAllLanguages":             WithAllLanguages,
+	"withAllBinary":                WithAllBinary,
 	"withStageCallback":            WithStageCallback,
 	"withProjectResultCallback":    WithProjectResultCallback,
 	"stageCompile":                 StageCompile,

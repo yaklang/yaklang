@@ -449,8 +449,12 @@ type ProjectResult struct {
 	// scan. Keys are language ids (for example "golang" or "typescript"); string
 	// keys keep the map directly readable from yak scripts and JSON.
 	LanguagePrograms map[string]string `json:"language_programs,omitempty"`
-	Succeeded        bool              `json:"succeeded"`
-	Error            string            `json:"error,omitempty"`
+	// FrontendPrograms lists reloadable programs by the frontend kind that
+	// produced them: "source" or "binary". A binary kind may produce several
+	// programs (one per native binary / Java archive input).
+	FrontendPrograms map[string][]string `json:"frontend_programs,omitempty"`
+	Succeeded        bool                `json:"succeeded"`
+	Error            string              `json:"error,omitempty"`
 	// IncompleteStages is true when the caller asked for detection stages
 	// that never started. The run can still Succeeded when an earlier
 	// detection stage completed.

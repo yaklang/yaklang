@@ -190,6 +190,22 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 	hasProgram := hasLoaded
 	needCompile := !hasLoaded && hasCode && (compileOnly || wantReview || wantAnalyze)
 
+	// Resolve the requested frontend kinds before collecting the code source:
+	// collection may retarget the config at an extracted tree, and the binary
+	// kind must see the archive/executable itself. Default request is source
+	// only, which keeps the historical run unchanged.
+	var schedule *projectFrontendSchedule
+	var kindPlans []ssaapi.FrontendKindPlan
+	sourceKindRuns := true
+	if needCompile {
+		schedule, err = resolveProjectFrontendSchedule(ctx, cfg)
+		if err != nil {
+			return finishScanProject(cfg, recorder, programName, err)
+		}
+		kindPlans = schedule.Plans
+		sourceKindRuns = hasRunningSourceKind(kindPlans)
+	}
+
 	// Collect is "the project tree is here". A local directory or loaded IR is
 	// already collected; a remote URL is not collected until clone/extract
 	// succeeds. Inspect/source analysis must not compile SSA IR: clone the tree
@@ -197,7 +213,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 	// and when inspect also ran it reuses the collected directory.
 	sourceReady := hasProgram || localDir != ""
 	emit(StageCollect, 0, nil)
-	if !sourceReady && (wantSource || cfg.allLanguages) && hasCode {
+	if !sourceReady && (wantSource || cfg.allLanguages) && hasCode && sourceKindRuns {
 		dir, err := CollectCodeSourceDir(ctx, cfg.Config)
 		if err != nil {
 			report(StageCollect, err)
@@ -210,17 +226,16 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			return finishScanProject(cfg, recorder, programName, err)
 		}
 	}
+	if !sourceReady && hasCode && !sourceKindRuns {
+		// The target is claimed entirely by the binary kind (a file target):
+		// there is no source tree to collect. Treat collect as done so the run
+		// still reports the stage and the compile progress goes to the
+		// compile/review stage.
+		sourceReady = true
+	}
 	if sourceReady {
 		emit(StageCollect, 1, nil)
 		report(StageCollect, nil)
-	}
-
-	compileConfigs := []*ssaconfig.Config{cfg.Config}
-	if cfg.allLanguages {
-		compileConfigs, err = projectLanguageConfigs(cfg.Config)
-		if err != nil {
-			return finishScanProject(cfg, recorder, programName, err)
-		}
 	}
 
 	// Source stage: a live source path is scanned on its own. Without a path
@@ -247,6 +262,11 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 	ranStructStage := false
 	var compileErrors error
 	if needCompile {
+		compileJobs, err := schedule.compileJobs(cfg)
+		if err != nil {
+			return finishScanProject(cfg, recorder, programName, err)
+		}
+		logFrontendCompileSchedule(kindPlans, compileJobs)
 		// A compile serves whichever product stage asked for it. Compile-only
 		// runs report StageCompile; review runs own it because struct rules run
 		// during compile; analyze-only runs fold it into the analyze stage and
@@ -268,7 +288,11 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			emit(StageCollect, 0.5, nil)
 		}
 		collectClosed := sourceReady
-		for languageIndex, compileConfig := range compileConfigs {
+		// A single source kind keeps the historical abort-on-error behaviour.
+		// Several kinds (or the all-language fan-out) continue, so one failed
+		// class cannot discard the programs another class produced.
+		continueOnError := cfg.allLanguages || runnableKindCount(kindPlans) > 1
+		for jobIndex, job := range compileJobs {
 			if err := ctx.Err(); err != nil {
 				return finishScanProject(cfg, recorder, programName, err)
 			}
@@ -276,8 +300,9 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			if wantReview {
 				compileOpts = structCompileOptions(cfg)
 			}
+			jobIndex := jobIndex
 			compileOpts = append(compileOpts, ssaapi.WithProcess(func(msg string, process float64) {
-				process = (float64(languageIndex) + process) / float64(len(compileConfigs))
+				process = (float64(jobIndex) + process) / float64(len(compileJobs))
 				scaleInfo := parseCompileScale(msg)
 				if scaleInfo != nil {
 					recorder.observeScale(scaleInfo)
@@ -306,13 +331,25 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 					emit(StageReview, process, info)
 				}
 			}))
-			prog, err := compileProductProject(ctx, compileConfig, compileOpts...)
+
+			var jobPrograms []*ssaapi.Program
+			var jobErr error
+			switch job.Kind {
+			case ssaconfig.FrontendKindBinary:
+				jobPrograms, jobErr = CompileBinaryProject(ctx, cfg.Config, job.Target, compileOpts...)
+			default:
+				var prog *ssaapi.Program
+				prog, jobErr = compileProductProject(ctx, job.Config, compileOpts...)
+				if prog != nil {
+					jobPrograms = []*ssaapi.Program{prog}
+				}
+			}
 			if !sourceReady {
-				if isSourceCollectError(err) {
+				if isSourceCollectError(jobErr) {
 					if !collectClosed {
-						report(StageCollect, err)
+						report(StageCollect, jobErr)
 					}
-					return finishScanProject(cfg, recorder, programName, err)
+					return finishScanProject(cfg, recorder, programName, jobErr)
 				}
 				if !collectClosed {
 					report(StageCollect, nil)
@@ -320,54 +357,70 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 					collectClosed = true
 				}
 			}
-			// A language the tree does not contain is not a failure: the
-			// builder matched no file, so there is nothing to scan for it.
-			if errors.Is(err, ssaapi.ErrNoFoundCompiledFile) {
-				log.Infof("[code-scan] language %s: no compilable file, skipped", compileConfig.GetLanguage())
+			// A kind the tree does not contain is not a failure: no builder or
+			// lifter matched a file, so there is nothing to scan for it.
+			if errors.Is(jobErr, ssaapi.ErrNoFoundCompiledFile) {
+				log.Infof("[code-scan] %s: no compilable input, skipped", compileJobLabel(job))
 				continue
 			}
-			captureProgramEvidence(recorder, prog)
-			if prog != nil && prog.Program != nil {
-				diagnostic := prog.Program.CompileDiagnostics()
-				recordCompileDiagnostics(recorder, compileStage, diagnostic)
-				if wantAnalyze {
-					recordCompileDiagnostics(recorder, StageAnalyze, diagnostic)
+			for _, prog := range jobPrograms {
+				captureProgramEvidence(recorder, prog)
+				if prog != nil && prog.Program != nil {
+					diagnostic := prog.Program.CompileDiagnostics()
+					recordCompileDiagnostics(recorder, compileStage, diagnostic)
+					if wantAnalyze {
+						recordCompileDiagnostics(recorder, StageAnalyze, diagnostic)
+					}
 				}
 			}
-			if wantReview && err == nil {
-				emitStructResults(cfg, prog)
-				recorder.observeStruct(prog)
-				emit(StageReview, float64(languageIndex+1)/float64(len(compileConfigs)), mergeStageInfo(scaleInfoFromRecorder(recorder), structRuleProcessInfo(prog)))
+			if wantReview && len(jobPrograms) > 0 {
+				// Struct rules run inside the compile. A binary job may fail one
+				// input and still build others; the built programs did run them, so
+				// their results are emitted even when jobErr is non-nil.
+				for _, prog := range jobPrograms {
+					emitStructResults(cfg, prog)
+					recorder.observeStruct(prog)
+				}
+				emit(StageReview, float64(jobIndex+1)/float64(len(compileJobs)), mergeStageInfo(scaleInfoFromRecorder(recorder), structRuleProcessInfo(lastProgram(jobPrograms))))
 				ranStructStage = true
 			}
-			if err != nil {
-				if !cfg.allLanguages {
+			if jobErr != nil {
+				if !continueOnError {
 					if compileStage != "" {
-						report(compileStage, err)
+						report(compileStage, jobErr)
 					}
-					return finishScanProject(cfg, recorder, programName, err)
+					return finishScanProject(cfg, recorder, programName, jobErr)
 				}
-				languageError := utils.Wrapf(err, "compile language %s", compileConfig.GetLanguage())
-				compileErrors = utils.JoinErrors(compileErrors, languageError)
-				log.Errorf("[code-scan] %v; continuing other languages", languageError)
-				continue
+				wrapped := utils.Wrapf(jobErr, "compile %s", compileJobLabel(job))
+				compileErrors = utils.JoinErrors(compileErrors, wrapped)
+				log.Errorf("[code-scan] %v; continuing other frontends", wrapped)
+				if len(jobPrograms) == 0 {
+					continue
+				}
 			}
-			if prog != nil && !cfg.allLanguages {
-				if name := strings.TrimSpace(prog.GetProgramName()); name != "" {
+			if job.Kind.IsSource() && !cfg.allLanguages && len(jobPrograms) == 1 {
+				if name := strings.TrimSpace(jobPrograms[0].GetProgramName()); name != "" {
 					programName = name
 				}
 			}
-			// SaveToDatabase closes the compile cache. SSA must load a DBRead
-			// program; scanning the closed DBWrite program skips every SSA rule.
-			if prog != nil {
-				cfg.Programs = append(cfg.Programs, reloadCompiledProgram(prog))
+			for _, prog := range jobPrograms {
+				if prog == nil {
+					continue
+				}
+				// A binary program is returned scan-ready by its builder; a source
+				// program is a closed DBWrite program and must be reloaded so SSA
+				// rules read a DBRead program.
+				if job.Kind.IsSource() {
+					prog = reloadCompiledProgram(prog)
+				}
+				cfg.Programs = append(cfg.Programs, prog)
 			}
 		}
 		if compileStage != "" {
 			report(compileStage, compileErrors)
 		}
 		if len(cfg.Programs) == 0 {
-			return finishScanProject(cfg, recorder, programName, utils.JoinErrors(compileErrors, utils.Error("no language compiled successfully")))
+			return finishScanProject(cfg, recorder, programName, utils.JoinErrors(compileErrors, utils.Error("no frontend compiled successfully")))
 		}
 		if compileOnly {
 			emit(StageCompile, 1, scaleInfoFromRecorder(recorder))
@@ -423,6 +476,11 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 // stay visible through stage outcomes instead of turning an already-useful
 // result into a failed job.
 func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName string, err error) (ProjectResult, error) {
+	// Stamp the report header with the kind(s) the reported programs came from
+	// BEFORE the authoritative save, so the saved document carries it even when
+	// the run produced no finding (a finding normally supplies the header).
+	reportFrontendKind(cfg, cfg.Programs)
+
 	// Each stage already saved a snapshot on its way out; this final save is the
 	// authoritative one and also covers a run whose stages were skipped or
 	// failed before saving anything.
@@ -432,6 +490,9 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 		Stages:      recorder.Outcomes(),
 		ProgramName: programName,
 		Succeeded:   recorder.Succeeded(),
+		// FrontendPrograms lets a caller reload each program by the kind that
+		// produced it (source and/or binary).
+		FrontendPrograms: projectFrontendPrograms(cfg.Programs),
 	}
 	if recorder != nil {
 		scale := recorder.Scale()
