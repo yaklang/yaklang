@@ -67,6 +67,7 @@ func newProgram(
 	prog := &Program{
 		Name:                    programName,
 		ProgramKind:             kind,
+		FrontendKind:            cfg.GetFrontendKind(),
 		LibraryFile:             make(map[string][]string),
 		UpStream:                omap.NewEmptyOrderedMap[string, *Program](),
 		DownStream:              make(map[string]*Program),

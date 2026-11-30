@@ -43,6 +43,7 @@ func NewProgramFromDB(p *ssadb.IrProgram) *Program {
 	prog := newProgram(cfg, ProgramCacheDBRead, p.ProgramKind, nil, "", 0, p)
 	prog.irProgram = p
 	prog.Language = ssaconfig.Language(p.Language)
+	prog.FrontendKind = p.FrontendKind
 	prog.FileList = p.FileList
 	prog.LineCount = p.LineCount
 	prog.ExtraFile = p.ExtraFile
@@ -102,6 +103,7 @@ func (prog *Program) UpdateToDatabaseWithWG(wg *sync.WaitGroup) {
 		}
 	}
 	ir.Language = prog.Language
+	ir.FrontendKind = prog.FrontendKind
 	ir.ProgramKind = prog.ProgramKind
 	ir.ProgramName = prog.Name
 	ir.Version = prog.Version

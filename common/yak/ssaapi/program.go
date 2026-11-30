@@ -173,6 +173,22 @@ func (p *Program) GetProgramName() string {
 	return p.Program.Name
 }
 
+// GetFrontendKind reports which broad frontend produced the program: source or
+// binary. It reads the persisted program row so a program loaded from the
+// database reports the same kind it was compiled with.
+func (p *Program) GetFrontendKind() ssaconfig.FrontendKind {
+	if p == nil {
+		return ssaconfig.FrontendKindSource
+	}
+	if p.irProgram != nil && p.irProgram.FrontendKind != "" {
+		return p.irProgram.FrontendKind
+	}
+	if p.Program != nil && p.Program.FrontendKind != "" {
+		return p.Program.FrontendKind
+	}
+	return ssaconfig.FrontendKindSource
+}
+
 // TotalLines returns source total lines for the compiled program.
 // Exposed for Yak scripts to read task-level code line metrics.
 func (p *Program) TotalLines() int {
