@@ -72,3 +72,14 @@ func TestDecodeErrorSurvivesDiagnosticCap(t *testing.T) {
 		t.Fatalf("decode error was dropped after %d notes", maxDiagnostics)
 	}
 }
+
+// TestTruncatedVectorTailStopsQuietly covers a VEX encoding cut by the region
+// end: vpaddd needs five bytes and the boundary leaves four.
+func TestTruncatedVectorTailStopsQuietly(t *testing.T) {
+	result := parseTestRegion(t, []byte{0x90, 0xc5, 0xf9, 0xfe, 0x65}, 0x1000)
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == "decode-error" {
+			t.Fatalf("truncated vector tail reported %q: %s", diagnostic.Code, diagnostic.Message)
+		}
+	}
+}

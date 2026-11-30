@@ -366,8 +366,12 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			// One undecodable function must not discard the whole image. Real
 			// binaries interleave literal pools, jump tables and padding with
 			// code, and a boundary can land on data.
+			code := "function-parse-error"
+			if guessedBoundary(boundary.Source) {
+				code = "data-in-code"
+			}
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
-				Code:    "function-parse-error",
+				Code:    code,
 				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
 			})
 			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
@@ -416,6 +420,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		}
 		result.IR.Functions = append(result.IR.Functions, parsed.IR.Functions...)
 		assembly.WriteString(parsed.Assembly)
+		classifyBoundaryDiagnostics(boundary, parsed.Diagnostics)
 		result.Diagnostics = append(result.Diagnostics, annotateBranchOwners(parsed.Diagnostics, boundaries)...)
 	}
 	result.Assembly = assembly.String()
@@ -1460,6 +1465,29 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 	return dis, nil
 }
 
+// guessedBoundary reports whether discovery only guessed this function start.
+// A scan walks an unclaimed gap and a call destination can point into a jump
+// table; neither carries the guarantee that the bytes are instructions.
+func guessedBoundary(source core.BoundarySource) bool {
+	return source == core.BoundaryScan || source == core.BoundaryCall
+}
+
+// classifyBoundaryDiagnostics reclassifies a decode failure on a guessed
+// boundary. A literal pool or jump table in a gap is data, not a decoder
+// failure, so the diagnostic keeps the address but not the error code. Symbol,
+// eh_frame, init_array, PLT and entry boundaries carry real function metadata
+// and keep decode-error.
+func classifyBoundaryDiagnostics(boundary core.FunctionBoundary, diagnostics []core.Diagnostic) {
+	if !guessedBoundary(boundary.Source) {
+		return
+	}
+	for i := range diagnostics {
+		if diagnostics[i].Code == "decode-error" {
+			diagnostics[i].Code = "data-in-code"
+		}
+	}
+}
+
 // DisassembleBatch renders machine code for boundaries[start:end].
 func DisassembleBatch(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, start, end int, options ...Option) (*core.Disassembly, error) {
 	if ctx == nil {
@@ -1529,10 +1557,15 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 			return nil, err
 		}
 		if err != nil {
-			// A boundary can land on a literal pool or padding. Keep the rest of
-			// the image and report the one function that failed.
+			// One undecodable boundary must not discard the image. A boundary
+			// that fails at its first byte is data the discovery guessed; a
+			// boundary with function metadata keeps the parse error visible.
+			code := "function-parse-error"
+			if guessedBoundary(boundary.Source) {
+				code = "data-in-code"
+			}
 			diagnostics = append(diagnostics, core.Diagnostic{
-				Code:    "function-parse-error",
+				Code:    code,
 				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
 			})
 			incomplete = append(incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
@@ -1541,6 +1574,7 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 		if result == nil {
 			continue
 		}
+		classifyBoundaryDiagnostics(boundary, result.Diagnostics)
 		lines = append(lines, annotateDisassemblyLines(result.Lines, boundary, region)...)
 		text.WriteString(result.Text)
 		total += result.Instructions
