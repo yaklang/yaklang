@@ -36,6 +36,7 @@ func projectLanguageConfigs(cfg *ssaconfig.Config) ([]*ssaconfig.Config, error) 
 			ssaconfig.WithJsonRawConfig(raw),
 			copyExtraInfoOption(cfg),
 			ssaconfig.WithProjectLanguage(language),
+			ssaconfig.WithFrontendKind(ssaconfig.FrontendKindSource),
 			ssaconfig.WithSetProgramName(cfg.GetProgramName()+"-"+string(language)),
 			// A broken file must not abort its siblings, even when the input
 			// JSON requested strict compilation for a single-language run.
