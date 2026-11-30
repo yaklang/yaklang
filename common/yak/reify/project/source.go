@@ -1,0 +1,90 @@
+package project
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/yaklang/yaklang/common/yak/reify"
+)
+
+// TextView is a rendered, optionally cached view such as pseudo-source.
+type TextView struct {
+	Function    Function `json:"function"`
+	View        string   `json:"view"`
+	Text        string   `json:"text"`
+	ParseMillis int64    `json:"parse_millis"`
+	CacheHit    bool     `json:"cache_hit"`
+}
+
+// ViewOption tunes a rendered view request.
+type ViewOption func(*viewConfig)
+
+type viewConfig struct {
+	forceRefresh bool
+}
+
+// WithForceRefresh bypasses a cached rendered view and renders it again.
+func WithForceRefresh() ViewOption {
+	return func(c *viewConfig) { c.forceRefresh = true }
+}
+
+// Source renders the pseudo-source for one function and caches it in the
+// project. The view is optional: the assembly and LowIR layers work without it,
+// and a version change drops it like every other derived layer.
+func (p *Project) Source(ctx context.Context, ref string, opts ...ViewOption) (*TextView, error) {
+	fn, err := p.ResolveFunction(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	cfg := viewConfig{}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	if cfg.forceRefresh {
+		if err := p.deleteView(ctx, fn.ID, "source", "default"); err != nil {
+			return nil, err
+		}
+	}
+	hit, err := p.hasLayer(ctx, fn.ID, LayerSource)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.ensure(ctx, fn, LayerSource); err != nil {
+		return nil, err
+	}
+	text, _, parseMillis, err := readDerivedView(ctx, p.read, fn.ID, p.options.analyzerVersion, "source", "default")
+	if err != nil {
+		return nil, err
+	}
+	return &TextView{Function: *fn, View: "source", Text: text, ParseMillis: parseMillis, CacheHit: hit}, nil
+}
+
+// SSAIR renders the SSA form for one function on demand. v1 does not persist
+// it: see docs/reify-project-store.md for why it is treated as a volatile view.
+func (p *Project) SSAIR(ctx context.Context, ref string) (*TextView, error) {
+	fn, err := p.ResolveFunction(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSource(p.binary.SourcePath, p.binary.SourceSize); err != nil {
+		return nil, err
+	}
+	result, err := reify.Lift(ctx, p.binary.SourcePath,
+		reify.WithAddress(fmt.Sprintf("0x%x", fn.Address), fmt.Sprintf("0x%x", fn.Size)),
+		reify.WithMode(reify.ModeSSAIR))
+	if err != nil {
+		return nil, fmt.Errorf("reify project: render SSAIR for %s: %w", fn.Name, err)
+	}
+	defer result.Close()
+	return &TextView{Function: *fn, View: "ssair", Text: result.SSAIR}, nil
+}
+
+func (p *Project) deleteView(ctx context.Context, functionID int64, view, optionsKey string) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	if _, err := p.write.ExecContext(ctx, `DELETE FROM derived_views WHERE function_id = ? AND view = ? AND options_key = ?`,
+		functionID, view, optionsKey); err != nil {
+		return fmt.Errorf("reify project: drop %s view: %w", view, err)
+	}
+	return nil
+}
