@@ -34,7 +34,11 @@ func (u *Undecodable) Flush(add func(code, message string)) {
 	if u.count == 1 {
 		unit = "word"
 	}
-	add("decode-error", fmt.Sprintf(
+	// A rejected word in a fixed-width ISA is a literal pool or a jump table,
+	// not a decoder failure: every encoding the decoder knows would produce a
+	// complete instruction. Report it as data so a directory scan does not
+	// count normal switch tables as parse errors.
+	add("data-in-code", fmt.Sprintf(
 		"%d %s at 0x%x are not instructions; the bytes are data inside the code region",
 		u.count, unit, u.start))
 	u.count = 0
