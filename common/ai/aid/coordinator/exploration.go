@@ -62,7 +62,7 @@ func configureExploration(loop *reactloops.ReActLoop) error {
 	wrapped.Description = "派发范围明确、相互独立的调查子 Agent；仅调查与保存共享证据，不执行正式计划。"
 	wrapped.NativeDescription = wrapped.Description
 	wrapped.Options = []aitool.ToolOption{aitool.WithStructArrayParam("dispatches", []aitool.PropertyOption{aitool.WithParam_Required(), aitool.WithParam_Description("独立调查问题；必须提供输入、边界、证据来源和交付标准。")}, nil,
-		requiredString("goal", "调查目标、明确边界及输入文件。"), aitool.WithStringParam("identifier", aitool.WithParam_Description("调查任务标识。")), aitool.WithStringParam("task_name", aitool.WithParam_Description("显示名称。")), aitool.WithStringParam("result_contract", aitool.WithParam_Description("需要的发现、证据引用及结论。")), aitool.WithStringParam("context_mode", aitool.WithParam_Description("fork 继承派发时的上下文；task_only 只读取显式任务书。"), aitool.WithParam_EnumString("fork", "task_only")),
+		requiredString("goal", "调查目标、明确边界及输入文件。"), aitool.WithStringParam("identifier", aitool.WithParam_Description("可选的内部调查任务标识，不用于界面展示。")), requiredString("task_name", "面向用户展示的简短自然语言调查标题（如「调查登录鉴权链路」），不要填写英文 identifier。"), aitool.WithStringParam("result_contract", aitool.WithParam_Description("需要的发现、证据引用及结论。")), aitool.WithStringParam("context_mode", aitool.WithParam_Description("fork 继承派发时的上下文；task_only 只读取显式任务书。"), aitool.WithParam_EnumString("fork", "task_only")),
 	)}
 	wrapped.NativeOptions = wrapped.Options
 	wrapped.FunctionCallAction = nil
