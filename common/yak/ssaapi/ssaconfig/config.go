@@ -12,6 +12,7 @@ type Config struct {
 	Mode           Mode                  `json:"Mode,omitempty"` // 配置模式，可以从 JSON 指定
 	BaseInfo       *BaseInfo             `json:"BaseInfo,omitempty"`
 	CodeSource     *CodeSourceInfo       `json:"CodeSource,omitempty"`
+	Frontend       *FrontendConfig       `json:"Frontend,omitempty"`
 	SSACompile     *SSACompileConfig     `json:"SSACompile,omitempty"`
 	SyntaxFlow     *SyntaxFlowConfig     `json:"SyntaxFlow,omitempty"`
 	SyntaxFlowScan *SyntaxFlowScanConfig `json:"SyntaxFlowScan,omitempty"`
@@ -75,6 +76,9 @@ func New(mode Mode, opts ...Option) (*Config, error) {
 		}
 	}
 	cfg.NormalizeCodeSourceKind()
+	if err := normalizeFrontendConfig(cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -122,7 +126,7 @@ func (c *Config) Update(options ...Option) error {
 		}
 	}
 	c.NormalizeCodeSourceKind()
-	return nil
+	return normalizeFrontendConfig(c)
 }
 
 // default factory functions - used by With... option helpers to create nested configs
@@ -301,6 +305,9 @@ func LoadConfigFromJSON(data []byte) (*Config, error) {
 	if err := normalizeConfigLanguage(&c); err != nil {
 		return nil, err
 	}
+	if err := normalizeFrontendConfig(&c); err != nil {
+		return nil, err
+	}
 	return &c, nil
 }
 
@@ -330,6 +337,9 @@ func WithConfigJson(jsonStr string) Option {
 		if err := normalizeConfigLanguage(&temp); err != nil {
 			return err
 		}
+		if err := normalizeFrontendConfig(&temp); err != nil {
+			return err
+		}
 		*c = temp
 		return nil
 	}
@@ -357,6 +367,9 @@ func WithJsonRawConfig(raw []byte) Option {
 			return err
 		}
 		if err := normalizeConfigLanguage(c); err != nil {
+			return err
+		}
+		if err := normalizeFrontendConfig(c); err != nil {
 			return err
 		}
 
