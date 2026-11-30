@@ -654,6 +654,9 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 	if offset, ok := vectorPrefixOffset(profile.Mode, code); ok {
 		decoded, err := decodeVector(profile.Mode, code[offset:], address)
 		if err != nil {
+			if errors.Is(err, errTruncatedVector) {
+				return instruction{}, 0, errIncompleteInstruction
+			}
 			return instruction{}, 0, err
 		}
 		decoded.size += offset

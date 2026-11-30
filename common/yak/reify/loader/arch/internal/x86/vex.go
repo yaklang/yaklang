@@ -1,11 +1,17 @@
 package x86
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
+
+// errTruncatedVector marks a VEX or EVEX encoding cut by the end of the
+// region. The caller turns it into an incomplete tail instead of a decode
+// error, exactly like a truncated legacy instruction.
+var errTruncatedVector = errors.New("truncated vector instruction")
 
 // vectorEncoding describes one VEX or EVEX encoded instruction.
 //
@@ -81,7 +87,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 	switch code[0] {
 	case 0xc5:
 		if len(code) < 2 {
-			return nil, fmt.Errorf("truncated VEX prefix")
+			return nil, fmt.Errorf("%w: VEX prefix", errTruncatedVector)
 		}
 		prefix = 2
 		mapID = 1
@@ -96,7 +102,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 		}
 	case 0xc4:
 		if len(code) < 3 {
-			return nil, fmt.Errorf("truncated VEX prefix")
+			return nil, fmt.Errorf("%w: VEX prefix", errTruncatedVector)
 		}
 		prefix = 3
 		mapID = int(code[1] & 0x1f)
@@ -115,7 +121,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 		}
 	case 0x62:
 		if len(code) < 4 {
-			return nil, fmt.Errorf("truncated EVEX prefix")
+			return nil, fmt.Errorf("%w: EVEX prefix", errTruncatedVector)
 		}
 		if mode != 64 {
 			return nil, fmt.Errorf("EVEX prefix outside 64-bit mode")
@@ -155,7 +161,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 	}
 	pos := prefix
 	if pos >= len(code) {
-		return nil, fmt.Errorf("truncated vector instruction")
+		return nil, fmt.Errorf("%w: opcode or ModRM", errTruncatedVector)
 	}
 	opcode := code[pos]
 	pos++
@@ -166,7 +172,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 		return encoding, nil
 	}
 	if pos >= len(code) {
-		return nil, fmt.Errorf("truncated vector instruction")
+		return nil, fmt.Errorf("%w: opcode or ModRM", errTruncatedVector)
 	}
 	modrm := code[pos]
 	pos++
@@ -175,7 +181,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 	rm := int(modrm&0x07) | rmExt
 	if mod != 3 && modrm&0x07 == 4 {
 		if pos >= len(code) {
-			return nil, fmt.Errorf("truncated SIB byte")
+			return nil, fmt.Errorf("%w: SIB byte", errTruncatedVector)
 		}
 		base := int(code[pos] & 0x07)
 		pos++
@@ -197,7 +203,7 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 		pos++
 	}
 	if pos > len(code) {
-		return nil, fmt.Errorf("truncated vector instruction")
+		return nil, fmt.Errorf("%w: opcode or ModRM", errTruncatedVector)
 	}
 	encoding.size = pos
 	encoding.store = vectorStore(mapID, opcode)

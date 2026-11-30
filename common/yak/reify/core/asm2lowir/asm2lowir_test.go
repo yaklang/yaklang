@@ -568,3 +568,50 @@ func TestFunctionSelectionAcceptsAtPrefixedAddress(t *testing.T) {
 		}
 	}
 }
+
+// errorBoundaryParser fails to decode the addresses in fail, which stands for a
+// guessed boundary that landed on a literal pool or jump table.
+type errorBoundaryParser struct {
+	stubParser
+	fail map[uint64]bool
+}
+
+func (p *errorBoundaryParser) Disassemble(_ context.Context, request core.ParseRequest) (*core.Disassembly, error) {
+	if p.fail[request.Address] {
+		return nil, fmtCommentError{address: request.Address}
+	}
+	return &core.Disassembly{Text: "nop\n", Instructions: 1}, nil
+}
+
+type fmtCommentError struct{ address uint64 }
+
+func (e fmtCommentError) Error() string {
+	return "no instruction decoded"
+}
+
+func TestDisassembleContinuesAfterUndecodableBoundary(t *testing.T) {
+	parser := &errorBoundaryParser{fail: map[uint64]bool{0x1000: true, 0x1008: true}}
+	artifact := testArtifact(t, parser)
+	boundaries := []core.FunctionBoundary{
+		{Address: 0x1000, Size: 4, Source: core.BoundaryCall},
+		{Address: 0x1004, Size: 4, Source: core.BoundarySymbol},
+		{Address: 0x1008, Size: 4, Source: core.BoundaryScan},
+	}
+	disassembly, err := disassembleRange(context.Background(), artifact, parser, settings(nil), boundaries, 0, len(boundaries))
+	if err != nil {
+		t.Fatalf("one undecodable boundary aborted the image: %v", err)
+	}
+	if disassembly.Instructions != 1 {
+		t.Fatalf("decoded %d boundaries, want the one that succeeds", disassembly.Instructions)
+	}
+	codes := map[string]int{}
+	for _, diagnostic := range disassembly.Diagnostics {
+		codes[diagnostic.Code]++
+	}
+	if codes["data-in-code"] != 2 {
+		t.Fatalf("guessed boundaries were not classified as data: %+v", disassembly.Diagnostics)
+	}
+	if codes["function-parse-error"] != 0 {
+		t.Fatalf("symbol boundary lost its parse error: %+v", disassembly.Diagnostics)
+	}
+}
