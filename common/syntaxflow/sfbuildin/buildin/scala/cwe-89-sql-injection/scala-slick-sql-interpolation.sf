@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala Slick SQL 字符串插值"
+	title_zh: "源码匹配：Scala Slick SQL 字符串插值"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-slick-sql-interpolation"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+Slick 的 `sql"..."` 和 `sqlu"..."` 可以用 `#$value` 把变量直接拼进 SQL 文本。拼接发生在数据库准备语句之前，变量中的引号、`OR 1=1`、分号或注释符都会被当成 SQL 语法。`overrideSql(s"...")` 用 Scala 字符串插值生成 SQL 文本，风险相同。
+
+Slick 的普通 `$value` 插值会变成绑定参数，不在本规则范围内；本规则只匹配会改变 SQL 结构的 `#$` 与 `s"..."`。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可以读取其他用户的记录、绕过登录条件、修改或删除表数据，部分数据库还允许通过扩展存储过程执行系统命令。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，匹配含 `#$` 的 `sql`/`sqlu` 字符串，以及 `overrideSql(s"...")`。不构建 SSA，注释和普通字符串里的相同文本也可能命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 把用户输入留在绑定参数里：`sql"select id from users where name = $name"`，不要写 `#$name`。
+- `overrideSql` 只传程序控制的完整字面量；需要拼接条件时，先把用户选择映射到白名单片段，值仍然走绑定参数。
+- 不要用字符串转义或黑名单代替参数绑定。
+- 对动态排序字段、表名这类无法绑定的部分，使用枚举映射到固定 SQL 片段。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89: Improper Neutralization of Special Elements used in an SQL Command](https://cwe.mitre.org/data/definitions/89.html)
+[Slick SQL 拼接说明](https://scala-slick.org/doc/3.3.3/sql.html#splicing-literal-values)
+REFERENCE
+	alert_num: 3
+	"file://bad.scala": <<<POS
+import slick.jdbc.H2Profile.api._
+
+object Bad {
+  def find(name: String, id: Int) = {
+    val query = sql"select ID, NAME from users where name = #$name".as[(Int, String)]
+    val delete = sqlu"delete from users where id = #$id"
+    val overrideQuery = query.overrideSql(s"select * from users where name = '$name'")
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import slick.jdbc.H2Profile.api._
+
+object Ok {
+  def find(name: String, id: Int) = {
+    val query = sql"select ID, NAME from users where name = $name".as[(Int, String)]
+    val delete = sqlu"delete from users where id = ?"
+    val overrideQuery = query.overrideSql("select * from users where name = 'fixed'")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)(?:\bsqlu?"[^"\n]*#\$)|(?:overrideSql\(\s*s"(?:[^"\\]|\\.)*\$)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala Slick SQL 字符串插值",
+	title_zh: "Scala Slick SQL 字符串插值",
+	message: "SQL 文本用 #$ 或 s\"...\" 拼接变量，存在 SQL 注入风险。",
+	risk: "sql-injection",
+}

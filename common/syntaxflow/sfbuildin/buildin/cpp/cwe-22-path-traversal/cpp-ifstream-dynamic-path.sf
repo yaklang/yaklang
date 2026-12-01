@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 文件流使用动态路径"
+	title_zh: "源码匹配：C++ 文件流使用动态路径"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-ifstream-dynamic-path"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+检测到以标识符或函数调用作为构造参数的 `std::ifstream`、`std::ofstream` 或 `std::fstream`。文件流会直接按传入路径打开文件，不对 `..`、绝对路径或符号链接做限制；路径来自请求参数时会形成任意文件读取或写入。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以读取配置文件、私钥、`/etc/passwd` 等敏感文件；写入场景可以覆盖程序文件或计划任务，进一步执行代码。
+
+### 检测方式
+源码模式正则匹配 `std::ifstream`/`ofstream`/`fstream` 的构造参数以标识符开头的写法。`std::ifstream input("/etc/app/config.ini")` 这类字面量路径不会命中。命中只说明路径在运行时决定，仍需确认它是否来自外部输入，以及是否经过规范化与白名单校验。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要把外部输入直接传给文件流。先把路径规范化，再校验它位于允许的根目录内：
+
+```cpp
+std::filesystem::path safe_path = std::filesystem::weakly_canonical(base_dir / user_path);
+if (safe_path.string().rfind(base_dir.string(), 0) != 0) {
+    throw std::invalid_argument("path escapes base directory");
+}
+std::ifstream input(safe_path);
+```
+
+更稳妥的做法是只接受固定的文件 ID 或白名单键，由服务端映射到真实路径，避免让客户端控制路径字符串。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[std::basic_ifstream](https://en.cppreference.com/w/cpp/io/basic_ifstream)
+REFERENCE
+	alert_num: 1
+	"file://stream_path.cpp": <<<POS
+#include <fstream>
+#include <string>
+
+void read_document(const std::string& user_path) {
+    std::ifstream input(user_path);
+}
+POS
+	"safefile://stream_path_safe.cpp": <<<NEG
+#include <fstream>
+
+void read_config() {
+    std::ifstream input("/etc/app/config.ini");
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bstd\s*::\s*(?:ifstream|ofstream|fstream)\s+[A-Za-z_]\w*\s*\(\s*[A-Za-z_][^;\n]*/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: file stream opened with dynamic path",
+	title_zh: "C++：文件流使用动态路径",
+	message: "检测到文件流以运行时路径构造，请确认路径是否经过规范化与白名单校验。",
+	risk: "path-traversal",
+}

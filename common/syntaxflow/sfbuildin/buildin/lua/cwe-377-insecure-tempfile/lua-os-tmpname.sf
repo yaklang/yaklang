@@ -1,0 +1,66 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua os.tmpname 可预测临时文件"
+	title_zh: "结构匹配：Lua os.tmpname 可预测临时文件"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-os-tmpname"
+	risk: "symlink-toctou"
+	cwe: "CWE-377"
+	desc: <<<DESC
+### 规则说明
+`os.tmpname` 只返回一个当前不存在的临时文件名，不会创建或占用该文件。调用返回后到业务真正
+创建文件之间有一段空窗，其他本地用户可以先创建同名文件或符号链接，把后续写入引向任意路径。
+临时目录可写且名称可预测时，这个空窗可被反复利用。
+
+### 风险类型
+symlink-toctou
+
+### 影响
+攻击者可抢占临时路径，让高权限进程覆盖任意文件、读取其他用户的临时数据，或在校验与使用之间
+替换文件内容，造成权限提升或数据破坏。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上匹配无参数的 `os.tmpname` 调用。`io.tmpfile` 这类
+由运行时创建并返回已打开句柄的接口不在匹配范围内。注释和字符串字面量不会参与匹配。
+
+### 参考
+- [CWE-377：不安全的临时文件](https://cwe.mitre.org/data/definitions/377.html)
+- [Lua 5.4 手册：os.tmpname](https://www.lua.org/manual/5.4/manual.html#pdf-os.tmpname)
+- [CWE-367：检查时间与使用时间竞争条件（TOCTOU）](https://cwe.mitre.org/data/definitions/367.html)
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 改用 `io.tmpfile` 或在打开时使用 `O_CREAT|O_EXCL` 的接口，让创建和占用成为同一步操作。
+- 必须使用路径时，把临时文件创建在只有当前用户可写的目录，并立即以排他方式创建。
+- 创建后校验文件属主和权限，不要跟随符号链接。
+- 不要用时间戳、进程号或 `os.tmpname` 拼接可预测的文件名。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-377](https://cwe.mitre.org/data/definitions/377.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local path = os.tmpname()
+local f = io.open(path, "w")
+f:write("job output")
+f:close()
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local f = io.tmpfile()
+f:write("job output")
+f:close()
+local path = "/var/lib/app/state.db"
+SAFE
+)
+
+os.tmpname?() as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua os.tmpname 可预测临时文件",
+	title_zh: "Lua os.tmpname 可预测临时文件",
+	message: "os.tmpname 只返回文件名而不创建文件，存在符号链接与 TOCTOU 风险。",
+	risk: "symlink-toctou",
+}

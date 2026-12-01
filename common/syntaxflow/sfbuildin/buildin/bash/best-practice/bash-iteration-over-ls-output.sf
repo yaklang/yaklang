@@ -1,0 +1,65 @@
+desc(
+	mode: "ssa"
+	language: "bash"
+	title: "Bash: iteration over ls command output"
+	title_zh: "Bash：遍历 ls 命令输出"
+	type: audit
+	level: "low"
+	rule_id: "bash-iteration-over-ls-output"
+	risk: "best-practice"
+	desc: <<<DESC
+### 说明
+`for f in $(ls dir)` 会先让 `ls` 输出按 IFS 拆分，再让每个结果参与路径名展开。
+文件名中的空格、换行、通配符或前导 `-` 都会改变循环实际拿到的条目，攻击者
+可以通过构造文件名影响循环体执行的命令参数。
+
+### 风险类型
+编码规范（best-practice）
+
+### 影响
+遍历 `ls` 输出时，文件名中的空白和通配符会被再次拆分或展开，可能造成参数
+注入、漏处理文件或处理到非预期路径。
+
+### 检测方式
+Bash 语法解析：定位 `ls` 命令，检查其输出是否先经过未加引号的命令替换分词
+（`@bash.cmd-fields`），再进入 `for` 循环的迭代器。直接使用 glob（`dir/*`）、
+`find -print0` 或把 `ls` 输出保存到变量后再处理不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+直接遍历 glob：`for f in dir/*; do ...; done`。需要处理任意文件名时改用
+`find dir -print0` 配合 `while IFS= read -r -d '' f`，不要遍历 `ls` 输出。
+SOLUTION
+	reference: <<<REFERENCE
+[SC2045](https://github.com/koalaman/shellcheck/wiki/SC2045)
+REFERENCE
+	alert_min: 1
+	"file://pos.sh": <<<POS
+for f in $(ls dir); do
+  echo "$f"
+done
+POS
+	"safefile://neg.sh": <<<NEG
+for f in dir/*; do
+  echo "$f"
+done
+files=$(ls dir)
+printf '%s\n' "$files"
+ls -la dir
+for f in "$(ls dir)"; do
+  echo "$f"
+done
+NEG
+)
+
+ls(* as $argv) as $ls
+$ls -> *?{have: /@bash\.cmd-fields/} as $words
+$words -> *?{opcode: next} as $hit
+
+alert $hit for {
+	level: "low",
+	title: "Bash: iteration over ls command output",
+	title_zh: "Bash：遍历 ls 命令输出",
+	message: "检测到遍历 ls 命令输出，请改用 glob 或 find -print0。",
+	risk: "best-practice",
+}

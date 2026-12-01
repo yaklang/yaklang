@@ -1,0 +1,68 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua os.execute/io.popen 动态命令执行"
+	title_zh: "结构匹配：Lua os.execute/io.popen 动态命令执行"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-dynamic-command-execution"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+`os.execute` 和 `io.popen` 把字符串交给系统 shell 执行。命令字符串只要由运行时数据拼出
+（环境变量、请求参数、文件名、函数形参等），攻击者就能用 `;`、`|`、`&&`、`$()` 或反引号
+改变命令结构，执行任意程序。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可在服务进程权限下执行任意 shell 命令，读取配置和凭据、写入文件或横向移动。
+`io.popen` 还会把子进程输出交回 Lua，常被用于回显或外带数据。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按调用名和第一个实参位置过滤：只保留
+`os.execute` 与 `io.popen` 第一个实参不是常量的调用。常量命令（例如 `os.execute("id")`）
+和由常量赋值得到的局部变量不会告警。注释和字符串字面量不会参与匹配。
+
+### 参考
+- [CWE-78：操作系统命令中使用的特殊元素转义处理不恰当](https://cwe.mitre.org/data/definitions/78.html)
+- [Lua 5.4 手册：os.execute](https://www.lua.org/manual/5.4/manual.html#pdf-os.execute)
+- [Lua 5.4 手册：io.popen](https://www.lua.org/manual/5.4/manual.html#pdf-io.popen)
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 不要经过 shell 执行外部命令。把参数拆成数组交给 `posix.spawn` 一类不经过 shell 的接口。
+- 必须使用 `os.execute` 时，只接受严格允许列表中的固定命令，参数单独校验。
+- 不要依赖对 shell 元字符做转义；编码、变量展开和不同 shell 方言会让转义失效。
+- 对外部输入的文件名、主机名等先做白名单校验，再拼进命令。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<UNSAFE
+local report = os.getenv("REPORT_NAME")
+os.execute("tar -czf /var/backups/" .. report .. ".tgz /srv/data")
+local cmd = os.getenv("HEALTH_CMD")
+local pipe = io.popen(cmd, "r")
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+os.execute("tar -czf /var/backups/data.tgz /srv/data")
+local fixed = "id -un"
+os.execute(fixed)
+local pipe = io.popen("date -u", "r")
+SAFE
+)
+
+os.execute?(*?{!opcode: const},) as $hit
+io.popen?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua 动态命令执行",
+	title_zh: "Lua 动态命令执行",
+	message: "os.execute/io.popen 的命令字符串由运行时数据拼出，请确认是否经过严格校验。",
+	risk: "command-injection",
+}

@@ -1,0 +1,78 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua debug 库与函数环境沙箱逃逸"
+	title_zh: "结构匹配：Lua debug 库与函数环境沙箱逃逸"
+	type: audit
+	level: "middle"
+	rule_id: "lua-debug-sandbox-escape"
+	risk: "security-misconfiguration"
+	cwe: "CWE-489"
+	desc: <<<DESC
+### 规则说明
+Lua 的 `debug` 库可以读写其他函数的局部变量、上值和注册表，`setfenv`/`getfenv` 可以替换或读取
+函数运行环境。这些接口常被沙箱逃逸载荷使用：先拿到 `debug.getregistry` 或 `debug.getupvalue`，
+再改写 `_LOADED`、元表或宿主函数的上值，从而突破只读环境限制。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+受限脚本可以逃逸沙箱、访问宿主全局变量、篡改加载器或替换校验函数，最终执行任意代码。
+如果调试接口暴露给不可信脚本或远程输入，影响等同代码执行。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上匹配调试与函数环境操作的调用名：
+`debug.sethook`、`debug.getupvalue`、`debug.setupvalue`、`debug.getlocal`、`debug.setlocal`、
+`debug.setmetatable`、`debug.getregistry`、`setfenv` 和 `getfenv`。`setfenv` 只在第一个实参
+不是常量时命中，模块隔离常用的 `setfenv(1, env)` 不告警。
+只读的 `debug.getinfo`、`debug.traceback` 不在匹配范围内。注释和字符串字面量不会参与匹配。
+
+### 参考
+- [CWE-489：遗留调试代码](https://cwe.mitre.org/data/definitions/489.html)
+- [Lua 5.4 手册：debug 库](https://www.lua.org/manual/5.4/manual.html#6.10)
+- [Lua 5.1 手册：setfenv](https://www.lua.org/manual/5.1/manual.html#pdf-setfenv)
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 在沙箱中删除或替换 `debug`、`setfenv`、`getfenv`，只暴露业务需要的 API。
+- 需要调试能力时，把调试接口限制在独立的管理进程或构建期工具中，不随业务脚本加载。
+- 不要依赖全局环境只读来实现隔离；用独立进程、低权限用户和操作系统限制兜底。
+- 审计第三方脚本中的 `debug.getregistry`、`debug.setupvalue` 等调用。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-489](https://cwe.mitre.org/data/definitions/489.html)
+REFERENCE
+	alert_num: 3
+	"file://bad.lua": <<<UNSAFE
+local function install(env, fn)
+    debug.sethook(fn, "c")
+    debug.getregistry()._LOADED = nil
+    setfenv(fn, env)
+end
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local function describe()
+    local info = debug.getinfo(1, "l")
+    return debug.traceback("at " .. tostring(info.short_src))
+end
+SAFE
+)
+
+debug.sethook?(*) as $hit
+debug.getupvalue?(*) as $hit
+debug.setupvalue?(*) as $hit
+debug.getlocal?(*) as $hit
+debug.setlocal?(*) as $hit
+debug.setmetatable?(*) as $hit
+debug.getregistry?() as $hit
+setfenv?(*?{!opcode: const},) as $hit
+getfenv?(*) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua 调试接口或函数环境操作",
+	title_zh: "Lua 调试接口或函数环境操作",
+	message: "检测到 debug 库或 setfenv/getfenv 调用，请确认脚本无法借此逃逸沙箱。",
+	risk: "security-misconfiguration",
+}

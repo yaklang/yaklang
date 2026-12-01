@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 可预测的临时文件路径"
+	title_zh: "源码匹配：Rust 可预测的临时文件路径"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-predictable-temp-file"
+	risk: "symlink-toctou"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::env::temp_dir()` 直接拼接固定字符串作为文件名。临时目录通常
+由多个用户或进程共享，固定的路径可以被提前创建为符号链接或以其他方式
+抢占，导致写入越界或覆盖任意文件。
+
+### 风险类型
+symlink-toctou
+
+### 影响
+攻击者可以在检查与使用之间替换临时文件（TOCTOU），读取或篡改敏感数据，
+或通过符号链接覆盖目标进程有权限写入的文件。
+
+### 检测方式
+源码模式正则匹配 `env::temp_dir().join("...")` 或 `.push("...")` 的字面量
+路径；使用 `format!`、随机数或 `tempfile` crate 生成唯一名称的用法不会告警。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `tempfile` crate 的 `NamedTempFile`、`tempdir()` 或
+`Builder::new().tempfile()` 安全创建临时文件，由操作系统负责原子地分配
+唯一名称与权限。不要手工拼接固定路径。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-377](https://cwe.mitre.org/data/definitions/377.html)
+[CWE-367](https://cwe.mitre.org/data/definitions/367.html)
+[std::env::temp_dir](https://doc.rust-lang.org/std/env/fn.temp_dir.html)
+REFERENCE
+	alert_min: 1
+	"file://temp.rs": <<<POS
+use std::fs::File;
+use std::env;
+
+fn create() {
+    let path = std::env::temp_dir().join("app-cache.lock");
+    let file = File::create(path);
+}
+POS
+	"safefile://temp_safe.rs": <<<NEG
+use std::fs::File;
+use std::env;
+
+fn create() {
+    let path = std::env::temp_dir().join(format!("app-{}.lock", std::process::id()));
+    let file = File::create(path);
+}
+
+fn temp_dir_only() {
+    let dir = std::env::temp_dir();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\benv::temp_dir\(\)\s*\.(?:join|push)\(\s*"/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: predictable temporary file path",
+	title_zh: "Rust：可预测的临时文件路径",
+	message: "检测到 temp_dir() 拼接固定文件名，请改用 tempfile 等安全创建方式。",
+	risk: "symlink-toctou",
+}

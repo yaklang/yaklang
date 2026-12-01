@@ -1,0 +1,62 @@
+desc(
+	mode: "source"
+	language: "bash"
+	title: "Bash: global IFS assignment"
+	title_zh: "Bash：全局修改 IFS"
+	type: audit
+	level: "low"
+	rule_id: "bash-ifs-tampering"
+	risk: "unsafe-shell-expansion"
+	desc: <<<DESC
+### 规则说明
+`IFS` 决定未加引号的变量展开和命令替换如何分词。在脚本范围内直接赋值
+`IFS=...` 会改变后续所有未加引号展开的切分规则；如果脚本又处理外部输入，
+原本应当保持完整的字段可能被拆成多个参数，从而把额外参数注入下游命令。
+
+`IFS=, read -a values` 这类命令前缀赋值只对当前命令生效，不会影响后续语句，
+因此不在本规则范围内。
+
+### 风险类型
+不安全的 Shell 展开（unsafe-shell-expansion）
+
+### 影响
+全局修改 IFS 会削弱后续参数展开的边界控制，可能导致参数注入或命令注入。
+
+### 检测方式
+源码模式正则匹配：定位行首（允许 `export` 前缀）的 `IFS=` 赋值，并要求赋值
+语句在行尾结束或用 `;`、`&&`、`||` 分隔。命令前缀形式（`IFS=... cmd`）不会命中；
+赋空值（`IFS=`、`IFS=""`）属于加固写法，也不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要全局修改 `IFS`。需要按特定分隔符读取时，把赋值限制在单条命令前：
+`IFS=, read -a values`；或改用 `cut`、`awk` 等工具拆分字段。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-20](https://cwe.mitre.org/data/definitions/20.html)
+REFERENCE
+	alert_min: 1
+	"file://pos.sh": <<<POS
+IFS=,
+IFS=$'\n'
+export IFS=": "
+IFS=':' # path separator
+IFS=$(printf ',')
+POS
+	"safefile://neg.sh": <<<NEG
+IFS=, read -a values
+IFS=": " command --flag
+local IFS=,
+value=IFS=,
+NEG
+)
+
+${/\.(sh|bash|zsh|ksh)$/}.pattern_regex(/(?m)^[ \t]*(?:export[ \t]+)?IFS=(?:"[^"\n]+"|'[^'\n]+'|\$'[^'\n]+'|\$\([^)\n]*\)|[^ \t;'"$\\]+)[ \t]*(?:(?:;|&&|\|\|).*|#.*)?$/) as $hit
+
+alert $hit for {
+	level: "low",
+	title: "Bash: global IFS assignment",
+	title_zh: "Bash：全局修改 IFS",
+	message: "检测到全局修改 IFS，后续未加引号的展开可能被异常拆分。",
+	risk: "unsafe-shell-expansion",
+}

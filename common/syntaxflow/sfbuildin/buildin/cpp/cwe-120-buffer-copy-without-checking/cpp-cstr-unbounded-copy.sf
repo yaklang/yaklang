@@ -1,0 +1,76 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ std::string::c_str() 无界拷贝"
+	title_zh: "源码匹配：C++ std::string::c_str() 无界拷贝"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-cstr-unbounded-copy"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `strcpy` 或 `strcat` 把 `std::string::c_str()` 返回的缓冲区拷贝进目标缓冲区。`c_str()` 只保证返回以 NUL 结尾的视图，不携带长度，`strcpy`/`strcat` 也不会检查目标容量；源字符串长度由 `std::string` 的内容决定，可以超过目标数组。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+超长字符串会覆盖栈或堆上的相邻数据，导致进程崩溃；攻击者可以用受控内容覆盖返回地址、函数指针或相邻对象，进而执行任意代码或提升权限。
+
+### 检测方式
+源码模式正则匹配 `strcpy`/`strcat` 的第二个实参以 `.c_str()` 结尾的调用。`strncpy`、`strncat`、`snprintf` 等带长度参数的接口不会命中；`strcpy(buffer, "constant")` 这类源为字面量的调用也不会命中。命中说明使用了无界拷贝，仍需确认目标缓冲区是否足够容纳运行时字符串。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要把 `c_str()` 直接交给无界拷贝函数。C++ 优先保持 `std::string` 或 `std::vector<char>` 的所有权：
+
+```cpp
+std::string copy = user_input;
+```
+
+必须写入固定缓冲区时，使用带长度检查的接口，并确保长度包含结尾 NUL：
+
+```cpp
+char buffer[64];
+if (user_input.size() + 1 <= sizeof(buffer)) {
+    std::memcpy(buffer, user_input.c_str(), user_input.size() + 1);
+}
+```
+
+或使用 `snprintf(buffer, sizeof(buffer), "%s", user_input.c_str())`，并检查返回值是否被截断。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[std::string::c_str](https://en.cppreference.com/w/cpp/string/basic_string/c_str)
+REFERENCE
+	alert_num: 1
+	"file://cstr_copy.cpp": <<<POS
+#include <cstring>
+#include <string>
+
+void copy_name(const std::string& user_name) {
+    char buffer[32];
+    strcpy(buffer, user_name.c_str());
+}
+POS
+	"safefile://cstr_copy_safe.cpp": <<<NEG
+#include <cstring>
+#include <string>
+
+void copy_name(const std::string& user_name) {
+    char buffer[32];
+    strncpy(buffer, user_name.c_str(), sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = '\0';
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:strcpy|strcat)\s*\(\s*[^,\n]+,\s*[^,\n]*\.c_str\s*\(\s*\)\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: unbounded copy from std::string::c_str()",
+	title_zh: "C++：从 c_str() 进行无界拷贝",
+	message: "检测到 strcpy/strcat 拷贝 c_str() 的内容，请确认目标缓冲区容量是否足够。",
+	risk: "buffer-overflow",
+}
