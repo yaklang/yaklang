@@ -23,7 +23,9 @@ func Biulder() *SSABuilder {
 
 func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
-		PreHandlerBase: ssa.NewPreHandlerBase(),
+		// InjectBuiltinSymbols makes print/len/die/make/... resolve while
+		// compiling a standalone .yak file, before any file is built.
+		PreHandlerBase: ssa.NewPreHandlerBase(InjectBuiltinSymbols),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigShouldBuild(func(filename string) bool {
