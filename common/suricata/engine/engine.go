@@ -86,6 +86,7 @@ type StatefulEngine struct {
 	udpIndex      map[udpTupleKey]FlowKey
 	udpGeneration atomic.Uint64
 	udpTimeout    time.Duration
+	nextUDPExpiry time.Time // protected by flowsMu
 
 	events                 atomic.Uint64
 	packetEvents           atomic.Uint64
@@ -217,8 +218,7 @@ func (e *StatefulEngine) Handle(event InspectionEvent) Result {
 	if e == nil || e.closed.Load() {
 		return Result{}
 	}
-	e.events.Add(1)
-	if e.events.Load()%1024 == 0 {
+	if e.events.Add(1)%1024 == 0 && event.View != ViewFlowCreated && event.View != ViewFlowClosed {
 		e.cleanupUDPFlows(eventTime(event))
 		_, _ = e.store.Cleanup(eventTime(event))
 	}
@@ -357,6 +357,9 @@ func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
 	e.flowsMu.Lock()
 	if e.flows[event.Flow.Key] == flow {
 		delete(e.flows, event.Flow.Key)
+		if flow != nil {
+			e.streamBytes -= int64(len(flow.stream[0]) + len(flow.stream[1]))
+		}
 	}
 	e.tombstones[event.Flow.Key] = struct{}{}
 	e.tombstoneOrder = append(e.tombstoneOrder, event.Flow.Key)
@@ -365,9 +368,6 @@ func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
 		e.tombstoneOrder = e.tombstoneOrder[1:]
 		delete(e.tombstones, oldest)
 	}
-	if flow != nil {
-		e.streamBytes -= int64(len(flow.stream[0]) + len(flow.stream[1]))
-	}
 	e.flowsMu.Unlock()
 	if key, err := stateFlowKey(e.epoch, event.Flow); err == nil {
 		_, _ = e.store.DeleteFlow(key)
@@ -375,12 +375,10 @@ func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
 	return Result{}
 }
 
-func (e *StatefulEngine) releaseFlowStreams(flow *flowRuntime) {
-	if flow == nil {
-		return
-	}
-	released := len(flow.stream[0]) + len(flow.stream[1])
-	flow.stream[0], flow.stream[1] = nil, nil
+func (e *StatefulEngine) releaseFlowStream(flow *flowRuntime, direction int) {
+	released := len(flow.stream[direction])
+	flow.stream[direction] = nil
+	flow.tcpLiterals[direction] = tcpLiteralCandidates{}
 	e.flowsMu.Lock()
 	e.streamBytes -= int64(released)
 	if e.streamBytes < 0 {
@@ -394,7 +392,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 	if event.View == ViewNormalizedPacket {
 		populatePacketEndpoints(&event)
 	}
-	flow := e.flow(event.Flow.Key, event.Flow.Key.Generation != 0)
+	flow := e.flow(event.Flow.Key, event.Flow.Key.Generation != 0 && event.Flow.IPProtocol != uint8(layers.IPProtocolUDP))
 	if flow != nil {
 		flow.mu.Lock()
 		if flow.closed {
@@ -438,9 +436,12 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 				e.diagnostic(&result, event, nil, "invalid-direction", "stream event has an invalid direction")
 				return result
 			}
+			if flow.streamOverflow[event.Direction] {
+				return result
+			}
 			if len(flow.stream[event.Direction])+len(event.Payload) > e.maxStreamBytes {
 				flow.streamOverflow[event.Direction] = true
-				e.releaseFlowStreams(flow)
+				e.releaseFlowStream(flow, event.Direction)
 				e.diagnostic(&result, event, nil, "stream-limit", "stream buffer capacity exceeded")
 				return result
 			}
@@ -448,7 +449,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 			if e.streamBytes+int64(len(event.Payload)) > e.maxTotalStreamBytes {
 				e.flowsMu.Unlock()
 				flow.streamOverflow[event.Direction] = true
-				e.releaseFlowStreams(flow)
+				e.releaseFlowStream(flow, event.Direction)
 				e.diagnostic(&result, event, nil, "stream-global-limit", "global stream buffer capacity exceeded")
 				return result
 			}
@@ -645,7 +646,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 	// Advance the per-direction HTTP message cursor only after every HTTP rule
 	// has seen this message. Incomplete messages stay at the same offset until
 	// more stream bytes arrive.
-	if event.View == ViewStream && flow != nil && len(httpPayload) > 0 {
+	if event.View == ViewStream && flow != nil && match.LooksLikeHTTP(httpPayload) {
 		if length, complete := match.HTTPMessageLength(httpPayload); complete && length > 0 {
 			flow.httpNextOffset[event.Direction] = httpOffset + length
 		}

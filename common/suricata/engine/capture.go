@@ -72,6 +72,9 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The engine accounts for physical events by timestamp. Its rules use
+	// decoded packet and stream views.
+	adapter.physicalMetadataOnly = true
 	parts := adapter.Options()
 	option := func(config *pcaputil.CaptureConfig) error {
 		for _, part := range parts {

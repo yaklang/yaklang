@@ -160,6 +160,29 @@ func TestGlobalStreamBudgetAndFlowCapacity(t *testing.T) {
 	require.Equal(t, "flow-unavailable", result.Diagnostics[0].Kind)
 }
 
+func TestStreamLimitReleasesOnlyTheAffectedDirection(t *testing.T) {
+	engine, err := NewStatefulEngine(nil, Config{MaxStreamBytes: 4, MaxTotalStreamBytes: 8})
+	require.NoError(t, err)
+	defer engine.Close()
+	flow := testFlowSnapshot(10)
+	engine.Handle(InspectionEvent{View: ViewFlowCreated, Flow: flow})
+
+	engine.Handle(InspectionEvent{View: ViewStream, Flow: flow, Direction: 1, Payload: []byte{1, 2, 3}})
+	engine.Handle(InspectionEvent{View: ViewStream, Flow: flow, Direction: 0, Payload: []byte{4, 5, 6, 7}})
+	limited := engine.Handle(InspectionEvent{View: ViewStream, Flow: flow, Direction: 0, Payload: []byte{8}})
+	require.Len(t, limited.Diagnostics, 1)
+	require.Equal(t, "stream-limit", limited.Diagnostics[0].Kind)
+
+	engine.Handle(InspectionEvent{View: ViewStream, Flow: flow, Direction: 0, Payload: []byte{9, 10}})
+	engine.Handle(InspectionEvent{View: ViewStream, Flow: flow, Direction: 1, Payload: []byte{11}})
+	runtime := engine.flow(flow.Key, false)
+	require.Empty(t, runtime.stream[0])
+	require.Equal(t, []byte{1, 2, 3, 11}, runtime.stream[1])
+	require.EqualValues(t, 4, engine.streamBytes)
+	engine.Handle(InspectionEvent{View: ViewFlowClosed, Flow: flow})
+	require.Zero(t, engine.streamBytes)
+}
+
 func TestAdapterJoinOrderCompactsAfterSuccessfulJoins(t *testing.T) {
 	adapter, err := NewPcapAdapter(4, func(InspectionEvent) {})
 	require.NoError(t, err)
@@ -208,6 +231,25 @@ func TestConcurrentCloseAndStreamDoesNotDeadlock(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("concurrent close and stream deadlocked")
+	}
+}
+
+func TestUDPCleanupDoesNotWaitForTCPFlow(t *testing.T) {
+	engine, err := NewStatefulEngine(nil, Config{})
+	require.NoError(t, err)
+	defer engine.Close()
+	flow := engine.flow(testFlowSnapshot(11).Key, true)
+	flow.mu.Lock()
+	defer flow.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		engine.cleanupUDPFlows(time.Unix(1, 0))
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("UDP cleanup waited for a TCP flow lock")
 	}
 }
 

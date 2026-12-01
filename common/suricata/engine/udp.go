@@ -93,6 +93,14 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) InspectionEvent {
 		e.flows[key] = flow
 		e.udpIndex[tuple] = key
 	}
+	if now.After(flow.lastSeen) {
+		flow.lastSeen = now
+		expiresAt := now.Add(e.udpTimeout)
+		if e.nextUDPExpiry.IsZero() || expiresAt.Before(e.nextUDPExpiry) {
+			e.nextUDPExpiry = expiresAt
+		}
+	}
+	e.flowsMu.Unlock()
 
 	direction := 0
 	if src == flow.snapshot.Second.Address && srcPort == flow.snapshot.Second.Port &&
@@ -100,12 +108,12 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) InspectionEvent {
 		direction = 1
 	}
 	flow.mu.Lock()
-	flow.observeUDP(direction, now)
-	snapshot := flow.snapshot
+	if !flow.closed {
+		flow.observeUDP(direction)
+	}
 	flow.mu.Unlock()
-	e.flowsMu.Unlock()
 
-	event.Flow = snapshot
+	event.Flow = flow.snapshot
 	event.Direction = direction
 	return event
 }
@@ -131,32 +139,49 @@ func eventUDPDomain(event InspectionEvent) pcaputil.CaptureDomain {
 
 // cleanupUDPFlows removes idle UDP pseudo-flows and their state-store entries.
 func (e *StatefulEngine) cleanupUDPFlows(now time.Time) {
+	cutoff := now.Add(-e.udpTimeout)
 	e.flowsMu.Lock()
-	var expired []FlowSnapshot
-	for key, flow := range e.flows {
-		flow.mu.Lock()
-		transport := flow.transport
-		lastSeen := flow.lastSeen
-		snapshot := flow.snapshot
-		flow.mu.Unlock()
-		if transport != uint8(layers.IPProtocolUDP) {
+	if e.nextUDPExpiry.IsZero() || !now.After(e.nextUDPExpiry) {
+		e.flowsMu.Unlock()
+		return
+	}
+	e.nextUDPExpiry = time.Time{}
+	var expired []*flowRuntime
+	for _, key := range e.udpIndex {
+		flow := e.flows[key]
+		if flow == nil || flow.lastSeen.IsZero() {
 			continue
 		}
-		if lastSeen.IsZero() || now.Before(lastSeen) || now.Sub(lastSeen) <= e.udpTimeout {
+		if flow.lastSeen.Before(cutoff) {
+			expired = append(expired, flow)
 			continue
 		}
-		if e.flows[key] != flow {
-			continue
+		expiresAt := flow.lastSeen.Add(e.udpTimeout)
+		if e.nextUDPExpiry.IsZero() || expiresAt.Before(e.nextUDPExpiry) {
+			e.nextUDPExpiry = expiresAt
 		}
-		delete(e.flows, key)
-		if e.udpIndex[flow.udpTuple] == key {
-			delete(e.udpIndex, flow.udpTuple)
-		}
-		expired = append(expired, snapshot)
 	}
 	e.flowsMu.Unlock()
 
-	for _, snapshot := range expired {
+	for _, flow := range expired {
+		// Stream inspection and flow closure acquire locks in this order.
+		// Recheck the deadline after taking both locks for retirement.
+		flow.mu.Lock()
+		snapshot := flow.snapshot
+		e.flowsMu.Lock()
+		retire := e.flows[snapshot.Key] == flow && flow.lastSeen.Before(cutoff)
+		if retire {
+			flow.closed = true
+			delete(e.flows, snapshot.Key)
+			if e.udpIndex[flow.udpTuple] == snapshot.Key {
+				delete(e.udpIndex, flow.udpTuple)
+			}
+		}
+		e.flowsMu.Unlock()
+		flow.mu.Unlock()
+		if !retire {
+			continue
+		}
 		if key, err := stateFlowKey(e.epoch, snapshot); err == nil {
 			_, _ = e.store.DeleteFlow(key)
 		}

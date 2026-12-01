@@ -125,12 +125,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			return nil
 		}
 		jumpPosition, hasJump := c.takeJumpCursor(mdf)
-		indexes := bytesIndexAll(buffer, r.Content, r.Nocase)
-		if hasJump && offset == nil && distance == nil {
-			indexes = slices.DeleteFunc(indexes, func(match data.Matched) bool {
-				return match.Pos < jumpPosition
-			})
-		}
+		useJump := hasJump && offset == nil && distance == nil
 
 		negate := r.Negative
 		if negate {
@@ -141,55 +136,54 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			}()
 		}
 
+		if r.StartsWith || r.EndsWith {
+			position := 0
+			if r.StartsWith {
+				if useJump {
+					position = jumpPosition
+				}
+			} else {
+				position = len(buffer) - len(r.Content)
+				if depth != nil {
+					position = *depth - len(r.Content)
+				}
+			}
+			if !c.Must(position >= 0 && position <= len(buffer)-len(r.Content) && (!useJump || position >= jumpPosition)) {
+				return nil
+			}
+			value := buffer[position : position+len(r.Content)]
+			matches := bytes.Equal(value, r.Content)
+			if r.Nocase {
+				matches = equalFoldASCII(value, r.Content)
+			}
+			if c.Must(matches) {
+				c.SetPrevMatched(mdf, []data.Matched{{Pos: position, Len: len(r.Content)}})
+			}
+			return nil
+		}
+
+		left, right := 0, len(buffer)
+		if offset != nil {
+			left = *offset
+		}
+		if !c.Must(left >= 0 && left <= right) {
+			return nil
+		}
+		if depth != nil {
+			right = left + min(*depth, right-left)
+		}
+		if useJump {
+			left = max(left, jumpPosition)
+		}
+		if !c.Must(left <= right) {
+			return nil
+		}
+		indexes := bytesIndexAll(buffer[left:right], r.Content, r.Nocase)
 		if !c.Must(len(indexes) > 0) {
 			return nil
 		}
-
-		if r.StartsWith {
-			expectedStart := 0
-			if hasJump && offset == nil && distance == nil {
-				expectedStart = jumpPosition
-			}
-			if !c.Must(indexes[0].Pos == expectedStart) {
-				return nil
-			}
-			c.SetPrevMatched(mdf, []data.Matched{indexes[0]})
-			return nil
-		}
-
-		if r.EndsWith {
-			targetPos := len(buffer) - len(r.Content)
-			if depth != nil {
-				targetPos = *depth - len(r.Content)
-			}
-
-			idx, found := slices.BinarySearchFunc(indexes, targetPos, func(m data.Matched, i int) int {
-				return m.Pos - i
-			})
-			if !c.Must(found) {
-				return nil
-			}
-			c.SetPrevMatched(mdf, []data.Matched{indexes[idx]})
-			return nil
-		}
-
-		if depth != nil || offset != nil {
-			left := 0
-			if offset != nil {
-				left = *offset
-			}
-			if !c.Must(left >= 0) {
-				return nil
-			}
-			indexes = slices.DeleteFunc(indexes, func(m data.Matched) bool {
-				if m.Pos < left {
-					return true
-				}
-				return depth != nil && m.Pos+m.Len-left > *depth
-			})
-			if !c.Must(len(indexes) != 0) {
-				return nil
-			}
+		for i := range indexes {
+			indexes[i].Pos += left
 		}
 
 		if anchors, exists := c.GetPrevMatched(mdf); exists && (distance != nil || within != nil) {
@@ -1500,17 +1494,23 @@ func attachFastPattern(c *matchContext) error {
 		return nil
 	}
 	fastPatternRule := fastPatternCopy(selected)
-	matcher, err := newPayloadMatcher(fastPatternRule, fastPatternRule.Modifier)
-	if err != nil {
-		return err
+	if len(fastPatternRule.Content) == 0 {
+		return nil
+	}
+	if fastPatternRule.DotPrefix && fastPatternRule.Modifier == modifier.Default {
+		return errors.New("dotprefix requires a sticky buffer")
 	}
 	c.Attach(func(c *matchContext) error {
-		prevMatched, prevModifier := c.prevMatched, c.prevModifier
-		prevEvidence := c.prevEvidence
-		defer func() {
-			c.setPrevMatchedWithEvidence(prevModifier, prevMatched, prevEvidence)
-		}()
-		return matcher(c)
+		buffer := c.GetBuffer(fastPatternRule.Modifier)
+		if fastPatternRule.RawBytes && c.PK != nil {
+			buffer = c.PK.Data()
+		}
+		buffer = applyBufferTransforms(buffer, fastPatternRule.Transforms, fastPatternRule.DotPrefix)
+		if jump, ok := c.takeJumpCursor(fastPatternRule.Modifier); ok {
+			buffer = buffer[min(max(jump, 0), len(buffer)):]
+		}
+		c.Must(containsLiteral(buffer, fastPatternRule.Content, fastPatternRule.Nocase))
+		return nil
 	})
 	return nil
 }

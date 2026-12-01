@@ -107,6 +107,41 @@ func TestPcapAdapterPreservesLoopbackTransport(t *testing.T) {
 	require.EqualValues(t, 1, adapter.Stats().JoinHits)
 }
 
+func TestUDPDoesNotEvictPendingTCPPacket(t *testing.T) {
+	adapter, err := NewPcapAdapter(1, func(InspectionEvent) {})
+	require.NoError(t, err)
+	tcpRef := packetRef(100)
+	adapter.remember(tcpRef, packetSnapshot{data: []byte{1}})
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+	feedUDP(t, analyzer, time.Unix(1, 0), "192.0.2.1", "192.0.2.2", 50000, 9999, nil)
+	require.NoError(t, analyzer.Close())
+
+	_, ok := adapter.take(tcpRef)
+	require.True(t, ok)
+	require.Zero(t, adapter.Stats().JoinEvictions)
+}
+
+func TestLateTCPPacketDoesNotRestoreClosedStreamHeader(t *testing.T) {
+	var joined bool
+	adapter, err := NewPcapAdapter(4, func(event InspectionEvent) {
+		if event.View == ViewNormalizedPacket {
+			joined = event.Packet != nil
+		}
+	})
+	require.NoError(t, err)
+	flow := &pcaputil.TrafficFlow{Index: 1, ClientConn: &pcaputil.TrafficConnection{}, ServerConn: &pcaputil.TrafficConnection{}}
+	adapter.onFlowCreated(flow)
+	adapter.onFlowClosed(pcaputil.TrafficFlowCloseReason_CTX_CANCEL, flow)
+
+	ref := packetRef(1)
+	wire := serializeTCP(t, 47000, 80, 10, 20, "ack", nil)
+	adapter.remember(ref, ownPacket(gopacket.NewPacket(wire, layers.LayerTypeEthernet, gopacket.Default)))
+	adapter.onFlowPacket(flow, nil, []pcaputil.PacketReference{ref}, time.Unix(1, 0))
+	require.True(t, joined)
+	require.Empty(t, adapter.flowPacket)
+}
+
 func serializeTCP(t testing.TB, srcPort, dstPort uint16, seq, ack uint32, flags string, payload []byte) []byte {
 	t.Helper()
 	eth := &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
