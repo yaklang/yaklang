@@ -8,6 +8,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -232,44 +233,59 @@ func (r *Report) ApplyRiskUpdate(item schema.RiskUpdateItem) error {
 		if item.OldHash != "" && item.Risk != nil && item.OldHash != item.Risk.Hash {
 			r.dropRiskLocked(item.OldHash)
 		}
-		r.addSchemaRiskLocked(item.Risk)
+		if item.Risk != nil {
+			risk, _ := NewRisk(item.Risk, r)
+			r.recordSchemaRiskLocked(item.Risk, risk, nil, nil, nil)
+		}
 	}
-	// Whether a finding was created, replaced or dropped, the document on disk
-	// no longer describes the report.
+	r.finishRiskUpdateLocked()
+	return nil
+}
+
+// finishRiskUpdateLocked releases the report lock after the risk, files and
+// rules describe the same snapshot.
+func (r *Report) finishRiskUpdateLocked() {
 	r.dirty = true
 	flush := r.writer != nil && r.shouldFlushLocked()
 	r.mu.Unlock()
 	if flush {
 		r.flusherFor().submit(r.writeJSONSnapshot)
 	}
-	return nil
 }
 
-// addSchemaRiskLocked records one risk from its own fields. The scan does not
-// hand over the syntaxflow result, so there is no value graph to walk here.
-func (r *Report) addSchemaRiskLocked(ssarisk *schema.SSARisk) {
-	if r == nil || ssarisk == nil {
-		return
-	}
+func (r *Report) recordSchemaRiskLocked(ssarisk *schema.SSARisk, risk *Risk, ruleSchema *schema.SyntaxFlowRule, editor *memedit.MemEditor, hashes []string) {
 	if r.Risks == nil {
 		r.Risks = make(map[string]*Risk)
 	}
 	if r.ProgramName == "" && ssarisk.ProgramName != "" {
 		r.ProgramName = ssarisk.ProgramName
 	}
-	risk, _ := NewRisk(ssarisk, r)
 	r.Risks[risk.GetHash()] = risk
-	if file := r.firstOrCreateFileByPath(ssarisk.CodeSourceUrl); file != nil {
+	var file *File
+	if editor != nil {
+		file, _ = r.FirstOrCreateFile(editor)
+	}
+	if file == nil {
+		file = r.firstOrCreateFileByPath(ssarisk.CodeSourceUrl)
+	}
+	if file != nil {
 		file.AddRisk(risk)
 	}
-	ruleName := riskRuleName(ssarisk)
-	rule := r.FirstOrCreateRule(&schema.SyntaxFlowRule{
-		RuleName:    ruleName,
-		Title:       ssarisk.Title,
-		Severity:    ssarisk.Severity,
-		Description: ssarisk.Description,
-		Language:    ssaconfig.Language(ssarisk.Language),
-	})
+	for _, hash := range hashes {
+		if file, _ := r.FirstOrCreateFileByHash(hash); file != nil {
+			file.AddRisk(risk)
+		}
+	}
+	if ruleSchema == nil {
+		ruleSchema = &schema.SyntaxFlowRule{
+			RuleName:    riskRuleName(ssarisk),
+			Title:       ssarisk.Title,
+			Severity:    ssarisk.Severity,
+			Description: ssarisk.Description,
+			Language:    ssaconfig.Language(ssarisk.Language),
+		}
+	}
+	rule := r.FirstOrCreateRule(ruleSchema)
 	if rule != nil {
 		risk.SetRule(rule)
 		rule.AddRisk(risk)

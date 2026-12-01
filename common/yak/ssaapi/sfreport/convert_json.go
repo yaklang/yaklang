@@ -100,95 +100,40 @@ func (r *Report) AddSyntaxFlowRisks(risks ...*schema.SSARisk) {
 }
 
 func (r *Report) ConvertSSARiskToReport(ssarisk *schema.SSARisk, results ...*ssaapi.SyntaxFlowResult) {
-	if r.GetRisk(ssarisk.Hash) != nil {
-		// already exists
+	if r == nil || ssarisk == nil || r.GetRisk(ssarisk.Hash) != nil {
 		return
 	}
-
-	// get result
-	var result *ssaapi.SyntaxFlowResult = nil
-	if len(results) > 0 {
+	var result *ssaapi.SyntaxFlowResult
+	if len(results) > 0 && results[0] != nil && (ssarisk.ResultUUID == "" || results[0].GetResultUUID() == ssarisk.ResultUUID) {
 		result = results[0]
 	} else {
-		var err error
-		result, err = ResultForRisk(ssarisk)
-		if err != nil {
-			log.Errorf("load result for risk %s error: %v", ssarisk.Hash, err)
-			return
-		}
+		result, _ = ResultForRisk(ssarisk)
 	}
 
-	if result == nil {
-		log.Errorf("result is nil for risk %s", ssarisk.Hash)
+	// A memory result may have been evicted. The finding still owns its
+	// source location and snippet even when the value graph is gone.
+	var rule *schema.SyntaxFlowRule
+	var value *ssaapi.Value
+	if result != nil {
+		rule = result.GetRule()
+		value, _ = result.GetValue(ssarisk.Variable, int(ssarisk.Index))
+	}
+	var risk *Risk
+	var editor *memedit.MemEditor
+	var hashes []string
+	if value != nil {
+		risk, hashes = NewRisk(ssarisk, r, value)
+		editor = value.GetRange().GetEditor()
+	} else {
+		risk = newRiskFromMetadata(ssarisk)
+	}
+	r.mu.Lock()
+	if r.Risks[ssarisk.Hash] != nil {
+		r.mu.Unlock()
 		return
 	}
-	// get value
-	value, err := result.GetValue(ssarisk.Variable, int(ssarisk.Index))
-	if err != nil {
-		r.convertSSARiskFromMetadata(ssarisk, result)
-		return
-	}
-
-	// {{ analyze graph
-	// Data flow information is now automatically generated in NewRisk() function
-	// The DataFlowPaths field will contain the complete data flow analysis
-	// }}
-
-	// {{ file
-	// editor
-	editor := value.GetRange().GetEditor()
-	if editor == nil {
-		log.Errorf("editor is nil")
-		return
-	}
-
-	// create risk with detailed structure
-	risk, toAddIrSourceHashes := NewRisk(ssarisk, r, value)
-	r.AddRisks(risk)
-
-	// update RiskNums after adding risk
-	r.RiskNums = len(r.Risks)
-
-	// create report.file
-	file, _ := r.FirstOrCreateFile(editor)
-	if file != nil {
-		file.AddRisk(risk)
-	}
-	// }}
-
-	// add ir source from data flow paths
-	for _, irSourceHash := range toAddIrSourceHashes {
-		file, _ := r.FirstOrCreateFileByHash(irSourceHash)
-		if file != nil {
-			file.AddRisk(risk)
-		}
-	}
-	// {{ rule
-	// create report.rule
-	rule := r.FirstOrCreateRule(result.GetRule())
-	risk.SetRule(rule)
-	rule.AddRisk(risk)
-	// }}
-}
-
-// convertSSARiskFromMetadata adds an SSARisk when the result has risk metadata
-// but no matching alert value (e.g. index/variable drift).
-func (r *Report) convertSSARiskFromMetadata(ssarisk *schema.SSARisk, result *ssaapi.SyntaxFlowResult) {
-	if r == nil || ssarisk == nil || result == nil {
-		return
-	}
-	if r.GetRisk(ssarisk.Hash) != nil {
-		return
-	}
-	risk, _ := NewRisk(ssarisk, r)
-	r.AddRisks(risk)
-	r.RiskNums = len(r.Risks)
-	if file := r.firstOrCreateFileByPath(ssarisk.CodeSourceUrl); file != nil {
-		file.AddRisk(risk)
-	}
-	rule := r.FirstOrCreateRule(result.GetRule())
-	risk.SetRule(rule)
-	rule.AddRisk(risk)
+	r.recordSchemaRiskLocked(ssarisk, risk, rule, editor, hashes)
+	r.finishRiskUpdateLocked()
 }
 
 func (r *Report) firstOrCreateFileByPath(path string) *File {

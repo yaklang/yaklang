@@ -59,6 +59,21 @@ func LoadResultByID(resultID uint, force ...bool) (*SyntaxFlowResult, error) {
 	return result, nil
 }
 
+// LoadResultByUUID resolves both live and persisted query results by their stable identity.
+func LoadResultByUUID(uuid string) (*SyntaxFlowResult, error) {
+	if uuid == "" {
+		return nil, utils.Error("empty result UUID")
+	}
+	if result := CreateResultFromUUID(uuid); result != nil {
+		return result, nil
+	}
+	row, err := ssadb.GetResultByUUID(uuid)
+	if err != nil {
+		return nil, err
+	}
+	return loadResult(row)
+}
+
 func loadResult(result *ssadb.AuditResult) (*SyntaxFlowResult, error) {
 	res := createEmptyResult()
 	res.dbResult = result
