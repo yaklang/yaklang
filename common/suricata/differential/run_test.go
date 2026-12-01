@@ -51,6 +51,9 @@ func TestTrafficRuleAuditsOnReplay(t *testing.T) {
 	}{
 		{dnsQuestionBuffersCase(), map[int]int{9907070: 2, 9907072: 1, 9907073: 1, 9907074: 1, 9907075: 1, 9907076: 1, 9907077: 1, 9907078: 1}},
 		{httpRequestHeaderBuffersCase(), map[int]int{9907080: 1, 9907082: 1}},
+		{httpURINormalizationAndProxyCase(), map[int]int{9907120: 1, 9907121: 1, 9907123: 1, 9907124: 1, 9907125: 1}},
+		{httpHeaderOrderAndCookieCase(), map[int]int{9907130: 1, 9907131: 1, 9907133: 1, 9907134: 1}},
+		{tlsJA3GreaseAndConnectCase(), map[int]int{9907140: 1, 9907141: 1, 9907142: 1}},
 		{byteOrientedRulesCase(), map[int]int{9907090: 2, 9907091: 2, 9907092: 1, 9907094: 1, 9907095: 1, 9907096: 1, 9907097: 2}},
 		{backwardStreamWindowCase(), map[int]int{9907100: 1, 9907101: 1, 9907102: 1, 9907110: 1, 9907111: 1, 9907112: 1}},
 	} {

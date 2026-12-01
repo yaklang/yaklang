@@ -19,15 +19,73 @@ func attachAppLayerMatchers(c *matchContext) {
 	}
 }
 
-// appLayerProtocolMatcher evaluates app-layer-protocol against lightweight
-// application-protocol detectors (http/http1, tls, ssh, dns, ftp, smtp,
-// telnet, rdp), supporting both positive and negated ("!tls", "!http") checks.
+// DetectAppLayerProtocol identifies known application protocols from payload
+// prefix bytes (or returns "" when undetermined).
+func DetectAppLayerProtocol(payload []byte) string {
+	switch {
+	case looksLikeHTTP(payload):
+		return "http"
+	case LooksLikeTLS(payload):
+		return "tls"
+	case LooksLikeHTTP2(payload):
+		return "http2"
+	case LooksLikeSSH(payload):
+		return "ssh"
+	case LooksLikeDCERPC(payload):
+		return "dcerpc"
+	case looksLikeTelnet(payload):
+		return "telnet"
+	case looksLikeRDP(payload):
+		return "rdp"
+	case looksLikeSMTP(payload):
+		return "smtp"
+	case looksLikeFTP(payload):
+		return "ftp"
+	default:
+		if _, ok := ParseSNMPVersion(payload); ok {
+			return "snmp"
+		}
+		return ""
+	}
+}
+
+// appLayerProtocolMatcher evaluates app-layer-protocol against flow-locked
+// application-protocol state or lightweight stateless detectors (http/http1, tls,
+// ssh, dns, ftp, smtp, telnet, rdp, snmp, dcerpc), supporting both positive and
+// negated ("!tls", "!http") checks.
 func appLayerProtocolMatcher(c *matchContext) error {
 	config := c.Rule.ContentRuleConfig
 	if config == nil || config.AppLayerProtocol == "" {
 		return nil
 	}
+	if proto := c.flowAppProto; proto != "" {
+		if proto == "undetermined" {
+			c.Reject()
+			return nil
+		}
+		var detected bool
+		switch config.AppLayerProtocol {
+		case "http", "http1":
+			detected = proto == "http" || proto == "http1"
+		case "http2", "tls", "ssh", "dns", "telnet", "rdp", "smtp", "ftp", "snmp", "dcerpc":
+			detected = proto == config.AppLayerProtocol
+		default:
+			c.Reject()
+			return nil
+		}
+		if config.AppLayerProtocolNegated {
+			detected = !detected
+		}
+		c.Must(detected)
+		return nil
+	}
 	payload := c.GetBuffer(modifier.Default)
+	if len(payload) == 0 && config.AppLayerProtocol != "dns" && c.PK != nil && c.PK.TransportLayer() != nil {
+		// Control/handshake packets with empty transport payload carry no
+		// application protocol and must not fire negated rules prematurely.
+		c.Reject()
+		return nil
+	}
 	var detected bool
 	switch config.AppLayerProtocol {
 	case "http", "http1":
@@ -39,7 +97,17 @@ func appLayerProtocolMatcher(c *matchContext) error {
 	case "ssh":
 		detected = LooksLikeSSH(payload)
 	case "dns":
-		_, _, _, detected = ExtractDNSQueryName(c.PK)
+		if c.sharedDNS != nil || c.dns != nil {
+			detected = true
+		} else {
+			_, _, _, detected = ExtractDNSQueryName(c.PK)
+			if !detected && len(payload) >= 14 {
+				_, wire, complete, invalid := TCPDNSMessageFraming(payload)
+				if complete && !invalid && ParseTCPDNSMessage(wire) != nil {
+					detected = true
+				}
+			}
+		}
 	case "telnet":
 		detected = looksLikeTelnet(payload)
 	case "rdp":

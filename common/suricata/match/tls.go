@@ -134,20 +134,27 @@ func (t *tlsProvider) parseClientHello(body []byte) {
 	offset += cipherSuitesLength
 	compressionLength := int(body[offset])
 	offset++
-	if len(body) < offset+compressionLength+2 {
+	if len(body) < offset+compressionLength {
 		return
 	}
 	offset += compressionLength
-	extensionsLength := int(binary.BigEndian.Uint16(body[offset : offset+2]))
-	offset += 2
-	if len(body) < offset+extensionsLength {
-		extensionsLength = len(body) - offset
+	var extensions []byte
+	if len(body) >= offset+2 {
+		extensionsLength := int(binary.BigEndian.Uint16(body[offset : offset+2]))
+		offset += 2
+		if len(body) < offset+extensionsLength {
+			extensionsLength = len(body) - offset
+		}
+		extensions = body[offset : offset+extensionsLength]
 	}
-	extensions := body[offset : offset+extensionsLength]
 
 	var cipherIDs []string
 	for index := 0; index+1 < len(cipherSuites); index += 2 {
-		cipherIDs = append(cipherIDs, fmt.Sprintf("%d", binary.BigEndian.Uint16(cipherSuites[index:index+2])))
+		cs := binary.BigEndian.Uint16(cipherSuites[index : index+2])
+		if isTLSGrease(cs) {
+			continue
+		}
+		cipherIDs = append(cipherIDs, fmt.Sprintf("%d", cs))
 	}
 
 	var extensionIDs, curves, pointFormats []string
@@ -158,7 +165,9 @@ func (t *tlsProvider) parseClientHello(body []byte) {
 			break
 		}
 		extensionData := extensions[4 : 4+extensionLength]
-		extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		if !isTLSGrease(extensionType) {
+			extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		}
 		switch extensionType {
 		case 0:
 			if name := tlsServerName(extensionData); len(name) > 0 {
@@ -169,7 +178,11 @@ func (t *tlsProvider) parseClientHello(body []byte) {
 				groupLength := int(binary.BigEndian.Uint16(extensionData[0:2]))
 				groupData := extensionData[2:]
 				for index := 0; index+1 < groupLength && index+1 < len(groupData); index += 2 {
-					curves = append(curves, fmt.Sprintf("%d", binary.BigEndian.Uint16(groupData[index:index+2])))
+					group := binary.BigEndian.Uint16(groupData[index : index+2])
+					if isTLSGrease(group) {
+						continue
+					}
+					curves = append(curves, fmt.Sprintf("%d", group))
 				}
 			}
 		case 11:
@@ -293,7 +306,9 @@ func (t *tlsProvider) parseServerHello(body []byte) {
 			break
 		}
 		extensionData := extensions[4 : 4+extensionLength]
-		extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		if !isTLSGrease(extensionType) {
+			extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		}
 		if extensionType == 43 && len(extensionData) >= 2 {
 			version = binary.BigEndian.Uint16(extensionData[0:2])
 		}
@@ -307,6 +322,10 @@ func (t *tlsProvider) parseServerHello(body []byte) {
 	t.ja3sString = []byte(ja3s)
 	hash := md5.Sum(t.ja3sString)
 	t.ja3sHash = []byte(fmt.Sprintf("%x", hash))
+}
+
+func isTLSGrease(v uint16) bool {
+	return (v&0x0f0f) == 0x0a0a && (v>>8) == (v&0xff)
 }
 
 func (t *tlsProvider) parseCertificateMessage(body []byte) {

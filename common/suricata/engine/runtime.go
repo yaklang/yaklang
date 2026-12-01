@@ -37,12 +37,18 @@ type flowRuntime struct {
 	stream          [2][]byte
 	streamOverflow  [2]bool
 	streamCursor    map[ruleDirection]int
+	streamOnceMatched map[ruleDirection]bool
 	tcpLiterals     [2]tcpLiteralCandidates
 	packetMatches   [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
 	tlsMatched      map[ruleDirection]bool
-	httpNextOffset   [2]int
-	httpPendingHead  [2][]bool
-	dnsNextOffset    [2]int
+	appProto        string
+	httpNextOffset     [2]int
+	httpPendingHead    [2][]bool
+	httpPendingConnect bool
+	httpConnectDir     int
+	httpTunneled       bool
+	httpTunnelOffset   [2]int
+	dnsNextOffset      [2]int
 	lastStreamPacket [2]gopacket.Packet
 	lastStreamData   [2][]byte
 	lastStreamTime   [2]time.Time
