@@ -678,6 +678,7 @@ func init() {
 				editor := vr.GetEditor()
 				if editor == nil {
 					log.Errorf("node editor is nil")
+					return nil
 				}
 				_, exist := prog.FileList[editor.GetUrl()]
 				if exist {
