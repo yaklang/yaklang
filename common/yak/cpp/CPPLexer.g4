@@ -291,6 +291,11 @@ fragment Universalcharactername: '\\u' Hexquad | '\\U' Hexquad Hexquad;
 // matcher wins and the parser can accept __attribute__((...)) as an attribute.
 AttributeGnu: '__attribute__';
 
+// Local patch: `_Pragma("...")` appears before loops in vectorized test code.
+PragmaDirective
+    : '_Pragma' '(' (~[()\r\n] | '(' ~[()\r\n]* ')')* ')'
+    ;
+
 Identifier:
     /*
 	 Identifiernondigit | Identifier Identifiernondigit | Identifier DIGIT

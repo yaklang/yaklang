@@ -79,6 +79,13 @@ func (b *singleFileBuilder) VisitExpression(raw rustparser.IExpressionContext) s
 			index = expr.TupleIndex().GetText()
 		}
 		return b.ReadMemberCallValue(receiver, b.EmitConstInst(index))
+	case *rustparser.LetExpressionContext:
+		// `if cond && let Some(x) = value { .. }`: the condition truthiness comes
+		// from the scrutinee; pattern bindings are not tracked here.
+		if inner := expr.Expression(); inner != nil {
+			return b.VisitExpression(inner)
+		}
+		return b.EmitConstInst(false)
 	default:
 		// TODO(ssa-rust): unsupported expression forms are represented as Undefined instead of being lowered.
 		return b.EmitUndefined(raw.GetText())

@@ -470,6 +470,7 @@ expression
     | KW_CONTINUE LIFETIME_OR_LABEL? expression?                     # ContinueExpression            // 8.2.13
     | KW_BREAK LIFETIME_OR_LABEL? expression?                        # BreakExpression               // 8.2.13
     | KW_RETURN expression?                                          # ReturnExpression              // 8.2.17
+    | KW_LET patternNoTopAlt EQ expression                           # LetExpression                 // let chains in if/while conditions
     | LPAREN innerAttribute* expression RPAREN                       # GroupedExpression             // 8.2.5
     | LSQUAREBRACKET innerAttribute* arrayElements? RSQUAREBRACKET   # ArrayExpression               // 8.2.6
     | LPAREN innerAttribute* tupleElements? RPAREN                   # TupleExpression               // 8.2.7
@@ -880,7 +881,8 @@ sliceType
 
 // 10.1.13
 referenceType
-    : AND lifetime? KW_MUT? typeNoBounds
+    // `&&T` lexes as ANDAND; treat it as a reference to a reference.
+    : (AND | ANDAND) lifetime? KW_MUT? typeNoBounds
     ;
 
 rawPointerType
@@ -1069,6 +1071,8 @@ identifier
     : NON_KEYWORD_IDENTIFIER
     | RAW_IDENTIFIER
     | KW_MACRORULES
+    // `union` is a weak keyword: Rust allows it as a field, method or binding name.
+    | KW_UNION
     ;
 
 keyword
