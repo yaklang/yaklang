@@ -1,0 +1,12 @@
+// Loop-carried string accumulator with an empty-string guard. Regression: the
+// Any-typed phi lowered "+" to integer addition and "!=" compared addresses,
+// so the result was a pointer-shaped number or grew a leading separator.
+func join(words) {
+    out = ""
+    for i = 0; i < len(words); i++ {
+        if out != "" { out = out + "-" }
+        out = out + words[i]
+    }
+    return out
+}
+println(join(["a", "b", "c"]))

@@ -3,6 +3,8 @@ package compiler
 import (
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/yaklang/go-llvm"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -178,6 +180,53 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 			return val, nil
 		}
 		return llvm.Value{}, fmt.Errorf("getValue: compileMemberCall succeeded but value %d not cached", id)
+	}
+
+	// A parameter member keyed by a value defined later (a loop index) must be
+	// re-read at every use, not once into its slot: the entry read would index
+	// with a word the loop has not written yet. This check sits before the
+	// cache on purpose; a stored slot would otherwise answer every later use
+	// with the first iteration's element.
+	if pm, ok := valObj.(*ssa.ParameterMember); ok && c.parameterMemberReadIsDynamic(pm) {
+		if err := c.compileDynamicParameterMemberRead(contextInst, pm); err != nil {
+			return llvm.Value{}, err
+		}
+		if val, ok := c.getCachedValue(contextInst, id); ok {
+			return val, nil
+		}
+		return c.loadSSAValue(id), nil
+	}
+
+	// A loop-carried member phi (`a[0] = 9` inside a loop) is not a word the
+	// loop computes: the front end merges the assigned member with the pre-loop
+	// member, and the edge order of that merge can disagree with the CFG. The
+	// container itself is mutated through set_field, so reading the field at the
+	// use site yields the value of the last iteration instead of an edge token.
+	if phi, ok := valObj.(*ssa.Phi); ok && c.memberPhiReadsContainer(phi) {
+		if err := c.compileDynamicMemberValue(contextInst, phi); err != nil {
+			return llvm.Value{}, err
+		}
+		if val, ok := c.getCachedValue(contextInst, id); ok {
+			return val, nil
+		}
+		return c.loadSSAValue(id), nil
+	}
+
+	// A member-read phi (`a[2]` after a loop) has no owner pair of its own:
+	// the front end merges the member read of each object edge instead, so its
+	// edges are placeholders such as `#5[2]` and `#24[2]`. At the use site the
+	// loop-carried object holds the last write, so index that container instead
+	// of merging the placeholders.
+	if phi, ok := valObj.(*ssa.Phi); ok {
+		if obj, key, ok := c.memberReadPhiContainer(phi); ok {
+			if err := c.compileMemberReadPhi(contextInst, phi, obj, key); err != nil {
+				return llvm.Value{}, err
+			}
+			if val, ok := c.getCachedValue(contextInst, id); ok {
+				return val, nil
+			}
+			return c.loadSSAValue(id), nil
+		}
 	}
 
 	// A member read the front end folded to the literal written before a
@@ -489,6 +538,92 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 	return llvm.Value{}, fmt.Errorf("getValue: value %d (%T) not found (dependency missing?)", id, valObj)
 }
 
+// memberPhiReadsContainer reports a phi that merges a member value
+// (`a[0] = 9` inside a loop, `a = append(a, x)`). Its word is not a plain
+// merge of edge tokens: the container keeps the current value, the front end
+// can order the merge edges against the CFG, and post-loop exit phis can even
+// name deleted edge values. Reading the field at the use site observes what
+// the container actually holds.
+func (c *Compiler) memberPhiReadsContainer(val ssa.Value) bool {
+	phi, ok := val.(*ssa.Phi)
+	if !ok || phi == nil || !phi.IsMember() || phi.GetObject() == nil || phi.GetKey() == nil {
+		return false
+	}
+	return phi.GetFunc() != nil && phi.GetBlock() != nil
+}
+
+// memberReadPhiContainer resolves a phi the front end built by merging the
+// member reads of an object's edges (`a[2]` read after a loop). Such a phi has
+// no owner pair; its name is the member path `#<objectID>[<key>]`, and the
+// container is the object itself, whose word at the use site is the last write.
+func (c *Compiler) memberReadPhiContainer(phi *ssa.Phi) (ssa.Value, ssa.Value, bool) {
+	if phi == nil || phi.IsMember() || phi.GetFunc() == nil || phi.GetBlock() == nil {
+		return nil, nil, false
+	}
+	name := phi.GetName()
+	if len(name) < 4 || name[0] != '#' {
+		return nil, nil, false
+	}
+	open := strings.IndexByte(name, '[')
+	if open <= 1 {
+		return nil, nil, false
+	}
+	id, err := strconv.ParseInt(name[1:open], 10, 64)
+	if err != nil || id <= 0 {
+		return nil, nil, false
+	}
+	obj, ok := phi.GetFunc().GetValueById(id)
+	if !ok || obj == nil {
+		return nil, nil, false
+	}
+	var key ssa.Value
+	for _, edgeID := range phi.Edge {
+		edge, ok := phi.GetFunc().GetValueById(edgeID)
+		if !ok || edge == nil {
+			continue
+		}
+		edgeVal, ok := edge.(ssa.Value)
+		if !ok || edgeVal.GetKey() == nil {
+			continue
+		}
+		key = edgeVal.GetKey()
+		break
+	}
+	if key == nil {
+		return nil, nil, false
+	}
+	return obj, key, true
+}
+
+// memberReadPhiNeedsContainer reports whether getValue must re-read a
+// member-read phi through its container instead of loading the phi slot.
+func (c *Compiler) memberReadPhiNeedsContainer(val ssa.Value) bool {
+	phi, ok := val.(*ssa.Phi)
+	if !ok || phi == nil {
+		return false
+	}
+	_, _, ok = c.memberReadPhiContainer(phi)
+	return ok
+}
+
+func (c *Compiler) compileMemberReadPhi(contextInst ssa.Instruction, phi *ssa.Phi, obj, key ssa.Value) error {
+	if phi == nil || obj == nil || key == nil {
+		return nil
+	}
+	fn := phi.GetFunc()
+	if !c.memberValueAvailableAt(fn, contextInst, obj) || !c.memberValueAvailableAt(fn, contextInst, key) {
+		c.storeSSAValue(phi.GetId(), llvm.ConstInt(c.LLVMCtx.Int64Type(), 0, false))
+		return nil
+	}
+	objVal, err := c.getValue(contextInst, obj.GetId())
+	if err != nil {
+		return fmt.Errorf("member-read phi %s: object %d: %w", phi.GetName(), obj.GetId(), err)
+	}
+	read := c.emitRuntimeGetFieldByKey(objVal, key, contextInst, phi.GetId())
+	c.storeSSAValue(phi.GetId(), read)
+	return nil
+}
+
 func (c *Compiler) compileBinOp(inst *ssa.BinOp, resultID int64) error {
 	if _, ok := c.getCachedValue(inst, resultID); ok {
 		return nil
@@ -513,7 +648,7 @@ func (c *Compiler) compileBinOp(inst *ssa.BinOp, resultID int64) error {
 
 	switch inst.Op {
 	case ssa.OpAdd:
-		if inst.GetType() != nil && inst.GetType().GetTypeKind() == ssa.StringTypeKind {
+		if c.binOpAddIsString(inst) {
 			val = c.emitRuntimeConcat(lhs, rhs, name)
 		} else if floatOp {
 			val = c.emitRuntimeFloatBinop(inst, 0, lhs, rhs, name)
@@ -1441,6 +1576,68 @@ func (c *Compiler) compileExternInstanceValue(contextInst ssa.Instruction, undef
 	val := llvm.ConstPtrToInt(ptr, c.LLVMCtx.Int64Type())
 	c.cacheValue(id, val)
 	return val, true
+}
+
+// binOpAddIsString reports whether `+` must concatenate. Yak's dynamic typing
+// leaves a loop-carried string accumulator typed `any` (the merge of a string
+// phi and a string literal), so the result type alone cannot select concat:
+// `result = result + word` then lowers to integer addition of two words.
+func (c *Compiler) binOpAddIsString(inst *ssa.BinOp) bool {
+	if inst == nil || inst.GetFunc() == nil {
+		return false
+	}
+	if t := inst.GetType(); t != nil {
+		switch t.GetTypeKind() {
+		case ssa.StringTypeKind, ssa.BytesTypeKind:
+			return true
+		}
+	}
+	fn := inst.GetFunc()
+	for _, id := range []int64{inst.X, inst.Y} {
+		value, ok := fn.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		if val, ok := value.(ssa.Value); ok && c.valueIsStringLike(val, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// valueIsStringLike follows phi edges so a loop-carried string accumulator is
+// still recognized as one; a string on any edge makes the merged word a
+// string at runtime.
+func (c *Compiler) valueIsStringLike(val ssa.Value, depth int) bool {
+	if val == nil || depth > 16 {
+		return false
+	}
+	if cst, ok := val.(*ssa.ConstInst); ok && cst != nil {
+		return cst.IsString()
+	}
+	if t := val.GetType(); t != nil {
+		switch t.GetTypeKind() {
+		case ssa.StringTypeKind, ssa.BytesTypeKind:
+			return true
+		}
+	}
+	phi, ok := val.(*ssa.Phi)
+	if !ok || phi == nil || phi.GetFunc() == nil {
+		return false
+	}
+	for _, edgeID := range phi.Edge {
+		if edgeID <= 0 {
+			continue
+		}
+		edge, ok := phi.GetFunc().GetValueById(edgeID)
+		if !ok || edge == nil {
+			continue
+		}
+		if edgeVal, ok := edge.(ssa.Value); ok && c.valueIsStringLike(edgeVal, depth+1) {
+			return true
+		}
+	}
+	return false
 }
 
 // binOpIsFloat reports whether a binary operation involves a float constant

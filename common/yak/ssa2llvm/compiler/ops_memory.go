@@ -401,6 +401,83 @@ func (c *Compiler) compileParameterMember(inst *ssa.ParameterMember) error {
 	return c.storeClosureCaptureAtDefinition(inst.GetFunc(), inst)
 }
 
+// parameterMemberReadIsDynamic reports whether a parameter-member read must be
+// evaluated at each use instead of once at its creation point. The front end
+// creates every ParameterMember in the entry block, including `values[mid]`
+// for an array parameter. A single entry read is only valid when the key is
+// also entry-defined (a constant or an earlier value); a key defined in a
+// later block, notably a loop index, has not been written when the entry runs,
+// so that read indexes with zero and every use then reloads the stale word.
+func (c *Compiler) parameterMemberReadIsDynamic(pm *ssa.ParameterMember) bool {
+	if pm == nil || pm.GetFunc() == nil || pm.MemberCallKey <= 0 {
+		return false
+	}
+	if c != nil && c.isInitializingMemberValue(pm.GetId()) {
+		return false
+	}
+	fn := pm.GetFunc()
+	value, ok := fn.GetValueById(pm.MemberCallKey)
+	if !ok || value == nil {
+		return false
+	}
+	key, ok := value.(ssa.Value)
+	if !ok || key == nil {
+		return false
+	}
+	if _, isConst := key.(*ssa.ConstInst); isConst {
+		return false
+	}
+	inst, ok := key.(ssa.Instruction)
+	if !ok || inst == nil {
+		return false
+	}
+	block := inst.GetBlock()
+	if block == nil || block.GetId() == fn.EnterBlock {
+		return false
+	}
+	return true
+}
+
+// compileDynamicParameterMemberRead emits a parameter-member read at the
+// current use site and stores it into the value slot, so a use inside a loop
+// reads the key of that iteration. When the key is not yet defined on this
+// path the slot keeps zero; a later dominated use performs the read.
+func (c *Compiler) compileDynamicParameterMemberRead(contextInst ssa.Instruction, pm *ssa.ParameterMember) error {
+	if pm == nil || pm.GetFunc() == nil {
+		return nil
+	}
+	return c.withInitializingMemberValue(pm.GetId(), func() error {
+		return c.compileDynamicParameterMemberReadInner(contextInst, pm)
+	})
+}
+
+func (c *Compiler) compileDynamicParameterMemberReadInner(contextInst ssa.Instruction, pm *ssa.ParameterMember) error {
+	fn := pm.GetFunc()
+	value, ok := fn.GetValueById(pm.MemberCallKey)
+	if !ok || value == nil {
+		return fmt.Errorf("ParameterMember %s: key value %d not found", pm.GetName(), pm.MemberCallKey)
+	}
+	key, ok := value.(ssa.Value)
+	if !ok || key == nil {
+		return fmt.Errorf("ParameterMember %s: key value %d is not an SSA value", pm.GetName(), pm.MemberCallKey)
+	}
+	if !c.memberValueAvailableAt(fn, contextInst, key) {
+		c.storeSSAValue(pm.GetId(), llvm.ConstInt(c.LLVMCtx.Int64Type(), 0, false))
+		return nil
+	}
+	parentID, err := c.resolveParameterMemberParentID(fn, pm)
+	if err != nil {
+		return err
+	}
+	parentVal, err := c.getValue(contextInst, parentID)
+	if err != nil {
+		return fmt.Errorf("parent value %d for ParameterMember %s: %w", parentID, pm.GetName(), err)
+	}
+	read := c.emitRuntimeGetFieldByKey(parentVal, key, contextInst, pm.GetId())
+	c.storeSSAValue(pm.GetId(), read)
+	return c.storeClosureCaptureAtDefinition(fn, pm)
+}
+
 func (c *Compiler) resolveParameterMemberParentID(fn *ssa.Function, inst *ssa.ParameterMember) (int64, error) {
 	if fn == nil || inst == nil {
 		return 0, fmt.Errorf("resolveParameterMemberParentID: missing function or parameter member")
