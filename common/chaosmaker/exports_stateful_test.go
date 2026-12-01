@@ -62,7 +62,7 @@ func TestStatefulAlertProjection(t *testing.T) {
 		ClassType: "attempted-recon",
 		Action:    "alert",
 	}
-	projected := newStatefulAlert(engine.Alert{
+	alert := engine.Alert{
 		Timestamp: time.Unix(100, 0),
 		Rule:      rule,
 		Flow: engine.FlowSnapshot{
@@ -76,7 +76,8 @@ func TestStatefulAlertProjection(t *testing.T) {
 		FlowID:     12,
 		TCPFlowID:  13,
 		References: []pcaputil.PacketReference{{Number: 5}, {Number: 6}},
-	})
+	}
+	projected := newStatefulAlert(alert)
 	require.Equal(t, 9100020, projected.SID)
 	require.Equal(t, 1, projected.GID)
 	require.Equal(t, 2, projected.Rev)
@@ -92,6 +93,15 @@ func TestStatefulAlertProjection(t *testing.T) {
 	require.Equal(t, uint64(13), projected.TCPFlowID)
 	require.Equal(t, []uint64{5, 6}, projected.PacketNumbers)
 	require.Len(t, projected.References, 2)
+
+	alert.Direction = 1
+	reverse := newStatefulAlert(alert)
+	require.Equal(t, 1, reverse.Direction)
+	require.Equal(t, "198.51.100.20", reverse.Source)
+	require.Equal(t, 80, reverse.SourcePort)
+	require.Equal(t, "10.0.0.1", reverse.Destination)
+	require.Equal(t, 43210, reverse.DestinationPort)
+	require.Equal(t, projected.PacketNumbers, reverse.PacketNumbers)
 }
 
 func TestStatefulEngineOptions(t *testing.T) {

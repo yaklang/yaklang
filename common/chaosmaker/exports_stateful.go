@@ -253,6 +253,10 @@ func newStatefulAlert(alert engine.Alert) StatefulAlert {
 	case engine.ViewFlowClosed:
 		view = "flow-closed"
 	}
+	source, destination := alert.Flow.First, alert.Flow.Second
+	if alert.Direction == 1 {
+		source, destination = destination, source
+	}
 	result := StatefulAlert{
 		Timestamp:       alert.Timestamp,
 		View:            view,
@@ -267,10 +271,10 @@ func newStatefulAlert(alert engine.Alert) StatefulAlert {
 		TransactionID:   alert.TransactionID,
 		ResponseTo:      alert.ResponseTo,
 		FlowGeneration:  alert.Flow.Key.Generation,
-		Source:          alert.Flow.First.Address.String(),
-		SourcePort:      int(alert.Flow.First.Port),
-		Destination:     alert.Flow.Second.Address.String(),
-		DestinationPort: int(alert.Flow.Second.Port),
+		Source:          source.Address.String(),
+		SourcePort:      int(source.Port),
+		Destination:     destination.Address.String(),
+		DestinationPort: int(destination.Port),
 		References:      append([]pcaputil.PacketReference(nil), alert.References...),
 		Rule:            alert.Rule,
 	}
