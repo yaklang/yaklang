@@ -2,6 +2,7 @@ package match
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -9,6 +10,23 @@ import (
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
+
+func TestPCREConcurrentMatcherClones(t *testing.T) {
+	matcher := compileTestRule(t, `alert tcp-pkt any any -> any any (pcre:"/marker/"; sid:1;)`)
+	for worker := 0; worker < 8; worker++ {
+		t.Run(strconv.Itoa(worker), func(t *testing.T) {
+			t.Parallel()
+			clone := matcher.Clone()
+			packet := buildTCPPacket(t, []byte("first-marker"))
+			for i := 0; i < 32; i++ {
+				matched, err := clone.MatchPackageWithError(packet)
+				if err != nil || !matched {
+					t.Fatalf("clone match=(%v, %v), want (true, nil)", matched, err)
+				}
+			}
+		})
+	}
+}
 
 func TestPCREMatchLimitFailsClosed(t *testing.T) {
 	rules, err := rule.Parse(`alert tcp any any -> any any (pcre:"/(a+)+$/"; sid:1;)`)

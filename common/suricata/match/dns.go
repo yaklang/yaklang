@@ -6,19 +6,11 @@ import (
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 )
 
-// ExtractDNSQueryName extracts the primary DNS query name, QR response flag,
-// raw DNS layer bytes, and presence flag from a decoded packet for engine
-// prefiltering.
+// ExtractDNSQueryName extracts the primary DNS query name, raw DNS layer bytes,
+// QR response flag, and presence flag from a decoded packet.
 func ExtractDNSQueryName(pk gopacket.Packet) (queryName []byte, rawDNS []byte, isResponse bool, ok bool) {
-	if pk == nil {
-		return nil, nil, false, false
-	}
-	layer := pk.Layer(layers.LayerTypeDNS)
-	if layer == nil {
-		return nil, nil, false, false
-	}
-	dns, valid := layer.(*layers.DNS)
-	if !valid || dns == nil {
+	dns := dnsLayer(pk)
+	if dns == nil {
 		return nil, nil, false, false
 	}
 	if len(dns.Questions) > 0 {
@@ -27,33 +19,22 @@ func ExtractDNSQueryName(pk gopacket.Packet) (queryName []byte, rawDNS []byte, i
 	return queryName, dns.LayerContents(), dns.QR, true
 }
 
-// match dns
-func dnsParser(c *matchContext) error {
-	layer := c.PK.Layer(layers.LayerTypeDNS)
-	if !c.Must(layer != nil) {
+func dnsLayer(pk gopacket.Packet) *layers.DNS {
+	if pk == nil {
 		return nil
 	}
-	dns, ok := layer.(*layers.DNS)
-	if !c.Must(ok) {
-		return nil
-	}
-	if dns.QR && c.Rule.ContentRuleConfig != nil {
-		for _, content := range c.Rule.ContentRuleConfig.ContentRules {
-			if content != nil && content.Modifier == modifier.DNSQuery {
-				c.Reject()
-				return nil
-			}
-		}
-	}
+	dns, _ := pk.Layer(layers.LayerTypeDNS).(*layers.DNS)
+	return dns
+}
 
+func dnsParser(c *matchContext) error {
+	dns := dnsLayer(c.PK)
+	if !c.Must(dns != nil) {
+		return nil
+	}
+	c.dns = dns
 	c.SetBufferProvider(func(mdf modifier.Modifier) []byte {
-		switch mdf {
-		case modifier.DNSQuery:
-			if len(dns.Questions) == 0 {
-				return nil
-			}
-			return dns.Questions[0].Name
-		case modifier.Default:
+		if mdf == modifier.Default {
 			return dns.LayerContents()
 		}
 		return nil
@@ -67,14 +48,7 @@ func dnsMatcher(c *matchContext) error {
 		return nil
 	}
 
-	layer := c.PK.Layer(layers.LayerTypeDNS)
-	if !c.Must(layer != nil) {
-		return nil
-	}
-	dns, ok := layer.(*layers.DNS)
-	if !c.Must(ok) {
-		return nil
-	}
+	dns := c.dns
 	config := c.Rule.ContentRuleConfig.DNS
 	if config == nil {
 		return nil

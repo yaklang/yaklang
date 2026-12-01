@@ -75,10 +75,7 @@ func asciiLowerBytes(src []byte) []byte {
 	}
 	dst := make([]byte, len(src))
 	for i, b := range src {
-		if b >= 'A' && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		dst[i] = b
+		dst[i] = asciiLowerByte(b)
 	}
 	return dst
 }

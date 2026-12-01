@@ -3,6 +3,7 @@ package match
 import (
 	"bytes"
 	"encoding/base64"
+	"maps"
 	"math"
 	"math/bits"
 	"strconv"
@@ -50,6 +51,8 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 	if err != nil {
 		return nil, err
 	}
+	matchDataAtAfterContent := r.IsDataAt != "" && (len(r.Content) > 0 || contentMatcher != nil)
+	matchDataAtAfterByteOps := len(byteOps) > 0 && isVariableIsDataAt(r.IsDataAt)
 
 	return func(c *matchContext) (handlerErr error) {
 		buffer := c.GetBuffer(mdf)
@@ -57,11 +60,16 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			buffer = c.PK.Data()
 		}
 		buffer = applyBufferTransforms(buffer, r.Transforms, r.DotPrefix)
-		deferVarIsDataAt := len(byteOps) > 0 && isVariableIsDataAt(r.IsDataAt)
-		if len(byteOps) > 0 || base64Spec != nil {
+		if matchDataAtAfterContent || len(byteOps) > 0 || base64Spec != nil {
 			defer func() {
 				if handlerErr != nil || c.IsRejected() {
 					return
+				}
+				if matchDataAtAfterContent && !matchDataAtAfterByteOps {
+					handlerErr = matchIsDataAtOnContext(c, mdf, buffer, r.IsDataAt)
+					if handlerErr != nil || c.IsRejected() {
+						return
+					}
 				}
 				if len(byteOps) > 0 {
 					if err := matchByteOps(c, mdf, buffer, byteOps); err != nil {
@@ -72,7 +80,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 						return
 					}
 				}
-				if deferVarIsDataAt {
+				if matchDataAtAfterByteOps {
 					if err := matchIsDataAtOnContext(c, mdf, buffer, r.IsDataAt); err != nil {
 						handlerErr = err
 						return
@@ -102,10 +110,13 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			return contentMatcher(c)
 		}
 		if len(r.Content) == 0 {
-			if r.IsDataAt == "" || deferVarIsDataAt {
+			if r.IsDataAt == "" || matchDataAtAfterByteOps {
 				return nil
 			}
-			return matchStandaloneIsDataAt(c, buffer, r.IsDataAt)
+			if strings.Contains(r.IsDataAt, ",") {
+				return errors.New("standalone isdataat does not support relative")
+			}
+			return matchIsDataAtOnContext(c, mdf, buffer, r.IsDataAt)
 		}
 
 		offset, depth, distance, within, ok := resolveContentBounds(c, r)
@@ -181,44 +192,13 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			}
 		}
 
-		if r.IsDataAt != "" && !deferVarIsDataAt {
-			strpos := strings.Split(r.IsDataAt, ",")
-			var neg bool
-			var strnum string
-			first := strings.TrimSpace(strpos[0])
-			if len(first) > 1 && first[0] == '!' {
-				neg = true
-				strnum = strings.TrimSpace(first[1:])
-			} else {
-				strnum = first
-			}
-			pos, err := resolveIsDataAtPosition(c, strnum)
-			if err != nil {
-				return err
-			}
-			if len(strpos) == 1 {
-				indexes = slices.DeleteFunc(indexes, func(data.Matched) bool {
-					return negIf(neg, pos >= len(buffer))
-				})
-			} else {
-				if !c.Must(len(strpos) == 2 && strings.TrimSpace(strpos[1]) == "relative") {
-					return errors.New("isdataat format error")
-				}
-				indexes = slices.DeleteFunc(indexes, func(m data.Matched) bool {
-					return negIf(neg, m.Pos+m.Len+pos > len(buffer))
-				})
-			}
-			if !c.Must(len(indexes) != 0) {
-				return nil
-			}
-		}
-
 		if anchors, exists := c.GetPrevMatched(mdf); exists && (distance != nil || within != nil) {
-			indexes = filterRelativeContent(indexes, anchors, distance, within, negate)
+			matches, evidence := filterRelativeContent(indexes, anchors, c.prevEvidence, distance, within, negate)
 			negate = false
-			if !c.Must(len(indexes) > 0) {
-				return nil
+			if c.Must(len(matches) > 0) {
+				c.setPrevMatchedWithEvidence(mdf, matches, evidence)
 			}
+			return nil
 		}
 
 		c.SetPrevMatched(mdf, indexes)
@@ -229,7 +209,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 // filterRelativeContent uses the same anchor end for the start and end of the
 // window. Both inputs are ordered by end offset, and literal hits are also
 // ordered by start offset, so each cursor only moves forward.
-func filterRelativeContent(hits, anchors []data.Matched, distance, within *int, negated bool) []data.Matched {
+func filterRelativeContent(hits, anchors []data.Matched, anchorEvidence map[data.Matched]int, distance, within *int, negated bool) ([]data.Matched, map[data.Matched]int) {
 	start := 0
 	if distance != nil {
 		start = *distance
@@ -244,31 +224,49 @@ func filterRelativeContent(hits, anchors []data.Matched, distance, within *int, 
 		// The cursor remains at the previous match when its window is clear.
 		kept := anchors[:0]
 		for _, anchor := range anchors {
-			anchorEnd := anchor.Pos + anchor.Len
+			anchorEnd := anchor.End()
 			for cursor < len(hits) && hits[cursor].Pos-anchorEnd < start {
 				cursor++
 			}
-			if cursor == len(hits) || hits[cursor].Pos+hits[cursor].Len-anchorEnd > end {
+			if cursor == len(hits) || hits[cursor].End()-anchorEnd > end {
 				kept = append(kept, anchor)
 			}
 		}
-		return kept
+		return kept, anchorEvidence
 	}
 
 	kept := hits[:0]
+	var evidence map[data.Matched]int
+	// Without inherited evidence, the rightmost eligible anchor reaches the
+	// farthest. Otherwise track the maximum evidence in the sliding window.
+	var bestAnchors []int
+	firstBest := 0
+	trackInherited := len(anchorEvidence) > 0
 	for _, hit := range hits {
-		hitEnd := hit.Pos + hit.Len
-		for cursor < len(anchors) && hitEnd-(anchors[cursor].Pos+anchors[cursor].Len) > end {
+		for cursor < len(anchors) && hit.Pos-anchors[cursor].End() >= start {
+			if trackInherited {
+				candidateEnd := matchEvidenceEnd(anchors[cursor], anchorEvidence)
+				for len(bestAnchors) > firstBest && matchEvidenceEnd(anchors[bestAnchors[len(bestAnchors)-1]], anchorEvidence) <= candidateEnd {
+					bestAnchors = bestAnchors[:len(bestAnchors)-1]
+				}
+				bestAnchors = append(bestAnchors, cursor)
+			}
 			cursor++
 		}
-		if cursor == len(anchors) {
-			break
+		if cursor == 0 || hit.End()-anchors[cursor-1].End() > end {
+			continue
 		}
-		if hit.Pos-(anchors[cursor].Pos+anchors[cursor].Len) >= start {
-			kept = append(kept, hit)
+		kept = append(kept, hit)
+		if trackInherited {
+			for hit.End()-anchors[bestAnchors[firstBest]].End() > end {
+				firstBest++
+			}
+			evidence = recordMatchEvidence(evidence, hit, matchEvidenceEnd(anchors[bestAnchors[firstBest]], anchorEvidence))
+		} else if start < 0 {
+			evidence = recordMatchEvidence(evidence, hit, anchors[cursor-1].End())
 		}
 	}
-	return kept
+	return kept, evidence
 }
 
 type byteTestSpec struct {
@@ -1305,7 +1303,7 @@ func resolveIsDataAtPosition(c *matchContext, token string) (int, error) {
 	}
 	if isByteVariableName(token) {
 		val, ok := c.variables[token]
-		if !ok || val < 0 {
+		if !ok || val < 0 || val > int64(math.MaxInt) {
 			return -1, nil
 		}
 		return int(val), nil
@@ -1327,7 +1325,9 @@ func matchIsDataAtOnContext(c *matchContext, mdf modifier.Modifier, buffer []byt
 		return nil
 	}
 	if len(parts) == 1 {
-		c.Must(negIf(neg, pos < len(buffer)))
+		if c.Must(negIf(neg, pos < len(buffer))) && !neg {
+			c.protocolEvidenceEnd = max(c.protocolEvidenceEnd, pos+1)
+		}
 		return nil
 	}
 	if !c.Must(len(parts) == 2 && strings.TrimSpace(parts[1]) == "relative") {
@@ -1338,33 +1338,19 @@ func matchIsDataAtOnContext(c *matchContext, mdf modifier.Modifier, buffer []byt
 		c.Reject()
 		return nil
 	}
-	filtered := slices.DeleteFunc(append([]data.Matched(nil), prev...), func(m data.Matched) bool {
-		return negIf(neg, m.Pos+m.Len+pos > len(buffer))
+	filtered := slices.DeleteFunc(prev, func(m data.Matched) bool {
+		return negIf(neg, pos > len(buffer)-m.End())
 	})
 	if !c.Must(len(filtered) > 0) {
 		return nil
 	}
-	c.SetPrevMatched(mdf, filtered)
-	return nil
-}
-
-func matchStandaloneIsDataAt(c *matchContext, buffer []byte, raw string) error {
-	parts := strings.Split(raw, ",")
-	if len(parts) != 1 {
-		return errors.New("standalone isdataat does not support relative")
+	evidence := c.prevEvidence
+	if !neg && pos > 0 {
+		for _, hit := range filtered {
+			evidence = recordMatchEvidence(evidence, hit, hit.End()+pos)
+		}
 	}
-	value := strings.TrimSpace(parts[0])
-	negative := strings.HasPrefix(value, "!")
-	value = strings.TrimSpace(strings.TrimPrefix(value, "!"))
-	position, err := resolveIsDataAtPosition(c, value)
-	if err != nil {
-		return err
-	}
-	if position < 0 {
-		c.Reject()
-		return nil
-	}
-	c.Must(negIf(negative, position < len(buffer)))
+	c.setPrevMatchedWithEvidence(mdf, filtered, evidence)
 	return nil
 }
 
@@ -1378,72 +1364,67 @@ func dotPrefixBuffer(buffer []byte) []byte {
 	return append(prefixed, buffer...)
 }
 
-func newMultiBufferHeaderMatcher(mdf modifier.Modifier, handlers []matchHandler) matchHandler {
-	return func(c *matchContext) error {
-		provider, _ := c.Value["httpProvider"].(*httpProvider)
-		if provider == nil {
-			c.Reject()
+func multiBufferValues(c *matchContext, mdf modifier.Modifier, names [][]byte) [][]byte {
+	switch mdf {
+	case modifier.DNSQuery, modifier.DNSQuestionName:
+		if c.dns == nil || mdf == modifier.DNSQuery && c.dns.QR {
 			return nil
 		}
-		lines := provider.GetHeaderLines(mdf)
-		if len(lines) == 0 {
-			c.Reject()
-			return nil
+		for _, question := range c.dns.Questions {
+			names = append(names, question.Name)
 		}
-		origPrev, origPrevMod := c.prevMatched, c.prevModifier
-		for _, line := range lines {
-			c.Recover()
-			c.SetBuffer(mdf, line)
-			c.prevMatched = nil
-			c.prevModifier = modifier.Default
-			allMatched := true
-			for _, h := range handlers {
-				if err := h(c); err != nil {
-					return err
-				}
-				if c.IsRejected() {
-					allMatched = false
-					break
-				}
-			}
-			if allMatched {
-				return nil
-			}
+		return names
+	case modifier.HTTPRequestHeader, modifier.HTTPResponseHeader:
+		if provider, _ := c.Value["httpProvider"].(*httpProvider); provider != nil {
+			return provider.GetHeaderLines(mdf)
 		}
-		c.prevMatched, c.prevModifier = origPrev, origPrevMod
-		c.Reject()
-		return nil
+	case modifier.TLSCerts:
+		if provider, _ := c.Value["tls"].(*tlsProvider); provider != nil {
+			return provider.certs
+		}
 	}
+	return nil
 }
 
-func newMultiBufferTLSCertsMatcher(handlers []matchHandler) matchHandler {
+func newMultiBufferMatcher(mdf modifier.Modifier, handlers []matchHandler) matchHandler {
 	return func(c *matchContext) error {
-		provider, _ := c.Value["tls"].(*tlsProvider)
-		if provider == nil || len(provider.certs) == 0 {
-			c.Reject()
-			return nil
+		var singleName [1][]byte
+		values := multiBufferValues(c, mdf, singleName[:0])
+		var originalVariables map[string]int64
+		if len(values) > 1 && len(c.variables) > 0 {
+			originalVariables = maps.Clone(c.variables)
 		}
-		origPrev, origPrevMod := c.prevMatched, c.prevModifier
-		for _, cert := range provider.certs {
+		originalBase64, hasBase64 := c.buffer[modifier.Base64Data]
+		originalEvidenceEnd := c.protocolEvidenceEnd
+		for i, value := range values {
+			if i > 0 {
+				// Retry a new value with the variables and decoded bytes from
+				// before this selection. The previous value failed its chain.
+				clear(c.variables)
+				maps.Copy(c.variables, originalVariables)
+				c.protocolEvidenceEnd = originalEvidenceEnd
+				if hasBase64 {
+					c.SetBuffer(modifier.Base64Data, originalBase64)
+				} else {
+					delete(c.buffer, modifier.Base64Data)
+				}
+			}
 			c.Recover()
-			c.SetBuffer(modifier.TLSCerts, cert)
-			c.prevMatched = nil
-			c.prevModifier = modifier.Default
-			allMatched := true
+			c.SetBuffer(mdf, value)
+			delete(c.jumpCursor, mdf)
+			c.SetPrevMatched(mdf, c.bufferStart[:])
 			for _, h := range handlers {
 				if err := h(c); err != nil {
 					return err
 				}
 				if c.IsRejected() {
-					allMatched = false
 					break
 				}
 			}
-			if allMatched {
+			if !c.IsRejected() {
 				return nil
 			}
 		}
-		c.prevMatched, c.prevModifier = origPrev, origPrevMod
 		c.Reject()
 		return nil
 	}
@@ -1465,10 +1446,10 @@ func attachPayloadMatcher(c *matchContext) error {
 	}
 	for idx := 0; idx < len(contentRules); idx++ {
 		r := contentRules[idx]
-		if r != nil && (r.Modifier == modifier.HTTPRequestHeader || r.Modifier == modifier.HTTPResponseHeader || r.Modifier == modifier.TLSCerts) {
+		if r != nil && modifier.IsMultiBuffer(r.Modifier) {
 			mdf := r.Modifier
 			end := idx + 1
-			for end < len(contentRules) && contentRules[end] != nil && contentRules[end].Modifier == mdf {
+			for end < len(contentRules) && contentRules[end] != nil && contentRules[end].Modifier == mdf && contentRules[end].BufferInstance == r.BufferInstance {
 				end++
 			}
 			groupHandlers := make([]matchHandler, 0, end-idx)
@@ -1479,11 +1460,7 @@ func attachPayloadMatcher(c *matchContext) error {
 				}
 				groupHandlers = append(groupHandlers, h)
 			}
-			if mdf == modifier.TLSCerts {
-				c.Attach(newMultiBufferTLSCertsMatcher(groupHandlers))
-			} else {
-				c.Attach(newMultiBufferHeaderMatcher(mdf, groupHandlers))
-			}
+			c.Attach(newMultiBufferMatcher(mdf, groupHandlers))
 			idx = end - 1
 			continue
 		}
@@ -1517,21 +1494,21 @@ func attachFastPattern(c *matchContext) error {
 		return nil
 	}
 
-	fastPatternRule := c.Rule.ContentRuleConfig.ContentRules[idx]
-	fastPatternRule = fastPatternCopy(fastPatternRule)
-	if fastPatternRule.Modifier == modifier.Base64Data {
-		// The decoded buffer does not exist when prefilter handlers run; the
-		// full payload workflow evaluates it after base64_decode.
+	selected := c.Rule.ContentRuleConfig.ContentRules[idx]
+	if selected.Modifier == modifier.Base64Data || modifier.IsMultiBuffer(selected.Modifier) {
+		// The full payload workflow selects the current value or decoded buffer.
 		return nil
 	}
+	fastPatternRule := fastPatternCopy(selected)
 	matcher, err := newPayloadMatcher(fastPatternRule, fastPatternRule.Modifier)
 	if err != nil {
 		return err
 	}
 	c.Attach(func(c *matchContext) error {
 		prevMatched, prevModifier := c.prevMatched, c.prevModifier
+		prevEvidence := c.prevEvidence
 		defer func() {
-			c.prevMatched, c.prevModifier = prevMatched, prevModifier
+			c.setPrevMatchedWithEvidence(prevModifier, prevMatched, prevEvidence)
 		}()
 		return matcher(c)
 	})

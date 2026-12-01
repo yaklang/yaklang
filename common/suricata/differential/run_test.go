@@ -37,11 +37,36 @@ func TestYaklangDNSQueryCountOnPinnedCapture(t *testing.T) {
 	require.NoError(t, err)
 
 	rulesPath := filepath.Join(t.TempDir(), "dns.rules")
-	require.NoError(t, os.WriteFile(rulesPath, []byte(`alert dns any any -> any any (dns.query.name; content:"www.github.com"; sid:9902001; rev:1;)`), 0o600))
+	require.NoError(t, os.WriteFile(rulesPath, []byte(`alert dns any any -> any any (dns.query; content:"www.github.com"; sid:9902001; rev:1;)`), 0o600))
 
 	result := RunYaklang(rulesPath, pcapPath)
 	require.Empty(t, result.Error)
 	require.Equal(t, []Alert{{GID: 1, SID: 9902001, Rev: 1, Count: 2}}, result.Alerts)
+}
+
+func TestTrafficRuleAuditsOnReplay(t *testing.T) {
+	for _, test := range []struct {
+		fixture Case
+		counts  map[int]int
+	}{
+		{dnsQuestionBuffersCase(), map[int]int{9907070: 2, 9907072: 1, 9907073: 1, 9907074: 1, 9907075: 1, 9907076: 1, 9907077: 1, 9907078: 1}},
+		{httpRequestHeaderBuffersCase(), map[int]int{9907080: 1, 9907082: 1}},
+		{byteOrientedRulesCase(), map[int]int{9907090: 2, 9907091: 2, 9907092: 1, 9907094: 1, 9907095: 1, 9907096: 1, 9907097: 2}},
+		{backwardStreamWindowCase(), map[int]int{9907100: 1, 9907101: 1, 9907102: 1, 9907110: 1, 9907111: 1, 9907112: 1}},
+	} {
+		t.Run(test.fixture.Name, func(t *testing.T) {
+			test.fixture.Engines = []Engine{EngineYaklang}
+			result, err := runCase(context.Background(), t.TempDir(), test.fixture, Options{})
+			require.NoError(t, err)
+			require.Empty(t, result.Local.Error)
+			require.Zero(t, result.Local.Stats.Capture.JoinMisses)
+			counts := make(map[int]int, len(result.Local.Alerts))
+			for _, alert := range result.Local.Alerts {
+				counts[alert.SID] = alert.Count
+			}
+			require.Equal(t, test.counts, counts)
+		})
+	}
 }
 
 func TestCompareResults(t *testing.T) {

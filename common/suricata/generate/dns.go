@@ -32,7 +32,7 @@ func newDNSGen(r *rule.Rule) (Generator, error) {
 
 	for mdf, rr := range contentRuleMap(r.ContentRuleConfig.ContentRules) {
 		switch mdf {
-		case modifier.DNSQuery:
+		case modifier.DNSQuery, modifier.DNSQuestionName:
 			g.query = parse2ContentGen(rr, WithNoise(noiseDigitChar))
 		case modifier.Default:
 			// won't support

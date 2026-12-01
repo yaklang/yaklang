@@ -191,14 +191,17 @@ type matchContext struct {
 
 	prevMatched  []data.Matched
 	prevModifier modifier.Modifier
+	prevEvidence map[data.Matched]int
 	jumpCursor   map[modifier.Modifier]jumpCursorState
 	variables    map[string]int64
+	bufferStart  [1]data.Matched
 
 	PK                  gopacket.Packet
 	Rule                *rule.Rule
 	overridePayload     []byte
 	sharedHTTP          *httpProvider
 	sharedTLS           *tlsProvider
+	dns                 *layers.DNS
 	dcerpcBindings      map[uint16]DCERPCBinding
 	protocolEvidenceEnd int
 	fileDataOffset      int
@@ -269,6 +272,7 @@ func (c *matchContext) Tidy() {
 	c.overridePayload = nil
 	c.sharedHTTP = nil
 	c.sharedTLS = nil
+	c.dns = nil
 	c.dcerpcBindings = nil
 	c.protocolEvidenceEnd = 0
 	c.fileDataOffset = 0
@@ -282,6 +286,7 @@ func (c *matchContext) Tidy() {
 	c.rejected = false
 	c.prevMatched = nil
 	c.prevModifier = modifier.Default
+	c.prevEvidence = nil
 	if c.jumpCursor != nil {
 		clear(c.jumpCursor)
 	}
@@ -349,9 +354,7 @@ func (c *matchContext) matchPayloadEvidenceWithShared(pk gopacket.Packet, payloa
 		baseOffset = c.fileDataOffset
 	}
 	for _, evidence := range c.prevMatched {
-		if current := baseOffset + evidence.Pos + evidence.Len; current > end {
-			end = current
-		}
+		end = max(end, baseOffset+matchEvidenceEnd(evidence, c.prevEvidence))
 	}
 	return true, end, nil
 }
@@ -561,6 +564,28 @@ func (c *matchContext) GetPrevMatched(mdf modifier.Modifier) ([]data.Matched, bo
 }
 
 func (c *matchContext) SetPrevMatched(mdf modifier.Modifier, matched []data.Matched) {
+	c.setPrevMatchedWithEvidence(mdf, matched, nil)
+}
+
+func (c *matchContext) setPrevMatchedWithEvidence(mdf modifier.Modifier, matched []data.Matched, evidence map[data.Matched]int) {
 	c.prevModifier = mdf
 	c.prevMatched = matched
+	c.prevEvidence = evidence
+}
+
+func matchEvidenceEnd(hit data.Matched, evidence map[data.Matched]int) int {
+	return max(hit.End(), evidence[hit])
+}
+
+// recordMatchEvidence stores the farthest byte needed by a surviving chain
+// when a relative operation moved the inspection cursor backward.
+func recordMatchEvidence(evidence map[data.Matched]int, hit data.Matched, end int) map[data.Matched]int {
+	if end <= hit.End() || end <= evidence[hit] {
+		return evidence
+	}
+	if evidence == nil {
+		evidence = make(map[data.Matched]int)
+	}
+	evidence[hit] = end
+	return evidence
 }

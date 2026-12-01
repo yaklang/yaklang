@@ -19,7 +19,7 @@ The matcher targets Suricata 8 rule syntax while preserving the legacy underscor
 - Header sticky buffers: `ipv4.hdr`/`ipv4_hdr`, `ipv6.hdr`/`ipv6_hdr`, `tcp.hdr`/`tcp_hdr`, `udp.hdr`/`udp_hdr`, `icmpv4.hdr`/`icmpv4_hdr` and `icmpv6.hdr`/`icmpv6_hdr` (including `icmpv6.hdr` on `ip` rules).
 - TCP: `flags` including `!`, `*`, `+`, ignored-mask syntax, `seq`, `ack`, `window`, and `tcp.mss`.
 - ICMP: `itype`, `icode`, `icmp_id`, `icmp_seq` (ICMPv4), and `itype`/`icode` for ICMPv6.
-- DNS: `dns.query`, `dns.opcode`, `dns.rcode`, `dns.rrtype`.
+- DNS: `dns.query` inspects question names in requests. `dns.queries.rrname` and `dns.query.name` inspect them in requests and responses. Each explicit buffer selection can match one question independently. `dns.opcode`, `dns.rcode` and `dns.rrtype` inspect record metadata.
 - HTTP: the registered request/response buffers, including legacy aliases, `http.request_header`/`http.response_header` (per-header-line multi-buffer evaluation), `http.accept_lang`, bounded `Content-Encoding: gzip/deflate` decompression, `app-layer-protocol` (`http`/`http1`/`http2`/`tls`/`ssh`/`dns`/`ftp`/`smtp`/`telnet`/`rdp`/`snmp`/`dcerpc`), and the `http.invalid_transfer_encoding_value_in_request` and `http.request_auth_unrecognized` application events.
 - TLS: `tls.sni`, `tls.random`, `tls.random_time`, `tls.random_bytes` (ClientHello and ServerHello), `ja3.hash`, `ja3.string`, `ja3s.hash`, `ja3s.string`, `tls.cert_subject`, `tls.cert_issuer`, `tls.cert_serial`, `tls.cert_fingerprint`, `tls.certs` (full certificate chain), and `tls.version`.
 - SSH/FTP: `ssh.proto`/`ssh_proto`, `ssh.software`/`ssh_software` version-banner buffers, and `ftpbounce` source-address comparison.

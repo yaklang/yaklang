@@ -3,7 +3,7 @@ package engine
 import (
 	"fmt"
 	"net/netip"
-	"regexp/syntax"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -214,6 +214,16 @@ func (g *minirehsGroup) scan(data []byte, collector *candidateCollector) {
 		scanMinirehsSubDB(g.litDB, g.litPool, g.litPlans, &g.closed, data, collector)
 	}
 	if g.reDB != nil {
+		for _, b := range data {
+			if b >= 0x80 {
+				// RE2 counts UTF-8 runes while the matcher counts bytes. Keep
+				// the regex candidates when those models can disagree.
+				for _, plans := range g.rePlans {
+					collector.addSlice(plans)
+				}
+				return
+			}
+		}
 		scanMinirehsSubDB(g.reDB, g.rePool, g.rePlans, &g.closed, data, collector)
 	}
 }
@@ -308,14 +318,16 @@ func (l *singleBufferLane) close() {
 }
 
 type dnsPacketLane struct {
-	hasPlans   bool
-	queryGroup *minirehsGroup
-	rawGroup   *minirehsGroup
-	alwaysEval []int
+	hasPlans      bool
+	queryGroup    *minirehsGroup
+	questionGroup *minirehsGroup
+	rawGroup      *minirehsGroup
+	alwaysEval    []int
 }
 
 func (l *dnsPacketLane) close() {
 	l.queryGroup.close()
+	l.questionGroup.close()
 	l.rawGroup.close()
 }
 
@@ -479,8 +491,9 @@ var defaultOnlyAllowedBuffers = map[modifier.Modifier]bool{
 }
 
 var dnsAllowedBuffers = map[modifier.Modifier]bool{
-	modifier.DNSQuery: true,
-	modifier.Default:  true,
+	modifier.DNSQuery:        true,
+	modifier.DNSQuestionName: true,
+	modifier.Default:         true,
 }
 
 func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
@@ -500,6 +513,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	tcpStreamBuilder := newMinirehsGroupBuilder()
 	tcpStreamBinBuilder := newRawByteACBuilder()
 	dnsQueryBuilder := newMinirehsGroupBuilder()
+	dnsQuestionBuilder := newMinirehsGroupBuilder()
 	dnsRawBuilder := newMinirehsGroupBuilder()
 	pktTCPBuilder := newMinirehsGroupBuilder()
 	pktTCPBinBuilder := newRawByteACBuilder()
@@ -571,9 +585,12 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			case "dns":
 				pf.pktDNS.hasPlans = true
 				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, dnsAllowedBuffers, false); ok {
-					if mod == modifier.DNSQuery {
+					switch mod {
+					case modifier.DNSQuery:
 						dnsQueryBuilder.add(expr, flags, isRegex, idx)
-					} else {
+					case modifier.DNSQuestionName:
+						dnsQuestionBuilder.add(expr, flags, isRegex, idx)
+					default:
 						dnsRawBuilder.add(expr, flags, isRegex, idx)
 					}
 				} else {
@@ -702,6 +719,8 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	pf.streamTCP.hasDirSplit = true
 
 	pf.pktDNS.queryGroup, fallback = dnsQueryBuilder.build()
+	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
+	pf.pktDNS.questionGroup, fallback = dnsQuestionBuilder.build()
 	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
 	pf.pktDNS.rawGroup, fallback = dnsRawBuilder.build()
 	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
@@ -1045,13 +1064,14 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 	meta := extractPacketHeaderMeta(pk)
 
 	if pf.pktDNS.hasPlans {
-		if queryName, rawDNS, isResponse, ok := match.ExtractDNSQueryName(pk); ok {
-			if !isResponse && len(queryName) > 0 && pf.pktDNS.queryGroup != nil {
-				pf.pktDNS.queryGroup.scan(queryName, collector)
+		if dns, ok := pk.Layer(layers.LayerTypeDNS).(*layers.DNS); ok && dns != nil {
+			for _, question := range dns.Questions {
+				if !dns.QR {
+					pf.pktDNS.queryGroup.scan(question.Name, collector)
+				}
+				pf.pktDNS.questionGroup.scan(question.Name, collector)
 			}
-			if len(rawDNS) > 0 && pf.pktDNS.rawGroup != nil {
-				pf.pktDNS.rawGroup.scan(rawDNS, collector)
-			}
+			pf.pktDNS.rawGroup.scan(dns.LayerContents(), collector)
 			pf.addFiltered(collector, pf.pktDNS.alwaysEval, meta)
 		}
 	}
@@ -1362,6 +1382,10 @@ func extractRE2CompatiblePCRE(p *pcre.PCRE, extraCaseless bool) (string, minireh
 	if hasHighByteEscape(expr) || strings.Contains(expr, "(?") || strings.Contains(expr, `\Z`) || hasUnescapedDollar(expr) {
 		return "", 0, false
 	}
+	// PCRE2 includes vertical tab in \s, while Go's Perl class does not.
+	if strings.Contains(expr, `\s`) || strings.Contains(expr, `\S`) || strings.Contains(expr, `\p`) || strings.Contains(expr, `\P`) {
+		return "", 0, false
+	}
 	var flags minirehs.Flag
 	if extraCaseless || ignoreCase {
 		flags |= minirehs.FlagCaseless
@@ -1372,7 +1396,7 @@ func extractRE2CompatiblePCRE(p *pcre.PCRE, extraCaseless bool) (string, minireh
 	if multiline {
 		flags |= minirehs.FlagMultiline
 	}
-	if _, err := syntax.Parse(expr, syntax.Perl); err != nil {
+	if re, err := regexp.Compile(expr); err != nil || re.MatchString("") {
 		return "", 0, false
 	}
 	return expr, flags, true
@@ -1427,7 +1451,7 @@ func bufferSelectivityBonus(mod modifier.Modifier) int {
 		modifier.FileData, modifier.HTTPCookie, modifier.HTTPReferer,
 		modifier.TLSSNI, modifier.TLSCertSubject, modifier.TLSCertIssuer,
 		modifier.TLSCertSerial, modifier.TLSCertFingerprint,
-		modifier.JA3Hash, modifier.JA3SHash, modifier.DNSQuery:
+		modifier.JA3Hash, modifier.JA3SHash, modifier.DNSQuery, modifier.DNSQuestionName:
 		return 150
 	case modifier.HTTPHeader, modifier.HTTPHeaderRaw, modifier.HTTPHeaderNames,
 		modifier.HTTPRequestHeader, modifier.HTTPResponseHeader,
