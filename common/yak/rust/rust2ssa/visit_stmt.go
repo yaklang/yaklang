@@ -70,9 +70,22 @@ func (b *singleFileBuilder) visitLet(raw rustparser.ILetStatementContext) {
 		return
 	}
 	var value ssa.Value = b.EmitConstInstNil()
+	isMove := false
 	if let.Expression() != nil {
+		if _, ok := let.Expression().(*rustparser.PathExpression_Context); ok {
+			isMove = true
+		}
 		if v := b.VisitExpression(let.Expression()); v != nil {
 			value = v
+		}
+	}
+	// `let moved = original` moves a heap-owned value. Record an explicit
+	// free site so a later use of the old binding is visible as UAF; Copy
+	// scalars and non-heap values are left alone.
+	if isMove && value != nil && value.GetId() > 0 {
+		if _, ok := b.GetProgram().Memory().AllocObject(value.GetId()); ok {
+			move := b.EmitCall(b.NewCall(b.EmitUndefined("move"), []ssa.Value{value}))
+			ssa.MarkFree(move, value)
 		}
 	}
 	b.AssignVariable(b.CreateLocalVariable(name), value)

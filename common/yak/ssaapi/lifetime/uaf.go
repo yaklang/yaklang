@@ -848,6 +848,30 @@ func resolveCalleeFuncIDs(call *ssa.Call) []int64 {
 	return ids
 }
 
+// memberObjectChain returns the member owners from the immediate parent up to
+// the root. C++ pointer members can be nested (p->field.sub), so checking only
+// GetObject() misses the freed allocation at the root.
+func memberObjectChain(v ssa.Value, limit int) []ssa.Value {
+	var out []ssa.Value
+	seen := make(map[int64]struct{})
+	for depth := 0; v != nil && depth < limit; depth++ {
+		if !v.IsMember() {
+			break
+		}
+		obj := v.GetObject()
+		if obj == nil {
+			break
+		}
+		if _, ok := seen[obj.GetId()]; ok {
+			break
+		}
+		seen[obj.GetId()] = struct{}{}
+		out = append(out, obj)
+		v = obj
+	}
+	return out
+}
+
 func checkUses(v ssa.Value, st *pathState) []*Finding {
 	if v == nil {
 		return nil
@@ -913,7 +937,7 @@ func checkUses(v ssa.Value, st *pathState) []*Finding {
 	}
 
 	if v.IsMember() && !isUndefinedValue(v) {
-		if obj := v.GetObject(); obj != nil {
+		for _, obj := range memberObjectChain(v, 8) {
 			for oid := range st.objsOf(obj.GetId()) {
 				report(oid)
 			}
