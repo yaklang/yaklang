@@ -256,9 +256,39 @@ type GRPCCancelScanTestConfig struct {
 	ProgramFileSystem     map[string]string  // 程序文件系统
 }
 
+// Cancellation needs several real work items to produce intermediate progress
+// even when the test profile has no installed rules.
+func createCancelScanRules(t *testing.T, client ypb.YakClient) *ypb.SyntaxFlowRuleFilter {
+	t.Helper()
+	ctx := context.Background()
+	filter := &ypb.SyntaxFlowRuleFilter{}
+	t.Cleanup(func() {
+		if len(filter.Ids) > 0 {
+			_, err := client.DeleteSyntaxFlowRule(ctx, &ypb.DeleteSyntaxFlowRuleRequest{Filter: filter})
+			require.NoError(t, err)
+		}
+	})
+	for i := 0; i < 16; i++ {
+		name := "cancel-test-" + uuid.NewString()
+		rule, err := client.CreateSyntaxFlowRuleEx(ctx, &ypb.CreateSyntaxFlowRuleRequest{
+			SyntaxFlowInput: &ypb.SyntaxFlowRuleInput{
+				RuleName: name,
+				Language: string(ssaconfig.JAVA),
+				Content:  fmt.Sprintf("desc(title: %q, language: java)\ntarget1(* as $hit)\nalert $hit", name),
+			},
+		})
+		require.NoError(t, err)
+		id := rule.GetRule().GetId()
+		require.Positive(t, id)
+		filter.Ids = append(filter.Ids, uint64(id))
+	}
+	return filter
+}
+
 // checkGRPCCancelScanTest 统一的取消扫描测试检查函数
 func checkGRPCCancelScanTest(t *testing.T, client ypb.YakClient, config GRPCCancelScanTestConfig) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	log.Infof("[checkGRPCCancelScanTest] Starting test: %s", config.Name)
 
@@ -274,7 +304,7 @@ func checkGRPCCancelScanTest(t *testing.T, client ypb.YakClient, config GRPCCanc
 
 	// 启动扫描
 	log.Infof("[checkGRPCCancelScanTest] Step 2: Starting scan")
-	id, stream := startScanWithConcurrency(client, t, progID, ctx, config.Concurrency)
+	id, stream := startScanWithConcurrency(client, t, progID, ctx, config.Concurrency, createCancelScanRules(t, client))
 	log.Infof("[checkGRPCCancelScanTest] Step 2: Scan started, task ID: %s", id)
 
 	// 检查扫描消息并在指定进度取消
@@ -483,8 +513,10 @@ func TestGRPCMUSTPASS_SyntaxFlow_Scan_Cancel_Multiple(t *testing.T) {
 	defer f()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	id1, stream1 := startScanWithConcurrency(client, t, progID, ctx, 1)
-	id2, stream2 := startScan(client, t, progID, context.Background())
+	defer cancel()
+	rules := createCancelScanRules(t, client)
+	id1, stream1 := startScanWithConcurrency(client, t, progID, ctx, 1, rules)
+	id2, stream2 := startScan(client, t, progID, context.Background(), rules)
 	_ = id1
 	_ = id2
 
