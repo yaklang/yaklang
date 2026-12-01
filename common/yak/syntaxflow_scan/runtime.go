@@ -46,7 +46,7 @@ func effectiveRuleWorkLimit(configured int64, totalLines int) int64 {
 	return scaled
 }
 
-func (m *scanManager) StartQuerySF(startIndex ...int64) error {
+func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	scanStart := time.Now()
 	defer func() {
 		// 记录扫描耗时，但不在这里输出 Scan Summary
@@ -56,8 +56,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) error {
 		if err := recover(); err != nil {
 			log.Errorf("error: panic: %v", err)
 			utils.PrintCurrentGoroutineRuntimeStack()
-			m.taskRecorder.Reason = fmt.Sprintf("%v", err)
-			m.status = schema.SYNTAXFLOWSCAN_ERROR
+			retErr = fmt.Errorf("syntaxflow scan panic: %v", err)
 		}
 	}()
 
@@ -86,6 +85,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) error {
 		concurrency = int(m.Config.GetScanConcurrency())
 	}
 	swg := utils.NewSizedWaitGroup(concurrency)
+	defer swg.Wait()
 	for rule := range m.ruleChan {
 		if m.IsPause() || m.IsStop() {
 			break
@@ -439,22 +439,21 @@ func (m *scanManager) notifyResult(res *ssaapi.SyntaxFlowResult) {
 	if m.Config.resultCallback != nil {
 		m.Config.resultCallback(&ScanResult{
 			TaskID: m.taskID,
-			Status: m.status,
+			Status: m.getStatus(),
 			Result: res,
 		})
 	}
 }
 
-// notifyDone 在任务真正结束后补发一次终态结果回调。source 流式批处理会在
-// 规则完成计数之前同步触发 notifyResult，导致调用方只能看到 executing；
-// 这里在 Stop() 之前显式补发 done，保证结果回调一定能收到终态。
-func (m *scanManager) notifyDone() {
+// notifyCompletion publishes the final status after the task and its results
+// are available to clients.
+func (m *scanManager) notifyCompletion() {
 	if m == nil || m.Config == nil || m.Config.resultCallback == nil {
 		return
 	}
 	m.Config.resultCallback(&ScanResult{
 		TaskID: m.taskID,
-		Status: m.status,
+		Status: m.getStatus(),
 	})
 }
 
@@ -474,7 +473,7 @@ func (m *scanManager) saveReport() {
 }
 
 func (m *scanManager) errorCallback(format string, a ...interface{}) {
-	m.callback.Error(m.taskID, m.status, format, a...)
+	m.callback.Error(m.taskID, m.getStatus(), format, a...)
 	log.Errorf(format, a...)
 }
 

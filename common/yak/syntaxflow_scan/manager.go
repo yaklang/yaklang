@@ -25,6 +25,7 @@ type scanManager struct {
 
 	// task info
 	taskID       string
+	statusMu     sync.RWMutex
 	status       string
 	ctx          context.Context
 	resumeSignal *sync.Cond
@@ -84,10 +85,11 @@ func LoadSyntaxflowTaskFromDB(ctx context.Context, runningID string, config *Con
 	}
 	// }
 	manager.callback.Set(runningID, config.ScanTaskCallback)
-	manager.processMonitor.StartMonitor()
 	if err := manager.RestoreTask(); err != nil {
+		manager.cancel()
 		return nil, err
 	}
+	manager.processMonitor.StartMonitor()
 	return manager, nil
 }
 func RemoveSyntaxFlowTaskByID(id string) {
@@ -125,9 +127,12 @@ func createEmptySyntaxFlowTaskByID(
 	if config != nil && config.ScanTaskCallback != nil {
 		eventWithRule = config.ScanTaskCallback.ProcessWithRule
 	}
-	m.processMonitor = newProcessMonitor(ctx, 3*time.Second, func(progress float64, info *RuleProcessInfoList) {
-		m.callback.Process(m.taskID, m.status, progress, info)
+	// Keep consuming queued events until Scan joins the query workers and closes
+	// the monitor. The query itself still uses the caller's cancelable context.
+	m.processMonitor = newProcessMonitor(context.WithoutCancel(ctx), 3*time.Second, func(progress float64, info *RuleProcessInfoList) {
+		m.callback.Process(m.taskID, info.taskStatus, progress, info)
 	}, m.notifyResult, eventWithRule)
+	m.processMonitor.taskStatus = m.getStatus
 	return m, nil
 }
 
@@ -140,17 +145,30 @@ func createSyntaxflowTaskById(
 	if err != nil {
 		return nil, err
 	}
-	m.processMonitor.StartMonitor()
 	if err := m.initByConfig(); err != nil {
+		m.cancel()
 		return nil, err
 	}
 	m.setScanBatch()
+	m.processMonitor.StartMonitor()
 
 	return m, nil
 }
 
 func (m *scanManager) GetConcurrency() uint32 {
 	return m.Config.GetScanConcurrency()
+}
+
+func (m *scanManager) getStatus() string {
+	m.statusMu.RLock()
+	defer m.statusMu.RUnlock()
+	return m.status
+}
+
+func (m *scanManager) setStatus(status string) {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	m.status = status
 }
 
 // setScanBatch 设置扫描批次号
@@ -212,7 +230,7 @@ func (m *scanManager) captureTaskSnapshot(withLevelCounts bool) *schema.SyntaxFl
 	}
 	m.taskRecorder.Programs = strings.Join(m.Config.GetProgramNames(), schema.SYNTAXFLOWSCAN_PROGRAM_SPLIT)
 	m.taskRecorder.TaskId = m.taskID
-	m.taskRecorder.Status = m.status
+	m.taskRecorder.Status = m.getStatus()
 	m.taskRecorder.SuccessQuery = m.GetSuccessQuery()
 	m.taskRecorder.FailedQuery = m.GetFailedQuery()
 	m.taskRecorder.SkipQuery = m.GetSkippedQuery()
@@ -227,7 +245,7 @@ func (m *scanManager) captureTaskSnapshot(withLevelCounts bool) *schema.SyntaxFl
 	}
 	m.taskRecorder.Config = m.taskConfigJSON
 	m.taskRecorder.ProjectId = m.Config.GetProjectID()
-	if withLevelCounts && (m.status == schema.SYNTAXFLOWSCAN_DONE || m.status == schema.SYNTAXFLOWSCAN_PAUSED) {
+	if withLevelCounts && (m.taskRecorder.Status == schema.SYNTAXFLOWSCAN_DONE || m.taskRecorder.Status == schema.SYNTAXFLOWSCAN_PAUSED) {
 		levelCounts, errLC := yakit.GetSSARiskLevelCount(ssadb.GetDB(), &ypb.SSARisksFilter{
 			RuntimeID: []string{m.TaskId()},
 		})
@@ -270,7 +288,7 @@ func (m *scanManager) RestoreTask() error {
 		return utils.Wrapf(err, "Resume SyntaxFlow task by [%s] is failed", m.TaskId())
 	}
 	m.taskRecorder = task
-	m.status = task.Status
+	m.setStatus(task.Status)
 	// m.programs = strings.Split(task.Programs, schema.SYNTAXFLOWSCAN_PROGRAM_SPLIT)
 
 	// load config
@@ -539,7 +557,7 @@ func (m *scanManager) IsStop() bool {
 func (m *scanManager) IsPause() bool {
 	pause := m.callback.Pause()
 	if pause {
-		m.status = schema.SYNTAXFLOWSCAN_PAUSED
+		m.setStatus(schema.SYNTAXFLOWSCAN_PAUSED)
 	}
 	return pause
 }
@@ -555,29 +573,18 @@ func (m *scanManager) ScanNewTask() error {
 	if len(m.Config.Programs) == 0 && len(m.Config.QueryTargets) == 0 {
 		return utils.Errorf("Start SyntaxFlow Scan Failed:programs is empty")
 	}
-	m.status = schema.SYNTAXFLOWSCAN_EXECUTING
-	// start task
-	err := m.StartQuerySF()
-	if err != nil {
-		return err
-	}
-	return nil
+	return m.StartQuerySF()
 }
 
 func (m *scanManager) ResumeTask() error {
 	taskIndex := m.CurrentTaskIndex()
 	log.Errorf("resume task %s from index %d", m.taskID, taskIndex)
 	log.Errorf("total query: %d; finish query: %d", m.GetTotalQuery(), m.GetFinishedQuery())
+	m.setStatus(schema.SYNTAXFLOWSCAN_EXECUTING)
 	if taskIndex > m.GetTotalQuery() {
-		m.status = schema.SYNTAXFLOWSCAN_DONE
 		return nil
 	}
-	m.status = schema.SYNTAXFLOWSCAN_EXECUTING
-	err := m.StartQuerySF(taskIndex)
-	if err != nil {
-		return err
-	}
-	return nil
+	return m.StartQuerySF(taskIndex)
 }
 
 func (m *scanManager) StatusTask(res ...*ssaapi.SyntaxFlowResult) {
