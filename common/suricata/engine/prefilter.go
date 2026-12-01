@@ -36,9 +36,10 @@ func (silentMinirehsLogger) Debugf(string, ...interface{}) {}
 // them separate prevents a handful of PCRE-only rules from forcing tens of
 // thousands of plain literals to build Glushkov NFAs.
 type minirehsGroup struct {
-	litDB    minirehs.Database
-	litPlans [][]int
-	litPool  chan minirehs.Scratch
+	litDB       minirehs.Database
+	litPlans    [][]int
+	litPool     chan minirehs.Scratch
+	litMaxWidth int
 
 	reDB    minirehs.Database
 	rePlans [][]int
@@ -56,6 +57,7 @@ type minirehsGroupBuilder struct {
 	litPatterns []minirehs.Pattern
 	litPlans    [][]int
 	litDedup    map[patternKey]minirehs.PatternID
+	litMaxWidth int
 
 	rePatterns []minirehs.Pattern
 	rePlans    [][]int
@@ -96,6 +98,8 @@ func (b *minirehsGroupBuilder) add(expr string, flags minirehs.Flag, isRegex boo
 	b.litDedup[key] = id
 	b.litPatterns = append(b.litPatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
 	b.litPlans = append(b.litPlans, []int{planIdx})
+	// An escaped literal's expression is at least as long as its ASCII bytes.
+	b.litMaxWidth = max(b.litMaxWidth, len(expr))
 }
 
 func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
@@ -129,6 +133,7 @@ func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
 			grp.litDB = db
 			grp.litPlans = b.litPlans
 			grp.litPool = make(chan minirehs.Scratch, poolSize)
+			grp.litMaxWidth = b.litMaxWidth
 		}
 	}
 
@@ -207,25 +212,31 @@ func scanMinirehsSubDB(db minirehs.Database, pool chan minirehs.Scratch, planMap
 }
 
 func (g *minirehsGroup) scan(data []byte, collector *candidateCollector) {
-	if g == nil || len(data) == 0 || g.closed.Load() {
-		return
-	}
-	if g.litDB != nil {
+	g.scanLiterals(data, collector)
+	g.scanRegex(data, collector)
+}
+
+func (g *minirehsGroup) scanLiterals(data []byte, collector *candidateCollector) {
+	if g != nil && g.litDB != nil && len(data) > 0 && !g.closed.Load() {
 		scanMinirehsSubDB(g.litDB, g.litPool, g.litPlans, &g.closed, data, collector)
 	}
-	if g.reDB != nil {
-		for _, b := range data {
-			if b >= 0x80 {
-				// RE2 counts UTF-8 runes while the matcher counts bytes. Keep
-				// the regex candidates when those models can disagree.
-				for _, plans := range g.rePlans {
-					collector.addSlice(plans)
-				}
-				return
-			}
-		}
-		scanMinirehsSubDB(g.reDB, g.rePool, g.rePlans, &g.closed, data, collector)
+}
+
+func (g *minirehsGroup) scanRegex(data []byte, collector *candidateCollector) {
+	if g == nil || g.reDB == nil || len(data) == 0 || g.closed.Load() {
+		return
 	}
+	for _, b := range data {
+		if b >= 0x80 {
+			// RE2 counts UTF-8 runes while the matcher counts bytes. Keep
+			// the regex candidates when those models can disagree.
+			for _, plans := range g.rePlans {
+				collector.addSlice(plans)
+			}
+			return
+		}
+	}
+	scanMinirehsSubDB(g.reDB, g.rePool, g.rePlans, &g.closed, data, collector)
 }
 
 func closeMinirehsSubDB(db minirehs.Database, pool chan minirehs.Scratch) {
@@ -378,8 +389,10 @@ func (c *candidateCollector) sorted() []int {
 // buffer and compiles unified minirehs MVS prefilter databases for high-speed
 // candidate selection with zero false negatives.
 type enginePrefilter struct {
-	plans     []*CompiledRulePlan
-	planCount int
+	plans             []*CompiledRulePlan
+	planCount         int
+	streamLiteralID   *byte
+	streamLiteralSpan int
 
 	streamHTTP  httpStreamLane
 	streamTLS   tlsStreamLane
@@ -498,8 +511,9 @@ var dnsAllowedBuffers = map[modifier.Modifier]bool{
 
 func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	pf := &enginePrefilter{
-		plans:     plans,
-		planCount: len(plans),
+		plans:           plans,
+		planCount:       len(plans),
+		streamLiteralID: new(byte),
 	}
 	pf.collectorPool.New = func() any {
 		return &candidateCollector{
@@ -700,6 +714,12 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	var fallback []int
 	pf.streamTCP.group, fallback = tcpStreamBuilder.build()
 	pf.streamTCP.binaryAC = tcpStreamBinBuilder.build()
+	if group := pf.streamTCP.group; group != nil {
+		pf.streamLiteralSpan = group.litMaxWidth
+	}
+	if binary := pf.streamTCP.binaryAC; binary != nil {
+		pf.streamLiteralSpan = max(pf.streamLiteralSpan, binary.maxWidth)
+	}
 	pf.streamTCP.alwaysEval = append(pf.streamTCP.alwaysEval, fallback...)
 	var tcpToSrv, tcpToCli, tcpAnyDir []int
 	for _, idx := range pf.streamTCP.alwaysEval {
@@ -998,14 +1018,8 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	}
 
 	if pf.streamTCP.hasPlans {
-		if len(streamPayload) > 0 {
-			if pf.streamTCP.group != nil {
-				pf.streamTCP.group.scan(streamPayload, collector)
-			}
-			if pf.streamTCP.binaryAC != nil {
-				pf.streamTCP.binaryAC.scan(streamPayload, collector)
-			}
-		}
+		pf.collectTCPLiteralCandidates(collector, flow, direction, streamPayload)
+		pf.streamTCP.group.scanRegex(streamPayload, collector)
 		if len(pf.tcpFileDataPlans) > 0 && match.LooksLikeHTTP(streamPayload) {
 			hdrProbe := streamPayload
 			if len(hdrProbe) > 1024 {
@@ -1052,6 +1066,55 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	}
 
 	return sharedHTTP, sharedTLS, meta, httpFastFailed, tlsFastFailed
+}
+
+type tcpLiteralCandidates struct {
+	snapshot *byte
+	scanned  int
+	hits     []int
+	fullScan bool
+}
+
+func (pf *enginePrefilter) collectTCPLiteralCandidates(collector *candidateCollector, flow *flowRuntime, direction int, payload []byte) {
+	if pf.streamLiteralSpan == 0 {
+		return
+	}
+	const minRetainedBytes = 64 << 10
+	const maxRetainedHits = 1024
+	if flow == nil || len(payload) < minRetainedBytes {
+		pf.streamTCP.group.scanLiterals(payload, collector)
+		pf.streamTCP.binaryAC.scan(payload, collector)
+		return
+	}
+	cache := &flow.tcpLiterals[direction]
+	if cache.snapshot != pf.streamLiteralID || cache.scanned > len(payload) {
+		*cache = tcpLiteralCandidates{snapshot: pf.streamLiteralID}
+	}
+	if cache.fullScan {
+		pf.streamTCP.group.scanLiterals(payload, collector)
+		pf.streamTCP.binaryAC.scan(payload, collector)
+		return
+	}
+
+	// Earlier literal hits can still lead to new matches when a later
+	// segment completes the rule. Carry them forward and retain enough
+	// overlap to detect a literal that crosses the latest segment boundary.
+	first := len(collector.indices)
+	collector.addSlice(cache.hits)
+	if cache.scanned == len(payload) {
+		return
+	}
+	start := max(0, cache.scanned-pf.streamLiteralSpan+1)
+	pf.streamTCP.group.scanLiterals(payload[start:], collector)
+	pf.streamTCP.binaryAC.scan(payload[start:], collector)
+	cache.scanned = len(payload)
+	hits := collector.indices[first:]
+	if len(hits) > maxRetainedHits {
+		cache.hits = nil
+		cache.fullScan = true
+		return
+	}
+	cache.hits = append(cache.hits[:0], hits...)
 }
 
 // collectPacketCandidates partitions packet-view evaluation by decoded

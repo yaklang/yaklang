@@ -37,6 +37,7 @@ type flowRuntime struct {
 	stream          [2][]byte
 	streamOverflow  [2]bool
 	streamCursor    map[ruleDirection]int
+	tcpLiterals     [2]tcpLiteralCandidates
 	packetMatches   [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
 	tlsMatched      map[ruleDirection]bool
 	httpNextOffset  [2]int
@@ -50,8 +51,9 @@ type flowRuntime struct {
 	tcpNextSeq     [2]uint32
 	tcpSeqKnown    [2]bool
 
-	// UDP pseudo-flow state. udpTuple and snapshot are immutable after the
-	// flow is created; lastSeen drives idle eviction.
+	// UDP pseudo-flow state. udpTuple and snapshot are immutable. The engine
+	// protects lastSeen with flowsMu so cleanup can select expired flows
+	// without acquiring any per-flow lock.
 	seenDirections [2]bool
 	lastSeen       time.Time
 	udpTuple       udpTupleKey
@@ -209,7 +211,7 @@ func (f *flowRuntime) toServer(direction int) (bool, bool) {
 	return direction == f.synDirection, true
 }
 
-func (f *flowRuntime) observeUDP(direction int, now time.Time) {
+func (f *flowRuntime) observeUDP(direction int) {
 	if direction < 0 || direction > 1 {
 		return
 	}
@@ -218,7 +220,6 @@ func (f *flowRuntime) observeUDP(direction int, now time.Time) {
 		f.roleConfirmed = true
 	}
 	f.seenDirections[direction] = true
-	f.lastSeen = now
 	f.established = f.seenDirections[0] && f.seenDirections[1]
 }
 

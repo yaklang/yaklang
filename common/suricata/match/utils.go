@@ -15,6 +15,19 @@ func negIf(flag bool, val bool) bool {
 
 // find all index of sub in s
 func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
+	var indexes []data.Matched
+	if !nocase && len(sep) != 0 {
+		for offset := 0; offset <= len(s)-len(sep); {
+			position := bytes.Index(s[offset:], sep)
+			if position < 0 {
+				break
+			}
+			position += offset
+			indexes = append(indexes, data.Matched{Pos: position, Len: len(sep)})
+			offset = position + 1
+		}
+		return indexes
+	}
 	var cmp func([]byte, []byte) bool
 	if nocase {
 		cmp = equalFoldASCII
@@ -22,7 +35,6 @@ func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
 		cmp = bytes.Equal
 	}
 
-	var indexes []data.Matched
 	for i := 0; i < len(s)-len(sep)+1; i++ {
 		if cmp(s[i:i+len(sep)], sep) {
 			indexes = append(indexes, data.Matched{
@@ -33,6 +45,18 @@ func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
 	}
 
 	return indexes
+}
+
+func containsLiteral(buffer, literal []byte, nocase bool) bool {
+	if !nocase {
+		return bytes.Contains(buffer, literal)
+	}
+	for i := 0; i <= len(buffer)-len(literal); i++ {
+		if equalFoldASCII(buffer[i:i+len(literal)], literal) {
+			return true
+		}
+	}
+	return false
 }
 
 func equalFoldASCII(a, b []byte) bool {

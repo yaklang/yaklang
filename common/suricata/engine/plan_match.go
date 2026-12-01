@@ -77,32 +77,37 @@ func (p *CompiledRulePlan) matchStreamSize(flow *flowRuntime, packetView bool) b
 		return false
 	}
 	var clientBytes, serverBytes int
+	clientKnown, serverKnown := true, true
 	if packetView {
 		clientBytes = int(flow.tcpPacketBytes[flow.synDirection])
 		serverBytes = int(flow.tcpPacketBytes[1-flow.synDirection])
 	} else {
 		clientBytes = len(flow.stream[flow.synDirection])
 		serverBytes = len(flow.stream[1-flow.synDirection])
+		clientKnown = !flow.streamOverflow[flow.synDirection]
+		serverKnown = !flow.streamOverflow[1-flow.synDirection]
 	}
 	for _, metric := range p.StreamSize {
 		if metric == nil || metric.Range == nil {
 			return false
 		}
+		clientMatches := clientKnown && metric.Range.Match(clientBytes)
+		serverMatches := serverKnown && metric.Range.Match(serverBytes)
 		switch strings.ToLower(strings.TrimSpace(metric.Direction)) {
 		case "client":
-			if !metric.Range.Match(clientBytes) {
+			if !clientMatches {
 				return false
 			}
 		case "server":
-			if !metric.Range.Match(serverBytes) {
+			if !serverMatches {
 				return false
 			}
 		case "both":
-			if !metric.Range.Match(clientBytes) || !metric.Range.Match(serverBytes) {
+			if !clientMatches || !serverMatches {
 				return false
 			}
 		case "either":
-			if !metric.Range.Match(clientBytes) && !metric.Range.Match(serverBytes) {
+			if !clientMatches && !serverMatches {
 				return false
 			}
 		default:

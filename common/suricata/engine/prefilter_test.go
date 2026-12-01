@@ -20,6 +20,45 @@ import (
 	"github.com/yaklang/yaklang/common/suricata/state"
 )
 
+func TestTCPStreamLiteralPrefilterRetainsHistory(t *testing.T) {
+	build := func(literals ...[]byte) *enginePrefilter {
+		t.Helper()
+		plans := make([]*CompiledRulePlan, 0, len(literals))
+		for i, literal := range literals {
+			plan, err := CompileStatefulRule(&rule.Rule{
+				Action: "alert", Protocol: "tcp", Direction: "->", Sid: i + 1,
+				SourceAddress: &rule.AddressRule{Any: true}, DestinationAddress: &rule.AddressRule{Any: true},
+				SourcePort: &rule.PortRule{Any: true}, DestinationPort: &rule.PortRule{Any: true},
+				ContentRuleConfig: &rule.ContentRuleConfig{ContentRules: []*rule.ContentRule{{Content: literal}}},
+			})
+			require.NoError(t, err)
+			plans = append(plans, plan)
+		}
+		prefilter := buildEnginePrefilter(plans)
+		t.Cleanup(prefilter.close)
+		return prefilter
+	}
+	first := []byte{0x41, 0x42}
+	split := []byte{0x81, 0x82, 0x83}
+	prefilter := build(first, split)
+	flow := &flowRuntime{}
+	payload := make([]byte, 64<<10)
+	copy(payload, first)
+	copy(payload[len(payload)-2:], split[:2])
+	scan := func(p *enginePrefilter, expected []int) {
+		t.Helper()
+		collector := p.acquireCollector()
+		defer p.releaseCollector(collector)
+		p.collectTCPLiteralCandidates(collector, flow, 0, payload)
+		require.Equal(t, expected, collector.sorted())
+	}
+	scan(prefilter, []int{0})
+	payload = append(payload, split[2])
+	scan(prefilter, []int{0, 1})
+	payload = append(payload, 0)
+	scan(build(split, first), []int{0, 1})
+}
+
 func buildPrefilterTestTCPPacket(t *testing.T, srcIP, dstIP string, srcPort, dstPort uint16, seq, ack uint32, syn, ackFlag, psh bool, payload []byte) gopacket.Packet {
 	t.Helper()
 	eth := &layers.Ethernet{

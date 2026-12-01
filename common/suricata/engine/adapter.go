@@ -43,19 +43,15 @@ type packetSnapshot struct {
 	data   []byte
 }
 
-type flowDirectionKey struct {
-	flow      FlowKey
-	direction int
-}
-
 type PcapAdapter struct {
-	onEvent func(InspectionEvent)
-	maxJoin int
+	onEvent              func(InspectionEvent)
+	maxJoin              int
+	physicalMetadataOnly bool
 
 	joinMu     sync.Mutex
 	join       map[pcaputil.PacketReference]packetSnapshot
 	joinOrder  []pcaputil.PacketReference
-	flowPacket map[flowDirectionKey]packetSnapshot
+	flowPacket map[FlowKey][2]packetSnapshot
 	counters   adapterCounters
 }
 
@@ -70,7 +66,7 @@ func NewPcapAdapter(maxPendingJoins int, onEvent func(InspectionEvent)) (*PcapAd
 		onEvent:    onEvent,
 		maxJoin:    maxPendingJoins,
 		join:       make(map[pcaputil.PacketReference]packetSnapshot),
-		flowPacket: make(map[flowDirectionKey]packetSnapshot),
+		flowPacket: make(map[FlowKey][2]packetSnapshot),
 	}, nil
 }
 
@@ -121,6 +117,11 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 		return
 	}
 	a.counters.normalizedPackets.Add(1)
+	_, tcp := packet.TransportLayer().(*layers.TCP)
+	if tcp && packet.ErrorLayer() != nil {
+		// Failed TCP headers cannot reach the flow callback.
+		return
+	}
 	snapshot := ownPacket(packet)
 	refs := pcaputil.CapturePacketReferences(packet)
 	if len(refs) == 0 {
@@ -129,10 +130,10 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 			refs = []pcaputil.PacketReference{ref}
 		}
 	}
-	for _, ref := range refs {
-		a.remember(ref, snapshot)
-	}
-	if packet.Layer(layers.LayerTypeTCP) != nil {
+	if tcp {
+		for _, ref := range refs {
+			a.remember(ref, snapshot)
+		}
 		return
 	}
 	var ts time.Time
@@ -143,7 +144,7 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 		View:       ViewNormalizedPacket,
 		Timestamp:  ts,
 		Packet:     snapshot.packet,
-		PacketData: append([]byte(nil), snapshot.data...),
+		PacketData: snapshot.data,
 		References: append([]pcaputil.PacketReference(nil), refs...),
 	})
 }
@@ -152,7 +153,12 @@ func (a *PcapAdapter) emitPacket(view InspectionView, packet gopacket.Packet) {
 	if packet == nil {
 		return
 	}
-	snapshot := ownPacket(packet)
+	var snapshot packetSnapshot
+	var refs []pcaputil.PacketReference
+	if view != ViewPhysicalPacket || !a.physicalMetadataOnly {
+		snapshot = ownPacket(packet)
+		refs = pcaputil.CapturePacketReferences(packet)
+	}
 	var ts time.Time
 	if meta := packet.Metadata(); meta != nil {
 		ts = meta.Timestamp
@@ -162,13 +168,17 @@ func (a *PcapAdapter) emitPacket(view InspectionView, packet gopacket.Packet) {
 		Timestamp:  ts,
 		Packet:     snapshot.packet,
 		PacketData: snapshot.data,
-		References: append([]pcaputil.PacketReference(nil), pcaputil.CapturePacketReferences(packet)...),
+		References: refs,
 	})
 }
 
 func (a *PcapAdapter) onFlowCreated(flow *pcaputil.TrafficFlow) {
 	a.counters.flowsCreated.Add(1)
-	a.onEvent(InspectionEvent{View: ViewFlowCreated, Flow: snapshotFlow(flow)})
+	snapshot := snapshotFlow(flow)
+	a.joinMu.Lock()
+	a.flowPacket[snapshot.Key] = [2]packetSnapshot{}
+	a.joinMu.Unlock()
+	a.onEvent(InspectionEvent{View: ViewFlowCreated, Flow: snapshot})
 }
 
 func (a *PcapAdapter) onFlowPacket(flow *pcaputil.TrafficFlow, conn *pcaputil.TrafficConnection, refs []pcaputil.PacketReference, timestamp time.Time) {
@@ -192,7 +202,10 @@ func (a *PcapAdapter) onFlowPacket(flow *pcaputil.TrafficFlow, conn *pcaputil.Tr
 		a.counters.joinMisses.Add(1)
 	} else {
 		a.joinMu.Lock()
-		a.flowPacket[flowDirectionKey{flow: event.Flow.Key, direction: event.Direction}] = packetSnapshot{packet: event.Packet, data: append([]byte(nil), event.PacketData...)}
+		if headers, active := a.flowPacket[event.Flow.Key]; active {
+			headers[event.Direction] = packetSnapshot{packet: event.Packet, data: append([]byte(nil), event.PacketData...)}
+			a.flowPacket[event.Flow.Key] = headers
+		}
 		a.joinMu.Unlock()
 	}
 	a.onEvent(event)
@@ -206,7 +219,7 @@ func (a *PcapAdapter) onStreamFrame(flow *pcaputil.TrafficFlow, conn *pcaputil.T
 	flowSnapshot := snapshotFlow(flow)
 	direction := flowDirection(flow, conn)
 	a.joinMu.Lock()
-	header := a.flowPacket[flowDirectionKey{flow: flowSnapshot.Key, direction: direction}]
+	header := a.flowPacket[flowSnapshot.Key][direction]
 	a.joinMu.Unlock()
 	a.onEvent(InspectionEvent{
 		View:       ViewStream,
@@ -229,8 +242,7 @@ func (a *PcapAdapter) onFlowClosed(reason pcaputil.TrafficFlowCloseReason, flow 
 	}
 	a.onEvent(InspectionEvent{View: ViewFlowClosed, Flow: snapshot, CloseReason: reason})
 	a.joinMu.Lock()
-	delete(a.flowPacket, flowDirectionKey{flow: snapshot.Key, direction: 0})
-	delete(a.flowPacket, flowDirectionKey{flow: snapshot.Key, direction: 1})
+	delete(a.flowPacket, snapshot.Key)
 	a.joinMu.Unlock()
 }
 

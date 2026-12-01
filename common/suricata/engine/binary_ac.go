@@ -7,7 +7,8 @@ import "strings"
 // minirehs for binary-only Suricata content signatures (containing NUL or
 // high bytes >= 0x80) that cannot be expressed in UTF-8 rune-level RE2.
 type rawByteAC struct {
-	nodes []rawACNode
+	nodes    []rawACNode
+	maxWidth int
 	// exactMatch maps output pattern ID -> plan indices.
 	outputs [][]int
 }
@@ -91,7 +92,9 @@ func (b *rawByteACBuilder) build() *rawByteAC {
 		nodes[0].next[i] = -1
 	}
 
+	maxWidth := 0
 	for patID, p := range b.patterns {
+		maxWidth = max(maxWidth, len(p.data))
 		state := int32(0)
 		for _, ch := range p.data {
 			if ch >= 'A' && ch <= 'Z' {
@@ -141,8 +144,9 @@ func (b *rawByteACBuilder) build() *rawByteAC {
 	}
 
 	return &rawByteAC{
-		nodes:   nodes,
-		outputs: b.outputs,
+		nodes:    nodes,
+		maxWidth: maxWidth,
+		outputs:  b.outputs,
 	}
 }
 
