@@ -19,7 +19,7 @@ ResultSet rs = stmt.executeQuery(sql);
 ```java
 String countSql = "SELECT COUNT(*) FROM qrtz_cron_triggers";
 if(!StringUtils.isEmpty(quartz.getJobName())){
-countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
+    countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
 }
 Long totalCount = dynamicQuery.nativeQueryCount(countSql);
 ```
@@ -39,15 +39,15 @@ DESC
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?";  // 使用占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 对用户输入进行类型检查和转换，避免恶意输入导致异常
-try {
-pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
-} catch (NumberFormatException e) {
-// 处理非数字输入，如抛出异常或返回错误信息
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
-}
-ResultSet rs = pstmt.executeQuery();
-// 处理结果集
+    // 对用户输入进行类型检查和转换，避免恶意输入导致异常
+    try {
+        pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
+    } catch (NumberFormatException e) {
+        // 处理非数字输入，如抛出异常或返回错误信息
+        throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    }
+    ResultSet rs = pstmt.executeQuery();
+    // 处理结果集
 }
 ```
 #### 2. 输入合法性校验
@@ -56,11 +56,11 @@ ResultSet rs = pstmt.executeQuery();
 // 示例：校验输入为数字且范围合法
 String userInput = request.getParameter("id");
 if (!userInput.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("输入必须为数字");
+    throw new IllegalArgumentException("输入必须为数字");
 }
 int id = Integer.parseInt(userInput);
 if (id < 1 || id > 1000) {
-throw new IllegalArgumentException("ID超出有效范围");
+    throw new IllegalArgumentException("ID超出有效范围");
 }
 // 继续使用安全的数据库访问方式（如PreparedStatement）处理合法输入
 String sql = "SELECT * FROM users WHERE id = ?";
@@ -79,11 +79,11 @@ SELECT * FROM users WHERE id = #{userId}  <!-- 安全参数占位符 -->
 String userInput = request.getParameter("id");
 // 对用户输入进行必要的校验和转换
 try {
-User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
-// 处理查询结果
+    User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
+    // 处理查询结果
 } catch (NumberFormatException e) {
-// 处理非数字输入
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    // 处理非数字输入
+    throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
 }
 ```
 SOLUTION
@@ -122,15 +122,15 @@ alert $op for {
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?";  // 使用占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 对用户输入进行类型检查和转换，避免恶意输入导致异常
-try {
-pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
-} catch (NumberFormatException e) {
-// 处理非数字输入，如抛出异常或返回错误信息
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
-}
-ResultSet rs = pstmt.executeQuery();
-// 处理结果集
+    // 对用户输入进行类型检查和转换，避免恶意输入导致异常
+    try {
+        pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
+    } catch (NumberFormatException e) {
+        // 处理非数字输入，如抛出异常或返回错误信息
+        throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    }
+    ResultSet rs = pstmt.executeQuery();
+    // 处理结果集
 }
 ```
 #### 2. 输入合法性校验
@@ -139,11 +139,11 @@ ResultSet rs = pstmt.executeQuery();
 // 示例：校验输入为数字且范围合法
 String userInput = request.getParameter("id");
 if (!userInput.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("输入必须为数字");
+    throw new IllegalArgumentException("输入必须为数字");
 }
 int id = Integer.parseInt(userInput);
 if (id < 1 || id > 1000) {
-throw new IllegalArgumentException("ID超出有效范围");
+    throw new IllegalArgumentException("ID超出有效范围");
 }
 // 继续使用安全的数据库访问方式（如PreparedStatement）处理合法输入
 String sql = "SELECT * FROM users WHERE id = ?";
@@ -162,11 +162,11 @@ SELECT * FROM users WHERE id = #{userId}  <!-- 安全参数占位符 -->
 String userInput = request.getParameter("id");
 // 对用户输入进行必要的校验和转换
 try {
-User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
-// 处理查询结果
+    User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
+    // 处理查询结果
 } catch (NumberFormatException e) {
-// 处理非数字输入
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    // 处理非数字输入
+    throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
 }
 ```
 SOLUTION
@@ -187,7 +187,7 @@ ResultSet rs = stmt.executeQuery(sql);
 ```java
 String countSql = "SELECT COUNT(*) FROM qrtz_cron_triggers";
 if(!StringUtils.isEmpty(quartz.getJobName())){
-countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
+    countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
 }
 Long totalCount = dynamicQuery.nativeQueryCount(countSql);
 ```

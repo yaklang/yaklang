@@ -39,30 +39,30 @@ DESC
 
 #### 1. 使用安全的输入函数
    替换`gets()`、`scanf()`等危险函数为`fgets()`等安全替代品。
-   ```c
-   #include <stdio.h>
-   #include <string.h>
-   void safer_function() {
-       char buffer[64];
-       printf("Enter your input: ");
-       fgets(buffer, sizeof(buffer), stdin);
-       buffer[strcspn(buffer, "\n")] = '\0';
-       printf("Buffer contents: %s\n", buffer);
-   }
-   int main() {
-       safer_function();
-       return 0;
-   }
-   ```
+```c
+#include <stdio.h>
+#include <string.h>
+void safer_function() {
+    char buffer[64];
+    printf("Enter your input: ");
+    fgets(buffer, sizeof(buffer), stdin);
+    buffer[strcspn(buffer, "\n")] = '\0';
+    printf("Buffer contents: %s\n", buffer);
+}
+int main() {
+    safer_function();
+    return 0;
+}
+```
 
 #### 2. 输入长度检查
    在使用不安全函数时，严格限制输入长度。
-   ```c
-   char buffer[64];
-   if (scanf("%63s", buffer) != 1) {
-       // 处理错误
-   }
-   ```
+```c
+char buffer[64];
+if (scanf("%63s", buffer) != 1) {
+    // 处理错误
+}
+```
 
 #### 3. 使用现代C库
    考虑使用现代C库或框架，如glibc的安全函数或第三方安全库。

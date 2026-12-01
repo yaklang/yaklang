@@ -26,14 +26,14 @@ REFERENCE
 ```java
 @PostMapping("/upload")
 public String uploadFile(@RequestParam("file") MultipartFile file) {
-try {
-// 潜在危险的目标路径
-File dest = new File("/var/www/uploads/" + file.getOriginalFilename());
-file.transferTo(dest);  // 直接使用原始文件名可能导致路径污染漏洞
-return "File uploaded successfully";
-} catch (IOException e) {
-return "File upload failed";
-}
+    try {
+        // 潜在危险的目标路径
+        File dest = new File("/var/www/uploads/" + file.getOriginalFilename());
+        file.transferTo(dest);  // 直接使用原始文件名可能导致路径污染漏洞
+        return "File uploaded successfully";
+    } catch (IOException e) {
+        return "File upload failed";
+    }
 }
 ```
 在此示例中，攻击者可以通过构造恶意文件名（如 `../../etc/passwd`）覆盖系统关键文件。
@@ -46,17 +46,17 @@ DESC
 ```java
 @PostMapping("/upload")
 public String uploadFile(@RequestParam("file") MultipartFile file) {
-String fileName = file.getOriginalFilename();
-if (fileName == null || fileName.contains("..")) {
-return "Invalid file name";
-}
-try {
-File dest = new File("/var/www/uploads/" + fileName);
-file.transferTo(dest);
-return "File uploaded successfully";
-} catch (IOException e) {
-return "File upload failed";
-}
+    String fileName = file.getOriginalFilename();
+    if (fileName == null || fileName.contains("..")) {
+        return "Invalid file name";
+    }
+    try {
+        File dest = new File("/var/www/uploads/" + fileName);
+        file.transferTo(dest);
+        return "File uploaded successfully";
+    } catch (IOException e) {
+        return "File upload failed";
+    }
 }
 ```
 
@@ -65,14 +65,14 @@ return "File upload failed";
 ```java
 @PostMapping("/upload")
 public String uploadFile(@RequestParam("file") MultipartFile file) {
-String uniqueFileName = UUID.randomUUID().toString() + ".tmp";
-try {
-File dest = new File("/var/www/uploads/" + uniqueFileName);
-file.transferTo(dest);
-return "File uploaded successfully";
-} catch (IOException e) {
-return "File upload failed";
-}
+    String uniqueFileName = UUID.randomUUID().toString() + ".tmp";
+    try {
+        File dest = new File("/var/www/uploads/" + uniqueFileName);
+        file.transferTo(dest);
+        return "File uploaded successfully";
+    } catch (IOException e) {
+        return "File upload failed";
+    }
 }
 ```
 

@@ -48,15 +48,15 @@ $conn = pg_connect("host=localhost dbname=test") or die("无法连接到数据�
 // 准备查询，将用户输入作为参数占位符 $1
 $query = pg_prepare($conn, "get_user_query", 'SELECT * FROM profiles WHERE user_id = $1');
 if ($query) {
-// 执行查询，将用户输入作为数组绑定到参数
-$result = pg_execute($conn, "get_user_query", array($userId));
-if ($result) {
-// 处理查询结果
-while ($row = pg_fetch_assoc($result)) {
-print_r($row);
-}
-pg_free_result($result);
-}
+    // 执行查询，将用户输入作为数组绑定到参数
+    $result = pg_execute($conn, "get_user_query", array($userId));
+    if ($result) {
+        // 处理查询结果
+        while ($row = pg_fetch_assoc($result)) {
+            print_r($row);
+        }
+        pg_free_result($result);
+    }
 }
 pg_close($conn);
 ?>
@@ -68,8 +68,8 @@ pg_close($conn);
 <?php
 $id = $_GET['id'];
 if (!filter_var($id, FILTER_VALIDATE_INT)) {
-// 处理非法输入，例如终止脚本或记录错误
-die("无效的用户ID");
+    // 处理非法输入，例如终止脚本或记录错误
+    die("无效的用户ID");
 }
 // 现在 $id 可以安全地用于参数化查询
 ?>
@@ -129,15 +129,15 @@ $conn = pg_connect("host=localhost dbname=test") or die("无法连接到数据�
 // 准备查询，将用户输入作为参数占位符 $1
 $query = pg_prepare($conn, "get_user_query", 'SELECT * FROM profiles WHERE user_id = $1');
 if ($query) {
-// 执行查询，将用户输入作为数组绑定到参数
-$result = pg_execute($conn, "get_user_query", array($userId));
-if ($result) {
-// 处理查询结果
-while ($row = pg_fetch_assoc($result)) {
-print_r($row);
-}
-pg_free_result($result);
-}
+    // 执行查询，将用户输入作为数组绑定到参数
+    $result = pg_execute($conn, "get_user_query", array($userId));
+    if ($result) {
+        // 处理查询结果
+        while ($row = pg_fetch_assoc($result)) {
+            print_r($row);
+        }
+        pg_free_result($result);
+    }
 }
 pg_close($conn);
 ?>
@@ -149,8 +149,8 @@ pg_close($conn);
 <?php
 $id = $_GET['id'];
 if (!filter_var($id, FILTER_VALIDATE_INT)) {
-// 处理非法输入，例如终止脚本或记录错误
-die("无效的用户ID");
+    // 处理非法输入，例如终止脚本或记录错误
+    die("无效的用户ID");
 }
 // 现在 $id 可以安全地用于参数化查询
 ?>
@@ -250,15 +250,15 @@ $conn = pg_connect("host=localhost dbname=test") or die("无法连接到数据�
 // 准备查询，将用户输入作为参数占位符 $1
 $query = pg_prepare($conn, "get_user_query", 'SELECT * FROM profiles WHERE user_id = $1');
 if ($query) {
-// 执行查询，将用户输入作为数组绑定到参数
-$result = pg_execute($conn, "get_user_query", array($userId));
-if ($result) {
-// 处理查询结果
-while ($row = pg_fetch_assoc($result)) {
-print_r($row);
-}
-pg_free_result($result);
-}
+    // 执行查询，将用户输入作为数组绑定到参数
+    $result = pg_execute($conn, "get_user_query", array($userId));
+    if ($result) {
+        // 处理查询结果
+        while ($row = pg_fetch_assoc($result)) {
+            print_r($row);
+        }
+        pg_free_result($result);
+    }
 }
 pg_close($conn);
 ?>
@@ -270,8 +270,8 @@ pg_close($conn);
 <?php
 $id = $_GET['id'];
 if (!filter_var($id, FILTER_VALIDATE_INT)) {
-// 处理非法输入，例如终止脚本或记录错误
-die("无效的用户ID");
+    // 处理非法输入，例如终止脚本或记录错误
+    die("无效的用户ID");
 }
 // 现在 $id 可以安全地用于参数化查询
 ?>

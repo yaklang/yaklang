@@ -43,16 +43,16 @@ $base_dir = '/var/www/html/uploads/'; // 限制文件操作在指定目录下
 $real_path = realpath($base_dir . $filename);
 // 检查规范化后的路径是否仍然在预期的安全目录下
 if ($real_path !== false && strpos($real_path, $base_dir) === 0) {
-// 文件路径安全，可以进行文件操作
-// 例如： stat($real_path);
-// 示例：安全地打开目录
-if (is_dir($real_path)) {
-$dir_handle = opendir($real_path);
-// ... 处理目录 ...
-}
+    // 文件路径安全，可以进行文件操作
+    // 例如： stat($real_path);
+    // 示例：安全地打开目录
+    if (is_dir($real_path)) {
+        $dir_handle = opendir($real_path);
+        // ... 处理目录 ...
+    }
 } else {
-// 非法路径或路径超出范围
-die('非法文件或目录');
+    // 非法路径或路径超出范围
+    die('非法文件或目录');
 }
 ?>
 ```
@@ -101,16 +101,16 @@ $base_dir = '/var/www/html/uploads/'; // 限制文件操作在指定目录下
 $real_path = realpath($base_dir . $filename);
 // 检查规范化后的路径是否仍然在预期的安全目录下
 if ($real_path !== false && strpos($real_path, $base_dir) === 0) {
-// 文件路径安全，可以进行文件操作
-// 例如： stat($real_path);
-// 示例：安全地打开目录
-if (is_dir($real_path)) {
-$dir_handle = opendir($real_path);
-// ... 处理目录 ...
-}
+    // 文件路径安全，可以进行文件操作
+    // 例如： stat($real_path);
+    // 示例：安全地打开目录
+    if (is_dir($real_path)) {
+        $dir_handle = opendir($real_path);
+        // ... 处理目录 ...
+    }
 } else {
-// 非法路径或路径超出范围
-die('非法文件或目录');
+    // 非法路径或路径超出范围
+    die('非法文件或目录');
 }
 ?>
 ```
@@ -165,17 +165,17 @@ alert $mid for {
 ```php
 <?php
 function isSafeFile($filename) {
-$dangerousExtensions = ['.php', '.phtml', '.htaccess'];
-foreach ($dangerousExtensions as $ext) {
-if (stripos($filename, $ext) !== false) {
-return false;
-}
-}
-return true;
+    $dangerousExtensions = ['.php', '.phtml', '.htaccess'];
+    foreach ($dangerousExtensions as $ext) {
+        if (stripos($filename, $ext) !== false) {
+            return false;
+        }
+    }
+    return true;
 }
 $filename = $_FILES['file']['name'];
 if (!isSafeFile($filename)) {
-die('危险文件类型');
+    die('危险文件类型');
 }
 // 安全处理文件
 ?>
@@ -194,9 +194,9 @@ SOLUTION
 <?php
 $filename = $_FILES['file']['name'];
 if (strpos($filename, '.jpg') !== false) {
-move_uploaded_file($_FILES['file']['tmp_name'], '/uploads/' . $filename);
+    move_uploaded_file($_FILES['file']['tmp_name'], '/uploads/' . $filename);
 } else {
-die('Invalid file type');
+    die('Invalid file type');
 }
 ?>
 ```

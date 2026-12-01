@@ -21,12 +21,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class GroovyController {
-@GetMapping("/execute")
-public String executeGroovy(@RequestParam String payload) {
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(payload); // 漏洞点：直接执行用户输入的payload
-return "Result: " + result.toString();
-}
+    @GetMapping("/execute")
+    public String executeGroovy(@RequestParam String payload) {
+        GroovyShell shell = new GroovyShell();
+        Object result = shell.evaluate(payload); // 漏洞点：直接执行用户输入的payload
+        return "Result: " + result.toString();
+    }
 }
 ```
 攻击者可以提交类似 `payload=println('Hello from injected code!')` 或 `payload=''.execute('ls -l').text` 的输入，导致服务器执行相应的 Groovy 或系统命令。
@@ -37,10 +37,10 @@ return "Result: " + result.toString();
 * **进一步渗透:** 攻击者可以利用受控服务器作为跳板，对内网其他系统进行攻击。
 DESC
 	fix: <<<FIX
-    在使用Groovy脚本引擎时，确保对输入进行严格的验证和过滤。避免直接执行用户输入的Groovy代码，或者使用安全的沙箱环境来限制代码的执行权限。此外，可以考虑使用其他更安全的脚本语言或框架来实现动态脚本执行的需求。
+在使用Groovy脚本引擎时，确保对输入进行严格的验证和过滤。避免直接执行用户输入的Groovy代码，或者使用安全的沙箱环境来限制代码的执行权限。此外，可以考虑使用其他更安全的脚本语言或框架来实现动态脚本执行的需求。
 FIX
 	ref: <<<REF
-    https://docs.groovy-lang.org/next/html/api/groovy/lang/GroovyShell.html
+https://docs.groovy-lang.org/next/html/api/groovy/lang/GroovyShell.html
 REF
 	rule_id: "44a473d8-3763-44c3-9819-17100cf17ad6"
 )
@@ -66,16 +66,16 @@ alert $high for {
 ```java
 // 示例：通过白名单机制限制允许的字符集
 public static boolean isValidInput(String input) {
-return input.matches("[a-zA-Z0-9\s]+");
+    return input.matches("[a-zA-Z0-9\s]+");
 }
 @GetMapping("/execute")
 public String executeGroovy(@RequestParam String payload) {
-if (!isValidInput(payload)) {
-return "Invalid input";
-}
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(payload);
-return "Result: " + result.toString();
+    if (!isValidInput(payload)) {
+        return "Invalid input";
+    }
+    GroovyShell shell = new GroovyShell();
+    Object result = shell.evaluate(payload);
+    return "Result: " + result.toString();
 }
 ```
 #### 2. 使用沙箱环境
@@ -84,13 +84,13 @@ return "Result: " + result.toString();
 // 示例：配置自定义的GroovyClassLoader以限制权限
 import groovy.lang.GroovyClassLoader;
 public class SafeGroovyShell {
-public static void main(String[] args) throws Exception {
-GroovyClassLoader loader = new GroovyClassLoader();
-loader.setAllowedClasses(new Class[]{String.class, Integer.class}); // 设置允许加载的类
-Class<?> scriptClass = loader.parseClass("println 'Hello World' from Safe Environment");
-Script script = (Script) scriptClass.getDeclaredConstructor().newInstance();
-script.run();
-}
+    public static void main(String[] args) throws Exception {
+        GroovyClassLoader loader = new GroovyClassLoader();
+        loader.setAllowedClasses(new Class[]{String.class, Integer.class}); // 设置允许加载的类
+        Class<?> scriptClass = loader.parseClass("println 'Hello World' from Safe Environment");
+        Script script = (Script) scriptClass.getDeclaredConstructor().newInstance();
+        script.run();
+    }
 }
 ```
 #### 3. 替换危险方法
@@ -101,9 +101,9 @@ import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 @GetMapping("/safe-evaluate")
 public String safeEvaluate(@RequestParam String expression) {
-ExpressionParser parser = new SpelExpressionParser();
-Object result = parser.parseExpression(expression).getValue();
-return "Result: " + result.toString();
+    ExpressionParser parser = new SpelExpressionParser();
+    Object result = parser.parseExpression(expression).getValue();
+    return "Result: " + result.toString();
 }
 ```
 SOLUTION
@@ -124,12 +124,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class GroovyController {
-@GetMapping("/execute")
-public String executeGroovy(@RequestParam String payload) {
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(payload); // 漏洞点：直接执行用户输入的payload
-return "Result: " + result.toString();
-}
+    @GetMapping("/execute")
+    public String executeGroovy(@RequestParam String payload) {
+        GroovyShell shell = new GroovyShell();
+        Object result = shell.evaluate(payload); // 漏洞点：直接执行用户输入的payload
+        return "Result: " + result.toString();
+    }
 }
 ```
 攻击者可以提交类似 `payload=println('Hello from injected code!')` 或 `payload=''.execute('ls -l').text` 的输入，导致服务器执行相应的 Groovy 或系统命令。
@@ -161,22 +161,22 @@ alert $low for {
 ```java
 // 示例：增强现有的过滤器逻辑
 public static boolean isSafePayload(String payload) {
-List<String> dangerousPatterns = Arrays.asList("execute", "Runtime", "Process", "getClass");
-for (String pattern : dangerousPatterns) {
-if (payload.contains(pattern)) {
-return false;
-}
-}
-return true;
+    List<String> dangerousPatterns = Arrays.asList("execute", "Runtime", "Process", "getClass");
+    for (String pattern : dangerousPatterns) {
+        if (payload.contains(pattern)) {
+            return false;
+        }
+    }
+    return true;
 }
 @GetMapping("/filtered-execute")
 public String filteredExecute(@RequestParam String payload) {
-if (!isSafePayload(payload)) {
-return "Unsafe input detected";
-}
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(payload);
-return "Result: " + result.toString();
+    if (!isSafePayload(payload)) {
+        return "Unsafe input detected";
+    }
+    GroovyShell shell = new GroovyShell();
+    Object result = shell.evaluate(payload);
+    return "Result: " + result.toString();
 }
 ```
 #### 2. 引入日志监控
@@ -187,13 +187,13 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @RestController
 public class MonitoredGroovyController {
-@GetMapping("/monitored-execute")
-public String monitoredExecute(@RequestParam String payload) {
-log.info("Executing Groovy script: {}", payload);
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(payload);
-return "Result: " + result.toString();
-}
+    @GetMapping("/monitored-execute")
+    public String monitoredExecute(@RequestParam String payload) {
+        log.info("Executing Groovy script: {}", payload);
+        GroovyShell shell = new GroovyShell();
+        Object result = shell.evaluate(payload);
+        return "Result: " + result.toString();
+    }
 }
 ```
 SOLUTION
@@ -207,11 +207,11 @@ SOLUTION
 ```java
 String payload = "''.execute('whoami').text";
 if (isSafePayload(payload)) {
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(payload);
-System.out.println(result);
+    GroovyShell shell = new GroovyShell();
+    Object result = shell.evaluate(payload);
+    System.out.println(result);
 } else {
-System.out.println("Payload blocked by filter.");
+    System.out.println("Payload blocked by filter.");
 }
 ```
 3. **潜在影响**

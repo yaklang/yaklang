@@ -13,18 +13,18 @@ desc(
 ```go
 package main
 import (
-"net/http"
+    "net/http"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-// 从查询参数中获取用户输入
-name := r.URL.Query().Get("name")
-// 直接将用户输入插入到 HTML 中
-tmpl := "<h1>Hello," + name + "!</h1>"
-w.Write([]byte(tmpl))
+    // 从查询参数中获取用户输入
+    name := r.URL.Query().Get("name")
+    // 直接将用户输入插入到 HTML 中
+    tmpl := "<h1>Hello," + name + "!</h1>"
+    w.Write([]byte(tmpl))
 }
 func main() {
-http.HandleFunc("/", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 在上述代码中，用户输入直接拼接到HTML内容并写入HTTP响应体。攻击者可以通过构造恶意输入（如`<script>alert('XSS')</script>`），实现跨站脚本攻击。
@@ -44,20 +44,20 @@ DESC
 ```go
 package main
 import (
-"html/template"
-"net/http"
+    "html/template"
+    "net/http"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-// 从查询参数中获取用户输入
-name := r.URL.Query().Get("name")
-// 定义安全模板
-tmpl := template.Must(template.New("example").Parse("<h1>Hello, {{.}}!</h1>"))
-// 渲染模板并输出到HTTP响应
-tmpl.Execute(w, template.HTML(name))
+    // 从查询参数中获取用户输入
+    name := r.URL.Query().Get("name")
+    // 定义安全模板
+    tmpl := template.Must(template.New("example").Parse("<h1>Hello, {{.}}!</h1>"))
+    // 渲染模板并输出到HTTP响应
+    tmpl.Execute(w, template.HTML(name))
 }
 func main() {
-http.HandleFunc("/", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 #### 2. 输入合法性校验
@@ -65,24 +65,24 @@ http.ListenAndServe(":8080", nil)
 ```go
 package main
 import (
-"net/http"
-"regexp"
+    "net/http"
+    "regexp"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-// 从查询参数中获取用户输入
-name := r.URL.Query().Get("name")
-// 校验输入是否为字母数字
-match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, name)
-if !match {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
-}
-// 输出安全内容
-w.Write([]byte("<h1>Hello, " + name + "!</h1>"))
+    // 从查询参数中获取用户输入
+    name := r.URL.Query().Get("name")
+    // 校验输入是否为字母数字
+    match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, name)
+    if !match {
+        http.Error(w, "Invalid input", http.StatusBadRequest)
+        return
+    }
+    // 输出安全内容
+    w.Write([]byte("<h1>Hello, " + name + "!</h1>"))
 }
 func main() {
-http.HandleFunc("/", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 #### 3. 配合数据流分析工具
@@ -109,20 +109,20 @@ alert $output for {
 ```go
 package main
 import (
-"html/template"
-"net/http"
+    "html/template"
+    "net/http"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-// 从查询参数中获取用户输入
-name := r.URL.Query().Get("name")
-// 定义安全模板
-tmpl := template.Must(template.New("example").Parse("<h1>Hello, {{.}}!</h1>"))
-// 渲染模板并输出到HTTP响应
-tmpl.Execute(w, template.HTML(name))
+    // 从查询参数中获取用户输入
+    name := r.URL.Query().Get("name")
+    // 定义安全模板
+    tmpl := template.Must(template.New("example").Parse("<h1>Hello, {{.}}!</h1>"))
+    // 渲染模板并输出到HTTP响应
+    tmpl.Execute(w, template.HTML(name))
 }
 func main() {
-http.HandleFunc("/", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 #### 2. 输入合法性校验
@@ -130,24 +130,24 @@ http.ListenAndServe(":8080", nil)
 ```go
 package main
 import (
-"net/http"
-"regexp"
+    "net/http"
+    "regexp"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-// 从查询参数中获取用户输入
-name := r.URL.Query().Get("name")
-// 校验输入是否为字母数字
-match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, name)
-if !match {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
-}
-// 输出安全内容
-w.Write([]byte("<h1>Hello, " + name + "!</h1>"))
+    // 从查询参数中获取用户输入
+    name := r.URL.Query().Get("name")
+    // 校验输入是否为字母数字
+    match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, name)
+    if !match {
+        http.Error(w, "Invalid input", http.StatusBadRequest)
+        return
+    }
+    // 输出安全内容
+    w.Write([]byte("<h1>Hello, " + name + "!</h1>"))
 }
 func main() {
-http.HandleFunc("/", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 #### 3. 配合数据流分析工具
@@ -163,18 +163,18 @@ SOLUTION
 ```go
 package main
 import (
-"net/http"
+    "net/http"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-// 从查询参数中获取用户输入
-name := r.URL.Query().Get("name")
-// 直接将用户输入插入到 HTML 中
-tmpl := "<h1>Hello," + name + "!</h1>"
-w.Write([]byte(tmpl))
+    // 从查询参数中获取用户输入
+    name := r.URL.Query().Get("name")
+    // 直接将用户输入插入到 HTML 中
+    tmpl := "<h1>Hello," + name + "!</h1>"
+    w.Write([]byte(tmpl))
 }
 func main() {
-http.HandleFunc("/", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 在上述代码中，用户输入直接拼接到HTML内容并写入HTTP响应体。攻击者可以通过构造恶意输入（如`<script>alert('XSS')</script>`），实现跨站脚本攻击。

@@ -118,21 +118,21 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.File;
 public class XXESecureExample {
-public static void main(String[] args) {
-try {
-// 强烈建议使用SAXTransformerFactory并设置属性
-SAXTransformerFactory transformerFactory = (SAXTransformerFactory) TransformerFactory.newInstance();
-transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, ""); // 禁用外部DTD访问
-transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, ""); // 禁用外部样式表访问
-Transformer transformer = transformerFactory.newTransformer(
-new StreamSource(new File("secure.xsl")));
-transformer.transform(
-new StreamSource(new File("input.xml")),
-new StreamResult(new File("output.xml")));
-} catch (TransformerException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        try {
+            // 强烈建议使用SAXTransformerFactory并设置属性
+            SAXTransformerFactory transformerFactory = (SAXTransformerFactory) TransformerFactory.newInstance();
+            transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, ""); // 禁用外部DTD访问
+            transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, ""); // 禁用外部样式表访问
+            Transformer transformer = transformerFactory.newTransformer(
+                new StreamSource(new File("secure.xsl")));
+            transformer.transform(
+                new StreamSource(new File("input.xml")),
+                new StreamResult(new File("output.xml")));
+        } catch (TransformerException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 仅处理受信任的输入
@@ -156,18 +156,18 @@ import javax.xml.transform.stream.StreamSource;
 import java.io.File;
 import java.io.IOException;
 public class XXEVulnerableExample {
-public static void main(String[] args) {
-try {
-TransformerFactory transformerFactory = TransformerFactory.newInstance();
-Transformer transformer = transformerFactory.newTransformer(
-new StreamSource(new File("vulnerable.xsl")));
-transformer.transform(
-new StreamSource(new File("input.xml")),
-new StreamResult(new File("output.xml")));
-} catch (TransformerException | IOException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        try {
+            TransformerFactory transformerFactory = TransformerFactory.newInstance();
+            Transformer transformer = transformerFactory.newTransformer(
+                new StreamSource(new File("vulnerable.xsl")));
+            transformer.transform(
+                new StreamSource(new File("input.xml")),
+                new StreamResult(new File("output.xml")));
+        } catch (TransformerException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**

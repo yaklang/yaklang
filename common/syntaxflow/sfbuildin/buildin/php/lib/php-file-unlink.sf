@@ -13,16 +13,16 @@ desc(
 // 存在风险的代码示例：删除路径直接来自用户输入（未经验证）
 $user_supplied_path = $_GET['filepath'];
 if (!empty($user_supplied_path)) {
-// 潜在的任意文件删除风险
-@unlink($user_supplied_path);
-echo "尝试删除文件: " . htmlspecialchars($user_supplied_path) . "<br>";
+    // 潜在的任意文件删除风险
+    @unlink($user_supplied_path);
+    echo "尝试删除文件: " . htmlspecialchars($user_supplied_path) . "<br>";
 }
 // 存在风险的代码示例：删除目录路径来自用户输入（未经验证）
 $user_supplied_dir = $_POST['dirname'];
 if (!empty($user_supplied_dir)) {
-// 潜在的任意目录删除风险
-@rmdir($user_supplied_dir);
-echo "尝试删除目录: " . htmlspecialchars($user_supplied_dir) . "<br>";
+    // 潜在的任意目录删除风险
+    @rmdir($user_supplied_dir);
+    echo "尝试删除目录: " . htmlspecialchars($user_supplied_dir) . "<br>";
 }
 ?>
 ```
@@ -48,10 +48,10 @@ DESC
 $allowed_files = ["log.txt", "temp.log"];
 $requested_file = basename($_GET['file']); // 剥离目录信息
 if (in_array($requested_file, $allowed_files)) {
-unlink("/safe/directory/$requested_file");
-echo "文件删除成功";
+    unlink("/safe/directory/$requested_file");
+    echo "文件删除成功";
 } else {
-echo "无效的文件名";
+    echo "无效的文件名";
 }
 ?>
 ```
@@ -100,22 +100,22 @@ alert $output for {
 // 存在风险的代码示例：删除路径直接来自用户输入（未经验证）
 $user_supplied_path = $_GET['filepath'];
 if (!empty($user_supplied_path)) {
-// 潜在的任意文件删除风险
-@unlink($user_supplied_path);
-echo "尝试删除文件: " . htmlspecialchars($user_supplied_path) . "<br>";
+    // 潜在的任意文件删除风险
+    @unlink($user_supplied_path);
+    echo "尝试删除文件: " . htmlspecialchars($user_supplied_path) . "<br>";
 }
 // 存在风险的代码示例：删除目录路径来自用户输入（未经验证）
 $user_supplied_dir = $_POST['dirname'];
 if (!empty($user_supplied_dir)) {
-// 潜在的任意目录删除风险
-@rmdir($user_supplied_dir);
-echo "尝试删除目录: " . htmlspecialchars($user_supplied_dir) . "<br>";
+    // 潜在的任意目录删除风险
+    @rmdir($user_supplied_dir);
+    echo "尝试删除目录: " . htmlspecialchars($user_supplied_dir) . "<br>";
 }
 // 安全的代码示例：删除固定路径的文件
 $fixed_file = '/path/to/temporary_file.log';
 if (file_exists($fixed_file)) {
-@unlink($fixed_file);
-echo "已删除临时文件: " . $fixed_file . "<br>";
+    @unlink($fixed_file);
+    echo "已删除临时文件: " . $fixed_file . "<br>";
 }
 ?>
 ```
@@ -135,10 +135,10 @@ DESC
 $allowed_files = ["log.txt", "temp.log"];
 $requested_file = basename($_GET['file']); // 剥离目录信息
 if (in_array($requested_file, $allowed_files)) {
-unlink("/safe/directory/$requested_file");
-echo "文件删除成功";
+    unlink("/safe/directory/$requested_file");
+    echo "文件删除成功";
 } else {
-echo "无效的文件名";
+    echo "无效的文件名";
 }
 ?>
 ```

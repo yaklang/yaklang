@@ -82,11 +82,11 @@ alert $risk for {
 // 存在隐私泄露风险的代码示例
 import javax.security.auth.callback.PasswordCallback;
 public class UnsafePasswordInput {
-public static void main(String[] args) {
-// ... 其他代码
-PasswordCallback passwordCallback = new PasswordCallback("Password: ", true);
-// ... 处理 callback
-}
+    public static void main(String[] args) {
+        // ... 其他代码
+        PasswordCallback passwordCallback = new PasswordCallback("Password: ", true);
+        // ... 处理 callback
+    }
 }
 ```
 3. **潜在影响**
@@ -103,11 +103,11 @@ DESC
 // 安全的代码示例
 import javax.security.auth.callback.PasswordCallback;
 public class SafePasswordInput {
-public static void main(String[] args) {
-// ... 其他代码
-PasswordCallback passwordCallback = new PasswordCallback("Password: ", false);
-// ... 处理 callback
-}
+    public static void main(String[] args) {
+        // ... 其他代码
+        PasswordCallback passwordCallback = new PasswordCallback("Password: ", false);
+        // ... 处理 callback
+    }
 }
 ```
 #### 2. 考虑使用更安全的密码输入方式

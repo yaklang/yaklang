@@ -22,22 +22,22 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.Base64;
 public class WeakCipher {
-private static final String ALGORITHM_DES = "DES/ECB/PKCS5Padding";
-private static final String ALGORITHM_RC4 = "RC4";
-public static String encryptDES(String key, String data) throws Exception {
-Cipher cipher = Cipher.getInstance(ALGORITHM_DES);
-SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "DES");
-cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
-byte[] encrypted = cipher.doFinal(data.getBytes());
-return Base64.getEncoder().encodeToString(encrypted);
-}
-public static String encryptRC4(String key, String data) throws Exception {
-Cipher cipher = Cipher.getInstance(ALGORITHM_RC4);
-SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "RC4");
-cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
-byte[] encrypted = cipher.doFinal(data.getBytes());
-return Base64.getEncoder().encodeToString(encrypted);
-}
+    private static final String ALGORITHM_DES = "DES/ECB/PKCS5Padding";
+    private static final String ALGORITHM_RC4 = "RC4";
+    public static String encryptDES(String key, String data) throws Exception {
+        Cipher cipher = Cipher.getInstance(ALGORITHM_DES);
+        SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "DES");
+        cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
+        byte[] encrypted = cipher.doFinal(data.getBytes());
+        return Base64.getEncoder().encodeToString(encrypted);
+    }
+    public static String encryptRC4(String key, String data) throws Exception {
+        Cipher cipher = Cipher.getInstance(ALGORITHM_RC4);
+        SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "RC4");
+        cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
+        byte[] encrypted = cipher.doFinal(data.getBytes());
+        return Base64.getEncoder().encodeToString(encrypted);
+    }
 }
 ```
 3. **潜在影响**
@@ -59,15 +59,15 @@ import javax.crypto.spec.SecretKeySpec;
 import java.util.Base64;
 import java.security.Key;
 public class SecureCipher {
-private static final String ALGORITHM_AES = "AES/ECB/PKCS5Padding"; // 或者使用其他合适的模式如 CBC, GCM
-public static String encryptAES(String key, String data) throws Exception {
-Key aesKey = new SecretKeySpec(key.getBytes(), "AES");
-Cipher cipher = Cipher.getInstance(ALGORITHM_AES);
-cipher.init(Cipher.ENCRYPT_MODE, aesKey);
-byte[] encrypted = cipher.doFinal(data.getBytes());
-return Base64.getEncoder().encodeToString(encrypted);
-}
-// 注意：生产环境密钥应妥善管理，不应硬编码或以不安全的方式存储和传输
+    private static final String ALGORITHM_AES = "AES/ECB/PKCS5Padding"; // 或者使用其他合适的模式如 CBC, GCM
+    public static String encryptAES(String key, String data) throws Exception {
+        Key aesKey = new SecretKeySpec(key.getBytes(), "AES");
+        Cipher cipher = Cipher.getInstance(ALGORITHM_AES);
+        cipher.init(Cipher.ENCRYPT_MODE, aesKey);
+        byte[] encrypted = cipher.doFinal(data.getBytes());
+        return Base64.getEncoder().encodeToString(encrypted);
+    }
+    // 注意：生产环境密钥应妥善管理，不应硬编码或以不安全的方式存储和传输
 }
 ```
 #### 2. 选用合适的加密模式和填充方式
@@ -102,17 +102,17 @@ import javax.crypto.spec.SecretKeySpec;
 import java.util.Base64;
 import java.security.Key;
 public class SecureCipher {
-private static final String ALGORITHM_AES = "AES/ECB/PKCS5Padding"; // 或者使用其他合适的模式如 CBC, GCM
-public static String encryptAES(String key, String data) throws Exception {
-// 对于 AES 密钥长度通常为 16, 24 或 32 字节 (128, 192, 256 bits)
-// 确保密钥长度正确且安全生成
-Key aesKey = new SecretKeySpec(key.getBytes(), "AES");
-Cipher cipher = Cipher.getInstance(ALGORITHM_AES);
-cipher.init(Cipher.ENCRYPT_MODE, aesKey);
-byte[] encrypted = cipher.doFinal(data.getBytes());
-return Base64.getEncoder().encodeToString(encrypted);
-}
-// 注意：生产环境密钥应妥善管理，不应硬编码或以不安全的方式存储和传输
+    private static final String ALGORITHM_AES = "AES/ECB/PKCS5Padding"; // 或者使用其他合适的模式如 CBC, GCM
+    public static String encryptAES(String key, String data) throws Exception {
+        // 对于 AES 密钥长度通常为 16, 24 或 32 字节 (128, 192, 256 bits)
+        // 确保密钥长度正确且安全生成
+        Key aesKey = new SecretKeySpec(key.getBytes(), "AES");
+        Cipher cipher = Cipher.getInstance(ALGORITHM_AES);
+        cipher.init(Cipher.ENCRYPT_MODE, aesKey);
+        byte[] encrypted = cipher.doFinal(data.getBytes());
+        return Base64.getEncoder().encodeToString(encrypted);
+    }
+    // 注意：生产环境密钥应妥善管理，不应硬编码或以不安全的方式存储和传输
 }
 ```
 #### 2. 选用合适的加密模式和填充方式
@@ -135,22 +135,22 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.Base64;
 public class WeakCipher {
-private static final String ALGORITHM_DES = "DES/ECB/PKCS5Padding";
-private static final String ALGORITHM_RC4 = "RC4";
-public static String encryptDES(String key, String data) throws Exception {
-Cipher cipher = Cipher.getInstance(ALGORITHM_DES);
-SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "DES");
-cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
-byte[] encrypted = cipher.doFinal(data.getBytes());
-return Base64.getEncoder().encodeToString(encrypted);
-}
-public static String encryptRC4(String key, String data) throws Exception {
-Cipher cipher = Cipher.getInstance(ALGORITHM_RC4);
-SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "RC4");
-cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
-byte[] encrypted = cipher.doFinal(data.getBytes());
-return Base64.getEncoder().encodeToString(encrypted);
-}
+    private static final String ALGORITHM_DES = "DES/ECB/PKCS5Padding";
+    private static final String ALGORITHM_RC4 = "RC4";
+    public static String encryptDES(String key, String data) throws Exception {
+        Cipher cipher = Cipher.getInstance(ALGORITHM_DES);
+        SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "DES");
+        cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
+        byte[] encrypted = cipher.doFinal(data.getBytes());
+        return Base64.getEncoder().encodeToString(encrypted);
+    }
+    public static String encryptRC4(String key, String data) throws Exception {
+        Cipher cipher = Cipher.getInstance(ALGORITHM_RC4);
+        SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(), "RC4");
+        cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec);
+        byte[] encrypted = cipher.doFinal(data.getBytes());
+        return Base64.getEncoder().encodeToString(encrypted);
+    }
 }
 ```
 3. **潜在影响**

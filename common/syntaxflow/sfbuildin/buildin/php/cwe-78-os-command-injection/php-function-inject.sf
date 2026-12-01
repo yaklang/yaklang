@@ -59,7 +59,7 @@ zend.assertions = -1
 $expression = $_GET['expr'];
 // 使用白名单验证输入
 if (!preg_match('/^[0-9+\-*\/\s()]*$/', $expression)) {
-die("Invalid characters in expression!");
+    die("Invalid characters in expression!");
 }
 // 使用eval，但确保输入已经过严格验证
 // 注意：即使经过验证，使用 eval 仍然有风险，考虑替代方案
@@ -141,7 +141,7 @@ zend.assertions = -1
 $expression = $_GET['expr'];
 // 使用白名单验证输入
 if (!preg_match('/^[0-9+\-*\/\s()]*$/', $expression)) {
-die("Invalid characters in expression!");
+    die("Invalid characters in expression!");
 }
 // 使用eval，但确保输入已经过严格验证
 // 注意：即使经过验证，使用 eval 仍然有风险，考虑替代方案
@@ -205,7 +205,7 @@ zend.assertions = -1
 $expression = $_GET['expr'];
 // 使用白名单验证输入
 if (!preg_match('/^[0-9+\-*\/\s()]*$/', $expression)) {
-die("Invalid characters in expression!");
+    die("Invalid characters in expression!");
 }
 // 使用eval，但确保输入已经过严格验证
 // 注意：即使经过验证，使用 eval 仍然有风险，考虑替代方案
@@ -294,7 +294,7 @@ zend.assertions = -1
 $expression = $_GET['expr'];
 // 使用白名单验证输入
 if (!preg_match('/^[0-9+\-*\/\s()]*$/', $expression)) {
-die("Invalid characters in expression!");
+    die("Invalid characters in expression!");
 }
 // 使用eval，但确保输入已经过严格验证
 // 注意：即使经过验证，使用 eval 仍然有风险，考虑替代方案
@@ -375,7 +375,7 @@ zend.assertions = -1
 $expression = $_GET['expr'];
 // 使用白名单验证输入
 if (!preg_match('/^[0-9+\-*\/\s()]*$/', $expression)) {
-die("Invalid characters in expression!");
+    die("Invalid characters in expression!");
 }
 // 使用eval，但确保输入已经过严格验证
 // 注意：即使经过验证，使用 eval 仍然有风险，考虑替代方案

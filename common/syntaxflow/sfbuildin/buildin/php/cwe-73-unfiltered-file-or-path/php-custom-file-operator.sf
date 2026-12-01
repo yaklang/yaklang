@@ -40,9 +40,9 @@ $filename = basename($_GET['file']); // 使用 basename() 过滤路径信息，�
 $filepath = $base_dir . $filename;
 // 校验文件路径是否在预期目录内，虽然 basename() 过滤了目录，但保险起见可以再次检查
 if (strpos(realpath($filepath), realpath($base_dir)) === 0) {
-readfile($filepath); // 处理过滤和校验后的文件路径
+    readfile($filepath); // 处理过滤和校验后的文件路径
 } else {
-echo "非法文件访问";
+    echo "非法文件访问";
 }
 ?>
 ```
@@ -54,9 +54,9 @@ echo "非法文件访问";
 $allowed_files = ['report.txt', 'config.ini', 'data.csv'];
 $filename = $_GET['file'];
 if (in_array($filename, $allowed_files)) {
-readfile('/var/www/html/data/' . $filename);
+    readfile('/var/www/html/data/' . $filename);
 } else {
-echo "文件不存在或不允许访问";
+    echo "文件不存在或不允许访问";
 }
 ?>
 ```
@@ -107,9 +107,9 @@ $filename = basename($_GET['file']); // 使用 basename() 过滤路径信息，�
 $filepath = $base_dir . $filename;
 // 校验文件路径是否在预期目录内，虽然 basename() 过滤了目录，但保险起见可以再次检查
 if (strpos(realpath($filepath), realpath($base_dir)) === 0) {
-readfile($filepath); // 处理过滤和校验后的文件路径
+    readfile($filepath); // 处理过滤和校验后的文件路径
 } else {
-echo "非法文件访问";
+    echo "非法文件访问";
 }
 ?>
 ```
@@ -121,9 +121,9 @@ echo "非法文件访问";
 $allowed_files = ['report.txt', 'config.ini', 'data.csv'];
 $filename = $_GET['file'];
 if (in_array($filename, $allowed_files)) {
-readfile('/var/www/html/data/' . $filename);
+    readfile('/var/www/html/data/' . $filename);
 } else {
-echo "文件不存在或不允许访问";
+    echo "文件不存在或不允许访问";
 }
 ?>
 ```

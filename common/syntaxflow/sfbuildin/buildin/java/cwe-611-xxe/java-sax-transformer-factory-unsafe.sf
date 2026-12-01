@@ -23,17 +23,17 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.IOException;
 public class SAXTransformerFactoryServlet extends HttpServlet {
-private void postNoFixXxe(HttpServletRequest req, HttpServletResponse resp){
-try{
-SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
-StreamSource source = new StreamSource(req.getReader());
-TransformerHandler transformerHandler = sf.newTransformerHandler(source);
-Result result = new StreamResult(resp.getWriter());
-transformerHandler.setResult(result);
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
+    private void postNoFixXxe(HttpServletRequest req, HttpServletResponse resp){
+        try{
+            SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
+            StreamSource source = new StreamSource(req.getReader());
+            TransformerHandler transformerHandler = sf.newTransformerHandler(source);
+            Result result = new StreamResult(resp.getWriter());
+            transformerHandler.setResult(result);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -63,25 +63,25 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.IOException;
 public class SAXTransformerFactoryServlet extends HttpServlet {
-private void postWithFixXxe(HttpServletRequest req, HttpServletResponse resp){
-try{
-SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
-// 禁用外部DTD
-sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-// 禁用外部样式表
-sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
-// 对于一些旧版本的JDK或解析器，可能还需要设置其他属性
-// sf.setAttribute("http://apache.org/xml/features/disallow-doctype-decl", true);
-// sf.setAttribute("http://xml.org/sax/features/external-general-entities", false);
-// sf.setAttribute("http://xml.org/sax/features/external-parameter-entities", false);
-StreamSource source = new StreamSource(req.getReader());
-TransformerHandler transformerHandler = sf.newTransformerHandler(source);
-Result result = new StreamResult(resp.getWriter());
-transformerHandler.setResult(result);
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
+    private void postWithFixXxe(HttpServletRequest req, HttpServletResponse resp){
+        try{
+            SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
+            // 禁用外部DTD
+            sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            // 禁用外部样式表
+            sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+            // 对于一些旧版本的JDK或解析器，可能还需要设置其他属性
+            // sf.setAttribute("http://apache.org/xml/features/disallow-doctype-decl", true);
+            // sf.setAttribute("http://xml.org/sax/features/external-general-entities", false);
+            // sf.setAttribute("http://xml.org/sax/features/external-parameter-entities", false);
+            StreamSource source = new StreamSource(req.getReader());
+            TransformerHandler transformerHandler = sf.newTransformerHandler(source);
+            Result result = new StreamResult(resp.getWriter());
+            transformerHandler.setResult(result);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 使用安全的解析库或配置
@@ -122,17 +122,17 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.IOException;
 public class SAXTransformerFactoryServlet extends HttpServlet {
-private void postNoFixXxe(HttpServletRequest req, HttpServletResponse resp){
-try{
-SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
-StreamSource source = new StreamSource(req.getReader());
-TransformerHandler transformerHandler = sf.newTransformerHandler(source);
-Result result = new StreamResult(resp.getWriter());
-transformerHandler.setResult(result);
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
+    private void postNoFixXxe(HttpServletRequest req, HttpServletResponse resp){
+        try{
+            SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
+            StreamSource source = new StreamSource(req.getReader());
+            TransformerHandler transformerHandler = sf.newTransformerHandler(source);
+            Result result = new StreamResult(resp.getWriter());
+            transformerHandler.setResult(result);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -161,21 +161,21 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.IOException;
 public class SAXTransformerFactoryServlet extends HttpServlet {
-private void postWithFixXxe(HttpServletRequest req, HttpServletResponse resp){
-try{
-SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
-// 禁用外部DTD
-sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-// 禁用外部样式表
-sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
-StreamSource source = new StreamSource(req.getReader());
-TransformerHandler transformerHandler = sf.newTransformerHandler(source);
-Result result = new StreamResult(resp.getWriter());
-transformerHandler.setResult(result);
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
+    private void postWithFixXxe(HttpServletRequest req, HttpServletResponse resp){
+        try{
+            SAXTransformerFactory sf = (SAXTransformerFactory) SAXTransformerFactory.newInstance();
+            // 禁用外部DTD
+            sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            // 禁用外部样式表
+            sf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+            StreamSource source = new StreamSource(req.getReader());
+            TransformerHandler transformerHandler = sf.newTransformerHandler(source);
+            Result result = new StreamResult(resp.getWriter());
+            transformerHandler.setResult(result);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 使用安全的解析库或配置

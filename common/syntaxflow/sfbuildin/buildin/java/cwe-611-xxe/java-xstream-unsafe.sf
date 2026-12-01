@@ -122,16 +122,16 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 public class XStreamUnsafe {
-public void deserialize(String xmlPath) {
-// 未配置安全策略的XStream实例
-XStream xstream = new XStream(new DomDriver());
-try {
-// 从文件读取外部XML数据进行反序列化
-xstream.fromXML(new FileInputStream(new File(xmlPath)));
-} catch (FileNotFoundException e) {
-e.printStackTrace();
-}
-}
+    public void deserialize(String xmlPath) {
+        // 未配置安全策略的XStream实例
+        XStream xstream = new XStream(new DomDriver());
+        try {
+            // 从文件读取外部XML数据进行反序列化
+            xstream.fromXML(new FileInputStream(new File(xmlPath)));
+        } catch (FileNotFoundException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -157,16 +157,16 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 public class XStreamSafe {
-public void deserialize(String xmlPath) {
-XStream xstream = new XStream(new DomDriver());
-// 设置安全模式，禁用引用
-xstream.setMode(XStream.NO_REFERENCES);
-try {
-xstream.fromXML(new FileInputStream(new File(xmlPath)));
-} catch (FileNotFoundException e) {
-e.printStackTrace();
-}
-}
+    public void deserialize(String xmlPath) {
+        XStream xstream = new XStream(new DomDriver());
+        // 设置安全模式，禁用引用
+        xstream.setMode(XStream.NO_REFERENCES);
+        try {
+            xstream.fromXML(new FileInputStream(new File(xmlPath)));
+        } catch (FileNotFoundException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 配置严格的类型白名单（推荐）

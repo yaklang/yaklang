@@ -34,38 +34,38 @@ DESC
 
 #### 1. 始终启用Secure属性
    在设置Cookie时，确保`Secure`属性设置为`true`，强制Cookie仅通过HTTPS传输。
-   ```go
-   http.SetCookie(writer, &http.Cookie{
-       Name:    "sessionID",
-       Value:   "fixedSessionID",
-       Path:    "/",
-       Expires: time.Now().Add(15 * time.Minute),
-       Secure: true, // 修复：启用Secure
-   })
-   ```
+```go
+http.SetCookie(writer, &http.Cookie{
+    Name:    "sessionID",
+    Value:   "fixedSessionID",
+    Path:    "/",
+    Expires: time.Now().Add(15 * time.Minute),
+    Secure: true, // 修复：启用Secure
+})
+```
 
 #### 2. 结合HttpOnly属性
    同时启用`HttpOnly`属性，防止JavaScript访问Cookie，降低XSS攻击的影响。
-   ```go
-   http.SetCookie(writer, &http.Cookie{
-       Name:     "sessionID",
-       Value:    "fixedSessionID",
-       Path:     "/",
-       Expires:  time.Now().Add(15 * time.Minute),
-       Secure:   true,
-       HttpOnly: true, // 增加HttpOnly保护
-   })
-   ```
+```go
+http.SetCookie(writer, &http.Cookie{
+    Name:     "sessionID",
+    Value:    "fixedSessionID",
+    Path:     "/",
+    Expires:  time.Now().Add(15 * time.Minute),
+    Secure:   true,
+    HttpOnly: true, // 增加HttpOnly保护
+})
+```
 
 #### 3. 强制HTTPS
    配置Web服务器强制使用HTTPS，避免任何HTTP请求。例如，在Nginx中：
-   ```nginx
-   server {
-       listen 80;
-       server_name example.com;
-       return 301 https://$host$request_uri;
-   }
-   ```
+```nginx
+server {
+    listen 80;
+    server_name example.com;
+    return 301 https://$host$request_uri;
+}
+```
 
 #### 4. 使用安全框架
    对于大型应用，考虑使用安全框架（如Gorilla Sessions）自动处理Cookie安全属性。
@@ -95,7 +95,6 @@ $cookie - $safe as $low
 
 alert $low for {
 	solution: <<<SOLUTION
-	risk: "信息泄露（Information Exposure）",
 ### 修复建议
 
 #### 1. 设置Secure标志

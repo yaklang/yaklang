@@ -89,7 +89,6 @@ $path?{have: /^"\/"$/} as $high
 
 alert $high for {
 	solution: <<<SOLUTION
-	risk: "跨站请求伪造（CSRF）",
 ### 修复建议
 
 #### 1. 限制Cookie的Path属性

@@ -31,20 +31,20 @@ desc(
 ```php
 <?php
 class A extends BaseController {
-public function index() {
-$id = $this->request->param('id');
-$name = $this->request->param('name');
-$age = $this->request->param('age');
-input('get.name', '', 'htmlspecialchars'); // 获取 GET 变量并用 htmlspecialchars 函数过滤
-input('username', '', 'strip_tags'); // 获取 param 变量并用 strip_tags 函数过滤
-input('post.name', '', 'org\Filter::safeHtml'); // 获取 POST 变量并用 org\Filter 类的 safeHtml 方法过滤
-input('get.id/d');
-input('post.name/s');
-input('post.ids/a');
-input('get.');
-input('name');
-Request::instance()->param("name");
-}
+    public function index() {
+        $id = $this->request->param('id');
+        $name = $this->request->param('name');
+        $age = $this->request->param('age');
+        input('get.name', '', 'htmlspecialchars'); // 获取 GET 变量并用 htmlspecialchars 函数过滤
+        input('username', '', 'strip_tags'); // 获取 param 变量并用 strip_tags 函数过滤
+        input('post.name', '', 'org\Filter::safeHtml'); // 获取 POST 变量并用 org\Filter 类的 safeHtml 方法过滤
+        input('get.id/d');
+        input('post.name/s');
+        input('post.ids/a');
+        input('get.');
+        input('name');
+        Request::instance()->param("name");
+    }
 }
 ```
 
@@ -64,7 +64,7 @@ $id = intval($request->param('id')); // 将输入强制转换为整数
 $name = trim(htmlspecialchars($request->param('name'))); // 去除多余空格并转义 HTML 特殊字符
 $age = filter_var($request->param('age'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 120]]);
 if ($age === false) {
-throw new \Exception("年龄参数无效");
+    throw new \Exception("年龄参数无效");
 }
 ```
 
@@ -76,10 +76,10 @@ ThinkPHP 提供了多种内置的安全机制，比如自动过滤和数据绑�
 namespace app\index\controller;
 use think\Controller;
 class Index extends Controller {
-public function index() {
-$data = input('post.', [], 'htmlspecialchars'); // 批量过滤 POST 数据
-return json($data);
-}
+    public function index() {
+        $data = input('post.', [], 'htmlspecialchars'); // 批量过滤 POST 数据
+        return json($data);
+    }
 }
 ```
 
@@ -125,7 +125,7 @@ $id = intval($request->param('id')); // 将输入强制转换为整数
 $name = trim(htmlspecialchars($request->param('name'))); // 去除多余空格并转义 HTML 特殊字符
 $age = filter_var($request->param('age'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 120]]);
 if ($age === false) {
-throw new \Exception("年龄参数无效");
+    throw new \Exception("年龄参数无效");
 }
 ```
 #### 2. 使用框架提供的安全机制
@@ -136,10 +136,10 @@ ThinkPHP 提供了多种内置的安全机制，比如自动过滤和数据绑�
 namespace app\index\controller;
 use think\Controller;
 class Index extends Controller {
-public function index() {
-$data = input('post.', [], 'htmlspecialchars'); // 批量过滤 POST 数据
-return json($data);
-}
+    public function index() {
+        $data = input('post.', [], 'htmlspecialchars'); // 批量过滤 POST 数据
+        return json($data);
+    }
 }
 ```
 #### 3. 避免直接拼接用户输入
@@ -178,20 +178,20 @@ SOLUTION
 ```php
 <?php
 class A extends BaseController {
-public function index() {
-$id = $this->request->param('id');
-$name = $this->request->param('name');
-$age = $this->request->param('age');
-input('get.name', '', 'htmlspecialchars'); // 获取 GET 变量并用 htmlspecialchars 函数过滤
-input('username', '', 'strip_tags'); // 获取 param 变量并用 strip_tags 函数过滤
-input('post.name', '', 'org\Filter::safeHtml'); // 获取 POST 变量并用 org\Filter 类的 safeHtml 方法过滤
-input('get.id/d');
-input('post.name/s');
-input('post.ids/a');
-input('get.');
-input('name');
-Request::instance()->param("name");
-}
+    public function index() {
+        $id = $this->request->param('id');
+        $name = $this->request->param('name');
+        $age = $this->request->param('age');
+        input('get.name', '', 'htmlspecialchars'); // 获取 GET 变量并用 htmlspecialchars 函数过滤
+        input('username', '', 'strip_tags'); // 获取 param 变量并用 strip_tags 函数过滤
+        input('post.name', '', 'org\Filter::safeHtml'); // 获取 POST 变量并用 org\Filter 类的 safeHtml 方法过滤
+        input('get.id/d');
+        input('post.name/s');
+        input('post.ids/a');
+        input('get.');
+        input('name');
+        Request::instance()->param("name");
+    }
 }
 ```
 DESC

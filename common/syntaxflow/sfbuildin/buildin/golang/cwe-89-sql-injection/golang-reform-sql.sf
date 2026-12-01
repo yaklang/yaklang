@@ -15,38 +15,38 @@ SQL 注入漏洞通常发生在以下场景：
 ```go
 package main
 import (
-"database/sql"
-"fmt"
-"log"
-"net/http"
-"github.com/hedonist/reform"
-_ "github.com/lib/pq"
+    "database/sql"
+    "fmt"
+    "log"
+    "net/http"
+    "github.com/hedonist/reform"
+    _ "github.com/lib/pq"
 )
 type User struct {
-ID   uint
-Name string
-Age  int
+    ID   uint
+    Name string
+    Age  int
 }
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-reformDB := reform.NewDB(db, reform.Postgres)
-var users []User
-// 不安全的查询
-query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
-_, err = reformDB.Select(&users, query) // 直接拼接用户输入导致SQL注入
-if err != nil {
-log.Fatal(err)
-}
-// ...
+    username := r.FormValue("username")
+    db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    reformDB := reform.NewDB(db, reform.Postgres)
+    var users []User
+    // 不安全的查询
+    query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
+    _, err = reformDB.Select(&users, query) // 直接拼接用户输入导致SQL注入
+    if err != nil {
+        log.Fatal(err)
+    }
+    // ...
 }
 func main() {
-http.HandleFunc("/login", login)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/login", login)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 3. **潜在影响**
@@ -65,45 +65,45 @@ Reform 框架提供了安全的参数化查询方法，如 `FindBy` 或 `FindOne
 ```go
 // 修复代码示例：使用 FindOne 安全地查询用户
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-reformDB := reform.NewDB(db, reform.Postgres)
-var user User
-// 安全的查询：使用 FindOne 和参数
-err = reformDB.FindOne(&user, "name", username) // Reform 会自动处理参数化
-if err != nil {
-if err == sql.ErrNoRows {
-http.Error(w, "User not found", http.StatusNotFound)
-} else {
-log.Fatal(err)
-http.Error(w, "Internal server error", http.StatusInternalServerError)
-}
-return
-}
-fmt.Fprintf(w, "Welcome, %s!", user.Name)
+    username := r.FormValue("username")
+    db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    reformDB := reform.NewDB(db, reform.Postgres)
+    var user User
+    // 安全的查询：使用 FindOne 和参数
+    err = reformDB.FindOne(&user, "name", username) // Reform 会自动处理参数化
+    if err != nil {
+        if err == sql.ErrNoRows {
+            http.Error(w, "User not found", http.StatusNotFound)
+        } else {
+            log.Fatal(err)
+            http.Error(w, "Internal server error", http.StatusInternalServerError)
+        }
+        return
+    }
+    fmt.Fprintf(w, "Welcome, %s!", user.Name)
 }
 // 或者使用 Select 的参数化方式 (如果需要更灵活的查询)
 func searchUsers(w http.ResponseWriter, r *http.Request) {
-searchName := r.FormValue("name")
-db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-reformDB := reform.NewDB(db, reform.Postgres)
-var users []User
-// 安全的 Select 查询 with args
-_, err = reformDB.Select(&users, "SELECT * FROM users WHERE name = ?", searchName) // Reform 将 `?` 视为占位符
-if err != nil {
-log.Fatal(err)
-http.Error(w, "Internal server error", http.StatusInternalServerError)
-return
-}
-// ... 处理结果
+    searchName := r.FormValue("name")
+    db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    reformDB := reform.NewDB(db, reform.Postgres)
+    var users []User
+    // 安全的 Select 查询 with args
+    _, err = reformDB.Select(&users, "SELECT * FROM users WHERE name = ?", searchName) // Reform 将 `?` 视为占位符
+    if err != nil {
+        log.Fatal(err)
+        http.Error(w, "Internal server error", http.StatusInternalServerError)
+        return
+    }
+    // ... 处理结果
 }
 ```
 #### 2. 对用户输入进行严格的过滤和验证
@@ -133,52 +133,51 @@ $unsafe<getCall> *?{*#{until: "* & $input"}-> } as $high
 
 alert $high for {
 	solution: <<<SOLUTION
-	risk: "SQL注入",
 ### 修复建议
 #### 1. 使用 Reform 提供的参数化查询方法
 Reform 框架提供了安全的参数化查询方法，如 `FindBy` 或 `FindOne`. 避免手动拼接 SQL 语句。
 ```go
 // 修复代码示例：使用 FindOne 安全地查询用户
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-reformDB := reform.NewDB(db, reform.Postgres)
-var user User
-// 安全的查询：使用 FindOne 和参数
-err = reformDB.FindOne(&user, "name", username) // Reform 会自动处理参数化
-if err != nil {
-if err == sql.ErrNoRows {
-http.Error(w, "User not found", http.StatusNotFound)
-} else {
-log.Fatal(err)
-http.Error(w, "Internal server error", http.StatusInternalServerError)
-}
-return
-}
-fmt.Fprintf(w, "Welcome, %s!", user.Name)
+    username := r.FormValue("username")
+    db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    reformDB := reform.NewDB(db, reform.Postgres)
+    var user User
+    // 安全的查询：使用 FindOne 和参数
+    err = reformDB.FindOne(&user, "name", username) // Reform 会自动处理参数化
+    if err != nil {
+        if err == sql.ErrNoRows {
+            http.Error(w, "User not found", http.StatusNotFound)
+        } else {
+            log.Fatal(err)
+            http.Error(w, "Internal server error", http.StatusInternalServerError)
+        }
+        return
+    }
+    fmt.Fprintf(w, "Welcome, %s!", user.Name)
 }
 // 或者使用 Select 的参数化方式 (如果需要更灵活的查询)
 func searchUsers(w http.ResponseWriter, r *http.Request) {
-searchName := r.FormValue("name")
-db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-reformDB := reform.NewDB(db, reform.Postgres)
-var users []User
-// 安全的 Select 查询 with args
-_, err = reformDB.Select(&users, "SELECT * FROM users WHERE name = ?", searchName) // Reform 将 `?` 视为占位符
-if err != nil {
-log.Fatal(err)
-http.Error(w, "Internal server error", http.StatusInternalServerError)
-return
-}
-// ... 处理结果
+    searchName := r.FormValue("name")
+    db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    reformDB := reform.NewDB(db, reform.Postgres)
+    var users []User
+    // 安全的 Select 查询 with args
+    _, err = reformDB.Select(&users, "SELECT * FROM users WHERE name = ?", searchName) // Reform 将 `?` 视为占位符
+    if err != nil {
+        log.Fatal(err)
+        http.Error(w, "Internal server error", http.StatusInternalServerError)
+        return
+    }
+    // ... 处理结果
 }
 ```
 #### 2. 对用户输入进行严格的过滤和验证
@@ -195,38 +194,38 @@ SQL 注入漏洞通常发生在以下场景：
 ```go
 package main
 import (
-"database/sql"
-"fmt"
-"log"
-"net/http"
-"github.com/hedonist/reform"
-_ "github.com/lib/pq"
+    "database/sql"
+    "fmt"
+    "log"
+    "net/http"
+    "github.com/hedonist/reform"
+    _ "github.com/lib/pq"
 )
 type User struct {
-ID   uint
-Name string
-Age  int
+    ID   uint
+    Name string
+    Age  int
 }
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-reformDB := reform.NewDB(db, reform.Postgres)
-var users []User
-// 不安全的查询
-query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
-_, err = reformDB.Select(&users, query) // 直接拼接用户输入导致SQL注入
-if err != nil {
-log.Fatal(err)
-}
-// ...
+    username := r.FormValue("username")
+    db, err := sql.Open("postgres", "user=youruser dbname=yourdb sslmode=disable")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    reformDB := reform.NewDB(db, reform.Postgres)
+    var users []User
+    // 不安全的查询
+    query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
+    _, err = reformDB.Select(&users, query) // 直接拼接用户输入导致SQL注入
+    if err != nil {
+        log.Fatal(err)
+    }
+    // ...
 }
 func main() {
-http.HandleFunc("/login", login)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/login", login)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 3. **潜在影响**

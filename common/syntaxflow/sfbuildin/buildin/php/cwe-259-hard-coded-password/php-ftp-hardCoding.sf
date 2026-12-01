@@ -36,12 +36,12 @@ REFERENCE
 // 从环境变量中读取密码
 $ftp_password = getenv('FTP_PASSWORD');
 if ($ftp_password === false) {
-// 或者从配置文件中读取
-$config = parse_ini_file('config.ini');
-if ($config === false || !isset($config['ftp_password'])) {
-die("FTP password not configured.");
-}
-$ftp_password = $config['ftp_password'];
+    // 或者从配置文件中读取
+    $config = parse_ini_file('config.ini');
+    if ($config === false || !isset($config['ftp_password'])) {
+        die("FTP password not configured.");
+    }
+    $ftp_password = $config['ftp_password'];
 }
 $ftp_server = "ftp.example.com";
 $ftp_user_name = "user";
@@ -75,12 +75,12 @@ alert $sink for {
 // 从环境变量中读取密码
 $ftp_password = getenv('FTP_PASSWORD');
 if ($ftp_password === false) {
-// 或者从配置文件中读取
-$config = parse_ini_file('config.ini');
-if ($config === false || !isset($config['ftp_password'])) {
-die("FTP password not configured.");
-}
-$ftp_password = $config['ftp_password'];
+    // 或者从配置文件中读取
+    $config = parse_ini_file('config.ini');
+    if ($config === false || !isset($config['ftp_password'])) {
+        die("FTP password not configured.");
+    }
+    $ftp_password = $config['ftp_password'];
 }
 $ftp_server = "ftp.example.com";
 $ftp_user_name = "user";

@@ -24,7 +24,7 @@ desc(
 ```go
 // 存在风险的代码示例
 func writeToFile(filename string, data []byte) error {
-return ioutil.WriteFile(filename, data, 0644)
+    return ioutil.WriteFile(filename, data, 0644)
 }
 ```
 如果攻击者能够控制`filename`或`data`参数，可能会导致任意文件写入或覆盖关键系统文件。
@@ -43,10 +43,10 @@ DESC
 确保文件路径和名称经过严格校验，避免用户输入直接传递至文件写入操作。
 ```go
 func safeWriteToFile(basePath, filename string, data []byte) error {
-if !strings.HasPrefix(filename, basePath) {
-return errors.New("非法文件路径")
-}
-return ioutil.WriteFile(filename, data, 0644)
+    if !strings.HasPrefix(filename, basePath) {
+        return errors.New("非法文件路径")
+    }
+    return ioutil.WriteFile(filename, data, 0644)
 }
 ```
 
@@ -54,13 +54,13 @@ return ioutil.WriteFile(filename, data, 0644)
 尽量避免使用可能引发危险操作的文件写入函数，优先选择明确权限限制的安全方法。
 ```go
 func writeFileWithPerm(filename string, data []byte) error {
-file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-if err != nil {
-return err
-}
-defer file.Close()
-_, err = file.Write(data)
-return err
+    file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+    _, err = file.Write(data)
+    return err
 }
 ```
 
@@ -69,7 +69,7 @@ return err
 ```go
 import "html"
 func sanitizeInput(input string) string {
-return html.EscapeString(input)
+    return html.EscapeString(input)
 }
 ```
 结合以上方法，全面增强文件写入操作的安全性。

@@ -134,45 +134,45 @@ package org.example;
 import javax.sql.rowset.*;
 import com.sun.rowset.*;
 public class RowsetDemoFixed {
-public static void main(String[] args) {
-try {
-JoinRowSet joinRowSet = new JoinRowSetImpl();
-// 检查 supportsCrossJoin() 的返回值
-boolean supportsCrossJoin = joinRowSet.supportsCrossJoin();
-if (supportsCrossJoin) {
-System.out.println("Database supports Cross Join.");
-// 执行支持Cross Join时的逻辑
-} else {
-System.out.println("Database does NOT support Cross Join. Consider alternative join methods.");
-// 执行不支持Cross Join时的备用逻辑或抛出异常
-}
-CachedRowSet cachedRowSet = new CachedRowSetImpl();
-cachedRowSet.setUrl("jdbc:mysql://localhost:3306/mydatabase");
-cachedRowSet.setUsername("root");
-cachedRowSet.setPassword("password");
-cachedRowSet.setCommand("SELECT * FROM users");
-cachedRowSet.execute();
-// 检查 getShowDeleted() 的返回值，并基于其进行后续处理
-boolean showDeleted = cachedRowSet.getShowDeleted();
-if (showDeleted) {
-System.out.println("Showing deleted rows.");
-// 根据 showDeleted 的状态调整后续数据处理逻辑
-} else {
-System.out.println("Not showing deleted rows.");
-}
-// 同样检查其他关键方法的返回值，例如 isReadOnly(), getAutoCommit() 等
-boolean isReadOnly = cachedRowSet.isReadOnly();
-if (isReadOnly) {
-System.out.println("RowSet is read-only.");
-// 避免执行写操作
-} else {
-System.out.println("RowSet is writable.");
-// 可以执行写操作
-}
-} catch (Exception e) {
-e.printStackTrace(); // 捕获并处理异常
-}
-}
+    public static void main(String[] args) {
+        try {
+            JoinRowSet joinRowSet = new JoinRowSetImpl();
+            // 检查 supportsCrossJoin() 的返回值
+            boolean supportsCrossJoin = joinRowSet.supportsCrossJoin();
+            if (supportsCrossJoin) {
+                System.out.println("Database supports Cross Join.");
+                // 执行支持Cross Join时的逻辑
+            } else {
+                System.out.println("Database does NOT support Cross Join. Consider alternative join methods.");
+                // 执行不支持Cross Join时的备用逻辑或抛出异常
+            }
+            CachedRowSet cachedRowSet = new CachedRowSetImpl();
+            cachedRowSet.setUrl("jdbc:mysql://localhost:3306/mydatabase");
+            cachedRowSet.setUsername("root");
+            cachedRowSet.setPassword("password");
+            cachedRowSet.setCommand("SELECT * FROM users");
+            cachedRowSet.execute();
+            // 检查 getShowDeleted() 的返回值，并基于其进行后续处理
+            boolean showDeleted = cachedRowSet.getShowDeleted();
+            if (showDeleted) {
+                System.out.println("Showing deleted rows.");
+                // 根据 showDeleted 的状态调整后续数据处理逻辑
+            } else {
+                System.out.println("Not showing deleted rows.");
+            }
+            // 同样检查其他关键方法的返回值，例如 isReadOnly(), getAutoCommit() 等
+            boolean isReadOnly = cachedRowSet.isReadOnly();
+            if (isReadOnly) {
+                System.out.println("RowSet is read-only.");
+                // 避免执行写操作
+            } else {
+                System.out.println("RowSet is writable.");
+                // 可以执行写操作
+            }
+        } catch (Exception e) {
+            e.printStackTrace(); // 捕获并处理异常
+        }
+    }
 }
 ```
 #### 2. 查阅API文档
@@ -195,26 +195,26 @@ package org.example;
 import javax.sql.rowset.*;
 import com.sun.rowset.*; // 使用Sun/Oracle实现的示例
 public class RowsetDemo {
-public static void main(String[] args) {
-try {
-JoinRowSet joinRowSet = new JoinRowSetImpl(); // 使用Sun/Oracle实现
-// 未检查 supportsCrossJoin() 的返回值
-joinRowSet.supportsCrossJoin();
-// 即使不支持CrossJoin，程序也会继续执行
-System.out.println("Supports Cross Join (Unchecked): " + joinRowSet.supportsCrossJoin()); // 这里仍然会调用并打印，但未基于返回值做逻辑判断
-CachedRowSet cachedRowSet = new CachedRowSetImpl(); // 使用Sun/Oracle实现
-cachedRowSet.setUrl("jdbc:mysql://localhost:3306/mydatabase");
-cachedRowSet.setUsername("root");
-cachedRowSet.setPassword("password");
-cachedRowSet.setCommand("SELECT * FROM users");
-cachedRowSet.execute();
-// 未检查 getShowDeleted() 的返回值，并基于其进行后续处理
-cachedRowSet.getShowDeleted();
-// ... 后续依赖于 getShowDeleted() 返回值的代码可能会出错
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        try {
+            JoinRowSet joinRowSet = new JoinRowSetImpl(); // 使用Sun/Oracle实现
+            // 未检查 supportsCrossJoin() 的返回值
+            joinRowSet.supportsCrossJoin();
+            // 即使不支持CrossJoin，程序也会继续执行
+            System.out.println("Supports Cross Join (Unchecked): " + joinRowSet.supportsCrossJoin()); // 这里仍然会调用并打印，但未基于返回值做逻辑判断
+            CachedRowSet cachedRowSet = new CachedRowSetImpl(); // 使用Sun/Oracle实现
+            cachedRowSet.setUrl("jdbc:mysql://localhost:3306/mydatabase");
+            cachedRowSet.setUsername("root");
+            cachedRowSet.setPassword("password");
+            cachedRowSet.setCommand("SELECT * FROM users");
+            cachedRowSet.execute();
+            // 未检查 getShowDeleted() 的返回值，并基于其进行后续处理
+            cachedRowSet.getShowDeleted();
+            // ... 后续依赖于 getShowDeleted() 返回值的代码可能会出错
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**

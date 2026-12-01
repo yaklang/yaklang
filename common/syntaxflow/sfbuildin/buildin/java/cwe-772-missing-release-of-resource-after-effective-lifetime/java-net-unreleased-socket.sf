@@ -92,12 +92,12 @@ alert $weak for {
 ```java
 // 客户端 Socket
 try (Socket socket = new Socket("hostname", 8080)) {
-// 使用套接字进行通信
-// ...
+    // 使用套接字进行通信
+    // ...
 } // socket 会在此自动关闭
 // 服务器 Socket
 try (ServerSocket serverSocket = new ServerSocket(8080)) {
-// ...接受连接循环...
+    // ...接受连接循环...
 } // serverSocket 会在此自动关闭
 ```
 #### 2. 使用 try-finally 手动关闭资源
@@ -105,21 +105,21 @@ try (ServerSocket serverSocket = new ServerSocket(8080)) {
 ```java
 Socket socket = null;
 try {
-socket = new Socket("hostname", 8080);
-// 使用套接字进行通信
-// ...
+    socket = new Socket("hostname", 8080);
+    // 使用套接字进行通信
+    // ...
 } catch (IOException e) {
-// ... 错误处理 ...
+    // ... 错误处理 ...
 } finally {
-// 确保关闭资源，避免空指针异常
-if (socket != null && !socket.isClosed()) {
-try {
-socket.close();
-} catch (IOException e) {
-// 记录关闭时的错误
-System.err.println("关闭套接字时出错: " + e.getMessage());
-}
-}
+    // 确保关闭资源，避免空指针异常
+    if (socket != null && !socket.isClosed()) {
+        try {
+            socket.close();
+        } catch (IOException e) {
+            // 记录关闭时的错误
+            System.err.println("关闭套接字时出错: " + e.getMessage());
+        }
+    }
 }
 ```
 #### 3. 对于并发服务器中的 Socket 管理
@@ -127,13 +127,13 @@ System.err.println("关闭套接字时出错: " + e.getMessage());
 ```java
 // 在线程池任务中处理客户端连接
 executor.submit(() -> {
-// 使用 try-with-resources 确保在线程中关闭客户端 Socket
-try (Socket clientSocket = serverSocket.accept()) {
-// 处理客户端请求
-// ...
-} catch (IOException e) {
-System.err.println("处理客户端连接时出错: " + e.getMessage());
-}
+    // 使用 try-with-resources 确保在线程中关闭客户端 Socket
+    try (Socket clientSocket = serverSocket.accept()) {
+        // 处理客户端请求
+        // ...
+    } catch (IOException e) {
+        System.err.println("处理客户端连接时出错: " + e.getMessage());
+    }
 });
 并且，确保在应用程序关闭时或不再需要监听时，正确关闭 `ServerSocket` 以及关联的线程池。
 ```
@@ -147,20 +147,20 @@ SOLUTION
 // 存在漏洞的代码示例
 ```java
 public static void unsafeSocketClient(String host, int port) {
-try {
-Socket socket = new Socket(host, port);
-OutputStream out = socket.getOutputStream();
-PrintWriter writer = new PrintWriter(out, true);
-writer.println("Hello from client");
-InputStream in = socket.getInputStream();
-BufferedReader reader = new BufferedReader(new InputStreamReader(in));
-String response = reader.readLine();
-System.out.println("服务器响应: " + response);
-// 错误：未关闭 socket
-// socket.close(); 应该在这里调用
-} catch (IOException e) {
-System.err.println("客户端通信错误: " + e.getMessage());
-}
+    try {
+        Socket socket = new Socket(host, port);
+        OutputStream out = socket.getOutputStream();
+        PrintWriter writer = new PrintWriter(out, true);
+        writer.println("Hello from client");
+        InputStream in = socket.getInputStream();
+        BufferedReader reader = new BufferedReader(new InputStreamReader(in));
+        String response = reader.readLine();
+        System.out.println("服务器响应: " + response);
+        // 错误：未关闭 socket
+        // socket.close(); 应该在这里调用
+    } catch (IOException e) {
+        System.err.println("客户端通信错误: " + e.getMessage());
+    }
 }
 ```
 攻击者无需特殊输入，但长时间运行的服务可能逐渐耗尽可用端口资源，影响服务稳定性。

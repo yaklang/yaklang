@@ -108,7 +108,7 @@ alert $weak for {
 使用 `developmentOnly` 配置或者在生产构建任务中排除。
 ```gradle
 dependencies {
-developmentOnly 'org.springframework.boot:spring-boot-devtools'
+    developmentOnly 'org.springframework.boot:spring-boot-devtools'
 }
 ```
 #### 2. 确保远程调试关闭
@@ -139,7 +139,7 @@ SOLUTION
 - 或检测到`build.gradle`文件中存在以下依赖声明：
 ```gradle
 dependencies {
-developmentOnly 'org.springframework.boot:spring-boot-devtools'
+    developmentOnly 'org.springframework.boot:spring-boot-devtools'
 }
 ```
 3. **潜在影响**

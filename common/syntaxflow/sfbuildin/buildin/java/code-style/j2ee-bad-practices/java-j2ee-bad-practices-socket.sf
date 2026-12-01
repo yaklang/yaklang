@@ -21,14 +21,14 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 public class BadSocketServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-// 直接在 J2EE 组件中初始化 SSLSocket
-SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-try (SSLSocket socket = (SSLSocket) factory.createSocket("example.com", 443)) {
-resp.getWriter().println("Connected to example.com via SSL socket.");
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        // 直接在 J2EE 组件中初始化 SSLSocket
+        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+        try (SSLSocket socket = (SSLSocket) factory.createSocket("example.com", 443)) {
+            resp.getWriter().println("Connected to example.com via SSL socket.");
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -56,16 +56,16 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 public class SafeHttpGetServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-try (CloseableHttpClient httpClient = HttpClients.createDefault()) {
-HttpGet request = new HttpGet("https://example.com");
-try (CloseableHttpResponse response = httpClient.execute(request)) {
-// 处理响应
-resp.getWriter().println("Status Code: " + response.getStatusLine().getStatusCode());
-}
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        try (CloseableHttpClient httpClient = HttpClients.createDefault()) {
+            HttpGet request = new HttpGet("https://example.com");
+            try (CloseableHttpResponse response = httpClient.execute(request)) {
+                // 处理响应
+                resp.getWriter().println("Status Code: " + response.getStatusLine().getStatusCode());
+            }
+        }
+    }
 }
 ```
 3. **强制启用加密和认证**
@@ -93,14 +93,14 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 public class BadSocketServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-// 直接在 J2EE 组件中初始化 SSLSocket
-SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-try (SSLSocket socket = (SSLSocket) factory.createSocket("example.com", 443)) {
-resp.getWriter().println("Connected to example.com via SSL socket.");
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        // 直接在 J2EE 组件中初始化 SSLSocket
+        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+        try (SSLSocket socket = (SSLSocket) factory.createSocket("example.com", 443)) {
+            resp.getWriter().println("Connected to example.com via SSL socket.");
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -132,16 +132,16 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 public class SafeHttpGetServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-try (CloseableHttpClient httpClient = HttpClients.createDefault()) {
-HttpGet request = new HttpGet("https://example.com");
-try (CloseableHttpResponse response = httpClient.execute(request)) {
-// 处理响应
-resp.getWriter().println("Status Code: " + response.getStatusLine().getStatusCode());
-}
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        try (CloseableHttpClient httpClient = HttpClients.createDefault()) {
+            HttpGet request = new HttpGet("https://example.com");
+            try (CloseableHttpResponse response = httpClient.execute(request)) {
+                // 处理响应
+                resp.getWriter().println("Status Code: " + response.getStatusLine().getStatusCode());
+            }
+        }
+    }
 }
 ```
 3. **强制启用加密和认证**

@@ -83,12 +83,12 @@ String lowerA = a.toLowerCase(); // 将返回值赋给新的变量
 System.out.println(lowerA); // 使用返回值
 // 修复代码示例 (Runtime.exec)
 try {
-Process process = Runtime.getRuntime().exec("command"); // 接收返回值
-int exitCode = process.waitFor(); // 检查进程执行结果
-// 根据exitCode进行后续处理
+    Process process = Runtime.getRuntime().exec("command"); // 接收返回值
+    int exitCode = process.waitFor(); // 检查进程执行结果
+    // 根据exitCode进行后续处理
 } catch (IOException | InterruptedException e) {
-e.printStackTrace();
-// 异常处理逻辑
+    e.printStackTrace();
+    // 异常处理逻辑
 }
 ```
 2. **明确方法意图**
@@ -110,11 +110,11 @@ SOLUTION
 ```java
 package org.example;
 public class Main {
-public static void main(String[] args) {
-String a = "Hello World!";
-a.toLowerCase(); // toLowerCase() 返回新的字符串，此处未接收返回值
-Runtime.getRuntime().exec("command"); // exec() 返回进程对象，此处未接收返回值
-}
+    public static void main(String[] args) {
+        String a = "Hello World!";
+        a.toLowerCase(); // toLowerCase() 返回新的字符串，此处未接收返回值
+        Runtime.getRuntime().exec("command"); // exec() 返回进程对象，此处未接收返回值
+    }
 }
 ```
 在上述示例中，`a.toLowerCase()`和`exec("command")`的返回值都没有被任何变量接收或进行后续处理，这可能导致意想不到的结果，例如`a`变量的值并未变为小写，或者无法获取命令执行的结果。

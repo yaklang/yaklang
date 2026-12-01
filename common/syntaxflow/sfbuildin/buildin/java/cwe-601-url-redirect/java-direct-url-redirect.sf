@@ -57,43 +57,43 @@ import java.util.HashSet;
 import java.util.Set;
 @Controller
 public class SecureRedirectController {
-// 定义允许重定向的域名白名单
-private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
-"example.com",
-"anothersite.com"
-));
-@GetMapping("/safeRedirect")
-public RedirectView safeRedirect(@RequestParam String targetUrl) {
-try {
-// 使用URL解析库校验域名
-java.net.URL url = new java.net.URL(targetUrl);
-if (ALLOWED_DOMAINS.contains(url.getHost())) {
-// 检查协议是否合法 (可选，但推荐)
-if (url.getProtocol().equals("http") || url.getProtocol().equals("https")) {
-return new RedirectView(targetUrl);
-} else {
-// 协议非法
-return new RedirectView("/errorPage?msg=InvalidProtocol");
-}
-} else {
-// 域名不在白名单中，重定向到默认页面或错误页面
-return new RedirectView("/errorPage?msg=InvalidDomain");
-}
-} catch (Exception e) {
-// URL格式错误或其他异常，重定向到错误页面
-return new RedirectView("/errorPage?msg=InvalidURLFormat");
-}
-}
-@GetMapping("/safeRelativeRedirect")
-public String safeRelativeRedirect(@RequestParam String targetPath) {
-// 仅允许重定向到相对路径 (此处仅为示例，实际应用中应更严格校验targetPath)
-// 确保targetPath不包含如 "http://" 或 ".." 等跳出当前应用范围的内容
-if (targetPath.startsWith("/") && !targetPath.contains("..")) {
-return "redirect:" + targetPath;
-} else {
-return "redirect:/errorPage?msg=InvalidPath";
-}
-}
+    // 定义允许重定向的域名白名单
+    private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
+        "example.com",
+        "anothersite.com"
+    ));
+    @GetMapping("/safeRedirect")
+    public RedirectView safeRedirect(@RequestParam String targetUrl) {
+        try {
+            // 使用URL解析库校验域名
+            java.net.URL url = new java.net.URL(targetUrl);
+            if (ALLOWED_DOMAINS.contains(url.getHost())) {
+                // 检查协议是否合法 (可选，但推荐)
+                if (url.getProtocol().equals("http") || url.getProtocol().equals("https")) {
+                    return new RedirectView(targetUrl);
+                } else {
+                    // 协议非法
+                    return new RedirectView("/errorPage?msg=InvalidProtocol");
+                }
+            } else {
+                // 域名不在白名单中，重定向到默认页面或错误页面
+                return new RedirectView("/errorPage?msg=InvalidDomain");
+            }
+        } catch (Exception e) {
+            // URL格式错误或其他异常，重定向到错误页面
+            return new RedirectView("/errorPage?msg=InvalidURLFormat");
+        }
+    }
+    @GetMapping("/safeRelativeRedirect")
+    public String safeRelativeRedirect(@RequestParam String targetPath) {
+        // 仅允许重定向到相对路径 (此处仅为示例，实际应用中应更严格校验targetPath)
+        // 确保targetPath不包含如 "http://" 或 ".." 等跳出当前应用范围的内容
+        if (targetPath.startsWith("/") && !targetPath.contains("..")) {
+            return "redirect:" + targetPath;
+        } else {
+            return "redirect:/errorPage?msg=InvalidPath";
+        }
+    }
 }
 ```
 在上述示例中，`safeRedirect` 方法通过白名单校验目标URL的域名，`safeRelativeRedirect` 限制重定向到应用内的相对路径。实际应用中应根据具体需求选择和组合这些防御方法。
@@ -152,43 +152,43 @@ import java.util.HashSet;
 import java.util.Set;
 @Controller
 public class SecureRedirectController {
-// 定义允许重定向的域名白名单
-private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
-"example.com",
-"anothersite.com"
-));
-@GetMapping("/safeRedirect")
-public RedirectView safeRedirect(@RequestParam String targetUrl) {
-try {
-// 使用URL解析库校验域名
-java.net.URL url = new java.net.URL(targetUrl);
-if (ALLOWED_DOMAINS.contains(url.getHost())) {
-// 检查协议是否合法 (可选，但推荐)
-if (url.getProtocol().equals("http") || url.getProtocol().equals("https")) {
-return new RedirectView(targetUrl);
-} else {
-// 协议非法
-return new RedirectView("/errorPage?msg=InvalidProtocol");
-}
-} else {
-// 域名不在白名单中，重定向到默认页面或错误页面
-return new RedirectView("/errorPage?msg=InvalidDomain");
-}
-} catch (Exception e) {
-// URL格式错误或其他异常，重定向到错误页面
-return new RedirectView("/errorPage?msg=InvalidURLFormat");
-}
-}
-@GetMapping("/safeRelativeRedirect")
-public String safeRelativeRedirect(@RequestParam String targetPath) {
-// 仅允许重定向到相对路径 (此处仅为示例，实际应用中应更严格校验targetPath)
-// 确保targetPath不包含如 "http://" 或 ".." 等跳出当前应用范围的内容
-if (targetPath.startsWith("/") && !targetPath.contains("..")) {
-return "redirect:" + targetPath;
-} else {
-return "redirect:/errorPage?msg=InvalidPath";
-}
-}
+    // 定义允许重定向的域名白名单
+    private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
+        "example.com",
+        "anothersite.com"
+    ));
+    @GetMapping("/safeRedirect")
+    public RedirectView safeRedirect(@RequestParam String targetUrl) {
+        try {
+            // 使用URL解析库校验域名
+            java.net.URL url = new java.net.URL(targetUrl);
+            if (ALLOWED_DOMAINS.contains(url.getHost())) {
+                // 检查协议是否合法 (可选，但推荐)
+                if (url.getProtocol().equals("http") || url.getProtocol().equals("https")) {
+                    return new RedirectView(targetUrl);
+                } else {
+                    // 协议非法
+                    return new RedirectView("/errorPage?msg=InvalidProtocol");
+                }
+            } else {
+                // 域名不在白名单中，重定向到默认页面或错误页面
+                return new RedirectView("/errorPage?msg=InvalidDomain");
+            }
+        } catch (Exception e) {
+            // URL格式错误或其他异常，重定向到错误页面
+            return new RedirectView("/errorPage?msg=InvalidURLFormat");
+        }
+    }
+    @GetMapping("/safeRelativeRedirect")
+    public String safeRelativeRedirect(@RequestParam String targetPath) {
+        // 仅允许重定向到相对路径 (此处仅为示例，实际应用中应更严格校验targetPath)
+        // 确保targetPath不包含如 "http://" 或 ".." 等跳出当前应用范围的内容
+        if (targetPath.startsWith("/") && !targetPath.contains("..")) {
+            return "redirect:" + targetPath;
+        } else {
+            return "redirect:/errorPage?msg=InvalidPath";
+        }
+    }
 }
 ```
 在上述示例中，`safeRedirect` 方法通过白名单校验目标URL的域名，`safeRelativeRedirect` 限制重定向到应用内的相对路径。实际应用中应根据具体需求选择和组合这些防御方法。
@@ -256,43 +256,43 @@ import java.util.HashSet;
 import java.util.Set;
 @Controller
 public class SecureRedirectController {
-// 定义允许重定向的域名白名单
-private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
-"example.com",
-"anothersite.com"
-));
-@GetMapping("/safeRedirect")
-public RedirectView safeRedirect(@RequestParam String targetUrl) {
-try {
-// 使用URL解析库校验域名
-java.net.URL url = new java.net.URL(targetUrl);
-if (ALLOWED_DOMAINS.contains(url.getHost())) {
-// 检查协议是否合法 (可选，但推荐)
-if (url.getProtocol().equals("http") || url.getProtocol().equals("https")) {
-return new RedirectView(targetUrl);
-} else {
-// 协议非法
-return new RedirectView("/errorPage?msg=InvalidProtocol");
-}
-} else {
-// 域名不在白名单中，重定向到默认页面或错误页面
-return new RedirectView("/errorPage?msg=InvalidDomain");
-}
-} catch (Exception e) {
-// URL格式错误或其他异常，重定向到错误页面
-return new RedirectView("/errorPage?msg=InvalidURLFormat");
-}
-}
-@GetMapping("/safeRelativeRedirect")
-public String safeRelativeRedirect(@RequestParam String targetPath) {
-// 仅允许重定向到相对路径 (此处仅为示例，实际应用中应更严格校验targetPath)
-// 确保targetPath不包含如 "http://" 或 ".." 等跳出当前应用范围的内容
-if (targetPath.startsWith("/") && !targetPath.contains("..")) {
-return "redirect:" + targetPath;
-} else {
-return "redirect:/errorPage?msg=InvalidPath";
-}
-}
+    // 定义允许重定向的域名白名单
+    private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
+        "example.com",
+        "anothersite.com"
+    ));
+    @GetMapping("/safeRedirect")
+    public RedirectView safeRedirect(@RequestParam String targetUrl) {
+        try {
+            // 使用URL解析库校验域名
+            java.net.URL url = new java.net.URL(targetUrl);
+            if (ALLOWED_DOMAINS.contains(url.getHost())) {
+                // 检查协议是否合法 (可选，但推荐)
+                if (url.getProtocol().equals("http") || url.getProtocol().equals("https")) {
+                    return new RedirectView(targetUrl);
+                } else {
+                    // 协议非法
+                    return new RedirectView("/errorPage?msg=InvalidProtocol");
+                }
+            } else {
+                // 域名不在白名单中，重定向到默认页面或错误页面
+                return new RedirectView("/errorPage?msg=InvalidDomain");
+            }
+        } catch (Exception e) {
+            // URL格式错误或其他异常，重定向到错误页面
+            return new RedirectView("/errorPage?msg=InvalidURLFormat");
+        }
+    }
+    @GetMapping("/safeRelativeRedirect")
+    public String safeRelativeRedirect(@RequestParam String targetPath) {
+        // 仅允许重定向到相对路径 (此处仅为示例，实际应用中应更严格校验targetPath)
+        // 确保targetPath不包含如 "http://" 或 ".." 等跳出当前应用范围的内容
+        if (targetPath.startsWith("/") && !targetPath.contains("..")) {
+            return "redirect:" + targetPath;
+        } else {
+            return "redirect:/errorPage?msg=InvalidPath";
+        }
+    }
 }
 ```
 在上述示例中，`safeRedirect` 方法通过白名单校验目标URL的域名，`safeRelativeRedirect` 限制重定向到应用内的相对路径。实际应用中应根据具体需求选择和组合这些防御方法。

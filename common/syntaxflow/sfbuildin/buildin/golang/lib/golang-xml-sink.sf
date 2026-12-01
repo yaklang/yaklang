@@ -37,42 +37,42 @@ DESC
 
 #### 1. 禁用外部实体解析
    在创建XML解码器后，通过设置相关属性来禁用外部实体解析，从而避免XXE风险。
-   ```go
-   // 修复代码示例：禁用外部实体解析
-   xmlData := `<?xml version="1.0"?>
-   <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
-   <root>&xxe;</root>`
-   decoder := xml.NewDecoder(strings.NewReader(xmlData))
-   // 禁用外部实体解析
-   decoder.Strict = false // 允许文档类型声明，但下面的Entity设置会禁用外部实体
-   decoder.Entity = xml.HTMLEntity // 仅允许预定义的HTML实体
-   var result string
-   err := decoder.Decode(&result)
-   if err != nil {
-       fmt.Println("Error decoding XML:", err)
-       return
-   }
-   fmt.Println(result) // XXE不会被解析
-   ```
+```go
+// 修复代码示例：禁用外部实体解析
+xmlData := `<?xml version="1.0"?>
+<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<root>&xxe;</root>`
+decoder := xml.NewDecoder(strings.NewReader(xmlData))
+// 禁用外部实体解析
+decoder.Strict = false // 允许文档类型声明，但下面的Entity设置会禁用外部实体
+decoder.Entity = xml.HTMLEntity // 仅允许预定义的HTML实体
+var result string
+err := decoder.Decode(&result)
+if err != nil {
+    fmt.Println("Error decoding XML:", err)
+    return
+}
+fmt.Println(result) // XXE不会被解析
+```
 
 #### 2. 验证和过滤输入
    在解析XML之前，对输入进行严格的验证和过滤，移除或转义潜在的恶意构造，特别是DOCTYPE声明和外部实体引用。可以借助白名单机制确保输入符合预期格式。
-   ```go
-   func validateXMLInput(input string) bool {
-       // 示例：检查是否包含非法关键字
-       invalidPatterns := []string{"<!DOCTYPE", "<!ENTITY", "SYSTEM", "PUBLIC"}
-       for _, pattern := range invalidPatterns {
-           if strings.Contains(input, pattern) {
-               return false
-           }
-       }
-       return true
-   }
-   if !validateXMLInput(xmlData) {
-       fmt.Println("Invalid XML input")
-       return
-   }
-   ```
+```go
+func validateXMLInput(input string) bool {
+    // 示例：检查是否包含非法关键字
+    invalidPatterns := []string{"<!DOCTYPE", "<!ENTITY", "SYSTEM", "PUBLIC"}
+    for _, pattern := range invalidPatterns {
+        if strings.Contains(input, pattern) {
+            return false
+        }
+    }
+    return true
+}
+if !validateXMLInput(xmlData) {
+    fmt.Println("Invalid XML input")
+    return
+}
+```
 SOLUTION
 	reference: <<<REFERENCE
 [CWE-611: Improper Restriction of XML External Entity Reference ('XXE')](https://cwe.mitre.org/data/definitions/611.html)
@@ -104,8 +104,8 @@ decoder.Entity = xml.HTMLEntity // 仅允许预定义的HTML实体
 var result string
 err := decoder.Decode(&result)
 if err != nil {
-fmt.Println("Error decoding XML:", err)
-return
+    fmt.Println("Error decoding XML:", err)
+    return
 }
 fmt.Println(result) // XXE不会被解析
 ```

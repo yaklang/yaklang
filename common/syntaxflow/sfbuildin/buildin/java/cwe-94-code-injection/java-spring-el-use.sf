@@ -116,11 +116,11 @@ SOLUTION
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 public class VulnerableCode {
-public static void main(String[] args) {
-String userInput = "T(java.lang.Runtime).getRuntime().exec('calc')"; // 模拟用户输入
-ExpressionParser parser = new SpelExpressionParser();
-parser.parseExpression(userInput).getValue(); // 执行恶意表达式
-}
+    public static void main(String[] args) {
+        String userInput = "T(java.lang.Runtime).getRuntime().exec('calc')"; // 模拟用户输入
+        ExpressionParser parser = new SpelExpressionParser();
+        parser.parseExpression(userInput).getValue(); // 执行恶意表达式
+    }
 }
 ```
 DESC
@@ -172,11 +172,11 @@ SOLUTION
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 public class VulnerableCode {
-public static void main(String[] args) {
-String userInput = "T(java.lang.Runtime).getRuntime().exec('calc')"; // 模拟用户输入
-ExpressionParser parser = new SpelExpressionParser();
-parser.parseExpression(userInput).getValue(); // 执行恶意表达式
-}
+    public static void main(String[] args) {
+        String userInput = "T(java.lang.Runtime).getRuntime().exec('calc')"; // 模拟用户输入
+        ExpressionParser parser = new SpelExpressionParser();
+        parser.parseExpression(userInput).getValue(); // 执行恶意表达式
+    }
 }
 ```
 DESC

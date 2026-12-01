@@ -19,21 +19,21 @@ $ftp_user = 'user';
 $ftp_pass = 'password';
 $conn_id = ftp_connect($ftp_server);
 if ($conn_id && ftp_login($conn_id, $ftp_user, $ftp_pass)) {
-echo "FTP连接成功。<br>";
-// 风险点1：获取并直接输出当前工作目录
-$current_dir = ftp_pwd($conn_id);
-echo "当前工作目录: " . $current_dir . "<br>";
-// 风险点2：列出服务器文件列表并直接输出
-$files = ftp_nlist($conn_id, ".");
-echo "当前目录文件列表:<pre>";
-print_r($files);
-echo "</pre>";
-// 风险点3：获取服务器类型并直接输出
-$system_type = ftp_systype($conn_id);
-echo "FTP服务器类型: " . $system_type . "<br>";
-ftp_close($conn_id);
+    echo "FTP连接成功。<br>";
+    // 风险点1：获取并直接输出当前工作目录
+    $current_dir = ftp_pwd($conn_id);
+    echo "当前工作目录: " . $current_dir . "<br>";
+    // 风险点2：列出服务器文件列表并直接输出
+    $files = ftp_nlist($conn_id, ".");
+    echo "当前目录文件列表:<pre>";
+    print_r($files);
+    echo "</pre>";
+    // 风险点3：获取服务器类型并直接输出
+    $system_type = ftp_systype($conn_id);
+    echo "FTP服务器类型: " . $system_type . "<br>";
+    ftp_close($conn_id);
 } else {
-echo "FTP连接失败或认证失败。<br>";
+    echo "FTP连接失败或认证失败。<br>";
 }
 ?>
 ```
@@ -57,21 +57,21 @@ $ftp_user = 'user';
 $ftp_pass = 'password';
 $conn_id = ftp_connect($ftp_server);
 if ($conn_id && ftp_login($conn_id, $ftp_user, $ftp_pass)) {
-// 获取当前工作目录，仅用于内部处理，不输出
-$current_dir = ftp_pwd($conn_id);
-error_log("FTP Current Directory: " . $current_dir); // 记录到日志系统
-// 列出服务器文件列表，仅用于内部处理，不输出
-$files = ftp_nlist($conn_id, ".");
-error_log("FTP Files: " . json_encode($files)); // 记录到日志系统
-// 获取服务器类型，仅用于内部处理，不输出
-$system_type = ftp_systype($conn_id);
-error_log("FTP System Type: " . $system_type); // 记录到日志系统
-// 仅输出业务逻辑需要展示的非敏感信息给用户
-echo "FTP操作成功完成。";
-ftp_close($conn_id);
+    // 获取当前工作目录，仅用于内部处理，不输出
+    $current_dir = ftp_pwd($conn_id);
+    error_log("FTP Current Directory: " . $current_dir); // 记录到日志系统
+    // 列出服务器文件列表，仅用于内部处理，不输出
+    $files = ftp_nlist($conn_id, ".");
+    error_log("FTP Files: " . json_encode($files)); // 记录到日志系统
+    // 获取服务器类型，仅用于内部处理，不输出
+    $system_type = ftp_systype($conn_id);
+    error_log("FTP System Type: " . $system_type); // 记录到日志系统
+    // 仅输出业务逻辑需要展示的非敏感信息给用户
+    echo "FTP操作成功完成。";
+    ftp_close($conn_id);
 } else {
-error_log("FTP连接或认证失败。"); // 将错误记录到日志，不暴露给用户
-echo "FTP操作失败。请联系管理员。";
+    error_log("FTP连接或认证失败。"); // 将错误记录到日志，不暴露给用户
+    echo "FTP操作失败。请联系管理员。";
 }
 ?>
 ```

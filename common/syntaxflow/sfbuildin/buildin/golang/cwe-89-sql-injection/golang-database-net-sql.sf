@@ -14,22 +14,22 @@ SQL注入漏洞是一种严重的安全漏洞，它允许攻击者通过输入�
 **示例代码**
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-// 不安全的 SQL 查询
-query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-var userID int
-err = db.QueryRow(query).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    // 不安全的 SQL 查询
+    query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    var userID int
+    err = db.QueryRow(query).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 3. **潜在影响**
@@ -47,27 +47,27 @@ DESC
 ```go
 // 修复代码示例
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-// 安全的参数化查询
-query := "SELECT * FROM users WHERE username = ? AND password = ?"
-stmt, err := db.Prepare(query)
-if err != nil {
-log.Fatal(err)
-}
-defer stmt.Close()
-var userID int
-err = stmt.QueryRow(username, password).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    // 安全的参数化查询
+    query := "SELECT * FROM users WHERE username = ? AND password = ?"
+    stmt, err := db.Prepare(query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer stmt.Close()
+    var userID int
+    err = stmt.QueryRow(username, password).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 2. **使用ORM框架**
@@ -106,27 +106,27 @@ alert $high for {
 ```go
 // 修复代码示例
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-// 安全的参数化查询
-query := "SELECT * FROM users WHERE username = ? AND password = ?"
-stmt, err := db.Prepare(query)
-if err != nil {
-log.Fatal(err)
-}
-defer stmt.Close()
-var userID int
-err = stmt.QueryRow(username, password).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    // 安全的参数化查询
+    query := "SELECT * FROM users WHERE username = ? AND password = ?"
+    stmt, err := db.Prepare(query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer stmt.Close()
+    var userID int
+    err = stmt.QueryRow(username, password).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 2. **使用ORM框架**
@@ -145,22 +145,22 @@ SQL 注入漏洞通常发生在以下场景：
 **示例代码**
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-// 不安全的 SQL 查询
-query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-var userID int
-err = db.QueryRow(query).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    // 不安全的 SQL 查询
+    query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    var userID int
+    err = db.QueryRow(query).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 3. **潜在影响**

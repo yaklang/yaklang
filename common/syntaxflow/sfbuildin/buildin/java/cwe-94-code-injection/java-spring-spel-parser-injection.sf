@@ -107,15 +107,15 @@ import org.springframework.web.bind.annotation.*;
 @Controller
 @RequestMapping("/spel")
 public class SPELController {
-@GetMapping("/safe")
-@ResponseBody
-public String safe(@RequestParam String ex) {
-ExpressionParser parser = new SpelExpressionParser();
-// 使用SimpleEvaluationContext限制功能
-EvaluationContext simpleContext = SimpleEvaluationContext.forReadOnlyDataBinding().build();
-String result = parser.parseExpression(ex).getValue(simpleContext).toString();
-return "Result: " + result;
-}
+    @GetMapping("/safe")
+    @ResponseBody
+    public String safe(@RequestParam String ex) {
+        ExpressionParser parser = new SpelExpressionParser();
+        // 使用SimpleEvaluationContext限制功能
+        EvaluationContext simpleContext = SimpleEvaluationContext.forReadOnlyDataBinding().build();
+        String result = parser.parseExpression(ex).getValue(simpleContext).toString();
+        return "Result: " + result;
+    }
 }
 ```
 #### 2. 对用户输入进行严格过滤和校验
@@ -137,13 +137,13 @@ import org.springframework.web.bind.annotation.*;
 @Controller
 @RequestMapping("/spel")
 public class SPELController {
-@GetMapping("/vul")
-@ResponseBody
-public String vul(@RequestParam String ex) {
-ExpressionParser parser = new SpelExpressionParser();
-String result = parser.parseExpression(ex).getValue().toString();
-return "Result: " + result;
-}
+    @GetMapping("/vul")
+    @ResponseBody
+    public String vul(@RequestParam String ex) {
+        ExpressionParser parser = new SpelExpressionParser();
+        String result = parser.parseExpression(ex).getValue().toString();
+        return "Result: " + result;
+    }
 }
 ```
 3. **潜在影响**
@@ -178,13 +178,13 @@ import org.springframework.web.bind.annotation.*;
 @Controller
 @RequestMapping("/spel")
 public class SPELController {
-@GetMapping("/vul")
-@ResponseBody
-public String vul(@RequestParam String ex) {
-ExpressionParser parser = new SpelExpressionParser();
-String result = parser.parseExpression(ex).getValue().toString();
-return "Result: " + result;
-}
+    @GetMapping("/vul")
+    @ResponseBody
+    public String vul(@RequestParam String ex) {
+        ExpressionParser parser = new SpelExpressionParser();
+        String result = parser.parseExpression(ex).getValue().toString();
+        return "Result: " + result;
+    }
 }
 ```
 3. **潜在影响**
@@ -211,15 +211,15 @@ import org.springframework.web.bind.annotation.*;
 @Controller
 @RequestMapping("/spel")
 public class SPELController {
-@GetMapping("/safe")
-@ResponseBody
-public String safe(@RequestParam String ex) {
-ExpressionParser parser = new SpelExpressionParser();
-// 使用SimpleEvaluationContext限制功能
-EvaluationContext simpleContext = SimpleEvaluationContext.forReadOnlyDataBinding().build();
-String result = parser.parseExpression(ex).getValue(simpleContext).toString();
-return "Result: " + result;
-}
+    @GetMapping("/safe")
+    @ResponseBody
+    public String safe(@RequestParam String ex) {
+        ExpressionParser parser = new SpelExpressionParser();
+        // 使用SimpleEvaluationContext限制功能
+        EvaluationContext simpleContext = SimpleEvaluationContext.forReadOnlyDataBinding().build();
+        String result = parser.parseExpression(ex).getValue(simpleContext).toString();
+        return "Result: " + result;
+    }
 }
 ```
 #### 2. 对用户输入进行严格过滤和校验

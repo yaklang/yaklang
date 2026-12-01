@@ -15,10 +15,10 @@ LDAP注入攻击是一种利用应用程序未对用户输入进行适当过滤�
 <?php
 $ldapconn = ldap_connect("localhost");
 if ($ldapconn) {
-$user = $_GET["user"];
-$filter = "(&(objectClass=user)(uid=" . $user . "))"; // 直接拼接用户输入
-$dn = "dc=example,dc=org";
-$result = ldap_search($ldapconn, $dn, $filter);
+    $user = $_GET["user"];
+    $filter = "(&(objectClass=user)(uid=" . $user . "))"; // 直接拼接用户输入
+    $dn = "dc=example,dc=org";
+    $result = ldap_search($ldapconn, $dn, $filter);
 }
 ?>
 ```
@@ -38,11 +38,11 @@ DESC
 <?php
 $ldapconn = ldap_connect("localhost");
 if ($ldapconn) {
-$user = $_GET["user"];
-$escaped_user = ldap_escape($user, "", LDAP_ESCAPE_FILTER); // 转义用户输入
-$filter = "(&(objectClass=user)(uid=" . $escaped_user . "))";
-$dn = "dc=example,dc=org";
-$result = ldap_search($ldapconn, $dn, $filter);
+    $user = $_GET["user"];
+    $escaped_user = ldap_escape($user, "", LDAP_ESCAPE_FILTER); // 转义用户输入
+    $filter = "(&(objectClass=user)(uid=" . $escaped_user . "))";
+    $dn = "dc=example,dc=org";
+    $result = ldap_search($ldapconn, $dn, $filter);
 }
 ?>
 ```
@@ -92,12 +92,12 @@ alert $high for {
 <?php
 $ldapconn = ldap_connect("localhost");
 if($ldapconn){
-$user = $_GET["user"];
-$escaped_user = ldap_escape($user, "", LDAP_ESCAPE_FILTER); // 使用ldap_escape进行过滤
-$filter = "(&(objectClass=user)(uid=" . $escaped_user . "))";
-$dn = "dc=example,dc=org";
-$result = ldap_search($ldapconn, $dn, $filter);
-// ...
+    $user = $_GET["user"];
+    $escaped_user = ldap_escape($user, "", LDAP_ESCAPE_FILTER); // 使用ldap_escape进行过滤
+    $filter = "(&(objectClass=user)(uid=" . $escaped_user . "))";
+    $dn = "dc=example,dc=org";
+    $result = ldap_search($ldapconn, $dn, $filter);
+    // ...
 }
 ?>
 ```
@@ -119,11 +119,11 @@ LDAP注入攻击是一种通过操纵LDAP（轻量目录访问协议）查询来
 <?php
 $ldapconn = ldap_connect("localhost");
 if($ldapconn){
-$user = $_GET["user"];
-$filter = "(&(objectClass=user)(uid=" . $user . "))"; // 未过滤用户输入直接拼接
-$dn = "dc=example,dc=org";
-$result = ldap_search($ldapconn, $dn, $filter);
-// ...
+    $user = $_GET["user"];
+    $filter = "(&(objectClass=user)(uid=" . $user . "))"; // 未过滤用户输入直接拼接
+    $dn = "dc=example,dc=org";
+    $result = ldap_search($ldapconn, $dn, $filter);
+    // ...
 }
 ?>
 ```
@@ -157,12 +157,12 @@ alert $mid for {
 <?php
 $ldapconn = ldap_connect("localhost");
 if($ldapconn){
-$user = $_GET["user"];
-$escaped_user = ldap_escape($user, "", LDAP_ESCAPE_FILTER); // 使用ldap_escape进行过滤
-$filter = "(&(objectClass=user)(uid=" . $escaped_user . "))";
-$dn = "dc=example,dc=org";
-$result = ldap_search($ldapconn, $dn, $filter);
-// ...
+    $user = $_GET["user"];
+    $escaped_user = ldap_escape($user, "", LDAP_ESCAPE_FILTER); // 使用ldap_escape进行过滤
+    $filter = "(&(objectClass=user)(uid=" . $escaped_user . "))";
+    $dn = "dc=example,dc=org";
+    $result = ldap_search($ldapconn, $dn, $filter);
+    // ...
 }
 ?>
 ```

@@ -15,15 +15,15 @@ Apache Commons HttpClient 是一个广泛使用的 HTTP 客户端库，用于发
 import org.apache.commons.httpclient.HttpClient;
 import org.apache.commons.httpclient.methods.GetMethod;
 public class VulnerableHttpClient {
-public static void main(String[] args) throws Exception {
-String userInput = request.getParameter("url"); // 用户可控的 URL
-HttpClient client = new HttpClient();
-GetMethod method = new GetMethod(userInput); // 直接使用用户输入作为目标地址
-int statusCode = client.executeMethod(method);
-if (statusCode == 200) {
-System.out.println(method.getResponseBodyAsString());
-}
-}
+    public static void main(String[] args) throws Exception {
+        String userInput = request.getParameter("url"); // 用户可控的 URL
+        HttpClient client = new HttpClient();
+        GetMethod method = new GetMethod(userInput); // 直接使用用户输入作为目标地址
+        int statusCode = client.executeMethod(method);
+        if (statusCode == 200) {
+            System.out.println(method.getResponseBodyAsString());
+        }
+    }
 }
 ```
 在上述代码中，攻击者可以通过提交 `http://internal-service/admin` 等内部服务地址来利用该漏洞。
@@ -48,17 +48,17 @@ DESC
 对所有用户提供的 URL 进行严格的验证和白名单限制，确保只能访问预期的目标资源。
 ```java
 private boolean isValidUrl(String url) {
-try {
-URI uri = new URI(url);
-String host = uri.getHost();
-return "example.com".equals(host); // 白名单限制
-} catch (URISyntaxException e) {
-return false;
-}
+    try {
+        URI uri = new URI(url);
+        String host = uri.getHost();
+        return "example.com".equals(host); // 白名单限制
+    } catch (URISyntaxException e) {
+        return false;
+    }
 }
 String userInput = request.getParameter("url");
 if (!isValidUrl(userInput)) {
-throw new IllegalArgumentException("非法 URL");
+    throw new IllegalArgumentException("非法 URL");
 }
 ```
 #### 2. 避免直接使用用户输入
@@ -69,7 +69,7 @@ safeUrls.put("safe", "http://example.com/safe-endpoint");
 String userInput = request.getParameter("urlKey");
 String targetUrl = safeUrls.get(userInput);
 if (targetUrl == null) {
-throw new IllegalArgumentException("非法 URL 键");
+    throw new IllegalArgumentException("非法 URL 键");
 }
 GetMethod method = new GetMethod(targetUrl);
 ```

@@ -12,16 +12,16 @@ desc(
 ```go
 package main
 import (
-"github.com/gin-gonic/gin"
+    "github.com/gin-gonic/gin"
 )
 func main() {
-router := gin.Default()
-// 存在潜在风险的代码示例
-router.GET("/user/:id", func(c *gin.Context) {
-id := c.Param("id")
-c.JSON(200, gin.H{"userID": id})  // 直接输出用户输入内容
-})
-router.Run(":8080")
+    router := gin.Default()
+    // 存在潜在风险的代码示例
+    router.GET("/user/:id", func(c *gin.Context) {
+        id := c.Param("id")
+        c.JSON(200, gin.H{"userID": id})  // 直接输出用户输入内容
+    })
+    router.Run(":8080")
 }
 ```
 在上述代码中，攻击者可以通过传入恶意参数（如`../../etc/passwd`）实现路径遍历，获取系统文件内容；或者通过构造特殊字符导致程序崩溃。
@@ -47,8 +47,8 @@ DESC
 ```go
 // 示例：校验输入是否为数字
 if !regexp.MustCompile(`^[0-9]+$`).MatchString(id) {
-c.JSON(400, gin.H{"error": "Invalid input"})
-return
+    c.JSON(400, gin.H{"error": "Invalid input"})
+    return
 }
 ```
 #### 2. 实现细粒度的权限控制
@@ -56,8 +56,8 @@ return
 ```go
 // 示例：基于用户角色的权限控制
 if !isAuthorized(c, "admin") {
-c.JSON(403, gin.H{"error": "Forbidden"})
-return
+    c.JSON(403, gin.H{"error": "Forbidden"})
+    return
 }
 ```
 #### 3. 避免直接输出用户输入

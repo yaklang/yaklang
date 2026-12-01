@@ -134,8 +134,8 @@ DESC
 // 示例修复：采用 PreparedStatement 防止 SQL 注入
 String query = "SELECT * FROM users WHERE id = ?";
 try (PreparedStatement stmt = connection.prepareStatement(query)) {
-stmt.setInt(1, userId);
-ResultSet rs = stmt.executeQuery();
+    stmt.setInt(1, userId);
+    ResultSet rs = stmt.executeQuery();
 }
 ```
 #### 2. 参数校验与过滤
@@ -145,7 +145,7 @@ ResultSet rs = stmt.executeQuery();
 JobDataMap dataMap = context.getJobDetail().getJobDataMap();
 String methodName = dataMap.getString("jobMethodName");
 if (!methodName.matches("^[a-zA-Z_][a-zA-Z0-9_]*$")) {
-throw new IllegalArgumentException("非法的方法名");
+    throw new IllegalArgumentException("非法的方法名");
 }
 ```
 #### 3. 动态方法调用防护
@@ -154,7 +154,7 @@ throw new IllegalArgumentException("非法的方法名");
 // 示例：白名单限制方法调用
 List<String> allowedMethods = Arrays.asList("safeMethod1", "safeMethod2");
 if (!allowedMethods.contains(methodName)) {
-throw new SecurityException("不允许调用的方法");
+    throw new SecurityException("不允许调用的方法");
 }
 Method method = job.getClass().getMethod(methodName);
 method.invoke(job);

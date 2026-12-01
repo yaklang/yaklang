@@ -40,7 +40,7 @@ var users []User
 query := "SELECT * FROM users WHERE name = ?"
 err = db.Select(&users, query, username) // 将username作为参数传递，由sqlx安全处理
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 ```
 或者对于 `sqlx` 推荐的命名参数风格 (`:name`, `:id`):
@@ -52,7 +52,7 @@ query := "SELECT * FROM users WHERE name = :username"
 nargs := map[string]interface{}{"username": username}
 err = db.Select(&users, query, nargs) // 将参数放在map中传递
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 ```
 #### 2. 对用户输入进行严格的验证和净化
@@ -62,8 +62,8 @@ log.Fatal(err)
 idStr := r.FormValue("id")
 id, err := strconv.Atoi(idStr)
 if err != nil {
-http.Error(w, "Invalid ID format", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid ID format", http.StatusBadRequest)
+    return
 }
 // 接下来使用参数化查询，绑定这个验证过的整数ID
 // ... db.Get(&user, "SELECT * FROM users WHERE id = ?", id) ...
@@ -96,7 +96,6 @@ $unsafe<getCall> *?{*#{until: "* & $input"}-> } as $high
 
 alert $high for {
 	solution: <<<SOLUTION
-	risk: "SQL注入",
 ### 修复建议
 #### 1. 使用参数化查询
 这是防止SQL注入最有效且推荐的方法。`sqlx` 支持多种数据库驱动的参数化查询，可以通过占位符绑定用户输入，确保输入数据被视为数据值而不是SQL代码的一部分。
@@ -108,7 +107,7 @@ var users []User
 query := "SELECT * FROM users WHERE name = ?"
 err = db.Select(&users, query, username) // 将username作为参数传递，由sqlx安全处理
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 ```
 或者对于 `sqlx` 推荐的命名参数风格 (`:name`, `:id`):
@@ -120,7 +119,7 @@ query := "SELECT * FROM users WHERE name = :username"
 nargs := map[string]interface{}{"username": username}
 err = db.Select(&users, query, nargs) // 将参数放在map中传递
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 ```
 #### 2. 对用户输入进行严格的验证和净化
@@ -130,8 +129,8 @@ log.Fatal(err)
 idStr := r.FormValue("id")
 id, err := strconv.Atoi(idStr)
 if err != nil {
-http.Error(w, "Invalid ID format", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid ID format", http.StatusBadRequest)
+    return
 }
 // 接下来使用参数化查询，绑定这个验证过的整数ID
 // ... db.Get(&user, "SELECT * FROM users WHERE id = ?", id) ...

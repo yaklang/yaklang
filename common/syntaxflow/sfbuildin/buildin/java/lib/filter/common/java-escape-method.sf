@@ -12,10 +12,10 @@ XSS（跨站脚本攻击）是由于应用程序未对用户输入进行严格�
 该规则用于查找Java代码中可能存在的实体转义方法，这些方法经常被用来防御XSS漏洞。例如：
 ```java
 public String escapeHtml(String input) {
-return input.replaceAll("&", "&amp;")
-.replaceAll("<", "&lt;")
-.replaceAll(">", "&gt;")
-.replaceAll("\\", "&#39;");
+    return input.replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\\", "&#39;");
 }
 ```
 如果开发者未调用类似的转义方法对用户输入进行处理，攻击者可以注入恶意脚本，如`<script>alert('XSS')</script>`，从而触发XSS攻击。
@@ -39,32 +39,32 @@ DESC
 ```java
 import org.owasp.esapi.ESAPI;
 public String sanitizeInput(String userInput) {
-return ESAPI.encoder().encodeForHTML(userInput);
+    return ESAPI.encoder().encodeForHTML(userInput);
 }
 ```
 #### 2. 自定义转义方法
 如果无法引入外部库，可实现简单的自定义转义方法，确保特殊字符被正确替换。
 ```java
 public String escapeHtml(String input) {
-if (input == null) return null;
-return input.replaceAll("&", "&amp;")
-.replaceAll("<", "&lt;")
-.replaceAll(">", "&gt;")
-.replaceAll("\\", "&#39;");
+    if (input == null) return null;
+    return input.replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\\", "&#39;");
 }
 ```
 #### 3. 输入合法性校验
 对用户输入实施白名单校验，仅允许特定字符集通过。
 ```java
 public boolean isValidInput(String input) {
-return input.matches("^[a-zA-Z0-9_@.-]+$");
+    return input.matches("^[a-zA-Z0-9_@.-]+$");
 }
 ```
 #### 4. 输出编码
 根据输出上下文选择合适的编码方式，避免在HTML、JavaScript等环境中直接输出原始用户输入。
 ```java
 public String encodeForJavaScript(String input) {
-return input.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\"", "\\\"");
+    return input.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\"", "\\\"");
 }
 ```
 SOLUTION
@@ -88,10 +88,10 @@ XSS（跨站脚本攻击）是由于应用程序未对用户输入进行严格�
 该规则用于查找Java代码中可能存在的实体转义方法，这些方法经常被用来防御XSS漏洞。例如：
 ```java
 public String escapeHtml(String input) {
-return input.replaceAll("&", "&amp;")
-.replaceAll("<", "&lt;")
-.replaceAll(">", "&gt;")
-.replaceAll("'", "&#39;");
+    return input.replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("'", "&#39;");
 }
 ```
 如果开发者未调用类似的转义方法对用户输入进行处理，攻击者可以注入恶意脚本，如`<script>alert('XSS')</script>`，从而触发XSS攻击。

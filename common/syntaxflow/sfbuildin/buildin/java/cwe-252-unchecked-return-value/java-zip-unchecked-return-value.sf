@@ -110,38 +110,38 @@ import java.util.zip.ZipFile;
 import java.io.InputStream;
 import java.io.IOException;
 public class ZipFileExampleFixed {
-public static void main(String[] args) {
-String zipFilePath = "example.zip";
-try (ZipFile zipFile = new ZipFile(zipFilePath)) {
-java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
-if (entries.hasMoreElements()) {
-ZipEntry entry = entries.nextElement();
-// 检查并使用返回值，使用 try-with-resources 确保流关闭
-try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
-// 对 entryInputStream 进行处理，例如读取数据
-int data = entryInputStream.read();
-while(data != -1) {
-System.out.print((char) data);
-data = entryInputStream.read();
-}
-}
-}
-org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
-if (commonsZipFile.entries().hasMoreElements()){
-ZipEntry entry2 = commonsZipFile.entries().nextElement();
-try (InputStream entryInputStream = commonsZipFile.getInputStream(entry2)) {
-// 对 entryInputStream 进行处理
-int data = entryInputStream.read();
-while(data != -1) {
-System.out.print((char) data);
-data = entryInputStream.read();
-}
-}
-}
-} catch (IOException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        String zipFilePath = "example.zip";
+        try (ZipFile zipFile = new ZipFile(zipFilePath)) {
+            java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            if (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                // 检查并使用返回值，使用 try-with-resources 确保流关闭
+                try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
+                    // 对 entryInputStream 进行处理，例如读取数据
+                    int data = entryInputStream.read();
+                    while(data != -1) {
+                        System.out.print((char) data);
+                        data = entryInputStream.read();
+                    }
+                }
+            }
+            org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
+            if (commonsZipFile.entries().hasMoreElements()){
+                ZipEntry entry2 = commonsZipFile.entries().nextElement();
+                try (InputStream entryInputStream = commonsZipFile.getInputStream(entry2)) {
+                    // 对 entryInputStream 进行处理
+                    int data = entryInputStream.read();
+                    while(data != -1) {
+                        System.out.print((char) data);
+                        data = entryInputStream.read();
+                    }
+                }
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 2. **仔细阅读 API 文档:** 在使用第三方库或标准库中的方法时，仔细阅读其 API 文档，了解方法的返回值及其含义，确保正确处理返回值。
@@ -159,18 +159,18 @@ import java.util.zip.ZipFile;
 import java.io.InputStream;
 import java.io.IOException;
 public class ZipFileExample {
-public static void main(String[] args) {
-String zipFilePath = "example.zip";
-try (ZipFile zipFile = new ZipFile(zipFilePath)) {
-java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
-ZipEntry entry = entries.nextElement();
-zipFile.getInputStream(entry); // 未检查或使用返回值
-org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
-commonsZipFile.getInputStream(entry); // 未检查或使用返回值
-} catch (IOException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        String zipFilePath = "example.zip";
+        try (ZipFile zipFile = new ZipFile(zipFilePath)) {
+            java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            ZipEntry entry = entries.nextElement();
+            zipFile.getInputStream(entry); // 未检查或使用返回值
+            org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
+            commonsZipFile.getInputStream(entry); // 未检查或使用返回值
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 ### 潜在影响
@@ -200,38 +200,38 @@ import java.util.zip.ZipFile;
 import java.io.InputStream;
 import java.io.IOException;
 public class ZipFileExampleFixed {
-public static void main(String[] args) {
-String zipFilePath = "example.zip";
-try (ZipFile zipFile = new ZipFile(zipFilePath)) {
-java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
-if (entries.hasMoreElements()) {
-ZipEntry entry = entries.nextElement();
-// 检查并使用返回值，使用 try-with-resources 确保流关闭
-try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
-// 对 entryInputStream 进行处理，例如读取数据
-int data = entryInputStream.read();
-while(data != -1) {
-System.out.print((char) data);
-data = entryInputStream.read();
-}
-}
-}
-org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
-if (commonsZipFile.entries().hasMoreElements()){
-ZipEntry entry2 = commonsZipFile.entries().nextElement();
-try (InputStream entryInputStream = commonsZipFile.getInputStream(entry2)) {
-// 对 entryInputStream 进行处理
-int data = entryInputStream.read();
-while(data != -1) {
-System.out.print((char) data);
-data = entryInputStream.read();
-}
-}
-}
-} catch (IOException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        String zipFilePath = "example.zip";
+        try (ZipFile zipFile = new ZipFile(zipFilePath)) {
+            java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            if (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                // 检查并使用返回值，使用 try-with-resources 确保流关闭
+                try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
+                    // 对 entryInputStream 进行处理，例如读取数据
+                    int data = entryInputStream.read();
+                    while(data != -1) {
+                        System.out.print((char) data);
+                        data = entryInputStream.read();
+                    }
+                }
+            }
+            org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
+            if (commonsZipFile.entries().hasMoreElements()){
+                ZipEntry entry2 = commonsZipFile.entries().nextElement();
+                try (InputStream entryInputStream = commonsZipFile.getInputStream(entry2)) {
+                    // 对 entryInputStream 进行处理
+                    int data = entryInputStream.read();
+                    while(data != -1) {
+                        System.out.print((char) data);
+                        data = entryInputStream.read();
+                    }
+                }
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 2. **仔细阅读 API 文档:** 在使用第三方库或标准库中的方法时，仔细阅读其 API 文档，了解方法的返回值及其含义，确保正确处理返回值。
@@ -249,18 +249,18 @@ import java.util.zip.ZipFile;
 import java.io.InputStream;
 import java.io.IOException;
 public class ZipFileExample {
-public static void main(String[] args) {
-String zipFilePath = "example.zip";
-try (ZipFile zipFile = new ZipFile(zipFilePath)) {
-java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
-ZipEntry entry = entries.nextElement();
-zipFile.getInputStream(entry); // 未检查或使用返回值
-org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
-commonsZipFile.getInputStream(entry); // 未检查或使用返回值
-} catch (IOException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        String zipFilePath = "example.zip";
+        try (ZipFile zipFile = new ZipFile(zipFilePath)) {
+            java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            ZipEntry entry = entries.nextElement();
+            zipFile.getInputStream(entry); // 未检查或使用返回值
+            org.apache.commons.compress.archivers.zip.ZipFile commonsZipFile = new org.apache.commons.compress.archivers.zip.ZipFile("another.zip");
+            commonsZipFile.getInputStream(entry); // 未检查或使用返回值
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 ### 潜在影响

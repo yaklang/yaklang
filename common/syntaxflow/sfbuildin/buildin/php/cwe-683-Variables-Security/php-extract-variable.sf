@@ -39,10 +39,10 @@ DESC
 $allowed_params = ['username', 'email'];
 $user_data = [];
 foreach ($allowed_params as $param) {
-if (isset($_GET[$param])) {
-// 对获取到的参数进行过滤和校验
-$user_data[$param] = htmlspecialchars($_GET[$param]);
-}
+    if (isset($_GET[$param])) {
+        // 对获取到的参数进行过滤和校验
+        $user_data[$param] = htmlspecialchars($_GET[$param]);
+    }
 }
 // 使用$user_data数组中的数据，而不是直接使用$username, $email等变量
 print_r($user_data);
@@ -112,10 +112,10 @@ DESC
 $allowed_params = ['username', 'email'];
 $user_data = [];
 foreach ($allowed_params as $param) {
-if (isset($_GET[$param])) {
-// 对获取到的参数进行过滤和校验
-$user_data[$param] = htmlspecialchars($_GET[$param]);
-}
+    if (isset($_GET[$param])) {
+        // 对获取到的参数进行过滤和校验
+        $user_data[$param] = htmlspecialchars($_GET[$param]);
+    }
 }
 // 使用$user_data数组中的数据，而不是直接使用$username, $email等变量
 print_r($user_data);
@@ -152,10 +152,10 @@ alert $middle for {
 $allowed_params = ['username', 'email'];
 $user_data = [];
 foreach ($allowed_params as $param) {
-if (isset($_GET[$param])) {
-// 对获取到的参数进行过滤和校验
-$user_data[$param] = htmlspecialchars($_GET[$param]);
-}
+    if (isset($_GET[$param])) {
+        // 对获取到的参数进行过滤和校验
+        $user_data[$param] = htmlspecialchars($_GET[$param]);
+    }
 }
 // 使用$user_data数组中的数据，而不是直接使用$username, $email等变量
 print_r($user_data);

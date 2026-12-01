@@ -33,33 +33,33 @@ DESC
 
 #### 1. 验证用户输入
    对用户提供的路径输入进行严格验证，确保其符合预期的格式和范围。
-   ```go
-   import "path/filepath"
+```go
+import "path/filepath"
 
-   func sanitizePath(inputPath string) (string, error) {
-       cleanedPath := filepath.Clean(inputPath)
-       if strings.Contains(cleanedPath, "..") || strings.HasPrefix(cleanedPath, "/") {
-           return "", fmt.Errorf("invalid path")
-       }
-       return cleanedPath, nil
-   }
-   ```
+func sanitizePath(inputPath string) (string, error) {
+    cleanedPath := filepath.Clean(inputPath)
+    if strings.Contains(cleanedPath, "..") || strings.HasPrefix(cleanedPath, "/") {
+        return "", fmt.Errorf("invalid path")
+    }
+    return cleanedPath, nil
+}
+```
 
 #### 2. 使用安全路径拼接函数
    避免直接拼接用户输入，使用Golang的`path/filepath`库提供的安全函数。
-   ```go
-   safePath := filepath.Join("website", sanitizedInput)
-   ```
+```go
+safePath := filepath.Join("website", sanitizedInput)
+```
 
 #### 3. 限制文件访问范围
    在文件系统操作中，限制文件的访问范围为预定义的目录。
-   ```go
-   baseDir := "/var/www/website"
-   fullPath := filepath.Join(baseDir, sanitizedPath)
-   if !strings.HasPrefix(fullPath, baseDir) {
-       return fmt.Errorf("access denied")
-   }
-   ```
+```go
+baseDir := "/var/www/website"
+fullPath := filepath.Join(baseDir, sanitizedPath)
+if !strings.HasPrefix(fullPath, baseDir) {
+    return fmt.Errorf("access denied")
+}
+```
 SOLUTION
 	reference: <<<REFERENCE
 [CWE-22](https://cwe.mitre.org/data/definitions/22.html)

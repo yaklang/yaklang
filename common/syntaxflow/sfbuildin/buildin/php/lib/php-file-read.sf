@@ -39,35 +39,35 @@ DESC
 #### 1. 严格验证和过滤用户输入
    对传递给文件操作函数的任何用户提供的输入进行严格的合法性验证和过滤。不允许用户输入包含特殊字符，特别是用于目录遍历的字符序列（如`../`或`./`）。可以采用白名单机制，只允许访问特定类型或特定路径的文件。
    ##### 示例代码
-   ```php
-   <?php
-   $tpl_name = !empty($_POST['tpl_name']) ? trim($_POST['tpl_name']) : '';
-   // 白名单方式验证
-   $allowed_templates = ['default.php', 'header.php', 'footer.php'];
-   if (!in_array($tpl_name, $allowed_templates)) {
-       die('非法模板名称');
-   }
-   $tpl = BLUE_ROOT . 'templates/default/' . $tpl_name;
-   $handle = fopen($tpl, 'rb');
-   $content = fread($handle, 1024);
-   fclose($handle);
-   ```
+```php
+<?php
+$tpl_name = !empty($_POST['tpl_name']) ? trim($_POST['tpl_name']) : '';
+// 白名单方式验证
+$allowed_templates = ['default.php', 'header.php', 'footer.php'];
+if (!in_array($tpl_name, $allowed_templates)) {
+    die('非法模板名称');
+}
+$tpl = BLUE_ROOT . 'templates/default/' . $tpl_name;
+$handle = fopen($tpl, 'rb');
+$content = fread($handle, 1024);
+fclose($handle);
+```
 
 #### 2. 使用安全的文件操作函数
    考虑使用更安全或限制性更强的函数，或者在调用文件操作函数前，对文件路径进行规范化处理，确保路径不会超出预期目录范围。
    ##### 示例代码
-   ```php
-   <?php
-   $tpl_name = !empty($_POST['tpl_name']) ? trim($_POST['tpl_name']) : '';
-   // 文件路径规范化
-   $tpl = realpath(BLUE_ROOT . 'templates/default/' . $tpl_name);
-   if (!$tpl || strpos($tpl, BLUE_ROOT) !== 0) {
-       die('非法路径');
-   }
-   $handle = fopen($tpl, 'rb');
-   $content = fread($handle, 1024);
-   fclose($handle);
-   ```
+```php
+<?php
+$tpl_name = !empty($_POST['tpl_name']) ? trim($_POST['tpl_name']) : '';
+// 文件路径规范化
+$tpl = realpath(BLUE_ROOT . 'templates/default/' . $tpl_name);
+if (!$tpl || strpos($tpl, BLUE_ROOT) !== 0) {
+    die('非法路径');
+}
+$handle = fopen($tpl, 'rb');
+$content = fread($handle, 1024);
+fclose($handle);
+```
 
 #### 3. 权限控制
    限制PHP脚本的执行权限，确保即使发生了文件读取漏洞，也无法访问系统敏感文件。
@@ -75,13 +75,13 @@ DESC
 #### 4. 文件路径的硬编码或配置
    对于需要读取的配置文件或其他固定文件，尽量避免直接将用户输入用于构造文件路径，而是采用硬编码或从配置文件中读取路径。
    ##### 示例代码
-   ```php
-   <?php
-   $config_file = '/var/www/html/configs/app_config.json'; // 硬编码路径
-   $handle = fopen($config_file, 'rb');
-   $content = fread($handle, filesize($config_file));
-   fclose($handle);
-   ```
+```php
+<?php
+$config_file = '/var/www/html/configs/app_config.json'; // 硬编码路径
+$handle = fopen($config_file, 'rb');
+$content = fread($handle, filesize($config_file));
+fclose($handle);
+```
 SOLUTION
 	reference: <<<REFERENCE
 [PHP文件系统函数](https://www.php.net/manual/zh/book.filesystem.php)
@@ -169,7 +169,7 @@ SOLUTION
 $tpl_name = !empty($_POST['tpl_name']) ? trim($_POST['tpl_name']) : '';
 $tpl_content = !empty($_POST['tpl_content']) ? deep_stripslashes($_POST['tpl_content']) : '';
 if (empty($tpl_name)) {
-return false;
+    return false;
 }
 $tpl = BLUE_ROOT . 'templates/default/' . $tpl_name;
 $handle = @fopen($tpl, "rb");

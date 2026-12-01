@@ -110,7 +110,7 @@ alert $output for {
 // 示例：使用 os.ReadFile 读取文件
 content, err := os.ReadFile("filename.txt")
 if err != nil {
-// 处理错误
+    // 处理错误
 }
 // 使用 content
 ```
@@ -120,34 +120,34 @@ if err != nil {
 // 示例：使用 io.Copy 将文件内容复制到 os.Stdout
 file, err := os.Open("largefile.txt")
 if err != nil {
-// 处理错误
+    // 处理错误
 }
 defer file.Close()
 if _, err := io.Copy(os.Stdout, file); err != nil {
-// 处理错误
+    // 处理错误
 }
 ```
 ```go
 // 示例：使用 bufio.Reader 进行分块读取
 file, err := os.Open("largefile.txt")
 if err != nil {
-// 处理错误
+    // 处理错误
 }
 defer file.Close()
 bufferSize := 4096 // 定义缓冲区大小
 reader := bufio.NewReader(file)
 buffer := make([]byte, bufferSize)
 for {
-n, err := reader.Read(buffer)
-if err != nil && err != io.EOF {
-// 处理错误
-break
-}
-if n == 0 {
-break
-}
-// Process the buffer[:n]
-// 例如：fmt.Println(string(buffer[:n]))
+    n, err := reader.Read(buffer)
+    if err != nil && err != io.EOF {
+        // 处理错误
+        break
+    }
+    if n == 0 {
+        break
+    }
+    // Process the buffer[:n]
+    // 例如：fmt.Println(string(buffer[:n]))
 }
 ```
 通过采用流式或分块读取的方式，可以有效降低内存消耗，提高程序处理大型文件时的性能和稳定性。

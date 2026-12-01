@@ -54,7 +54,7 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'");
 ```php
 // 示例：验证输入为合法的URL
 if (!filter_var($userInput, FILTER_VALIDATE_URL)) {
-throw new InvalidArgumentException("Invalid URL");
+    throw new InvalidArgumentException("Invalid URL");
 }
 ```
 

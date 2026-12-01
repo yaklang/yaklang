@@ -34,58 +34,58 @@ DESC
 
 #### 1. 使用绝对路径并限制访问范围
    确保所有文件路径操作都基于预定义的安全基础目录，并且始终解析为绝对路径。Golang提供了`filepath.Abs`函数来获取绝对路径，同时可以结合`filepath.Clean`清理路径以移除冗余部分（如多余的`../`）。
-   ```golang
-   import "path/filepath"
+```golang
+import "path/filepath"
 
-   basePath := "/var/www/static" // 安全的基础目录
-   userInput := r.URL.Query().Get("file")
-   safePath := filepath.Join(basePath, filepath.Clean("."+userInput)) // 拼接并清理路径
+basePath := "/var/www/static" // 安全的基础目录
+userInput := r.URL.Query().Get("file")
+safePath := filepath.Join(basePath, filepath.Clean("."+userInput)) // 拼接并清理路径
 
-   if !strings.HasPrefix(safePath, basePath) { // 验证是否超出基础目录
-       http.Error(w, "Invalid file path", http.StatusBadRequest)
-       return
-   }
+if !strings.HasPrefix(safePath, basePath) { // 验证是否超出基础目录
+    http.Error(w, "Invalid file path", http.StatusBadRequest)
+    return
+}
 
-   data, err := ioutil.ReadFile(safePath)
-   if err != nil {
-       http.Error(w, "File not found", http.StatusNotFound)
-       return
-   }
-   w.Write(data)
-   ```
+data, err := ioutil.ReadFile(safePath)
+if err != nil {
+    http.Error(w, "File not found", http.StatusNotFound)
+    return
+}
+w.Write(data)
+```
 
 #### 2. 输入合法性校验
    对用户输入实施严格的验证，确保其仅包含允许的字符集，避免非法序列（如`../`）。
-   ```golang
-   import "regexp"
+```golang
+import "regexp"
 
-   validPathPattern := regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`) // 允许字母、数字、下划线、斜杠及连字符
-   if !validPathPattern.MatchString(userInput) {
-       http.Error(w, "Invalid characters in file path", http.StatusBadRequest)
-       return
-   }
-   ```
+validPathPattern := regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`) // 允许字母、数字、下划线、斜杠及连字符
+if !validPathPattern.MatchString(userInput) {
+    http.Error(w, "Invalid characters in file path", http.StatusBadRequest)
+    return
+}
+```
 
 #### 3. 使用专用库增强安全性
    可考虑引入第三方库（如`securejoin`），提供更高级别的路径拼接保护。
-   ```golang
-   import "github.com/cyphar/filepath-securejoin"
+```golang
+import "github.com/cyphar/filepath-securejoin"
 
-   basePath := "/var/www/static"
-   userInput := r.URL.Query().Get("file")
-   safePath, err := securejoin.SecureJoin(basePath, userInput) // 安全拼接路径
-   if err != nil {
-       http.Error(w, "Invalid file path", http.StatusBadRequest)
-       return
-   }
+basePath := "/var/www/static"
+userInput := r.URL.Query().Get("file")
+safePath, err := securejoin.SecureJoin(basePath, userInput) // 安全拼接路径
+if err != nil {
+    http.Error(w, "Invalid file path", http.StatusBadRequest)
+    return
+}
 
-   data, err := ioutil.ReadFile(safePath)
-   if err != nil {
-       http.Error(w, "File not found", http.StatusNotFound)
-       return
-   }
-   w.Write(data)
-   ```
+data, err := ioutil.ReadFile(safePath)
+if err != nil {
+    http.Error(w, "File not found", http.StatusNotFound)
+    return
+}
+w.Write(data)
+```
 SOLUTION
 	reference: <<<REFERENCE
 [CWE-22: Path Traversal](https://cwe.mitre.org/data/definitions/22.html)

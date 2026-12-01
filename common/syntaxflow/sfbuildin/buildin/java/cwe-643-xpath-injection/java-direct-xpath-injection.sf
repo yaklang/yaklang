@@ -37,7 +37,7 @@ DESC
 // 示例：简单过滤，仅允许字母和数字
 String bookAuthor = request.getParameter("bookAuthor");
 if (!bookAuthor.matches("^[a-zA-Z0-9 ]+$")) {
-throw new IllegalArgumentException("Invalid author name");
+    throw new IllegalArgumentException("Invalid author name");
 }
 String expression = "/books/book[author='" + bookAuthor + "']"; // 过滤后再拼接
 ```
@@ -84,7 +84,7 @@ alert $high for {
 // 示例：简单过滤，仅允许字母和数字
 String bookAuthor = request.getParameter("bookAuthor");
 if (!bookAuthor.matches("^[a-zA-Z0-9 ]+$")) {
-throw new IllegalArgumentException("Invalid author name");
+    throw new IllegalArgumentException("Invalid author name");
 }
 String expression = "/books/book[author='" + bookAuthor + "']"; // 过滤后再拼接
 ```

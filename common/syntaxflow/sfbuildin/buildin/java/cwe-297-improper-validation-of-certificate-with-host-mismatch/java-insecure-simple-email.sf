@@ -87,20 +87,20 @@ alert $sink for {
 import org.apache.commons.mail.SimpleEmail;
 import org.apache.commons.mail.EmailException;
 public class MailSenderSecured {
-public static void main(String[] args) {
-SimpleEmail email = new SimpleEmail();
-email.setHostName("smtp.example.com");
-email.setSmtpPort(587);
-// ... 其他配置（用户名、密码、From、To、Subject、Msg）
-email.setTLS(true);
-email.setSSLCheckServerIdentity(true); // 关键修复：启用证书身份校验
-try {
-email.send();
-System.out.println("邮件发送成功！");
-} catch (EmailException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        SimpleEmail email = new SimpleEmail();
+        email.setHostName("smtp.example.com");
+        email.setSmtpPort(587);
+        // ... 其他配置（用户名、密码、From、To、Subject、Msg）
+        email.setTLS(true);
+        email.setSSLCheckServerIdentity(true); // 关键修复：启用证书身份校验
+        try {
+            email.send();
+            System.out.println("邮件发送成功！");
+        } catch (EmailException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 2. **使用信任存储**
@@ -120,20 +120,20 @@ Apache Commons Email是一个用于发送电子邮件的Java库。在使用Simpl
 import org.apache.commons.mail.SimpleEmail;
 import org.apache.commons.mail.EmailException;
 public class MailSender {
-public static void main(String[] args) {
-SimpleEmail email = new SimpleEmail();
-email.setHostName("smtp.example.com");
-email.setSmtpPort(587);
-// ... 其他配置（用户名、密码、From、To、Subject、Msg）
-email.setTLS(true); // 启用TLS，但未设置检查服务器身份
-// 漏洞点：未调用 email.setSSLCheckServerIdentity(true);
-try {
-email.send();
-System.out.println("邮件发送成功！");
-} catch (EmailException e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        SimpleEmail email = new SimpleEmail();
+        email.setHostName("smtp.example.com");
+        email.setSmtpPort(587);
+        // ... 其他配置（用户名、密码、From、To、Subject、Msg）
+        email.setTLS(true); // 启用TLS，但未设置检查服务器身份
+        // 漏洞点：未调用 email.setSSLCheckServerIdentity(true);
+        try {
+            email.send();
+            System.out.println("邮件发送成功！");
+        } catch (EmailException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**

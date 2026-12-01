@@ -13,15 +13,15 @@ CRLF注入漏洞（Carriage Return Line Feed Injection）是一种利用特殊�
 ```go
 package main
 import (
-"github.com/beego/beego/v2/server/web"
+    "github.com/beego/beego/v2/server/web"
 )
 type CRLFSafe1Controller struct {
-web.Controller
+    web.Controller
 }
 func (c *CRLFSafe1Controller) Get() {
-header := c.GetString("header")
-c.Ctx.ResponseWriter.Header().Set("header", header)
-c.Ctx.ResponseWriter.Write([]byte(""))
+    header := c.GetString("header")
+    c.Ctx.ResponseWriter.Header().Set("header", header)
+    c.Ctx.ResponseWriter.Write([]byte(""))
 }
 ```
 在上述代码中，如果`header`参数的值为`test\r\nSet-Cookie: MaliciousCookie=12345`，则可能导致恶意HTTP头部注入。
@@ -37,26 +37,26 @@ DESC
 对所有用户输入进行严格的校验与清理，确保输入中不包含非法字符（如`\r\n`）。可以使用正则表达式或其他验证工具。
 ```go
 func sanitizeInput(input string) string {
-// 移除非法字符
-return strings.ReplaceAll(strings.ReplaceAll(input, "\r", ""), "\n", "")
+    // 移除非法字符
+    return strings.ReplaceAll(strings.ReplaceAll(input, "\r", ""), "\n", "")
 }
 func (c *CRLFSafe1Controller) Get() {
-header := sanitizeInput(c.GetString("header"))
-c.Ctx.ResponseWriter.Header().Set("header", header)
-c.Ctx.ResponseWriter.Write([]byte(""))
+    header := sanitizeInput(c.GetString("header"))
+    c.Ctx.ResponseWriter.Header().Set("header", header)
+    c.Ctx.ResponseWriter.Write([]byte(""))
 }
 ```
 #### 2. 使用安全库或框架
 借助框架内置的安全机制，避免直接操作原始HTTP头部。例如，Beego框架提供了多种安全功能，开发者应优先使用官方推荐方法设置头部。
 ```go
 func (c *CRLFSafe1Controller) Get() {
-header := c.GetString("header")
-if !strings.ContainsAny(header, "\r\n") {
-c.Ctx.ResponseWriter.Header().Set("header", header)
-} else {
-c.Ctx.ResponseWriter.WriteHeader(400) // 返回错误状态码
-}
-c.Ctx.ResponseWriter.Write([]byte(""))
+    header := c.GetString("header")
+    if !strings.ContainsAny(header, "\r\n") {
+        c.Ctx.ResponseWriter.Header().Set("header", header)
+    } else {
+        c.Ctx.ResponseWriter.WriteHeader(400) // 返回错误状态码
+    }
+    c.Ctx.ResponseWriter.Write([]byte(""))
 }
 ```
 #### 3. 启用WAF防护
@@ -83,12 +83,12 @@ alert $high for {
 ```go
 // 示例：校验输入是否包含CRLF字符
 func isValidInput(input string) bool {
-return !strings.ContainsAny(input, "\r\n")
+    return !strings.ContainsAny(input, "\r\n")
 }
 header := c.GetString("header")
 if !isValidInput(header) {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid input", http.StatusBadRequest)
+    return
 }
 c.Ctx.ResponseWriter.Header().Set("header", header)
 ```
@@ -97,15 +97,15 @@ c.Ctx.ResponseWriter.Header().Set("header", header)
 ```go
 // 示例：通过白名单机制设置允许的头部字段
 allowedHeaders := map[string]bool{
-"Content-Type": true,
-"Authorization": true,
+    "Content-Type": true,
+    "Authorization": true,
 }
 headerKey := c.GetString("headerKey")
 headerValue := c.GetString("headerValue")
 if allowedHeaders[headerKey] {
-c.Ctx.ResponseWriter.Header().Set(headerKey, headerValue)
+    c.Ctx.ResponseWriter.Header().Set(headerKey, headerValue)
 } else {
-http.Error(w, "Header not allowed", http.StatusBadRequest)
+    http.Error(w, "Header not allowed", http.StatusBadRequest)
 }
 ```
 #### 3. 配置Web服务器的安全策略
@@ -127,15 +127,15 @@ CRLF注入漏洞（Carriage Return Line Feed Injection）是一种利用特殊�
 ```go
 package main
 import (
-beego "github.com/beego/beego/v2/server/web"
+    beego "github.com/beego/beego/v2/server/web"
 )
 type CRLFSafe1Controller struct {
-beego.Controller
+    beego.Controller
 }
 func (c *CRLFSafe1Controller) Get() {
-header := c.GetString("header")
-c.Ctx.ResponseWriter.Header().Set("header", header)
-c.Ctx.ResponseWriter.Write([]byte(""))
+    header := c.GetString("header")
+    c.Ctx.ResponseWriter.Header().Set("header", header)
+    c.Ctx.ResponseWriter.Write([]byte(""))
 }
 ```
 在此代码中，攻击者可以通过提交包含`\r\n`的恶意输入，例如`header=Set-Cookie:malicious=value`，从而篡改HTTP头部并插入恶意Cookie。

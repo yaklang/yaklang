@@ -96,10 +96,10 @@ alert $flag for {
 String userId = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?"; // Placeholder "?"
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 强制类型转换并设置参数，防止注入
-pstmt.setInt(1, Integer.parseInt(userId));
-ResultSet rs = pstmt.executeQuery();
-// 处理结果集
+    // 强制类型转换并设置参数，防止注入
+    pstmt.setInt(1, Integer.parseInt(userId));
+    ResultSet rs = pstmt.executeQuery();
+    // 处理结果集
 }
 ```
 #### 2. 使用ORM框架
@@ -121,8 +121,8 @@ User user = sqlSession.selectOne("getUserById", Integer.parseInt(userId));
 // 示例：简单校验是否为数字
 String userId = request.getParameter("id");
 if (!userId.matches("^[0-9]+$")) {
-// 处理非法输入，例如抛出异常或返回错误信息
-throw new IllegalArgumentException("Invalid user ID format.");
+    // 处理非法输入，例如抛出异常或返回错误信息
+    throw new IllegalArgumentException("Invalid user ID format.");
 }
 // 在校验通过后，如果实在无法使用参数化查询，才考虑谨慎拼接
 // (但这仍然不推荐用于关键查询)

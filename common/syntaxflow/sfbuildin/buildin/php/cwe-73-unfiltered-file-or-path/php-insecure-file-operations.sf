@@ -47,12 +47,12 @@ $filename = $_GET["filename"];
 // 使用realpath解析路径，检查是否在允许的目录内
 $real_filepath = realpath($allowed_dirs[0] . $filename);
 if ($real_filepath && strpos($real_filepath, $allowed_dirs[0]) === 0) {
-// 路径合法，执行文件操作
-// 例如: readfile($real_filepath);
-echo "Reading file: " . $real_filepath;
+    // 路径合法，执行文件操作
+    // 例如: readfile($real_filepath);
+    echo "Reading file: " . $real_filepath;
 } else {
-// 路径非法，拒绝请求
-die("Invalid file path!");
+    // 路径非法，拒绝请求
+    die("Invalid file path!");
 }
 ?>
 ```
@@ -139,12 +139,12 @@ $filename = $_GET["filename"];
 // 使用realpath解析路径，检查是否在允许的目录内
 $real_filepath = realpath($allowed_dirs[0] . $filename);
 if ($real_filepath && strpos($real_filepath, $allowed_dirs[0]) === 0) {
-// 路径合法，执行文件操作
-// 例如: readfile($real_filepath);
-echo "Reading file: " . $real_filepath;
+    // 路径合法，执行文件操作
+    // 例如: readfile($real_filepath);
+    echo "Reading file: " . $real_filepath;
 } else {
-// 路径非法，拒绝请求
-die("Invalid file path!");
+    // 路径非法，拒绝请求
+    die("Invalid file path!");
 }
 ?>
 ```

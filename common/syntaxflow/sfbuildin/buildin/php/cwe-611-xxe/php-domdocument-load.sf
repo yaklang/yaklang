@@ -57,10 +57,10 @@ $doc = new DOMDocument();
 $options = 0; // 默认无特殊选项
 // 如果需要处理DTD，但禁用外部实体，可以使用其他更精细的选项或进行白名单限制。
 try {
-$doc->loadXML($xml, $options);
-// 处理XML
+    $doc->loadXML($xml, $options);
+    // 处理XML
 } catch (Exception $e) {
-// 错误处理，例如XML格式错误
+    // 错误处理，例如XML格式错误
 }
 ```
 或者，直接设置 `libxml_disable_entity_loader(true)` 函数来全局禁用实体加载 (但在PHP 8+中已被弃用)。在现代PHP版本中，推荐通过libxml的选项来更精细地控制。
@@ -91,10 +91,10 @@ $doc = new DOMDocument();
 $options = 0; // 默认无特殊选项
 // 如果需要处理DTD，但禁用外部实体，可以使用其他更精细的选项或进行白名单限制。
 try {
-$doc->loadXML($xml, $options);
-// 处理XML
+    $doc->loadXML($xml, $options);
+    // 处理XML
 } catch (Exception $e) {
-// 错误处理，例如XML格式错误
+    // 错误处理，例如XML格式错误
 }
 ```
 或者，直接设置 `libxml_disable_entity_loader(true)` 函数来全局禁用实体加载 (但在PHP 8+中已被弃用)。在现代PHP版本中，推荐通过libxml的选项来更精细地控制。

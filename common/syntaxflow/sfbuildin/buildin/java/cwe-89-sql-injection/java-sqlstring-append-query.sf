@@ -36,11 +36,11 @@ DESC
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?"; // 使用问号作为参数占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 根据参数类型设置参数值，setInt会自动处理类型转换和转义
-pstmt.setInt(1, Integer.parseInt(userInput));
-try (ResultSet rs = pstmt.executeQuery()) {
-// 处理查询结果
-}
+    // 根据参数类型设置参数值，setInt会自动处理类型转换和转义
+    pstmt.setInt(1, Integer.parseInt(userInput));
+    try (ResultSet rs = pstmt.executeQuery()) {
+        // 处理查询结果
+    }
 }
 ```
 #### 2. 使用ORM（对象关系映射）框架
@@ -62,8 +62,8 @@ User user = userMapper.getUserById(Integer.parseInt(userInput));
 // 示例：简单检查输入是否为数字
 String userInput = request.getParameter("id");
 if (!userInput.matches("\\d+")) {
-// 输入不是数字，拒绝请求或抛出异常
-throw new IllegalArgumentException("Invalid input: ID must be a number.");
+    // 输入不是数字，拒绝请求或抛出异常
+    throw new IllegalArgumentException("Invalid input: ID must be a number.");
 }
 int id = Integer.parseInt(userInput);
 // 接下来使用参数化查询
@@ -98,11 +98,11 @@ alert $flag for {
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?"; // 使用问号作为参数占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 根据参数类型设置参数值，setInt会自动处理类型转换和转义
-pstmt.setInt(1, Integer.parseInt(userInput));
-try (ResultSet rs = pstmt.executeQuery()) {
-// 处理查询结果
-}
+    // 根据参数类型设置参数值，setInt会自动处理类型转换和转义
+    pstmt.setInt(1, Integer.parseInt(userInput));
+    try (ResultSet rs = pstmt.executeQuery()) {
+        // 处理查询结果
+    }
 }
 ```
 #### 2. 使用ORM（对象关系映射）框架
@@ -124,8 +124,8 @@ User user = userMapper.getUserById(Integer.parseInt(userInput));
 // 示例：简单检查输入是否为数字
 String userInput = request.getParameter("id");
 if (!userInput.matches("\d+")) {
-// 输入不是数字，拒绝请求或抛出异常
-throw new IllegalArgumentException("Invalid input: ID must be a number.");
+    // 输入不是数字，拒绝请求或抛出异常
+    throw new IllegalArgumentException("Invalid input: ID must be a number.");
 }
 int id = Integer.parseInt(userInput);
 // 接下来使用参数化查询

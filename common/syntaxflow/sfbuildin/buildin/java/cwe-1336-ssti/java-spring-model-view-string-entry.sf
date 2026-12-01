@@ -15,9 +15,9 @@ desc(
 @GetMapping(MODEL + "/edit.do")
 @Function("org.edit")
 public ModelAndView edit2(String id) {
-ModelAndView view = new ModelAndView("/admin/org/edit2.html");
-view.addObject("org", id); // 直接将用户输入的String类型变量添加到ModelAndView
-return view;
+    ModelAndView view = new ModelAndView("/admin/org/edit2.html");
+    view.addObject("org", id); // 直接将用户输入的String类型变量添加到ModelAndView
+    return view;
 }
 ```
 3. **潜在影响**
@@ -42,20 +42,20 @@ DESC
 @GetMapping(MODEL + "/edit.do")
 @Function("org.edit")
 public ModelAndView edit(String id) {
-ModelAndView view = new ModelAndView("/admin/org/edit.html");
-try {
-Long orgId = Long.parseLong(id); // 尝试转换为数字类型
-// 进行进一步的业务逻辑校验，如是否存在此ID对应的组织
-CoreOrg org = orgConsoleService.queryById(orgId);
-if (org != null) {
-view.addObject("org", org);
-} else {
-// 处理ID不存在的情况，返回错误或重定向
-}
-} catch (NumberFormatException e) {
-// 处理ID不是数字的情况，返回错误或重定向
-}
-return view;
+    ModelAndView view = new ModelAndView("/admin/org/edit.html");
+    try {
+        Long orgId = Long.parseLong(id); // 尝试转换为数字类型
+        // 进行进一步的业务逻辑校验，如是否存在此ID对应的组织
+        CoreOrg org = orgConsoleService.queryById(orgId);
+        if (org != null) {
+            view.addObject("org", org);
+        } else {
+            // 处理ID不存在的情况，返回错误或重定向
+        }
+    } catch (NumberFormatException e) {
+        // 处理ID不是数字的情况，返回错误或重定向
+    }
+    return view;
 }
 ```
 #### 3. 对模板引擎进行安全配置
@@ -98,9 +98,9 @@ alert $filteredSource for {
 @GetMapping(MODEL + "/edit.do")
 @Function("org.edit")
 public ModelAndView edit2(String id) {
-ModelAndView view = new ModelAndView("/admin/org/edit2.html");
-view.addObject("org", id); // 直接将用户输入的String类型变量添加到ModelAndView
-return view;
+    ModelAndView view = new ModelAndView("/admin/org/edit2.html");
+    view.addObject("org", id); // 直接将用户输入的String类型变量添加到ModelAndView
+    return view;
 }
 ```
 3. **潜在影响**
@@ -121,20 +121,20 @@ DESC
 @GetMapping(MODEL + "/edit.do")
 @Function("org.edit")
 public ModelAndView edit(String id) {
-ModelAndView view = new ModelAndView("/admin/org/edit.html");
-try {
-Long orgId = Long.parseLong(id); // 尝试转换为数字类型
-// 进行进一步的业务逻辑校验，如是否存在此ID对应的组织
-CoreOrg org = orgConsoleService.queryById(orgId);
-if (org != null) {
-view.addObject("org", org);
-} else {
-// 处理ID不存在的情况，返回错误或重定向
-}
-} catch (NumberFormatException e) {
-// 处理ID不是数字的情况，返回错误或重定向
-}
-return view;
+    ModelAndView view = new ModelAndView("/admin/org/edit.html");
+    try {
+        Long orgId = Long.parseLong(id); // 尝试转换为数字类型
+        // 进行进一步的业务逻辑校验，如是否存在此ID对应的组织
+        CoreOrg org = orgConsoleService.queryById(orgId);
+        if (org != null) {
+            view.addObject("org", org);
+        } else {
+            // 处理ID不存在的情况，返回错误或重定向
+        }
+    } catch (NumberFormatException e) {
+        // 处理ID不是数字的情况，返回错误或重定向
+    }
+    return view;
 }
 ```
 #### 3. 对模板引擎进行安全配置

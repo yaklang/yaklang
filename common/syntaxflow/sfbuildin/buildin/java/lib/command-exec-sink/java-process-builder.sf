@@ -101,7 +101,7 @@ alert $output for {
 // 示例：白名单校验
 String[] allowedCommands = {"ls", "pwd", "whoami"};
 if (!Arrays.asList(allowedCommands).contains(userInput)) {
-throw new IllegalArgumentException("非法命令");
+    throw new IllegalArgumentException("非法命令");
 }
 ```
 #### 2. 避免直接拼接用户输入到命令中
