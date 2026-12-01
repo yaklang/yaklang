@@ -38,6 +38,37 @@ func TestCompileFileFilterRegexKeepsRegexp2Fallback(t *testing.T) {
 	require.NotNil(t, frame)
 }
 
+func TestFileFilterVisitorPublicSignatures(t *testing.T) {
+	visitor := NewSyntaxFlowVisitor()
+	named, positional := visitor.VisitFileFilterContentMethodParam(nil)
+	require.Empty(t, named)
+	require.Empty(t, positional)
+	value := visitor.VisitFileFilterContentMethodParamValue(nil)
+	require.Empty(t, value)
+}
+
+func TestFileFilterPreservesRegexLiteral(t *testing.T) {
+	const pattern = `"\x28"`
+	for _, rule := range []string{
+		"${*.txt}.regexp(/" + pattern + "/) as $hit",
+		"* as $input\n$input.regexp(/" + pattern + "/) as $hit",
+	} {
+		frame, err := NewSyntaxFlowVirtualMachine().Compile(rule)
+		require.NoError(t, err)
+		var patterns []string
+		for _, code := range frame.Codes {
+			if code.OpCode == OpFileFilterReg {
+				patterns = append(patterns, code.Values...)
+			}
+		}
+		require.Equal(t, []string{pattern}, patterns)
+		re, err := regexp.Compile(patterns[0])
+		require.NoError(t, err)
+		require.True(t, re.MatchString(`"("`))
+		require.False(t, re.MatchString("("))
+	}
+}
+
 func TestCompileBuiltinWebSocketUIFilter(t *testing.T) {
 	content, err := os.ReadFile("../sfbuildin/buildin/general/insecure-api/detect-insecure-websocket.sf")
 	require.NoError(t, err)

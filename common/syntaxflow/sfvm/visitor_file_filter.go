@@ -104,7 +104,7 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethod(raw sf.IFileFilterConte
 
 	if ret := i.FileFilterContentMethodParam(); ret != nil {
 		var err error
-		paramMap, paramList, err = y.VisitFileFilterContentMethodParam(ret)
+		paramMap, paramList, err = y.fileFilterContentParams(ret)
 		if err != nil {
 			return err
 		}
@@ -136,7 +136,15 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethod(raw sf.IFileFilterConte
 	return nil
 }
 
-func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParam(raw sf.IFileFilterContentMethodParamContext) (map[string]string, []string, error) {
+func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParam(raw sf.IFileFilterContentMethodParamContext) (map[string]string, []string) {
+	named, positional, err := y.fileFilterContentParams(raw)
+	if err != nil {
+		y.addSemanticError("%v", err)
+	}
+	return named, positional
+}
+
+func (y *SyntaxFlowVisitor) fileFilterContentParams(raw sf.IFileFilterContentMethodParamContext) (map[string]string, []string, error) {
 	if y == nil || raw == nil {
 		return nil, nil, nil
 	}
@@ -149,7 +157,7 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParam(raw sf.IFileFilter
 	var paramList []string
 	for _, items := range i.AllFileFilterContentMethodParamItem() {
 		item := items.(*sf.FileFilterContentMethodParamItemContext)
-		value, err := y.VisitFileFilterContentMethodParamValue(item.FileFilterContentMethodParamValue())
+		value, err := y.fileFilterContentParamValue(item.FileFilterContentMethodParamValue())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -163,7 +171,15 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParam(raw sf.IFileFilter
 	return paramMap, paramList, nil
 }
 
-func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParamValue(raw sf.IFileFilterContentMethodParamValueContext) (res string, err error) {
+func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParamValue(raw sf.IFileFilterContentMethodParamValueContext) string {
+	value, err := y.fileFilterContentParamValue(raw)
+	if err != nil {
+		y.addSemanticError("%v", err)
+	}
+	return value
+}
+
+func (y *SyntaxFlowVisitor) fileFilterContentParamValue(raw sf.IFileFilterContentMethodParamValueContext) (string, error) {
 	if y == nil || raw == nil {
 		return "", nil
 	}
@@ -171,24 +187,19 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParamValue(raw sf.IFileF
 	if i == nil {
 		return "", nil
 	}
-	defer func() {
-		if newRes, err := strconv.Unquote(res); err == nil {
-			res = newRes
-		}
-	}()
-
+	var text string
 	if nameFilter := i.NameFilter(); nameFilter != nil {
 		if literal := nameFilter.RegexpLiteral(); literal != nil {
 			return fileFilterContentRegexp(literal)
 		}
-		return nameFilter.GetText(), nil
+		text = nameFilter.GetText()
+	} else if doc := i.HereDoc(); doc != nil {
+		text = y.VisitHereDoc(doc)
 	}
-
-	if i.HereDoc() != nil {
-		return y.VisitHereDoc(i.HereDoc()), nil
+	if unquoted, err := strconv.Unquote(text); err == nil {
+		return unquoted, nil
 	}
-
-	return "", nil
+	return text, nil
 }
 
 func fileFilterContentRegexp(literal sf.IRegexpLiteralContext) (string, error) {

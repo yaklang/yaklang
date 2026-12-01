@@ -2120,8 +2120,8 @@
   {
     "rule_id": "source-detect-insecure-websocket",
     "rule_name": "检测到不安全的 WebSocket 连接",
-    "hash": "6a6053d113f1cb3d8c734124f62355957ed74d71570fe202d66a8902e99bdefd",
-    "version": "20261109.0001"
+    "hash": "b61b4d65beaf1375a39b4c7b0277d477ef747809724f61127cd83ed85ec0a273",
+    "version": "20261201.0001"
   },
   {
     "rule_id": "source-go-insecure-skip-verify",
