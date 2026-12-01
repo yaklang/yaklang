@@ -1,6 +1,10 @@
+fn consume(value: String) {
+    let _ = value;
+}
+
 fn main() {
     let original = String::from("memory");
     let moved = original;
-    println!("{original}"); // use after move
-    drop(moved);
+    consume(moved);
+    consume(original); // use after move
 }
