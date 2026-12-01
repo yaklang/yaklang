@@ -7,6 +7,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/static_analyzer/plugin_type"
+	"github.com/yaklang/yaklang/common/yak/yak2ssa"
 	"github.com/yaklang/yaklang/common/yak/yaklang"
 )
 
@@ -16,9 +17,14 @@ func init() {
 
 func YakGetTypeSSAOpt() []ssaconfig.Option {
 	opts := make([]ssaconfig.Option, 0)
-	// yak function table
+	// Builtin functions (print/len/die/make/...) come from yak2ssa, the same
+	// table the yaklang frontend injects when it compiles a .yak file, so the
+	// code-scan and static-analyze chains share one definition. The runtime
+	// function table below only enriches those entries with the real Go
+	// signatures and contributes the module tables (str, codec, poc, ...) that
+	// plugin checks depend on.
+	valueTable := yak2ssa.BuiltinSymbols()
 	symbol := yaklang.New().GetFntable()
-	valueTable := make(map[string]interface{})
 	// libTable := make(map[string]interface{})
 	tmp := reflect.TypeOf(make(map[string]interface{}))
 	for name, item := range symbol {
