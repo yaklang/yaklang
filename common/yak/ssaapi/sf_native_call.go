@@ -410,7 +410,11 @@ func init() {
 		v.Recursive(func(operator sfvm.ValueOperator) error {
 			switch ret := operator.(type) {
 			case *Value:
-				_, isBlueprint := ssa.ToClassBluePrintType(ret.getValue().GetType())
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				_, isBlueprint := ssa.ToClassBluePrintType(node.GetType())
 				if isBlueprint {
 					result = append(result, ret)
 				}
@@ -435,7 +439,11 @@ func init() {
 		val.Recursive(func(operator sfvm.ValueOperator) error {
 			switch ret := operator.(type) {
 			case *Value:
-				typ, isBlueprint := ssa.ToClassBluePrintType(ret.getValue().GetType())
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				typ, isBlueprint := ssa.ToClassBluePrintType(node.GetType())
 				if isBlueprint {
 					extends = append(extends, typ)
 				}
@@ -446,7 +454,7 @@ func init() {
 		})
 		check := func(p ssa.Type) bool {
 			typ, isBlueprint := ssa.ToClassBluePrintType(p)
-			if isBlueprint {
+			if !isBlueprint {
 				return false
 			}
 			for _, extend := range extends {
@@ -460,6 +468,9 @@ func init() {
 			switch ret := operator.(type) {
 			case *Value:
 				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
 				if check(node.GetType()) {
 					result = append(result, ret)
 				}
@@ -655,7 +666,11 @@ func init() {
 			case *Program:
 				return nil
 			case *Value:
-				vr := ret.getValue().GetRange()
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				vr := node.GetRange()
 				if vr == nil {
 					log.Errorf("node range is nil")
 					return nil
