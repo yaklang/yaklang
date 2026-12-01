@@ -701,6 +701,10 @@ const (
 	Yak_GetAISessionCurrentResources_FullMethodName               = "/ypb.Yak/GetAISessionCurrentResources"
 	Yak_GetAIModelContext_FullMethodName                          = "/ypb.Yak/GetAIModelContext"
 	Yak_SetAIModelContext_FullMethodName                          = "/ypb.Yak/SetAIModelContext"
+	Yak_CreateAIWorkSpace_FullMethodName                          = "/ypb.Yak/CreateAIWorkSpace"
+	Yak_UpdateAIWorkSpace_FullMethodName                          = "/ypb.Yak/UpdateAIWorkSpace"
+	Yak_DeleteAIWorkSpace_FullMethodName                          = "/ypb.Yak/DeleteAIWorkSpace"
+	Yak_QueryAIWorkSpace_FullMethodName                           = "/ypb.Yak/QueryAIWorkSpace"
 )
 
 // YakClient is the client API for Yak service.
@@ -1586,6 +1590,11 @@ type YakClient interface {
 	// Model-specific compression budgets, available before a session starts.
 	GetAIModelContext(ctx context.Context, in *GetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
 	SetAIModelContext(ctx context.Context, in *SetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
+	// AI workspace CRUD
+	CreateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	DeleteAIWorkSpace(ctx context.Context, in *AIWorkSpaceFilter, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	QueryAIWorkSpace(ctx context.Context, in *QueryAIWorkSpaceRequest, opts ...grpc.CallOption) (*QueryAIWorkSpaceResponse, error)
 }
 
 type yakClient struct {
@@ -9433,6 +9442,46 @@ func (c *yakClient) SetAIModelContext(ctx context.Context, in *SetAIModelContext
 	return out, nil
 }
 
+func (c *yakClient) CreateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DbOperateMessage)
+	err := c.cc.Invoke(ctx, Yak_CreateAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DbOperateMessage)
+	err := c.cc.Invoke(ctx, Yak_UpdateAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) DeleteAIWorkSpace(ctx context.Context, in *AIWorkSpaceFilter, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DbOperateMessage)
+	err := c.cc.Invoke(ctx, Yak_DeleteAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) QueryAIWorkSpace(ctx context.Context, in *QueryAIWorkSpaceRequest, opts ...grpc.CallOption) (*QueryAIWorkSpaceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryAIWorkSpaceResponse)
+	err := c.cc.Invoke(ctx, Yak_QueryAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // YakServer is the server API for Yak service.
 // All implementations must embed UnimplementedYakServer
 // for forward compatibility.
@@ -10316,6 +10365,11 @@ type YakServer interface {
 	// Model-specific compression budgets, available before a session starts.
 	GetAIModelContext(context.Context, *GetAIModelContextRequest) (*AIModelContextResponse, error)
 	SetAIModelContext(context.Context, *SetAIModelContextRequest) (*AIModelContextResponse, error)
+	// AI workspace CRUD
+	CreateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
+	UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
+	DeleteAIWorkSpace(context.Context, *AIWorkSpaceFilter) (*DbOperateMessage, error)
+	QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error)
 	mustEmbedUnimplementedYakServer()
 }
 
@@ -12371,6 +12425,18 @@ func (UnimplementedYakServer) GetAIModelContext(context.Context, *GetAIModelCont
 }
 func (UnimplementedYakServer) SetAIModelContext(context.Context, *SetAIModelContextRequest) (*AIModelContextResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetAIModelContext not implemented")
+}
+func (UnimplementedYakServer) CreateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateAIWorkSpace not implemented")
+}
+func (UnimplementedYakServer) UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateAIWorkSpace not implemented")
+}
+func (UnimplementedYakServer) DeleteAIWorkSpace(context.Context, *AIWorkSpaceFilter) (*DbOperateMessage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteAIWorkSpace not implemented")
+}
+func (UnimplementedYakServer) QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method QueryAIWorkSpace not implemented")
 }
 func (UnimplementedYakServer) mustEmbedUnimplementedYakServer() {}
 func (UnimplementedYakServer) testEmbeddedByValue()             {}
@@ -23722,6 +23788,78 @@ func _Yak_SetAIModelContext_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_CreateAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AIWorkSpace)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).CreateAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_CreateAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).CreateAIWorkSpace(ctx, req.(*AIWorkSpace))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_UpdateAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AIWorkSpace)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).UpdateAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_UpdateAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).UpdateAIWorkSpace(ctx, req.(*AIWorkSpace))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_DeleteAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AIWorkSpaceFilter)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).DeleteAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_DeleteAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).DeleteAIWorkSpace(ctx, req.(*AIWorkSpaceFilter))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_QueryAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryAIWorkSpaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).QueryAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_QueryAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).QueryAIWorkSpace(ctx, req.(*QueryAIWorkSpaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Yak_ServiceDesc is the grpc.ServiceDesc for Yak service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -25956,6 +26094,22 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetAIModelContext",
 			Handler:    _Yak_SetAIModelContext_Handler,
+		},
+		{
+			MethodName: "CreateAIWorkSpace",
+			Handler:    _Yak_CreateAIWorkSpace_Handler,
+		},
+		{
+			MethodName: "UpdateAIWorkSpace",
+			Handler:    _Yak_UpdateAIWorkSpace_Handler,
+		},
+		{
+			MethodName: "DeleteAIWorkSpace",
+			Handler:    _Yak_DeleteAIWorkSpace_Handler,
+		},
+		{
+			MethodName: "QueryAIWorkSpace",
+			Handler:    _Yak_QueryAIWorkSpace_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
