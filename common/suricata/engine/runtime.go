@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -47,7 +48,10 @@ type flowRuntime struct {
 	httpPendingConnect bool
 	httpConnectDir     int
 	httpTunneled       bool
+	socks5Tunneled     bool
 	httpTunnelOffset   [2]int
+	h2Confirmed        bool
+	h2Processed        [2]int
 	dnsNextOffset      [2]int
 	lastStreamPacket [2]gopacket.Packet
 	lastStreamData   [2][]byte
@@ -55,6 +59,11 @@ type flowRuntime struct {
 	lastStreamRefs   [2][]pcaputil.PacketReference
 	dcerpcBindings   map[uint16]match.DCERPCBinding
 	tags            []flowTag
+
+	// flow.age / flow.pkts / flow.bytes runtime counters updated per normalized packet.
+	firstSeen time.Time
+	pktCount  [2]uint64
+	byteCount [2]uint64
 
 	// tcpPacketBytes counts unique TCP payload bytes by sequence number. It
 	// backs stream_size for tcp-pkt rules, where stream frames arrive after the
@@ -64,10 +73,10 @@ type flowRuntime struct {
 	tcpSeqKnown    [2]bool
 
 	// UDP pseudo-flow state. udpTuple and snapshot are immutable. The engine
-	// protects lastSeen with flowsMu so cleanup can select expired flows
+	// updates lastSeenUnix atomically so cleanup can select expired flows
 	// without acquiring any per-flow lock.
 	seenDirections [2]bool
-	lastSeen       time.Time
+	lastSeenUnix   atomic.Int64
 	udpTuple       udpTupleKey
 	snapshot       FlowSnapshot
 }
@@ -222,6 +231,26 @@ func (f *flowRuntime) observeTCPBytes(direction int, tcp *layers.TCP) {
 	}
 }
 
+func (f *flowRuntime) clientDirectionIndex() int {
+	if f.transport == uint8(layers.IPProtocolUDP) {
+		return f.clientDirection
+	}
+	return f.synDirection
+}
+
+func (f *flowRuntime) observeFlowPacket(direction int, wireBytes int, ts time.Time) {
+	if f == nil || direction < 0 || direction > 1 {
+		return
+	}
+	if f.firstSeen.IsZero() && !ts.IsZero() {
+		f.firstSeen = ts
+	}
+	f.pktCount[direction]++
+	if wireBytes > 0 {
+		f.byteCount[direction] += uint64(wireBytes)
+	}
+}
+
 func (f *flowRuntime) toServer(direction int) (bool, bool) {
 	if !f.roleConfirmed {
 		return false, false
@@ -242,6 +271,124 @@ func (f *flowRuntime) observeUDP(direction int) {
 	}
 	f.seenDirections[direction] = true
 	f.established = f.seenDirections[0] && f.seenDirections[1]
+}
+
+func socks5AddressPayloadLen(b []byte) (int, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	switch b[3] {
+	case 0x01: // IPv4 + port
+		if len(b) < 10 {
+			return 0, false
+		}
+		return 10, true
+	case 0x03: // 1-byte domain len + domain + port
+		if len(b) < 5 {
+			return 0, false
+		}
+		dLen := int(b[4])
+		if dLen == 0 || len(b) < 5+dLen+2 {
+			return 0, false
+		}
+		return 5 + dLen + 2, true
+	case 0x04: // IPv6 + port
+		if len(b) < 22 {
+			return 0, false
+		}
+		return 22, true
+	default:
+		return 0, false
+	}
+}
+
+func parseSOCKS5ClientPrefix(cStream []byte, method byte) (int, bool) {
+	if len(cStream) < 3 || cStream[0] != 0x05 {
+		return 0, false
+	}
+	nMethods := int(cStream[1])
+	if nMethods < 1 || nMethods > 16 || len(cStream) < 2+nMethods {
+		return 0, false
+	}
+	cOff := 2 + nMethods
+	if method == 0x02 {
+		// RFC 1929 username/password subnegotiation: 0x01 ulen uname plen passwd
+		if len(cStream) < cOff+2 || cStream[cOff] != 0x01 {
+			return 0, false
+		}
+		uLen := int(cStream[cOff+1])
+		if len(cStream) < cOff+2+uLen+1 {
+			return 0, false
+		}
+		pLen := int(cStream[cOff+2+uLen])
+		cOff += 2 + uLen + 1 + pLen
+	}
+	if len(cStream) < cOff+4 || cStream[cOff] != 0x05 || cStream[cOff+1] != 0x01 || cStream[cOff+2] != 0x00 {
+		return 0, false
+	}
+	reqLen, ok := socks5AddressPayloadLen(cStream[cOff:])
+	if !ok {
+		return 0, false
+	}
+	return cOff + reqLen, true
+}
+
+func parseSOCKS5ServerPrefix(sStream []byte) (method byte, sOff int, ok bool) {
+	if len(sStream) < 2 || sStream[0] != 0x05 {
+		return 0, 0, false
+	}
+	method = sStream[1]
+	sOff = 2
+	switch method {
+	case 0x00:
+	case 0x02:
+		if len(sStream) < 4 || sStream[2] != 0x01 || sStream[3] != 0x00 {
+			return 0, 0, false
+		}
+		sOff = 4
+	default:
+		return 0, 0, false
+	}
+	if len(sStream) < sOff+4 || sStream[sOff] != 0x05 || sStream[sOff+1] != 0x00 || sStream[sOff+2] != 0x00 {
+		return 0, 0, false
+	}
+	repLen, ok := socks5AddressPayloadLen(sStream[sOff:])
+	if !ok {
+		return 0, 0, false
+	}
+	return method, sOff + repLen, true
+}
+
+// observeSOCKS5Tunnel detects completed SOCKS5 CONNECT handshakes and advances
+// per-direction tunnel offsets so inner TLS and HTTP streams are inspected.
+func observeSOCKS5Tunnel(flow *flowRuntime) {
+	if flow == nil || flow.httpTunneled || flow.socks5Tunneled || flow.httpNextOffset[0] > 0 || flow.httpNextOffset[1] > 0 {
+		return
+	}
+	tryPair := func(cDir, sDir int) bool {
+		method, sOff, ok := parseSOCKS5ServerPrefix(flow.stream[sDir])
+		if !ok {
+			return false
+		}
+		cOff, ok := parseSOCKS5ClientPrefix(flow.stream[cDir], method)
+		if !ok {
+			return false
+		}
+		flow.httpTunneled = true
+		flow.socks5Tunneled = true
+		flow.httpTunnelOffset[cDir] = cOff
+		flow.httpTunnelOffset[sDir] = sOff
+		flow.httpNextOffset[cDir] = max(flow.httpNextOffset[cDir], cOff)
+		flow.httpNextOffset[sDir] = max(flow.httpNextOffset[sDir], sOff)
+		return true
+	}
+	if flow.roleConfirmed {
+		tryPair(flow.synDirection, 1-flow.synDirection)
+		return
+	}
+	if !tryPair(0, 1) {
+		tryPair(1, 0)
+	}
 }
 
 func stateFlowKey(epoch uint64, flow FlowSnapshot) (state.FlowKey, error) {

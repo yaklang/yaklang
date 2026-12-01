@@ -54,6 +54,12 @@ func TestTrafficRuleAuditsOnReplay(t *testing.T) {
 		{httpURINormalizationAndProxyCase(), map[int]int{9907120: 1, 9907121: 1, 9907123: 1, 9907124: 1, 9907125: 1}},
 		{httpHeaderOrderAndCookieCase(), map[int]int{9907130: 1, 9907131: 1, 9907133: 1, 9907134: 1}},
 		{tlsJA3GreaseAndConnectCase(), map[int]int{9907140: 1, 9907141: 1, 9907142: 1}},
+		{http2HPACKStickyBuffersCase(), map[int]int{
+			9907150: 1, 9907151: 1, 9907152: 1, 9907153: 1, 9907154: 1, 9907155: 1,
+			9907156: 1, 9907157: 1, 9907158: 1, 9907159: 1, 9907160: 1, 9907161: 1,
+		}},
+		{tlsCertValidityAndChainLenCase(), map[int]int{9907170: 1, 9907171: 1}},
+		{flowMetricsPktsBytesAgeCase(), map[int]int{9907180: 1}},
 		{byteOrientedRulesCase(), map[int]int{9907090: 2, 9907091: 2, 9907092: 1, 9907094: 1, 9907095: 1, 9907096: 1, 9907097: 2}},
 		{backwardStreamWindowCase(), map[int]int{9907100: 1, 9907101: 1, 9907102: 1, 9907110: 1, 9907111: 1, 9907112: 1}},
 	} {

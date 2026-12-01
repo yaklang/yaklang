@@ -66,6 +66,15 @@ type ruleSnapshot struct {
 	hasAppLayerPlans bool
 }
 
+const numFlowShards = 64
+
+type flowShard struct {
+	mu             sync.Mutex
+	flows          map[FlowKey]*flowRuntime
+	tombstones     map[FlowKey]struct{}
+	tombstoneOrder []FlowKey
+}
+
 type StatefulEngine struct {
 	epoch            uint64
 	maxStreamBytes   int
@@ -76,12 +85,10 @@ type StatefulEngine struct {
 	onAlert          func(Alert)
 	onDiagnostic     func(Diagnostic)
 
-	flowsMu             sync.Mutex
-	flows               map[FlowKey]*flowRuntime
-	tombstones          map[FlowKey]struct{}
-	tombstoneOrder      []FlowKey
+	shards              [numFlowShards]flowShard
+	activeFlows         atomic.Int64
 	closed              atomic.Bool
-	streamBytes         int64
+	streamBytes         atomic.Int64
 	maxFlows            int
 	maxTotalStreamBytes int64
 
@@ -89,11 +96,13 @@ type StatefulEngine struct {
 	captureAdapter *PcapAdapter
 	captureOption  pcaputil.CaptureOption
 
-	udpIndex      map[udpTupleKey]FlowKey
-	udpOrder      []FlowKey
+	udpMu         sync.Mutex
+	udpIndex      map[udpTupleKey]*flowRuntime
+	udpOrder      []*flowRuntime
+	udpFlows      atomic.Int64
 	udpGeneration atomic.Uint64
 	udpTimeout    time.Duration
-	nextUDPExpiry time.Time // protected by flowsMu
+	nextUDPExpiry time.Time // protected by udpMu
 
 	events                 atomic.Uint64
 	packetEvents           atomic.Uint64
@@ -195,10 +204,12 @@ func NewStatefulEngine(rules []*rule.Rule, config Config) (*StatefulEngine, erro
 		store:               store,
 		onAlert:             config.OnAlert,
 		onDiagnostic:        config.OnDiagnostic,
-		flows:               make(map[FlowKey]*flowRuntime),
-		tombstones:          make(map[FlowKey]struct{}),
-		udpIndex:            make(map[udpTupleKey]FlowKey),
+		udpIndex:            make(map[udpTupleKey]*flowRuntime),
 		udpTimeout:          config.UDPFlowTimeout,
+	}
+	for i := range engine.shards {
+		engine.shards[i].flows = make(map[FlowKey]*flowRuntime)
+		engine.shards[i].tombstones = make(map[FlowKey]struct{})
 	}
 	// Keep UDP pseudo-flow generations disjoint from pcaputil TCP generation
 	// numbers so the engine's FlowKey map cannot collide across transports.
@@ -253,9 +264,10 @@ func (e *StatefulEngine) Handle(event InspectionEvent) Result {
 		// scanning every rule plan on each captured packet.
 		return Result{}
 	case ViewFlowCreated:
-		e.flowsMu.Lock()
-		delete(e.tombstones, event.Flow.Key)
-		e.flowsMu.Unlock()
+		shard := e.shardFor(event.Flow.Key)
+		shard.mu.Lock()
+		delete(shard.tombstones, event.Flow.Key)
+		shard.mu.Unlock()
 		e.flow(event.Flow.Key, true)
 		return Result{}
 	case ViewFlowClosed:
@@ -310,19 +322,31 @@ func (e *StatefulEngine) Close() error {
 	if prev != nil && prev.prefilter != nil {
 		prev.prefilter.close()
 	}
-	e.flowsMu.Lock()
-	e.flows = make(map[FlowKey]*flowRuntime)
-	e.udpIndex = make(map[udpTupleKey]FlowKey)
+	e.udpMu.Lock()
+	e.udpIndex = make(map[udpTupleKey]*flowRuntime)
 	e.udpOrder = nil
-	e.flowsMu.Unlock()
+	e.udpFlows.Store(0)
+	e.nextUDPExpiry = time.Time{}
+	e.udpMu.Unlock()
+	for i := range e.shards {
+		shard := &e.shards[i]
+		shard.mu.Lock()
+		shard.flows = make(map[FlowKey]*flowRuntime)
+		shard.tombstones = make(map[FlowKey]struct{})
+		shard.tombstoneOrder = nil
+		shard.mu.Unlock()
+	}
+	e.activeFlows.Store(0)
+	e.streamBytes.Store(0)
 	return e.store.Close()
 }
 
 func (e *StatefulEngine) Stats() Stats {
 	stateStats := e.store.Stats()
-	e.flowsMu.Lock()
-	active := len(e.flows)
-	e.flowsMu.Unlock()
+	active := int(e.activeFlows.Load())
+	if active < 0 {
+		active = 0
+	}
 	e.snapshotMu.RLock()
 	activeRules := 0
 	prefilterEnabled := false
@@ -355,45 +379,104 @@ func (e *StatefulEngine) Stats() Stats {
 	}
 }
 
+func (e *StatefulEngine) shardFor(key FlowKey) *flowShard {
+	h := key.Generation ^ (key.Generation >> 17) ^ uint64(key.Domain.Section)*0x9e3779b97f4a7c15 ^ uint64(key.Domain.Interface)*0xbf58476d1ce4e5b9 ^ uint64(len(key.Domain.Encapsulation))
+	return &e.shards[h&(numFlowShards-1)]
+}
+
+func (e *StatefulEngine) tryReserveFlowSlot() bool {
+	for {
+		cur := e.activeFlows.Load()
+		if cur >= int64(e.maxFlows) {
+			return false
+		}
+		if e.activeFlows.CompareAndSwap(cur, cur+1) {
+			return true
+		}
+	}
+}
+
+func (e *StatefulEngine) tryReserveStreamBytes(delta int64) bool {
+	if delta <= 0 {
+		return true
+	}
+	for {
+		cur := e.streamBytes.Load()
+		if cur+delta > e.maxTotalStreamBytes {
+			return false
+		}
+		if e.streamBytes.CompareAndSwap(cur, cur+delta) {
+			return true
+		}
+	}
+}
+
+func (e *StatefulEngine) subStreamBytes(delta int64) {
+	if delta <= 0 {
+		return
+	}
+	for {
+		cur := e.streamBytes.Load()
+		next := cur - delta
+		if next < 0 {
+			next = 0
+		}
+		if e.streamBytes.CompareAndSwap(cur, next) {
+			return
+		}
+	}
+}
+
 func (e *StatefulEngine) flow(key FlowKey, create bool) *flowRuntime {
 	if key.Generation == 0 {
 		return nil
 	}
-	e.flowsMu.Lock()
-	if _, closed := e.tombstones[key]; closed {
-		e.flowsMu.Unlock()
+	shard := e.shardFor(key)
+	shard.mu.Lock()
+	if _, closed := shard.tombstones[key]; closed {
+		shard.mu.Unlock()
 		return nil
 	}
-	flow := e.flows[key]
-	if flow == nil && create && len(e.flows) >= e.maxFlows && len(e.udpIndex) > 0 {
-		e.flowsMu.Unlock()
+	flow := shard.flows[key]
+	if flow != nil || !create {
+		shard.mu.Unlock()
+		return flow
+	}
+	reserved := e.tryReserveFlowSlot()
+	if !reserved && e.udpFlows.Load() > 0 {
+		shard.mu.Unlock()
 		if e.evictOneUnestablishedUDP() {
-			e.flowsMu.Lock()
-			if _, closed := e.tombstones[key]; closed {
-				e.flowsMu.Unlock()
+			shard.mu.Lock()
+			if _, closed := shard.tombstones[key]; closed {
+				shard.mu.Unlock()
 				return nil
 			}
-			flow = e.flows[key]
+			flow = shard.flows[key]
+			if flow == nil {
+				reserved = e.tryReserveFlowSlot()
+			}
 		} else {
-			e.flowsMu.Lock()
+			shard.mu.Lock()
 		}
 	}
-	if flow == nil && create && len(e.flows) < e.maxFlows {
-		flow = &flowRuntime{
-			streamCursor: make(map[ruleDirection]int),
-			tlsMatched:   make(map[ruleDirection]bool),
-		}
-		e.flows[key] = flow
+	if flow == nil && reserved {
+		flow = &flowRuntime{}
+		shard.flows[key] = flow
+		reserved = false
 	}
-	e.flowsMu.Unlock()
+	shard.mu.Unlock()
+	if reserved {
+		e.activeFlows.Add(-1)
+	}
 	return flow
 }
 
 func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
 	var result Result
-	e.flowsMu.Lock()
-	flow := e.flows[event.Flow.Key]
-	e.flowsMu.Unlock()
+	shard := e.shardFor(event.Flow.Key)
+	shard.mu.Lock()
+	flow := shard.flows[event.Flow.Key]
+	shard.mu.Unlock()
 	if flow != nil {
 		flow.mu.Lock()
 		defer flow.mu.Unlock()
@@ -403,21 +486,23 @@ func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
 		flow.closed = true
 		flow.incomplete = event.Flow.PendingGaps
 	}
-	e.flowsMu.Lock()
-	if e.flows[event.Flow.Key] == flow {
-		delete(e.flows, event.Flow.Key)
+	shard.mu.Lock()
+	if shard.flows[event.Flow.Key] == flow {
+		delete(shard.flows, event.Flow.Key)
 		if flow != nil {
-			e.streamBytes -= int64(len(flow.stream[0]) + len(flow.stream[1]))
+			e.activeFlows.Add(-1)
+			e.subStreamBytes(int64(len(flow.stream[0]) + len(flow.stream[1])))
 		}
 	}
-	e.tombstones[event.Flow.Key] = struct{}{}
-	e.tombstoneOrder = append(e.tombstoneOrder, event.Flow.Key)
-	for len(e.tombstoneOrder) > e.maxFlows {
-		oldest := e.tombstoneOrder[0]
-		e.tombstoneOrder = e.tombstoneOrder[1:]
-		delete(e.tombstones, oldest)
+	shard.tombstones[event.Flow.Key] = struct{}{}
+	shard.tombstoneOrder = append(shard.tombstoneOrder, event.Flow.Key)
+	tombstoneCap := max(8, (e.maxFlows+numFlowShards-1)/numFlowShards)
+	for len(shard.tombstoneOrder) > tombstoneCap {
+		oldest := shard.tombstoneOrder[0]
+		shard.tombstoneOrder = shard.tombstoneOrder[1:]
+		delete(shard.tombstones, oldest)
 	}
-	e.flowsMu.Unlock()
+	shard.mu.Unlock()
 	if key, err := stateFlowKey(e.epoch, event.Flow); err == nil {
 		_, _ = e.store.DeleteFlow(key)
 	}
@@ -428,12 +513,7 @@ func (e *StatefulEngine) releaseFlowStream(flow *flowRuntime, direction int) {
 	released := len(flow.stream[direction])
 	flow.stream[direction] = nil
 	flow.tcpLiterals[direction] = tcpLiteralCandidates{}
-	e.flowsMu.Lock()
-	e.streamBytes -= int64(released)
-	if e.streamBytes < 0 {
-		e.streamBytes = 0
-	}
-	e.flowsMu.Unlock()
+	e.subStreamBytes(int64(released))
 }
 
 // compactConsumedHTTPStream slides unconsumed trailing bytes to index 0 when a
@@ -465,12 +545,7 @@ func (e *StatefulEngine) compactConsumedHTTPStream(flow *flowRuntime, direction 
 			flow.streamCursor[k] = max(0, cur-consumed)
 		}
 	}
-	e.flowsMu.Lock()
-	e.streamBytes -= int64(consumed)
-	if e.streamBytes < 0 {
-		e.streamBytes = 0
-	}
-	e.flowsMu.Unlock()
+	e.subStreamBytes(int64(consumed))
 }
 
 type httpStreamMessage struct {
@@ -545,16 +620,13 @@ func (e *StatefulEngine) flushCloseDelimitedHTTP(flow *flowRuntime, closeEvent I
 	if prefilter != nil && !prefilter.streamHTTP.hasPlans {
 		return
 	}
+	observeSOCKS5Tunnel(flow)
 	for dir := 0; dir < 2; dir++ {
 		if flow.streamOverflow[dir] || flow.lastStreamPacket[dir] == nil {
 			continue
 		}
 		fullStream := flow.stream[dir]
 		if flow.httpNextOffset[dir] >= len(fullStream) {
-			continue
-		}
-		messages, nextOffset, _, _ := extractHTTPMessages(flow, dir, fullStream, true)
-		if len(messages) == 0 {
 			continue
 		}
 		pkt := flow.lastStreamPacket[dir]
@@ -570,6 +642,21 @@ func (e *StatefulEngine) flushCloseDelimitedHTTP(flow *flowRuntime, closeEvent I
 		}
 		if synth.Timestamp.IsZero() {
 			synth.Timestamp = closeEvent.Timestamp
+		}
+		if flow.h2Confirmed {
+			h2Payload := fullStream
+			if tunnelOff := flow.httpTunnelOffset[dir]; tunnelOff > 0 && tunnelOff <= len(fullStream) && flow.httpTunneled {
+				h2Payload = fullStream[tunnelOff:]
+			}
+			if h2All, ok := match.ExtractHTTP2Messages(pkt, h2Payload, true); ok && flow.h2Processed[dir] < len(h2All) {
+				e.evalHTTPProviders(plans, prefilter, headerMeta, synth, flow, h2Payload, h2All[flow.h2Processed[dir]:], result)
+				flow.h2Processed[dir] = len(h2All)
+			}
+			continue
+		}
+		messages, nextOffset, _, _ := extractHTTPMessages(flow, dir, fullStream, true)
+		if len(messages) == 0 {
+			continue
 		}
 		for _, msg := range messages {
 			var sharedHTTP *match.HTTPBufferProvider
@@ -603,6 +690,47 @@ func (e *StatefulEngine) flushCloseDelimitedHTTP(flow *flowRuntime, closeEvent I
 	}
 }
 
+func (e *StatefulEngine) evalHTTPProviders(
+	plans []*CompiledRulePlan,
+	prefilter *enginePrefilter,
+	headerMeta packetHeaderMeta,
+	event InspectionEvent,
+	flow *flowRuntime,
+	payload []byte,
+	providers []*match.HTTPBufferProvider,
+	result *Result,
+) {
+	for _, provider := range providers {
+		if prefilter != nil {
+			if !prefilter.streamHTTP.hasPlans {
+				continue
+			}
+			collector := prefilter.acquireCollector()
+			prefilter.collectParsedHTTPStream(collector, headerMeta, provider)
+			candidates := collector.sorted()
+			e.candidatesEvaluated.Add(uint64(len(candidates)))
+			if prefilter.streamHTTP.planCount > len(candidates) {
+				e.rulesSkipped.Add(uint64(prefilter.streamHTTP.planCount - len(candidates)))
+			}
+			for _, idx := range candidates {
+				e.evalHTTPPlan(plans[idx], idx, event, flow, payload, headerMeta, provider, result)
+			}
+			if provider != nil && provider.WasDecompressed() {
+				e.decompressedHTTPBodies.Add(1)
+			}
+			prefilter.releaseCollector(collector)
+		} else {
+			for idx, plan := range plans {
+				if !plan.isHTTP {
+					continue
+				}
+				e.candidatesEvaluated.Add(1)
+				e.evalHTTPPlan(plan, idx, event, flow, payload, headerMeta, provider, result)
+			}
+		}
+	}
+}
+
 func (e *StatefulEngine) evalHTTPPlan(plan *CompiledRulePlan, index int, event InspectionEvent, flow *flowRuntime, payload []byte, headerMeta packetHeaderMeta, sharedHTTP *match.HTTPBufferProvider, result *Result) {
 	if !plan.isHTTP || !plan.acceptsStream {
 		return
@@ -616,7 +744,14 @@ func (e *StatefulEngine) evalHTTPPlan(plan *CompiledRulePlan, index int, event I
 	if len(plan.StreamSize) > 0 && !plan.matchStreamSize(flow, false) {
 		return
 	}
-	matched, _, err := plan.matchWithShared(event, flow, payload, sharedHTTP, nil, nil, "http")
+	if !plan.matchFlowMetrics(flow, event.Timestamp) {
+		return
+	}
+	appProto := "http"
+	if flow != nil && flow.appProto != "" {
+		appProto = flow.appProto
+	}
+	matched, _, err := plan.matchWithShared(event, flow, payload, sharedHTTP, nil, nil, appProto)
 	if err != nil {
 		e.diagnostic(result, event, plan.Rule, "match-error", err.Error())
 		return
@@ -687,6 +822,13 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 				}
 			}
 		}
+		if event.View == ViewNormalizedPacket {
+			wireBytes := len(event.PacketData)
+			if wireBytes == 0 && event.Packet != nil {
+				wireBytes = len(event.Packet.Data())
+			}
+			flow.observeFlowPacket(event.Direction, wireBytes, event.Timestamp)
+		}
 		if event.View == ViewStream {
 			if event.Flow.PendingGaps || flow.incomplete {
 				e.diagnostic(&result, event, nil, "incomplete-flow", "stream event rejected because the flow has pending gaps")
@@ -708,21 +850,18 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 				e.diagnostic(&result, event, nil, "stream-limit", "stream buffer capacity exceeded")
 				return result
 			}
-			e.flowsMu.Lock()
-			if e.streamBytes+int64(len(event.Payload)) > e.maxTotalStreamBytes && flow.httpNextOffset[event.Direction] > 0 {
-				e.flowsMu.Unlock()
-				e.compactConsumedHTTPStream(flow, event.Direction)
-				e.flowsMu.Lock()
+			delta := int64(len(event.Payload))
+			if !e.tryReserveStreamBytes(delta) {
+				if flow.httpNextOffset[event.Direction] > 0 {
+					e.compactConsumedHTTPStream(flow, event.Direction)
+				}
+				if !e.tryReserveStreamBytes(delta) {
+					flow.streamOverflow[event.Direction] = true
+					e.releaseFlowStream(flow, event.Direction)
+					e.diagnostic(&result, event, nil, "stream-global-limit", "global stream buffer capacity exceeded")
+					return result
+				}
 			}
-			if e.streamBytes+int64(len(event.Payload)) > e.maxTotalStreamBytes {
-				e.flowsMu.Unlock()
-				flow.streamOverflow[event.Direction] = true
-				e.releaseFlowStream(flow, event.Direction)
-				e.diagnostic(&result, event, nil, "stream-global-limit", "global stream buffer capacity exceeded")
-				return result
-			}
-			e.streamBytes += int64(len(event.Payload))
-			e.flowsMu.Unlock()
 			flow.stream[event.Direction] = append(flow.stream[event.Direction], event.Payload...)
 			if event.Packet != nil {
 				flow.lastStreamPacket[event.Direction] = event.Packet
@@ -755,9 +894,15 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 	var dnsPayload []byte
 	var sharedDNS *match.DNSBufferProvider
 	nextDNSOffset := 0
+	var h2Messages []*match.HTTPBufferProvider
+	var h2Payload []byte
 	if event.View == ViewStream && flow != nil {
+		observeSOCKS5Tunnel(flow)
 		fullStreamPayload = flow.stream[event.Direction]
 		tlsStreamPayload = fullStreamPayload
+		if tunnelOff := flow.httpTunnelOffset[event.Direction]; tunnelOff > 0 && tunnelOff <= len(fullStreamPayload) && (flow.httpTunneled || (flow.httpPendingConnect && event.Direction == flow.httpConnectDir)) {
+			tlsStreamPayload = fullStreamPayload[tunnelOff:]
+		}
 		httpStart := flow.httpNextOffset[event.Direction]
 		httpOffset = httpStart
 		if snap.hasHTTPPlans || ((snap.hasTLSPlans || snap.hasAppLayerPlans) && !flow.httpTunneled) {
@@ -770,8 +915,14 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		} else {
 			httpHasTrailing = httpStart < len(fullStreamPayload)
 		}
-		if tunnelOff := flow.httpTunnelOffset[event.Direction]; tunnelOff > 0 && tunnelOff <= len(fullStreamPayload) && (flow.httpTunneled || (flow.httpPendingConnect && event.Direction == flow.httpConnectDir)) {
-			tlsStreamPayload = fullStreamPayload[tunnelOff:]
+		if match.LooksLikeHTTP2ClientPreface(tlsStreamPayload) {
+			flow.h2Confirmed = true
+		}
+		if snap.hasHTTPPlans && flow.h2Confirmed {
+			h2Payload = tlsStreamPayload
+			if h2All, ok := match.ExtractHTTP2Messages(event.Packet, h2Payload, false); ok && flow.h2Processed[event.Direction] < len(h2All) {
+				h2Messages = h2All[flow.h2Processed[event.Direction]:]
+			}
 		}
 		if snap.hasDNSPlans && flow.dnsNextOffset[event.Direction] >= 0 {
 			nextDNSOffset = flow.dnsNextOffset[event.Direction]
@@ -842,6 +993,9 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 				return
 			}
 		}
+		if !plan.matchFlowMetrics(flow, event.Timestamp) {
+			return
+		}
 		var streamKey ruleDirection
 		if plan.Rule != nil {
 			streamKey = ruleDirection{gid: plan.Rule.Gid, sid: plan.Rule.Sid, direction: event.Direction}
@@ -884,6 +1038,9 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			default:
 				cursor = flow.streamCursor[streamKey]
 				streamPayload = fullStreamPayload
+				if flow.streamCursor == nil {
+					flow.streamCursor = make(map[ruleDirection]int, 4)
+				}
 				flow.streamCursor[streamKey] = len(streamPayload)
 			}
 		}
@@ -939,6 +1096,9 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			return
 		}
 		if event.View == ViewStream && flow != nil && isTLS {
+			if flow.tlsMatched == nil {
+				flow.tlsMatched = make(map[ruleDirection]bool, 2)
+			}
 			flow.tlsMatched[streamKey] = true
 		}
 		if streamOnce && flow != nil {
@@ -1013,6 +1173,15 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		for index := range plans {
 			evalPlan(index)
 		}
+	}
+
+	// Evaluate any decoded plaintext HTTP/2 (h2c) transactions in this stream event.
+	if len(h2Messages) > 0 {
+		if !headerMeta.hasAddr && event.Packet != nil {
+			headerMeta = extractPacketHeaderMeta(event.Packet)
+		}
+		e.evalHTTPProviders(plans, prefilter, headerMeta, event, flow, h2Payload, h2Messages, &result)
+		flow.h2Processed[event.Direction] += len(h2Messages)
 	}
 
 	// Evaluate any subsequent coalesced/pipelined HTTP messages in the same
@@ -1246,6 +1415,9 @@ func observeStreamAppProto(flow *flowRuntime, fullPayload, tlsPayload []byte, ht
 	case httpDetected || match.LooksLikeHTTP(fullPayload):
 		flow.appProto = "http"
 		return
+	case match.LooksLikeHTTP2(fullPayload):
+		flow.appProto = "http2"
+		return
 	case match.LooksLikeTLS(fullPayload):
 		flow.appProto = "tls"
 		return
@@ -1314,6 +1486,13 @@ func looksLikePartialProtocolPrefix(payload []byte) bool {
 		if len(payload) < len(prefix) && bytes.HasPrefix(prefix, payload) {
 			return true
 		}
+	}
+	if h2Pref := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"); len(payload) < len(h2Pref) && bytes.HasPrefix(h2Pref, payload) {
+		return true
+	}
+	// Partial SOCKS5 client/server greeting or CONNECT handshake before inner tunnel protocol starts.
+	if payload[0] == 0x05 && len(payload) < 64 {
+		return true
 	}
 	return false
 }

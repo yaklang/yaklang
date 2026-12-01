@@ -948,6 +948,18 @@ func (pf *enginePrefilter) collectHTTPStream(
 	if sharedHTTP == nil {
 		return nil
 	}
+	pf.collectParsedHTTPStream(collector, meta, sharedHTTP)
+	return sharedHTTP
+}
+
+func (pf *enginePrefilter) collectParsedHTTPStream(
+	collector *candidateCollector,
+	meta packetHeaderMeta,
+	sharedHTTP *match.HTTPBufferProvider,
+) {
+	if !pf.streamHTTP.hasPlans || sharedHTTP == nil {
+		return
+	}
 	if sharedHTTP.IsRequest() {
 		for _, bg := range pf.streamHTTP.reqBuffers {
 			if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
@@ -979,7 +991,6 @@ func (pf *enginePrefilter) collectHTTPStream(
 		}
 	}
 	pf.addFiltered(collector, pf.streamHTTP.alwaysBoth, meta)
-	return sharedHTTP
 }
 
 // collectHTTPStreamCandidates scans only the HTTP stream lane for additional
@@ -1082,7 +1093,7 @@ func (pf *enginePrefilter) collectStreamCandidates(
 		}
 	}
 
-	if len(pf.streamHTTP2) > 0 && match.LooksLikeHTTP2(streamPayload) {
+	if len(pf.streamHTTP2) > 0 && match.LooksLikeHTTP2(tlsStreamPayload) {
 		pf.addFiltered(collector, pf.streamHTTP2, meta)
 	}
 

@@ -3,8 +3,14 @@ package match
 import (
 	"bytes"
 	"encoding/binary"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
 
+	"github.com/gopacket/gopacket"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"golang.org/x/net/http2/hpack"
 )
 
 var http2ClientPreface = []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -33,6 +39,12 @@ type HTTP2Frame struct {
 	HasWindow       bool
 	StartOffset     int
 	EndOffset       int
+}
+
+// LooksLikeHTTP2ClientPreface reports whether payload starts with the HTTP/2
+// client connection preface ("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").
+func LooksLikeHTTP2ClientPreface(payload []byte) bool {
+	return bytes.HasPrefix(payload, http2ClientPreface)
 }
 
 // LooksLikeHTTP2 performs a cheap structural check for HTTP/2 client preface
@@ -168,4 +180,250 @@ func http2Matcher(c *matchContext) error {
 		c.protocolEvidenceEnd = maxEnd
 	}
 	return nil
+}
+
+type h2StreamBuffer struct {
+	id              uint32
+	wireHeaders     []wireHTTPHeader
+	headerIdx       map[string]int
+	method          string
+	rawURI          string
+	authority       string
+	statusCode      int
+	headerBlockBuf  []byte
+	headersComplete bool
+	endStream       bool
+	isResponse      bool
+	body            []byte
+	emitted         bool
+}
+
+func (s *h2StreamBuffer) addRegularHeader(name, val string) {
+	if s.headerIdx == nil {
+		s.headerIdx = make(map[string]int, 8)
+	}
+	key := strings.ToLower(name)
+	if idx, ok := s.headerIdx[key]; ok {
+		s.wireHeaders[idx].values = append(s.wireHeaders[idx].values, val)
+		return
+	}
+	s.headerIdx[key] = len(s.wireHeaders)
+	s.wireHeaders = append(s.wireHeaders, wireHTTPHeader{name: name, values: []string{val}})
+}
+
+func (s *h2StreamBuffer) buildProvider(pk gopacket.Packet) *HTTPBufferProvider {
+	hdr := make(http.Header, len(s.wireHeaders))
+	authority := s.authority
+	for _, wh := range s.wireHeaders {
+		for _, v := range wh.values {
+			hdr.Add(wh.name, v)
+		}
+		if authority == "" && strings.EqualFold(wh.name, "host") && len(wh.values) > 0 {
+			authority = wh.values[0]
+		}
+	}
+	hp := &httpProvider{
+		PK:      pk,
+		isHTTP2: true,
+		h2Body:  s.body,
+		h2Wire:  s.wireHeaders,
+	}
+	if s.isResponse {
+		hp.res = &http.Response{
+			Status:     strconv.Itoa(s.statusCode),
+			StatusCode: s.statusCode,
+			Proto:      "HTTP/2",
+			ProtoMajor: 2,
+			ProtoMinor: 0,
+			Header:     hdr,
+		}
+		return &HTTPBufferProvider{inner: hp}
+	}
+	hp.h2RawURI = []byte(s.rawURI)
+	hp.req = &http.Request{
+		Method:     s.method,
+		RequestURI: s.rawURI,
+		Proto:      "HTTP/2",
+		ProtoMajor: 2,
+		ProtoMinor: 0,
+		Host:       authority,
+		Header:     hdr,
+	}
+	return &HTTPBufferProvider{inner: hp}
+}
+
+// ExtractHTTP2Messages decodes completed plaintext HTTP/2 (h2c) stream
+// transactions using HPACK so standard alert http rules (http.uri, http.host,
+// http.header, http.response_body, file.data, etc.) evaluate each HTTP/2 stream.
+func ExtractHTTP2Messages(pk gopacket.Packet, payload []byte, eof bool) ([]*HTTPBufferProvider, bool) {
+	frames := ParseHTTP2Frames(payload)
+	if len(frames) == 0 {
+		return nil, false
+	}
+	const maxH2Streams = 256
+	const maxH2BodyBytes = maxHTTPDecompressBytes
+	var decodedFields []hpack.HeaderField
+	dec := hpack.NewDecoder(4096, func(f hpack.HeaderField) {
+		decodedFields = append(decodedFields, f)
+	})
+	streams := make(map[uint32]*h2StreamBuffer, 8)
+	var providers []*HTTPBufferProvider
+
+	flushHeaders := func(st *h2StreamBuffer) bool {
+		decodedFields = decodedFields[:0]
+		if _, err := dec.Write(st.headerBlockBuf); err != nil {
+			st.headerBlockBuf = nil
+			return false
+		}
+		if err := dec.Close(); err != nil {
+			st.headerBlockBuf = nil
+			return false
+		}
+		st.headerBlockBuf = nil
+		for _, f := range decodedFields {
+			switch f.Name {
+			case ":method":
+				st.method = f.Value
+			case ":path":
+				st.rawURI = f.Value
+			case ":authority":
+				st.authority = f.Value
+			case ":status":
+				st.isResponse = true
+				st.statusCode, _ = strconv.Atoi(f.Value)
+			}
+			st.addRegularHeader(f.Name, f.Value)
+		}
+		st.headersComplete = true
+		return true
+	}
+
+	for _, f := range frames {
+		if f.StartOffset+9 > f.EndOffset || f.EndOffset > len(payload) {
+			break
+		}
+		fp := payload[f.StartOffset+9 : f.EndOffset]
+		switch f.Type {
+		case http2FrameSettings:
+			// Honour SETTINGS_HEADER_TABLE_SIZE (id 0x1) so HPACK dynamic table stays synchronized.
+			for off := 0; off+6 <= len(fp); off += 6 {
+				if binary.BigEndian.Uint16(fp[off:off+2]) == 0x1 {
+					val := binary.BigEndian.Uint32(fp[off+2 : off+6])
+					if val > 65536 {
+						val = 65536
+					}
+					dec.SetMaxDynamicTableSize(val)
+				}
+			}
+		case http2FrameHeaders:
+			if f.StreamID == 0 {
+				continue
+			}
+			if f.Flags&0x08 != 0 {
+				if len(fp) < 1 {
+					continue
+				}
+				padLen := int(fp[0])
+				fp = fp[1:]
+				if padLen > len(fp) {
+					continue
+				}
+				fp = fp[:len(fp)-padLen]
+			}
+			if f.Flags&0x20 != 0 {
+				if len(fp) < 5 {
+					continue
+				}
+				fp = fp[5:]
+			}
+			st := streams[f.StreamID]
+			if st == nil {
+				if len(streams) >= maxH2Streams {
+					continue
+				}
+				st = &h2StreamBuffer{id: f.StreamID}
+				streams[f.StreamID] = st
+			} else if st.emitted {
+				// Interim 1xx headers followed by final response headers reset the stream state.
+				st = &h2StreamBuffer{id: f.StreamID}
+				streams[f.StreamID] = st
+			}
+			if len(st.headerBlockBuf)+len(fp) > 256<<10 {
+				continue
+			}
+			st.headerBlockBuf = append(st.headerBlockBuf, fp...)
+			if f.Flags&0x01 != 0 {
+				st.endStream = true
+			}
+			if f.Flags&0x04 != 0 {
+				if flushHeaders(st) && (st.endStream || (st.isResponse && st.statusCode >= 100 && st.statusCode < 200)) {
+					providers = append(providers, st.buildProvider(pk))
+					st.emitted = true
+				}
+			}
+		case http2FrameContinuation:
+			st := streams[f.StreamID]
+			if st == nil || st.emitted || st.headersComplete {
+				continue
+			}
+			if len(st.headerBlockBuf)+len(fp) > 256<<10 {
+				continue
+			}
+			st.headerBlockBuf = append(st.headerBlockBuf, fp...)
+			if f.Flags&0x04 != 0 {
+				if flushHeaders(st) && (st.endStream || (st.isResponse && st.statusCode >= 100 && st.statusCode < 200)) {
+					providers = append(providers, st.buildProvider(pk))
+					st.emitted = true
+				}
+			}
+		case http2FrameData:
+			st := streams[f.StreamID]
+			if st == nil || st.emitted {
+				continue
+			}
+			if f.Flags&0x08 != 0 {
+				if len(fp) < 1 {
+					continue
+				}
+				padLen := int(fp[0])
+				fp = fp[1:]
+				if padLen > len(fp) {
+					continue
+				}
+				fp = fp[:len(fp)-padLen]
+			}
+			if len(fp) > 0 && len(st.body) < maxH2BodyBytes {
+				take := len(fp)
+				if len(st.body)+take > maxH2BodyBytes {
+					take = maxH2BodyBytes - len(st.body)
+				}
+				st.body = append(st.body, fp[:take]...)
+			}
+			if f.Flags&0x01 != 0 {
+				st.endStream = true
+			}
+			if st.headersComplete && st.endStream {
+				providers = append(providers, st.buildProvider(pk))
+				st.emitted = true
+			}
+		}
+	}
+
+	if eof {
+		var pending []uint32
+		for id, st := range streams {
+			if st.headersComplete && !st.emitted {
+				pending = append(pending, id)
+			}
+		}
+		if len(pending) > 1 {
+			sort.Slice(pending, func(i, j int) bool { return pending[i] < pending[j] })
+		}
+		for _, id := range pending {
+			st := streams[id]
+			providers = append(providers, st.buildProvider(pk))
+			st.emitted = true
+		}
+	}
+	return providers, len(providers) > 0
 }

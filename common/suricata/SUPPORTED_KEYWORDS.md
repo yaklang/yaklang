@@ -20,8 +20,8 @@ The matcher targets Suricata 8 rule syntax while preserving the legacy underscor
 - TCP: `flags` including `!`, `*`, `+`, ignored-mask syntax, `seq`, `ack`, `window`, and `tcp.mss`.
 - ICMP: `itype`, `icode`, `icmp_id`, `icmp_seq` (ICMPv4), and `itype`/`icode` for ICMPv6.
 - DNS: `dns.query` inspects question names in requests. `dns.queries.rrname` and `dns.query.name` inspect them in requests and responses. Each explicit buffer selection can match one question independently. `dns.opcode`, `dns.rcode` and `dns.rrtype` inspect record metadata.
-- HTTP: the registered request/response buffers, including legacy aliases, `http.request_header`/`http.response_header` (per-header-line multi-buffer evaluation), `http.accept_lang`, bounded `Content-Encoding: gzip/deflate` decompression, `app-layer-protocol` (`http`/`http1`/`http2`/`tls`/`ssh`/`dns`/`ftp`/`smtp`/`telnet`/`rdp`/`snmp`/`dcerpc`), and the `http.invalid_transfer_encoding_value_in_request` and `http.request_auth_unrecognized` application events.
-- TLS: `tls.sni`, `tls.random`, `tls.random_time`, `tls.random_bytes` (ClientHello and ServerHello), `ja3.hash`, `ja3.string`, `ja3s.hash`, `ja3s.string`, `tls.cert_subject`, `tls.cert_issuer`, `tls.cert_serial`, `tls.cert_fingerprint`, `tls.certs` (full certificate chain), and `tls.version`.
+- HTTP: the registered request/response buffers, including legacy aliases, `http.request_header`/`http.response_header` (per-header-line multi-buffer evaluation), `http.accept_lang`, bounded `Content-Encoding: gzip/deflate/br` decompression, plaintext HTTP/2 (`h2c`) HPACK decoding into `http.*` sticky buffers, HTTP `CONNECT` and SOCKS5 tunnel handoff to inner TLS/HTTP streams, `app-layer-protocol` (`http`/`http1`/`http2`/`tls`/`ssh`/`dns`/`ftp`/`smtp`/`telnet`/`rdp`/`snmp`/`dcerpc`), and the `http.invalid_transfer_encoding_value_in_request` and `http.request_auth_unrecognized` application events.
+- TLS: `tls.sni`, `tls.random`, `tls.random_time`, `tls.random_bytes` (ClientHello and ServerHello), `ja3.hash`, `ja3.string`, `ja3s.hash`, `ja3s.string`, `tls.cert_subject`, `tls.cert_issuer`, `tls.cert_serial`, `tls.cert_fingerprint`, `tls.certs` (full certificate chain), `tls.cert_chain_len`, `tls_cert_expired`/`tls.cert_expired`, `tls_cert_valid`/`tls.cert_valid`, and `tls.version`.
 - SSH/FTP: `ssh.proto`/`ssh_proto`, `ssh.software`/`ssh_software` version-banner buffers, and `ftpbounce` source-address comparison.
 - ASN.1: `asn1` with `oversize_length`, `bitstring_overflow`, `double_overflow`, `absolute_offset` and `relative_offset` over recursively decoded BER objects.
 - Metadata: `sid`, `rev`, `gid`, `msg`, `classtype`, `reference`, `priority`, `metadata`, and `target` (`src_ip`/`dest_ip`, alert metadata only).
@@ -48,6 +48,7 @@ The engine executes:
 - `xbits:set/unset/toggle/isset/isnotset` with `ip_src`/`ip_dst`/`ip_pair` scope and `expire`
 - `flowint` set/add/subtract and comparisons (`==`, `!=`, `<`, `>`, `<=`, `>=`, `isset`, `isnotset`)
 - `tag:session,<count>,packets|seconds` tagged alerts on the same flow
+- `flow.age`, `flow.pkts`, and `flow.bytes` (`toserver`/`toclient`/`both`/`either`/total across TCP and UDP flows)
 - `stream_size:client|server|both|either` (TCP/HTTP/TLS stream view and `tcp-pkt` packet counters)
 - `target:src_ip`/`target:dest_ip` on alerts
 - `rawbytes` packet-header matching and TCP rules with TLS sticky buffers
@@ -88,7 +89,7 @@ SMTP, FTP, FTP-data, SMB, SSH, DCERPC and `tcp-stream` are executed over the TCP
 
 `flowint` effects are committed atomically with flowbits inside the same flow-state transaction; comparison and existence predicates run before effects. `tag:session` records a per-flow tag on the alerting rule and emits tagged alerts for subsequent normalized packets, bounded by packet count or capture-time seconds; tagged alerts carry the original rule identity and `Tagged=true`.
 
-The AST and bounded state store already model `flow.age`, `flow.pkts`, and `flow.bytes`, but the stateful compiler deliberately rejects these until their runtime predicates/effects are connected. Protocol transactions are emitted as owned `ProtocolEvent` inspection events; incomplete/malformed/resource-limited events produce diagnostics, while transaction-backed application rules remain a later milestone.
+Protocol transactions are emitted as owned `ProtocolEvent` inspection events; incomplete/malformed/resource-limited events produce diagnostics, while transaction-backed application rules remain a later milestone.
 
 `match.Matcher`/`match.Group` and the yak `NewSuricataMatcher`/`NewSuricataMatcherGroup` exports remain as compatibility APIs. They are stateless and reject stateful-required options; new code should use `StatefulEngine`.
 

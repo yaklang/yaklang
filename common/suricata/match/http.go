@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/andybalholm/brotli"
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/log"
@@ -188,6 +189,9 @@ func (p *HTTPBufferProvider) WasDecompressed() bool {
 // LooksLikeHTTP performs a bounded prefix check to fast-fail non-HTTP
 // stream payloads before running any HTTP parser or HTTP rule bucket.
 func LooksLikeHTTP(payload []byte) bool {
+	if bytes.HasPrefix(payload, http2ClientPreface) {
+		return false
+	}
 	if hasCommonHTTPPrefix(payload) {
 		return true
 	}
@@ -321,6 +325,10 @@ type httpProvider struct {
 	bodyCached   bool
 	decompressed bool
 	headResponse bool
+	isHTTP2      bool
+	h2Body       []byte
+	h2Wire       []wireHTTPHeader
+	h2RawURI     []byte
 	bufCache     map[modifier.Modifier][]byte
 	req          *http.Request
 	res          *http.Response
@@ -754,29 +762,34 @@ func (h *httpProvider) bodyBuffer() []byte {
 	if h.headResponse {
 		return nil
 	}
-	_, headerLength, ok := findHTTPHeaderEnd(h.raw)
-	if !ok {
-		return nil
-	}
-	body := h.raw[headerLength:]
-	if length, complete, _, _, _ := HTTPMessageFraming(h.raw, h.headResponse, true); complete && length >= headerLength && length <= len(h.raw) {
-		// Keep-alive streams contain subsequent messages after the first one;
-		// the body buffer must stop at the first message boundary.
-		body = h.raw[headerLength:length]
-	}
-	chunked := false
-	if h.req != nil {
-		chunked = hasChunkedEncoding(h.req.TransferEncoding)
-	}
-	if h.res != nil {
-		chunked = hasChunkedEncoding(h.res.TransferEncoding)
-	}
-	if !chunked {
-		chunked = wireUsesChunkedBody(h.raw[:headerLength], h.req != nil)
-	}
-	if chunked {
-		if decoded, ok := decodeChunkedBody(body); ok {
-			body = decoded
+	var body []byte
+	if h.isHTTP2 {
+		body = h.h2Body
+	} else {
+		_, headerLength, ok := findHTTPHeaderEnd(h.raw)
+		if !ok {
+			return nil
+		}
+		body = h.raw[headerLength:]
+		if length, complete, _, _, _ := HTTPMessageFraming(h.raw, h.headResponse, true); complete && length >= headerLength && length <= len(h.raw) {
+			// Keep-alive streams contain subsequent messages after the first one;
+			// the body buffer must stop at the first message boundary.
+			body = h.raw[headerLength:length]
+		}
+		chunked := false
+		if h.req != nil {
+			chunked = hasChunkedEncoding(h.req.TransferEncoding)
+		}
+		if h.res != nil {
+			chunked = hasChunkedEncoding(h.res.TransferEncoding)
+		}
+		if !chunked {
+			chunked = wireUsesChunkedBody(h.raw[:headerLength], h.req != nil)
+		}
+		if chunked {
+			if decoded, ok := decodeChunkedBody(body); ok {
+				body = decoded
+			}
 		}
 	}
 	var contentEncoding string
@@ -883,6 +896,13 @@ func decompressSingleHTTPEncoding(body []byte, enc string) ([]byte, bool) {
 			return nil, false
 		}
 		return out, true
+	case "br":
+		br := brotli.NewReader(bytes.NewReader(body))
+		out, err := io.ReadAll(io.LimitReader(br, maxHTTPDecompressBytes))
+		if err != nil {
+			return nil, false
+		}
+		return out, true
 	default:
 		return nil, false
 	}
@@ -923,12 +943,18 @@ func rawHTTPHeaderValue(raw []byte, name string) []byte {
 func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 	switch modi {
 	case modifier.HTTPUri:
+		if h.isHTTP2 {
+			return h.h2RawURI
+		}
 		rawURI := extractRawRequestURI(h.raw)
 		if rawURI == nil && h.req.RequestURI != "" {
 			rawURI = []byte(h.req.RequestURI)
 		}
 		return normalizeHTTPUri(h.req.Method, rawURI)
 	case modifier.HTTPUriRaw:
+		if h.isHTTP2 {
+			return h.h2RawURI
+		}
 		if rawURI := extractRawRequestURI(h.raw); rawURI != nil {
 			return rawURI
 		}
@@ -970,6 +996,12 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 		}
 		return []byte(strings.ToLower(host))
 	case modifier.HTTPHostRaw:
+		if h.isHTTP2 {
+			if h.req.Host == "" {
+				return nil
+			}
+			return []byte(h.req.Host)
+		}
 		return rawHeaderValue(h.raw, "Host")
 	case modifier.HTTPAccept:
 		return headerBuffer(h.req.Header, "Accept")
@@ -1134,6 +1166,15 @@ func (h *httpProvider) GetHeaderLines(modi modifier.Modifier) [][]byte {
 	if modi == modifier.HTTPResponseHeader && h.res == nil {
 		return nil
 	}
+	if h.isHTTP2 && len(h.h2Wire) > 0 {
+		lines := make([][]byte, 0, len(h.h2Wire))
+		for _, hdr := range h.h2Wire {
+			for _, v := range hdr.values {
+				lines = append(lines, []byte(hdr.name+": "+v))
+			}
+		}
+		return lines
+	}
 	rawHeaders := h.getRawHeaderBlock()
 	if len(rawHeaders) > 0 {
 		var lines [][]byte
@@ -1197,6 +1238,9 @@ type wireHTTPHeader struct {
 }
 
 func (h *httpProvider) wireHeaders() []wireHTTPHeader {
+	if h.isHTTP2 {
+		return h.h2Wire
+	}
 	rawBlock := h.getRawHeaderBlock()
 	if len(rawBlock) > 0 {
 		return parseWireHTTPHeaders(rawBlock)

@@ -74,11 +74,26 @@ func TestStickyBufferPCRE(t *testing.T) {
 }
 
 func TestUnsupportedTLSBuffersRejected(t *testing.T) {
-	for _, keyword := range []string{"tls.cert_chain_len", "tls.cert_expired", "tls.cert_valid"} {
-		rules, err := rule.Parse(`alert tls any any -> any any (` + keyword + `; content:"x"; sid:50;)`)
+	for _, raw := range []string{
+		`alert tls any any -> any any (ssh.protoversion:2.0; content:"x"; sid:50;)`,
+		`alert tls any any -> any any (filestore; content:"x"; sid:51;)`,
+	} {
+		rules, err := rule.Parse(raw)
 		require.NoError(t, err)
 		_, err = CompileRule(rules[0])
 		require.Error(t, err)
+	}
+	_, err := rule.ParseStrictRule(`alert tls any any -> any any (tls.cert_chain_len; content:"x"; sid:52;)`)
+	require.Error(t, err)
+	for _, valid := range []string{
+		`alert tls any any -> any any (tls.cert_chain_len:1; sid:53;)`,
+		`alert tls any any -> any any (tls_cert_expired; tls.cert_expired; sid:54;)`,
+		`alert tls any any -> any any (tls_cert_valid; tls.cert_valid; sid:55;)`,
+	} {
+		rules, err := rule.ParseStrictRule(valid)
+		require.NoError(t, err)
+		_, err = CompileRule(rules[0])
+		require.NoError(t, err)
 	}
 }
 

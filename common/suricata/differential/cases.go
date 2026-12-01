@@ -1,11 +1,19 @@
 package differential
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"fmt"
+	"math/big"
 	"net"
+	"time"
 
 	"github.com/gopacket/gopacket/layers"
+	"golang.org/x/net/http2/hpack"
 )
 
 type Traffic interface {
@@ -127,6 +135,9 @@ alert tcp any any -> any any (msg:"checker"; flow:to_server,established,only_str
 		httpURINormalizationAndProxyCase(),
 		httpHeaderOrderAndCookieCase(),
 		tlsJA3GreaseAndConnectCase(),
+		http2HPACKStickyBuffersCase(),
+		tlsCertValidityAndChainLenCase(),
+		flowMetricsPktsBytesAgeCase(),
 		byteOrientedRulesCase(),
 		backwardStreamWindowCase(),
 	}
@@ -437,5 +448,175 @@ alert tls any any -> any any (msg:"ja3 grease stripped hash"; flow:established,t
 			tcpDirectionSegment{toServer: false, payload: []byte("HTTP/1.1 200 Connection established\r\n\r\n")},
 			tcpDirectionSegment{toServer: true, payload: rec},
 		),
+	}
+}
+
+func makeH2Frame(ftype, flags byte, streamID uint32, payload []byte) []byte {
+	l := len(payload)
+	out := make([]byte, 9+l)
+	out[0], out[1], out[2] = byte(l>>16), byte(l>>8), byte(l)
+	out[3] = ftype
+	out[4] = flags
+	binary.BigEndian.PutUint32(out[5:9], streamID&0x7fffffff)
+	copy(out[9:], payload)
+	return out
+}
+
+func encodeHPACKHeaders(fields ...[2]string) []byte {
+	var buf bytes.Buffer
+	enc := hpack.NewEncoder(&buf)
+	for _, kv := range fields {
+		_ = enc.WriteField(hpack.HeaderField{Name: kv[0], Value: kv[1]})
+	}
+	return buf.Bytes()
+}
+
+func http2HPACKStickyBuffersCase() Case {
+	reqHdr := encodeHPACKHeaders(
+		[2]string{":method", "POST"},
+		[2]string{":scheme", "http"},
+		[2]string{":authority", "api.example.test:8080"},
+		[2]string{":path", "/v2/%69tems?a=1"},
+		[2]string{"user-agent", "h2probe/1.0"},
+		[2]string{"x-custom", "val1"},
+	)
+	respHdr := encodeHPACKHeaders(
+		[2]string{":status", "201"},
+		[2]string{"content-type", "text/plain"},
+		[2]string{"x-resp", "rval"},
+	)
+	var cli bytes.Buffer
+	cli.WriteString("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+	cli.Write(makeH2Frame(4, 0, 0, nil))
+	cli.Write(makeH2Frame(1, 0x04, 1, reqHdr))
+	cli.Write(makeH2Frame(0, 0x01, 1, []byte("reqbody")))
+
+	var srv bytes.Buffer
+	srv.Write(makeH2Frame(4, 0, 0, nil))
+	srv.Write(makeH2Frame(1, 0x04, 1, respHdr))
+	srv.Write(makeH2Frame(0, 0x01, 1, []byte("respbody")))
+
+	return Case{
+		Name:        "http2-hpack-sticky-buffers",
+		Description: "Plaintext HTTP/2 (h2c) decodes HPACK request/response headers and DATA into http.* sticky buffers matching Suricata 8",
+		Rules: `alert http any any -> any any (msg:"h2 method"; flow:established,to_server; http.method; content:"POST"; bsize:4; sid:9907150; rev:1;)
+alert http any any -> any any (msg:"h2 uri"; flow:established,to_server; http.uri; content:"/v2/%69tems?a=1"; bsize:15; sid:9907151; rev:1;)
+alert http any any -> any any (msg:"h2 host"; flow:established,to_server; http.host; content:"api.example.test"; bsize:16; sid:9907152; rev:1;)
+alert http any any -> any any (msg:"h2 host raw"; flow:established,to_server; http.host.raw; content:"api.example.test:8080"; bsize:21; sid:9907153; rev:1;)
+alert http any any -> any any (msg:"h2 ua"; flow:established,to_server; http.user_agent; content:"h2probe/1.0"; bsize:11; sid:9907154; rev:1;)
+alert http any any -> any any (msg:"h2 proto"; flow:established,to_server; http.protocol; content:"HTTP/2"; bsize:6; sid:9907155; rev:1;)
+alert http any any -> any any (msg:"h2 header"; flow:established,to_server; http.header; content:"x-custom: val1"; sid:9907156; rev:1;)
+alert http any any -> any any (msg:"h2 header_names"; flow:established,to_server; http.header_names; content:"|0d 0a|:method|0d 0a|:scheme|0d 0a|:authority|0d 0a|:path|0d 0a|user-agent|0d 0a|x-custom|0d 0a 0d 0a|"; bsize:63; sid:9907157; rev:1;)
+alert http any any -> any any (msg:"h2 req body"; flow:established,to_server; http.request_body; content:"reqbody"; bsize:7; sid:9907158; rev:1;)
+alert http any any -> any any (msg:"h2 stat code"; flow:established,to_client; http.stat_code; content:"201"; bsize:3; sid:9907159; rev:1;)
+alert http any any -> any any (msg:"h2 resp body"; flow:established,to_client; http.response_body; content:"respbody"; bsize:8; sid:9907160; rev:1;)
+alert http any any -> any any (msg:"h2 file data"; flow:established,to_client; file.data; content:"respbody"; bsize:8; sid:9907161; rev:1;)
+alert http any any -> any any (msg:"h2 negative"; flow:established,to_server; http.uri; content:"/missing"; sid:9907162; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: bidirectionalTCPFlow(40116, 8080,
+			tcpDirectionSegment{toServer: true, payload: cli.Bytes()},
+			tcpDirectionSegment{toServer: false, payload: srv.Bytes()},
+		),
+	}
+}
+
+func makeSelfSignedCertDER(cn string, notBefore, notAfter time.Time) []byte {
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		panic(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: cn},
+		Issuer:       pkix.Name{CommonName: cn},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		panic(err)
+	}
+	return der
+}
+
+func makeTLSHelloAndCertFlow(clientPort uint16, certs ...[]byte) TCPFlow {
+	chBody := []byte{
+		0x03, 0x03,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		0x00,
+		0x00, 0x02, 0x00, 0x2f,
+		0x01, 0x00,
+		0x00, 0x00,
+	}
+	chHS := append([]byte{1, byte(len(chBody) >> 16), byte(len(chBody) >> 8), byte(len(chBody))}, chBody...)
+	chRec := append([]byte{22, 0x03, 0x03, byte(len(chHS) >> 8), byte(len(chHS))}, chHS...)
+
+	shBody := []byte{
+		0x03, 0x03,
+		2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+		0x00,
+		0x00, 0x2f,
+		0x00,
+	}
+	shHS := append([]byte{2, byte(len(shBody) >> 16), byte(len(shBody) >> 8), byte(len(shBody))}, shBody...)
+
+	var certEntries bytes.Buffer
+	for _, der := range certs {
+		certEntries.Write([]byte{byte(len(der) >> 16), byte(len(der) >> 8), byte(len(der))})
+		certEntries.Write(der)
+	}
+	certBody := make([]byte, 3+certEntries.Len())
+	el := certEntries.Len()
+	certBody[0], certBody[1], certBody[2] = byte(el>>16), byte(el>>8), byte(el)
+	copy(certBody[3:], certEntries.Bytes())
+	certHS := append([]byte{11, byte(len(certBody) >> 16), byte(len(certBody) >> 8), byte(len(certBody))}, certBody...)
+
+	shRecPayload := append(shHS, certHS...)
+	shDone := []byte{14, 0, 0, 0}
+	shRecPayload = append(shRecPayload, shDone...)
+	shRec := append([]byte{22, 0x03, 0x03, byte(len(shRecPayload) >> 8), byte(len(shRecPayload))}, shRecPayload...)
+
+	return bidirectionalTCPFlow(clientPort, 443,
+		tcpDirectionSegment{toServer: true, payload: chRec},
+		tcpDirectionSegment{toServer: false, payload: shRec},
+	)
+}
+
+func tlsCertValidityAndChainLenCase() Case {
+	// WritePCAP writes packet timestamps starting at 2026-11-10T00:00:00Z.
+	expCert := makeSelfSignedCertDER("expired.example.test",
+		time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, time.November, 5, 0, 0, 0, 0, time.UTC))
+	valLeaf := makeSelfSignedCertDER("valid.example.test",
+		time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, time.November, 20, 0, 0, 0, 0, time.UTC))
+	valCA := makeSelfSignedCertDER("ca.example.test",
+		time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, time.November, 30, 0, 0, 0, 0, time.UTC))
+
+	return Case{
+		Name:        "tls-cert-validity-and-chain-len",
+		Description: "tls_cert_expired, tls_cert_valid, and tls.cert_chain_len match certificate timestamps and chain length",
+		Rules: `alert tls any any -> any any (msg:"expired cert chain 1"; flow:established,to_client; tls_cert_expired; tls.cert_chain_len:1; sid:9907170; rev:1;)
+alert tls any any -> any any (msg:"valid cert chain 2"; flow:established,to_client; tls_cert_valid; tls.cert_chain_len:2; sid:9907171; rev:1;)
+alert tls any any -> any any (msg:"chain >2 absent"; flow:established,to_client; tls.cert_chain_len:>2; sid:9907172; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: multiTraffic{
+			makeTLSHelloAndCertFlow(40117, expCert),
+			makeTLSHelloAndCertFlow(40118, valLeaf, valCA),
+		},
+	}
+}
+
+func flowMetricsPktsBytesAgeCase() Case {
+	return Case{
+		Name:        "flow-metrics-pkts-bytes-age",
+		Description: "flow.pkts, flow.bytes, and flow.age evaluate per-direction packet/wire-byte counters and flow duration",
+		Rules: `alert tcp any any -> any 8081 (msg:"exact toserver pkts and bytes at PSH"; flow:established,to_server; content:"HELLO"; flow.pkts:toserver,3; flow.bytes:toserver,180; flow.age:0; sid:9907180; rev:1;)
+alert tcp any any -> any 8081 (msg:"toserver pkts wrong"; flow:established,to_server; content:"HELLO"; flow.pkts:toserver,4; sid:9907181; rev:1;)
+alert tcp any any -> any 8081 (msg:"flow age too high"; flow:established,to_server; content:"HELLO"; flow.age:>5; sid:9907182; rev:1;)
+alert tcp any any -> any 8081 (msg:"toserver unpadded bytes wrong"; flow:established,to_server; content:"HELLO"; flow.bytes:toserver,167; sid:9907183; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: NewTCPFlow(40119, 8081, []byte("HELLO")),
 	}
 }

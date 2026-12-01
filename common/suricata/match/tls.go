@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gopacket/gopacket"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
@@ -29,6 +30,9 @@ type tlsProvider struct {
 	certLeaf        []byte
 	certs           [][]byte
 	certChainLen    int
+	certNotBefore   time.Time
+	certNotAfter    time.Time
+	hasCertValidity bool
 
 	sni         []byte
 	random      []byte
@@ -348,6 +352,9 @@ func (t *tlsProvider) parseCertificateMessage(body []byte) {
 		t.certIssuer = formatCertificateName(certificate.Issuer)
 		t.certSerial = formatCertificateSerial(certificate)
 		t.certFingerprint = formatCertificateFingerprint(certificate)
+		t.certNotBefore = certificate.NotBefore
+		t.certNotAfter = certificate.NotAfter
+		t.hasCertValidity = true
 		return
 	}
 }
@@ -563,8 +570,16 @@ func tlsMatcher(c *matchContext) error {
 		return fmt.Errorf("TLS config is nil")
 	}
 
-	provider, ok := c.Value["tls"].(*tlsProvider)
-	if !ok || provider == nil {
+	var provider *tlsProvider
+	switch v := c.Value["tls"].(type) {
+	case *tlsProvider:
+		provider = v
+	case *TLSBufferProvider:
+		if v != nil {
+			provider = v.inner
+		}
+	}
+	if provider == nil {
 		return fmt.Errorf("TLS provider not found or invalid")
 	}
 
@@ -581,7 +596,30 @@ func tlsMatcher(c *matchContext) error {
 	}
 
 	if cfg.CertChainLen != nil {
-		if !c.Must(cfg.CertChainLen.Match(provider.certChainLen)) {
+		if len(provider.certs) == 0 || !c.Must(cfg.CertChainLen.Match(provider.certChainLen)) {
+			c.Reject()
+			return nil
+		}
+	}
+
+	var pktTime time.Time
+	if c.PK != nil && c.PK.Metadata() != nil {
+		pktTime = c.PK.Metadata().Timestamp
+	}
+	if pktTime.IsZero() {
+		pktTime = time.Now()
+	}
+
+	if cfg.CertExpired != nil && *cfg.CertExpired {
+		if !provider.hasCertValidity || !c.Must(pktTime.After(provider.certNotAfter)) {
+			c.Reject()
+			return nil
+		}
+	}
+
+	if cfg.CertValid != nil && *cfg.CertValid {
+		if !provider.hasCertValidity || !c.Must(!pktTime.Before(provider.certNotBefore) && !pktTime.After(provider.certNotAfter)) {
+			c.Reject()
 			return nil
 		}
 	}
@@ -624,10 +662,6 @@ func tlsMatcher(c *matchContext) error {
 		if !c.Must(string(provider.ja3sString) == cfg.JA3SString) {
 			return nil
 		}
-	}
-
-	if cfg.CertExpired != nil {
-		return fmt.Errorf("certificate expiration check not implemented")
 	}
 
 	return nil
