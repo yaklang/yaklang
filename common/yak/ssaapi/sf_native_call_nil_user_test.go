@@ -162,6 +162,31 @@ func TestExtendsByResolvesDollarPrefixedSymbol(t *testing.T) {
 	require.Equal(t, sfvm.ValuesOf(childValue), got)
 }
 
+func TestExtendsByMultipleParents(t *testing.T) {
+	prog, err := Parse(`class Root:
+    pass
+class First:
+    pass
+class Second(Root):
+    pass
+class Child(First, Second):
+    pass
+class Other:
+    pass
+`, WithLanguage(ssaconfig.PYTHON))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		parent  string
+		matches int
+	}{{"First", 1}, {"Second", 1}, {"Root", 1}, {"Other", 0}, {"Child", 0}} {
+		t.Run(tc.parent, func(t *testing.T) {
+			result, err := prog.SyntaxFlowWithError(tc.parent + " as $base\nChild<extendsBy($base)> as $hit")
+			require.NoError(t, err)
+			require.Len(t, result.GetValues("hit"), tc.matches)
+		})
+	}
+}
+
 // TestFilenameByContentSkipsNilEditor covers the second nil guard in the
 // handler: a range without an editor used to be logged and then dereferenced.
 func TestFilenameByContentSkipsNilEditor(t *testing.T) {
