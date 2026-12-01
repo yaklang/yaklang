@@ -14,12 +14,13 @@ type LoaderInfo struct {
 // CheckResult is the metadata produced by Loader.Check. It validates a full
 // header without building an artifact or decoding instructions.
 type CheckResult struct {
-	Kind        InputKind    `json:"kind"`
-	Format      Format       `json:"format"`
-	Target      Target       `json:"target"`
-	ObjectType  string       `json:"object_type,omitempty"`
-	Sections    int          `json:"sections"`
-	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
+	Kind        InputKind       `json:"kind"`
+	Format      Format          `json:"format"`
+	Target      Target          `json:"target"`
+	ObjectType  string          `json:"object_type,omitempty"`
+	Sections    int             `json:"sections"`
+	Managed     *ManagedSummary `json:"managed,omitempty"`
+	Diagnostics []Diagnostic    `json:"diagnostics,omitempty"`
 }
 
 // Loader interprets one file format. Kind aligns a loader with a Format; OS and
