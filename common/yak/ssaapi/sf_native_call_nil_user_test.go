@@ -1,0 +1,126 @@
+package ssaapi
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+)
+
+// Regression tests for issue #5551: <getBluePrint>, <extendsBy> and
+// <FilenameByContent> dereferenced a *Value whose inner ssa.Value is nil.
+//
+// Control-flow instructions (If/Loop/Jump/Switch/Assert) are ssa.User but not
+// ssa.Value, and Value.GetUsers() wraps every user, so <getUsers> can emit a
+// *Value with innerValue == nil. The handlers must skip such values instead of
+// panicking; a panic aborts the whole rule through the sfvm recover.
+
+const sfNativeCallNilUserSrc = `package main
+func f(x bool) {
+    if x { return }
+}
+func main() { f(true) }
+`
+
+func parseSFNativeCallNilUserProgram(t *testing.T) *Program {
+	t.Helper()
+	prog, err := Parse(sfNativeCallNilUserSrc, WithLanguage(ssaconfig.GO))
+	require.NoError(t, err)
+	return prog
+}
+
+// requireControlFlowUser asserts the fixture really produces an ssaapi.Value
+// that wraps a control-flow user and has no inner ssa.Value.
+func requireControlFlowUser(t *testing.T, prog *Program) {
+	t.Helper()
+	res, err := prog.SyntaxFlowWithError(`x as $x`)
+	require.NoError(t, err)
+	xs := res.GetValues("x")
+	require.NotEmpty(t, xs)
+
+	found := false
+	for _, x := range xs {
+		for _, user := range x.GetUsers() {
+			if user.IsNil(true) {
+				found = true
+			}
+		}
+	}
+	require.True(t, found, "fixture must expose a control-flow user with nil inner value")
+}
+
+func TestSFNativeCallSkipsControlFlowUser(t *testing.T) {
+	t.Run("getBluePrint", func(t *testing.T) {
+		prog := parseSFNativeCallNilUserProgram(t)
+		requireControlFlowUser(t, prog)
+
+		res, err := prog.SyntaxFlowWithError(`x<getUsers><getBluePrint()> as $blueprints`)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Empty(t, res.GetValues("blueprints"))
+	})
+
+	t.Run("getCurrentBlueprint", func(t *testing.T) {
+		prog := parseSFNativeCallNilUserProgram(t)
+		requireControlFlowUser(t, prog)
+
+		res, err := prog.SyntaxFlowWithError(`x<getUsers><getCurrentBlueprint()> as $blueprints`)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		// No error is the regression signal: the handler used to panic here.
+		_ = res.GetValues("blueprints")
+	})
+
+	t.Run("getParentsBlueprint", func(t *testing.T) {
+		prog := parseSFNativeCallNilUserProgram(t)
+		requireControlFlowUser(t, prog)
+
+		res, err := prog.SyntaxFlowWithError(`x<getUsers><getParentsBlueprint> as $blueprints`)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		_ = res.GetValues("blueprints")
+	})
+
+	t.Run("extendsBy", func(t *testing.T) {
+		prog := parseSFNativeCallNilUserProgram(t)
+		requireControlFlowUser(t, prog)
+
+		// extendsBy resolves its argument by symbol name.
+		res, err := prog.SyntaxFlowWithError(`x as $v; x<getUsers><extendsBy(v)> as $extends`)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Empty(t, res.GetValues("extends"))
+	})
+
+	t.Run("FilenameByContent", func(t *testing.T) {
+		prog := parseSFNativeCallNilUserProgram(t)
+		requireControlFlowUser(t, prog)
+
+		res, err := prog.SyntaxFlowWithError(`x<getUsers><FilenameByContent(filename="y")> as $filenames`)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Empty(t, res.GetValues("filenames"))
+	})
+}
+
+// TestSFNativeCallStillHandlesRealValues is the positive control for the guard:
+// handlers must keep working when the receiver carries a real ssa.Value.
+func TestSFNativeCallStillHandlesRealValues(t *testing.T) {
+	t.Run("getBluePrint", func(t *testing.T) {
+		prog, err := Parse("class A {}\nclass B extends A {}\n", WithLanguage(ssaconfig.JAVA))
+		require.NoError(t, err)
+
+		res, err := prog.SyntaxFlowWithError(`A<getBluePrint> as $blueprints`)
+		require.NoError(t, err)
+		require.NotEmpty(t, res.GetValues("blueprints"))
+	})
+
+	t.Run("FilenameByContent", func(t *testing.T) {
+		prog := parseSFNativeCallNilUserProgram(t)
+
+		// An empty pattern matches the inline program's synthetic "/" file.
+		res, err := prog.SyntaxFlowWithError(`x<FilenameByContent(filename="")> as $filenames`)
+		require.NoError(t, err)
+		require.NotEmpty(t, res.GetValues("filenames"))
+	})
+}
