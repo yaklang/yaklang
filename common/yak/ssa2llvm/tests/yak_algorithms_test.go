@@ -39,10 +39,6 @@ func checkYakFixture(t *testing.T, name, want string) {
 func TestYakAOTAlgorithms(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
-		// skip records a pattern the current compiler cannot lower. The fixture
-		// stays in testdata so the day it is fixed the case turns red and the
-		// note is removed, instead of the observation being lost.
-		skip string
 	}{
 		{
 			name: "sort",
@@ -59,20 +55,31 @@ func TestYakAOTAlgorithms(t *testing.T) {
 		{
 			name: "binary_search",
 			want: "0\n4\n3\n-1\n-1\n",
-			skip: "values[mid] with a computed index inside a loop reports index out of range " +
-				"and search() returns -1 for every probe",
 		},
 		{
 			name: "reverse_words",
 			want: "LLVM 你好 Yak\none\n",
-			skip: "line.Split plus a descending loop and a nested if returns a pointer-shaped " +
-				"number instead of the joined string",
+		},
+		// Lowering regressions. Each one used to produce a wrong word instead of
+		// an error, so they stay as fixtures for the exact shapes that failed.
+		{
+			name: "loop_slice_write",
+			want: "12\n2\n",
+		},
+		{
+			name: "append_loop",
+			want: "3\n1\n11\n",
+		},
+		{
+			name: "nested_index",
+			want: "140\n",
+		},
+		{
+			name: "string_accum",
+			want: "a-b-c\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.skip != "" {
-				t.Skipf("known miscompile at this commit: %s", tc.skip)
-			}
 			checkYakFixture(t, tc.name, tc.want)
 		})
 	}
