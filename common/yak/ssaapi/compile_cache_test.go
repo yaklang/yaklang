@@ -6,6 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/omap"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"os"
 	"testing"
 )
@@ -248,7 +249,7 @@ func fastMatchTestCheck(t *testing.T, sourceIDs ...int64) *sfCheck {
 
 func TestSFCheck_FastPathMatch_SourceMembership(t *testing.T) {
 	check := fastMatchTestCheck(t, 1, 2, 3)
-	prog := NewTmpProgram("sf-check-fastmatch-path")
+	prog := NewTmpProgram("sf-check-fastmatch")
 
 	item := &checkItem{RecursiveConfigItem: &sf.RecursiveConfigItem{
 		Key:   string(sf.RecursiveConfig_Include),
@@ -264,6 +265,66 @@ func TestSFCheck_FastPathMatch_SourceMembership(t *testing.T) {
 	match, ok = check.fastPathMatch(item, path)
 	require.True(t, ok)
 	require.False(t, match, "path without source id must not match")
+}
+
+func TestDataflowFiltersUseProgramScopedIDs(t *testing.T) {
+	buildCall := func(name string) *Value {
+		cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(name))
+		require.NoError(t, err)
+		raw := ssa.NewProgram(cfg, ssa.ProgramCacheMemory, ssa.Application, nil, "", 0)
+		builder := raw.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+		callee := builder.NewFunc("target")
+		builder.PushFunction(callee).Finish()
+		call := builder.EmitCall(builder.NewCall(callee, nil))
+		builder.Finish()
+		value, err := NewProgram(raw, nil).NewValue(call)
+		require.NoError(t, err)
+		return value
+	}
+	first, other := buildCall("first-layer"), buildCall("other-layer")
+	require.Equal(t, first.GetId(), other.GetId())
+	require.Equal(t, first.GetCallee().GetId(), other.GetCallee().GetId())
+	require.NotEqual(t, first.GetProgramName(), other.GetProgramName())
+	config := sf.NewConfig()
+	bindings := sf.NewSFResult(nil, config)
+	bindings.SymbolTable.Set("source", sf.ValuesOf(first))
+	bindings.SymbolTable.Set("callee", sf.ValuesOf(first.GetCallee()))
+	include := CreateCheck(bindings, config, &sf.RecursiveConfigItem{Key: string(sf.RecursiveConfig_Include), Value: "* & $source"})
+	exclude := CreateCheck(bindings, config, &sf.RecursiveConfigItem{Key: string(sf.RecursiveConfig_Exclude), Value: "*<getCallee> & $callee"})
+	require.True(t, exclude.ExcludePrunable())
+	// Capturing the match forces a compiled subquery and exercises its path cache.
+	fallback := CreateCheck(bindings, config, &sf.RecursiveConfigItem{Key: string(sf.RecursiveConfig_Include), Value: "* & $source as $__next__"})
+
+	for _, tc := range []struct {
+		name    string
+		call    *Value
+		matches bool
+	}{{"same program", first, true}, {"different program", other, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := sf.ValuesOf(tc.call)
+			bindings.SymbolTable.Set("path", path)
+			vm := sf.NewSyntaxFlowVirtualMachine(sf.WithInitialContextVars(bindings.SymbolTable))
+			frame, err := vm.Compile("$path & $source as $hit")
+			require.NoError(t, err)
+			result, err := frame.Feed(path)
+			require.NoError(t, err)
+			hits, _ := result.SymbolTable.Get("hit")
+			require.Equal(t, tc.matches, len(hits) > 0)
+			require.Equal(t, tc.matches, include.CheckMatch(path))
+			require.Equal(t, !tc.matches, exclude.CheckMatch(path))
+			require.Equal(t, tc.matches, exclude.CheckExcludeNode(tc.call))
+			require.Equal(t, tc.matches, fallback.CheckMatch(path))
+		})
+	}
+	require.NotEqual(t, extractCheckNodeId(sf.ValuesOf(first, first)), extractCheckNodeId(sf.ValuesOf(first, other)))
+	require.Empty(t, extractCheckNodeId(sf.Values{first, nil}))
+
+	rebound := sf.NewSFResult(nil, config)
+	rebound.SymbolTable.Set("source", sf.ValuesOf(other))
+	bindings.MergeByResult(rebound)
+	include = CreateCheck(bindings, config, &sf.RecursiveConfigItem{Key: string(sf.RecursiveConfig_Include), Value: "* & $source"})
+	require.True(t, include.CheckMatch(sf.ValuesOf(first)))
+	require.True(t, include.CheckMatch(sf.ValuesOf(other)))
 }
 
 func TestSFCheck_FastPathMatch_UnknownPatternFallsBack(t *testing.T) {

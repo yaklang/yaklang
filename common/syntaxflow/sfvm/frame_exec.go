@@ -31,9 +31,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator ValueOperator) (bool, error), visited map[instructionKey]struct{}) error {
+func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator ValueOperator) (bool, error), visited map[InstructionKey]struct{}) error {
 	if visited == nil {
-		visited = make(map[instructionKey]struct{})
+		visited = make(map[InstructionKey]struct{})
 	}
 
 	var next []ValueOperator
@@ -1166,11 +1166,10 @@ func (s *SFFrame) execSyntaxFlowOp(i *SFI) (bool, error) {
 			return true, nil
 		}
 		s.debugLog(">> pop")
-		m1 := make(map[instructionKey]struct{}, ValuesLen(vs))
+		m1 := make(map[InstructionKey]struct{}, ValuesLen(vs))
 		_ = vs.Recursive(func(operator ValueOperator) error {
-			id, ok := fetchId(operator)
-			if ok {
-				m1[scopedInstructionID(operator, id)] = struct{}{}
+			if key, ok := InstructionKeyOf(operator); ok {
+				m1[key] = struct{}{}
 			}
 			return nil
 		})
@@ -1192,10 +1191,9 @@ func (s *SFFrame) execSyntaxFlowOp(i *SFI) (bool, error) {
 		var buf bytes.Buffer
 		var vals []ValueOperator
 		_ = value.Recursive(func(operator ValueOperator) error {
-			id, ok := fetchId(operator)
-			if ok {
-				if _, ok := m1[scopedInstructionID(operator, id)]; ok {
-					buf.WriteString(fmt.Sprintf(" %v", id))
+			if key, ok := InstructionKeyOf(operator); ok {
+				if _, ok := m1[key]; ok {
+					buf.WriteString(fmt.Sprintf(" %v", key.ID))
 					vals = append(vals, operator)
 				}
 			}

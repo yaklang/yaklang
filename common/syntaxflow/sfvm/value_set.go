@@ -6,18 +6,18 @@ import (
 )
 
 type ValueSet struct {
-	m map[instructionKey]ValueOperator
+	m map[InstructionKey]ValueOperator
 }
 
 func NewValueSet() *ValueSet {
 	return &ValueSet{
-		m: make(map[instructionKey]ValueOperator),
+		m: make(map[InstructionKey]ValueOperator),
 	}
 }
 
 func (v *ValueSet) Add(id int64, value ValueOperator) {
 	if v.m == nil {
-		v.m = make(map[instructionKey]ValueOperator)
+		v.m = make(map[InstructionKey]ValueOperator)
 	}
 	v.m[scopedInstructionID(value, id)] = value
 }
@@ -25,7 +25,7 @@ func (v *ValueSet) Add(id int64, value ValueOperator) {
 // Has reports whether the raw ID appears in the set in any program.
 func (v *ValueSet) Has(id int64) bool {
 	for key := range v.m {
-		if key.id == id {
+		if key.ID == id {
 			return true
 		}
 	}
@@ -37,15 +37,15 @@ func (v *ValueSet) List() []ValueOperator {
 		return nil
 	}
 
-	keys := make([]instructionKey, 0, len(v.m))
+	keys := make([]InstructionKey, 0, len(v.m))
 	for key := range v.m {
 		keys = append(keys, key)
 	}
-	slices.SortFunc(keys, func(left, right instructionKey) int {
-		if order := cmp.Compare(left.id, right.id); order != 0 {
+	slices.SortFunc(keys, func(left, right InstructionKey) int {
+		if order := cmp.Compare(left.ID, right.ID); order != 0 {
 			return order
 		}
-		return cmp.Compare(left.program, right.program)
+		return cmp.Compare(left.Program, right.Program)
 	})
 	res := make([]ValueOperator, 0, len(keys))
 	for _, key := range keys {
