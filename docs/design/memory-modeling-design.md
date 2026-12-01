@@ -273,7 +273,7 @@ const (
 | `ssa.MarkDeref` | 显式解引用 site |
 | `ssa.MarkPointerLike` | Go 地址表达式丢失指针类型时补 pointer-like |
 
-`__HeapAlloc__<id>` 让程序从数据库重新加载后仍能识别堆分配点；其余内存事实目前是进程内状态。
+`__HeapAlloc__<id>` 是旧数据库的兜底标记。新编译会同时把完整事实写入 `ir_programs.memory_facts` 和 `ir_programs.alias_facts`。
 
 前端标注：
 
@@ -281,6 +281,17 @@ const (
 - `java2ssa`：`new` 的对象占位符 → `MarkHeapAlloc`；构造调用结果通过 `Point` 指向该对象。Java 不写 `__HeapAlloc__` 前缀，避免破坏 verbose name。
 - `go2ssa`：`&T{}` 等地址表达式 → `MarkPointerLike`；`make` → 聚合对象。
 - `lowir2ssa`：`malloc/calloc/realloc` → `MarkHeapAlloc`；`free` → `MarkFree`；参数 → `ObjectParam`；帧槽 → `ObjectStack`；`add/sub` 地址 → `Offset`。
+
+### 4.1 数据库持久化
+
+编译结束前，`Program.ExportMemoryFacts` 序列化两个事实库：
+
+- `memory.Snapshot`：对象、分配、释放、解引用、引用、指针、访问、成员和布局；
+- `alias.Snapshot`：赋值、Phi、成员、偏移、对象和 pointer-like 标记。
+
+`UpdateToDatabaseWithWG` 把两个 JSON 写入 `ir_programs.memory_facts` 和 `ir_programs.alias_facts`。`NewProgramFromDB` 在创建 SSA 程序后调用 `RestoreMemoryFacts`，把快照恢复到进程内事实库。
+
+子程序和应用共享同一个应用级事实库。value ID 在应用编译缓存内唯一，查询可以从一个文件进入另一个文件；数据库只需要保存应用的一份快照。
 
 ## 5. 查询接口
 
@@ -361,8 +372,8 @@ C 的默认零值常量按“与声明 range 相同”识别为零初始化，�
 | Java | 已实现对象身份 | `new` 对象和构造结果有 points-to；字段成员可查询；未初始化读规则可命中 |
 | Go | 已实现对象别名 | `&T{}` 标记为 pointer-like；`p := n` 保留同一对象；切片/映射句柄共享；结构体值保持独立对象 |
 | LowIR | 已实现基础别名 | malloc/free 标注、`p+off` 偏移边、帧槽对象、参数对象和 `p+0` 内存键归一 |
-| C++ | 仅样本 | 无 C++ 前端；7 个 fixture 用于未来验证，不参与规则测试 |
-| Rust | 仅样本 | 无 Rust 前端；9 个 fixture 用于未来验证，不参与规则测试 |
+| C++ | 已实现基础标记 | `new` 标堆对象，`delete` 建带参数的 free 调用，`->` 标解引用；UAF 规则覆盖 use-after-free 和 double-delete |
+| Rust | 已实现基础标记 | `Box::new`/`String::from` 标堆对象，`drop` 标释放，堆值 `let moved = old` 标移动；UAF 规则覆盖 use-after-drop 和 use-after-move |
 
 ## 9. 测试
 
@@ -376,8 +387,10 @@ C 的默认零值常量按“与声明 range 相同”识别为零初始化，�
 | Go | 常量下标 `4` | 越界读、越界写 | 对应 normal 样本 |
 | Java | `*<uninitializedRead()>` | 未初始化读 | normal 未初始化读 |
 | LowIR | `*<memLeak()>` | 堆泄漏 | 已释放的堆对象 |
+| C++ | `*<uaf()>` | use-after-free、double-delete | 全部 normal C++ 样本 |
+| Rust | `*<uaf()>` | use-after-drop、use-after-move | 全部 normal Rust 样本 |
 
-C++/Rust 没有前端，只保留 fixture，不写结构断言测试。
+C++ 和 Rust 也使用 `*<uaf()>`：C++ 覆盖 use-after-free 和 double-delete，Rust 覆盖 use-after-drop 和 use-after-move；两门语言的全部 normal 样本都必须干净。
 
 别名单元测试在 `common/yak/ssa/alias/store_test.go`，覆盖赋值、Phi、引用、字段、索引、偏移、PartialAlias 和未知值。
 
@@ -389,10 +402,10 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ## 10. 已知缺口
 
-- 数据库重新加载后只有 `__HeapAlloc__` 前缀可恢复；alias 边、成员值和访问事实不持久化。
+- 旧数据库没有 `memory_facts`/`alias_facts` 时只能恢复 `__HeapAlloc__` 前缀；新编译会保存完整快照。
+- JSON 快照随 `ir_programs` 行保存，超大程序会增加元数据行大小；后续可拆成独立事实表。
 - 字段偏移来自类型顺序或类成员顺序；二进制恢复的真实偏移尚未写入 `Layout`。
 - 跨过程摘要只覆盖直接参数存储；`memcpy`、间接参数和未知调用仍不定义目标。
-- C++/Rust 没有前端，只有 fixture。
 - C 标量局部变量仍由前端降为零值；只有成员初始化状态接入了 `uninitializedRead()`。
 - 越界访问尚无完整的边界分析；Go 规则只验证下标常量保留。
 - 数组元素宽度和真实索引尚未全部写入 Place；部分 LowIR 路径仍只有常量偏移。
@@ -408,8 +421,8 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ## 12. 后续工作
 
-1. 持久化 alias、成员和访问事实，或在加载时从 IR 重建。
+1. 把 JSON 快照拆成按程序名索引的事实表，降低大程序元数据行大小。
 2. 扩展跨过程摘要到间接参数、返回值、`memcpy` 和未知调用。
 3. 从二进制恢复真实字段偏移和宽度，写入 `memory.Layout`。
-4. 为 C++/Rust 增加前端后再启用规则测试。
+4. 扩展 C++/Rust 的字段、数组和所有权建模。
 5. 增加数组边界和元素宽度分析，把 Go 的越界规则从“常量保留”升级为语义判定。
