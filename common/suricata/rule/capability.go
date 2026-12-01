@@ -146,7 +146,9 @@ func buildKeywordCapabilityRegistry() map[string]KeywordCapability {
 	add(KeywordSupported, "tag", "", "tag")
 	add(KeywordUnsupported, "rule-action", "this rule side effect is not implemented", "filestore")
 	add(KeywordUnsupported, "file-property", "file property and hash matching are not implemented", "file.name", "fileext", "filemd5", "filesha1", "filesha256")
-	add(KeywordUnsupported, "tls-property", "this TLS property is not wired into rule parsing", "tls.cert_chain_len", "tls_cert_chain_len", "tls.cert_expired", "tls_cert_expired", "tls.cert_valid", "tls_cert_valid")
+	add(KeywordSupported, "tls.cert_chain_len", "", "tls.cert_chain_len", "tls_cert_chain_len")
+	add(KeywordSupported, "tls_cert_expired", "", "tls_cert_expired", "tls.cert_expired")
+	add(KeywordSupported, "tls_cert_valid", "", "tls_cert_valid", "tls.cert_valid")
 	add(KeywordUnsupported, "protocol-property", "this application protocol keyword is not implemented", "ssh.protoversion")
 	add(KeywordSupported, "http.accept_lang", "", "http_accept_lang", "http.accept_lang")
 

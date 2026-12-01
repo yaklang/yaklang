@@ -12,16 +12,15 @@ import (
 // udpTupleKey identifies one UDP pseudo-flow independent of packet direction.
 type udpTupleKey struct {
 	Domain pcaputil.CaptureDomain
-	A      string
-	B      string
+	A      netip.AddrPort
+	B      netip.AddrPort
 }
 
 func canonicalUDPTuple(domain pcaputil.CaptureDomain, first, second netip.AddrPort) udpTupleKey {
-	a, b := first.String(), second.String()
-	if a > b {
-		a, b = b, a
+	if first.Compare(second) > 0 {
+		first, second = second, first
 	}
-	return udpTupleKey{Domain: domain, A: a, B: b}
+	return udpTupleKey{Domain: domain, A: first, B: second}
 }
 
 // attachUDPFlow turns a normalized UDP packet into a stable pseudo-flow. The
@@ -64,89 +63,95 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) (InspectionEvent, 
 	domain := eventUDPDomain(event)
 	tuple := canonicalUDPTuple(domain, first, second)
 	now := eventTime(event)
+	nowNano := now.UnixNano()
 
-	e.flowsMu.Lock()
-	key, exists := e.udpIndex[tuple]
-	var flow *flowRuntime
-	if exists {
-		flow = e.flows[key]
-	}
-	if flow == nil && len(e.flows) >= e.maxFlows && !e.nextUDPExpiry.IsZero() && now.After(e.nextUDPExpiry) {
-		e.flowsMu.Unlock()
-		e.cleanupUDPFlows(now)
-		e.flowsMu.Lock()
-		if key, exists = e.udpIndex[tuple]; exists {
-			flow = e.flows[key]
+	for attempt := 0; attempt < 2; attempt++ {
+		e.udpMu.Lock()
+		flow := e.udpIndex[tuple]
+		if flow == nil && e.activeFlows.Load() >= int64(e.maxFlows) && !e.nextUDPExpiry.IsZero() && now.After(e.nextUDPExpiry) {
+			e.udpMu.Unlock()
+			e.cleanupUDPFlows(now)
+			e.udpMu.Lock()
+			flow = e.udpIndex[tuple]
 		}
-	}
-	if flow == nil && len(e.flows) >= e.maxFlows && len(e.udpIndex) > max(1, e.maxFlows/2) {
-		e.flowsMu.Unlock()
-		if e.evictOneUnestablishedUDP() {
-			e.flowsMu.Lock()
-			if key, exists = e.udpIndex[tuple]; exists {
-				flow = e.flows[key]
+		if flow == nil && e.activeFlows.Load() >= int64(e.maxFlows) && len(e.udpIndex) > max(1, e.maxFlows/2) {
+			e.udpMu.Unlock()
+			_ = e.evictOneUnestablishedUDP()
+			e.udpMu.Lock()
+			flow = e.udpIndex[tuple]
+		}
+		if flow == nil {
+			if !e.tryReserveFlowSlot() {
+				e.udpMu.Unlock()
+				return event, true
 			}
-		} else {
-			e.flowsMu.Lock()
-		}
-	}
-	if flow == nil {
-		if len(e.flows) >= e.maxFlows {
-			e.flowsMu.Unlock()
-			return event, true
-		}
-		key = FlowKey{Domain: domain, Generation: e.udpGeneration.Add(1)}
-		flow = &flowRuntime{
-			transport:       uint8(layers.IPProtocolUDP),
-			clientDirection: udpClientDirection(event, udp),
-			roleConfirmed:   true,
-			udpTuple:        tuple,
-			streamCursor:    make(map[ruleDirection]int),
-			snapshot: FlowSnapshot{
-				Key:        key,
-				First:      Endpoint{Address: src, Port: srcPort},
-				Second:     Endpoint{Address: dst, Port: dstPort},
-				IPv4:       ipv4,
-				IPv6:       ipv6,
-				IPProtocol: uint8(layers.IPProtocolUDP),
-			},
-		}
-		e.flows[key] = flow
-		e.udpIndex[tuple] = key
-		e.udpOrder = append(e.udpOrder, key)
-		if len(e.udpOrder) > e.maxFlows*2 {
-			compacted := e.udpOrder[:0]
-			for _, candidate := range e.udpOrder {
-				if _, ok := e.flows[candidate]; ok {
-					compacted = append(compacted, candidate)
+			key := FlowKey{Domain: domain, Generation: e.udpGeneration.Add(1)}
+			flow = &flowRuntime{
+				transport:       uint8(layers.IPProtocolUDP),
+				clientDirection: udpClientDirection(event, udp),
+				roleConfirmed:   true,
+				udpTuple:        tuple,
+				snapshot: FlowSnapshot{
+					Key:        key,
+					First:      Endpoint{Address: src, Port: srcPort},
+					Second:     Endpoint{Address: dst, Port: dstPort},
+					IPv4:       ipv4,
+					IPv6:       ipv6,
+					IPProtocol: uint8(layers.IPProtocolUDP),
+				},
+			}
+			shard := e.shardFor(key)
+			shard.mu.Lock()
+			shard.flows[key] = flow
+			shard.mu.Unlock()
+			e.udpIndex[tuple] = flow
+			e.udpFlows.Add(1)
+			e.udpOrder = append(e.udpOrder, flow)
+			if len(e.udpOrder) > e.maxFlows*2 {
+				compacted := e.udpOrder[:0]
+				for _, candidate := range e.udpOrder {
+					if candidate != nil && e.udpIndex[candidate.udpTuple] == candidate {
+						compacted = append(compacted, candidate)
+					}
 				}
+				e.udpOrder = compacted
 			}
-			e.udpOrder = compacted
 		}
-	}
-	if now.After(flow.lastSeen) {
-		flow.lastSeen = now
-		expiresAt := now.Add(e.udpTimeout)
-		if e.nextUDPExpiry.IsZero() || expiresAt.Before(e.nextUDPExpiry) {
-			e.nextUDPExpiry = expiresAt
+		for {
+			prev := flow.lastSeenUnix.Load()
+			if prev >= nowNano {
+				break
+			}
+			if flow.lastSeenUnix.CompareAndSwap(prev, nowNano) {
+				expiresAt := now.Add(e.udpTimeout)
+				if e.nextUDPExpiry.IsZero() || expiresAt.Before(e.nextUDPExpiry) {
+					e.nextUDPExpiry = expiresAt
+				}
+				break
+			}
 		}
-	}
-	e.flowsMu.Unlock()
+		e.udpMu.Unlock()
 
-	direction := 0
-	if src == flow.snapshot.Second.Address && srcPort == flow.snapshot.Second.Port &&
-		dst == flow.snapshot.First.Address && dstPort == flow.snapshot.First.Port {
-		direction = 1
-	}
-	flow.mu.Lock()
-	if !flow.closed {
-		flow.observeUDP(direction)
-	}
-	flow.mu.Unlock()
+		direction := 0
+		if src == flow.snapshot.Second.Address && srcPort == flow.snapshot.Second.Port &&
+			dst == flow.snapshot.First.Address && dstPort == flow.snapshot.First.Port {
+			direction = 1
+		}
+		flow.mu.Lock()
+		closed := flow.closed
+		if !closed {
+			flow.observeUDP(direction)
+		}
+		flow.mu.Unlock()
+		if closed {
+			continue
+		}
 
-	event.Flow = flow.snapshot
-	event.Direction = direction
-	return event, false
+		event.Flow = flow.snapshot
+		event.Direction = direction
+		return event, false
+	}
+	return event, true
 }
 
 func udpClientDirection(event InspectionEvent, udp *layers.UDP) int {
@@ -170,45 +175,54 @@ func eventUDPDomain(event InspectionEvent) pcaputil.CaptureDomain {
 
 // cleanupUDPFlows removes idle UDP pseudo-flows and their state-store entries.
 func (e *StatefulEngine) cleanupUDPFlows(now time.Time) {
-	cutoff := now.Add(-e.udpTimeout)
-	e.flowsMu.Lock()
+	cutoffNano := now.Add(-e.udpTimeout).UnixNano()
+	e.udpMu.Lock()
 	if e.nextUDPExpiry.IsZero() || !now.After(e.nextUDPExpiry) {
-		e.flowsMu.Unlock()
+		e.udpMu.Unlock()
 		return
 	}
 	e.nextUDPExpiry = time.Time{}
 	var expired []*flowRuntime
-	for _, key := range e.udpIndex {
-		flow := e.flows[key]
-		if flow == nil || flow.lastSeen.IsZero() {
+	for _, flow := range e.udpIndex {
+		if flow == nil {
 			continue
 		}
-		if flow.lastSeen.Before(cutoff) {
+		ls := flow.lastSeenUnix.Load()
+		if ls == 0 {
+			continue
+		}
+		if ls < cutoffNano {
 			expired = append(expired, flow)
 			continue
 		}
-		expiresAt := flow.lastSeen.Add(e.udpTimeout)
+		expiresAt := time.Unix(0, ls).Add(e.udpTimeout)
 		if e.nextUDPExpiry.IsZero() || expiresAt.Before(e.nextUDPExpiry) {
 			e.nextUDPExpiry = expiresAt
 		}
 	}
-	e.flowsMu.Unlock()
+	e.udpMu.Unlock()
 
 	for _, flow := range expired {
 		// Stream inspection and flow closure acquire locks in this order.
-		// Recheck the deadline after taking both locks for retirement.
+		// Recheck the deadline after taking all locks for retirement.
 		flow.mu.Lock()
 		snapshot := flow.snapshot
-		e.flowsMu.Lock()
-		retire := e.flows[snapshot.Key] == flow && flow.lastSeen.Before(cutoff)
+		shard := e.shardFor(snapshot.Key)
+		e.udpMu.Lock()
+		shard.mu.Lock()
+		ls := flow.lastSeenUnix.Load()
+		retire := shard.flows[snapshot.Key] == flow && ls < cutoffNano
 		if retire {
 			flow.closed = true
-			delete(e.flows, snapshot.Key)
-			if e.udpIndex[flow.udpTuple] == snapshot.Key {
+			delete(shard.flows, snapshot.Key)
+			e.activeFlows.Add(-1)
+			if e.udpIndex[flow.udpTuple] == flow {
 				delete(e.udpIndex, flow.udpTuple)
+				e.udpFlows.Add(-1)
 			}
 		}
-		e.flowsMu.Unlock()
+		shard.mu.Unlock()
+		e.udpMu.Unlock()
 		flow.mu.Unlock()
 		if !retire {
 			continue
@@ -224,37 +238,39 @@ func (e *StatefulEngine) cleanupUDPFlows(now time.Time) {
 // UDP scan floods from starving new TCP/UDP sessions.
 func (e *StatefulEngine) evictOneUnestablishedUDP() bool {
 	for attempts := 0; attempts < 16; attempts++ {
-		e.flowsMu.Lock()
-		var victimKey FlowKey
+		e.udpMu.Lock()
 		var victim *flowRuntime
 		for len(e.udpOrder) > 0 {
-			candidateKey := e.udpOrder[0]
+			candidate := e.udpOrder[0]
 			e.udpOrder = e.udpOrder[1:]
-			if f := e.flows[candidateKey]; f != nil {
-				victimKey = candidateKey
-				victim = f
+			if candidate != nil && e.udpIndex[candidate.udpTuple] == candidate {
+				victim = candidate
 				break
 			}
 		}
-		e.flowsMu.Unlock()
+		e.udpMu.Unlock()
 		if victim == nil {
 			return false
 		}
 		victim.mu.Lock()
-		e.flowsMu.Lock()
-		retire := e.flows[victimKey] == victim && victim.transport == uint8(layers.IPProtocolUDP) && !victim.established && !victim.closed
-		var snapshot FlowSnapshot
+		snapshot := victim.snapshot
+		shard := e.shardFor(snapshot.Key)
+		e.udpMu.Lock()
+		shard.mu.Lock()
+		retire := shard.flows[snapshot.Key] == victim && victim.transport == uint8(layers.IPProtocolUDP) && !victim.established && !victim.closed
 		if retire {
 			victim.closed = true
-			snapshot = victim.snapshot
-			delete(e.flows, victimKey)
-			if e.udpIndex[victim.udpTuple] == victimKey {
+			delete(shard.flows, snapshot.Key)
+			e.activeFlows.Add(-1)
+			if e.udpIndex[victim.udpTuple] == victim {
 				delete(e.udpIndex, victim.udpTuple)
+				e.udpFlows.Add(-1)
 			}
-		} else if e.flows[victimKey] == victim && victim.transport == uint8(layers.IPProtocolUDP) && !victim.closed {
-			e.udpOrder = append(e.udpOrder, victimKey)
+		} else if shard.flows[snapshot.Key] == victim && victim.transport == uint8(layers.IPProtocolUDP) && !victim.closed {
+			e.udpOrder = append(e.udpOrder, victim)
 		}
-		e.flowsMu.Unlock()
+		shard.mu.Unlock()
+		e.udpMu.Unlock()
 		victim.mu.Unlock()
 		if retire {
 			if stateKey, err := stateFlowKey(e.epoch, snapshot); err == nil {

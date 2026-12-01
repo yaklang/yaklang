@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
@@ -65,10 +66,84 @@ func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 	if view == ViewNormalizedPacket && p.Rule != nil && p.Rule.Protocol == "tcp" && !p.isHTTP && hasRawContentWindow(p.Rule) {
 		return true
 	}
+	if p.Rule != nil && p.Rule.ContentRuleConfig != nil && (p.Rule.ContentRuleConfig.TLSConfig != nil || p.Rule.ContentRuleConfig.HTTPConfig != nil || rule.UsesHTTPBuffers(p.Rule) || rule.UsesTLSBuffers(p.Rule)) {
+		if p.Flow == nil || (!p.Flow.NoStream && !p.Flow.Stateless) {
+			return view == ViewStream
+		}
+		return view == ViewNormalizedPacket
+	}
 	if hasPayloadRule(p.Rule) || rule.UsesDCERPC(p.Rule) || (p.hasAppLayerCheck && (p.Flow == nil || (!p.Flow.NoStream && !p.Flow.Stateless))) {
 		return view == ViewStream
 	}
 	return view == ViewNormalizedPacket
+}
+
+func (p *CompiledRulePlan) matchFlowMetrics(flow *flowRuntime, ts time.Time) bool {
+	if len(p.FlowAge) == 0 && len(p.FlowPkts) == 0 && len(p.FlowBytes) == 0 {
+		return true
+	}
+	if flow == nil {
+		return false
+	}
+	if len(p.FlowAge) > 0 {
+		ageSecs := 0
+		if !flow.firstSeen.IsZero() && !ts.IsZero() {
+			if diff := ts.Unix() - flow.firstSeen.Unix(); diff > 0 {
+				ageSecs = int(diff)
+			}
+		}
+		for _, metric := range p.FlowAge {
+			if metric == nil || metric.Range == nil || !metric.Range.Match(ageSecs) {
+				return false
+			}
+		}
+	}
+	if len(p.FlowPkts) > 0 && !matchFlowCountMetrics(flow, flow.pktCount, p.FlowPkts) {
+		return false
+	}
+	if len(p.FlowBytes) > 0 && !matchFlowCountMetrics(flow, flow.byteCount, p.FlowBytes) {
+		return false
+	}
+	return true
+}
+
+func matchFlowCountMetrics(flow *flowRuntime, counts [2]uint64, metrics []*rule.StateMetricRule) bool {
+	total := int(counts[0] + counts[1])
+	for _, metric := range metrics {
+		if metric == nil || metric.Range == nil {
+			return false
+		}
+		dir := strings.ToLower(strings.TrimSpace(metric.Direction))
+		switch dir {
+		case "":
+			if !metric.Range.Match(total) {
+				return false
+			}
+		case "toserver", "to_server", "client":
+			if !flow.roleConfirmed || !metric.Range.Match(int(counts[flow.clientDirectionIndex()])) {
+				return false
+			}
+		case "toclient", "to_client", "server":
+			if !flow.roleConfirmed || !metric.Range.Match(int(counts[1-flow.clientDirectionIndex()])) {
+				return false
+			}
+		case "both":
+			if !flow.roleConfirmed {
+				return false
+			}
+			cIdx := flow.clientDirectionIndex()
+			if !metric.Range.Match(int(counts[cIdx])) || !metric.Range.Match(int(counts[1-cIdx])) {
+				return false
+			}
+		case "either":
+			if !metric.Range.Match(int(counts[0])) && !metric.Range.Match(int(counts[1])) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (p *CompiledRulePlan) matchStreamSize(flow *flowRuntime, packetView bool) bool {

@@ -84,10 +84,13 @@ func UsesHTTPBuffers(r *Rule) bool {
 }
 
 // UsesTLSBuffers reports whether the rule selects a TLS certificate, SNI,
-// random or JA3 sticky buffer.
+// random, JA3 sticky buffer or TLS property configuration.
 func UsesTLSBuffers(r *Rule) bool {
 	if r == nil || r.ContentRuleConfig == nil {
 		return false
+	}
+	if r.ContentRuleConfig.TLSConfig != nil {
+		return true
 	}
 	for _, content := range r.ContentRuleConfig.ContentRules {
 		if content != nil && content.Modifier >= modifier.TLSCertSubject && content.Modifier <= modifier.JA3SString {
@@ -333,8 +336,7 @@ func (v *ruleValidator) validateModel() {
 				v.add(ValidationStageModel, "tls.version", "tls.version only supports 1.0, 1.1, 1.2 and 1.3", KeywordUnsupported)
 			}
 		}
-		if config.TLSConfig.CertExpired != nil || config.TLSConfig.CertValid != nil ||
-			config.TLSConfig.Store || config.TLSConfig.CertSubject != "" ||
+		if config.TLSConfig.Store || config.TLSConfig.CertSubject != "" ||
 			config.TLSConfig.CertIssuer != "" || config.TLSConfig.CertSerial != "" ||
 			config.TLSConfig.CertFingerprint != "" || config.TLSConfig.SNI != "" {
 			v.add(ValidationStageModel, "tls-config", "the populated TLSConfig field is not evaluated by the matcher", KeywordUnsupported)
@@ -342,6 +344,9 @@ func (v *ruleValidator) validateModel() {
 	}
 
 	protocol := normalizeKeyword(v.rule.Protocol)
+	if config.TLSConfig != nil && protocol != "tls" && protocol != "tcp" && protocol != "tcp-pkt" {
+		v.add(ValidationStageModel, "tls", "TLS constraints require the tls, tcp or tcp-pkt protocol", KeywordUnsupported)
+	}
 	if (protocol == "tcp-stream" || config.Flow != nil && config.Flow.OnlyStream) && UsesDSize(v.rule) {
 		v.add(ValidationStageModel, "dsize", "packet payload length conflicts with tcp-stream or flow:only_stream", KeywordUnsupported)
 	}
@@ -367,7 +372,7 @@ func (v *ruleValidator) validateModel() {
 	}
 	if config.AppLayerProtocol != "" {
 		switch config.AppLayerProtocol {
-		case "http", "http1", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp":
+		case "http", "http1", "http2", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp", "snmp", "dcerpc":
 		default:
 			v.add(ValidationStageModel, "app-layer-protocol", fmt.Sprintf("app-layer-protocol %q is not supported", config.AppLayerProtocol), KeywordUnsupported)
 		}

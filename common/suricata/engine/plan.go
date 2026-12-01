@@ -19,6 +19,9 @@ type CompiledRulePlan struct {
 	Options    []rule.StateOption
 	Threshold  *rule.ThresholdingConfig
 	StreamSize []*rule.StateMetricRule
+	FlowAge    []*rule.StateMetricRule
+	FlowPkts   []*rule.StateMetricRule
+	FlowBytes  []*rule.StateMetricRule
 	NoAlert    bool
 
 	// Cached protocol/view classifications computed once at compile time so the
@@ -75,10 +78,27 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 			plan.NoAlert = true
 		}
 		if option.Metric != nil {
-			if option.Keyword != "stream_size" {
-				return nil, fmt.Errorf("state option %s is parsed but not executable in M1", option.Keyword)
+			switch option.Keyword {
+			case "stream_size":
+				plan.StreamSize = append(plan.StreamSize, option.Metric)
+			case "flow.age":
+				if strings.TrimSpace(option.Metric.Direction) != "" {
+					return nil, fmt.Errorf("flow.age does not accept a direction %q", option.Metric.Direction)
+				}
+				plan.FlowAge = append(plan.FlowAge, option.Metric)
+			case "flow.pkts":
+				if err := validateFlowMetricDirection(option.Keyword, option.Metric.Direction); err != nil {
+					return nil, err
+				}
+				plan.FlowPkts = append(plan.FlowPkts, option.Metric)
+			case "flow.bytes":
+				if err := validateFlowMetricDirection(option.Keyword, option.Metric.Direction); err != nil {
+					return nil, err
+				}
+				plan.FlowBytes = append(plan.FlowBytes, option.Metric)
+			default:
+				return nil, fmt.Errorf("state option %s is not executable", option.Keyword)
 			}
-			plan.StreamSize = append(plan.StreamSize, option.Metric)
 		}
 		if option.XBits != nil {
 			if err := validateXBitsOption(option.XBits); err != nil {
@@ -93,6 +113,24 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 	}
 	if len(plan.StreamSize) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.StreamSize != nil {
 		plan.StreamSize = append(plan.StreamSize, r.ContentRuleConfig.StreamSize)
+	}
+	if len(plan.FlowAge) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowAge != nil {
+		if strings.TrimSpace(r.ContentRuleConfig.FlowAge.Direction) != "" {
+			return nil, fmt.Errorf("flow.age does not accept a direction %q", r.ContentRuleConfig.FlowAge.Direction)
+		}
+		plan.FlowAge = append(plan.FlowAge, r.ContentRuleConfig.FlowAge)
+	}
+	if len(plan.FlowPkts) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowPkts != nil {
+		if err := validateFlowMetricDirection("flow.pkts", r.ContentRuleConfig.FlowPkts.Direction); err != nil {
+			return nil, err
+		}
+		plan.FlowPkts = append(plan.FlowPkts, r.ContentRuleConfig.FlowPkts)
+	}
+	if len(plan.FlowBytes) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowBytes != nil {
+		if err := validateFlowMetricDirection("flow.bytes", r.ContentRuleConfig.FlowBytes.Direction); err != nil {
+			return nil, err
+		}
+		plan.FlowBytes = append(plan.FlowBytes, r.ContentRuleConfig.FlowBytes)
 	}
 	if err := plan.validateProtocolState(); err != nil {
 		return nil, err
@@ -116,6 +154,15 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 		return matcher.Clone()
 	}
 	return plan, nil
+}
+
+func validateFlowMetricDirection(keyword, dir string) error {
+	switch strings.ToLower(strings.TrimSpace(dir)) {
+	case "", "toserver", "to_server", "client", "toclient", "to_client", "server", "both", "either":
+		return nil
+	default:
+		return fmt.Errorf("invalid %s direction %q", keyword, dir)
+	}
 }
 
 func validateFlowIntOption(option *rule.StateValueOption) error {
@@ -201,6 +248,9 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 		if len(p.StreamSize) > 0 {
 			return fmt.Errorf("stream_size requires a TCP stream")
 		}
+		if len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 {
+			return fmt.Errorf("flow metrics require a TCP/UDP flow for ip rules")
+		}
 		if p.Flow != nil {
 			if p.Flow.OnlyStream || p.Flow.Established || p.Flow.NotEstablished || p.Flow.ToServer || p.Flow.ToClient {
 				return fmt.Errorf("stateful flow tracking for ip rules is not supported")
@@ -215,6 +265,9 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 	case "icmp", "icmpv6":
 		if len(p.StreamSize) > 0 {
 			return fmt.Errorf("stream_size requires a TCP stream")
+		}
+		if len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 {
+			return fmt.Errorf("flow metrics require a TCP/UDP flow for %s rules", protocol)
 		}
 		if p.Flow != nil {
 			if p.Flow.OnlyStream || p.Flow.Established || p.Flow.NotEstablished || p.Flow.ToServer || p.Flow.ToClient {
@@ -248,6 +301,9 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 		if len(p.StreamSize) > 0 {
 			return fmt.Errorf("stream_size requires a TCP stream")
 		}
+		if len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 {
+			return fmt.Errorf("flow metrics require TCP/UDP flow state")
+		}
 		if p.Threshold != nil {
 			return fmt.Errorf("threshold for %s rules requires non-TCP flow state", protocol)
 		}
@@ -263,7 +319,7 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 // stateless reports whether the plan can run without a flowRuntime. Direct
 // MatchPacket/MatchStream calls and packet-view inspection use this gate.
 func (p *CompiledRulePlan) stateless() bool {
-	if p.Threshold != nil || len(p.StreamSize) > 0 || p.Tag != nil {
+	if p.Threshold != nil || len(p.StreamSize) > 0 || len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 || p.Tag != nil {
 		return false
 	}
 	if p.Flow != nil {

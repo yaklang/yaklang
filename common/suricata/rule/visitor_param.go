@@ -592,6 +592,45 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
 			}
 			rule.ContentRuleConfig.TLSConfig.Version = strings.ToLower(strings.TrimSpace(vStr))
+		case "tls.cert_chain_len", "tls_cert_chain_len":
+			trimmed := strings.TrimSpace(vStr)
+			if trimmed == "" {
+				v.Errorf("parse %s: missing numeric range", key)
+				parseError = fmt.Errorf("parse %s: missing numeric range", key)
+				return
+			}
+			nr, err := numrange.ParseNumRange(trimmed)
+			if err != nil {
+				v.Errorf("parse %s %q: %v", key, vStr, err)
+				parseError = fmt.Errorf("parse %s %q: %w", key, vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.TLSConfig == nil {
+				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
+			}
+			rule.ContentRuleConfig.TLSConfig.CertChainLen = nr
+		case "tls_cert_expired", "tls.cert_expired":
+			if strings.TrimSpace(vStr) != "" {
+				v.Errorf("parse %s %q: unexpected argument", key, vStr)
+				parseError = fmt.Errorf("parse %s %q: unexpected argument", key, vStr)
+				return
+			}
+			if rule.ContentRuleConfig.TLSConfig == nil {
+				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
+			}
+			expired := true
+			rule.ContentRuleConfig.TLSConfig.CertExpired = &expired
+		case "tls_cert_valid", "tls.cert_valid":
+			if strings.TrimSpace(vStr) != "" {
+				v.Errorf("parse %s %q: unexpected argument", key, vStr)
+				parseError = fmt.Errorf("parse %s %q: unexpected argument", key, vStr)
+				return
+			}
+			if rule.ContentRuleConfig.TLSConfig == nil {
+				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
+			}
+			valid := true
+			rule.ContentRuleConfig.TLSConfig.CertValid = &valid
 		case "dns.opcode", "dns_opcode":
 			neg, content := mustSoloSingleSetting(ssts)
 			if rule.ContentRuleConfig.DNS == nil {

@@ -45,6 +45,7 @@ type packetSnapshot struct {
 
 type PcapAdapter struct {
 	onEvent              func(InspectionEvent)
+	fastSkipTransaction  func(*pcaputil.ProtocolEvent) bool
 	maxJoin              int
 	physicalMetadataOnly bool
 
@@ -122,7 +123,6 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 		// Failed TCP headers cannot reach the flow callback.
 		return
 	}
-	snapshot := ownPacket(packet)
 	refs := pcaputil.CapturePacketReferences(packet)
 	if len(refs) == 0 {
 		ref := pcaputil.CapturePacketEvidence(packet)
@@ -131,6 +131,7 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 		}
 	}
 	if tcp {
+		snapshot := ownPacket(packet)
 		for _, ref := range refs {
 			a.remember(ref, snapshot)
 		}
@@ -140,12 +141,17 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 	if meta := packet.Metadata(); meta != nil {
 		ts = meta.Timestamp
 	}
+	// Non-TCP normalized packets are dispatched synchronously and never
+	// retained in the adapter's join/flow tables, so decoding with NoCopy over
+	// packet.Data() avoids heap byte cloning while ensuring upper layers (DNS)
+	// are decoded.
+	owned := decodePacketNoCopy(packet, packet.Data())
 	a.onEvent(InspectionEvent{
 		View:       ViewNormalizedPacket,
 		Timestamp:  ts,
-		Packet:     snapshot.packet,
-		PacketData: snapshot.data,
-		References: append([]pcaputil.PacketReference(nil), refs...),
+		Packet:     owned,
+		PacketData: packet.Data(),
+		References: refs,
 	})
 }
 
@@ -203,7 +209,8 @@ func (a *PcapAdapter) onFlowPacket(flow *pcaputil.TrafficFlow, conn *pcaputil.Tr
 	} else {
 		a.joinMu.Lock()
 		if headers, active := a.flowPacket[event.Flow.Key]; active {
-			headers[event.Direction] = packetSnapshot{packet: event.Packet, data: append([]byte(nil), event.PacketData...)}
+			// event.PacketData originates from ownPacket's freshly owned slice.
+			headers[event.Direction] = packetSnapshot{packet: event.Packet, data: event.PacketData}
 			a.flowPacket[event.Flow.Key] = headers
 		}
 		a.joinMu.Unlock()
@@ -227,7 +234,7 @@ func (a *PcapAdapter) onStreamFrame(flow *pcaputil.TrafficFlow, conn *pcaputil.T
 		Flow:       flowSnapshot,
 		Direction:  direction,
 		Packet:     header.packet,
-		PacketData: append([]byte(nil), header.data...),
+		PacketData: header.data,
 		Payload:    append([]byte(nil), frame.Payload...),
 		Sequence:   frame.Seq,
 		References: frame.PacketReferences(),
@@ -251,16 +258,21 @@ func (a *PcapAdapter) onProtocolEvent(event *pcaputil.ProtocolEvent) {
 		return
 	}
 	a.counters.transactions.Add(1)
+	if a.fastSkipTransaction != nil && a.fastSkipTransaction(event) {
+		return
+	}
+	rawCopy := append([]byte(nil), event.Raw...)
+	refsCopy := append([]pcaputil.PacketReference(nil), event.SourceBytes.PacketRefs...)
 	owned := *event
-	owned.Raw = append([]byte(nil), event.Raw...)
-	owned.SourceBytes.PacketRefs = append([]pcaputil.PacketReference(nil), event.SourceBytes.PacketRefs...)
+	owned.Raw = rawCopy
+	owned.SourceBytes.PacketRefs = refsCopy
 	a.onEvent(InspectionEvent{
 		View:       ViewTransaction,
 		Timestamp:  event.Timestamp,
 		Flow:       FlowSnapshot{Key: FlowKey{Domain: event.Domain, Generation: event.TCPFlowID}},
 		Direction:  event.Direction,
-		Payload:    append([]byte(nil), event.Raw...),
-		References: append([]pcaputil.PacketReference(nil), event.SourceBytes.PacketRefs...),
+		Payload:    rawCopy,
+		References: refsCopy,
 		Protocol:   &owned,
 	})
 }
@@ -309,6 +321,10 @@ func ownPacket(packet gopacket.Packet) packetSnapshot {
 		return packetSnapshot{}
 	}
 	data := append([]byte(nil), packet.Data()...)
+	return packetSnapshot{packet: decodePacketNoCopy(packet, data), data: data}
+}
+
+func decodePacketNoCopy(packet gopacket.Packet, data []byte) gopacket.Packet {
 	decoder := gopacket.Decoder(layers.LayerTypeEthernet)
 	if link := packet.LinkLayer(); link != nil {
 		decoder = link.LayerType()
@@ -318,11 +334,11 @@ func ownPacket(packet gopacket.Packet) packetSnapshot {
 	} else if network := packet.NetworkLayer(); network != nil {
 		decoder = network.LayerType()
 	}
-	owned := gopacket.NewPacket(data, decoder, gopacket.Default)
+	owned := gopacket.NewPacket(data, decoder, gopacket.NoCopy)
 	if packet.Metadata() != nil && owned.Metadata() != nil {
 		owned.Metadata().CaptureInfo = packet.Metadata().CaptureInfo
 	}
-	return packetSnapshot{packet: owned, data: data}
+	return owned
 }
 
 func snapshotFlow(flow *pcaputil.TrafficFlow) FlowSnapshot {

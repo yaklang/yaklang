@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/suricata/state"
+	"golang.org/x/net/http2/hpack"
 )
 
 func TestLateEventCannotReviveClosedGeneration(t *testing.T) {
@@ -182,9 +184,9 @@ func TestStreamLimitReleasesOnlyTheAffectedDirection(t *testing.T) {
 	runtime := engine.flow(flow.Key, false)
 	require.Empty(t, runtime.stream[0])
 	require.Equal(t, []byte{1, 2, 3, 11}, runtime.stream[1])
-	require.EqualValues(t, 4, engine.streamBytes)
+	require.EqualValues(t, 4, engine.streamBytes.Load())
 	engine.Handle(InspectionEvent{View: ViewFlowClosed, Flow: flow})
-	require.Zero(t, engine.streamBytes)
+	require.Zero(t, engine.streamBytes.Load())
 }
 
 func TestAdapterJoinOrderCompactsAfterSuccessfulJoins(t *testing.T) {
@@ -1063,4 +1065,174 @@ alert tcp any any -> any 9090 (flow:established,to_server; stream_size:client,>=
 		9915412: 1,
 		9915413: 1,
 	}, counts)
+}
+
+func TestSOCKS5TunnelFlowMetricsAndPaddedHTTP2PrefilterEquivalence(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert tls any any -> any 1080 (flow:established,to_server; app-layer-protocol:tls; tls.sni; content:"socks-tls.example.test"; sid:9915501; rev:1;)
+alert http any any -> any 1080 (flow:established,to_server; app-layer-protocol:http; http.host; content:"socks-http.example.test"; http.uri; content:"/inner"; sid:9915502; rev:1;)
+alert http any any -> any 8480 (flow:established,to_server; http.uri; content:"/h2-padded"; http.header; content:"x-pad: yes"; http.request_body; content:"h2body"; sid:9915503; rev:1;)
+alert tcp any any -> any 9095 (flow:established,to_server; flow.age:>=5; flow.pkts:toserver,3; flow.bytes:toserver,180; content:"AGE-OK"; sid:9915504; rev:1;)
+`)
+	require.NoError(t, err)
+
+	// Build minimal TLS ClientHello with SNI socks-tls.example.test.
+	sniHost := []byte("socks-tls.example.test")
+	sniExt := make([]byte, 9+len(sniHost))
+	binary.BigEndian.PutUint16(sniExt[2:4], uint16(5+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[4:6], uint16(3+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[7:9], uint16(len(sniHost)))
+	copy(sniExt[9:], sniHost)
+	chBody := make([]byte, 45+len(sniExt))
+	binary.BigEndian.PutUint16(chBody[0:2], 0x0303)
+	binary.BigEndian.PutUint16(chBody[35:37], 2)
+	binary.BigEndian.PutUint16(chBody[37:39], 0x1301)
+	chBody[39] = 1
+	binary.BigEndian.PutUint16(chBody[41:43], uint16(len(sniExt)))
+	copy(chBody[43:], sniExt)
+	hs := append([]byte{1, byte(len(chBody) >> 16), byte(len(chBody) >> 8), byte(len(chBody))}, chBody...)
+	tlsCH := append([]byte{22, 0x03, 0x01, byte(len(hs) >> 8), byte(len(hs))}, hs...)
+
+	// Build padded + priority HTTP/2 HEADERS + CONTINUATION + padded DATA.
+	var hdrBuf bytes.Buffer
+	enc := hpack.NewEncoder(&hdrBuf)
+	for _, kv := range [][2]string{
+		{":method", "POST"},
+		{":scheme", "http"},
+		{":authority", "h2.example.test"},
+		{":path", "/h2-padded"},
+		{"x-pad", "yes"},
+	} {
+		require.NoError(t, enc.WriteField(hpack.HeaderField{Name: kv[0], Value: kv[1]}))
+	}
+	hpackBytes := hdrBuf.Bytes()
+	splitAt := len(hpackBytes) / 2
+	// HEADERS with PADDED(0x08)|PRIORITY(0x20), padLen=2, 5B priority, first half, 2B padding
+	h1Payload := append([]byte{2, 0, 0, 0, 1, 15}, hpackBytes[:splitAt]...)
+	h1Payload = append(h1Payload, 0, 0)
+	h1Frame := make([]byte, 9+len(h1Payload))
+	h1Frame[0], h1Frame[1], h1Frame[2] = byte(len(h1Payload)>>16), byte(len(h1Payload)>>8), byte(len(h1Payload))
+	h1Frame[3], h1Frame[4] = 1, 0x28
+	binary.BigEndian.PutUint32(h1Frame[5:9], 1)
+	copy(h1Frame[9:], h1Payload)
+	// CONTINUATION with END_HEADERS(0x04)
+	contPayload := hpackBytes[splitAt:]
+	contFrame := make([]byte, 9+len(contPayload))
+	contFrame[0], contFrame[1], contFrame[2] = byte(len(contPayload)>>16), byte(len(contPayload)>>8), byte(len(contPayload))
+	contFrame[3], contFrame[4] = 9, 0x04
+	binary.BigEndian.PutUint32(contFrame[5:9], 1)
+	copy(contFrame[9:], contPayload)
+	// Padded DATA with END_STREAM(0x01)|PADDED(0x08), padLen=1
+	dataPayload := append(append([]byte{1}, []byte("h2body")...), 0xaa)
+	dataFrame := make([]byte, 9+len(dataPayload))
+	dataFrame[0], dataFrame[1], dataFrame[2] = byte(len(dataPayload)>>16), byte(len(dataPayload)>>8), byte(len(dataPayload))
+	dataFrame[3], dataFrame[4] = 0, 0x09
+	binary.BigEndian.PutUint32(dataFrame[5:9], 1)
+	copy(dataFrame[9:], dataPayload)
+
+	socksCliGreeting := []byte{0x05, 0x01, 0x00}
+	socksSrvChoice := []byte{0x05, 0x00}
+	socksCliConnect := []byte{0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb}
+	socksSrvReply := []byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
+
+	runReplay := func(disablePrefilter bool) map[int]int {
+		var mu sync.Mutex
+		counts := map[int]int{}
+		eng, err := NewStatefulEngine(rules, Config{
+			DisablePrefilter: disablePrefilter,
+			OnAlert: func(a Alert) {
+				mu.Lock()
+				counts[a.Rule.Sid]++
+				mu.Unlock()
+			},
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+
+		adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+		require.NoError(t, err)
+		analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+		require.NoError(t, err)
+		base := time.Unix(1700040000, 0)
+
+		// Flow 1: SOCKS5 -> inner TLS
+		cSeq, sSeq := uint32(11), uint32(21)
+		feedTCP(t, analyzer, base, 46800, 1080, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(time.Millisecond), 1080, 46800, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46800, 1080, cSeq, sSeq, "ack", nil)
+		for _, seg := range []struct {
+			c2s  bool
+			data []byte
+		}{
+			{true, socksCliGreeting},
+			{false, socksSrvChoice},
+			{true, socksCliConnect},
+			{false, socksSrvReply},
+			{true, tlsCH},
+		} {
+			if seg.c2s {
+				feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46800, 1080, cSeq, sSeq, "ack,psh", seg.data)
+				cSeq += uint32(len(seg.data))
+			} else {
+				feedTCP(t, analyzer, base.Add(4*time.Millisecond), 1080, 46800, sSeq, cSeq, "ack,psh", seg.data)
+				sSeq += uint32(len(seg.data))
+			}
+		}
+
+		// Flow 2: SOCKS5 -> inner HTTP/1.1
+		cSeq, sSeq = 11, 21
+		feedTCP(t, analyzer, base.Add(10*time.Millisecond), 46801, 1080, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(11*time.Millisecond), 1080, 46801, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(12*time.Millisecond), 46801, 1080, cSeq, sSeq, "ack", nil)
+		httpReq := []byte("GET /inner HTTP/1.1\r\nHost: socks-http.example.test\r\n\r\n")
+		for _, seg := range []struct {
+			c2s  bool
+			data []byte
+		}{
+			{true, socksCliGreeting},
+			{false, socksSrvChoice},
+			{true, socksCliConnect},
+			{false, socksSrvReply},
+			{true, httpReq},
+		} {
+			if seg.c2s {
+				feedTCP(t, analyzer, base.Add(13*time.Millisecond), 46801, 1080, cSeq, sSeq, "ack,psh", seg.data)
+				cSeq += uint32(len(seg.data))
+			} else {
+				feedTCP(t, analyzer, base.Add(14*time.Millisecond), 1080, 46801, sSeq, cSeq, "ack,psh", seg.data)
+				sSeq += uint32(len(seg.data))
+			}
+		}
+
+		// Flow 3: Split padded/continuation HTTP/2 h2c
+		cSeq, sSeq = 11, 21
+		feedTCP(t, analyzer, base.Add(20*time.Millisecond), 46802, 8480, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(21*time.Millisecond), 8480, 46802, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(22*time.Millisecond), 46802, 8480, cSeq, sSeq, "ack", nil)
+		var h2Stream []byte
+		h2Stream = append(h2Stream, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")...)
+		h2Stream = append(h2Stream, make([]byte, 9)...)
+		h2Stream[len("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")+3] = 4
+		h2Stream = append(h2Stream, h1Frame...)
+		h2Stream = append(h2Stream, contFrame...)
+		h2Stream = append(h2Stream, dataFrame...)
+		feedTCP(t, analyzer, base.Add(23*time.Millisecond), 46802, 8480, cSeq, sSeq, "ack,psh", h2Stream)
+
+		// Flow 4: flow.age >= 5 + flow.pkts + flow.bytes
+		cSeq, sSeq = 11, 21
+		feedTCP(t, analyzer, base.Add(30*time.Millisecond), 46803, 9095, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(31*time.Millisecond), 9095, 46803, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(32*time.Millisecond), 46803, 9095, cSeq, sSeq, "ack", nil)
+		agePayload := []byte("AGE-OK")
+		feedTCP(t, analyzer, base.Add(6*time.Second), 46803, 9095, cSeq, sSeq, "ack,psh", agePayload)
+
+		require.NoError(t, analyzer.Close())
+		mu.Lock()
+		defer mu.Unlock()
+		return counts
+	}
+
+	want := map[int]int{9915501: 1, 9915502: 1, 9915503: 1, 9915504: 1}
+	require.Equal(t, want, runReplay(false))
+	require.Equal(t, want, runReplay(true))
 }

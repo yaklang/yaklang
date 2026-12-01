@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
@@ -75,6 +76,24 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 	// The engine accounts for physical events by timestamp. Its rules use
 	// decoded packet and stream views.
 	adapter.physicalMetadataOnly = true
+	adapter.fastSkipTransaction = func(ev *pcaputil.ProtocolEvent) bool {
+		if e.closed.Load() {
+			return true
+		}
+		if e.disablePrefilter || ev == nil || ev.Status != "decoded" || ev.Completeness == "incomplete" || ev.Error != "" || ev.Protocol == "dcerpc" {
+			return false
+		}
+		ts := ev.Timestamp
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		if e.events.Add(1)%1024 == 0 {
+			e.cleanupUDPFlows(ts)
+			_, _ = e.store.Cleanup(ts)
+		}
+		e.transactions.Add(1)
+		return true
+	}
 	parts := adapter.Options()
 	option := func(config *pcaputil.CaptureConfig) error {
 		for _, part := range parts {

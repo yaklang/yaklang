@@ -454,6 +454,9 @@ func matchMutex(c *matchContext) error {
 		}
 		if rule.UsesTLSBuffers(c.Rule) {
 			c.Attach(ipMatcher, ipCfgMatch, portMatcher, tlsParser)
+			if c.Rule.ContentRuleConfig != nil && c.Rule.ContentRuleConfig.TLSConfig != nil {
+				c.Attach(tlsMatcher)
+			}
 			c.Attach(tcpCfgMatch)
 			if err := attachFastPattern(c); err != nil {
 				return err

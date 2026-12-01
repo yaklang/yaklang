@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/andybalholm/brotli"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 )
@@ -245,6 +246,39 @@ func TestHTTPCLTEBodyChainedEncodingAndResponseStart(t *testing.T) {
 		parsed := ParseHTTPStream(nil, respRaw)
 		require.NotNil(t, parsed)
 		require.Equal(t, []byte("HTTP/1.1 200 OK\r\nServer: test\r\nContent-Length: 2\r\n\r\n"), parsed.Get(modifier.HTTPStart))
+	})
+
+	t.Run("response-brotli-and-chained-gzip-br", func(t *testing.T) {
+		var brBuf bytes.Buffer
+		bw := brotli.NewWriter(&brBuf)
+		_, err := bw.Write([]byte("BROTLI_SECRET_PAYLOAD"))
+		require.NoError(t, err)
+		require.NoError(t, bw.Close())
+
+		resp := append([]byte(fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: %d\r\n\r\n", brBuf.Len())), brBuf.Bytes()...)
+		parsed := ParseHTTPStream(nil, resp)
+		require.NotNil(t, parsed)
+		require.Equal(t, []byte("BROTLI_SECRET_PAYLOAD"), parsed.Get(modifier.HTTPResponseBody))
+		require.Equal(t, []byte("BROTLI_SECRET_PAYLOAD"), parsed.Get(modifier.FileData))
+		require.True(t, parsed.WasDecompressed())
+
+		var gzBuf bytes.Buffer
+		gw := gzip.NewWriter(&gzBuf)
+		_, err = gw.Write(brBuf.Bytes())
+		require.NoError(t, err)
+		require.NoError(t, gw.Close())
+
+		chained := append([]byte(fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Encoding: br, gzip\r\nContent-Length: %d\r\n\r\n", gzBuf.Len())), gzBuf.Bytes()...)
+		parsedChained := ParseHTTPStream(nil, chained)
+		require.NotNil(t, parsedChained)
+		require.Equal(t, []byte("BROTLI_SECRET_PAYLOAD"), parsedChained.Get(modifier.HTTPResponseBody))
+		require.True(t, parsedChained.WasDecompressed())
+
+		malformed := []byte("HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 5\r\n\r\n\xff\xfe\xfd\xfc\xfb")
+		parsedMalformed := ParseHTTPStream(nil, malformed)
+		require.NotNil(t, parsedMalformed)
+		require.False(t, parsedMalformed.WasDecompressed())
+		require.Equal(t, []byte("\xff\xfe\xfd\xfc\xfb"), parsedMalformed.Get(modifier.HTTPResponseBody))
 	})
 }
 
