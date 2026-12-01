@@ -16,6 +16,11 @@ import (
 // a boundary property, not a decode failure: the region was cut mid-instruction.
 var errIncompleteInstruction = errors.New("instruction is cut by the end of the region")
 
+// errInvalidEncoding marks bytes that cannot begin an instruction in this mode.
+// Data tables and padding produce these patterns; a valid instruction the
+// decoder does not know must keep its decode error.
+var errInvalidEncoding = errors.New("not a valid instruction encoding in this mode")
+
 type block struct {
 	start        uint64
 	instructions []instruction
@@ -60,6 +65,18 @@ func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*co
 		return nil, err
 	}
 	if len(prog.decoded) == 0 {
+		for _, item := range diagnostics.items {
+			if item.Code == "data-in-code" {
+				ir, err := liftFunctions(ctx, profile, request.Target, nil, nil, prog, request, diagnostics)
+				if err != nil {
+					return nil, err
+				}
+				return &core.ParseResult{
+					IR:          ir,
+					Diagnostics: diagnostics.finish(),
+				}, nil
+			}
+		}
 		message := fmt.Sprintf("%s: no instruction decoded at 0x%x", profile.Name, request.Address)
 		if len(diagnostics.items) > 0 {
 			message += ": " + diagnostics.items[0].Message
@@ -502,6 +519,10 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 					break
 				}
 				ins, size, err := decodeInstruction(profile, code, cur)
+				if errors.Is(err, errInvalidEncoding) {
+					diagnostics.add("data-in-code", fmt.Sprintf("bytes at 0x%x are not a valid %s instruction; treated as data", cur, profile.Name))
+					break
+				}
 				if errors.Is(err, errIncompleteInstruction) {
 					// The region ends inside an instruction. The bytes belong to the
 					// boundary's tail, not to a broken opcode, so the decode stops
@@ -690,8 +711,16 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 		}
 		return instruction{address: address, size: 5, endbr: name}, 5, nil
 	}
+	if profile.Mode == 32 && code[0] == 0x82 {
+		if encoding := legacyGroup1Byte(profile, code, 1, 0); encoding != nil {
+			return instruction{address: address, size: encoding.size, vector: encoding}, encoding.size, nil
+		}
+	}
 	if encoding := legacyOpaque(profile, code); encoding != nil {
 		return instruction{address: address, size: encoding.size, vector: encoding}, encoding.size, nil
+	}
+	if profile.Mode == 32 && len(code) >= 1 && code[0] == 0xd6 {
+		return instruction{address: address, size: 1, vector: &vectorEncoding{size: 1, name: "salc", width: 8}}, 1, nil
 	}
 	if encoding := xopOpaque(profile, code); encoding != nil {
 		return instruction{address: address, size: encoding.size, vector: encoding}, encoding.size, nil
@@ -712,6 +741,9 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 		if testInst, ok := decodeTestAlias(profile.Mode, code); ok {
 			return instruction{address: address, size: testInst.Len, inst: testInst}, testInst.Len, nil
 		}
+		if invalidEncoding(profile, code) {
+			return instruction{}, 0, errInvalidEncoding
+		}
 		return instruction{}, 0, err
 	}
 	if inst.Len <= 0 || inst.Len > len(code) {
@@ -723,6 +755,9 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 		// at 15 bytes, so a shorter slice means the region ends here.
 		if len(code) < 15 {
 			return instruction{}, 0, errIncompleteInstruction
+		}
+		if invalidEncoding(profile, code) {
+			return instruction{}, 0, errInvalidEncoding
 		}
 		return instruction{}, 0, fmt.Errorf("unknown opcode at byte 0x%02x", code[0])
 	}
@@ -793,6 +828,38 @@ func decodeTestAlias(mode int, code []byte) (x86asm.Inst, bool) {
 		return x86asm.Inst{}, false
 	}
 	return inst, true
+}
+
+// invalidEncoding reports byte patterns that are architecturally invalid in the
+// active mode instead of merely unsupported. A data table commonly contains
+// these, and a valid instruction stream cannot.
+func invalidEncoding(profile Profile, code []byte) bool {
+	if len(code) == 0 {
+		return false
+	}
+	switch profile.Mode {
+	case 64:
+		switch code[0] {
+		case 0x06, 0x07, 0x0e, 0x16, 0x17, 0x1e, 0x1f, 0x27, 0x2f, 0x37, 0x3f,
+			0x60, 0x61, 0x82, 0x9a, 0xce, 0xd4, 0xd5, 0xd6, 0xea:
+			return true
+		}
+		if (code[0] == 0xfe || code[0] == 0xff) && len(code) >= 2 && code[1]>>3&0x07 == 7 {
+			return true
+		}
+	}
+	if (code[0] == 0x8c || code[0] == 0x8e) && len(code) >= 2 && code[1]>>3&0x07 == 7 {
+		// MOV to/from a segment register has no register 7.
+		return true
+	}
+	if (code[0] == 0xc6 || code[0] == 0xc7) && len(code) >= 2 {
+		// The MOV group has only /0; /7 is XABORT and XBEGIN, and /1../6
+		// are architecturally invalid.
+		if reg := code[1] >> 3 & 0x07; reg >= 1 && reg <= 6 {
+			return true
+		}
+	}
+	return false
 }
 
 type function struct {

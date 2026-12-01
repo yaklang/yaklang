@@ -192,3 +192,34 @@ func TestPadlockLengths(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitorxAndRdpid(t *testing.T) {
+	profile := Profile{Name: "amd64", Mode: 64, Bits: 64}
+	for _, tc := range []struct {
+		code []byte
+		name string
+		size int
+	}{
+		{[]byte{0x0f, 0x01, 0xfa}, "monitorx", 3},
+		{[]byte{0x0f, 0x01, 0xfb}, "mwaitx", 3},
+		{[]byte{0x0f, 0x01, 0xfc}, "clzero", 3},
+		{[]byte{0xf3, 0x48, 0x0f, 0xc7, 0xf9}, "rdpid", 5},
+	} {
+		instruction, size, err := decodeInstruction(profile, tc.code, 0x1000)
+		if err != nil || instruction.vector == nil || instruction.vector.name != tc.name || size != tc.size {
+			t.Fatalf("%s: vector=%+v size=%d err=%v", tc.name, instruction.vector, size, err)
+		}
+	}
+}
+
+func TestSalcAndGroup1AliasIn32Bit(t *testing.T) {
+	profile := Profile{Name: "386", Mode: 32, Bits: 32}
+	salc, size, err := decodeInstruction(profile, []byte{0xd6}, 0x1000)
+	if err != nil || size != 1 || salc.vector == nil || salc.vector.name != "salc" {
+		t.Fatalf("salc: vector=%+v size=%d err=%v", salc.vector, size, err)
+	}
+	alias, size, err := decodeInstruction(profile, []byte{0x82, 0xc0, 0x01}, 0x1000)
+	if err != nil || size != 3 || alias.vector == nil || alias.vector.name != "add" {
+		t.Fatalf("82 alias: vector=%+v size=%d err=%v", alias.vector, size, err)
+	}
+}
