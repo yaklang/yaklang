@@ -27,14 +27,16 @@ func canonicalUDPTuple(domain pcaputil.CaptureDomain, first, second netip.AddrPo
 // attachUDPFlow turns a normalized UDP packet into a stable pseudo-flow. The
 // first observed endpoint pair defines packet direction; DNS QR identifies the
 // semantic client direction, while other UDP traffic keeps the first-packet
-// fallback. Reverse packets reuse the same FlowKey and set direction 1.
-func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) InspectionEvent {
+// fallback. Reverse packets reuse the same FlowKey and set direction 1. It
+// reports true when the flow table capacity was reached and a new UDP flow
+// could not be tracked.
+func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) (InspectionEvent, bool) {
 	if event.View != ViewNormalizedPacket || event.Packet == nil || event.Flow.Key.Generation != 0 {
-		return event
+		return event, false
 	}
 	udp, ok := event.Packet.Layer(layers.LayerTypeUDP).(*layers.UDP)
 	if !ok {
-		return event
+		return event, false
 	}
 
 	var src, dst netip.Addr
@@ -49,11 +51,11 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) InspectionEvent {
 		dst, _ = netip.AddrFromSlice(network.DstIP)
 		ipv6 = true
 	default:
-		return event
+		return event, false
 	}
 	src, dst = src.Unmap(), dst.Unmap()
 	if !src.IsValid() || !dst.IsValid() {
-		return event
+		return event, false
 	}
 
 	srcPort, dstPort := uint16(udp.SrcPort), uint16(udp.DstPort)
@@ -72,7 +74,7 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) InspectionEvent {
 	if flow == nil {
 		if len(e.flows) >= e.maxFlows {
 			e.flowsMu.Unlock()
-			return event
+			return event, true
 		}
 		key = FlowKey{Domain: domain, Generation: e.udpGeneration.Add(1)}
 		flow = &flowRuntime{
@@ -115,7 +117,7 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) InspectionEvent {
 
 	event.Flow = flow.snapshot
 	event.Direction = direction
-	return event
+	return event, false
 }
 
 func udpClientDirection(event InspectionEvent, udp *layers.UDP) int {

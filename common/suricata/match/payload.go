@@ -55,9 +55,14 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 	matchDataAtAfterByteOps := len(byteOps) > 0 && isVariableIsDataAt(r.IsDataAt)
 
 	return func(c *matchContext) (handlerErr error) {
+		rawBytes := r.RawBytes || (r.PCREParsed != nil && r.PCREParsed.RawBytes())
 		buffer := c.GetBuffer(mdf)
 		if r.RawBytes && c.PK != nil {
 			buffer = c.PK.Data()
+		}
+		if mdf != modifier.Default && !rawBytes && buffer == nil {
+			c.Reject()
+			return nil
 		}
 		buffer = applyBufferTransforms(buffer, r.Transforms, r.DotPrefix)
 		if matchDataAtAfterContent || len(byteOps) > 0 || base64Spec != nil {
@@ -99,8 +104,10 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 		}
 		if dsizeRange != nil {
 			packetPayload := c.GetBuffer(modifier.Default)
-			if transportLayer := c.PK.TransportLayer(); transportLayer != nil {
-				packetPayload = transportLayer.LayerPayload()
+			if c.PK != nil {
+				if transportLayer := c.PK.TransportLayer(); transportLayer != nil {
+					packetPayload = transportLayer.LayerPayload()
+				}
 			}
 			if !c.Must(dsizeRange.Match(len(packetPayload))) {
 				return nil

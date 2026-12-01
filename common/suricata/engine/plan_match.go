@@ -208,6 +208,9 @@ func matchFlow(config *rule.FlowRule, flow *flowRuntime, direction int) bool {
 	if config == nil {
 		return true
 	}
+	if flow == nil {
+		return !config.Established && !config.NotEstablished && !config.ToServer && !config.ToClient && !config.OnlyStream
+	}
 	if config.Established && !flow.established {
 		return false
 	}

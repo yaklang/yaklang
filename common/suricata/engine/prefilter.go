@@ -273,6 +273,7 @@ type bufferGroup struct {
 
 type httpStreamLane struct {
 	hasPlans       bool
+	planCount      int
 	reqBuffers     []bufferGroup
 	respBuffers    []bufferGroup
 	sharedBuffers  []bufferGroup
@@ -558,6 +559,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			switch {
 			case plan.isHTTP:
 				pf.streamHTTP.hasPlans = true
+				pf.streamHTTP.planCount++
 				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, httpAllowedBuffers, false); ok {
 					getBuilder(httpBuilders, mod).add(expr, flags, isRegex, idx)
 				} else {
@@ -928,6 +930,64 @@ func (pf *enginePrefilter) addFiltered(collector *candidateCollector, indices []
 	}
 }
 
+func (pf *enginePrefilter) collectHTTPStream(
+	collector *candidateCollector,
+	pk gopacket.Packet,
+	meta packetHeaderMeta,
+	httpPayload []byte,
+) *match.HTTPBufferProvider {
+	if !pf.streamHTTP.hasPlans || len(httpPayload) == 0 {
+		return nil
+	}
+	sharedHTTP := match.ParseHTTPStream(pk, httpPayload)
+	if sharedHTTP == nil {
+		return nil
+	}
+	if sharedHTTP.IsRequest() {
+		for _, bg := range pf.streamHTTP.reqBuffers {
+			if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+		}
+		if pf.streamHTTP.reqHeaderLines != nil {
+			for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPRequestHeader) {
+				pf.streamHTTP.reqHeaderLines.scan(line, collector)
+			}
+		}
+		pf.addFiltered(collector, pf.streamHTTP.alwaysReq, meta)
+	} else if sharedHTTP.IsResponse() {
+		for _, bg := range pf.streamHTTP.respBuffers {
+			if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+		}
+		if pf.streamHTTP.resHeaderLines != nil {
+			for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPResponseHeader) {
+				pf.streamHTTP.resHeaderLines.scan(line, collector)
+			}
+		}
+		pf.addFiltered(collector, pf.streamHTTP.alwaysResp, meta)
+	}
+	for _, bg := range pf.streamHTTP.sharedBuffers {
+		if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+			bg.group.scan(buf, collector)
+		}
+	}
+	pf.addFiltered(collector, pf.streamHTTP.alwaysBoth, meta)
+	return sharedHTTP
+}
+
+// collectHTTPStreamCandidates scans only the HTTP stream lane for additional
+// coalesced HTTP transactions in the same TCP stream event.
+func (pf *enginePrefilter) collectHTTPStreamCandidates(
+	collector *candidateCollector,
+	pk gopacket.Packet,
+	meta packetHeaderMeta,
+	httpPayload []byte,
+) *match.HTTPBufferProvider {
+	return pf.collectHTTPStream(collector, pk, meta, httpPayload)
+}
+
 // collectStreamCandidates runs fast-fail checks, Parse-Once HTTP/TLS parsing,
 // and unified minirehs prefilter scans, returning candidate plan indices in
 // strictly ascending order along with any shared HTTP/TLS providers.
@@ -938,6 +998,8 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	direction int,
 	streamPayload []byte,
 	httpPayload []byte,
+	httpHasTrailing bool,
+	httpLooksLike bool,
 ) (*match.HTTPBufferProvider, *match.TLSBufferProvider, packetHeaderMeta, bool, bool) {
 	if pk == nil {
 		collector.addSlice(pf.allStreamPlans)
@@ -947,44 +1009,13 @@ func (pf *enginePrefilter) collectStreamCandidates(
 
 	var sharedHTTP *match.HTTPBufferProvider
 	var httpFastFailed bool
-	if pf.streamHTTP.hasPlans && len(httpPayload) > 0 {
-		if !match.LooksLikeHTTP(httpPayload) {
-			httpFastFailed = true
+	if pf.streamHTTP.hasPlans {
+		if len(httpPayload) == 0 {
+			if httpHasTrailing && !httpLooksLike {
+				httpFastFailed = true
+			}
 		} else {
-			sharedHTTP = match.ParseHTTPStream(pk, httpPayload)
-		}
-		if sharedHTTP != nil {
-			if sharedHTTP.IsRequest() {
-				for _, bg := range pf.streamHTTP.reqBuffers {
-					if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
-						bg.group.scan(buf, collector)
-					}
-				}
-				if pf.streamHTTP.reqHeaderLines != nil {
-					for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPRequestHeader) {
-						pf.streamHTTP.reqHeaderLines.scan(line, collector)
-					}
-				}
-				pf.addFiltered(collector, pf.streamHTTP.alwaysReq, meta)
-			} else if sharedHTTP.IsResponse() {
-				for _, bg := range pf.streamHTTP.respBuffers {
-					if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
-						bg.group.scan(buf, collector)
-					}
-				}
-				if pf.streamHTTP.resHeaderLines != nil {
-					for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPResponseHeader) {
-						pf.streamHTTP.resHeaderLines.scan(line, collector)
-					}
-				}
-				pf.addFiltered(collector, pf.streamHTTP.alwaysResp, meta)
-			}
-			for _, bg := range pf.streamHTTP.sharedBuffers {
-				if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
-					bg.group.scan(buf, collector)
-				}
-			}
-			pf.addFiltered(collector, pf.streamHTTP.alwaysBoth, meta)
+			sharedHTTP = pf.collectHTTPStream(collector, pk, meta, httpPayload)
 		}
 	}
 

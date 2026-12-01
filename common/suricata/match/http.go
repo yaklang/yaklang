@@ -12,6 +12,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"net/textproto"
 	"sort"
 	"strconv"
 	"strings"
@@ -418,7 +419,39 @@ func rawHeaderValue(raw []byte, name string) []byte {
 			continue
 		}
 		if bytes.EqualFold(bytes.TrimSpace(key), []byte(name)) {
-			return bytes.TrimSpace(value)
+			trimmed := bytes.TrimSpace(value)
+			if len(trimmed) == 0 {
+				return []byte{}
+			}
+			return trimmed
+		}
+	}
+	return nil
+}
+
+func headerBuffer(hdr http.Header, name string) []byte {
+	if len(hdr) == 0 {
+		return nil
+	}
+	if values, ok := hdr[name]; ok && len(values) > 0 {
+		if values[0] == "" {
+			return []byte{}
+		}
+		return []byte(values[0])
+	}
+	canonical := textproto.CanonicalMIMEHeaderKey(name)
+	if values, ok := hdr[canonical]; ok && len(values) > 0 {
+		if values[0] == "" {
+			return []byte{}
+		}
+		return []byte(values[0])
+	}
+	for k, values := range hdr {
+		if strings.EqualFold(k, name) && len(values) > 0 {
+			if values[0] == "" {
+				return []byte{}
+			}
+			return []byte(values[0])
 		}
 	}
 	return nil
@@ -471,8 +504,10 @@ func HTTPMessageLength(payload []byte) (int, bool) {
 		}
 	}
 	if contentLength >= 0 {
-		total := headerLength + contentLength
-		return total, len(payload) >= total
+		if contentLength > len(payload)-headerLength {
+			return 0, false
+		}
+		return headerLength + contentLength, true
 	}
 	if chunked {
 		bodyLength, ok := chunkedBodyLength(body)
@@ -740,9 +775,15 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 	case modifier.FileMagic:
 		return []byte(DetectFileMagic(h.bodyBuffer()))
 	case modifier.HTTPUserAgent:
-		return []byte(h.req.UserAgent())
+		return headerBuffer(h.req.Header, "User-Agent")
 	case modifier.HTTPHost:
 		host := h.req.Host
+		if host == "" {
+			if rawHeaderValue(h.raw, "Host") == nil {
+				return nil
+			}
+			return []byte{}
+		}
 		if parsedHost, _, err := net.SplitHostPort(host); err == nil {
 			host = parsedHost
 		} else if index := strings.LastIndexByte(host, ':'); index > 0 && !strings.Contains(host[index+1:], "]") {
@@ -750,18 +791,24 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 				host = host[:index]
 			}
 		}
+		if host == "" {
+			return []byte{}
+		}
 		return []byte(strings.ToLower(host))
 	case modifier.HTTPHostRaw:
-		return rawHTTPHeaderValue(h.raw, "host")
+		return rawHeaderValue(h.raw, "Host")
 	case modifier.HTTPAccept:
-		return []byte(h.req.Header.Get("Accept"))
+		return headerBuffer(h.req.Header, "Accept")
 	case modifier.HTTPAcceptLang:
-		return []byte(h.req.Header.Get("Accept-Language"))
+		return headerBuffer(h.req.Header, "Accept-Language")
 	case modifier.HTTPAcceptEnc:
-		return []byte(h.req.Header.Get("Accept-Encoding"))
+		return headerBuffer(h.req.Header, "Accept-Encoding")
 	case modifier.HTTPReferer:
-		return []byte(h.req.Header.Get("Referer"))
+		return headerBuffer(h.req.Header, "Referer")
 	case modifier.HTTPHeader, modifier.HTTPRequestHeader:
+		if len(h.req.Header) == 0 {
+			return nil
+		}
 		var bb bytes.Buffer
 		var strs []string
 		for k := range h.req.Header {
@@ -787,16 +834,16 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 		}
 		return h.raw[st+2 : ed+2]
 	case modifier.HTTPCookie:
-		return []byte(h.req.Header.Get("Cookie"))
+		return headerBuffer(h.req.Header, "Cookie")
 	case modifier.HTTPConnection:
-		return []byte(h.req.Header.Get("Connection"))
+		return headerBuffer(h.req.Header, "Connection")
 	case modifier.HTTPContentType:
-		return []byte(h.req.Header.Get("Content-Type"))
+		return headerBuffer(h.req.Header, "Content-Type")
 	case modifier.HTTPContentLen:
 		if value := rawHeaderValue(h.raw, "Content-Length"); value != nil {
 			return value
 		}
-		return []byte(h.req.Header.Get("Content-Length"))
+		return headerBuffer(h.req.Header, "Content-Length")
 	case modifier.HTTPStart:
 		idx := bytes.Index(h.raw, []byte("\r\n\r\n"))
 		if idx == -1 {
@@ -806,6 +853,9 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 	case modifier.HTTPProtocol:
 		return []byte(h.req.Proto)
 	case modifier.HTTPHeaderNames:
+		if len(h.req.Header) == 0 {
+			return nil
+		}
 		var bb bytes.Buffer
 		var names []string
 		for k := range h.req.Header {
@@ -841,6 +891,9 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 		}
 		return h.raw[:ed+2]
 	case modifier.HTTPHeader, modifier.HTTPResponseHeader:
+		if len(h.res.Header) == 0 {
+			return nil
+		}
 		var bb bytes.Buffer
 		var strs []string
 		for k := range h.res.Header {
@@ -866,22 +919,22 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 		}
 		return h.raw[st+2 : ed+2]
 	case modifier.HTTPCookie:
-		return []byte(h.res.Header.Get("Set-Cookie"))
+		return headerBuffer(h.res.Header, "Set-Cookie")
 	case modifier.HTTPResponseBody, modifier.FileData:
 		return h.bodyBuffer()
 	case modifier.FileMagic:
 		return []byte(DetectFileMagic(h.bodyBuffer()))
 	case modifier.HTTPServer:
-		return []byte(h.res.Header.Get("Server"))
+		return headerBuffer(h.res.Header, "Server")
 	case modifier.HTTPLocation:
-		return []byte(h.res.Header.Get("Location"))
+		return headerBuffer(h.res.Header, "Location")
 	case modifier.HTTPContentType:
-		return []byte(h.res.Header.Get("Content-Type"))
+		return headerBuffer(h.res.Header, "Content-Type")
 	case modifier.HTTPContentLen:
 		if value := rawHeaderValue(h.raw, "Content-Length"); value != nil {
 			return value
 		}
-		return []byte(h.res.Header.Get("Content-Length"))
+		return headerBuffer(h.res.Header, "Content-Length")
 	case modifier.HTTPStart:
 		idx := bytes.Index(h.raw, []byte("\r\n\r\n"))
 		if idx == -1 {
@@ -891,6 +944,9 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 	case modifier.HTTPProtocol:
 		return []byte(h.res.Proto)
 	case modifier.HTTPHeaderNames:
+		if len(h.res.Header) == 0 {
+			return nil
+		}
 		var bb bytes.Buffer
 		var names []string
 		for k := range h.res.Header {
@@ -904,7 +960,7 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 		bb.WriteString("\r\n\r\n")
 		return bb.Bytes()
 	case modifier.HTTPConnection:
-		return []byte(h.res.Header.Get("Connection"))
+		return headerBuffer(h.res.Header, "Connection")
 	case modifier.Default:
 		return h.raw
 	}
