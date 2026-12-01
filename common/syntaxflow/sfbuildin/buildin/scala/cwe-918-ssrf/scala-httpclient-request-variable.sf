@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala HttpClient 请求对象使用变量地址"
+	title_zh: "源码匹配：Scala HttpClient 请求对象使用变量地址"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-httpclient-request-variable"
+	risk: "ssrf"
+	cwe: "CWE-918"
+	desc: <<<DESC
+### 规则说明
+Apache HttpClient 的 `HttpGet`、`HttpPost` 等请求对象接收 URL。URL 来自变量且没有目的地白名单时，攻击者可以让服务端访问内网。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可探测内网、读取云元数据凭证，或把应用当作请求代理。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配单参数 `new HttpGet/HttpPost/...` 使用标识符变量。常量 URL 不会命中；复杂表达式需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只允许固定的协议、域名和端口。
+拒绝私有地址、回环地址和 IP 字面量。
+禁用自动重定向，限制超时和响应大小。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918: Server-Side Request Forgery](https://cwe.mitre.org/data/definitions/918.html)
+[Apache HttpClient](https://hc.apache.org/httpcomponents-client-5.2.x/)
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+import org.apache.http.client.methods.HttpGet
+import org.apache.http.client.methods.HttpPost
+
+object Bad {
+  def fetch(userUrl: String) = {
+    new HttpGet(userUrl)
+    new HttpPost(userUrl)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import org.apache.http.client.methods.HttpGet
+import org.apache.http.client.methods.HttpPost
+
+object Ok {
+  def fetch() = {
+    new HttpGet("https://example.com/status")
+    new HttpPost("https://example.com/status")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:HttpGet|HttpPost|HttpPut|HttpDelete|HttpHead|HttpPatch)\s*\(\s*[A-Za-z_]\w*\s*\)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "HttpClient 请求对象使用变量地址",
+	title_zh: "HttpClient 请求对象使用变量地址",
+	message: "new HttpGet/HttpPost 使用变量 URL，可能造成 SSRF。",
+	risk: "ssrf",
+}

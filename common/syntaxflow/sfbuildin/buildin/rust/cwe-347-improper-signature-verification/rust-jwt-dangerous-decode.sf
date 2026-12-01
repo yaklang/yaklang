@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：jsonwebtoken dangerous::insecure_decode"
+	title_zh: "源码匹配：jsonwebtoken dangerous::insecure_decode"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-jwt-dangerous-decode"
+	risk: "authentication-bypass"
+	cwe: "CWE-347"
+	desc: <<<DESC
+### 规则说明
+检测到 `jsonwebtoken::dangerous::insecure_decode`。该 API 明确不验证 JWT
+签名，只把 Base64URL 部分反序列化为声明，因此任何持有令牌字符串的人都
+可以修改内容。
+
+### 风险类型
+authentication-bypass
+
+### 影响
+攻击者可以提升权限、冒充其他用户或延长令牌有效期，所有依赖 JWT 声明的
+授权判断都会失效。
+
+### 检测方式
+源码正则匹配 `dangerous::insecure_decode`。使用正常的
+`jsonwebtoken::decode` 并传入密钥和 `Validation` 时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 `jsonwebtoken::decode`，传入正确的 `DecodingKey` 和
+`Validation`。只有在调试工具中确需查看未验证令牌时，才可临时使用该 API，
+并确保结果不参与任何授权判断。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-347](https://cwe.mitre.org/data/definitions/347.html)
+[jsonwebtoken dangerous](https://docs.rs/jsonwebtoken/latest/jsonwebtoken/dangerous/index.html)
+REFERENCE
+	alert_min: 1
+	"file://jwt_insecure_decode.rs": <<<POS
+use jsonwebtoken::dangerous::insecure_decode;
+
+fn peek(token: &str) {
+    let _claims = insecure_decode::<Claims>(token);
+}
+POS
+	"safefile://jwt_insecure_decode_safe.rs": <<<NEG
+use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+
+fn parse(token: &str, key: &DecodingKey) {
+    let validation = Validation::new(Algorithm::HS256);
+    let _claims = decode::<Claims>(token, key, &validation);
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:jsonwebtoken\s*::\s*)?dangerous\s*::\s*insecure_decode\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: jsonwebtoken insecure_decode",
+	title_zh: "Rust：jsonwebtoken 未验证解码",
+	message: "检测到 dangerous::insecure_decode，JWT 签名不会被校验。",
+	risk: "authentication-bypass",
+}

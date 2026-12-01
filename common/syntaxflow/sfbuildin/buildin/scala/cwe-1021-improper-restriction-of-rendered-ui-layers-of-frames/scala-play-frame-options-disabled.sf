@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Play 安全响应头关闭 Frame-Options"
+	title_zh: "Play 安全响应头关闭 Frame-Options"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-frame-options-disabled"
+	risk: "clickjacking"
+	cwe: "CWE-1021"
+	desc: <<<DESC
+### 规则说明
+Play 的 `SecurityHeadersConfig` 通过 `frameOptions` 控制 `X-Frame-Options`。设置为 `None` 后不再发送该响应头，页面可以被任意站点用 iframe 嵌入，点击劫持防护失效。
+
+### 风险类型
+clickjacking
+
+### 影响
+攻击者可以把业务页面叠在诱导性界面上，让用户在不知情时点击转账、授权或修改配置。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `frameOptions = None`；设置为 `Some("SAMEORIGIN")` 或 `Some("DENY")` 的安全配置不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 设置 `frameOptions = Some("DENY")`，确需同源嵌入时使用 `SAMEORIGIN`。
+- 同时配置 CSP 的 `frame-ancestors`，提供第二层防护。
+- 对敏感操作增加二次确认或 CSRF token。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-1021: Improper Restriction of Rendered UI Layers or Frames](https://cwe.mitre.org/data/definitions/1021.html)
+[Play Framework 安全响应头](https://www.playframework.com/documentation/2.8.x/SecurityHeaders)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.filters.headers.SecurityHeadersConfig
+
+object Bad {
+  val headers = SecurityHeadersConfig(frameOptions = None)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.filters.headers.SecurityHeadersConfig
+
+object Ok {
+  val headers = SecurityHeadersConfig(frameOptions = Some("SAMEORIGIN"))
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bframeOptions\s*=\s*None/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play 安全响应头关闭 Frame-Options",
+	title_zh: "Play 安全响应头关闭 Frame-Options",
+	message: "Play SecurityHeadersConfig 设置 frameOptions = None，页面可被任意站点嵌入。",
+	risk: "clickjacking",
+}

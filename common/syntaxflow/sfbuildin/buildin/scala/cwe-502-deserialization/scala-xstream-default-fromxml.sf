@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala XStream 默认构造 fromXML"
+	title_zh: "源码匹配：Scala XStream 默认构造 fromXML"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-xstream-default-fromxml"
+	risk: "deserialization"
+	cwe: "CWE-502"
+	desc: <<<DESC
+### 规则说明
+XStream 的默认构造没有类型白名单，`fromXML` 会根据 XML 中的类名恢复对象。不可信 XML 可以构造 gadget 链。
+
+### 风险类型
+deserialization
+
+### 影响
+攻击者可执行任意代码或读取敏感数据。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `new XStream()`（可带包名）后直接链式调用 `fromXML(`。常量 XML 参数不会命中；如果先配置权限再调用 `fromXML`，规则可能漏报。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+调用 `addPermission(NoTypePermission.NONE)` 后只允许明确的类型。
+使用 `allowTypes`/`allowTypesByWildcard` 白名单。
+优先改用 JSON 等不携带类型信息的数据格式。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502: Deserialization of Untrusted Data](https://cwe.mitre.org/data/definitions/502.html)
+[XStream Security](https://x-stream.github.io/security.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import com.thoughtworks.xstream.XStream
+
+object Bad {
+  def parse(data: String) = {
+    new XStream().fromXML(data)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import com.thoughtworks.xstream.XStream
+
+object Ok {
+  def render() = {
+    new XStream().fromXML("<fixed/>")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:com\.thoughtworks\.xstream\.)?XStream\s*\(\s*\)\s*\.\s*fromXML\s*\(\s*[A-Za-z_][\w.]*\s*\)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "XStream 默认构造反序列化",
+	title_zh: "XStream 默认构造反序列化",
+	message: "new XStream().fromXML 使用默认权限，可恢复任意类型。",
+	risk: "deserialization",
+}

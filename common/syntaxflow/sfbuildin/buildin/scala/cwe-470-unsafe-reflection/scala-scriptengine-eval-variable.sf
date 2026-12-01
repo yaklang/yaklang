@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala ScriptEngine.eval 执行变量脚本"
+	title_zh: "SSA 匹配：Scala ScriptEngine.eval 执行变量脚本"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-scriptengine-eval-variable"
+	risk: "code-injection"
+	cwe: "CWE-94"
+	desc: <<<DESC
+### 规则说明
+JSR-223 的 `ScriptEngine.eval(script)` 会解释执行脚本。脚本内容来自用户输入时，攻击者可以在应用进程权限下执行任意代码。
+
+### 风险类型
+code-injection
+
+### 影响
+攻击者可执行系统命令、读取密钥、修改数据，通常等同于远程代码执行。
+
+### 检测方式
+SSA 扫描匹配 `eval` 真实调用的第一个实参是函数参数。常量脚本不会命中；如果变量已经过严格模板白名单，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要对用户输入调用 `eval`。
+把可变部分做成数据参数，使用固定模板渲染。
+如果必须执行脚本，使用独立沙箱和最小权限进程。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-94: Improper Control of Generation of Code](https://cwe.mitre.org/data/definitions/94.html)
+[JSR-223 ScriptEngine](https://docs.oracle.com/en/java/javase/17/docs/api/java.scripting/javax/script/ScriptEngine.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import javax.script.ScriptEngine
+
+object Bad {
+  def run(engine: ScriptEngine, script: String) = {
+    engine.eval(script)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import javax.script.ScriptEngine
+
+object Ok {
+  def run(engine: ScriptEngine) = {
+    engine.eval("1 + 1")
+  }
+}
+NEG
+)
+
+eval?(*?{opcode: param} as $script) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "ScriptEngine 执行变量脚本",
+	title_zh: "ScriptEngine 执行变量脚本",
+	message: "eval 接收变量脚本内容，攻击者可执行任意代码。",
+	risk: "code-injection",
+}

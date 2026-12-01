@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua 调用 chmod 设置全局可写权限"
+	title_zh: "源码匹配：Lua 调用 chmod 设置全局可写权限"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-chmod-world-writable"
+	risk: "security-misconfiguration"
+	cwe: "CWE-732"
+	desc: <<<DESC
+### 规则说明
+`chmod 777`、`chmod a+rwx` 和 `lfs.chmod(..., "rwxrwxrwx")` 会把文件或目录开放给
+所有本地用户读写执行。Web 上传目录、缓存目录和配置目录被设为全局可写后，
+低权限用户可以替换内容、植入脚本或篡改其他用户的数据。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+可导致本地权限提升、内容篡改、持久化后门，以及通过上传目录执行代码。
+
+### 检测方式
+源码模式匹配 `os.execute` 字符串中的 `chmod 777`/`chmod a+rwx`，以及
+`lfs.chmod` 的 `rwxrwxrwx`/`511`/`0x1ff` 权限值。`chmod 750`、`0750` 等
+收敛权限不报告。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 按最小权限设置目录：目录用 `750`，文件用 `640`，属主为运行服务的专用用户。
+- 上传目录禁止执行，静态文件由 Web 服务器只读提供。
+- 不要用 `chmod 777` 解决权限问题；修正属主和组关系。
+
+```lua
+os.execute("chmod 750 /var/www/uploads")
+lfs.chmod("/var/www/uploads/report.csv", 420)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+[LuaFileSystem: lfs.chmod](https://lunarmodules.github.io/luafilesystem/#lfs.chmod)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<UNSAFE
+os.execute("chmod 777 /var/www/uploads")
+lfs.chmod("/var/www/uploads/report.csv", "rwxrwxrwx")
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+os.execute("chmod 750 /var/www/uploads")
+lfs.chmod("/var/www/uploads/report.csv", 493)
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/\bos\.execute\s*\(\s*["\'][^"\'\n]*\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx)\b/) as $hit
+${/\.lua$/}.pattern_regex(/\blfs\.chmod\s*\([^)\n]*(?:["\']rwxrwxrwx["\']|0x1[fF][fF]\b|\b511\b)/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: world-writable chmod",
+	title_zh: "Lua：chmod 设置全局可写权限",
+	message: "检测到 chmod 777 或 rwxrwxrwx，任何本地用户都可以修改该路径。",
+	risk: "security-misconfiguration",
+}

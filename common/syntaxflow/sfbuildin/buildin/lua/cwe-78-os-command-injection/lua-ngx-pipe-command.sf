@@ -1,0 +1,58 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：OpenResty ngx.pipe 执行外部命令"
+	title_zh: "源码匹配：OpenResty ngx.pipe 执行外部命令"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-ngx-pipe-command"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+OpenResty 的 `ngx.pipe.spawn` / `ngx.pipe.exec` 在 worker 进程中启动外部程序。命令参数
+直接取自 `ngx.var`（请求参数、请求头等）时，攻击者可以改变要执行的程序或参数，形成命令
+注入。即使不经过 shell，攻击者也可能执行任意已安装程序。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可在服务进程权限下执行系统命令，读取配置和凭据、写入文件、发起内网请求或挖矿。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描 `.lua` 源文件文本，匹配 `ngx.pipe.spawn` 或
+`ngx.pipe.exec` 的实参在调用处直接出现 `ngx.var` 的写法。先赋给局部变量再传入的写法
+不在检测范围内。注释和字符串中的同名文本可能命中。
+
+### 参考
+- [CWE-78：操作系统命令中使用的特殊元素转义处理不恰当](https://cwe.mitre.org/data/definitions/78.html)
+- [OpenResty 文档：ngx.pipe](https://github.com/openresty/lua-resty-core/blob/master/lib/resty/core/pipe.md)
+DESC
+	solution: <<<SOLUTION
+- 不要执行由请求参数决定的程序。把允许的命令和参数固化为白名单。
+- 优先使用不启动外部程序的库函数完成同样功能。
+- 必须调用外部程序时，把参数拆成数组传入，并校验每个参数的类型和范围。
+- 用独立低权限用户运行 worker，限制可执行文件目录。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+local p = ngx.pipe.spawn(ngx.var.arg_cmd)
+POS
+	"safefile://ok.lua": <<<NEG
+local p = ngx.pipe.spawn({"date", "-u"})
+NEG
+)
+
+${/\.lua$/}.pattern_regex(/(?m)ngx\.pipe\.(?:spawn|exec)\s*\(\s*ngx\.var/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码匹配：OpenResty ngx.pipe 执行外部命令",
+	title_zh: "源码匹配：OpenResty ngx.pipe 执行外部命令",
+	message: "检测到源码匹配：OpenResty ngx.pipe 执行外部命令，请确认数据来源并人工复核。",
+	risk: "command-injection",
+}

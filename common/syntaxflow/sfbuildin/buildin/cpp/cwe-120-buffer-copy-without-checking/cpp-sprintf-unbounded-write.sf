@@ -1,0 +1,68 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ sprintf 无界格式化写入"
+	title_zh: "源码匹配：C++ sprintf 无界格式化写入"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-sprintf-unbounded-write"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `sprintf` 或 `vsprintf` 调用。这两个接口把格式化结果写入调用方提供的缓冲区，但不接收缓冲区容量；输出长度由格式串和实参共同决定，调用点无法限制。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+格式化结果超过目标数组时会越界写，覆盖栈或堆上的相邻数据。`%s` 拼接用户输入时长度完全可控，是常见的栈溢出入口。
+
+### 检测方式
+源码模式正则匹配 `sprintf(` 和 `vsprintf(`。`snprintf`、`vsnprintf` 带容量参数，不会命中。该规则与格式化字符串规则不同：这里检查的是无界写入，而不是格式串是否可被用户控制。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用带容量的 `snprintf`，并检查返回值是否被截断：
+
+```cpp
+char buffer[128];
+int written = snprintf(buffer, sizeof(buffer), "%s", user_input.c_str());
+if (written < 0 || static_cast<size_t>(written) >= sizeof(buffer)) {
+    return ERROR_TRUNCATED;
+}
+```
+
+C++ 优先使用 `std::format`、`std::ostringstream` 或 `fmt::format` 生成字符串，再按需要拷贝。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[sprintf](https://en.cppreference.com/w/c/io/fprintf)
+REFERENCE
+	alert_num: 1
+	"file://sprintf_unbounded.cpp": <<<POS
+#include <cstdio>
+
+void format_name(const char* name) {
+    char buffer[32];
+    sprintf(buffer, "%s", name);
+}
+POS
+	"safefile://sprintf_snprintf_safe.cpp": <<<NEG
+#include <cstdio>
+
+void format_name(const char* name) {
+    char buffer[32];
+    snprintf(buffer, sizeof(buffer), "%s", name);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:sprintf|vsprintf)\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: sprintf writes without a bound",
+	title_zh: "C++：sprintf 无界写入",
+	message: "检测到 sprintf/vsprintf，请改用 snprintf 并检查截断。",
+	risk: "buffer-overflow",
+}

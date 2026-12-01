@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala doobie Fragment.const 拼接 SQL"
+	title_zh: "源码匹配：Scala doobie Fragment.const 拼接 SQL"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-doobie-fragment-const"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+doobie 的 `Fragment.const` / `Fragment.const0` 用于把一段原始 SQL 原样嵌入查询。它不会经过 `fr`/`sql` 插值器的参数绑定，参数直接来自变量时就等于字符串拼接。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可以改写 WHERE、ORDER BY 或 UNION 子句，读取其他用户的数据，或在数据库权限允许时执行写操作。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `Fragment.const(` / `Fragment.const0(` 内是标识符变量，或是以 SQL 关键字开头并紧跟 `+` 的字符串拼接。常量 SQL 字面量不会命中；注释和字符串中的相同文本可能命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+优先使用 doobie 的 `sql"..."` / `fr"..."` 插值器，让参数通过占位符绑定。
+确实需要动态表名或列名时，使用固定白名单映射，不要把用户输入直接交给 `const`。
+无法避免动态 SQL 时，对拼接值做严格白名单校验，并限制数据库账号权限。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89: Improper Neutralization of Special Elements used in an SQL Command](https://cwe.mitre.org/data/definitions/89.html)
+[doobie Fragments](https://tpolecat.github.io/doobie/docs/07-Fragments.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+import doobie.util.fragment.Fragment
+
+object Bad {
+  def query(userSql: String) = {
+    val fragment = Fragment.const(userSql)
+    val dynamic = Fragment.const("select * from users where name = '" + userSql + "'")
+    fragment
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import doobie.util.fragment.Fragment
+
+object Ok {
+  def query() = {
+    val fragment = Fragment.const("select * from users where id = 1")
+    fragment
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bFragment\s*\.\s*const0?\s*\(\s*(?:[A-Za-z_]\w*|"[^"\n]*(?i:select|insert|update|delete)[^"\n]*"\s*\+)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "doobie Fragment.const 使用动态 SQL",
+	title_zh: "doobie Fragment.const 使用动态 SQL",
+	message: "Fragment.const/const0 把变量 SQL 直接拼进 doobie 查询片段，可能造成 SQL 注入。",
+	risk: "sql-injection",
+}

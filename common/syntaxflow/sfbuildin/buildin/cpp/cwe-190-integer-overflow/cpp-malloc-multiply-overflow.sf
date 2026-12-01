@@ -1,0 +1,77 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ malloc 参数使用乘法"
+	title_zh: "源码匹配：C++ malloc 参数使用乘法"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-malloc-multiply-overflow"
+	risk: "integer-overflow"
+	cwe: "CWE-190"
+	desc: <<<DESC
+### 规则说明
+检测到 `malloc` 的分配大小直接写成两个变量的乘积，例如 `malloc(count * width)`。在 32 位或 64 位 `size_t` 上，乘法会先按无符号整数回绕，再传给分配器；攻击者可以用很大的 `count` 让结果变成一个很小的值。
+
+### 风险类型
+integer-overflow
+
+### 影响
+分配器返回的小缓冲区会被后续按 `count * width` 的循环写满，造成堆越界写。堆元数据被破坏后可以进一步转化为任意地址写或控制流劫持。
+
+### 检测方式
+源码模式正则匹配 `malloc(` 中两个标识符相乘的参数。`malloc(count)`、`malloc(count * sizeof(T))` 这类没有直接乘两个变量的写法不会命中。命中后仍需确认乘数是否来自不可信输入。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+在分配前检查乘法是否溢出：
+
+```cpp
+if (count == 0 || width > SIZE_MAX / count) {
+    return ERROR_TOO_LARGE;
+}
+size_t total = count * width;
+void* buffer = malloc(total);
+if (buffer == nullptr) {
+    return ERROR_NO_MEMORY;
+}
+```
+
+C++ 优先使用容器，让标准库处理容量检查：
+
+```cpp
+std::vector<Element> buffer;
+buffer.reserve(count);
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-190](https://cwe.mitre.org/data/definitions/190.html)
+[malloc](https://en.cppreference.com/w/c/memory/malloc)
+REFERENCE
+	alert_num: 1
+	"file://malloc_multiply.cpp": <<<POS
+#include <cstdlib>
+
+void* allocate(size_t count, size_t width) {
+    return malloc(count * width);
+}
+POS
+	"safefile://malloc_single_safe.cpp": <<<NEG
+#include <cstdlib>
+
+void* allocate(size_t count) {
+    void* single = malloc(count);
+    void* elements = malloc(count * sizeof(int));
+    (void)elements;
+    return single;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bmalloc\s*\(\s*[A-Za-z_]\w*\s*\*\s*[A-Za-z_]\w*\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: malloc size computed by multiplication",
+	title_zh: "C++：malloc 大小通过乘法计算",
+	message: "检测到 malloc(count * width)，请在乘法前检查溢出或使用 calloc/容器。",
+	risk: "integer-overflow",
+}

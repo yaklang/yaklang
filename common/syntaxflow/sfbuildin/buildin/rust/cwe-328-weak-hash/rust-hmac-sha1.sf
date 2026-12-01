@@ -1,0 +1,71 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：HMAC-SHA1"
+	title_zh: "源码匹配：HMAC-SHA1"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-hmac-sha1"
+	risk: "weak-hash"
+	cwe: "CWE-328"
+	desc: <<<DESC
+### 规则说明
+检测到使用 SHA1 作为 HMAC 的底层哈希，例如 `Hmac<Sha1>` 或
+`Hmac::<Sha1>`。HMAC-SHA1 虽然不像裸 SHA1 那样直接受碰撞攻击影响，但
+仍被视为弱完整性算法，新代码不应继续使用。
+
+### 风险类型
+weak-hash
+
+### 影响
+合规审计会将其视为弱算法；在迁移和互操作场景中，攻击者也可能利用
+SHA1 的碰撞特性削弱依赖该算法的完整性保证。
+
+### 检测方式
+源码正则匹配 `Hmac<Sha1>`、`Hmac::<Sha1>`、`Hmac<sha1::Sha1>` 以及常见的
+`HmacSha1` 别名。使用 `Hmac<Sha256>` 或更强度量时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 HMAC-SHA-256 或 HMAC-SHA-3，并同步更新对端协议。需要兼容旧系统的
+场景应设置明确的迁移期限，不要把 SHA1 用于新的安全设计。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-328](https://cwe.mitre.org/data/definitions/328.html)
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+REFERENCE
+	alert_min: 1
+	"file://hmac_sha1.rs": <<<POS
+use hmac::{Hmac, Mac};
+use sha1::Sha1;
+
+type HmacSha1 = Hmac<Sha1>;
+
+fn tag(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha1::new_from_slice(key).unwrap();
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
+}
+POS
+	"safefile://hmac_sha1_safe.rs": <<<NEG
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn tag(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(key).unwrap();
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bHmac(?:Sha1)?\s*(?:::\s*)?<\s*(?:sha1::)?Sha1\s*>|\bHmacSha1\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: HMAC-SHA1",
+	title_zh: "Rust：HMAC-SHA1",
+	message: "检测到 HMAC-SHA1，请改用 HMAC-SHA-256 或更强算法。",
+	risk: "weak-hash",
+}

@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 通过 PowerShell 执行命令"
+	title_zh: "源码匹配：Rust 通过 PowerShell 执行命令"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-command-powershell"
+	risk: "command-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `Command::new("powershell")`、`powershell.exe`、`pwsh` 或 `pwsh.exe`
+通过 `-Command`、`-EncodedCommand`、`-enc` 或 `-c` 执行非字面量参数。
+PowerShell 会把参数当作脚本解析，变量、子表达式和管道都可能改变实际执行
+的命令。
+
+### 风险类型
+command-injection
+
+### 影响
+参数包含外部输入时，攻击者可以执行任意 PowerShell 代码，窃取凭据、下载
+载荷、修改系统配置或绕过应用层的参数校验。
+
+### 检测方式
+源码模式正则要求 PowerShell 程序名与命令开关同时出现，且开关后的 `.arg(...)`
+参数不是字符串字面量。固定的诊断命令（`-Command "Get-Date"`）不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要通过 PowerShell 解释器拼接命令。直接执行目标程序并传入独立的参数数组；
+必须使用 PowerShell 时，把脚本固定为常量，只通过环境变量或受限参数传递
+数据，并对取值做白名单校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+[about_PowerShell.exe](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_powershell_exe)
+REFERENCE
+	alert_min: 1
+	"file://powershell.rs": <<<POS
+use std::process::Command;
+
+fn run(payload: &str) {
+    let out = Command::new("pwsh")
+        .arg("-EncodedCommand")
+        .arg(payload)
+        .output();
+}
+POS
+	"safefile://powershell_safe.rs": <<<NEG
+use std::process::Command;
+
+fn fixed() {
+    let out = Command::new("pwsh")
+        .arg("-Command")
+        .arg("Get-Date")
+        .output();
+}
+
+fn no_command_switch(user: &str) {
+    let out = Command::new("pwsh").arg("-NoProfile").arg(user).output();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:powershell|powershell\.exe|pwsh|pwsh\.exe)"\s*\)\s*\.arg\(\s*"(?:-EncodedCommand|-enc|-e|-Command|-c)"\s*\)\s*\.arg\(\s*[A-Za-z_&(]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: PowerShell command execution",
+	title_zh: "Rust：通过 PowerShell 执行命令",
+	message: "检测到 PowerShell 通过 -Command/-EncodedCommand 执行非字面量参数，请确认参数是否来自外部输入。",
+	risk: "command-injection",
+}

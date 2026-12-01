@@ -1,0 +1,64 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：resty.template 渲染用户可控模板"
+	title_zh: "结构匹配：resty.template 渲染用户可控模板"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-resty-template-injection"
+	risk: "template-injection"
+	cwe: "CWE-1336"
+	desc: <<<DESC
+### 规则说明
+lua-resty-template 的 `render_string` 和 `compile` 把字符串当作模板解析执行。模板内容
+来自 `ngx.var` 时，攻击者可以写入模板表达式，读取上下文变量、调用注册的辅助函数，
+在模板引擎能力范围内执行任意逻辑。
+
+### 风险类型
+template-injection
+
+### 影响
+攻击者可以读取服务端注入模板的变量和配置、调用可用的辅助函数，甚至借助模板引擎的
+文件包含能力读取本地文件；输出还会直接进入响应，形成 XSS。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上匹配 `template.render_string` 和
+`template.compile`，并要求第一个实参依赖 `ngx.var`。固定模板字符串和模板文件路径不会
+告警。SSA 不能证明模板内容是否经过白名单校验。
+
+### 参考
+- [CWE-1336：服务端模板注入](https://cwe.mitre.org/data/definitions/1336.html)
+- [lua-resty-template 文档](https://github.com/bungle/lua-resty-template)
+DESC
+	solution: <<<SOLUTION
+- 不要把请求参数当作模板内容。模板文件在部署时固定，运行时只传数据。
+- 必须动态渲染时，只允许预定义的模板名称，并在服务端做映射。
+- 不要向模板上下文暴露文件读取、命令执行等危险函数。
+- 对模板输出做 HTML 转义，防止 XSS。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-1336](https://cwe.mitre.org/data/definitions/1336.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<POS
+local template = require("resty.template")
+template.render_string(ngx.var.arg_tpl, {})
+local view = template.compile(ngx.var.arg_view)
+POS
+	"safefile://ok.lua": <<<NEG
+local template = require("resty.template")
+template.render_string([[<p>static</p>]], {})
+local view = template.compile([[<p>static</p>]])
+NEG
+)
+
+template.render_string?(*?{have: /ngx\.var/},) as $hit
+template.compile?(*?{have: /ngx\.var/},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：resty.template 渲染用户可控模板",
+	title_zh: "结构匹配：resty.template 渲染用户可控模板",
+	message: "检测到结构匹配：resty.template 渲染用户可控模板，请确认数据来源并人工复核。",
+	risk: "template-injection",
+}

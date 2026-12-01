@@ -1,0 +1,76 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ pthread_create 后未 join 或 detach"
+	title_zh: "源码匹配：C++ pthread_create 后未 join 或 detach"
+	type: audit
+	level: "low"
+	rule_id: "cpp-pthread-create-without-join"
+	risk: "resource-leak"
+	cwe: "CWE-772"
+	desc: <<<DESC
+### 规则说明
+检测到 `pthread_create` 调用后 600 字符内没有 `pthread_join` 或 `pthread_detach`。可连接线程结束后仍保留退出状态和线程控制块，必须由创建者回收；分离线程则由运行时自动回收。
+
+### 风险类型
+resource-leak
+
+### 影响
+短连接服务每次请求创建线程却不回收，会持续消耗线程栈和内核任务结构，最终无法创建新线程或耗尽内存。
+
+### 检测方式
+源码模式正则匹配 `pthread_create(...)` 语句，并检查其后 600 字符内是否出现 `pthread_join(` 或 `pthread_detach(`。该规则是局部文本启发式，跨函数回收不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+明确线程的生命周期：需要结果时 `pthread_join`，不需要结果时创建分离线程。
+
+```cpp
+pthread_t worker;
+if (pthread_create(&worker, nullptr, run, context) == 0) {
+    pthread_join(worker, nullptr);
+}
+```
+
+```cpp
+pthread_attr_t attr;
+pthread_attr_init(&attr);
+pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+pthread_create(&worker, &attr, run, context);
+pthread_attr_destroy(&attr);
+```
+
+C++ 优先使用 `std::jthread`，析构时会自动 join。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-772](https://cwe.mitre.org/data/definitions/772.html)
+[pthread_create](https://man7.org/linux/man-pages/man3/pthread_create.3.html)
+REFERENCE
+	alert_num: 1
+	"file://pthread_leak.cpp": <<<POS
+#include <pthread.h>
+
+void start_worker(void* (*run)(void*), void* context) {
+    pthread_t worker;
+    pthread_create(&worker, nullptr, run, context);
+}
+POS
+	"safefile://pthread_joined_safe.cpp": <<<NEG
+#include <pthread.h>
+
+void start_worker(void* (*run)(void*), void* context) {
+    pthread_t worker;
+    pthread_create(&worker, nullptr, run, context);
+    pthread_join(worker, nullptr);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bpthread_create\s*\([^\n;]*\)\s*;(?![\s\S]{0,600}?\bpthread_(?:join|detach)\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: pthread is neither joined nor detached",
+	title_zh: "C++：pthread 未 join 或 detach",
+	message: "检测到 pthread_create 后 600 字符内没有 join/detach，请明确线程回收方式。",
+	risk: "resource-leak",
+}

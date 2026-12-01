@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala Paths.get 使用变量路径"
+	title_zh: "SSA 匹配：Scala Paths.get 使用变量路径"
+	type: audit
+	level: "low"
+	rule_id: "scala-paths-get-variable"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`Paths.get(path)` 本身只构造 Path；如果变量来自请求参数，后续的读写、删除或遍历操作就可能穿越目录。该规则用于定位需要继续检查的变量路径。
+
+### 风险类型
+path-traversal
+
+### 影响
+配合后续文件 API，攻击者可读取、覆盖或删除任意可访问文件。
+
+### 检测方式
+SSA 扫描匹配 `Paths.get` 真实调用的第一个实参是函数参数。常量路径不会命中；规则只提示路径来源，不证明后续操作一定危险。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把用户输入限制在固定基目录下，并对规范化路径做前缀校验。
+使用 `Path.normalize()` 后检查是否仍位于基目录。
+文件名使用白名单或服务端生成的标识。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[Java Paths API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.nio.file.Paths
+
+object Bad {
+  def path(userPath: String) = {
+    Paths.get(userPath)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.nio.file.Paths
+
+object Ok {
+  def path() = {
+    Paths.get("/etc/app/config")
+  }
+}
+NEG
+)
+
+Paths.get?(*?{opcode: param} as $path) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "Paths.get 使用变量路径",
+	title_zh: "Paths.get 使用变量路径",
+	message: "Paths.get 接收变量路径，后续文件操作可能发生目录穿越。",
+	risk: "path-traversal",
+}

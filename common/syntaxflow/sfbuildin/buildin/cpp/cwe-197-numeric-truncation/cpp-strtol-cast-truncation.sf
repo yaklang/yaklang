@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ strtol 结果强制截断为窄整数"
+	title_zh: "源码匹配：C++ strtol 结果强制截断为窄整数"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-strtol-cast-truncation"
+	risk: "integer-overflow"
+	cwe: "CWE-197"
+	desc: <<<DESC
+### 规则说明
+检测到把 `strtol`/`strtoul` 系列返回的长整数强制转换为 `int`、`short` 或固定宽度窄整数。转换发生在范围检查之前时，超出目标类型范围的值会静默截断，后续再用作长度、下标或分配大小。
+
+### 风险类型
+integer-overflow
+
+### 影响
+截断后的值可能与用户输入的实际大小完全不同，甚至变成负数。用作拷贝长度时会产生超大无符号长度，用作数组下标时会越界，导致内存破坏或崩溃。
+
+### 检测方式
+源码模式正则匹配 `(int)`、`(short)`、`(int32_t)` 等强制转换后紧跟 `strtol` 系列调用。直接保存为 `long` 或先检查范围的写法不会命中。命中后需要确认范围检查是否发生在截断之后。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+保持 `long`/`long long` 类型，先检查范围再转换：
+
+```cpp
+char* end = nullptr;
+long parsed = strtol(text, &end, 10);
+if (end == text || parsed < 0 || parsed > INT_MAX) {
+    return ERROR_OUT_OF_RANGE;
+}
+int value = static_cast<int>(parsed);
+```
+
+C++ 可以使用 `std::from_chars`，它会报告范围错误而不是静默截断。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-197](https://cwe.mitre.org/data/definitions/197.html)
+[strtol](https://en.cppreference.com/w/c/string/byte/strtol)
+REFERENCE
+	alert_num: 1
+	"file://strtol_truncation.cpp": <<<POS
+#include <cstdlib>
+
+int parse_length(const char* text) {
+    return (int)strtol(text, nullptr, 10);
+}
+POS
+	"safefile://strtol_wide_safe.cpp": <<<NEG
+#include <climits>
+#include <cstdlib>
+
+int parse_length(const char* text) {
+    long parsed = strtol(text, nullptr, 10);
+    if (parsed < 0 || parsed > INT_MAX) {
+        return -1;
+    }
+    return static_cast<int>(parsed);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\(\s*(?:int|short|int16_t|int32_t|uint16_t|uint32_t)\s*\)\s*(?:std::)?strto(?:l|ul|ll|ull)\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: strtol result truncated to a narrow integer",
+	title_zh: "C++：strtol 结果被截断",
+	message: "检测到 strtol 返回值被强制转换为窄整数，请先做范围检查。",
+	risk: "integer-overflow",
+}

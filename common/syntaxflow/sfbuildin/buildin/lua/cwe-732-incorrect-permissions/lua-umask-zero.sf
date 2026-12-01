@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua 将 umask 设为 0"
+	title_zh: "源码匹配：Lua 将 umask 设为 0"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-umask-zero"
+	risk: "security-misconfiguration"
+	cwe: "CWE-732"
+	desc: <<<DESC
+### 规则说明
+`umask(0)` 关闭了进程创建文件时的权限掩码。之后新建文件会直接使用 `open` 的
+模式位，常见结果是 `0666`（所有用户可写）或 `0777`。守护进程或上传服务调用
+`umask(0)` 后，业务文件可能在没有显式 `chmod` 的情况下变成全局可写。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+其他本地用户可以修改服务创建的文件、替换内容或植入脚本，形成权限提升和持久化。
+
+### 检测方式
+源码模式匹配 `umask(0)`、`posix.umask(0)` 和 `umask(0x000)`。`umask(022)`、
+`umask(18)` 等收敛值不报告。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 保持默认的 `022` 或更严格的 `027`/`077` 掩码。
+- 如果业务需要精确权限，使用 `open` 的显式模式位并在创建后立即收紧。
+- 不要为了兼容旧文件而全局关闭 umask。
+
+```lua
+posix.umask(18)
+local f = assert(io.open("/srv/app/out/report.csv", "w"))
+f:close()
+lfs.chmod("/srv/app/out/report.csv", 420)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+[LuaPosix: umask](https://github.com/luaposix/luaposix/blob/master/docs/posix.md)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+posix.umask(0)
+local f = assert(io.open("/srv/app/out/report.csv", "w"))
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+posix.umask(18)
+local f = assert(io.open("/srv/app/out/report.csv", "w"))
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/\b(?:posix\s*\.\s*)?umask\s*\(\s*0(?:x0+)?\s*\)/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: umask set to zero",
+	title_zh: "Lua：umask 设为 0",
+	message: "检测到 umask(0)，新建文件会按 open 模式保留全局可写位。",
+	risk: "security-misconfiguration",
+}

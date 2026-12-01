@@ -1,0 +1,68 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala XML.load 解析不可信输入"
+	title_zh: "SSA 匹配：Scala XML.load 解析不可信输入"
+	type: audit
+	level: "low"
+	rule_id: "scala-xml-untrusted-parse"
+	risk: "xxe"
+	cwe: "CWE-611"
+	desc: <<<DESC
+### 规则说明
+`scala.xml.XML.loadString` 和 `XML.load` 会解析调用方传入的 XML/URL。如果输入来自请求或文件，解析器又允许 DTD 与外部实体，就可能触发 XXE 或 SSRF。
+
+### 风险类型
+xxe
+
+### 影响
+攻击者可读取本地文件、访问内网地址，或让解析器消耗大量资源。
+
+### 检测方式
+SSA 扫描匹配 `XML.loadString` 与 `XML.load` 真实调用的第一个实参是函数参数。常量 XML 字面量不会命中；该规则只提示需要人工确认解析器配置，不证明外部实体一定开启。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+解析不可信 XML 前关闭 DTD 与外部实体。
+优先使用已安全配置的解析器封装，并限制输入大小。
+如果只需要读取固定配置，使用常量路径或受信任的 classpath 资源。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-611: Improper Restriction of XML External Entity Reference](https://cwe.mitre.org/data/definitions/611.html)
+[Scala XML library](https://github.com/scala/scala-xml)
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+import scala.xml.XML
+
+object Bad {
+  def parse(payload: String) = {
+    val fromString = XML.loadString(payload)
+    val fromUrl = XML.load(payload)
+    fromString
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import scala.xml.XML
+
+object Ok {
+  def parse() = {
+    val fromString = XML.loadString("<root/>")
+    val fromUrl = XML.load("/etc/app.xml")
+    fromString
+  }
+}
+NEG
+)
+
+XML.loadString?(*?{opcode: param} as $input) as $sink
+XML.load?(*?{opcode: param} as $input) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "XML.load 解析变量输入",
+	title_zh: "XML.load 解析变量输入",
+	message: "XML.loadString/XML.load 接收变量输入，需确认解析器已禁用外部实体。",
+	risk: "xxe",
+}

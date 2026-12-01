@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala new File 使用变量路径"
+	title_zh: "源码匹配：Scala new File 使用变量路径"
+	type: audit
+	level: "low"
+	rule_id: "scala-new-file-variable"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`new File(path)` 直接使用变量路径时，如果变量来自请求参数，攻击者可以用 `../` 跳出预期目录。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可读取或覆盖应用有权访问的任意文件。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配单参数 `new File(标识符)`。字符串常量路径不会命中；字段访问、方法调用等复杂表达式也不会命中，需人工补充确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把用户输入限制在固定基目录下，并对规范化后的路径做前缀校验。
+优先使用白名单映射，不要让用户直接提供文件名。
+以最小权限运行应用，避免敏感目录可写。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.io.File
+
+object Bad {
+  def open(userPath: String) = {
+    new File(userPath)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.io.File
+
+object Ok {
+  def open() = {
+    new File("/etc/app/config")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:java\.io\.)?File\s*\(\s*[A-Za-z_]\w*\s*\)/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "new File 使用变量路径",
+	title_zh: "new File 使用变量路径",
+	message: "File 构造参数来自变量，需确认已限制目录或做规范化校验。",
+	risk: "path-traversal",
+}

@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Play 安全响应头关闭 HSTS"
+	title_zh: "Play 安全响应头关闭 HSTS"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-hsts-disabled"
+	risk: "insecure-tls"
+	cwe: "CWE-319"
+	desc: <<<DESC
+### 规则说明
+Play 的 `SecurityHeadersConfig` 通过 `hsts` 控制 `Strict-Transport-Security` 响应头。设置为 `None` 后浏览器不会记住 HTTPS 强制策略，后续访问可能被降级到明文 HTTP。
+
+### 风险类型
+insecure-tls
+
+### 影响
+网络路径上的攻击者可以降级连接、窃取 Cookie 和凭据，或篡改页面内容。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `hsts = None`；配置了 `Some(HSTSConfig(...))` 的安全写法不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 启用 HSTS，例如 `hsts = Some(HSTSConfig(maxAge = 31536000))`。
+- 确认全站 HTTPS 后再开启 `includeSubDomains` 和预加载。
+- 不要把 HSTS 关闭作为临时绕过手段长期保留。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-319: Cleartext Transmission of Sensitive Information](https://cwe.mitre.org/data/definitions/319.html)
+[Play Framework 安全响应头](https://www.playframework.com/documentation/2.8.x/SecurityHeaders)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.filters.headers.SecurityHeadersConfig
+
+object Bad {
+  val headers = SecurityHeadersConfig(hsts = None)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.filters.headers.SecurityHeadersConfig
+
+object Ok {
+  val headers = SecurityHeadersConfig(hsts = Some(HSTSConfig(maxAge = 31536000)))
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bhsts\s*=\s*None/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play 安全响应头关闭 HSTS",
+	title_zh: "Play 安全响应头关闭 HSTS",
+	message: "Play SecurityHeadersConfig 设置 hsts = None，浏览器不会强制使用 HTTPS。",
+	risk: "insecure-tls",
+}

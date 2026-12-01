@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala 压缩包条目拼接 File 路径"
+	title_zh: "源码匹配：Scala 压缩包条目拼接 File 路径"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-zipslip-new-file-entry-name"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+解压时把 `entry.getName` 作为 `new File(destDir, name)` 的第二个参数，条目名中的 `../` 可以把写入位置带出解压目录。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可覆盖解压目录外的文件，写入配置或可执行脚本。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `new File(..., 标识符.getName)`。常量文件名不会命中；如果先对条目名做了 `getCanonicalPath` 前缀校验，规则仍可能命中，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+解析后调用 `getCanonicalPath()`，确认仍位于解压基目录。
+拒绝绝对路径、`..` 和符号链接条目。
+使用库自带的安全解压方法并升级到已修复版本。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[Snyk Zip Slip](https://security.snyk.io/research/zip-slip-vulnerability)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.io.File
+import java.util.zip.ZipEntry
+
+object Bad {
+  def extract(destDir: String, entry: ZipEntry) = {
+    new File(destDir, entry.getName)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.io.File
+import java.util.zip.ZipEntry
+
+object Ok {
+  def extract(destDir: String, entry: ZipEntry) = {
+    new File(destDir, "fixed.txt")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:java\.io\.)?File\s*\(\s*[^,\n]+,\s*[A-Za-z_][\w.]*\s*\.\s*getName\s*\)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "压缩包条目拼接 File 路径",
+	title_zh: "压缩包条目拼接 File 路径",
+	message: "new File(目录, entry.getName) 未校验条目名，可能造成 Zip Slip。",
+	risk: "path-traversal",
+}

@@ -1,0 +1,60 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "Play CSRF 过滤器被禁用"
+	title_zh: "Play CSRF 过滤器被禁用"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-csrf-disabled"
+	risk: "csrf"
+	cwe: "CWE-352"
+	desc: <<<DESC
+### 规则说明
+Play 的 CSRF 过滤器依赖 `CSRFConfig`。把配置设为 `CSRFConfig.disabled` 会关闭全局 CSRF 校验，浏览器携带会话 Cookie 发起的跨站表单或请求不再被拦截。
+
+### 风险类型
+csrf
+
+### 影响
+攻击者可以诱导已登录用户在不知情的情况下提交状态变更请求，例如修改密码、转账或创建管理员账号。
+
+### 检测方式
+SSA 模式匹配真实调用及其常量实参，忽略注释和字符串里的同名文本。规则只检查单个调用，不追踪变量来源，是否处于安全场景需要结合调用点确认。
+规则匹配 `CSRFConfig.disabled` 成员访问；局部使用 `CSRFCheck` 或在单个 Action 上关闭校验的情况不在覆盖范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 保持 Play CSRF 过滤器启用，使用默认的 `CSRFConfig()`。
+- 对确实需要豁免的 API 使用独立的认证机制，例如 Bearer token 或签名请求。
+- 不要只依赖 SameSite Cookie，服务端仍应校验 CSRF token。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-352: Cross-Site Request Forgery](https://cwe.mitre.org/data/definitions/352.html)
+[Play Framework CSRF 防护](https://www.playframework.com/documentation/2.8.x/ScalaCsrf)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.filters.csrf.CSRFConfig
+
+class FiltersModule {
+  val csrfConfig: CSRFConfig = CSRFConfig.disabled
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.filters.csrf.CSRFConfig
+
+class FiltersModule {
+  val csrfConfig: CSRFConfig = CSRFConfig()
+}
+NEG
+)
+
+CSRFConfig.disabled as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play CSRF 过滤器被禁用",
+	title_zh: "Play CSRF 过滤器被禁用",
+	message: "Play 全局 CSRF 配置使用 CSRFConfig.disabled，状态变更请求失去 CSRF 校验。",
+	risk: "csrf",
+}

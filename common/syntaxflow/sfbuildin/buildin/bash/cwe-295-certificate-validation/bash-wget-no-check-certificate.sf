@@ -1,0 +1,56 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: wget skips certificate verification"
+	title_zh: "Bash：wget 跳过证书校验"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-wget-no-check-certificate"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+`wget --no-check-certificate` 会跳过服务器证书校验。下载脚本、二进制或配置时，
+攻击者可以用自签名证书冒充目标站点，返回被替换的内容，而 wget 仍按成功处理。
+
+### 风险类型
+certificate-validation
+
+### 影响
+HTTPS 下载失去身份认证与完整性保护，后续执行下载内容会变成远程代码执行；
+即使不执行，被替换的配置也可能把服务指向攻击者。
+
+### 检测方式
+结构匹配 `wget` 调用，命中参数中出现 `--no-check-certificate` 的命令。使用
+`--ca-certificate` 指定 CA 的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+删除 `--no-check-certificate`。私有 CA 或自签名证书场景使用
+`--ca-certificate=ca.pem` 指定信任锚，并在下载后校验发布方提供的哈希或签名。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[Wget Manual: --no-check-certificate](https://www.gnu.org/software/wget/manual/wget.html)
+REFERENCE
+	alert_num: 1
+	"file://pos.sh": <<<POS
+wget --no-check-certificate -O /tmp/agent.bin https://example.com/agent.bin
+POS
+	"safefile://neg.sh": <<<NEG
+wget -O /tmp/agent.bin https://example.com/agent.bin
+wget --ca-certificate=/etc/ssl/private-ca.pem -O /tmp/agent.bin https://example.com/agent.bin
+NEG
+)
+
+/^wget$/ as $wget
+$wget(* as $argv) as $call
+$call?{have: /--no-check-certificate/} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: wget skips certificate verification",
+	title_zh: "Bash：wget 跳过证书校验",
+	message: "检测到 wget 使用 --no-check-certificate，HTTPS 证书校验被关闭。",
+	risk: "certificate-validation",
+}

@@ -1,0 +1,64 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：使用 SmallRng 生成安全值"
+	title_zh: "源码匹配：使用 SmallRng 生成安全值"
+	type: audit
+	level: "low"
+	rule_id: "rust-small-rng"
+	risk: "weak-randomness"
+	cwe: "CWE-338"
+	desc: <<<DESC
+### 规则说明
+检测到 `rand` crate 的 `SmallRng`。SmallRng 为了速度和体积牺牲了密码学
+安全性，内部状态较小，输出序列可能被预测；即使种子来自操作系统，也不应
+用于令牌、密钥、nonce 或口令重置码。
+
+### 风险类型
+weak-randomness
+
+### 影响
+如果用于安全敏感值，攻击者可能预测后续输出，伪造会话、重置令牌或绕过
+随机挑战，导致账号接管。
+
+### 检测方式
+源码正则匹配 `SmallRng::new`、`from_entropy`、`from_seed` 等构造入口。
+使用 `OsRng`、`getrandom` 或 `rand::rngs::ThreadRng` 的代码不会命中；
+这是一条审计规则，需要确认随机值是否进入安全场景。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+安全场景改用 `OsRng`、`getrandom` 或 `rand::rngs::ThreadRng` 生成随机
+字节。SmallRng 只用于模拟、测试或非安全用途。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-338](https://cwe.mitre.org/data/definitions/338.html)
+[rand SmallRng](https://docs.rs/rand/latest/rand/rngs/struct.SmallRng.html)
+REFERENCE
+	alert_min: 1
+	"file://small_rng.rs": <<<POS
+use rand::rngs::SmallRng;
+use rand::SeedableRng;
+
+fn rng() -> SmallRng {
+    SmallRng::from_entropy()
+}
+POS
+	"safefile://small_rng_safe.rs": <<<NEG
+use rand::rngs::OsRng;
+use rand::RngCore;
+
+fn nonce() -> u64 {
+    OsRng.next_u64()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bSmallRng\s*::\s*(?:new|from_entropy|seed_from_u64|from_rng|from_seed)\s*\(/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: SmallRng used",
+	title_zh: "Rust：使用 SmallRng",
+	message: "检测到 SmallRng，请确认是否用于令牌、密钥等安全场景。",
+	risk: "weak-randomness",
+}

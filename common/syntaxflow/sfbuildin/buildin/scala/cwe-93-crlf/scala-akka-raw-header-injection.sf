@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Akka HTTP RawHeader 使用变量值"
+	title_zh: "Akka HTTP RawHeader 使用变量值"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-akka-raw-header-injection"
+	risk: "crlf-injection"
+	cwe: "CWE-93"
+	desc: <<<DESC
+### 规则说明
+Akka HTTP 的 `RawHeader(name, value)` 不对值做额外校验。如果第二个参数来自请求参数、头部或数据库，其中包含 `\r\n` 时可能造成响应头注入或响应拆分。
+
+### 风险类型
+crlf-injection
+
+### 影响
+攻击者可以注入额外响应头、篡改缓存内容或拆分响应执行脚本；在特定代理配置下还可能造成请求走私。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `RawHeader("固定名", 变量)`，第二个参数以标识符开头。固定的字符串常量、数字和已调用编码函数的值不会命中；变量是否已过滤需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 对写入响应头的值做白名单校验，拒绝 `\r`、`\n` 和控制字符。
+- 优先使用 Akka 的模型化头部类型，而不是 `RawHeader`。
+- 不要把用户输入直接放进响应头，必要时先做严格编码。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-93: Improper Neutralization of CRLF Sequences](https://cwe.mitre.org/data/definitions/93.html)
+[Akka HTTP RawHeader](https://doc.akka.io/docs/akka-http/current/common/http-model.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import akka.http.scaladsl.model.headers.RawHeader
+
+object Bad {
+  def traceHeader(traceId: String) = RawHeader("X-Trace-Id", traceId)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import akka.http.scaladsl.model.headers.RawHeader
+
+object Ok {
+  def traceHeader() = RawHeader("X-Trace-Id", "fixed-trace-id")
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bRawHeader\(\s*"[^"\n]*"\s*,\s*[A-Za-z_]\w*\s*[,)]/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Akka HTTP RawHeader 使用变量值",
+	title_zh: "Akka HTTP RawHeader 使用变量值",
+	message: "Akka HTTP RawHeader 的第二个参数是变量，未编码时可能注入 CRLF。",
+	risk: "crlf-injection",
+}

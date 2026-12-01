@@ -1,0 +1,62 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala getMethod 使用变量方法名"
+	title_zh: "SSA 匹配：Scala getMethod 使用变量方法名"
+	type: audit
+	level: "low"
+	rule_id: "scala-getmethod-variable"
+	risk: "reflection-abuse"
+	cwe: "CWE-470"
+	desc: <<<DESC
+### 规则说明
+`getMethod(name)` / `getDeclaredMethod(name)` 按字符串查找方法。方法名来自用户输入时，攻击者可以调用类上任意可访问方法，绕过基于固定方法名的授权检查。
+
+### 风险类型
+reflection-abuse
+
+### 影响
+攻击者可以触发危险方法、绕过业务校验，或组合出 gadget 链。
+
+### 检测方式
+SSA 扫描匹配 `getMethod`、`getDeclaredMethod` 真实调用的第一个实参是函数参数。常量方法名不会命中；如果变量已经过白名单，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用固定方法名或白名单映射。
+对反射调用的目标类和参数类型做严格校验。
+避免把用户输入直接用于方法查找。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-470: Use of Externally-Controlled Input to Select Classes or Code](https://cwe.mitre.org/data/definitions/470.html)
+[Java Class.getMethod](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getMethod(java.lang.String,java.lang.Class...))
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+object Bad {
+  def method(name: String) = {
+    classOf[String].getMethod(name)
+    classOf[String].getDeclaredMethod(name)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+object Ok {
+  def method() = {
+    classOf[String].getMethod("toString")
+    classOf[String].getDeclaredMethod("length")
+  }
+}
+NEG
+)
+
+getMethod?(*?{opcode: param} as $name) as $sink
+getDeclaredMethod?(*?{opcode: param} as $name) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "getMethod 使用变量方法名",
+	title_zh: "getMethod 使用变量方法名",
+	message: "getMethod/getDeclaredMethod 接收变量方法名，可调用非预期方法。",
+	risk: "reflection-abuse",
+}

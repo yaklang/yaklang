@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 变长数组按运行时长度分配"
+	title_zh: "源码匹配：C++ 变长数组按运行时长度分配"
+	type: audit
+	level: "low"
+	rule_id: "cpp-vla-dynamic-size"
+	risk: "denial-of-service"
+	cwe: "CWE-770"
+	desc: <<<DESC
+### 规则说明
+检测到以运行时变量作为长度的变长数组声明，例如 `char buffer[len];`。变长数组不是标准 C++ 特性，只在部分编译器扩展中可用；它在栈上按运行时长度分配，没有失败返回值。
+
+### 风险类型
+denial-of-service
+
+### 影响
+长度较大时会耗尽线程栈，触发栈溢出并使进程崩溃。长度为零或负数在不同实现中还可能产生非标准行为，导致后续访问越界。
+
+### 检测方式
+源码模式正则匹配行首的类型声明、变量名和 `[变量]` 长度。固定长度数组和普通下标访问不会命中。规则不推断长度的来源，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用标准容器，并在分配前限制长度：
+
+```cpp
+if (length > MAX_MESSAGE_SIZE) {
+    return ERROR_TOO_LARGE;
+}
+std::vector<char> buffer(length);
+```
+
+需要固定栈缓冲区时，使用编译期上限并拒绝超长输入：
+
+```cpp
+char buffer[MAX_MESSAGE_SIZE];
+if (length > sizeof(buffer)) {
+    return ERROR_TOO_LARGE;
+}
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-770](https://cwe.mitre.org/data/definitions/770.html)
+[Variable-length array](https://en.cppreference.com/w/c/language/array)
+REFERENCE
+	alert_num: 1
+	"file://vla_dynamic.cpp": <<<POS
+void copy_message(size_t length) {
+    char buffer[length];
+    buffer[0] = 'x';
+}
+POS
+	"safefile://vla_constant_safe.cpp": <<<NEG
+void copy_message() {
+    char buffer[64];
+    buffer[0] = 'x';
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:unsigned\s+|signed\s+)?(?:char|short|int|long|float|double|wchar_t|size_t|ssize_t|u?int(?:8|16|32|64)_t)\s+[A-Za-z_]\w*\s*\[\s*[A-Za-z_]\w*\s*\]\s*;/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: variable length array on the stack",
+	title_zh: "C++：栈上变长数组",
+	message: "检测到运行时长度决定的栈数组，请限制长度或改用 std::vector。",
+	risk: "denial-of-service",
+}

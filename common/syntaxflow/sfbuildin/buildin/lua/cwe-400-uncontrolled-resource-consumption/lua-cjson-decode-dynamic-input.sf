@@ -1,0 +1,63 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua cjson.decode 解析无界动态输入"
+	title_zh: "结构匹配：Lua cjson.decode 解析无界动态输入"
+	type: audit
+	level: "middle"
+	rule_id: "lua-cjson-decode-dynamic-input"
+	risk: "denial-of-service"
+	cwe: "CWE-400"
+	desc: <<<DESC
+### 规则说明
+`cjson.decode` 会把整个 JSON 文本解析成 Lua 表，内存和 CPU 消耗与输入大小、
+嵌套深度成正比。直接解析请求体、上游响应或文件内容时，超大或深嵌套的 JSON
+可以占满 worker 内存，阻塞其他请求。
+
+### 风险类型
+denial-of-service
+
+### 影响
+单个请求即可造成内存暴涨、GC 停顿或进程被 OOM 杀死，形成拒绝服务。
+
+### 检测方式
+结构模式匹配 `cjson.decode` 的第一个实参不是常量。解析固定配置字符串不在
+匹配范围内；命中仍需确认输入大小限制。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 在 nginx 层用 `client_max_body_size` 限制请求体，并在 Lua 侧再次检查长度。
+- 拒绝超过业务需要的嵌套深度和键数量。
+- 大文档改为流式解析或拆分处理，不要把完整 DOM 留在内存中。
+
+```lua
+local body = ngx.req.get_body_data()
+if not body or #body > 65536 then
+    return ngx.exit(ngx.HTTP_REQUEST_ENTITY_TOO_LARGE)
+end
+local ok, obj = pcall(cjson.decode, body)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-400](https://cwe.mitre.org/data/definitions/400.html)
+[lua-cjson](https://github.com/openresty/lua-cjson)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local body = ngx.req.get_body_data()
+local obj = cjson.decode(body)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local obj = cjson.decode('{"ok":true}')
+SAFE
+)
+
+cjson.decode?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: cjson.decode unbounded input",
+	title_zh: "Lua：cjson.decode 解析无界输入",
+	message: "检测到 cjson.decode 解析运行时数据，请确认已限制请求体大小和嵌套深度。",
+	risk: "denial-of-service",
+}

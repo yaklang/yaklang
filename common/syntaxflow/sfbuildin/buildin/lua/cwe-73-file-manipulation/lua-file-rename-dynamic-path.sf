@@ -1,0 +1,62 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua os.rename 使用动态源或目标路径"
+	title_zh: "结构匹配：Lua os.rename 使用动态源或目标路径"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-file-rename-dynamic-path"
+	risk: "file-operation"
+	cwe: "CWE-73"
+	desc: <<<DESC
+### 规则说明
+`os.rename` 可以移动或覆盖文件。源路径或目标路径来自外部输入时，攻击者可以
+把敏感文件移动到可访问目录、覆盖配置文件，或把上传文件改名为可执行脚本。
+
+### 风险类型
+file-operation
+
+### 影响
+可导致任意文件移动、覆盖、权限绕过，以及后续代码执行。
+
+### 检测方式
+结构模式分别匹配 `os.rename` 的第一个实参和第二个实参不是常量。源和目标
+都是固定字面量时不在匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 源路径和目标路径都必须来自白名单或固定根目录。
+- 规范化两端路径，确认都位于允许目录内，并拒绝覆盖已存在文件。
+- 不要用上传文件名直接作为目标路径。
+
+```lua
+local src = "/srv/app/in/" .. name
+local dst = "/srv/app/out/" .. name
+if name:find("[/\\]") then return ngx.exit(ngx.HTTP_BAD_REQUEST) end
+os.rename(src, dst)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-73](https://cwe.mitre.org/data/definitions/73.html)
+[Lua 5.4 手册：os.rename](https://www.lua.org/manual/5.4/manual.html#pdf-os.rename)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<UNSAFE
+os.rename(ngx.var.arg_src, "/tmp/out")
+os.rename("/tmp/in", ngx.var.arg_dst)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+os.rename("inbox/report.csv", "archive/report.csv")
+SAFE
+)
+
+os.rename?(*?{!opcode: const},) as $hit
+os.rename?(*, *?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: os.rename with dynamic path",
+	title_zh: "Lua：os.rename 使用动态路径",
+	message: "检测到 os.rename 的源路径或目标路径来自运行时数据，请确认两端都在允许目录内。",
+	risk: "file-operation",
+}

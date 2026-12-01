@@ -1,0 +1,65 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala 压缩包条目 resolve 路径穿越"
+	title_zh: "SSA 匹配：Scala 压缩包条目 resolve 路径穿越"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-zipslip-resolve-entry-name"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+解压时把 `ZipEntry.getName` 直接交给 `Path.resolve`，条目名中的 `../` 会把目标路径带出解压目录，形成 Zip Slip。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以覆盖解压目录外的文件，写入配置或可执行脚本。
+
+### 检测方式
+SSA 扫描匹配 `resolve` 真实调用，其实参包含对 `getName` 的调用。常量文件名不会命中；规则不验证后续是否有规范化检查，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+解析 `resolve` 结果后调用 `normalize()`，并确认仍位于解压基目录。
+拒绝绝对路径、`..` 和符号链接条目。
+使用库自带的安全解压方法并升级到已修复版本。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[Snyk Zip Slip](https://security.snyk.io/research/zip-slip-vulnerability)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.nio.file.Paths
+import java.util.zip.ZipEntry
+
+object Bad {
+  def extract(destDir: String, entry: ZipEntry) = {
+    Paths.get(destDir).resolve(entry.getName)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.nio.file.Paths
+import java.util.zip.ZipEntry
+
+object Ok {
+  def extract(destDir: String, entry: ZipEntry) = {
+    Paths.get(destDir).resolve("fixed.txt")
+  }
+}
+NEG
+)
+
+resolve?(*?{have: /getName/} as $entryName) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "压缩包条目路径直接 resolve",
+	title_zh: "压缩包条目路径直接 resolve",
+	message: "Path.resolve(entry.getName) 未校验条目名，攻击者可构造 Zip Slip。",
+	risk: "path-traversal",
+}

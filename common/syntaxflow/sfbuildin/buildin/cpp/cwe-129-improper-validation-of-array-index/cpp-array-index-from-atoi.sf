@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 数组下标来自 atoi/strtol"
+	title_zh: "源码匹配：C++ 数组下标来自 atoi/strtol"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-array-index-from-atoi"
+	risk: "buffer-overflow"
+	cwe: "CWE-129"
+	desc: <<<DESC
+### 规则说明
+检测到数组下标表达式直接调用 `atoi`、`atol`、`strtol` 或同类字符串转整数函数。转换结果来自外部文本，可以为负数或大于数组长度，代码在用作下标前没有任何可验证的范围约束。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+负下标会写到数组之前的栈或堆数据，过大下标会越过数组末尾。两者都能破坏相邻对象；攻击者可以借此改写指针或控制数据。
+
+### 检测方式
+源码模式正则匹配 `[` 后紧跟 `atoi`/`strtol` 等调用。先把转换结果保存到变量并做范围检查的写法不会命中。规则是文本启发式，不能证明其他位置的校验一定缺失，因此需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+先转换到有符号类型，检查上下界，再访问数组：
+
+```cpp
+long index = strtol(argv[1], nullptr, 10);
+if (index < 0 || static_cast<size_t>(index) >= sizeof(buffer)) {
+    return ERROR_OUT_OF_RANGE;
+}
+buffer[index] = 'x';
+```
+
+C++ 容器优先使用 `std::vector::at` 或显式 `size()` 检查，让越界以异常或错误码暴露。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-129](https://cwe.mitre.org/data/definitions/129.html)
+[strtol](https://en.cppreference.com/w/c/string/byte/strtol)
+REFERENCE
+	alert_num: 1
+	"file://array_index_atoi.cpp": <<<POS
+#include <cstdlib>
+
+void store(char* buffer, char** argv) {
+    buffer[atoi(argv[1])] = 'x';
+}
+POS
+	"safefile://array_index_checked.cpp": <<<NEG
+#include <cstdlib>
+
+void store(char* buffer, char** argv) {
+    long index = strtol(argv[1], nullptr, 10);
+    if (index >= 0 && index < 16) {
+        buffer[index] = 'x';
+    }
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\[\s*(?:std::)?(?:atoi|atol|atoll|strtol|strtoul|strtoll|strtoull)\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: array index taken from string conversion",
+	title_zh: "C++：数组下标来自字符串转换",
+	message: "检测到 atoi/strtol 的结果直接作为数组下标，请先做上下界检查。",
+	risk: "buffer-overflow",
+}

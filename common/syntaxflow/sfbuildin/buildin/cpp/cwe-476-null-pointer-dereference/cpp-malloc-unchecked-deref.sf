@@ -1,0 +1,75 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ malloc 结果未检查即解引用"
+	title_zh: "源码匹配：C++ malloc 结果未检查即解引用"
+	type: audit
+	level: "low"
+	rule_id: "cpp-malloc-unchecked-deref"
+	risk: "null-dereference"
+	cwe: "CWE-476"
+	desc: <<<DESC
+### 规则说明
+检测到 `malloc` 调用返回后 200 字符内直接通过 `->` 解引用，且中间没有 `if` 或 NULL 比较。`malloc` 在内存不足时返回空指针，未检查就访问成员会立即触发空指针解引用。
+
+### 风险类型
+null-dereference
+
+### 影响
+空指针解引用通常导致进程崩溃；在服务进程中，攻击者可以通过制造内存压力反复触发崩溃，形成拒绝服务。
+
+### 检测方式
+源码模式正则匹配 `malloc(...)` 语句，并用其后 200 字符的窗口检查是否出现 `if (`、`== NULL/nullptr` 或 `!= NULL/nullptr`，同时要求窗口内出现 `->`。先检查再解引用的写法不会命中。该规则是局部文本启发式，检查可能位于其他函数，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+分配后立即检查空指针：
+
+```cpp
+Node* node = static_cast<Node*>(malloc(sizeof(Node)));
+if (node == nullptr) {
+    return ERROR_NO_MEMORY;
+}
+node->value = 1;
+```
+
+C++ 优先使用 `new`/`std::make_unique`，用异常或 RAII 表达分配失败。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-476](https://cwe.mitre.org/data/definitions/476.html)
+[malloc](https://en.cppreference.com/w/c/memory/malloc)
+REFERENCE
+	alert_num: 1
+	"file://malloc_unchecked_deref.cpp": <<<POS
+#include <cstdlib>
+
+struct Node { int value; };
+
+void set_value(size_t size) {
+    Node* node = static_cast<Node*>(malloc(size));
+    node->value = 1;
+}
+POS
+	"safefile://malloc_checked_deref_safe.cpp": <<<NEG
+#include <cstdlib>
+
+struct Node { int value; };
+
+void set_value(size_t size) {
+    Node* node = static_cast<Node*>(malloc(size));
+    if (node == nullptr) {
+        return;
+    }
+    node->value = 1;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bmalloc\s*\([^\n;]*\)\s*;(?![\s\S]{0,200}?(?:\bif\s*\(|==\s*(?:NULL|nullptr)|!=\s*(?:NULL|nullptr)))(?=[\s\S]{0,200}?->)/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: malloc result dereferenced without a null check",
+	title_zh: "C++：malloc 结果未检查即解引用",
+	message: "检测到 malloc 后直接解引用且附近没有空指针检查，请补充分配失败处理。",
+	risk: "null-dereference",
+}

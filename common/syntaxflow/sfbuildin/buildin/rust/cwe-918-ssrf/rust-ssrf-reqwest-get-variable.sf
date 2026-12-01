@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust reqwest::get 使用变量 URL"
+	title_zh: "源码匹配：Rust reqwest::get 使用变量 URL"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-ssrf-reqwest-get-variable"
+	risk: "ssrf"
+	desc: <<<DESC
+### 规则说明
+检测到 `reqwest::get` 的目标 URL 是运行时标识符。如果该值来自请求参数、
+回调地址或数据库配置，攻击者可以让服务端向任意地址发起请求，包括回环、
+内网和云元数据端点。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可以探测内网服务、读取云实例凭据、访问只允许服务端访问的管理接口，
+或利用重定向把请求引向任意主机。
+
+### 检测方式
+源码模式正则匹配 `reqwest::get` 后直接跟小写标识符的写法。固定 URL
+（`reqwest::get("https://api.example.com/health")`）和全大写常量不会命中。
+命中只说明 URL 在运行时决定，仍需确认输入来源和出站白名单。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用固定的 URL 模板，并校验 scheme、host 和端口：
+
+```rust
+let url = format!("https://{}/api", allowed_host);
+reqwest::get(url).await?;
+```
+
+对外部传入的 URL，解析后做主机白名单校验，拒绝回环、私网和元数据地址，
+并禁用自动重定向。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+[reqwest::get](https://docs.rs/reqwest/latest/reqwest/fn.get.html)
+REFERENCE
+	alert_min: 1
+	"file://ssrf_reqwest_get.rs": <<<POS
+async fn fetch(target_url: &str) -> reqwest::Result<reqwest::Response> {
+    reqwest::get(target_url).await
+}
+POS
+	"safefile://ssrf_reqwest_get_safe.rs": <<<NEG
+const HEALTH_URL: &str = "https://api.example.com/health";
+
+async fn fetch() -> reqwest::Result<reqwest::Response> {
+    reqwest::get("https://api.example.com/health").await
+}
+
+async fn fetch_const() -> reqwest::Result<reqwest::Response> {
+    reqwest::get(HEALTH_URL).await
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\breqwest::get\(\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: reqwest::get with variable URL",
+	title_zh: "Rust：reqwest::get 使用变量 URL",
+	message: "检测到 reqwest::get 使用运行时 URL，请确认来源并校验出站主机。",
+	risk: "ssrf",
+}

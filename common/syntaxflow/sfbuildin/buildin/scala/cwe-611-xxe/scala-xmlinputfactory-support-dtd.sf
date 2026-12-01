@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala XMLInputFactory 开启 DTD"
+	title_zh: "SSA 匹配：Scala XMLInputFactory 开启 DTD"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-xmlinputfactory-support-dtd"
+	risk: "xxe"
+	cwe: "CWE-611"
+	desc: <<<DESC
+### 规则说明
+`XMLInputFactory.SUPPORT_DTD` 控制是否处理 DTD。设为 `true` 时，解析器会展开 DTD 中声明的实体，攻击者可以在 XML 中引用本地文件或远程 URL。
+
+### 风险类型
+xxe
+
+### 影响
+攻击者可读取服务器文件、探测内网服务，或通过外部实体造成拒绝服务。
+
+### 检测方式
+SSA 扫描匹配 `setProperty` 调用：第一个实参包含 `SUPPORT_DTD`，第二个实参为常量 `true`。关闭 DTD（`false`）不会命中；`IS_SUPPORTING_EXTERNAL_ENTITIES` 由已有规则覆盖。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+设置 `XMLInputFactory.SUPPORT_DTD` 为 `false`。
+同时设置 `IS_SUPPORTING_EXTERNAL_ENTITIES` 为 `false`。
+不需要 DTD 时优先使用默认禁用外部实体的解析器或安全封装。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-611: Improper Restriction of XML External Entity Reference](https://cwe.mitre.org/data/definitions/611.html)
+[OWASP XXE Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import javax.xml.stream.XMLInputFactory
+
+object Bad {
+  def configure(factory: XMLInputFactory) = {
+    factory.setProperty(XMLInputFactory.SUPPORT_DTD, true)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import javax.xml.stream.XMLInputFactory
+
+object Ok {
+  def configure(factory: XMLInputFactory) = {
+    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false)
+  }
+}
+NEG
+)
+
+setProperty?(*?{have: /SUPPORT_DTD/} as $property, *?{opcode: const && have: /^true$/} as $value) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "XMLInputFactory 开启 SUPPORT_DTD",
+	title_zh: "XMLInputFactory 开启 SUPPORT_DTD",
+	message: "SUPPORT_DTD 设为 true 后解析器会处理 DTD，配合外部实体可造成 XXE。",
+	risk: "xxe",
+}

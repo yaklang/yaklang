@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Scala 使用固定 IV"
+	title_zh: "Scala 使用固定 IV"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-static-iv"
+	risk: "weak-cryptography"
+	cwe: "CWE-329"
+	desc: <<<DESC
+### 规则说明
+`IvParameterSpec` 使用固定字符串作为初始化向量时，相同密钥下的相同明文会产生相同密文。CBC 等模式因此泄露明文模式，也可能被用于重放和选择明文攻击。
+
+### 风险类型
+weak-cryptography
+
+### 影响
+攻击者可以识别重复的明文块、推断业务字段，甚至在特定协议中伪造密文。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `IvParameterSpec("...")` 的首个参数为字符串字面量。使用 `SecureRandom` 生成并按消息随机化的 IV 不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 为每次加密生成随机 IV，并与密文一起保存。
+- CBC 的 IV 长度必须等于块长度，GCM 的 nonce 不能重复。
+- 不要从固定字符串、时间戳或用户 ID 派生 IV。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-329: Generation of Predictable IV with CBC Mode](https://cwe.mitre.org/data/definitions/329.html)
+[Java IvParameterSpec API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/spec/IvParameterSpec.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import javax.crypto.spec.IvParameterSpec
+
+object Bad {
+  def iv() = new IvParameterSpec("1234567890123456".getBytes("UTF-8"))
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import javax.crypto.spec.IvParameterSpec
+import java.security.SecureRandom
+
+object Ok {
+  def iv() = {
+    val bytes = new Array[Byte](16)
+    new SecureRandom().nextBytes(bytes)
+    new IvParameterSpec(bytes)
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bIvParameterSpec\(\s*"[^"\n]+"/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala 使用固定 IV",
+	title_zh: "Scala 使用固定 IV",
+	message: "IvParameterSpec 使用字符串字面量作为 IV，相同明文会得到相同密文。",
+	risk: "weak-cryptography",
+}

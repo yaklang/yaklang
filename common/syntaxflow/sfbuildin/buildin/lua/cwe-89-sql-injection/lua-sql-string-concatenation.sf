@@ -1,0 +1,67 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua SQL 查询拼接运行时字符串"
+	title_zh: "结构匹配：Lua SQL 查询拼接运行时字符串"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-sql-string-concatenation"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+Lua 数据库客户端（lua-resty-mysql、lua-resty-pgsql、lua-resty-sqlite、LuaSQL 等）的
+`query`/`execute` 接受完整 SQL 字符串。用 `..` 把请求参数拼进 SQL 后，攻击者可以改变
+`WHERE` 条件、追加 `UNION` 或执行第二条语句，读取和篡改任意数据。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可绕过认证、读取其它用户数据、修改或删除表内容；数据库账号权限过高时还可能
+读写文件或执行系统命令。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按方法名 `query`/`execute`、接收者模块名
+包含 `mysql`/`pgsql`/`sqlite`/`luasql`、以及 SQL 实参是 `add`（`..` 拼接）且包含
+`select`/`insert`/`update`/`delete` 来过滤。参数化查询（SQL 中写 `?`，值放在第二个
+实参）不会告警。SSA 不能区分拼接进去的变量是否来自可信配置。
+
+### 参考
+- [CWE-89：SQL 命令中使用的特殊元素转义处理不恰当（SQL 注入）](https://cwe.mitre.org/data/definitions/89.html)
+- [OpenResty 文档：lua-resty-mysql](https://github.com/openresty/lua-resty-mysql)
+DESC
+	solution: <<<SOLUTION
+- 使用参数化查询，把外部值放在占位符对应的参数里，不要拼进 SQL 文本。
+- 标识符（表名、列名、排序方向）无法参数化时，用固定枚举映射，不要直接拼接。
+- 数据库账号遵循最小权限，禁用多语句执行。
+- 对入参做类型校验和长度限制，但不能用黑名单代替参数化。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89](https://cwe.mitre.org/data/definitions/89.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<POS
+local db = require("resty.mysql")
+db:query("select * from users where id = " .. ngx.var.arg_id)
+db:execute("delete from sessions where sid = " .. ngx.var.arg_sid)
+POS
+	"safefile://ok.lua": <<<NEG
+local db = require("resty.mysql")
+local id = ngx.var.arg_id
+local sid = ngx.var.arg_sid
+db:query("select * from users where id = ?", id)
+db:execute("delete from sessions where sid = ?", sid)
+NEG
+)
+
+*.query?(*?{have: /(?:mysql|pgsql|sqlite)/}, *?{opcode: add && have: /(?i)select/}) as $hit
+*.execute?(*?{have: /(?:mysql|pgsql|sqlite|luasql)/}, *?{opcode: add && have: /(?i)(?:select|insert|update|delete)/}) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：Lua SQL 查询拼接运行时字符串",
+	title_zh: "结构匹配：Lua SQL 查询拼接运行时字符串",
+	message: "检测到结构匹配：Lua SQL 查询拼接运行时字符串，请确认数据来源并人工复核。",
+	risk: "sql-injection",
+}

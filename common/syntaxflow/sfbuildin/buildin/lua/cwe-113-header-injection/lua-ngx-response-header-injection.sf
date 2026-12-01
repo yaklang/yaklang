@@ -1,0 +1,59 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：ngx.header 写入用户可控值"
+	title_zh: "源码匹配：ngx.header 写入用户可控值"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-ngx-response-header-injection"
+	risk: "crlf-injection"
+	cwe: "CWE-113"
+	desc: <<<DESC
+### 规则说明
+`ngx.header` 直接写 HTTP 响应头。值来自 `ngx.var`（查询参数、请求头等）时，其中如果
+含有回车换行，就可能提前结束当前头并插入新的响应头，形成响应头注入或 HTTP 响应拆分。
+即使 Nginx 会拒绝部分非法字符，编码差异和下游代理仍可能让注入生效。
+
+### 风险类型
+crlf-injection
+
+### 影响
+攻击者可以注入 `Set-Cookie` 劫持会话、覆盖 `Location` 实施跳转，或污染代理缓存；
+严重时可以拆分响应体，向页面注入脚本。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描 `.lua` 源文件文本，匹配 `ngx.header["..."] =`
+右侧同一行出现 `ngx.var` 的写法。固定字符串和常量表不会命中；先赋给局部变量再写入的
+写法不在检测范围内。注释和字符串中的同名文本可能命中。
+
+### 参考
+- [CWE-113：对 HTTP 头中 CRLF 序列处理不恰当](https://cwe.mitre.org/data/definitions/113.html)
+- [OpenResty 文档：ngx.header](https://github.com/openresty/lua-nginx-module#ngxheader)
+DESC
+	solution: <<<SOLUTION
+- 不要把请求参数直接写入响应头。需要回显时使用固定枚举或服务端映射。
+- 对写入头的值拒绝 `\r`、`\n` 和控制字符，而不是只做 URL 编码。
+- 敏感头（`Set-Cookie`、`Location`）由框架生成，不接受用户输入。
+- 在反向代理层同时校验响应头，防止上游注入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-113](https://cwe.mitre.org/data/definitions/113.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+ngx.header["X-User"] = ngx.var.arg_user
+POS
+	"safefile://ok.lua": <<<NEG
+ngx.header["X-User"] = "fixed"
+NEG
+)
+
+${/\.lua$/}.pattern_regex(/(?m)ngx\.header\s*\[\s*["'][^"']+["']\s*\]\s*=\s*[^\n]*ngx\.var/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码匹配：ngx.header 写入用户可控值",
+	title_zh: "源码匹配：ngx.header 写入用户可控值",
+	message: "检测到源码匹配：ngx.header 写入用户可控值，请确认数据来源并人工复核。",
+	risk: "crlf-injection",
+}

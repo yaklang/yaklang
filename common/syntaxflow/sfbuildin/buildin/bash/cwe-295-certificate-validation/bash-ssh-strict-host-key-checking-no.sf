@@ -1,0 +1,59 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: SSH StrictHostKeyChecking disabled"
+	title_zh: "Bash：SSH 关闭 StrictHostKeyChecking"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-ssh-strict-host-key-checking-no"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+`ssh`/`scp` 使用 `-o StrictHostKeyChecking=no` 时会自动接受从未见过的
+主机密钥，不再要求人工核对指纹。攻击者可以冒充目标主机，截获密码、
+私钥和命令输出。
+
+### 风险类型
+certificate-validation
+
+### 影响
+运维脚本的远程执行可能被引向攻击者主机，凭据和命令输出被窃取；自动化
+环境中的批量操作会把一次中间人攻击扩散到多台机器。
+
+### 检测方式
+结构匹配 `ssh`、`scp` 调用，命中参数中出现 `StrictHostKeyChecking=no`
+的命令。设置为 `yes`、`ask` 或 `accept-new` 的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `StrictHostKeyChecking=yes`（或首次连接时人工核对指纹后写入
+known_hosts）。自动化环境用 `ssh-keyscan` 预置可信主机密钥，不要在
+脚本中关闭主机密钥校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[OpenSSH ssh_config(5)](https://man.openbsd.org/ssh_config)
+REFERENCE
+	alert_num: 2
+	"file://pos.sh": <<<POS
+ssh -o StrictHostKeyChecking=no deploy@example.com 'systemctl restart app'
+scp -o StrictHostKeyChecking=no ./release.tar deploy@example.com:/srv/
+POS
+	"safefile://neg.sh": <<<NEG
+ssh -o StrictHostKeyChecking=yes deploy@example.com 'systemctl status app'
+scp -o StrictHostKeyChecking=accept-new ./release.tar deploy@example.com:/srv/
+NEG
+)
+
+/^(ssh|scp)$/ as $remote
+$remote(* as $argv) as $call
+$call?{have: /StrictHostKeyChecking=no/} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: SSH StrictHostKeyChecking disabled",
+	title_zh: "Bash：SSH 关闭 StrictHostKeyChecking",
+	message: "检测到 SSH/SCP 使用 StrictHostKeyChecking=no，未知主机密钥会被自动接受。",
+	risk: "certificate-validation",
+}

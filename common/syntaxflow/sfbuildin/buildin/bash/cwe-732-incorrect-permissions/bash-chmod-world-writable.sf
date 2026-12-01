@@ -1,0 +1,62 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: world-writable chmod mode"
+	title_zh: "Bash：设置所有人可写的权限"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-chmod-world-writable"
+	risk: "security-misconfiguration"
+	cwe: "CWE-732"
+	desc: <<<DESC
+### 规则说明
+`chmod 777`、`chmod 666`、`chmod a+rwx`、`chmod o+w` 会把文件或目录开放给所有
+本地用户写入。脚本对配置、上传目录、缓存或可执行文件使用这些权限后，低权限
+用户或同主机上的其他租户可以替换内容、植入代码或破坏数据。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+同主机上的低权限账户可以篡改脚本、配置或上传文件；如果目标随后被 root 或
+服务账户执行，会升级为本地提权或持久化。
+
+### 检测方式
+结构匹配 `chmod` 调用，要求权限参数为 `777`、`666`、`a+rwx` 或 `o+w`，并排除
+带 `-R`/`-r` 的递归调用。递归修改根目录权限由 `bash-system-destruction` 规则
+负责，这条规则只覆盖非递归的世界可写权限。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+按最小权限设置：文件使用 `640`/`600`，目录使用 `750`/`700`，只给属主或特定
+用户组写权限。需要共享写入时使用专用用户组并配合 `chmod g+w`，不要使用
+`777`、`666`、`a+rwx` 或 `o+w`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+[chmod(1)](https://man7.org/linux/man-pages/man1/chmod.1.html)
+REFERENCE
+	alert_num: 3
+	"file://pos.sh": <<<POS
+chmod 777 /srv/app/uploads
+chmod 666 /srv/app/config.json
+chmod a+rwx /srv/app/run
+POS
+	"safefile://neg.sh": <<<NEG
+chmod 755 /usr/local/bin/app
+chmod u+x deploy.sh
+chmod -R 777 /tmp/build
+NEG
+)
+
+chmod(* as $argv) as $call
+$call?{any: /(?:^|["'\s])0?(777|666)(?:["'\s]|$)/, /(?:^|["'\s])(?:a|ugo)\+rwx(?:["'\s]|$)/, /(?:^|["'\s])o\+w(?:["'\s]|$)/} as $mode
+$mode?{!any: /"-R"/, /"-r"/} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: world-writable chmod mode",
+	title_zh: "Bash：设置所有人可写的权限",
+	message: "检测到 chmod 设置世界可写权限，低权限用户可篡改目标文件。",
+	risk: "security-misconfiguration",
+}

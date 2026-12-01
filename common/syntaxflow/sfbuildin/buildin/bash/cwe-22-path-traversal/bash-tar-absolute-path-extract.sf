@@ -1,0 +1,58 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: tar extraction preserves absolute paths"
+	title_zh: "Bash：tar 解压保留绝对路径"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-tar-absolute-path-extract"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`tar -P`/`--absolute-names` 会让归档中的绝对路径和 `../` 路径原样落盘。解压
+攻击者可控的 tar 包时，条目可以覆盖 `/etc/cron.d`、`~/.ssh/authorized_keys`
+或服务配置，形成 zip-slip 式的任意文件写入。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以在解压进程的权限范围内创建或覆盖任意文件；若脚本以 root 运行，
+可直接写入持久化配置或替换系统二进制。
+
+### 检测方式
+结构匹配 `tar` 调用，命中参数中出现 `-P`（含 `-xPf` 这类组合短选项）或
+`--absolute-names` 的命令。普通 `tar -xf`、`tar -xzf ... -C ./dist` 不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要使用 `-P`/`--absolute-names`。解压前用 `tar -tf` 检查条目，拒绝以 `/` 或
+`..` 开头的路径；解压到专用空目录，并确认该目录之外没有可被覆盖的敏感文件。
+升级 GNU tar 后也可使用 `--keep-directory-symlink` 等加固选项。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[GNU tar: --absolute-names](https://www.gnu.org/software/tar/manual/html_node/absolute.html)
+REFERENCE
+	alert_num: 2
+	"file://pos.sh": <<<POS
+tar -xPf /tmp/backup.tar
+tar --absolute-names -xf /tmp/backup.tar -C /
+POS
+	"safefile://neg.sh": <<<NEG
+tar -xzf release.tar.gz -C ./dist
+tar -czf backup.tar ./data
+NEG
+)
+
+tar(* as $argv) as $call
+$call?{any: /"-[a-zA-Z]*P/, /--absolute-names/} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: tar extraction preserves absolute paths",
+	title_zh: "Bash：tar 解压保留绝对路径",
+	message: "检测到 tar 使用 -P/--absolute-names，归档条目可以写到任意路径。",
+	risk: "path-traversal",
+}

@@ -1,0 +1,57 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Akka HTTP 使用请求参数重定向"
+	title_zh: "Akka HTTP 使用请求参数重定向"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-akka-redirect-user-input"
+	risk: "open-redirect"
+	cwe: "CWE-601"
+	desc: <<<DESC
+### 规则说明
+Akka HTTP 的 `redirect(location, status)` 如果直接使用 `request` 或 `req` 上的查询参数、表单字段或头部值，攻击者可以构造外部 URL，把用户导向钓鱼站点或携带令牌的恶意地址。
+
+### 风险类型
+open-redirect
+
+### 影响
+攻击者可以借用可信域名完成钓鱼、窃取 URL 中的令牌，或绕过基于域名的访问控制。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `redirect(request...)` 或 `redirect(req...)`。固定路径、白名单映射和 `Redirect`（Play 大写形式）不在本规则范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 只允许重定向到固定的站内路径，或使用服务端维护的白名单映射。
+- 拒绝绝对 URL、协议相对 URL 和包含 `//`、`\\` 的目标。
+- 重定向后不要继续处理原请求中的敏感操作。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-601: URL Redirection to Untrusted Site](https://cwe.mitre.org/data/definitions/601.html)
+[Akka HTTP redirect 指令](https://doc.akka.io/docs/akka-http/current/routing-dsl/directives/route-directives/redirect.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+object Bad {
+  def go(request: Request) =
+    redirect(request.getQueryString("next").get, StatusCodes.Found)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+object Ok {
+  def go() = redirect("/home", StatusCodes.Found)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bredirect\(\s*(?:request|req)\b/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Akka HTTP 使用请求参数重定向",
+	title_zh: "Akka HTTP 使用请求参数重定向",
+	message: "Akka HTTP redirect 直接使用 request 中的值，可能被重定向到攻击者站点。",
+	risk: "open-redirect",
+}

@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Play Cookie 设置 SameSite=None"
+	title_zh: "Play Cookie 设置 SameSite=None"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-cookie-samesite-none"
+	risk: "cookie-security"
+	cwe: "CWE-614"
+	desc: <<<DESC
+### 规则说明
+`SameSite = None` 允许浏览器在跨站请求中发送 Cookie。如果该 Cookie 还缺少 `Secure`，或者被用于会话认证，跨站页面就可以触发带凭据的请求，扩大 CSRF 和会话泄露面。
+
+### 风险类型
+cookie-security
+
+### 影响
+攻击者可以从第三方站点发起带会话 Cookie 的请求，执行用户不知情的状态变更；SameSite 防护缺失时 CSRF 风险显著上升。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在 `Cookie(` 调用中查找 `sameSite = Some(SameSite.None)` 或 `sameSite = SameSite.None`。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 会话 Cookie 优先使用 `SameSite.Lax` 或 `SameSite.Strict`。
+- 确实需要跨站携带时，同时设置 `Secure`，并单独实现 CSRF token 校验。
+- 不要把 SameSite=None 当作跨域认证的替代方案。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute](https://cwe.mitre.org/data/definitions/614.html)
+[Play Framework Cookie API](https://www.playframework.com/documentation/2.8.x/api/scala/play/api/mvc/Cookie.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.api.mvc.Cookie
+
+object Bad {
+  val sessionCookie = Cookie("PLAY_SESSION", value, sameSite = Some(SameSite.None))
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.api.mvc.Cookie
+
+object Ok {
+  val sessionCookie = Cookie("PLAY_SESSION", value, sameSite = Some(SameSite.Lax), secure = true)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bCookie\([^)]*sameSite\s*=\s*(?:Some\s*\(\s*)?SameSite\.None/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play Cookie 设置 SameSite=None",
+	title_zh: "Play Cookie 设置 SameSite=None",
+	message: "Play Cookie 设置 SameSite=None，跨站请求会携带该 Cookie。",
+	risk: "cookie-security",
+}

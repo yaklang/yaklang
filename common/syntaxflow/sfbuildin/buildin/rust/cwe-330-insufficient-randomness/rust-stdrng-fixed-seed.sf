@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：StdRng 使用固定种子"
+	title_zh: "源码匹配：StdRng 使用固定种子"
+	type: audit
+	level: "low"
+	rule_id: "rust-stdrng-fixed-seed"
+	risk: "weak-randomness"
+	cwe: "CWE-338"
+	desc: <<<DESC
+### 规则说明
+检测到 `StdRng::from_seed([...])` 或 `StdRng::seed_from_u64(常量)` 使用
+固定种子。StdRng 本身是密码学安全的 PRNG，但只要种子可预测或固定，整个
+输出序列就是确定的。
+
+### 风险类型
+weak-randomness
+
+### 影响
+如果固定种子用于生成令牌、密钥或 nonce，攻击者可以根据源码中的种子
+重现全部随机值，伪造凭据或解密数据。
+
+### 检测方式
+源码正则匹配字面量数组种子或数字种子的 `StdRng` 构造。使用
+`from_entropy()`、`OsRng` 或运行时随机种子时不会命中；这是一条审计规则，
+测试代码中的固定种子通常可以接受。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+生产代码使用 `StdRng::from_entropy()` 或 `OsRng` 播种。测试需要可重复
+结果时，把固定种子限制在 `#[cfg(test)]` 代码中。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-338](https://cwe.mitre.org/data/definitions/338.html)
+[rand StdRng](https://docs.rs/rand/latest/rand/rngs/struct.StdRng.html)
+REFERENCE
+	alert_min: 1
+	"file://std_rng_seed.rs": <<<POS
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+fn rng() -> StdRng {
+    StdRng::from_seed([7u8; 32])
+}
+
+fn rng2() -> StdRng {
+    StdRng::seed_from_u64(42)
+}
+POS
+	"safefile://std_rng_seed_safe.rs": <<<NEG
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+fn rng() -> StdRng {
+    StdRng::from_entropy()
+}
+
+fn rng_from_runtime(seed: u64) -> StdRng {
+    StdRng::seed_from_u64(seed)
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bStdRng\s*::\s*(?:from_seed\s*\(\s*\[|seed_from_u64\s*\(\s*(?:0x[0-9A-Fa-f]+|\d+)\s*\))/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: StdRng with fixed seed",
+	title_zh: "Rust：StdRng 使用固定种子",
+	message: "检测到 StdRng 使用固定种子，请确认是否用于安全场景。",
+	risk: "weak-randomness",
+}

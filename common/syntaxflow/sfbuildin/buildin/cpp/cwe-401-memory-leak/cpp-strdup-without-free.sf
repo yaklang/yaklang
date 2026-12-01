@@ -1,0 +1,81 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ strdup 分配后未见 free"
+	title_zh: "源码匹配：C++ strdup 分配后未见 free"
+	type: audit
+	level: "low"
+	rule_id: "cpp-strdup-without-free"
+	risk: "memory-leak"
+	cwe: "CWE-401"
+	desc: <<<DESC
+### 规则说明
+检测到 `strdup` 调用后 400 字符内没有 `free`。`strdup` 在堆上分配并复制字符串，返回的指针必须由调用方释放；把它当作普通 `const char*` 传递时很容易遗漏所有权。
+
+### 风险类型
+memory-leak
+
+### 影响
+每次调用都会留下一个字符串长度的堆块。处理请求或配置热加载的代码反复执行时，内存会持续增长，最终导致服务不可用。
+
+### 检测方式
+源码模式正则匹配 `strdup(...)` 语句，并检查其后 400 字符内是否出现 `free(`。改用 `std::string` 的写法不会命中。该规则是局部文本启发式，跨函数释放不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+优先使用 `std::string`，由析构函数释放：
+
+```cpp
+std::string copy = name;
+```
+
+必须使用 `strdup` 时，把返回值交给明确的释放路径：
+
+```cpp
+char* copy = strdup(name);
+if (copy == nullptr) {
+    return ERROR_NO_MEMORY;
+}
+// ...
+free(copy);
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-401](https://cwe.mitre.org/data/definitions/401.html)
+[strdup](https://man7.org/linux/man-pages/man3/strdup.3.html)
+REFERENCE
+	alert_num: 1
+	"file://strdup_leak.cpp": <<<POS
+#include <cstring>
+
+void remember(const char* name) {
+    char* copy = strdup(name);
+    if (copy == nullptr) {
+        return;
+    }
+    (void)copy[0];
+}
+POS
+	"safefile://strdup_released_safe.cpp": <<<NEG
+#include <cstring>
+#include <cstdlib>
+
+void remember(const char* name) {
+    char* copy = strdup(name);
+    if (copy == nullptr) {
+        return;
+    }
+    (void)copy[0];
+    free(copy);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bstrdup\s*\([^\n;]*\)\s*;(?![\s\S]{0,400}?\bfree\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: strdup result is not freed nearby",
+	title_zh: "C++：strdup 结果未见释放",
+	message: "检测到 strdup 后 400 字符内没有 free，请改用 std::string 或补齐释放。",
+	risk: "memory-leak",
+}

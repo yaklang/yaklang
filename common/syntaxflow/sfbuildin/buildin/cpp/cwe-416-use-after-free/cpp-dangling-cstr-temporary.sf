@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 保存临时字符串的 c_str 指针"
+	title_zh: "源码匹配：C++ 保存临时字符串的 c_str 指针"
+	type: audit
+	level: "low"
+	rule_id: "cpp-dangling-cstr-temporary"
+	risk: "use-after-free"
+	cwe: "CWE-416"
+	desc: <<<DESC
+### 规则说明
+检测到对函数调用的返回值立即取 `c_str()`，并把结果保存为指针。若该函数按值返回 `std::string`，临时对象在完整表达式结束时销毁，指针随即悬空。
+
+### 风险类型
+use-after-free
+
+### 影响
+后续读取会访问已释放的字符串缓冲区，可能读出堆上的敏感数据，也可能在分配器复用该块后崩溃。长度计算和日志输出是最常见的触发点。
+
+### 检测方式
+源码模式正则匹配 `函数调用(...).c_str()`。对具名 `std::string` 变量调用 `c_str()` 的写法不会命中。若函数返回引用则不一定悬空，因此标记为审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+先把字符串保存到具名对象，再取指针：
+
+```cpp
+std::string owned = make_name();
+const char* raw = owned.c_str();
+```
+
+如果只需要内容，直接保存 `std::string` 的副本，不要保存裸指针。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-416](https://cwe.mitre.org/data/definitions/416.html)
+[std::string::c_str](https://en.cppreference.com/w/cpp/string/basic_string/c_str)
+REFERENCE
+	alert_num: 1
+	"file://dangling_cstr_temporary.cpp": <<<POS
+#include <string>
+
+std::string make_name();
+
+void log_name() {
+    const char* raw = make_name().c_str();
+    (void)raw;
+}
+POS
+	"safefile://cstr_named_string_safe.cpp": <<<NEG
+#include <string>
+
+void log_name(const std::string& name) {
+    const char* raw = name.c_str();
+    (void)raw;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\b[A-Za-z_]\w*(?:::\w+)*\s*\([^;\n]*\)\s*\.\s*c_str\s*\(\s*\)/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: c_str pointer taken from a temporary string",
+	title_zh: "C++：保存临时字符串的 c_str 指针",
+	message: "检测到对函数返回值直接调用 c_str()，请先保存 std::string 再取指针。",
+	risk: "use-after-free",
+}

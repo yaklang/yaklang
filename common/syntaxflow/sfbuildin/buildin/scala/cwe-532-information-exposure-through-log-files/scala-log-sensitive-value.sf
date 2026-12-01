@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala 日志输出敏感字段"
+	title_zh: "源码匹配：Scala 日志输出敏感字段"
+	type: audit
+	level: "low"
+	rule_id: "scala-log-sensitive-value"
+	risk: "information-exposure"
+	cwe: "CWE-532"
+	desc: <<<DESC
+### 规则说明
+把密码、令牌、密钥或凭证写入日志，会让日志系统、运维人员和备份成为新的泄露面。Scala 常用 SLF4J/Logback，字符串插值后更容易把敏感值直接拼进消息。
+
+### 风险类型
+information-exposure
+
+### 影响
+攻击者读取日志即可获得账号、会话令牌或 API 密钥，进一步横向移动。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `logger`/`log` 的 `info`/`debug`/`warn`/`error`/`trace` 调用，且同一行包含敏感字段名。常量提示文本中的 password 也可能命中，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+日志中只记录用户 ID、请求 ID 等非敏感标识。
+必须记录时先脱敏，例如只保留令牌前几位。
+配置日志级别和保留周期，限制敏感日志的访问权限。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-532: Insertion of Sensitive Information into Log File](https://cwe.mitre.org/data/definitions/532.html)
+[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import org.slf4j.Logger
+
+object Bad {
+  def login(logger: Logger, password: String) = {
+    logger.info("password=" + password)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import org.slf4j.Logger
+
+object Ok {
+  def login(logger: Logger, user: String) = {
+    logger.info("login attempt for {}", user)
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?i)\b(?:logger|log)\s*\.\s*(?:info|debug|warn|error|trace)\s*\([^)\n]*\b(?:password|passwd|secret|token|api[_-]?key|credential)\b/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "日志输出敏感字段",
+	title_zh: "日志输出敏感字段",
+	message: "日志语句包含 password/token/secret 等敏感字段，可能泄露凭证。",
+	risk: "information-exposure",
+}

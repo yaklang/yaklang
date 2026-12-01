@@ -1,0 +1,72 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala JDBC createStatement 执行变量 SQL"
+	title_zh: "SSA 匹配：Scala JDBC createStatement 执行变量 SQL"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-jdbc-execute-variable"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+`Connection.createStatement()` 返回的 `Statement` 不参与预编译，`execute`、`executeQuery`、`executeUpdate` 收到拼接后的变量 SQL 时存在注入。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可读取任意表、绕过租户条件，或在数据库账号权限内执行增删改。
+
+### 检测方式
+SSA 扫描定位 `createStatement()` 调用链上的 `execute*` 真实调用，并要求第一个实参是函数参数。常量 SQL 不会命中；其他对象的同名 `execute` 方法不会被该调用链匹配。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 `prepareStatement("... where id = ?")` 并通过 `setString`/`setInt` 绑定参数。
+动态表名、列名和排序方向使用固定白名单映射。
+数据库账号遵循最小权限，关闭不必要的多语句执行。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89: Improper Neutralization of Special Elements used in an SQL Command](https://cwe.mitre.org/data/definitions/89.html)
+[OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 4
+	"file://bad.scala": <<<POS
+import java.sql.Connection
+
+object Bad {
+  def query(conn: Connection, userSql: String) = {
+    conn.createStatement().execute(userSql)
+    conn.createStatement().executeQuery(userSql)
+    conn.createStatement().executeUpdate(userSql)
+    conn.createStatement().executeLargeUpdate(userSql)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.sql.Connection
+
+object Ok {
+  def query(conn: Connection) = {
+    conn.createStatement().execute("select * from users where id = 1")
+    conn.createStatement().executeQuery("select id from users")
+    conn.createStatement().executeUpdate("update users set name = 'x'")
+    conn.createStatement().executeLargeUpdate("update users set name = 'x'")
+  }
+}
+NEG
+)
+
+createStatement?().execute?(*?{opcode: param} as $sql) as $sink
+createStatement?().executeQuery?(*?{opcode: param} as $sql) as $sink
+createStatement?().executeUpdate?(*?{opcode: param} as $sql) as $sink
+createStatement?().executeLargeUpdate?(*?{opcode: param} as $sql) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "JDBC Statement 执行变量 SQL",
+	title_zh: "JDBC Statement 执行变量 SQL",
+	message: "createStatement().execute* 接收变量 SQL，攻击者可拼接任意查询。",
+	risk: "sql-injection",
+}

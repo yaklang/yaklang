@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ unique_ptr 以标量类型接管数组 new"
+	title_zh: "源码匹配：C++ unique_ptr 以标量类型接管数组 new"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-unique-ptr-array-mismatch"
+	risk: "unsafe-implementation"
+	cwe: "CWE-762"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::unique_ptr<T>`（模板参数不是 `T[]`）接管 `new T[...]`。`unique_ptr<T>` 的默认删除器调用标量 `delete`，而数组分配必须用 `delete[]`；模板参数没有数组形状时，所有权类型与实际分配方式不匹配。
+
+### 风险类型
+unsafe-implementation
+
+### 影响
+数组元素的析构函数不会逐个执行，元素持有的资源泄漏；堆分配器可能因释放大小不匹配而破坏元数据，导致崩溃。
+
+### 检测方式
+源码模式正则匹配 `unique_ptr<非数组类型> 变量(new T[...])`。使用 `std::unique_ptr<T[]>`、`std::vector<T>` 或 `std::make_unique<T[]>` 的写法不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+数组所有权使用数组形状的 `unique_ptr`：
+
+```cpp
+std::unique_ptr<Widget[]> pool(new Widget[count]);
+```
+
+更推荐直接使用容器：
+
+```cpp
+std::vector<Widget> pool(count);
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-762](https://cwe.mitre.org/data/definitions/762.html)
+[std::unique_ptr](https://en.cppreference.com/w/cpp/memory/unique_ptr)
+REFERENCE
+	alert_num: 1
+	"file://unique_ptr_array_mismatch.cpp": <<<POS
+#include <memory>
+
+struct Widget { ~Widget(); };
+
+void make_pool(size_t count) {
+    std::unique_ptr<Widget> pool(new Widget[count]);
+}
+POS
+	"safefile://unique_ptr_array_safe.cpp": <<<NEG
+#include <memory>
+
+struct Widget { ~Widget(); };
+
+void make_pool(size_t count) {
+    std::unique_ptr<Widget[]> pool(new Widget[count]);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bunique_ptr\s*<\s*[A-Za-z_][\w:<>,\s*&]*>\s*[A-Za-z_]\w*\s*\(\s*new\s+[^\n;]*\[/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: unique_ptr<T> owns an array allocation",
+	title_zh: "C++：unique_ptr<T> 接管数组分配",
+	message: "检测到标量 unique_ptr 接管 new[]，请改用 unique_ptr<T[]> 或 std::vector。",
+	risk: "unsafe-implementation",
+}

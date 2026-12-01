@@ -1,0 +1,58 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua package.path 拼接外部目录"
+	title_zh: "源码匹配：Lua package.path 拼接外部目录"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-package-path-injection"
+	risk: "path-manipulation"
+	cwe: "CWE-427"
+	desc: <<<DESC
+### 规则说明
+Lua 通过 `package.path` 搜索 `require` 的模块文件。把请求参数拼进 `package.path` 后，
+攻击者可以让解释器优先从自己可控的目录加载同名模块，实现模块劫持和代码执行。
+
+### 风险类型
+path-manipulation
+
+### 影响
+攻击者可以替换应用依赖的模块，在进程内执行任意 Lua 代码；也可以把搜索路径指向包含
+恶意文件的共享目录或临时目录。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描 `.lua` 源文件文本，匹配 `package.path` 或
+`package.cpath` 赋值语句中出现 `ngx.var` 的行。只有同一行直接引用 `ngx.var` 时才会命中；
+先赋给局部变量再拼接的写法不在检测范围内。注释和字符串中的同名文本可能命中。
+
+### 参考
+- [CWE-427：不受控制地搜索路径](https://cwe.mitre.org/data/definitions/427.html)
+- [Lua 5.4 手册：package.path](https://www.lua.org/manual/5.4/manual.html#pdf-package.path)
+DESC
+	solution: <<<SOLUTION
+- 不要把请求参数、上传目录或可写目录加入 `package.path`。
+- 需要多套模块目录时，使用编译期固定的绝对路径，并在启动时校验目录权限。
+- 用白名单限定可加载模块名，避免同名模块被替换。
+- 生产环境去掉当前目录（`.`）和空路径项。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-427](https://cwe.mitre.org/data/definitions/427.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+package.path = package.path .. ";" .. ngx.var.arg_dir .. "/?.lua"
+POS
+	"safefile://ok.lua": <<<NEG
+package.path = "/usr/local/share/lua/5.1/?.lua"
+NEG
+)
+
+${/\.lua$/}.pattern_regex(/(?m)^\s*package\.(?:c?path)\s*=\s*[^\n]*ngx\.var/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码匹配：Lua package.path 拼接外部目录",
+	title_zh: "源码匹配：Lua package.path 拼接外部目录",
+	message: "检测到源码匹配：Lua package.path 拼接外部目录，请确认数据来源并人工复核。",
+	risk: "path-manipulation",
+}

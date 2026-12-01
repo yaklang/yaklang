@@ -1,0 +1,62 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua string.rep 使用动态重复次数"
+	title_zh: "结构匹配：Lua string.rep 使用动态重复次数"
+	type: audit
+	level: "middle"
+	rule_id: "lua-string-rep-dynamic-count"
+	risk: "denial-of-service"
+	cwe: "CWE-400"
+	desc: <<<DESC
+### 规则说明
+`string.rep(s, n)` 会一次性分配 `#s * n` 字节。重复次数来自请求参数或上游数据
+且没有上限时，攻击者可以传入极大值，让 worker 分配数 GB 内存并触发 OOM。
+
+### 风险类型
+denial-of-service
+
+### 影响
+可造成内存耗尽、进程崩溃和服务不可用。
+
+### 检测方式
+结构模式匹配 `string.rep` 的第二个实参不是常量。固定小次数的 padding 不在
+匹配范围内；命中仍需确认调用方是否限制了上限。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 对重复次数设置业务上限，并在调用前检查结果长度。
+- 不要用请求参数直接决定分配大小。
+- 需要大文本时改用流式写入或分块生成。
+
+```lua
+local n = tonumber(ngx.var.arg_n) or 0
+if n < 0 or n > 1024 then
+    return ngx.exit(ngx.HTTP_BAD_REQUEST)
+end
+local padding = string.rep(" ", n)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-400](https://cwe.mitre.org/data/definitions/400.html)
+[Lua 5.4 手册：string.rep](https://www.lua.org/manual/5.4/manual.html#pdf-string.rep)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local n = tonumber(ngx.var.arg_n)
+local filler = string.rep("A", n)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local filler = string.rep("A", 1024)
+SAFE
+)
+
+string.rep?(*, *?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: string.rep with dynamic count",
+	title_zh: "Lua：string.rep 使用动态重复次数",
+	message: "检测到 string.rep 的重复次数来自运行时数据，未限制时可能一次分配巨量内存。",
+	risk: "denial-of-service",
+}

@@ -1,0 +1,61 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust bincode 反序列化审计"
+	title_zh: "源码匹配：Rust bincode 反序列化审计"
+	type: audit
+	level: "middle"
+	rule_id: "rust-deserialize-bincode"
+	risk: "deserialization"
+	desc: <<<DESC
+### 规则说明
+检测到 `bincode::deserialize`、`deserialize_from` 或 `deserialize_into`。
+bincode 按固定布局把字节流直接解释为目标类型，没有 schema、字段名校验
+或类型白名单；对不可信字节流使用时，攻击者可以控制长度前缀、枚举标签和
+集合大小。
+
+### 风险类型
+deserialization
+
+### 影响
+可能导致逻辑绕过、类型混淆、超大分配或内存耗尽；如果目标类型包含敏感
+字段，还可能被写入非预期状态。
+
+### 检测方式
+源码模式正则匹配 bincode 的三个反序列化入口。序列化调用（`bincode::serialize`）
+不会命中。命中只说明使用了二进制反序列化，仍需确认输入是否可信以及是否
+有长度和类型约束。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要把不可信字节流直接交给 bincode。优先使用带明确 schema 的文本格式并
+校验字段；必须使用 bincode 时，限制输入长度、拒绝未知枚举值，并在反序列化
+后再次校验业务约束。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502](https://cwe.mitre.org/data/definitions/502.html)
+[bincode](https://docs.rs/bincode/latest/bincode/)
+REFERENCE
+	alert_min: 1
+	"file://deserialize_bincode.rs": <<<POS
+fn decode(data: &[u8]) -> Result<Config, Box<dyn std::error::Error>> {
+    let config: Config = bincode::deserialize(data)?;
+    Ok(config)
+}
+POS
+	"safefile://deserialize_bincode_safe.rs": <<<NEG
+fn encode(config: &Config) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let data = bincode::serialize(config)?;
+    Ok(data)
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bbincode::(?:deserialize_from|deserialize_into|deserialize)\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: bincode deserialization",
+	title_zh: "Rust：bincode 反序列化",
+	message: "检测到 bincode 反序列化，请确认输入可信并限制长度与类型。",
+	risk: "deserialization",
+}

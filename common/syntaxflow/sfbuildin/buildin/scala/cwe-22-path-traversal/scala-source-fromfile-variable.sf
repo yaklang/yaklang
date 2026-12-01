@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala Source.fromFile 使用变量路径"
+	title_zh: "SSA 匹配：Scala Source.fromFile 使用变量路径"
+	type: audit
+	level: "low"
+	rule_id: "scala-source-fromfile-variable"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`scala.io.Source.fromFile` 直接读取变量路径时，攻击者可以用 `../` 读取预期目录之外的文件。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可读取配置文件、密钥或源码等敏感文件。
+
+### 检测方式
+SSA 扫描匹配 `Source.fromFile` 真实调用的第一个实参是函数参数。常量路径不会命中；如果变量已经过白名单或路径规范化，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用固定基目录并对规范化路径做前缀校验。
+文件名使用白名单或服务端生成的标识。
+以最小权限运行应用。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[Scala Source](https://www.scala-lang.org/api/current/scala/io/Source.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import scala.io.Source
+
+object Bad {
+  def read(userPath: String) = {
+    Source.fromFile(userPath)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import scala.io.Source
+
+object Ok {
+  def read() = {
+    Source.fromFile("/etc/app/config")
+  }
+}
+NEG
+)
+
+Source.fromFile?(*?{opcode: param} as $path) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "Source.fromFile 使用变量路径",
+	title_zh: "Source.fromFile 使用变量路径",
+	message: "Source.fromFile 读取变量路径，需确认已限制目录。",
+	risk: "path-traversal",
+}

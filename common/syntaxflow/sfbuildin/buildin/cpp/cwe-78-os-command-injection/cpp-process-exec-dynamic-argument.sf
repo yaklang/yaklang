@@ -1,0 +1,101 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ QProcess/exec 系列动态程序参数"
+	title_zh: "源码匹配：C++ QProcess/exec 系列使用动态程序或命令"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-process-exec-dynamic-argument"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+检测到 Qt `QProcess::start`/`startDetached`/`execute` 或 POSIX `exec*` 系列的第一个参数不是
+字符串字面量，以及 `execl("/bin/sh", "sh", "-c", ...)` 中 `-c` 后面的命令不是字符串字面量。
+这些接口不经过 shell 时仍会执行调用者指定的程序：程序路径来自外部输入，攻击者就能换成任意
+可执行文件；`sh -c` 形式还会重新解释 `;`、`|`、`&&`、反引号和 `$()`。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可以以服务进程的权限执行任意命令，读取凭据、写入文件、建立反弹 shell，或横向移动到
+其他主机。
+
+### 检测方式
+源码模式正则按调用形态匹配：`QProcess::startDetached(userProgram)`、`execl(userProgram, ...)`
+这类第一个参数不是引号的调用会命中；`QProcess::startDetached("/usr/bin/backup")`、
+`execl("/bin/ls", "ls", "-la", nullptr)`、`execl("/bin/sh", "sh", "-c", "id")` 不会命中。
+通过变量调用实例方法（`proc.start(userProgram)`）不在正则覆盖范围内，需要人工审计。命中只
+说明程序名或命令来自变量，仍需确认变量是否可被外部输入控制。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要把外部输入当作可执行文件路径。使用固定的程序路径，把用户输入限制为参数，并对参数做
+白名单校验：
+
+```cpp
+const char* program = "/usr/bin/convert";
+if (!is_allowed_argument(user_arg)) {
+    return ERROR_INVALID_INPUT;
+}
+execl(program, "convert", user_arg, static_cast<char*>(nullptr));
+```
+
+Qt 代码同样应固定 program，只把校验后的值放进参数列表：
+
+```cpp
+QProcess process;
+process.start("/usr/bin/convert", {validated_arg});
+```
+
+确需执行 shell 命令时，不要把用户输入拼进 `sh -c` 的字符串；改为固定脚本路径，并让脚本自己
+校验参数。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+[exec(3)](https://man7.org/linux/man-pages/man3/exec.3.html)
+[QProcess](https://doc.qt.io/qt-6/qprocess.html)
+REFERENCE
+	alert_num: 3
+	"file://qprocess_dynamic.cpp": <<<POS
+#include <QProcess>
+
+void launch_user_program(const QString& user_program) {
+    QProcess::startDetached(user_program);
+}
+POS
+	"file://exec_dynamic.cpp": <<<POS2
+#include <unistd.h>
+
+void run_user_program(const char* user_program) {
+    execl(user_program, user_program, static_cast<char*>(nullptr));
+}
+POS2
+	"file://shell_c_dynamic.cpp": <<<POS3
+#include <unistd.h>
+
+void run_user_command(const char* user_command) {
+    execl("/bin/sh", "sh", "-c", user_command, static_cast<char*>(nullptr));
+}
+POS3
+	"safefile://exec_literal_safe.cpp": <<<NEG
+#include <QProcess>
+#include <unistd.h>
+
+void run_fixed_program() {
+    QProcess::startDetached("/usr/bin/backup");
+    execl("/bin/ls", "ls", "-la", static_cast<char*>(nullptr));
+    execl("/bin/sh", "sh", "-c", "id", static_cast<char*>(nullptr));
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\bQProcess\s*::\s*(?:startDetached|start|execute)\s*\(\s*[^"\s)]|\bexec(?:l|le|lp|v|ve|vp|vpe)\s*\(\s*[^"\s)]|\bexecl(?:p|e)?\s*\(\s*"(?:\/usr)?\/bin\/(?:sh|bash|dash)"\s*,\s*"(?:sh|bash|dash)"\s*,\s*"-c"\s*,\s*[^"\s)])/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: dynamic program or shell command passed to exec",
+	title_zh: "C++：exec/QProcess 使用动态程序或命令",
+	message: "检测到 QProcess/exec 系列的程序名或 sh -c 命令来自变量，请确认是否包含外部输入。",
+	risk: "command-injection",
+}

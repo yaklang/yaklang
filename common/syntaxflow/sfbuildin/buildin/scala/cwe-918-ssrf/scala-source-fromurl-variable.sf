@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala Source.fromURL 请求变量地址"
+	title_zh: "SSA 匹配：Scala Source.fromURL 请求变量地址"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-source-fromurl-variable"
+	risk: "ssrf"
+	cwe: "CWE-918"
+	desc: <<<DESC
+### 规则说明
+`scala.io.Source.fromURL` 会打开变量指向的 URL 并读取内容。没有目的地白名单时，攻击者可以让服务端访问内网地址或元数据服务。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可探测内网、读取云元数据凭证，或触发对内部服务的请求。
+
+### 检测方式
+SSA 扫描匹配 `Source.fromURL` 真实调用的第一个实参是函数参数。常量 URL 不会命中；如果变量已经过域名白名单，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只允许固定的协议、域名和端口。
+拒绝私有地址、回环地址和 IP 字面量。
+限制读取大小和超时，避免资源耗尽。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918: Server-Side Request Forgery](https://cwe.mitre.org/data/definitions/918.html)
+[Scala Source](https://www.scala-lang.org/api/current/scala/io/Source.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import scala.io.Source
+
+object Bad {
+  def fetch(url: String) = {
+    Source.fromURL(url)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import scala.io.Source
+
+object Ok {
+  def fetch() = {
+    Source.fromURL("https://example.com/status")
+  }
+}
+NEG
+)
+
+Source.fromURL?(*?{opcode: param} as $url) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Source.fromURL 使用变量地址",
+	title_zh: "Source.fromURL 使用变量地址",
+	message: "Source.fromURL 接收变量 URL，可能被用于 SSRF 或读取非预期资源。",
+	risk: "ssrf",
+}

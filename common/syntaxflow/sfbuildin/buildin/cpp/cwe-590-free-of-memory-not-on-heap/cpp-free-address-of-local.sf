@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ free 栈对象地址"
+	title_zh: "源码匹配：C++ free 栈对象地址"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-free-address-of-local"
+	risk: "use-after-free"
+	cwe: "CWE-590"
+	desc: <<<DESC
+### 规则说明
+检测到 `free(&变量)`。取地址得到的是栈、全局区或对象成员地址，不是 `malloc` 系列返回的堆块；把它交给 `free` 会让分配器尝试解释非堆内存的元数据。
+
+### 风险类型
+use-after-free
+
+### 影响
+`free` 可能立即崩溃，也可能破坏分配器状态并在后续分配中产生重叠块。由于地址来自合法对象，攻击者难以稳定利用，但拒绝服务风险明确。
+
+### 检测方式
+源码模式正则匹配 `free(` 的第一个实参以取地址运算符 `&` 开头。释放普通指针变量的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只释放由 `malloc`/`calloc`/`realloc` 返回的指针：
+
+```cpp
+void release(Resource* resource) {
+    free(resource);
+}
+```
+
+栈对象和成员对象由作用域或所有者自动管理，不需要 `free`；需要堆对象时优先使用 `new`/智能指针。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-590](https://cwe.mitre.org/data/definitions/590.html)
+[free](https://en.cppreference.com/w/c/memory/free)
+REFERENCE
+	alert_num: 1
+	"file://free_address_of_local.cpp": <<<POS
+#include <cstdlib>
+
+void release() {
+    int value = 0;
+    free(&value);
+}
+POS
+	"safefile://free_pointer_safe.cpp": <<<NEG
+#include <cstdlib>
+
+void release(int* pointer) {
+    free(pointer);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bfree\s*\(\s*&\s*[A-Za-z_]\w*\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: free called on the address of an object",
+	title_zh: "C++：free 栈对象地址",
+	message: "检测到 free(&变量)，该地址不是堆分配结果，请只释放 malloc 系列返回的指针。",
+	risk: "use-after-free",
+}

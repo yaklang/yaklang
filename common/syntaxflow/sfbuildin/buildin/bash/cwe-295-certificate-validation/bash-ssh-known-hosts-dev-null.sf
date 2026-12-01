@@ -1,0 +1,60 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: SSH known_hosts redirected to /dev/null"
+	title_zh: "Bash：SSH known_hosts 指向 /dev/null"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-ssh-known-hosts-dev-null"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+`ssh`/`scp` 使用 `-o UserKnownHostsFile=/dev/null` 或
+`-o GlobalKnownHostsFile=/dev/null` 后，known_hosts 中已固定的主机密钥
+不再生效。每次连接都从空白信任库开始，主机身份校验形同虚设。
+
+### 风险类型
+certificate-validation
+
+### 影响
+中间人可以冒充目标主机，截获密码、私钥和命令输出；即使之前已经核对过
+指纹，也无法阻止后续连接被劫持。
+
+### 检测方式
+结构匹配 `ssh`、`scp` 调用，命中参数中出现
+`UserKnownHostsFile=/dev/null` 或 `GlobalKnownHostsFile=/dev/null` 的命令。
+指向正常 known_hosts 文件的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+保留默认的 known_hosts 路径，或显式指向受控文件；自动化环境预置可信主机
+密钥，并用 `StrictHostKeyChecking=yes` 强制校验。不要把 known_hosts 指向
+`/dev/null`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[OpenSSH ssh_config(5)](https://man.openbsd.org/ssh_config)
+REFERENCE
+	alert_num: 2
+	"file://pos.sh": <<<POS
+ssh -o UserKnownHostsFile=/dev/null deploy@example.com 'systemctl restart app'
+scp -o GlobalKnownHostsFile=/dev/null ./release.tar deploy@example.com:/srv/
+POS
+	"safefile://neg.sh": <<<NEG
+ssh -o UserKnownHostsFile=/home/deploy/.ssh/known_hosts deploy@example.com 'systemctl status app'
+scp -o GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts ./release.tar deploy@example.com:/srv/
+NEG
+)
+
+/^(ssh|scp)$/ as $remote
+$remote(* as $argv) as $call
+$call?{any: /UserKnownHostsFile=\/dev\/null/, /GlobalKnownHostsFile=\/dev\/null/} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: SSH known_hosts redirected to /dev/null",
+	title_zh: "Bash：SSH known_hosts 指向 /dev/null",
+	message: "检测到 SSH/SCP 把 known_hosts 指向 /dev/null，已固定的主机密钥不再生效。",
+	risk: "certificate-validation",
+}

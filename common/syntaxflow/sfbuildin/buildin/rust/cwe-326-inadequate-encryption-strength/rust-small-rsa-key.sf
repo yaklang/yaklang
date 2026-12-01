@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：RSA 密钥长度不足"
+	title_zh: "源码匹配：RSA 密钥长度不足"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-small-rsa-key"
+	risk: "insufficient-key-size"
+	cwe: "CWE-326"
+	desc: <<<DESC
+### 规则说明
+检测到 `RsaPrivateKey::new` 生成 512 或 1024 位的 RSA 密钥。1024 位 RSA
+已低于当前最低推荐强度，512 位则可被现代硬件直接分解。
+
+### 风险类型
+insufficient-key-size
+
+### 影响
+攻击者可以分解私钥模数，恢复私钥后解密历史密文、伪造签名或冒充服务端。
+使用短密钥的证书和令牌也无法满足合规要求。
+
+### 检测方式
+源码正则匹配 `RsaPrivateKey::new(..., 512|1024)`。生成 2048 位或更高
+密钥时不会命中；该规则只检查密钥生成调用，不解析外部密钥文件。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+新生成的 RSA 密钥至少 2048 位，长期场景使用 3072/4096 位或迁移到
+Ed25519/ECDSA P-256。已经使用的短密钥要重新生成并轮换证书。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-326](https://cwe.mitre.org/data/definitions/326.html)
+[NIST SP 800-57](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
+REFERENCE
+	alert_min: 1
+	"file://small_rsa.rs": <<<POS
+use rsa::RsaPrivateKey;
+
+fn generate() -> RsaPrivateKey {
+    RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap()
+}
+POS
+	"safefile://small_rsa_safe.rs": <<<NEG
+use rsa::RsaPrivateKey;
+
+fn generate() -> RsaPrivateKey {
+    RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bRsaPrivateKey::new\s*\([^;\n]{0,200}?\b(?:512|1024)\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: RSA key size too small",
+	title_zh: "Rust：RSA 密钥长度不足",
+	message: "检测到生成 512/1024 位 RSA 密钥，请至少使用 2048 位。",
+	risk: "insufficient-key-size",
+}

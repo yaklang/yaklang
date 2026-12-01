@@ -1,0 +1,60 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: source script from a writable path"
+	title_zh: "Bash：从可写路径加载脚本"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-source-writable-path"
+	risk: "file-include"
+	cwe: "CWE-829"
+	desc: <<<DESC
+### 规则说明
+`source` 和 `.` 会在当前 shell 中执行目标文件的全部内容。目标位于 `/tmp`、
+`/dev/shm`、`/var/tmp` 等所有用户可写目录时，攻击者可以在脚本加载前替换
+文件，把数据文件变成任意代码执行。
+
+### 风险类型
+file-include
+
+### 影响
+以脚本运行账户的权限执行攻击者代码；若脚本由 root 或 CI runner 执行，可直接
+窃取凭据、修改构建产物或建立持久化。
+
+### 检测方式
+结构匹配 `source`/`.` 调用，命中参数包含 `/tmp/`、`/dev/shm/`、`/var/tmp/`
+的命令。从 `/etc`、脚本自身目录等受控路径加载的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只从受控路径加载脚本：使用安装目录或脚本所在目录下的只读文件，并在加载前
+校验属主、权限和哈希。不要从 `/tmp`、`/dev/shm`、`/var/tmp` 或命令替换的
+动态路径 `source` 文件。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-829](https://cwe.mitre.org/data/definitions/829.html)
+[bash source](https://www.gnu.org/software/bash/manual/html_node/Bourne-Shell-Builtins.html)
+REFERENCE
+	alert_num: 3
+	"file://pos.sh": <<<POS
+source /tmp/setup.sh
+. /dev/shm/env.sh
+. /var/tmp/bootstrap.sh
+POS
+	"safefile://neg.sh": <<<NEG
+source /etc/profile.d/app.sh
+. ./lib/common.sh
+NEG
+)
+
+/^(source|\.)$/ as $loader
+$loader(* as $argv) as $call
+$call?{any: /\/tmp\//, /\/dev\/shm\//, /\/var\/tmp\//} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: source script from a writable path",
+	title_zh: "Bash：从可写路径加载脚本",
+	message: "检测到 source/. 从可写目录加载脚本，文件可能被替换。",
+	risk: "file-include",
+}

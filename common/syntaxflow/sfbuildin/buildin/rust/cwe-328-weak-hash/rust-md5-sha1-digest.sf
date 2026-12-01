@@ -1,0 +1,68 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 使用 MD5/SHA1 digest"
+	title_zh: "源码匹配：Rust 使用 MD5/SHA1 digest"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-md5-sha1-digest"
+	risk: "weak-hash"
+	cwe: "CWE-328"
+	desc: <<<DESC
+### 规则说明
+检测到 `Md5::digest`、`Sha1::digest` 或 `md5::compute` 直接计算摘要。MD5
+和 SHA1 都存在已知碰撞攻击，不能用于签名、证书、完整性校验或口令存储。
+
+### 风险类型
+weak-hash
+
+### 影响
+攻击者可以构造与原始内容摘要相同的恶意输入，绕过基于摘要的完整性
+校验；用于口令时，快速哈希也容易被离线爆破。
+
+### 检测方式
+源码正则匹配 RustCrypto 的 `Md5`/`Sha1` 摘要入口和 `md5::compute`。使用
+`Sha256`、`Sha3_256` 等抗碰撞算法时不会命中。已有的 `rust-weak-hash`
+规则只覆盖 `Md5::new`/`default()`，本规则补充一次性 `digest` 入口。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+完整性校验和签名改用 SHA-256/SHA-3。口令存储不要使用通用哈希，改用
+Argon2、scrypt 或 PBKDF2 并加盐。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-328](https://cwe.mitre.org/data/definitions/328.html)
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+REFERENCE
+	alert_min: 1
+	"file://weak_digest.rs": <<<POS
+use md5::Md5;
+use sha1::{Digest, Sha1};
+
+fn fingerprint(data: &[u8]) -> Vec<u8> {
+    let md5_digest = Md5::digest(data);
+    let sha1_digest = Sha1::digest(data);
+    let legacy = md5::compute(data);
+    md5_digest.to_vec()
+}
+POS
+	"safefile://weak_digest_safe.rs": <<<NEG
+use sha2::{Digest, Sha256};
+use sha3::Sha3_256;
+
+fn fingerprint(data: &[u8]) -> Vec<u8> {
+    let sha256_digest = Sha256::digest(data);
+    let sha3_digest = Sha3_256::digest(data);
+    sha256_digest.to_vec()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:Md5|Sha1)::digest\s*\(|\bmd5::compute\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: MD5 or SHA1 digest",
+	title_zh: "Rust：使用 MD5 或 SHA1 摘要",
+	message: "检测到 MD5/SHA1 摘要计算，请改用 SHA-256 或更强算法。",
+	risk: "weak-hash",
+}

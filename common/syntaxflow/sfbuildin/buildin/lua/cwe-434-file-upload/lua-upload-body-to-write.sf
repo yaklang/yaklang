@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua 将请求体直接写入文件"
+	title_zh: "源码匹配：Lua 将请求体直接写入文件"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-upload-body-to-write"
+	risk: "file-upload"
+	cwe: "CWE-434"
+	desc: <<<DESC
+### 规则说明
+`f:write(ngx.req.get_body_data())` 和 `io.write(ngx.req.get_body_data())` 把
+请求体原样写入文件或标准输出。没有类型、大小和路径校验时，攻击者可以上传
+脚本、超大文件或带路径分隔符的文件名，形成不受限上传。
+
+### 风险类型
+file-upload
+
+### 影响
+可导致磁盘耗尽、WebShell 上传、内容覆盖和代码执行。
+
+### 检测方式
+源码模式匹配 `:write` 或 `io.write` 的实参直接是 `ngx.req.get_body_data()`。
+先把请求体保存到变量、经过校验后再写入的代码不在匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 限制请求体大小和允许的 MIME 类型。
+- 文件名由服务端生成，保存目录禁止执行。
+- 写入前校验内容签名或文件头，写入后设置严格权限。
+
+```lua
+local body = ngx.req.get_body_data()
+if not body or #body > 10485760 then
+    return ngx.exit(ngx.HTTP_REQUEST_ENTITY_TOO_LARGE)
+end
+local path = "/srv/uploads/" .. ngx.var.request_id .. ".bin"
+local f = assert(io.open(path, "wb"))
+f:write(body)
+f:close()
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-434](https://cwe.mitre.org/data/definitions/434.html)
+[OpenResty: ngx.req.get_body_data](https://github.com/openresty/lua-nginx-module#ngxreqget_body_data)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local f = assert(io.open("/srv/uploads/raw.bin", "wb"))
+f:write(ngx.req.get_body_data())
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local f = assert(io.open("/srv/uploads/raw.bin", "wb"))
+local body = ngx.req.get_body_data()
+if body and #body < 1024 then f:write("validated") end
+f:close()
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/(?::\s*write|io\.write)\s*\(\s*ngx\.req\.get_body_data\s*\(\s*\)/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: request body written to file",
+	title_zh: "Lua：请求体直接写入文件",
+	message: "检测到 ngx.req.get_body_data() 直接写入文件或输出，缺少类型、大小和路径校验。",
+	risk: "file-upload",
+}
