@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -10,7 +11,8 @@ import (
 )
 
 // HeapAllocVerbosePrefix marks pointer values created by heap allocation
-// wrappers. It survives database reload, where in-memory facts are gone.
+// wrappers. It remains a fallback for databases compiled before memory facts
+// were persisted.
 const HeapAllocVerbosePrefix = "__HeapAlloc__"
 
 // Memory returns the memory fact store for this program.
@@ -33,6 +35,47 @@ func (p *Program) Alias() *alias.Store {
 		p.aliasStore = alias.NewStore()
 	})
 	return p.aliasStore
+}
+
+// ExportMemoryFacts serializes the memory and alias stores. The SSA database
+// stores the result next to the program metadata; facts are not re-derived by
+// loading every instruction.
+func (p *Program) ExportMemoryFacts() (memoryJSON, aliasJSON []byte, err error) {
+	if p == nil {
+		return nil, nil, fmt.Errorf("nil program")
+	}
+	memoryJSON, err = json.Marshal(p.Memory().Snapshot())
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal memory facts: %w", err)
+	}
+	aliasJSON, err = json.Marshal(p.Alias().Snapshot())
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal alias facts: %w", err)
+	}
+	return memoryJSON, aliasJSON, nil
+}
+
+// RestoreMemoryFacts replaces the process-local stores from database blobs.
+// Empty blobs leave the stores untouched so old databases keep loading.
+func (p *Program) RestoreMemoryFacts(memoryJSON, aliasJSON []byte) error {
+	if p == nil {
+		return fmt.Errorf("nil program")
+	}
+	if len(memoryJSON) > 0 {
+		var snapshot memory.Snapshot
+		if err := json.Unmarshal(memoryJSON, &snapshot); err != nil {
+			return fmt.Errorf("unmarshal memory facts: %w", err)
+		}
+		p.Memory().Restore(snapshot)
+	}
+	if len(aliasJSON) > 0 {
+		var snapshot alias.Snapshot
+		if err := json.Unmarshal(aliasJSON, &snapshot); err != nil {
+			return fmt.Errorf("unmarshal alias facts: %w", err)
+		}
+		p.Alias().Restore(snapshot)
+	}
+	return nil
 }
 
 // MarkHeapAlloc records v as a heap allocation. Frontends call this while

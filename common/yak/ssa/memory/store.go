@@ -515,3 +515,144 @@ func (s *Store) ModRef(objectID int64) ModRef {
 	}
 	return result
 }
+
+// Snapshot is a serializable copy of the fact store. It is used to persist
+// memory facts next to the IR so a database reload can answer the same
+// points-to, member and lifetime questions as the compiling process.
+type Snapshot struct {
+	Objects    []Object           `json:"objects,omitempty"`
+	Allocs     map[int64]int64    `json:"allocs,omitempty"`
+	Frees      map[int64][]int64  `json:"frees,omitempty"`
+	Derefs     map[int64]int64    `json:"derefs,omitempty"`
+	References map[int64]int64    `json:"references,omitempty"`
+	Pointers   map[int64][]int64  `json:"pointers,omitempty"`
+	Accesses   []Access           `json:"accesses,omitempty"`
+	Members    []Member           `json:"members,omitempty"`
+	Layouts    map[string]*Layout `json:"layouts,omitempty"`
+}
+
+// Snapshot returns a copy of all facts. The copy is safe to marshal after the
+// store lock is released.
+func (s *Store) Snapshot() Snapshot {
+	if s == nil {
+		return Snapshot{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := Snapshot{
+		Allocs:     make(map[int64]int64, len(s.allocs)),
+		Frees:      make(map[int64][]int64, len(s.frees)),
+		Derefs:     make(map[int64]int64, len(s.derefs)),
+		References: make(map[int64]int64, len(s.refs)),
+		Pointers:   make(map[int64][]int64, len(s.pointers)),
+		Accesses:   append([]Access(nil), s.accesses...),
+		Layouts:    make(map[string]*Layout, len(s.layouts)),
+	}
+	for _, object := range s.objects {
+		if object == nil {
+			continue
+		}
+		copied := *object
+		if object.Layout != nil {
+			layout := *object.Layout
+			layout.Fields = append([]Field(nil), object.Layout.Fields...)
+			copied.Layout = &layout
+		}
+		out.Objects = append(out.Objects, copied)
+	}
+	for key, value := range s.allocs {
+		out.Allocs[key] = value
+	}
+	for key, value := range s.frees {
+		out.Frees[key] = append([]int64(nil), value...)
+	}
+	for key, value := range s.derefs {
+		out.Derefs[key] = value
+	}
+	for key, value := range s.refs {
+		out.References[key] = value
+	}
+	for key, value := range s.pointers {
+		out.Pointers[key] = append([]int64(nil), value...)
+	}
+	for objectID, members := range s.members {
+		for key, member := range members {
+			member.Object = objectID
+			member.Key = key
+			out.Members = append(out.Members, member)
+		}
+	}
+	for name, layout := range s.layouts {
+		if layout == nil {
+			continue
+		}
+		copied := *layout
+		copied.Fields = append([]Field(nil), layout.Fields...)
+		out.Layouts[name] = &copied
+	}
+	return out
+}
+
+// Restore replaces the store contents with a snapshot. It is idempotent and
+// is called when a program is loaded from the database.
+func (s *Store) Restore(snapshot Snapshot) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.objects = make(map[int64]*Object, len(snapshot.Objects))
+	s.allocs = make(map[int64]int64, len(snapshot.Allocs))
+	s.frees = make(map[int64][]int64, len(snapshot.Frees))
+	s.derefs = make(map[int64]int64, len(snapshot.Derefs))
+	s.refs = make(map[int64]int64, len(snapshot.References))
+	s.pointers = make(map[int64][]int64, len(snapshot.Pointers))
+	s.accesses = append([]Access(nil), snapshot.Accesses...)
+	s.members = make(map[int64]map[string]Member)
+	s.layouts = make(map[string]*Layout, len(snapshot.Layouts))
+	for i := range snapshot.Objects {
+		object := snapshot.Objects[i]
+		if object.ID <= 0 {
+			continue
+		}
+		objectCopy := object
+		if object.Layout != nil {
+			layout := *object.Layout
+			layout.Fields = append([]Field(nil), object.Layout.Fields...)
+			objectCopy.Layout = &layout
+		}
+		s.objects[object.ID] = &objectCopy
+	}
+	for key, value := range snapshot.Allocs {
+		s.allocs[key] = value
+	}
+	for key, value := range snapshot.Frees {
+		s.frees[key] = append([]int64(nil), value...)
+	}
+	for key, value := range snapshot.Derefs {
+		s.derefs[key] = value
+	}
+	for key, value := range snapshot.References {
+		s.refs[key] = value
+	}
+	for key, value := range snapshot.Pointers {
+		s.pointers[key] = append([]int64(nil), value...)
+	}
+	for _, member := range snapshot.Members {
+		if member.Object <= 0 {
+			continue
+		}
+		if s.members[member.Object] == nil {
+			s.members[member.Object] = make(map[string]Member)
+		}
+		s.members[member.Object][member.Key] = member
+	}
+	for name, layout := range snapshot.Layouts {
+		if layout == nil {
+			continue
+		}
+		copied := *layout
+		copied.Fields = append([]Field(nil), layout.Fields...)
+		s.layouts[name] = &copied
+	}
+}
