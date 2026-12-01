@@ -19,7 +19,11 @@ func CreateSystemFSTools() ([]*aitool.Tool, error) {
 	if err != nil {
 		return nil, utils.Errorf("create fs operator: %v", err)
 	}
-	return tools, nil
+	readImage, err := newReadImageTool()
+	if err != nil {
+		return nil, err
+	}
+	return append(tools, readImage), nil
 }
 
 func CreateFSOperator(fsys filesys_interface.FileSystem) ([]*aitool.Tool, error) {
