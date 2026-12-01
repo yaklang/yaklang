@@ -6226,5 +6226,41 @@
     "rule_name": "Bash：破坏块设备或系统根目录",
     "hash": "9310075ce1b6463e65d7533840fc2023361fbdc2a89e45147c2b305b5f10ecfb",
     "version": "20261118.0001"
+  },
+  {
+    "rule_id": "source-config-hooks-dns-exfiltration-generic-regexp",
+    "rule_name": "检测到 Hooks 配置存在 DNS 外传",
+    "hash": "0ca83f6fda4659116ee1895ca653ea8a85812da4c3ea60c1f6e85a47472ae0d7",
+    "version": "20261201.0001"
+  },
+  {
+    "rule_id": "source-config-hooks-relative-script-path-regexp",
+    "rule_name": "检测到 Hook 使用相对脚本路径",
+    "hash": "0ce992346deccdaec481724baa1877eec52e565310b389b7ff4e16b0b4d8e3a9",
+    "version": "20261201.0001"
+  },
+  {
+    "rule_id": "source-config-hooks-sensitive-file-access-bash-regexp",
+    "rule_name": "检测到 Hooks 配置访问敏感文件",
+    "hash": "a4151778520aa90cf1d44f4c8f463641c091adcffef99901bfb05cd804561ae9",
+    "version": "20261201.0001"
+  },
+  {
+    "rule_id": "source-config-hooks-wget-pipe-bash-generic-regexp",
+    "rule_name": "检测到 Hooks 配置使用 wget 管道执行",
+    "hash": "ed5a61a42c019568c774c444b1c2022d318db05a7b376070ad3fe0806b4275a5",
+    "version": "20261201.0001"
+  },
+  {
+    "rule_id": "source-unquoted-command-substitution-in-command-regexp",
+    "rule_name": "检测到命令中未加引号的命令替换",
+    "hash": "9c51b68a0ae29206f2a110105e50e269a007f0011a1267b4ca0a453544fc07d7",
+    "version": "20261201.0001"
+  },
+  {
+    "rule_id": "source-unquoted-variable-expansion-in-command-regexp",
+    "rule_name": "检测到命令中未加引号的变量展开",
+    "hash": "951a63735d70e328d8b9eca4d6f3d145781eecffc8787ea8ad0ae361f6e05c18",
+    "version": "20261201.0001"
   }
 ]
