@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"encoding/binary"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -535,4 +538,321 @@ func TestConcurrentLifecycleReloadAndCloseRace(t *testing.T) {
 		require.NoError(t, eng.Close())
 	}
 	require.Equal(t, uint64(16*4*32), matches.Load())
+}
+
+func TestTCPFinPiggybackHalfCloseAndOutOfWindowRST(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert http any any -> any any (flow:established,to_server; http.method; content:"GET"; sid:9915201; rev:1;)
+alert http any any -> any any (flow:established,to_client; http.stat_code; content:"200"; sid:9915202; rev:1;)
+`)
+	require.NoError(t, err)
+
+	runFlow := func(t *testing.T, mode string) map[int]int {
+		t.Helper()
+		var mu sync.Mutex
+		counts := map[int]int{}
+		eng, err := NewStatefulEngine(rules, Config{
+			OnAlert: func(a Alert) {
+				mu.Lock()
+				counts[a.Rule.Sid]++
+				mu.Unlock()
+			},
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+
+		adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+		require.NoError(t, err)
+		analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+		require.NoError(t, err)
+
+		base := time.Unix(1700030000, 0)
+		cSeq, sSeq := uint32(101), uint32(201)
+		feedTCP(t, analyzer, base, 46000, 8080, 100, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46000, 200, 101, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46000, 8080, cSeq, sSeq, "ack", nil)
+
+		req := []byte("GET /" + mode + " HTTP/1.1\r\nHost: x\r\n\r\n")
+		resp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+		switch mode {
+		case "fin-piggyback":
+			feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46000, 8080, cSeq, sSeq, "ack,psh,fin", req)
+			cSeq += uint32(len(req)) + 1
+			feedTCP(t, analyzer, base.Add(4*time.Millisecond), 8080, 46000, sSeq, cSeq, "ack,psh,fin", resp)
+			sSeq += uint32(len(resp)) + 1
+			feedTCP(t, analyzer, base.Add(5*time.Millisecond), 46000, 8080, cSeq, sSeq, "ack", nil)
+		case "half-close":
+			feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46000, 8080, cSeq, sSeq, "ack,psh", req)
+			cSeq += uint32(len(req))
+			feedTCP(t, analyzer, base.Add(4*time.Millisecond), 46000, 8080, cSeq, sSeq, "fin,ack", nil)
+			cSeq++
+			feedTCP(t, analyzer, base.Add(5*time.Millisecond), 8080, 46000, sSeq, cSeq, "ack,psh,fin", resp)
+		case "out-of-window-rst":
+			rstRaw := serializeTCP(t, 46000, 8080, cSeq+500000, 0, "rst", nil)
+			_ = analyzer.Feed(rstRaw, gopacket.CaptureInfo{Timestamp: base.Add(3 * time.Millisecond), CaptureLength: len(rstRaw), Length: len(rstRaw)}, layers.LinkTypeEthernet)
+			feedTCP(t, analyzer, base.Add(4*time.Millisecond), 46000, 8080, cSeq, sSeq, "ack,psh", req)
+			cSeq += uint32(len(req))
+			feedTCP(t, analyzer, base.Add(5*time.Millisecond), 8080, 46000, sSeq, cSeq, "ack,psh", resp)
+		default:
+			t.Fatalf("unknown mode %s", mode)
+		}
+		closeErr := analyzer.Close()
+		if mode == "out-of-window-rst" {
+			if closeErr != nil {
+				require.ErrorContains(t, closeErr, "TCP RST does not match")
+			}
+		} else {
+			require.NoError(t, closeErr)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		return counts
+	}
+
+	for _, mode := range []string{"fin-piggyback", "half-close", "out-of-window-rst"} {
+		t.Run(mode, func(t *testing.T) {
+			counts := runFlow(t, mode)
+			require.Equal(t, map[int]int{9915201: 1, 9915202: 1}, counts)
+		})
+	}
+}
+
+func TestUDPScanFloodEvictsUnestablishedBeforeStarvingTCP(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`alert http any any -> any any (flow:established,to_server; http.uri; content:"/after-udp-flood"; sid:9915210; rev:1;)`)
+	require.NoError(t, err)
+
+	var matches atomic.Int32
+	eng, err := NewStatefulEngine(rules, Config{
+		MaxFlows: 8,
+		State:    state.Config{MaxFlows: 8},
+		OnAlert:  func(Alert) { matches.Add(1) },
+	})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+	require.NoError(t, err)
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+
+	base := time.Unix(1700031000, 0)
+	for i := 0; i < 32; i++ {
+		raw := serializeUDP(t, "10.0.0.10", "10.0.0.20", uint16(20000+i), 5353, gopacket.Payload([]byte("scan")))
+		ts := base.Add(time.Duration(i) * time.Millisecond)
+		require.NoError(t, analyzer.Feed(raw, gopacket.CaptureInfo{Timestamp: ts, CaptureLength: len(raw), Length: len(raw)}, layers.LinkTypeEthernet))
+	}
+
+	tBase := base.Add(100 * time.Millisecond)
+	req := []byte("GET /after-udp-flood HTTP/1.1\r\nHost: x\r\n\r\n")
+	feedTCP(t, analyzer, tBase, 46100, 8080, 10, 0, "syn", nil)
+	feedTCP(t, analyzer, tBase.Add(time.Millisecond), 8080, 46100, 20, 11, "syn,ack", nil)
+	feedTCP(t, analyzer, tBase.Add(2*time.Millisecond), 46100, 8080, 11, 21, "ack", nil)
+	feedTCP(t, analyzer, tBase.Add(3*time.Millisecond), 46100, 8080, 11, 21, "ack,psh", req)
+	require.NoError(t, analyzer.Close())
+
+	require.Equal(t, int32(1), matches.Load())
+}
+
+func TestHTTPFramingHead1xxSmugglingCloseEOFAndCompaction(t *testing.T) {
+	t.Run("head-1xx-and-bare-lf-cl-te", func(t *testing.T) {
+		rules, err := rule.ParseStrictRule(`
+alert http any any -> any any (flow:established,to_server; http.uri; content:"/second"; sid:9915220; rev:1;)
+alert http any any -> any any (flow:established,to_client; http.stat_code; content:"100"; sid:9915221; rev:1;)
+alert http any any -> any any (flow:established,to_client; http.stat_code; content:"200"; sid:9915222; rev:1;)
+alert http any any -> any any (flow:established,to_server; http.uri; content:"/smuggled-lf"; sid:9915223; rev:1;)
+`)
+		require.NoError(t, err)
+
+		for _, disablePrefilter := range []bool{false, true} {
+			name := "prefilter"
+			if disablePrefilter {
+				name = "linear"
+			}
+			t.Run(name, func(t *testing.T) {
+				var mu sync.Mutex
+				counts := map[int]int{}
+				eng, err := NewStatefulEngine(rules, Config{
+					DisablePrefilter: disablePrefilter,
+					OnAlert: func(a Alert) {
+						mu.Lock()
+						counts[a.Rule.Sid]++
+						mu.Unlock()
+					},
+				})
+				require.NoError(t, err)
+				defer eng.Close()
+
+				adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+				require.NoError(t, err)
+				analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+				require.NoError(t, err)
+
+				base := time.Unix(1700032000, 0)
+				cSeq, sSeq := uint32(11), uint32(21)
+				feedTCP(t, analyzer, base, 46200, 8080, 10, 0, "syn", nil)
+				feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46200, 20, 11, "syn,ack", nil)
+				feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46200, 8080, cSeq, sSeq, "ack", nil)
+
+				reqs := []byte("HEAD /probe HTTP/1.1\r\nHost: x\r\n\r\nGET /second HTTP/1.1\r\nHost: x\r\n\r\nPOST /lf-clte HTTP/1.1\nHost: x\nContent-Length: 4\nTransfer-Encoding: chunked\n\n0\n\nGET /smuggled-lf HTTP/1.1\nHost: x\n\n")
+				resps := []byte("HTTP/1.1 200 OK\r\nContent-Length: 99999\r\n\r\nHTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+				feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46200, 8080, cSeq, sSeq, "ack,psh", reqs)
+				cSeq += uint32(len(reqs))
+				feedTCP(t, analyzer, base.Add(4*time.Millisecond), 8080, 46200, sSeq, cSeq, "ack,psh", resps)
+				require.NoError(t, analyzer.Close())
+
+				mu.Lock()
+				defer mu.Unlock()
+				require.Equal(t, map[int]int{
+					9915220: 1,
+					9915221: 1,
+					9915222: 2,
+					9915223: 1,
+				}, counts)
+			})
+		}
+	})
+
+	t.Run("close-delimited-eof-vs-truncated", func(t *testing.T) {
+		rules, err := rule.ParseStrictRule(`
+alert http any any -> any any (flow:established,to_client; http.response_body; content:"eof-secret-token"; sid:9915224; rev:1;)
+alert http any any -> any any (flow:established,to_client; http.stat_code; content:"200"; sid:9915225; rev:1;)
+`)
+		require.NoError(t, err)
+
+		var mu sync.Mutex
+		counts := map[int]int{}
+		eng, err := NewStatefulEngine(rules, Config{
+			OnAlert: func(a Alert) {
+				mu.Lock()
+				counts[a.Rule.Sid]++
+				mu.Unlock()
+			},
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+
+		adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+		require.NoError(t, err)
+		analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+		require.NoError(t, err)
+
+		base := time.Unix(1700033000, 0)
+		reqEOF := []byte("GET /eof HTTP/1.0\r\nHost: x\r\n\r\n")
+		respEOF := []byte("HTTP/1.0 200 OK\r\nServer: legacy\r\n\r\neof-secret-token")
+		feedTCP(t, analyzer, base, 46301, 8080, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46301, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46301, 8080, 11, 21, "ack", nil)
+		feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46301, 8080, 11, 21, "ack,psh", reqEOF)
+		feedTCP(t, analyzer, base.Add(4*time.Millisecond), 8080, 46301, 21, uint32(11+len(reqEOF)), "ack,psh", respEOF)
+
+		reqTrunc := []byte("GET /trunc HTTP/1.0\r\nHost: x\r\n\r\n")
+		respTrunc := []byte("HTTP/1.0 200 OK\r\nServer: legacy\r\n")
+		feedTCP(t, analyzer, base.Add(10*time.Millisecond), 46302, 8080, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(11*time.Millisecond), 8080, 46302, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(12*time.Millisecond), 46302, 8080, 11, 21, "ack", nil)
+		feedTCP(t, analyzer, base.Add(13*time.Millisecond), 46302, 8080, 11, 21, "ack,psh", reqTrunc)
+		feedTCP(t, analyzer, base.Add(14*time.Millisecond), 8080, 46302, 21, uint32(11+len(reqTrunc)), "ack,psh", respTrunc)
+		require.NoError(t, analyzer.Close())
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Equal(t, map[int]int{9915224: 1, 9915225: 1}, counts)
+	})
+
+	t.Run("keepalive-compaction-beyond-max-stream-bytes", func(t *testing.T) {
+		rules, err := rule.ParseStrictRule(`alert http any any -> any any (flow:established,to_server; http.uri; content:"/ka"; sid:9915226; rev:1;)`)
+		require.NoError(t, err)
+
+		var alerts, diags atomic.Int32
+		eng, err := NewStatefulEngine(rules, Config{
+			MaxStreamBytes:      2048,
+			MaxTotalStreamBytes: 1 << 20,
+			OnAlert:             func(Alert) { alerts.Add(1) },
+			OnDiagnostic:        func(Diagnostic) { diags.Add(1) },
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+
+		adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+		require.NoError(t, err)
+		analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+		require.NoError(t, err)
+
+		base := time.Unix(1700034000, 0)
+		cSeq, sSeq := uint32(11), uint32(21)
+		feedTCP(t, analyzer, base, 46400, 8080, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46400, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46400, 8080, cSeq, sSeq, "ack", nil)
+
+		pad := strings.Repeat("a", 300)
+		for i := 0; i < 20; i++ {
+			req := []byte(fmt.Sprintf("GET /ka/%02d HTTP/1.1\r\nHost: x\r\nX-Pad: %s\r\n\r\n", i, pad))
+			feedTCP(t, analyzer, base.Add(time.Duration(3+i)*time.Millisecond), 46400, 8080, cSeq, sSeq, "ack,psh", req)
+			cSeq += uint32(len(req))
+		}
+		require.NoError(t, analyzer.Close())
+
+		require.Equal(t, int32(20), alerts.Load())
+		require.Zero(t, diags.Load())
+	})
+}
+
+func TestDNSOverTCPSplitAndPipelinedStream(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`alert dns any any -> any any (dns.query; content:"evil.example.test"; sid:9915301; rev:1;)`)
+	require.NoError(t, err)
+
+	serializeTCPDNS := func(id uint16, name string) []byte {
+		dns := &layers.DNS{
+			ID:        id,
+			RD:        true,
+			Questions: []layers.DNSQuestion{{Name: []byte(name), Type: layers.DNSTypeA, Class: layers.DNSClassIN}},
+		}
+		buf := gopacket.NewSerializeBuffer()
+		require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true}, dns))
+		msg := buf.Bytes()
+		framed := make([]byte, 2+len(msg))
+		binary.BigEndian.PutUint16(framed[:2], uint16(len(msg)))
+		copy(framed[2:], msg)
+		return framed
+	}
+
+	first := serializeTCPDNS(1, "safe.example.test")
+	second := serializeTCPDNS(2, "evil.example.test")
+	combined := append(append([]byte(nil), first...), second...)
+	splitAt := 6
+
+	for _, disablePrefilter := range []bool{false, true} {
+		name := "prefilter"
+		if disablePrefilter {
+			name = "linear"
+		}
+		t.Run(name, func(t *testing.T) {
+			var alerts atomic.Int32
+			eng, err := NewStatefulEngine(rules, Config{
+				DisablePrefilter: disablePrefilter,
+				OnAlert:          func(Alert) { alerts.Add(1) },
+			})
+			require.NoError(t, err)
+			defer eng.Close()
+
+			adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+			require.NoError(t, err)
+			analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+			require.NoError(t, err)
+
+			base := time.Unix(1700035000, 0)
+			cSeq, sSeq := uint32(11), uint32(21)
+			feedTCP(t, analyzer, base, 46500, 53, 10, 0, "syn", nil)
+			feedTCP(t, analyzer, base.Add(time.Millisecond), 53, 46500, 20, 11, "syn,ack", nil)
+			feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46500, 53, cSeq, sSeq, "ack", nil)
+
+			feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46500, 53, cSeq, sSeq, "ack,psh", combined[:splitAt])
+			cSeq += uint32(splitAt)
+			feedTCP(t, analyzer, base.Add(4*time.Millisecond), 46500, 53, cSeq, sSeq, "ack,psh", combined[splitAt:])
+			require.NoError(t, analyzer.Close())
+
+			require.Equal(t, int32(1), alerts.Load())
+		})
+	}
 }

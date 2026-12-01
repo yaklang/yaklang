@@ -40,8 +40,14 @@ type flowRuntime struct {
 	tcpLiterals     [2]tcpLiteralCandidates
 	packetMatches   [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
 	tlsMatched      map[ruleDirection]bool
-	httpNextOffset  [2]int
-	dcerpcBindings  map[uint16]match.DCERPCBinding
+	httpNextOffset   [2]int
+	httpPendingHead  [2][]bool
+	dnsNextOffset    [2]int
+	lastStreamPacket [2]gopacket.Packet
+	lastStreamData   [2][]byte
+	lastStreamTime   [2]time.Time
+	lastStreamRefs   [2][]pcaputil.PacketReference
+	dcerpcBindings   map[uint16]match.DCERPCBinding
 	tags            []flowTag
 
 	// tcpPacketBytes counts unique TCP payload bytes by sequence number. It
@@ -87,9 +93,6 @@ func (f *flowRuntime) observeTCP(direction int, tcp *layers.TCP) {
 	}
 	if f.synSeen && f.synAckSeen && tcp.ACK && !tcp.SYN && direction == f.synDirection && tcp.Ack == f.synAckSequence+1 {
 		f.established = true
-	}
-	if tcp.FIN || tcp.RST {
-		f.closed = true
 	}
 }
 
@@ -179,9 +182,15 @@ func (f *flowRuntime) observeTCPBytes(direction int, tcp *layers.TCP) {
 			f.tcpPacketBytes[direction] += uint64(len(payload))
 			f.tcpNextSeq[direction] = next + uint32(len(payload))
 		}
+		if tcp.FIN {
+			f.tcpNextSeq[direction]++
+		}
 		return
 	}
 	if len(payload) == 0 {
+		if tcp.FIN && f.tcpSeqKnown[direction] && int32(tcp.Seq-f.tcpNextSeq[direction]) >= 0 {
+			f.tcpNextSeq[direction] = tcp.Seq + 1
+		}
 		return
 	}
 	if !f.tcpSeqKnown[direction] {
@@ -192,12 +201,18 @@ func (f *flowRuntime) observeTCPBytes(direction int, tcp *layers.TCP) {
 	if int32(tcp.Seq-next) >= 0 {
 		f.tcpPacketBytes[direction] += uint64(len(payload))
 		f.tcpNextSeq[direction] = tcp.Seq + uint32(len(payload))
+		if tcp.FIN {
+			f.tcpNextSeq[direction]++
+		}
 		return
 	}
 	end := tcp.Seq + uint32(len(payload))
 	if overlap := int32(end - next); overlap > 0 {
 		f.tcpPacketBytes[direction] += uint64(overlap)
 		f.tcpNextSeq[direction] = end
+	}
+	if tcp.FIN && int32(end+1-f.tcpNextSeq[direction]) > 0 {
+		f.tcpNextSeq[direction] = end + 1
 	}
 }
 

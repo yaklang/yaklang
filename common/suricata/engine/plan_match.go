@@ -42,8 +42,13 @@ func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 			// tcp-pkt is explicitly packet-scoped, including stateless rules
 			// and rules without payload content.
 			return view == ViewNormalizedPacket
+		case "dns":
+			if p.Flow != nil && (p.Flow.NoStream || p.Flow.Stateless) {
+				return view == ViewNormalizedPacket
+			}
+			return view == ViewNormalizedPacket || view == ViewStream
 		default:
-			// DNS/UDP/ICMP are evaluated from packet buffers.
+			// UDP/ICMP are evaluated from packet buffers.
 			return view == ViewNormalizedPacket
 		}
 	}
@@ -118,10 +123,10 @@ func (p *CompiledRulePlan) matchStreamSize(flow *flowRuntime, packetView bool) b
 }
 
 func (p *CompiledRulePlan) match(event InspectionEvent, flow *flowRuntime, streamPayload []byte) (bool, int, error) {
-	return p.matchWithShared(event, flow, streamPayload, nil, nil)
+	return p.matchWithShared(event, flow, streamPayload, nil, nil, nil)
 }
 
-func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRuntime, streamPayload []byte, sharedHTTP *match.HTTPBufferProvider, sharedTLS *match.TLSBufferProvider) (bool, int, error) {
+func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRuntime, streamPayload []byte, sharedHTTP *match.HTTPBufferProvider, sharedTLS *match.TLSBufferProvider, sharedDNS *match.DNSBufferProvider) (bool, int, error) {
 	matcher := p.acquireMatcher()
 	defer p.releaseMatcher(matcher)
 	var dcerpcBindings map[uint16]match.DCERPCBinding
@@ -146,8 +151,8 @@ func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRunt
 		if flow == nil || event.Direction < 0 || event.Direction > 1 || flow.streamOverflow[event.Direction] {
 			return false, 0, nil
 		}
-		if sharedHTTP != nil || sharedTLS != nil || len(dcerpcBindings) > 0 {
-			return matcher.MatchStreamEvidenceWithDCERPC(event.Packet, streamPayload, sharedHTTP, sharedTLS, dcerpcBindings)
+		if sharedHTTP != nil || sharedTLS != nil || sharedDNS != nil || len(dcerpcBindings) > 0 {
+			return matcher.MatchStreamEvidenceWithAll(event.Packet, streamPayload, sharedHTTP, sharedTLS, sharedDNS, dcerpcBindings)
 		}
 		return matcher.MatchStreamEvidence(event.Packet, streamPayload)
 	default:

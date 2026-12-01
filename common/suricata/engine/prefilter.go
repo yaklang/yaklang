@@ -331,6 +331,7 @@ func (l *singleBufferLane) close() {
 
 type dnsPacketLane struct {
 	hasPlans      bool
+	planCount     int
 	queryGroup    *minirehsGroup
 	questionGroup *minirehsGroup
 	rawGroup      *minirehsGroup
@@ -574,6 +575,8 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				}
 			case plan.isHTTP2:
 				pf.streamHTTP2 = append(pf.streamHTTP2, idx)
+			case plan.isDNS:
+				// Handled by pf.pktDNS and TCP DNS framing.
 			default:
 				pf.streamTCP.hasPlans = true
 				allowed := tcpStreamAllowedBuffers
@@ -600,6 +603,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			switch plan.Rule.Protocol {
 			case "dns":
 				pf.pktDNS.hasPlans = true
+				pf.pktDNS.planCount++
 				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, dnsAllowedBuffers, false); ok {
 					switch mod {
 					case modifier.DNSQuery:
@@ -935,11 +939,12 @@ func (pf *enginePrefilter) collectHTTPStream(
 	pk gopacket.Packet,
 	meta packetHeaderMeta,
 	httpPayload []byte,
+	headResponse bool,
 ) *match.HTTPBufferProvider {
 	if !pf.streamHTTP.hasPlans || len(httpPayload) == 0 {
 		return nil
 	}
-	sharedHTTP := match.ParseHTTPStream(pk, httpPayload)
+	sharedHTTP := match.ParseHTTPStreamFramed(pk, httpPayload, headResponse)
 	if sharedHTTP == nil {
 		return nil
 	}
@@ -984,8 +989,35 @@ func (pf *enginePrefilter) collectHTTPStreamCandidates(
 	pk gopacket.Packet,
 	meta packetHeaderMeta,
 	httpPayload []byte,
+	headResponse bool,
 ) *match.HTTPBufferProvider {
-	return pf.collectHTTPStream(collector, pk, meta, httpPayload)
+	return pf.collectHTTPStream(collector, pk, meta, httpPayload, headResponse)
+}
+
+func (pf *enginePrefilter) collectDNSLayer(collector *candidateCollector, dns *layers.DNS, meta packetHeaderMeta) {
+	if !pf.pktDNS.hasPlans || dns == nil {
+		return
+	}
+	for _, question := range dns.Questions {
+		if !dns.QR {
+			pf.pktDNS.queryGroup.scan(question.Name, collector)
+		}
+		pf.pktDNS.questionGroup.scan(question.Name, collector)
+	}
+	pf.pktDNS.rawGroup.scan(dns.LayerContents(), collector)
+	pf.addFiltered(collector, pf.pktDNS.alwaysEval, meta)
+}
+
+// collectDNSStreamCandidates scans only the DNS lane for additional framed
+// DNS-over-TCP messages in the same TCP stream event.
+func (pf *enginePrefilter) collectDNSStreamCandidates(
+	collector *candidateCollector,
+	meta packetHeaderMeta,
+	dnsProvider *match.DNSBufferProvider,
+) {
+	if dnsProvider != nil {
+		pf.collectDNSLayer(collector, dnsProvider.DNS(), meta)
+	}
 }
 
 // collectStreamCandidates runs fast-fail checks, Parse-Once HTTP/TLS parsing,
@@ -998,8 +1030,10 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	direction int,
 	streamPayload []byte,
 	httpPayload []byte,
+	httpHeadResponse bool,
 	httpHasTrailing bool,
 	httpLooksLike bool,
+	sharedDNS *match.DNSBufferProvider,
 ) (*match.HTTPBufferProvider, *match.TLSBufferProvider, packetHeaderMeta, bool, bool) {
 	if pk == nil {
 		collector.addSlice(pf.allStreamPlans)
@@ -1015,8 +1049,11 @@ func (pf *enginePrefilter) collectStreamCandidates(
 				httpFastFailed = true
 			}
 		} else {
-			sharedHTTP = pf.collectHTTPStream(collector, pk, meta, httpPayload)
+			sharedHTTP = pf.collectHTTPStream(collector, pk, meta, httpPayload, httpHeadResponse)
 		}
+	}
+	if sharedDNS != nil {
+		pf.collectDNSLayer(collector, sharedDNS.DNS(), meta)
 	}
 
 	var sharedTLS *match.TLSBufferProvider
@@ -1159,14 +1196,7 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktDNS.hasPlans {
 		if dns, ok := pk.Layer(layers.LayerTypeDNS).(*layers.DNS); ok && dns != nil {
-			for _, question := range dns.Questions {
-				if !dns.QR {
-					pf.pktDNS.queryGroup.scan(question.Name, collector)
-				}
-				pf.pktDNS.questionGroup.scan(question.Name, collector)
-			}
-			pf.pktDNS.rawGroup.scan(dns.LayerContents(), collector)
-			pf.addFiltered(collector, pf.pktDNS.alwaysEval, meta)
+			pf.collectDNSLayer(collector, dns, meta)
 		}
 	}
 

@@ -136,10 +136,16 @@ type HTTPBufferProvider struct {
 // ParseHTTPStream parses a complete HTTP request or response from payload once.
 // Returns nil when payload is not a complete HTTP message.
 func ParseHTTPStream(pk gopacket.Packet, payload []byte) *HTTPBufferProvider {
+	return ParseHTTPStreamFramed(pk, payload, false)
+}
+
+// ParseHTTPStreamFramed parses a complete HTTP message framed by the caller,
+// honoring headResponse when framing a response to a HEAD request.
+func ParseHTTPStreamFramed(pk gopacket.Packet, payload []byte, headResponse bool) *HTTPBufferProvider {
 	if !LooksLikeHTTP(payload) {
 		return nil
 	}
-	p := newHTTPBufferProviderFromPayload(pk, payload, true)
+	p := newHTTPBufferProviderFromPayload(pk, payload, true, headResponse)
 	if p == nil {
 		return nil
 	}
@@ -262,7 +268,7 @@ func httpParser(c *matchContext) error {
 			}
 			payload = c.PK.TransportLayer().LayerPayload()
 		}
-		provider = newHTTPBufferProviderFromPayload(c.PK, payload, requireComplete)
+		provider = newHTTPBufferProviderFromPayload(c.PK, payload, requireComplete, false)
 	}
 	if !c.Must(provider != nil) {
 		return nil
@@ -314,6 +320,7 @@ type httpProvider struct {
 	body         []byte
 	bodyCached   bool
 	decompressed bool
+	headResponse bool
 	bufCache     map[modifier.Modifier][]byte
 	req          *http.Request
 	res          *http.Response
@@ -324,7 +331,7 @@ func newHTTPBufferProvider(pk gopacket.Packet) *httpProvider {
 	if pk == nil || pk.TransportLayer() == nil {
 		return nil
 	}
-	return newHTTPBufferProviderFromPayload(pk, pk.TransportLayer().LayerPayload(), false)
+	return newHTTPBufferProviderFromPayload(pk, pk.TransportLayer().LayerPayload(), false, false)
 }
 
 func httpStartLine(payload []byte) (response, valid bool) {
@@ -357,7 +364,7 @@ func httpStartLine(payload []byte) (response, valid bool) {
 	return false, validVersion && httpguts.ValidHeaderFieldName(string(first)) && len(bytes.TrimSpace(rest[:targetEnd])) > 0
 }
 
-func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requireComplete bool) *httpProvider {
+func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requireComplete bool, headResponse bool) *httpProvider {
 	// The lowhttp parsers can repair arbitrary input. Require an HTTP
 	// start line on the wire before exposing any detection buffers.
 	response, valid := httpStartLine(payload)
@@ -369,7 +376,7 @@ func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requir
 	// partial bodies from producing early or duplicate matches; packet
 	// matching keeps the legacy tolerance.
 	if requireComplete {
-		if _, complete := HTTPMessageLength(payload); !complete {
+		if _, complete, _, _, _ := HTTPMessageFraming(payload, headResponse, true); !complete {
 			return nil
 		}
 	}
@@ -377,9 +384,14 @@ func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requir
 		var res *http.Response
 		var err error
 		if requireComplete {
-			// The bufio reader decodes a chunked response body; the legacy
-			// packet parser intentionally keeps the raw wire body.
-			res, err = lowhttp.ReadHTTPResponseFromBufioReader(bytes.NewReader(payload), &http.Request{Method: http.MethodGet})
+			_, headerLen, hasHeaders := findHTTPHeaderEnd(payload)
+			if headResponse || (hasHeaders && len(payload) == headerLen) {
+				res, err = utils.ReadSingleHTTPResponseFromBufioReader(bytes.NewReader(payload), &http.Request{Method: http.MethodHead})
+			} else {
+				// The bufio reader decodes a chunked response body; the legacy
+				// packet parser intentionally keeps the raw wire body.
+				res, err = lowhttp.ReadHTTPResponseFromBufioReader(bytes.NewReader(payload), &http.Request{Method: http.MethodGet})
+			}
 		} else {
 			res, err = lowhttp.ParseBytesToHTTPResponse(payload)
 		}
@@ -387,9 +399,10 @@ func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requir
 			return nil
 		}
 		return &httpProvider{
-			PK:  pk,
-			res: res,
-			raw: payload,
+			PK:           pk,
+			res:          res,
+			raw:          payload,
+			headResponse: headResponse,
 		}
 	}
 	var request *http.Request
@@ -410,10 +423,53 @@ func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requir
 	}
 }
 
+func findHTTPHeaderEnd(payload []byte) (headerEnd, headerLength int, ok bool) {
+	for i := 0; i < len(payload); i++ {
+		if payload[i] != '\n' {
+			continue
+		}
+		end := i
+		if end > 0 && payload[end-1] == '\r' {
+			end--
+		}
+		if i+1 < len(payload) && payload[i+1] == '\n' {
+			return end, i + 2, true
+		}
+		if i+2 < len(payload) && payload[i+1] == '\r' && payload[i+2] == '\n' {
+			return end, i + 3, true
+		}
+	}
+	return 0, 0, false
+}
+
+func nextHTTPLine(b []byte) (line []byte, next int, ok bool) {
+	nl := bytes.IndexByte(b, '\n')
+	if nl < 0 {
+		return nil, 0, false
+	}
+	line = bytes.TrimSuffix(b[:nl], []byte("\r"))
+	return line, nl + 1, true
+}
+
+func skipHTTPNewline(b []byte) (int, bool) {
+	if bytes.HasPrefix(b, []byte("\r\n")) {
+		return 2, true
+	}
+	if bytes.HasPrefix(b, []byte("\n")) {
+		return 1, true
+	}
+	return 0, false
+}
+
 func rawHeaderValue(raw []byte, name string) []byte {
-	headerBlock, _, _ := bytes.Cut(raw, []byte("\r\n\r\n"))
-	lines := bytes.Split(headerBlock, []byte("\r\n"))
+	headerEnd, _, ok := findHTTPHeaderEnd(raw)
+	headerBlock := raw
+	if ok {
+		headerBlock = raw[:headerEnd]
+	}
+	lines := bytes.Split(headerBlock, []byte("\n"))
 	for _, line := range lines[1:] {
+		line = bytes.TrimSuffix(line, []byte("\r"))
 		key, value, ok := bytes.Cut(line, []byte(":"))
 		if !ok {
 			continue
@@ -461,24 +517,43 @@ func headerBuffer(hdr http.Header, name string) []byte {
 // in payload. The boolean is false while the header block or the declared body
 // is still incomplete, allowing the engine to wait for more stream bytes.
 func HTTPMessageLength(payload []byte) (int, bool) {
-	headerEnd := bytes.Index(payload, []byte("\r\n\r\n"))
-	if headerEnd < 0 {
-		return 0, false
+	length, complete, _, _, _ := HTTPMessageFraming(payload, false, true)
+	return length, complete
+}
+
+// HTTPMessageFraming frames the first HTTP/1.x request or response in payload.
+// It supports CRLF and bare-LF line endings, prioritizes Transfer-Encoding:
+// chunked over Content-Length (defeating CL.TE smuggling), respects bodyless
+// HEAD/1xx/204/304 responses, and handles close-delimited responses when eof is
+// true.
+func HTTPMessageFraming(payload []byte, headResponse bool, eof bool) (length int, complete bool, isResponse bool, isHeadReq bool, isInterimResp bool) {
+	headerEnd, headerLength, ok := findHTTPHeaderEnd(payload)
+	if !ok {
+		return 0, false, false, false, false
 	}
-	headerLength := headerEnd + 4
 	body := payload[headerLength:]
 	contentLength := -1
 	chunked := false
-	lines := bytes.Split(payload[:headerEnd], []byte("\r\n"))
+	lines := bytes.Split(payload[:headerEnd], []byte("\n"))
 	request, http11 := false, false
+	statusCode := 0
 	if len(lines) > 0 {
-		fields := bytes.Fields(lines[0])
-		if len(fields) >= 3 && !bytes.HasPrefix(fields[0], []byte("HTTP/")) {
+		startLine := bytes.TrimSuffix(lines[0], []byte("\r"))
+		fields := bytes.Fields(startLine)
+		if len(fields) >= 2 && bytes.HasPrefix(fields[0], []byte("HTTP/")) {
+			isResponse = true
+			if code, err := strconv.Atoi(string(fields[1])); err == nil {
+				statusCode = code
+				isInterimResp = code >= 100 && code < 200 && code != 101
+			}
+		} else if len(fields) >= 3 {
 			request = true
+			isHeadReq = bytes.Equal(fields[0], []byte("HEAD"))
 			http11 = bytes.Equal(fields[len(fields)-1], []byte("HTTP/1.1"))
 		}
 	}
 	for _, line := range lines[1:] {
+		line = bytes.TrimSuffix(line, []byte("\r"))
 		name, value, ok := bytes.Cut(line, []byte(":"))
 		if !ok {
 			continue
@@ -487,7 +562,7 @@ func HTTPMessageLength(payload []byte) (int, bool) {
 		case strings.EqualFold(strings.TrimSpace(string(name)), "Content-Length"):
 			parsed, err := strconv.Atoi(strings.TrimSpace(string(value)))
 			if err != nil || parsed < 0 {
-				return 0, false
+				return 0, false, isResponse, isHeadReq, isInterimResp
 			}
 			contentLength = parsed
 		case strings.EqualFold(strings.TrimSpace(string(name)), "Transfer-Encoding"):
@@ -503,20 +578,29 @@ func HTTPMessageLength(payload []byte) (int, bool) {
 			}
 		}
 	}
-	if contentLength >= 0 {
-		if contentLength > len(payload)-headerLength {
-			return 0, false
-		}
-		return headerLength + contentLength, true
+	if isResponse && (headResponse || (statusCode >= 100 && statusCode < 200) || statusCode == 204 || statusCode == 304) {
+		return headerLength, true, true, false, isInterimResp
 	}
 	if chunked {
 		bodyLength, ok := chunkedBodyLength(body)
 		if !ok {
-			return 0, false
+			return 0, false, isResponse, isHeadReq, isInterimResp
 		}
-		return headerLength + bodyLength, true
+		return headerLength + bodyLength, true, isResponse, isHeadReq, isInterimResp
 	}
-	return headerLength, true
+	if contentLength >= 0 {
+		if contentLength > len(payload)-headerLength {
+			return 0, false, isResponse, isHeadReq, isInterimResp
+		}
+		return headerLength + contentLength, true, isResponse, isHeadReq, isInterimResp
+	}
+	if !isResponse {
+		return headerLength, true, false, isHeadReq, false
+	}
+	if eof {
+		return len(payload), true, true, false, false
+	}
+	return 0, false, true, false, false
 }
 
 func hasChunkedEncoding(values []string) bool {
@@ -535,11 +619,11 @@ func decodeChunkedBody(body []byte) ([]byte, bool) {
 	var decoded bytes.Buffer
 	offset := 0
 	for {
-		lineEnd := bytes.Index(body[offset:], []byte("\r\n"))
-		if lineEnd < 0 {
+		line, step, ok := nextHTTPLine(body[offset:])
+		if !ok {
 			return nil, false
 		}
-		sizeText := string(body[offset : offset+lineEnd])
+		sizeText := string(line)
 		if semi := strings.IndexByte(sizeText, ';'); semi >= 0 {
 			sizeText = sizeText[:semi]
 		}
@@ -547,7 +631,7 @@ func decodeChunkedBody(body []byte) ([]byte, bool) {
 		if err != nil || size < 0 {
 			return nil, false
 		}
-		offset += lineEnd + 2
+		offset += step
 		if size == 0 {
 			return decoded.Bytes(), true
 		}
@@ -556,21 +640,22 @@ func decodeChunkedBody(body []byte) ([]byte, bool) {
 		}
 		decoded.Write(body[offset : offset+int(size)])
 		offset += int(size)
-		if !bytes.HasPrefix(body[offset:], []byte("\r\n")) {
+		nlLen, ok := skipHTTPNewline(body[offset:])
+		if !ok {
 			return nil, false
 		}
-		offset += 2
+		offset += nlLen
 	}
 }
 
 func chunkedBodyLength(body []byte) (int, bool) {
 	offset := 0
 	for {
-		lineEnd := bytes.Index(body[offset:], []byte("\r\n"))
-		if lineEnd < 0 {
+		line, step, ok := nextHTTPLine(body[offset:])
+		if !ok {
 			return 0, false
 		}
-		sizeText := string(body[offset : offset+lineEnd])
+		sizeText := string(line)
 		if semi := strings.IndexByte(sizeText, ';'); semi >= 0 {
 			sizeText = sizeText[:semi]
 		}
@@ -578,25 +663,32 @@ func chunkedBodyLength(body []byte) (int, bool) {
 		if err != nil || size < 0 {
 			return 0, false
 		}
-		offset += lineEnd + 2
+		offset += step
 		if size == 0 {
-			if bytes.HasPrefix(body[offset:], []byte("\r\n")) {
-				return offset + 2, true
+			if nlLen, ok := skipHTTPNewline(body[offset:]); ok {
+				return offset + nlLen, true
 			}
-			trailerEnd := bytes.Index(body[offset:], []byte("\r\n\r\n"))
-			if trailerEnd < 0 {
-				return 0, false
+			_, trailerLen, ok := findHTTPHeaderEnd(body[offset:])
+			if ok {
+				return offset + trailerLen, true
 			}
-			return offset + trailerEnd + 4, true
+			// Check for a single trailer line followed by blank line right at offset
+			if nl := bytes.IndexByte(body[offset:], '\n'); nl >= 0 {
+				if nlLen, ok := skipHTTPNewline(body[offset+nl+1:]); ok {
+					return offset + nl + 1 + nlLen, true
+				}
+			}
+			return 0, false
 		}
 		if size > int64(len(body)-offset) {
 			return 0, false
 		}
 		offset += int(size)
-		if !bytes.HasPrefix(body[offset:], []byte("\r\n")) {
+		nlLen, ok := skipHTTPNewline(body[offset:])
+		if !ok {
 			return 0, false
 		}
-		offset += 2
+		offset += nlLen
 	}
 }
 
@@ -633,15 +725,18 @@ func (h *httpProvider) bodyBuffer() []byte {
 		return h.body
 	}
 	h.bodyCached = true
-	index := bytes.Index(h.raw, []byte("\r\n\r\n"))
-	if index < 0 {
+	if h.headResponse {
 		return nil
 	}
-	body := h.raw[index+4:]
-	if length, complete := HTTPMessageLength(h.raw); complete && length >= index+4 && length <= len(h.raw) {
+	_, headerLength, ok := findHTTPHeaderEnd(h.raw)
+	if !ok {
+		return nil
+	}
+	body := h.raw[headerLength:]
+	if length, complete, _, _, _ := HTTPMessageFraming(h.raw, h.headResponse, true); complete && length >= headerLength && length <= len(h.raw) {
 		// Keep-alive streams contain subsequent messages after the first one;
 		// the body buffer must stop at the first message boundary.
-		body = h.raw[index+4 : length]
+		body = h.raw[headerLength:length]
 	}
 	chunked := false
 	if h.req != nil {
@@ -765,11 +860,11 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 	case modifier.HTTPMethod:
 		return []byte(h.req.Method)
 	case modifier.HTTPRequestLine:
-		idx := bytes.Index(h.raw, []byte("\r\n"))
+		idx := bytes.IndexByte(h.raw, '\n')
 		if idx == -1 {
 			return nil
 		}
-		return h.raw[:idx+2]
+		return h.raw[:idx+1]
 	case modifier.HTTPRequestBody, modifier.FileData:
 		return h.bodyBuffer()
 	case modifier.FileMagic:
@@ -827,12 +922,16 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 		}
 		return bb.Bytes()
 	case modifier.HTTPHeaderRaw:
-		ed := bytes.Index(h.raw, []byte("\r\n\r\n"))
-		st := bytes.Index(h.raw, []byte("\r\n"))
-		if ed-st <= 2 {
+		ed, _, ok := findHTTPHeaderEnd(h.raw)
+		st := bytes.IndexByte(h.raw, '\n')
+		if !ok || st < 0 || ed <= st+1 {
 			return nil
 		}
-		return h.raw[st+2 : ed+2]
+		end := ed + 1
+		if ed < len(h.raw) && h.raw[ed] == '\r' && ed+1 < len(h.raw) && h.raw[ed+1] == '\n' {
+			end = ed + 2
+		}
+		return h.raw[st+1 : end]
 	case modifier.HTTPCookie:
 		return headerBuffer(h.req.Header, "Cookie")
 	case modifier.HTTPConnection:
@@ -845,11 +944,11 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 		}
 		return headerBuffer(h.req.Header, "Content-Length")
 	case modifier.HTTPStart:
-		idx := bytes.Index(h.raw, []byte("\r\n\r\n"))
-		if idx == -1 {
+		_, headerLen, ok := findHTTPHeaderEnd(h.raw)
+		if !ok {
 			return nil
 		}
-		return lowhttp.FixHTTPRequest(h.raw[:idx+4])
+		return lowhttp.FixHTTPRequest(h.raw[:headerLen])
 	case modifier.HTTPProtocol:
 		return []byte(h.req.Proto)
 	case modifier.HTTPHeaderNames:
@@ -885,11 +984,11 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 	case modifier.HTTPStatCode:
 		return []byte(strconv.Itoa(h.res.StatusCode))
 	case modifier.HTTPResponseLine:
-		ed := bytes.Index(h.raw, []byte("\r\n"))
+		ed := bytes.IndexByte(h.raw, '\n')
 		if ed == -1 {
 			return nil
 		}
-		return h.raw[:ed+2]
+		return h.raw[:ed+1]
 	case modifier.HTTPHeader, modifier.HTTPResponseHeader:
 		if len(h.res.Header) == 0 {
 			return nil
@@ -912,12 +1011,16 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 		}
 		return bb.Bytes()
 	case modifier.HTTPHeaderRaw:
-		ed := bytes.Index(h.raw, []byte("\r\n\r\n"))
-		st := bytes.Index(h.raw, []byte("\r\n"))
-		if ed-st <= 2 {
+		ed, _, ok := findHTTPHeaderEnd(h.raw)
+		st := bytes.IndexByte(h.raw, '\n')
+		if !ok || st < 0 || ed <= st+1 {
 			return nil
 		}
-		return h.raw[st+2 : ed+2]
+		end := ed + 1
+		if ed < len(h.raw) && h.raw[ed] == '\r' && ed+1 < len(h.raw) && h.raw[ed+1] == '\n' {
+			end = ed + 2
+		}
+		return h.raw[st+1 : end]
 	case modifier.HTTPCookie:
 		return headerBuffer(h.res.Header, "Set-Cookie")
 	case modifier.HTTPResponseBody, modifier.FileData:
@@ -936,11 +1039,11 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 		}
 		return headerBuffer(h.res.Header, "Content-Length")
 	case modifier.HTTPStart:
-		idx := bytes.Index(h.raw, []byte("\r\n\r\n"))
-		if idx == -1 {
+		_, headerLen, ok := findHTTPHeaderEnd(h.raw)
+		if !ok {
 			return nil
 		}
-		return lowhttp.FixHTTPRequest(h.raw[:idx+4])
+		return lowhttp.FixHTTPRequest(h.raw[:headerLen])
 	case modifier.HTTPProtocol:
 		return []byte(h.res.Proto)
 	case modifier.HTTPHeaderNames:
@@ -1019,16 +1122,16 @@ func (h *httpProvider) GetHeaderLines(modi modifier.Modifier) [][]byte {
 }
 
 func (h *httpProvider) getRawHeaderBlock() []byte {
-	st := bytes.Index(h.raw, []byte("\r\n"))
+	st := bytes.IndexByte(h.raw, '\n')
 	if st < 0 {
 		return nil
 	}
-	rest := h.raw[st+2:]
-	if ed := bytes.Index(rest, []byte("\r\n\r\n")); ed >= 0 {
-		return rest[:ed]
+	rest := h.raw[st+1:]
+	if ed, _, ok := findHTTPHeaderEnd(h.raw); ok && ed >= st+1 {
+		return h.raw[st+1 : ed]
 	}
 	if bytes.HasSuffix(rest, []byte("\r\n")) {
 		return rest[:len(rest)-2]
 	}
-	return rest
+	return bytes.TrimSuffix(rest, []byte("\n"))
 }

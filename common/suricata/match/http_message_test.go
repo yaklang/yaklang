@@ -4,20 +4,21 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 )
 
 func TestHTTPPacketProviderChecksWireStartLine(t *testing.T) {
-	require.Nil(t, newHTTPBufferProviderFromPayload(nil, []byte("220 service ready\r\n"), false))
-	require.Nil(t, newHTTPBufferProviderFromPayload(nil, []byte("USER guest\r\n"), false))
-	require.Nil(t, newHTTPBufferProviderFromPayload(nil, http2ClientPreface, false))
+	require.Nil(t, newHTTPBufferProviderFromPayload(nil, []byte("220 service ready\r\n"), false, false))
+	require.Nil(t, newHTTPBufferProviderFromPayload(nil, []byte("USER guest\r\n"), false, false))
+	require.Nil(t, newHTTPBufferProviderFromPayload(nil, http2ClientPreface, false, false))
 
-	request := newHTTPBufferProviderFromPayload(nil, []byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), false)
+	request := newHTTPBufferProviderFromPayload(nil, []byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), false, false)
 	require.NotNil(t, request)
 	require.NotNil(t, request.GetRequest())
-	simpleRequest := newHTTPBufferProviderFromPayload(nil, []byte("GET /\r\n"), false)
+	simpleRequest := newHTTPBufferProviderFromPayload(nil, []byte("GET /\r\n"), false, false)
 	require.NotNil(t, simpleRequest)
 	require.NotNil(t, simpleRequest.GetRequest())
-	response := newHTTPBufferProviderFromPayload(nil, []byte("HTTP/1.1 204 \r\n\r\n"), false)
+	response := newHTTPBufferProviderFromPayload(nil, []byte("HTTP/1.1 204 \r\n\r\n"), false, false)
 	require.NotNil(t, response)
 	require.NotNil(t, response.GetResponse())
 	require.Equal(t, 204, response.GetResponse().StatusCode)
@@ -129,4 +130,79 @@ func TestHTTPUserAgentNegationAndEmpty(t *testing.T) {
 			require.Equal(t, tc.wantEmpty, gotEmptyPkt)
 		})
 	}
+}
+
+func TestHTTPMessageFramingAdversarial(t *testing.T) {
+	t.Run("bare-lf-request", func(t *testing.T) {
+		raw := []byte("GET /lf HTTP/1.1\nHost: x\n\n")
+		length, complete, isResp, isHead, isInterim := HTTPMessageFraming(raw, false, false)
+		require.True(t, complete)
+		require.Equal(t, len(raw), length)
+		require.False(t, isResp)
+		require.False(t, isHead)
+		require.False(t, isInterim)
+
+		provider := ParseHTTPStream(nil, raw)
+		require.NotNil(t, provider)
+		require.True(t, provider.IsRequest())
+		require.Equal(t, "/lf", string(provider.Get(modifier.HTTPUri)))
+	})
+
+	t.Run("cl-te-smuggle-prioritizes-chunked", func(t *testing.T) {
+		first := "POST /smuggle HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+		second := "GET /second HTTP/1.1\r\nHost: x\r\n\r\n"
+		raw := []byte(first + second)
+
+		length, complete, isResp, _, _ := HTTPMessageFraming(raw, false, false)
+		require.True(t, complete)
+		require.False(t, isResp)
+		require.Equal(t, len(first), length)
+		require.Equal(t, second, string(raw[length:]))
+	})
+
+	t.Run("head-and-1xx-bodyless-responses", func(t *testing.T) {
+		headResp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 999999\r\n\r\n")
+		length, complete, isResp, _, isInterim := HTTPMessageFraming(headResp, true, false)
+		require.True(t, complete)
+		require.True(t, isResp)
+		require.False(t, isInterim)
+		require.Equal(t, len(headResp), length)
+
+		parsedHead := ParseHTTPStreamFramed(nil, headResp, true)
+		require.NotNil(t, parsedHead)
+		require.True(t, parsedHead.IsResponse())
+		require.Equal(t, "200", string(parsedHead.Get(modifier.HTTPStatCode)))
+		require.Empty(t, parsedHead.Get(modifier.HTTPResponseBody))
+
+		interim := []byte("HTTP/1.1 100 Continue\r\n\r\n")
+		length, complete, isResp, _, isInterim = HTTPMessageFraming(interim, false, false)
+		require.True(t, complete)
+		require.True(t, isResp)
+		require.True(t, isInterim)
+		require.Equal(t, len(interim), length)
+
+		parsedInterim := ParseHTTPStreamFramed(nil, interim, false)
+		require.NotNil(t, parsedInterim)
+		require.True(t, parsedInterim.IsResponse())
+		require.Equal(t, "100", string(parsedInterim.Get(modifier.HTTPStatCode)))
+	})
+
+	t.Run("close-delimited-eof-vs-truncated-headers", func(t *testing.T) {
+		eofResp := []byte("HTTP/1.0 200 OK\r\nServer: legacy\r\n\r\nsecret-eof-body")
+		_, complete, _, _, _ := HTTPMessageFraming(eofResp, false, false)
+		require.False(t, complete)
+
+		length, complete, isResp, _, _ := HTTPMessageFraming(eofResp, false, true)
+		require.True(t, complete)
+		require.True(t, isResp)
+		require.Equal(t, len(eofResp), length)
+
+		parsedEOF := ParseHTTPStreamFramed(nil, eofResp, false)
+		require.NotNil(t, parsedEOF)
+		require.Equal(t, []byte("secret-eof-body"), parsedEOF.Get(modifier.HTTPResponseBody))
+
+		truncated := []byte("HTTP/1.0 200 OK\r\nServer: legacy\r\n")
+		_, complete, _, _, _ = HTTPMessageFraming(truncated, false, true)
+		require.False(t, complete)
+	})
 }
