@@ -1,0 +1,71 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala 安全场景使用弱随机数"
+	title_zh: "源码匹配：Scala 安全场景使用弱随机数"
+	type: audit
+	level: "low"
+	rule_id: "scala-insecure-random"
+	risk: "weak-randomness"
+	cwe: "CWE-338"
+	desc: <<<DESC
+### 规则说明
+`scala.util.Random` 是线性同余伪随机数生成器，输出可预测。用它生成会话标识、重置令牌、验证码或密钥材料时，攻击者观察到少量输出后就能推算出后续值。
+
+### 风险类型
+weak-randomness
+
+### 影响
+攻击者可以预测令牌、枚举验证码或复用会话，导致认证绕过和账户接管。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，匹配 `new Random()` 构造以及 `Random.nextInt`、`Random.nextLong`、`Random.nextBytes`、`Random.nextString` 调用。`java.security.SecureRandom` 及其同名方法不会命中。该规则只说明使用了弱随机数，是否处于安全场景需要结合调用点判断；注释和普通字符串里的相同文本也可能命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 安全令牌使用 `java.security.SecureRandom`，直接读取字节并做 Base64/Hex 编码。
+- 不要用 `Random` 的种子或输出派生密钥、会话 ID、CSRF token。
+- 普通抽样、游戏和展示用途可以继续使用 `scala.util.Random`。
+- 令牌至少 128 位熵，并设置合理的过期时间。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator](https://cwe.mitre.org/data/definitions/338.html)
+[java.security.SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+import scala.util.Random
+
+object Bad {
+  def token() = {
+    val random = new Random()
+    val sessionId = random.nextInt()
+    val resetToken = Random.nextLong()
+    (sessionId, resetToken)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.security.SecureRandom
+
+object Ok {
+  private val random = new SecureRandom()
+
+  def sessionToken() = {
+    val bytes = Array.ofDim[Byte](16)
+    random.nextBytes(bytes)
+    bytes
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bnew\s+(?:(?:scala|java)\.util\.)?Random\s*\(|\b(?:scala\.util\.)?Random\.(?:nextInt|nextLong|nextBytes|nextString)\b/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "Scala 安全场景使用弱随机数",
+	title_zh: "Scala 安全场景使用弱随机数",
+	message: "使用 scala.util.Random 生成安全相关值，输出可预测。",
+	risk: "weak-randomness",
+}

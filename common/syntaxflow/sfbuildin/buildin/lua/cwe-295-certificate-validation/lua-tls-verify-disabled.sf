@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua TLS 客户端关闭证书校验"
+	title_zh: "源码匹配：Lua TLS 客户端关闭证书校验"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-tls-verify-disabled"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+LuaSec 的 `setverify(0)` 与参数表里的 `verify = "none"` 会关闭 TLS 对端证书校验。连接仍然加密，
+但客户端不再确认对端身份，攻击者用自签证书即可完成中间人攻击。`ssl.verify_none` 是同一语义的
+命名常量。
+
+### 风险类型
+certificate-validation
+
+### 影响
+中间人可以解密、记录和篡改 HTTPS 流量，窃取认证令牌与业务数据，或返回恶意内容诱导客户端
+执行危险操作。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描 `.lua` 源文件文本，不构建语法树或 SSA。命中只说明出现
+了对应写法，不能证明该连接一定处理敏感数据。`verify = "none"` 要求前面紧邻 `{` 或 `,`，
+因此行注释里的同名文本不会命中。
+正则匹配 `.setverify(0)`、`:setverify(ssl.verify_none)` 与 `verify = "none"`。
+
+### 参考
+- [CWE-295：证书校验不恰当](https://cwe.mitre.org/data/definitions/295.html)
+- [LuaSec 文档](https://github.com/lunarmodules/luasocket)
+- [LuaSec setverify](https://github.com/lunarmodules/luasec/wiki/LuaSec-0.9.2#sslcontextsetverifymode)
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 保持 `setverify(ssl.verify_peer)`，并设置 `ssl.verify_peer | ssl.verify_fail_if_no_peer_cert`。
+- 参数表中写 `verify = "peer"`，需要主机名校验时同时配置 CA 目录和证书。
+- 不要在生产配置中把 `verify` 设为 `"none"`；测试桩使用独立 CA，而不是关闭校验。
+- 固定或校验对端证书指纹时，仍要保留链校验和主机名校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<UNSAFE
+local https = require("ssl.https")
+local params = { verify = "none" }
+https.request("https://api.example.com/report", params)
+local ctx = ssl.newcontext()
+ctx:setverify(0)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local https = require("ssl.https")
+local params = { verify = "peer" }
+https.request("https://api.example.com/report", params)
+local ctx = ssl.newcontext()
+ctx:setverify(ssl.verify_peer)
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/(?m)(?:[.:]setverify\s*\(\s*(?:0|ssl\.verify_none)\b|[{,]\s*verify\s*=\s*["']none["'])/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua TLS 客户端关闭证书校验",
+	title_zh: "Lua TLS 客户端关闭证书校验",
+	message: "检测到 verify = none 或 setverify(0)，TLS 对端身份未校验。",
+	risk: "certificate-validation",
+}

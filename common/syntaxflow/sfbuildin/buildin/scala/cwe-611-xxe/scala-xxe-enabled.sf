@@ -1,0 +1,78 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala XML 解析器开启外部实体"
+	title_zh: "SSA 匹配：Scala XML 解析器开启外部实体"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-xxe-enabled"
+	risk: "xxe"
+	cwe: "CWE-611"
+	desc: <<<DESC
+### 规则说明
+Scala 常直接使用 JDK 的 `DocumentBuilderFactory`、`SAXParserFactory` 和 `XMLInputFactory`。这些解析器默认允许 DOCTYPE 和外部实体；一旦代码显式关闭 `disallow-doctype-decl`、开启 external-general-entities 或开启 `IS_SUPPORTING_EXTERNAL_ENTITIES`，攻击者就能在 XML 中引用本地文件或远程 URL。
+
+### 风险类型
+xxe
+
+### 影响
+攻击者可以读取服务器本地文件、探测内网服务、发起 SSRF，或在部分解析器上造成拒绝服务。
+
+### 检测方式
+SSA 扫描匹配 `setFeature`、`setExpandEntityReferences`、`setProperty` 的真实调用，并按实参常量判断配置方向：`disallow-doctype-decl=false`、external entities/load-external-dtd 相关特性为 `true`、`setExpandEntityReferences(true)` 都会命中；安全方向不会命中。规则不关联同一工厂上的多个设置，已关闭 DOCTYPE 时仍可能提示，需人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- `DocumentBuilderFactory` 设置 `http://apache.org/xml/features/disallow-doctype-decl` 为 `true`。
+- 同时关闭 `http://xml.org/sax/features/external-general-entities` 和 `http://xml.org/sax/features/external-parameter-entities`，并关闭 `http://apache.org/xml/features/nonvalidating/load-external-dtd`。
+- `XMLInputFactory` 设置 `IS_SUPPORTING_EXTERNAL_ENTITIES` 为 `false`、`SUPPORT_DTD` 为 `false`。
+- 不需要 DTD 时优先使用默认禁用外部实体的解析器或安全封装。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-611: Improper Restriction of XML External Entity Reference](https://cwe.mitre.org/data/definitions/611.html)
+[OWASP XXE Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 3
+	"file://bad.scala": <<<POS
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.stream.XMLInputFactory
+
+object Bad {
+  def parse() = {
+    val dbf = DocumentBuilderFactory.newInstance()
+    dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
+    dbf.setExpandEntityReferences(true)
+    val xif = XMLInputFactory.newInstance()
+    xif.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.stream.XMLInputFactory
+
+object Ok {
+  def parse() = {
+    val dbf = DocumentBuilderFactory.newInstance()
+    dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+    dbf.setFeature("http://xml.org/sax/features/external-general-entities", false)
+    dbf.setExpandEntityReferences(false)
+    val xif = XMLInputFactory.newInstance()
+    xif.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)
+  }
+}
+NEG
+)
+
+setFeature?(*?{opcode: const && have: /(?i)disallow-doctype-decl/} as $feature, *?{opcode: const && have: /^false$/} as $value) as $sink
+setFeature?(*?{opcode: const && have: /(?i)external-(general|parameter)-entities|load-external-dtd/} as $feature, *?{opcode: const && have: /^true$/} as $value) as $sink
+setExpandEntityReferences?(*?{opcode: const && have: /^true$/} as $value) as $sink
+setProperty?(*?{have: /(?i)external.entities/} as $property, *?{opcode: const && have: /^true$/} as $value) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala XML 解析器开启外部实体",
+	title_zh: "Scala XML 解析器开启外部实体",
+	message: "XML 解析器关闭了 DOCTYPE 防护或开启了外部实体，存在 XXE 风险。",
+	risk: "xxe",
+}

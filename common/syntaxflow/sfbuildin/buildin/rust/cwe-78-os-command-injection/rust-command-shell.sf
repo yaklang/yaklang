@@ -1,0 +1,82 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 通过 shell -c 执行命令"
+	title_zh: "源码匹配：Rust 通过 shell -c 执行命令"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-command-shell"
+	risk: "command-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::process::Command` 启动 `sh`、`bash`、`zsh`、`dash` 或 `ksh`，
+并在同一调用链上使用 `.arg("-c")` 传入命令字符串。`-c` 的参数会被 shell
+当作脚本重新解析，引号、分号、管道和命令替换都会生效。
+
+### 风险类型
+command-injection
+
+### 影响
+一旦 `-c` 的参数包含外部输入，攻击者可以执行任意操作系统命令，读取或篡改
+文件、横向移动，或建立反弹 shell。
+
+### 检测方式
+源码模式正则要求 `-c` 紧跟在 shell 名之后，且下一层 `.arg(...)` 的参数不是
+字符串字面量。这样 `sh script.sh -c args` 与 `Command::new("sh").arg("deploy.sh")`
+都不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要用 `sh -c` 拼接命令。改用“程序 + 参数数组”的形式直接调用目标可执行
+文件，并对每个参数做白名单校验，例如：
+
+```rust
+let output = Command::new("convert")
+    .arg(input_path)
+    .arg(output_path)
+    .output()?;
+```
+
+确需 shell 时，使用固定的命令模板，并只把经过严格校验的单个值放到参数
+位置；不要依赖字符串转义来消除 shell 元字符。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+[std::process::Command](https://doc.rust-lang.org/std/process/struct.Command.html)
+REFERENCE
+	alert_min: 1
+	"file://command.rs": <<<POS
+use std::process::Command;
+
+fn run(user_input: &str) {
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(user_input)
+        .output();
+}
+POS
+	"safefile://command_safe.rs": <<<NEG
+use std::process::Command;
+
+fn list() {
+    let out = Command::new("ls").arg("-l").output();
+}
+
+fn script() {
+    let script = Command::new("sh").arg("deploy.sh").output();
+}
+
+fn fixed_command() {
+    let out = Command::new("sh").arg("-c").arg("echo hi").output();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:sh|bash|zsh|dash|ksh)"\s*\)\s*\.arg\(\s*"-c"\s*\)\s*\.arg\(\s*[A-Za-z_&(]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: shell -c command execution",
+	title_zh: "Rust：通过 shell -c 执行命令",
+	message: "检测到 Command::new 启动 shell 并通过 .arg(\"-c\") 传入命令字符串，请确认参数是否包含外部输入。",
+	risk: "command-injection",
+}

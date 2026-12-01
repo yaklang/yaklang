@@ -1,0 +1,81 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua MD5/SHA1 弱哈希"
+	title_zh: "结构匹配：Lua MD5/SHA1 弱哈希"
+	type: audit
+	level: "middle"
+	rule_id: "lua-weak-hash-md5-sha1"
+	risk: "weak-hash"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+MD5 和 SHA1 已有可实际使用的碰撞攻击，抗碰撞性不再成立。把它们用于密码、令牌、签名或
+完整性校验时，攻击者可以构造相同摘要的不同内容，绕过校验或伪造凭据。Lua 生态里常见入口
+包括全局 `md5`/`sha1`、`md5.sumhexa`、OpenResty 的 `ngx.md5`/`ngx.sha1_bin`、LuaCrypto 的
+`crypto.digest` 和 OpenSSL 绑定的 `openssl.digest.new`。
+
+### 风险类型
+weak-hash
+
+### 影响
+密码摘要可被离线破解或碰撞绕过；文件、令牌和配置的完整性校验可被伪造；依赖摘要做去重或
+缓存键时可能被碰撞放大为拒绝服务。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上匹配弱哈希调用：全局 `md5`/`sha1`、`md5.sum`/
+`md5.sumhexa`、`ngx.md5`/`ngx.md5_bin`/`ngx.sha1_bin`，以及算法名为常量 `md5`/`sha1` 的
+`crypto.digest`、`openssl.digest`、`openssl.digest.new`。其它算法不会命中。注释和字符串
+字面量不会参与匹配。
+
+### 参考
+- [CWE-327：使用已被攻破或存在风险的密码学算法](https://cwe.mitre.org/data/definitions/327.html)
+- [CWE-328：可逆的单向哈希](https://cwe.mitre.org/data/definitions/328.html)
+- [LuaCrypto 文档](https://github.com/tiwilliam/luacrypto)
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 密码存储改用 bcrypt、scrypt、Argon2 等专用口令哈希，并为每个用户使用随机盐。
+- 完整性校验和签名改用 SHA-256 及以上的算法。
+- 不要用摘要算法做加密；需要保密时使用 AEAD 加密。
+- 迁移期间对旧摘要做版本标记，登录成功后再用新算法重算并覆盖。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+REFERENCE
+	alert_num: 6
+	"file://bad.lua": <<<UNSAFE
+local password = os.getenv("PASSWORD")
+local a = md5(password)
+local b = sha1(password)
+local c = md5.sumhexa(password)
+local d = ngx.md5(password)
+local e = crypto.digest("md5", password)
+local f = openssl.digest.new("sha1")
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local password = os.getenv("PASSWORD")
+local a = sha256(password)
+local b = crypto.digest("sha256", password)
+local c = openssl.digest.new("sha256")
+SAFE
+)
+
+md5?(*) as $hit
+sha1?(*) as $hit
+md5.sum?(*) as $hit
+md5.sumhexa?(*) as $hit
+ngx.md5?(*) as $hit
+ngx.md5_bin?(*) as $hit
+ngx.sha1_bin?(*) as $hit
+crypto.digest?(*?{opcode: const && have: /^(?i)"?(md5|sha1)"?$/},) as $hit
+openssl.digest?(*?{opcode: const && have: /^(?i)"?(md5|sha1)"?$/},) as $hit
+openssl.digest.new?(*?{opcode: const && have: /^(?i)"?(md5|sha1)"?$/},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua MD5/SHA1 弱哈希",
+	title_zh: "Lua MD5/SHA1 弱哈希",
+	message: "检测到 MD5/SHA1 调用，请确认是否用于安全场景；密码和完整性校验应改用更强算法。",
+	risk: "weak-hash",
+}

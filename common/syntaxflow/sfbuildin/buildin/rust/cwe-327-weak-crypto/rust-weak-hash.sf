@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 使用弱哈希 MD5/SHA1"
+	title_zh: "源码匹配：Rust 使用弱哈希 MD5/SHA1"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-weak-hash"
+	risk: "weak-hash"
+	desc: <<<DESC
+### 规则说明
+检测到通过 RustCrypto 的 `md5`、`sha1`、`md4` 或 `md2` crate 创建
+`Md2`、`Md4`、`Md5`、`Sha1` 哈希实例。这些算法已被证明存在碰撞或
+结构性缺陷，不能用于口令、签名或完整性校验。
+
+### 风险类型
+weak-hash
+
+### 影响
+攻击者可以构造碰撞绕过完整性校验，或利用快速哈希离线爆破口令摘要。
+
+### 检测方式
+源码模式正则匹配 `Md2/Md4/Md5/Sha1::new(` 与 `::default(`；同时覆盖
+`use md5::Md5; Md5::new()` 和 `md5::Md5::new()` 两种写法。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 SHA-256/SHA-3 等抗碰撞算法（`sha2::Sha256`、`sha3::Sha3_256`）。
+口令存储不要直接使用通用哈希，改用 Argon2、scrypt 或 PBKDF2 并加盐。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-328](https://cwe.mitre.org/data/definitions/328.html)
+[RustCrypto hashes](https://github.com/RustCrypto/hashes)
+REFERENCE
+	alert_min: 1
+	"file://hash.rs": <<<POS
+use md5::Md5;
+use sha1::Sha1;
+
+fn digest(data: &[u8]) {
+    let mut md5 = Md5::new();
+    let mut sha1 = Sha1::new();
+}
+POS
+	"safefile://hash_safe.rs": <<<NEG
+use sha2::Sha256;
+use sha3::Sha3_256;
+
+fn digest(data: &[u8]) {
+    let mut sha256 = Sha256::new();
+    let mut sha3 = Sha3_256::new();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:Md2|Md4|Md5|Sha1)::(?:new|default)\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: weak hash algorithm",
+	title_zh: "Rust：使用弱哈希算法",
+	message: "检测到 MD5/SHA1/MD4/MD2 哈希实例，请确认是否用于安全场景并改用 SHA-256 或更强算法。",
+	risk: "weak-hash",
+}

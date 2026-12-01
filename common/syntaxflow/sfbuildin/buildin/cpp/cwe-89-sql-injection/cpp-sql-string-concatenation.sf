@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ std::string 拼接 SQL"
+	title_zh: "源码匹配：C++ std::string 拼接 SQL"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-sql-string-concatenation"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+检测到包含 `SELECT`、`INSERT`、`UPDATE` 或 `DELETE` 的字符串字面量紧接 `+` 运算符。C++ 用 `std::string` 的 `+`/`+=` 把 SQL 模板与变量拼接时，变量内容不会转义，单引号可以闭合字面量并改写查询语义。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可以绕过登录校验、读取其他用户的数据、修改或删除表，部分数据库还允许通过堆叠查询执行系统命令。
+
+### 检测方式
+源码模式正则匹配双引号 SQL 字面量后紧跟 `+` 的写法。使用占位符的查询（`"SELECT ... WHERE id = ?"`）、不含 SQL 关键字的普通字符串不会命中；`+` 后紧跟字符串字面量时也不会命中。命中说明查询由字符串拼接构造，仍需确认参与拼接的变量是否来自外部输入；如果拼接的只是编译期常量，可以人工排除。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用参数化查询或预编译语句，把值作为绑定参数传入，而不是拼进 SQL：
+
+```cpp
+const char* sql = "SELECT id FROM users WHERE name = ?";
+sqlite3_stmt* stmt = nullptr;
+sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+sqlite3_bind_text(stmt, 1, user_name.c_str(), -1, SQLITE_TRANSIENT);
+```
+
+MySQL、PostgreSQL 和 ODBC 也应使用各自的 prepared statement / bind API。必须动态拼接表名或列名时，先用固定白名单校验，不能直接使用外部输入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89](https://cwe.mitre.org/data/definitions/89.html)
+[OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://sql_concat.cpp": <<<POS
+#include <string>
+
+std::string find_user(const std::string& user_name) {
+    std::string query = "SELECT id FROM users WHERE name = '" + user_name + "'";
+    return query;
+}
+POS
+	"safefile://sql_concat_safe.cpp": <<<NEG
+#include <string>
+
+std::string find_user_query() {
+    std::string query = "SELECT id FROM users WHERE name = ?";
+    return query;
+}
+NEG
+	"safefile://sql_concat_literals.cpp": <<<NEG2
+#include <string>
+
+std::string find_user_query() {
+    return std::string("SELECT id FROM users ") + "WHERE name = 'admin'";
+}
+NEG2
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?"[^"\n]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^"\n]*"\s*\)?\s*\+\s*[^"\s]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: SQL query built by string concatenation",
+	title_zh: "C++：使用字符串拼接构造 SQL",
+	message: "检测到 SQL 字面量通过 + 拼接，请改用参数化查询并确认拼接值的来源。",
+	risk: "sql-injection",
+}
