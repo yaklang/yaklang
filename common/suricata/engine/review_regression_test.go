@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
@@ -23,6 +24,96 @@ func TestLateEventCannotReviveClosedGeneration(t *testing.T) {
 	require.Len(t, result.Diagnostics, 1)
 	require.Equal(t, "flow-unavailable", result.Diagnostics[0].Kind)
 	require.Zero(t, engine.Stats().ActiveFlows)
+}
+
+func TestLatePacketKeepsStatelessInspectionAfterFlowClose(t *testing.T) {
+	packetRule := &rule.Rule{
+		Action: "alert", Protocol: "tcp-pkt", Direction: "->", Sid: 1702,
+		SourceAddress: &rule.AddressRule{Any: true}, DestinationAddress: &rule.AddressRule{Any: true},
+		SourcePort: &rule.PortRule{Any: true}, DestinationPort: &rule.PortRule{Any: true},
+		SettingMap:        map[string]string{"dsize": "0"},
+		ContentRuleConfig: &rule.ContentRuleConfig{},
+	}
+	flowRule := *packetRule
+	flowRule.Sid++
+	flowRule.ContentRuleConfig = &rule.ContentRuleConfig{Flow: &rule.FlowRule{Established: true}}
+	engine, err := NewStatefulEngine([]*rule.Rule{packetRule, &flowRule}, Config{State: state.DefaultConfig()})
+	require.NoError(t, err)
+	defer engine.Close()
+	flow := testFlowSnapshot(6)
+	engine.Handle(InspectionEvent{View: ViewFlowCreated, Flow: flow})
+	engine.Handle(InspectionEvent{View: ViewFlowClosed, Flow: flow})
+	packet := gopacket.NewPacket(serializeTCP(t, 47000, 80, 101, 201, "ack", nil), layers.LayerTypeEthernet, gopacket.Default)
+	result := engine.Handle(InspectionEvent{
+		View: ViewNormalizedPacket, Flow: flow, Packet: packet, References: []pcaputil.PacketReference{packetRef(3)},
+	})
+	require.Len(t, result.Alerts, 1)
+	require.Equal(t, packetRule.Sid, result.Alerts[0].Rule.Sid)
+	require.Equal(t, []pcaputil.PacketReference{packetRef(3)}, result.Alerts[0].References)
+	require.Len(t, result.Diagnostics, 1)
+	require.Equal(t, "flow-unavailable", result.Diagnostics[0].Kind)
+	require.Zero(t, engine.Stats().ActiveFlows)
+}
+
+func TestTCPDSizeUsesPacketViewWithPayloadChecks(t *testing.T) {
+	current := &rule.Rule{
+		Action: "alert", Protocol: "tcp", Direction: "->", Sid: 1704,
+		SourceAddress: &rule.AddressRule{Any: true}, DestinationAddress: &rule.AddressRule{Any: true},
+		SourcePort: &rule.PortRule{Any: true}, DestinationPort: &rule.PortRule{Any: true},
+		ContentRuleConfig: &rule.ContentRuleConfig{
+			ContentRules: []*rule.ContentRule{{DSize: "2", IsDataAt: "2"}},
+		},
+	}
+	plan, err := CompileStatefulRule(current)
+	require.NoError(t, err)
+	require.True(t, plan.acceptsPacket)
+	require.False(t, plan.acceptsStream)
+
+	current.ContentRuleConfig.Flow = &rule.FlowRule{OnlyStream: true}
+	_, err = CompileStatefulRule(current)
+	require.ErrorContains(t, err, "dsize")
+}
+
+func TestTCPDepthChecksPacketsAndReassembly(t *testing.T) {
+	depth := 2
+	current := &rule.Rule{
+		Action: "alert", Protocol: "tcp", Direction: "->", Sid: 1705,
+		SourceAddress: &rule.AddressRule{Any: true}, DestinationAddress: &rule.AddressRule{Any: true},
+		SourcePort: &rule.PortRule{Any: true}, DestinationPort: &rule.PortRule{Any: true},
+		ContentRuleConfig: &rule.ContentRuleConfig{
+			ContentRules: []*rule.ContentRule{{Content: []byte{1, 2}, Depth: &depth}},
+		},
+	}
+	engine, err := NewStatefulEngine([]*rule.Rule{current}, Config{State: state.DefaultConfig()})
+	require.NoError(t, err)
+	defer engine.Close()
+
+	inspect := func(flow FlowSnapshot, seq uint32, payload []byte) (Result, Result) {
+		raw := serializeTCP(t, 47000, 80, seq, 1, "ack,psh", payload)
+		event := InspectionEvent{
+			View: ViewNormalizedPacket, Flow: flow, Packet: gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default),
+		}
+		packet := engine.Handle(event)
+		event.View, event.Payload = ViewStream, payload
+		return packet, engine.Handle(event)
+	}
+
+	flow := testFlowSnapshot(7)
+	inspect(flow, 1, []byte{0, 0})
+	packet, stream := inspect(flow, 3, []byte{1, 2})
+	require.Len(t, packet.Alerts, 1)
+	require.Empty(t, stream.Alerts)
+
+	flow = testFlowSnapshot(8)
+	inspect(flow, 1, []byte{1})
+	packet, stream = inspect(flow, 2, []byte{2})
+	require.Empty(t, packet.Alerts)
+	require.Len(t, stream.Alerts, 1)
+
+	flow = testFlowSnapshot(9)
+	packet, stream = inspect(flow, 1, []byte{1, 2})
+	require.Len(t, packet.Alerts, 1)
+	require.Empty(t, stream.Alerts)
 }
 
 func TestHandshakeRejectsWrongACKAndSurvivesSYNRetransmit(t *testing.T) {

@@ -300,6 +300,9 @@ func ownPacket(packet gopacket.Packet) packetSnapshot {
 	decoder := gopacket.Decoder(layers.LayerTypeEthernet)
 	if link := packet.LinkLayer(); link != nil {
 		decoder = link.LayerType()
+	} else if packet.Layer(layers.LayerTypeLoopback) != nil {
+		// gopacket decodes the loopback header without setting LinkLayer.
+		decoder = layers.LayerTypeLoopback
 	} else if network := packet.NetworkLayer(); network != nil {
 		decoder = network.LayerType()
 	}

@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"github.com/gopacket/gopacket/layers"
+	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/match"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 	if p.Rule != nil {
-		if rule.UsesRawBytes(p.Rule) {
+		if rule.UsesRawBytes(p.Rule) || rule.UsesDSize(p.Rule) {
 			return view == ViewNormalizedPacket
 		}
 		if len(p.StreamSize) > 0 && p.Rule.Protocol != "tcp-pkt" {
@@ -53,6 +54,11 @@ func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 		if p.Flow.NoStream || p.Flow.Stateless {
 			return view == ViewNormalizedPacket
 		}
+	}
+	// An anchored raw TCP rule can match either the start of a segment
+	// or the start of the reassembled stream.
+	if view == ViewNormalizedPacket && p.Rule != nil && p.Rule.Protocol == "tcp" && !p.isHTTP && hasRawContentWindow(p.Rule) {
+		return true
 	}
 	if hasPayloadRule(p.Rule) || rule.UsesDCERPC(p.Rule) {
 		return view == ViewStream
@@ -171,6 +177,26 @@ func (p *CompiledRulePlan) hasNewStreamEvidence(stream []byte, cursor int) bool 
 
 func hasPayloadRule(current *rule.Rule) bool {
 	return current != nil && current.ContentRuleConfig != nil && len(current.ContentRuleConfig.ContentRules) > 0
+}
+
+func hasRawContentWindow(current *rule.Rule) bool {
+	config := current.ContentRuleConfig
+	if config == nil || config.AppLayerProtocol != "" {
+		return false
+	}
+	anchored := false
+	for _, content := range config.ContentRules {
+		if content == nil {
+			continue
+		}
+		if content.Modifier != modifier.Default {
+			return false
+		}
+		if len(content.Content) > 0 && (content.StartsWith || content.Depth != nil || content.Offset != nil || content.DepthVar != "" || content.OffsetVar != "") {
+			anchored = true
+		}
+	}
+	return anchored
 }
 
 func matchFlow(config *rule.FlowRule, flow *flowRuntime, direction int) bool {

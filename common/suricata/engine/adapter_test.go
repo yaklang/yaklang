@@ -86,6 +86,27 @@ func TestPcapAdapterOwnsCallbackData(t *testing.T) {
 	require.Contains(t, string(saved.PacketData), "owned")
 }
 
+func TestPcapAdapterPreservesLoopbackTransport(t *testing.T) {
+	transportSeen := false
+	adapter, err := NewPcapAdapter(4, func(event InspectionEvent) {
+		if event.View == ViewNormalizedPacket && event.Packet != nil {
+			_, transportSeen = event.Packet.TransportLayer().(*layers.TCP)
+		}
+	})
+	require.NoError(t, err)
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+
+	ethernet := serializeTCP(t, 47000, 80, 10, 0, "syn", nil)
+	loopback := append([]byte{2, 0, 0, 0}, ethernet[14:]...)
+	require.NoError(t, analyzer.Feed(loopback, gopacket.CaptureInfo{
+		Timestamp: time.Unix(1, 0), CaptureLength: len(loopback), Length: len(loopback),
+	}, layers.LinkTypeNull))
+	require.NoError(t, analyzer.Close())
+	require.True(t, transportSeen)
+	require.EqualValues(t, 1, adapter.Stats().JoinHits)
+}
+
 func serializeTCP(t testing.TB, srcPort, dstPort uint16, seq, ack uint32, flags string, payload []byte) []byte {
 	t.Helper()
 	eth := &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 	"github.com/yaklang/yaklang/common/suricata/match"
@@ -394,18 +395,28 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 		populatePacketEndpoints(&event)
 	}
 	flow := e.flow(event.Flow.Key, event.Flow.Key.Generation != 0)
-	if event.Flow.Key.Generation != 0 && flow == nil {
-		e.diagnostic(&result, event, nil, "flow-unavailable", "flow is closed or engine flow capacity was exceeded")
-		return result
-	}
 	if flow != nil {
 		flow.mu.Lock()
-		defer flow.mu.Unlock()
 		if flow.closed {
+			flow.mu.Unlock()
+			flow = nil
+		} else {
+			defer flow.mu.Unlock()
+		}
+	}
+	flowUnavailable := event.Flow.Key.Generation != 0 && flow == nil
+	if flowUnavailable {
+		e.diagnostic(&result, event, nil, "flow-unavailable", "flow is closed or engine flow capacity was exceeded")
+		if event.View != ViewNormalizedPacket {
 			return result
 		}
+	}
+	if flow != nil {
 		if event.View == ViewNormalizedPacket {
 			e.emitTaggedAlerts(flow, event, &result)
+			if event.Direction >= 0 && event.Direction < len(flow.packetMatches) {
+				clear(flow.packetMatches[event.Direction])
+			}
 		}
 		if flow.transport == 0 {
 			flow.transport = event.Flow.IPProtocol
@@ -473,6 +484,9 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 
 	evalPlan := func(index int) {
 		plan := plans[index]
+		if flowUnavailable && !plan.stateless() {
+			return
+		}
 		switch event.View {
 		case ViewNormalizedPacket:
 			if !plan.acceptsPacket {
@@ -494,8 +508,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 			return
 		}
 		if len(plan.StreamSize) > 0 {
-			packetView := plan.Rule != nil && plan.Rule.Protocol == "tcp-pkt"
-			if !plan.matchStreamSize(flow, packetView) {
+			if !plan.matchStreamSize(flow, event.View == ViewNormalizedPacket) {
 				return
 			}
 		}
@@ -547,6 +560,16 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 		if event.View == ViewStream && !isHTTP && !isTLS && evidenceEnd <= cursor {
 			return
 		}
+		var packetMetadata *gopacket.PacketMetadata
+		if plan.acceptsPacket && plan.acceptsStream && flow != nil && event.Packet != nil &&
+			event.Direction >= 0 && event.Direction < len(flow.packetMatches) {
+			// The adapter passes the same packet to both views. Apply each
+			// qualification once per packet.
+			packetMetadata = event.Packet.Metadata()
+			if event.View == ViewStream && packetMetadata != nil && flow.packetMatches[event.Direction][plan] == packetMetadata {
+				return
+			}
+		}
 		stateResult, err := e.applyState(plan, event)
 		if err != nil {
 			e.diagnostic(&result, event, plan.Rule, "state-error", err.Error())
@@ -557,6 +580,13 @@ func (e *StatefulEngine) inspect(event InspectionEvent) Result {
 		}
 		if !stateResult.qualified {
 			return
+		}
+		if event.View == ViewNormalizedPacket && packetMetadata != nil {
+			matches := &flow.packetMatches[event.Direction]
+			if *matches == nil {
+				*matches = make(map[*CompiledRulePlan]*gopacket.PacketMetadata)
+			}
+			(*matches)[plan] = packetMetadata
 		}
 		if !stateResult.emit || plan.NoAlert {
 			e.suppressed.Add(1)
