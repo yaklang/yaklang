@@ -3,6 +3,7 @@ package match
 import (
 	"bytes"
 	"encoding/base64"
+	"math"
 	"math/bits"
 	"strconv"
 	"strings"
@@ -120,13 +121,14 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			})
 		}
 
-		defer func() {
-			if r.Negative && c.IsRejected() {
-				c.Recover()
-			} else if r.Negative && !c.IsRejected() {
-				c.Reject()
-			}
-		}()
+		negate := r.Negative
+		if negate {
+			defer func() {
+				if negate {
+					c.rejected = !c.rejected
+				}
+			}()
+		}
 
 		if !c.Must(len(indexes) > 0) {
 			return nil
@@ -172,37 +174,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 				if m.Pos < left {
 					return true
 				}
-				return depth != nil && (*depth < 0 || m.Pos+m.Len > left+*depth)
-			})
-			if !c.Must(len(indexes) != 0) {
-				return nil
-			}
-		}
-
-		prevMatch, existed := c.GetPrevMatched(mdf)
-
-		if distance != nil && existed {
-			indexes = slices.DeleteFunc(indexes, func(m data.Matched) bool {
-				for _, pm := range prevMatch {
-					if m.Pos >= pm.Pos+pm.Len+*distance {
-						return false
-					}
-				}
-				return true
-			})
-			if !c.Must(len(indexes) != 0) {
-				return nil
-			}
-		}
-
-		if within != nil && existed {
-			indexes = slices.DeleteFunc(indexes, func(m data.Matched) bool {
-				for _, pm := range prevMatch {
-					if m.Pos >= pm.Pos+pm.Len && m.Pos+m.Len <= pm.Pos+pm.Len+*within {
-						return false
-					}
-				}
-				return true
+				return depth != nil && m.Pos+m.Len-left > *depth
 			})
 			if !c.Must(len(indexes) != 0) {
 				return nil
@@ -241,9 +213,62 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			}
 		}
 
+		if anchors, exists := c.GetPrevMatched(mdf); exists && (distance != nil || within != nil) {
+			indexes = filterRelativeContent(indexes, anchors, distance, within, negate)
+			negate = false
+			if !c.Must(len(indexes) > 0) {
+				return nil
+			}
+		}
+
 		c.SetPrevMatched(mdf, indexes)
 		return nil
 	}, nil
+}
+
+// filterRelativeContent uses the same anchor end for the start and end of the
+// window. Both inputs are ordered by end offset, and literal hits are also
+// ordered by start offset, so each cursor only moves forward.
+func filterRelativeContent(hits, anchors []data.Matched, distance, within *int, negated bool) []data.Matched {
+	start := 0
+	if distance != nil {
+		start = *distance
+	}
+	end := math.MaxInt
+	if within != nil && start <= math.MaxInt-*within {
+		end = start + *within
+	}
+
+	cursor := 0
+	if negated {
+		// The cursor remains at the previous match when its window is clear.
+		kept := anchors[:0]
+		for _, anchor := range anchors {
+			anchorEnd := anchor.Pos + anchor.Len
+			for cursor < len(hits) && hits[cursor].Pos-anchorEnd < start {
+				cursor++
+			}
+			if cursor == len(hits) || hits[cursor].Pos+hits[cursor].Len-anchorEnd > end {
+				kept = append(kept, anchor)
+			}
+		}
+		return kept
+	}
+
+	kept := hits[:0]
+	for _, hit := range hits {
+		hitEnd := hit.Pos + hit.Len
+		for cursor < len(anchors) && hitEnd-(anchors[cursor].Pos+anchors[cursor].Len) > end {
+			cursor++
+		}
+		if cursor == len(anchors) {
+			break
+		}
+		if hit.Pos-(anchors[cursor].Pos+anchors[cursor].Len) >= start {
+			kept = append(kept, hit)
+		}
+	}
+	return kept
 }
 
 type byteTestSpec struct {

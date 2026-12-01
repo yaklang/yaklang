@@ -31,14 +31,22 @@ import (
 // rules, err = suricata.ParseSuricata(ruleContent, "HOME_NET=192.168.1.0/24", "EXTERNAL_NET=any")
 // ```
 func Parse(data string, envs ...string) ([]*Rule, error) {
-	return parseRules(data, false, envs...)
+	rules, _, err := parseRules(data, false, envs...)
+	return rules, err
 }
 
 func ParseStrictRule(data string, envs ...string) ([]*Rule, error) {
-	return parseRules(data, true, envs...)
+	rules, _, err := parseRules(data, true, envs...)
+	return rules, err
 }
 
-func parseRules(data string, strict bool, envs ...string) ([]*Rule, error) {
+// ParseWithDiagnostics behaves like Parse and also reports the parse errors
+// encountered while recovering rules from mixed valid and invalid input.
+func ParseWithDiagnostics(data string, envs ...string) (rules []*Rule, diagnostics []error, err error) {
+	return parseRules(data, false, envs...)
+}
+
+func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, error) {
 	config := config2.DefaultConfig
 	var envErrors []error
 	if len(envs) > 0 {
@@ -73,10 +81,10 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, error) {
 
 	ctx, ok := parser.Rules().(*rule.RulesContext)
 	if !ok || ctx == nil {
-		return nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
+		return nil, nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
 	}
 	if strict && len(errListener.GetErrors()) > 0 {
-		return nil, errors.Join(append(envErrors, errListener.Error())...)
+		return nil, nil, errors.Join(append(envErrors, errListener.Error())...)
 	}
 
 	visitor := &RuleSyntaxVisitor{Raw: []byte(data), CompileRaw: compileRaw, Config: config}
@@ -85,27 +93,24 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, error) {
 		ParseRuleMetadata(parsed)
 	}
 
-	parseErrors := append([]error(nil), envErrors...)
+	diagnostics := append(malformedRules, visitor.Errors...)
+	if syntaxErr := errListener.Error(); syntaxErr != nil {
+		diagnostics = append(diagnostics, syntaxErr)
+	}
+	parseErrors := envErrors
 	if strict || len(visitor.Rules) == 0 {
-		parseErrors = append(parseErrors, malformedRules...)
-		parseErrors = append(parseErrors, visitor.Errors...)
-		if syntaxErr := errListener.Error(); syntaxErr != nil {
-			parseErrors = append(parseErrors, syntaxErr)
-		}
+		parseErrors = append(parseErrors, diagnostics...)
 	}
 	if len(visitor.Rules) == 0 && len(parseErrors) == 0 {
 		if strings.TrimSpace(compileRaw) == "" {
 			// Comment-only rule files are valid empty rule sets. Suricata
 			// distributions ship several of them (license text or deleted
 			// rule history), and directory loading must not fail on them.
-			return nil, nil
+			return nil, nil, nil
 		}
 		parseErrors = append(parseErrors, errors.New("no valid suricata rules found"))
 	}
-	if len(parseErrors) > 0 {
-		return visitor.Rules, errors.Join(parseErrors...)
-	}
-	return visitor.Rules, nil
+	return visitor.Rules, diagnostics, errors.Join(parseErrors...)
 }
 
 func preprocessRules(data string) (string, []error) {

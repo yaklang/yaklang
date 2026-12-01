@@ -21,7 +21,7 @@ type Case struct {
 
 func BuiltinCases() []Case {
 	const common = "rev:1;"
-	return []Case{
+	cases := []Case{
 		{
 			Name:        "content-case-sensitive",
 			Description: "content without nocase must not match different ASCII case",
@@ -122,6 +122,38 @@ alert tcp any any -> any any (msg:"checker"; flow:to_server,established,only_str
 			Traffic:     DNSResponseFirstFlow(),
 		},
 	}
+	return append(cases, relativeContentCases()...)
+}
+
+func relativeContentCases() []Case {
+	const gap = `content:"A"; content:"B"; distance:3; within:4; fast_pattern;`
+	tests := []struct {
+		name, description, options, payload string
+	}{
+		{"relative-window-end", "within measures the search window after the distance", gap, "A------B"},
+		{"relative-window-past-end", "content must end inside the relative window", gap, "A-------B"},
+		{"relative-window-same-anchor", "one anchor must satisfy both distance and within", gap, "A----------AB"},
+		{"relative-window-later-anchor", "a later occurrence can supply the matching window", gap, "A----------A---B"},
+		{"relative-window-overlap", "negative distance can place content before the anchor end", `content:"A"; content:"B"; distance:-2; within:2;`, "BA"},
+		{"relative-window-negation", "negated content keeps anchors whose own window is clear", `content:"A"; content:!"B"; distance:0; within:2; content:"C"; distance:2; within:1;`, "AB----A--C"},
+	}
+	cases := make([]Case, 0, len(tests))
+	for i, test := range tests {
+		cases = append(cases, Case{
+			Name:        test.name,
+			Description: test.description,
+			Rules:       fmt.Sprintf(`alert tcp-pkt any any -> any any (msg:%q; %s sid:%d; rev:1;)`, test.name, test.options, 9901020+i),
+			Engines:     []Engine{EngineYaklang, EngineSuricata},
+			Traffic:     NewTCPFlow(uint16(40100+i), 44080, []byte(test.payload)),
+		})
+	}
+	return append(cases, Case{
+		Name:        "relative-window-reassembled",
+		Description: "a stream rule uses the same relative window across TCP segments",
+		Rules:       `alert tcp any any -> any any (msg:"relative-window-reassembled"; flow:to_server,established,only_stream; content:"A"; content:"B"; distance:3; within:4; sid:9901026; rev:1;)`,
+		Engines:     []Engine{EngineYaklang, EngineSuricata},
+		Traffic:     NewTCPFlow(40106, 44080, []byte("A---"), []byte("---B")),
+	})
 }
 
 func reversePayloadFlow(clientPort, serverPort uint16, payload []byte) TCPFlow {

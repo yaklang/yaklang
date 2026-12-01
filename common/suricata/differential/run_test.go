@@ -1,6 +1,7 @@
 package differential
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/internal/trafficfixture"
 )
+
+func TestRelativeContentOnReplay(t *testing.T) {
+	wantSIDs := []int{9901020, 0, 0, 9901023, 9901024, 9901025, 9901026}
+	cases := relativeContentCases()
+	require.Len(t, cases, len(wantSIDs))
+	for i, test := range cases {
+		t.Run(test.Name, func(t *testing.T) {
+			test.Engines = []Engine{EngineYaklang}
+			result, err := runCase(context.Background(), t.TempDir(), test, Options{})
+			require.NoError(t, err)
+			require.Empty(t, result.Local.Error)
+			require.Zero(t, result.Local.Stats.Capture.JoinMisses)
+			require.Equal(t, 1, result.Local.RuleStats.Loaded)
+			if wantSIDs[i] == 0 {
+				require.Empty(t, result.Local.Alerts)
+				return
+			}
+			require.Equal(t, []Alert{{GID: 1, SID: wantSIDs[i], Rev: 1, Count: 1, Msg: test.Name}}, result.Local.Alerts)
+		})
+	}
+}
 
 func TestYaklangDNSQueryCountOnPinnedCapture(t *testing.T) {
 	const fixture = "../../bin-parser/testdata/protocol-corpus/captures/ndpi/ndpi-dns.pcap"

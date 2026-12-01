@@ -16,6 +16,7 @@ import (
 func TestLoadStatefulRulesReportsRejectedRules(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mixed.rules")
 	raw := `alert tcp any any -> any any (msg:"supported"; flow:established,to_server; content:"GET"; sid:9100001; rev:1;)
+alert tcp any any -> any any (msg:"unterminated; sid:9100006;)
 alert tcp any any -> any any (msg:"byte test"; content:"x"; byte_test:1,=,1; sid:9100002; rev:1;)
 alert http any any -> any any (msg:"stateless http"; content:"GET"; http_method; sid:9100003; rev:1;)
 alert http any any -> any any (msg:"stateful http"; flow:established,to_server; content:"GET"; http_method; sid:9100004; rev:1;)
@@ -33,6 +34,9 @@ alert udp any any -> any any (msg:"udp threshold"; flow:to_server; content:"x"; 
 	require.Len(t, loaded.Rejected, 1)
 	require.Equal(t, 9100002, loaded.Rejected[0].SID)
 	require.Contains(t, loaded.Rejected[0].Reason, "byte_test")
+	require.Equal(t, []StatefulRuleParseDiagnostic{{
+		Path: path, Reason: "line 2: rule has unbalanced quotes",
+	}}, loaded.ParseDiagnostics)
 }
 
 func TestLoadStatefulRulesRejectsDuplicateIdentity(t *testing.T) {
