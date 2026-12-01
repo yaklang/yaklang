@@ -149,11 +149,17 @@ func CreateOrUpdateAISessionMetaOnStart(db *gorm.DB, sessionID string, params *y
 	if lastUsedAt.IsZero() {
 		lastUsedAt = time.Now()
 	}
-	raw, err := marshalAISessionStartParams(params)
-	if err != nil {
+	if _, err := EnsureAISessionMeta(db, sessionID); err != nil {
 		return nil, err
 	}
-	if _, err := EnsureAISessionMeta(db, sessionID); err != nil {
+	// Workspace identity is immutable for one session. A reconnect or attach
+	// request must not overwrite an existing binding, even if it carries another
+	// WorkSpaceId; only an older session without a binding may establish one.
+	if cached, err := GetAISessionMetaStartParamsBySessionID(db, sessionID); err == nil && cached.GetWorkSpaceId() > 0 && params != nil {
+		params.WorkSpaceId = cached.GetWorkSpaceId()
+	}
+	raw, err := marshalAISessionStartParams(params)
+	if err != nil {
 		return nil, err
 	}
 	updates := map[string]any{
@@ -255,6 +261,13 @@ func MergeCachedAISessionStartParams(cached, request *ypb.AIStartParams) *ypb.AI
 	merged.TimelineSessionID = request.GetTimelineSessionID()
 	merged.McpServers = request.GetMcpServers()
 	merged.ForgeParams = request.GetForgeParams()
+	// Workspace identity is session-scoped. A cached binding always wins; a
+	// request can establish it only for an older session that has no binding yet.
+	if cached.GetWorkSpaceId() > 0 {
+		merged.WorkSpaceId = cached.GetWorkSpaceId()
+	} else {
+		merged.WorkSpaceId = request.GetWorkSpaceId()
+	}
 	return merged
 }
 
@@ -270,6 +283,8 @@ func OverlayAISessionStartParams(base, patch *ypb.AIStartParams) *ypb.AIStartPar
 	}
 
 	next := proto.Clone(base).(*ypb.AIStartParams)
+	// WorkSpaceId is deliberately not overlaid: a running session cannot switch
+	// its workspace identity. Directory changes arrive through Timeline deltas.
 	if patch.ImageInput != nil {
 		next.ImageInput = proto.Clone(patch.ImageInput).(*ypb.AIImageInputConfig)
 	}

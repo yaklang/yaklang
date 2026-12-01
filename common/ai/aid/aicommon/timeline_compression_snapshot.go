@@ -175,6 +175,21 @@ func (m *Timeline) captureCompressionSnapshotThroughLocked(throughID int64) (sna
 	}
 	ids := append([]int64(nil), m.idToTimelineItem.Keys()...)
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	latestAIWorkSpaceIDs := make(map[string]int64)
+	for _, id := range ids {
+		if id > throughID {
+			break
+		}
+		item, ok := m.idToTimelineItem.Get(id)
+		if !ok || item == nil || item.deleted {
+			continue
+		}
+		op, ok := item.value.(*PromotableTimelineItem)
+		if !ok || op == nil || op.Kind != TimelinePromotedKindAIWorkSpace {
+			continue
+		}
+		latestAIWorkSpaceIDs[op.Key] = id
+	}
 	for _, id := range ids {
 		if id > throughID {
 			break
@@ -199,6 +214,14 @@ func (m *Timeline) captureCompressionSnapshotThroughLocked(throughID int64) (sna
 			case control.Kind == TimelinePromotedKindReportedRisk:
 				snapshot.ExactItemIDs = append(snapshot.ExactItemIDs, id)
 				snapshot.ExactText += "\n" + control.OpenPromptText()
+			case control.Kind == TimelinePromotedKindAIWorkSpace:
+				// Workspace is exact state, but only the newest self-contained
+				// snapshot contributes text. Older deltas stay exact for freeze
+				// membership and are compacted at the same freeze boundary.
+				snapshot.ExactItemIDs = append(snapshot.ExactItemIDs, id)
+				if latestAIWorkSpaceIDs[control.Key] == id {
+					snapshot.ExactText += "\n" + aiWorkSpaceCompressionText(control)
+				}
 			case isCompressionPromotedItem(control):
 				// One snapshot entry per original item: upsert/reuse/delete are
 				// all listed with their own IDs and complete text.

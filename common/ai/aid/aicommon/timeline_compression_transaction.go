@@ -287,6 +287,7 @@ func (m *Timeline) compressionObservedSourceLocked(source *timelineCompressionSn
 			copy.PromotedItems = append(copy.PromotedItems, item)
 		}
 	}
+	latestAIWorkSpace := make(map[string]*PromotableTimelineItem)
 	for _, id := range source.ExactItemIDs {
 		if !observed[id] {
 			continue
@@ -294,9 +295,23 @@ func (m *Timeline) compressionObservedSourceLocked(source *timelineCompressionSn
 		copy.ExactItemIDs = append(copy.ExactItemIDs, id)
 		if item, ok := m.idToTimelineItem.Get(id); ok {
 			if op := timelinePromotionForItem(item); op != nil && op.Kind != TimelinePromotedKindUserInput {
+				if op.Kind == TimelinePromotedKindAIWorkSpace {
+					if previous := latestAIWorkSpace[op.Key]; previous == nil || op.ID > previous.ID {
+						latestAIWorkSpace[op.Key] = op
+					}
+					continue
+				}
 				copy.ExactText += "\n" + op.OpenPromptText()
 			}
 		}
+	}
+	workspaceOps := make([]*PromotableTimelineItem, 0, len(latestAIWorkSpace))
+	for _, op := range latestAIWorkSpace {
+		workspaceOps = append(workspaceOps, op)
+	}
+	sort.Slice(workspaceOps, func(i, j int) bool { return workspaceOps[i].ID < workspaceOps[j].ID })
+	for _, op := range workspaceOps {
+		copy.ExactText += "\n" + aiWorkSpaceCompressionText(op)
 	}
 	for _, entry := range source.UserContexts {
 		if observed[entry.ID] {
@@ -321,6 +336,7 @@ func (m *Timeline) publishCompressionLocked(source *timelineCompressionSnapshot,
 		m.retireTimelineItemLocked(id)
 	}
 	m.rebuildPromotedStateLocked(source.ThroughID)
+	m.compactAIWorkSpaceItemsLocked(source.ThroughID)
 	m.updateCompressedHead(head)
 }
 

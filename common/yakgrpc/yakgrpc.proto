@@ -2409,6 +2409,11 @@ message AIStartParams {
   // Connection-local, build-generated component catalog and interaction capabilities.
   string ClientUI = 53;
 	AIImageInputConfig ImageInput = 54;
+
+  // AIWorkSpaceId binds this session to one AI workspace at startup. A running
+  // session never switches workspace identity; directory changes are delivered
+  // as Timeline deltas by UpdateAIWorkSpace.
+  int64 WorkSpaceId = 57;
 }
 
 message AIExecutionStrategy {

@@ -85,6 +85,27 @@ func (s *Server) startAIReActWithOptions(stream ypb.Yak_StartAIReActServer, load
 		return utils.Error("AI ReAct session runtime is not configured")
 	}
 	extraOptions := append([]aicommon.ConfigOption{}, additionalOptions...)
+	// Resolve the workspace through this Server's profile DB instead of relying on
+	// the process-global fallback. A durable session binding always wins: the
+	// request may establish a workspace only for a session that has none yet.
+	workspaceID := startParams.GetWorkSpaceId()
+	if sessionID := strings.TrimSpace(startParams.GetTimelineSessionID()); sessionID != "" {
+		if cached, loadErr := yakit.GetAISessionMetaStartParamsBySessionID(s.GetProjectDatabase(), sessionID); loadErr == nil && cached.GetWorkSpaceId() > 0 {
+			workspaceID = cached.GetWorkSpaceId()
+		}
+	}
+	if workspaceID > 0 {
+		if workspace, loadErr := yakit.GetAIWorkSpaceByID(s.GetProfileDatabase(), workspaceID); loadErr == nil {
+			extraOptions = append(extraOptions, aicommon.WithAIWorkSpaceSnapshot(&aicommon.AIWorkSpaceSnapshot{
+				ID:          int64(workspace.ID),
+				Name:        workspace.Name,
+				Directories: workspace.GetDirectories(),
+				Revision:    workspace.UpdatedAt.UnixMilli(),
+			}))
+		} else {
+			log.Warnf("load AI workspace %d for ReAct start failed: %v", workspaceID, loadErr)
+		}
+	}
 	// 浏览器扩展桥接：AI Agent 会话注入受管实例的浏览器操作工具与运行时上下文。
 	if startParams.GetSource() == "ai" && s.browserBridge != nil {
 		bridge := serverBrowserExtensionBridge{server: s}

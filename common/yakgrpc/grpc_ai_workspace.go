@@ -2,8 +2,11 @@ package yakgrpc
 
 import (
 	"context"
+	"time"
 
 	"github.com/samber/lo"
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
@@ -37,6 +40,14 @@ func (s *Server) UpdateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*
 	if err := yakit.UpdateAIWorkSpace(s.GetProfileDatabase(), workspace); err != nil {
 		return nil, err
 	}
+	// Notify only after the DB commit. Running sessions bound to this workspace
+	// append a structured delta to Timeline; they never switch workspace identity.
+	s.notifyAIWorkSpaceUpdated(int64(workspace.ID), &aicommon.AIWorkSpaceSnapshot{
+		ID:          int64(workspace.ID),
+		Name:        workspace.Name,
+		Directories: workspace.GetDirectories(),
+		Revision:    time.Now().UnixMilli(),
+	})
 	return &ypb.DbOperateMessage{
 		TableName:  aiWorkSpaceTableName,
 		Operation:  DbOperationUpdate,
@@ -45,15 +56,37 @@ func (s *Server) UpdateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*
 }
 
 func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpaceFilter) (*ypb.DbOperateMessage, error) {
+	ids, err := yakit.QueryAIWorkSpaceIDs(s.GetProfileDatabase(), req)
+	if err != nil {
+		return nil, err
+	}
 	count, err := yakit.DeleteAIWorkSpace(s.GetProfileDatabase(), req)
 	if err != nil {
 		return nil, err
+	}
+	if count > 0 {
+		for _, id := range ids {
+			s.notifyAIWorkSpaceUpdated(id, nil)
+		}
 	}
 	return &ypb.DbOperateMessage{
 		TableName:  aiWorkSpaceTableName,
 		Operation:  DbOperationDelete,
 		EffectRows: count,
 	}, nil
+}
+
+func (s *Server) notifyAIWorkSpaceUpdated(workspaceID int64, snapshot *aicommon.AIWorkSpaceSnapshot) {
+	if workspaceID <= 0 {
+		return
+	}
+	runtime := s.getReActSessionRuntime()
+	if runtime == nil {
+		return
+	}
+	if changed := runtime.NotifyAIWorkSpaceUpdated(workspaceID, snapshot); changed > 0 {
+		log.Infof("AI workspace %d update applied to %d running session(s)", workspaceID, changed)
+	}
 }
 
 func (s *Server) QueryAIWorkSpace(ctx context.Context, req *ypb.QueryAIWorkSpaceRequest) (*ypb.QueryAIWorkSpaceResponse, error) {

@@ -101,6 +101,9 @@ type ReAct struct {
 	saveTimelineThrottle func(func())
 	artifacts            *filesys.RelLocalFs
 
+	// Serializes CRUD-driven workspace mutations against Timeline persistence.
+	aiWorkSpaceUpdateMu sync.Mutex
+
 	wg                  *sync.WaitGroup
 	lifecycleWG         *sync.WaitGroup
 	memoryTriage        aicommon.MemoryTriage
@@ -322,6 +325,10 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 			return nil, err
 		}
 	}
+	// Bind the configured workspace before any prompt is assembled. A restored
+	// session already carries its Timeline state; applying the latest DB snapshot
+	// is a no-op unless the workspace changed while the session was stopped.
+	cfg.InitializeAIWorkSpaceContext()
 	aimem.RegisterTimelineMemoryPersistence(cfg.Timeline, react.memoryTriage, cfg.GetContext())
 	// Initialize prompt manager (workdir does not depend on artifacts, which is lazy)
 	workdir := cfg.Workdir

@@ -186,6 +186,10 @@ func (m *Timeline) freezeLocked(all bool) TimelineFreezeResult {
 		result.Version = m.freezeState.Version
 		// Exact state and boundary are published together under the same lock.
 		m.rebuildPromotedStateLocked(result.ThroughID)
+		// Freeze is the clean-state boundary for AI workspaces: the newest
+		// self-contained snapshot wins and older deltas can be retired without
+		// an additional cache miss.
+		m.compactAIWorkSpaceItemsLocked(result.ThroughID)
 	}
 	for _, pending := range m.freezeBudgetGroupsLocked(false) {
 		result.PendingBytes += len(pending.Render())
@@ -231,7 +235,8 @@ func (m *Timeline) promptBlocksLocked(excludeToolCache bool, onlyUserInput bool,
 					continue
 				}
 				if op.Kind != TimelinePromotedKindEvidence && op.Kind != TimelinePromotedKindRecentTool &&
-					op.Kind != TimelinePromotedKindUserInput && op.Kind != TimelinePromotedKindSkillContent && op.Kind != TimelinePromotedKindReportedRisk {
+					op.Kind != TimelinePromotedKindUserInput && op.Kind != TimelinePromotedKindSkillContent &&
+					op.Kind != TimelinePromotedKindReportedRisk && op.Kind != TimelinePromotedKindAIWorkSpace {
 					continue
 				}
 				// A detached prompt view preserves the journal, reducer exclusion and UI audit.

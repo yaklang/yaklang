@@ -711,6 +711,13 @@ func (pm *PromptManager) buildSemiDynamic1Observation(
 			aicommon.PromptSectionRoleSemiDynamic1, false, renderWorkspaceBlock(materials),
 		),
 		aicommon.NewPromptSectionObservation(
+			"section.semi_dynamic_1.ai_workspace",
+			"AI Workspace",
+			aicommon.PromptSectionRoleSemiDynamic1,
+			true,
+			materials.AIWorkSpaceContext,
+		),
+		aicommon.NewPromptSectionObservation(
 			"section.semi_dynamic_1.skills_context",
 			"Skills Context",
 			aicommon.PromptSectionRoleSemiDynamic1,
