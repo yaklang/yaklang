@@ -60,3 +60,20 @@ func TestFSRecursiveLimit3(t *testing.T) {
 	}))
 	require.Equal(t, count, 6)
 }
+
+func TestFSRecursiveStatExStopsWholeWalk(t *testing.T) {
+	vfs := NewVirtualFs()
+	vfs.AddFile("a/b.txt", "first")
+	vfs.AddFile("a/c.txt", "next in the same directory")
+	vfs.AddFile("z.txt", "next in the root directory")
+
+	var visited []string
+	err := Recursive(".", WithFileSystem(vfs), withYaklangStatEx(func(isDir bool, path string, _ fs.FileInfo, stop func()) {
+		visited = append(visited, path)
+		if !isDir {
+			stop()
+		}
+	}))
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "a/b.txt"}, visited)
+}

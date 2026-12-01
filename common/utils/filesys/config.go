@@ -269,21 +269,17 @@ func withYaklangStat(h func(isDir bool, pathname string, info os.FileInfo)) Opti
 // filesys.Recursive("testdata", filesys.onStatEx((isDir, pathname, info, stop) => { stop() }))~
 // ```
 func withYaklangStatEx(h func(isDir bool, pathname string, info os.FileInfo, stop func())) Option {
-	return WithStat(func(isDir bool, pathname string, info os.FileInfo) (err error) {
-		defer func() {
-			if e := recover(); e != nil {
-				err = utils.Errorf("onStat failed: %v", e)
-			}
-		}()
-		stop := new(int64)
-		h(isDir, pathname, info, func() {
-			atomic.AddInt64(stop, 1)
-		})
-		if atomic.LoadInt64(stop) > 0 {
-			return SkipAll
+	return func(c *Config) {
+		c.onStat = func(isDir bool, pathname string, info os.FileInfo) (err error) {
+			defer func() {
+				if e := recover(); e != nil {
+					err = utils.Errorf("onStat failed: %v", e)
+				}
+			}()
+			h(isDir, pathname, info, c.Stop)
+			return nil
 		}
-		return nil
-	})
+	}
 }
 
 // onFileStat 设置遍历到每个文件（不含目录）时调用的回调

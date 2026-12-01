@@ -234,7 +234,9 @@ if isBinaryFile {
 
     // Build suggestion: recommend built-in yak tools first, Python as alternative
     suggestion = ""
-    if ext == ".xlsx" || ext == ".xls" || ext == ".xlsm" || ext == ".xlsb" || str.Contains(detectedMime, "spreadsheet") || str.Contains(detectedMime, "excel") {
+    if typeName == "Image File" {
+        suggestion = sprintf("Use read_image with the absolute file path %q to inspect this image.", file.Abs(t))
+    } else if ext == ".xlsx" || ext == ".xls" || ext == ".xlsm" || ext == ".xlsb" || str.Contains(detectedMime, "spreadsheet") || str.Contains(detectedMime, "excel") {
         suggestion = sprintf(
             "[Built-in Tools (Recommended)]\n" +
             "  1. read_excel_info - Explore structure (sheets, columns, data types, preview):\n" +
