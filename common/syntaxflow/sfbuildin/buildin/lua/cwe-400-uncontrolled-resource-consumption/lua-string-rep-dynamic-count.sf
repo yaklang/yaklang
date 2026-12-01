@@ -4,7 +4,7 @@ desc(
 	title: "结构匹配：Lua string.rep 使用动态重复次数"
 	title_zh: "结构匹配：Lua string.rep 使用动态重复次数"
 	type: audit
-	level: "middle"
+	level: "low"
 	rule_id: "lua-string-rep-dynamic-count"
 	risk: "denial-of-service"
 	cwe: "CWE-400"
@@ -54,7 +54,7 @@ SAFE
 string.rep?(*, *?{!opcode: const},) as $hit
 
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Lua: string.rep with dynamic count",
 	title_zh: "Lua：string.rep 使用动态重复次数",
 	message: "检测到 string.rep 的重复次数来自运行时数据，未限制时可能一次分配巨量内存。",

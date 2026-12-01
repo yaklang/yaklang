@@ -3,7 +3,7 @@ desc(
 	language: "lua"
 	title: "结构匹配：Lua load/loadstring/dofile 加载不可信代码"
 	title_zh: "结构匹配：Lua load/loadstring/dofile 加载不可信代码"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "lua-dynamic-code-load"
 	risk: "code-injection"
@@ -25,6 +25,7 @@ code-injection
 这条规则使用 struct 模式，在 Lua SSA 上按调用名和第一个实参位置过滤：只保留
 `load`、`loadstring`、`dofile`、`loadfile` 第一个实参不是常量的调用。加载常量字符串或固定
 路径（例如 `load("return 1")`）不会告警。注释和字符串字面量不会参与匹配。
+`load` 也可能只是对象上的同名方法（例如 `proxy_wasm.load(plan)`），命中需人工确认。
 
 ### 参考
 - [CWE-94：对生成代码的控制不恰当（代码注入）](https://cwe.mitre.org/data/definitions/94.html)

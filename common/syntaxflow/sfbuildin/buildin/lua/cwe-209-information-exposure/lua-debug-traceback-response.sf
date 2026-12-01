@@ -4,7 +4,7 @@ desc(
 	title: "结构匹配：Lua debug.traceback 写入响应或日志"
 	title_zh: "结构匹配：Lua debug.traceback 写入响应或日志"
 	type: vuln
-	level: "middle"
+	level: "low"
 	rule_id: "lua-debug-traceback-response"
 	risk: "information-exposure"
 	cwe: "CWE-209"
@@ -62,7 +62,7 @@ ngx.print?(*?{opcode: call && have: /traceback/},) as $hit
 ngx.log?(*, *?{opcode: call && have: /traceback/},) as $hit
 
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Lua: debug.traceback exposed",
 	title_zh: "Lua：debug.traceback 写入响应或日志",
 	message: "检测到 debug.traceback 结果直接写入响应或日志，会泄露内部路径、函数名和调用栈。",

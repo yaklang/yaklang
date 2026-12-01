@@ -4,7 +4,7 @@ desc(
 	title: "结构匹配：Lua os.remove 删除动态路径"
 	title_zh: "结构匹配：Lua os.remove 删除动态路径"
 	type: vuln
-	level: "middle"
+	level: "low"
 	rule_id: "lua-file-remove-dynamic-path"
 	risk: "arbitrary-file-delete"
 	cwe: "CWE-73"
@@ -55,7 +55,7 @@ SAFE
 os.remove?(*?{!opcode: const},) as $hit
 
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Lua: os.remove with dynamic path",
 	title_zh: "Lua：os.remove 删除动态路径",
 	message: "检测到 os.remove 的路径来自运行时数据，请确认删除目标被限制在允许目录内。",

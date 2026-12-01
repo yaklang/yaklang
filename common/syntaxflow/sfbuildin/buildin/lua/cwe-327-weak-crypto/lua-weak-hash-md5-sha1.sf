@@ -4,7 +4,7 @@ desc(
 	title: "结构匹配：Lua MD5/SHA1 弱哈希"
 	title_zh: "结构匹配：Lua MD5/SHA1 弱哈希"
 	type: audit
-	level: "middle"
+	level: "low"
 	rule_id: "lua-weak-hash-md5-sha1"
 	risk: "weak-hash"
 	cwe: "CWE-327"
@@ -73,7 +73,7 @@ openssl.digest?(*?{opcode: const && have: /^(?i)"?(md5|sha1)"?$/},) as $hit
 openssl.digest.new?(*?{opcode: const && have: /^(?i)"?(md5|sha1)"?$/},) as $hit
 
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Lua MD5/SHA1 弱哈希",
 	title_zh: "Lua MD5/SHA1 弱哈希",
 	message: "检测到 MD5/SHA1 调用，请确认是否用于安全场景；密码和完整性校验应改用更强算法。",
