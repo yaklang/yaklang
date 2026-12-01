@@ -524,8 +524,8 @@
   {
     "rule_id": "f1f1a062-fcba-4e12-bf59-64a3bf38269d",
     "rule_name": "数据流：检测Golang HTTP SSRF漏洞",
-    "hash": "001cf49f244ed32e956b466c0b0ec6d2c0dc5e1bfc3b477c14c796cfaf648af6",
-    "version": "20261112.0001"
+    "hash": "bde50f88fc4508179e57627d995bae5fd41d2e7ff5bf334d53488d2c3ac85443",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "dc8b9d04-3d71-4ca3-9820-95d21c57b945",
@@ -3930,12 +3930,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-go-http-get",
-    "rule_name": "源码匹配：检测 Go http.Get",
-    "hash": "5b54d0cac11234fb91acedf0ecb12ee423edad66297996098883db4e5942b076",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-go-math-rand",
     "rule_name": "源码匹配：检测 Go math/rand 安全用途",
     "hash": "524ffb82ff795d9f2065318264e7404f5e386a2c024a0db7cba7ebbd89263436",
@@ -4542,12 +4536,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "struct-go-http-get",
-    "rule_name": "结构匹配：Go http.Get",
-    "hash": "f603cc34ebfa1b18ea96e25d7db4346aefcd4d72c9b366adffadd2de92b9ce77",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "struct-go-md5-sum",
     "rule_name": "结构匹配：Go md5.Sum/New",
     "hash": "dec5d178ef69ad8dd8f0874766ef122fb45e40903c7436fb6ab41acd9419af9c",
@@ -4573,15 +4561,15 @@
   },
   {
     "rule_id": "struct-go-syscall-exec",
-    "rule_name": "结构匹配：Go syscall.Exec",
-    "hash": "94a1f2d16d5626dbf992caa223c6a5b8e5ae4da8e03781d4a24d30dcceeedee4",
-    "version": "20261109.0001"
+    "rule_name": "数据流：Go syscall.Exec",
+    "hash": "27c06397e300ddbdf697127bf3a35e07e90776bd6be9b3d8869a6242e412ccbe",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-go-template-html",
-    "rule_name": "结构匹配：Go template.HTML",
-    "hash": "19069d0162eb4b9cc4cd734dfdd258a2784c94f162f9cbd9b45d67c7d905e688",
-    "version": "20261109.0001"
+    "rule_name": "数据流：Go template.HTML",
+    "hash": "e9f1e62eb9b3d5eba8d19b6a84df2fb74317bf70650ee3fc4f0c4eade73d41c9",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-aes-cbc-pkcs5",
@@ -5725,9 +5713,9 @@
   },
   {
     "rule_id": "220290f3-0078-4263-abba-d64cdf029b96",
-    "rule_name": "源码匹配：Go XSS：text/template 渲染结果写入响应",
-    "hash": "7a4ddb5a4fabe4169b0a48cbb10b90a7a8497a809bf4db5f30d3c38ed890173a",
-    "version": "20261109.0001"
+    "rule_name": "数据流：Go XSS：text/template 渲染结果写入响应",
+    "hash": "50509f84cbcd22611bce25dcc84096ed8a81cbcfc31d5e49c52428da711061dd",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "22cfc2fd-15cb-43e8-9e3e-4b7083057fe5",
@@ -5881,9 +5869,9 @@
   },
   {
     "rule_id": "c1a6cf43-e697-443f-b7f2-26ea69b7f16c",
-    "rule_name": "结构匹配：Go shell 命令注入",
-    "hash": "c77843b4f684f76a4dcf517c227b2408204acedaee344405eb1a24bcd6ca506d",
-    "version": "20261109.0001"
+    "rule_name": "数据流：Go shell 命令注入",
+    "hash": "c30e2360775f7361efc7a1e5e98a61016bd58d91fe3d6284341b5300bdb67bb3",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "c5ac9430-7f7b-4ca3-9078-6d9f1c3de141",
