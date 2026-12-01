@@ -1,6 +1,7 @@
 package ssaapi_test
 
 import (
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -11,6 +12,55 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 )
+
+func TestOverlayQueryPreservesEqualIDsAcrossLayers(t *testing.T) {
+	sample := func(index int, message string) (string, string) {
+		name := fmt.Sprintf("Sample%03d", index)
+		return name + ".java", fmt.Sprintf(
+			"class %s { static void run() { System.out.println(%q); } }",
+			name, message,
+		)
+	}
+	files := make(map[string]string, 8)
+	var original []string
+	for i := 0; i < 8; i++ {
+		path, code := sample(i, "original")
+		files[path] = code
+		original = append(original, path)
+	}
+	addedPath, addedCode := sample(8, "added")
+	changedPath, changedCode := sample(1, "changed")
+	checkFiles := func(want []string) func(*ssaapi.ProgramOverLay, ssatest.IncrementalCheckStage) {
+		return func(overlay *ssaapi.ProgramOverLay, stage ssatest.IncrementalCheckStage) {
+			t.Helper()
+			if stage != ssatest.IncrementalCheckStageDB {
+				return
+			}
+			result, err := overlay.SyntaxFlowWithError(`println(* as $arg) as $hit`)
+			require.NoError(t, err)
+			var got []string
+			for _, value := range result.GetValues("hit") {
+				require.NotNil(t, value.GetRange())
+				got = append(got, value.GetRange().GetEditor().GetFilename())
+			}
+			require.ElementsMatch(t, want, got)
+		}
+	}
+	withAdded := append(append([]string(nil), original...), addedPath)
+	afterDelete := append(append([]string(nil), withAdded[:2]...), withAdded[3:]...)
+	afterRename := append([]string(nil), afterDelete...)
+	afterRename[2] = "Renamed003.java"
+	ssatest.CheckIncrementalProgram(t,
+		ssatest.IncrementalStep{Files: files},
+		ssatest.IncrementalStep{Files: map[string]string{addedPath: addedCode}, Check: checkFiles(withAdded)},
+		ssatest.IncrementalStep{Files: map[string]string{changedPath: changedCode}, Check: checkFiles(withAdded)},
+		ssatest.IncrementalStep{Files: map[string]string{"Sample002.java": ""}, Check: checkFiles(afterDelete)},
+		ssatest.IncrementalStep{Files: map[string]string{
+			"Sample003.java":  "",
+			"Renamed003.java": files["Sample003.java"],
+		}, Check: checkFiles(afterRename)},
+	)
+}
 
 func TestOverlaySaveAndLoadFromDatabase(t *testing.T) {
 	ssatest.CheckIncrementalProgram(t,

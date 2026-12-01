@@ -31,9 +31,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator ValueOperator) (bool, error), visited map[int64]struct{}) error {
+func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator ValueOperator) (bool, error), visited map[instructionKey]struct{}) error {
 	if visited == nil {
-		visited = make(map[int64]struct{})
+		visited = make(map[instructionKey]struct{})
 	}
 
 	var next []ValueOperator
@@ -71,10 +71,11 @@ func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator Val
 				return err
 			}
 			if idGetter, ok := operator.(ssa.GetIdIF); ok {
-				if _, ok := visited[idGetter.GetId()]; ok {
+				key := scopedInstructionID(operator, idGetter.GetId())
+				if _, ok := visited[key]; ok {
 					return nil
 				}
-				visited[idGetter.GetId()] = struct{}{}
+				visited[key] = struct{}{}
 
 				fields, err := RunValueOperatorPipeline(ValuesOf(operator), ValuePipelineOptions{Frame: frame}, func(vo ValueOperator) (Values, error) {
 					return vo.GetFields()
@@ -88,10 +89,11 @@ func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator Val
 							return err
 						}
 						if idGetter, ok := fieldElement.(ssa.GetIdIF); ok {
-							if _, ok := visited[idGetter.GetId()]; ok {
+							key := scopedInstructionID(fieldElement, idGetter.GetId())
+							if _, ok := visited[key]; ok {
 								return nil
 							}
-							visited[idGetter.GetId()] = struct{}{}
+							visited[key] = struct{}{}
 
 							stop, err := handle(fieldElement)
 							if err != nil {
@@ -122,10 +124,11 @@ func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator Val
 	if !val.IsEmpty() {
 		if err := val.Recursive(func(operator ValueOperator) error {
 			if idGetter, ok := operator.(ssa.GetIdIF); ok {
-				if _, ok := visited[idGetter.GetId()]; ok {
+				key := scopedInstructionID(operator, idGetter.GetId())
+				if _, ok := visited[key]; ok {
 					return nil
 				}
-				visited[idGetter.GetId()] = struct{}{}
+				visited[key] = struct{}{}
 
 				stop, err := handle(operator)
 				if err != nil {
@@ -1163,11 +1166,11 @@ func (s *SFFrame) execSyntaxFlowOp(i *SFI) (bool, error) {
 			return true, nil
 		}
 		s.debugLog(">> pop")
-		m1 := make(map[int64]ValueOperator, ValuesLen(vs))
+		m1 := make(map[instructionKey]struct{}, ValuesLen(vs))
 		_ = vs.Recursive(func(operator ValueOperator) error {
 			id, ok := fetchId(operator)
 			if ok {
-				m1[id] = operator
+				m1[scopedInstructionID(operator, id)] = struct{}{}
 			}
 			return nil
 		})
@@ -1191,7 +1194,7 @@ func (s *SFFrame) execSyntaxFlowOp(i *SFI) (bool, error) {
 		_ = value.Recursive(func(operator ValueOperator) error {
 			id, ok := fetchId(operator)
 			if ok {
-				if _, ok := m1[id]; ok {
+				if _, ok := m1[scopedInstructionID(operator, id)]; ok {
 					buf.WriteString(fmt.Sprintf(" %v", id))
 					vals = append(vals, operator)
 				}
