@@ -72,25 +72,35 @@ type StatefulRejectedRule struct {
 	Reason  string
 }
 
-// StatefulRuleSet is the result of LoadStatefulRules. Rules are guaranteed to
-// compile in M1; Rejected records every rule that was intentionally skipped.
+// StatefulRuleParseDiagnostic describes a parse error recovered while loading
+// a rule file. Reason contains the parser's source location when available.
+type StatefulRuleParseDiagnostic struct {
+	Path   string
+	Reason string
+}
+
+// StatefulRuleSet is the result of LoadStatefulRules. Rules passed compilation,
+// Rejected lists parsed rules that could not be used, and ParseDiagnostics
+// reports syntax and parse errors from files that still yielded rules.
 type StatefulRuleSet struct {
-	Rules    []*surirule.Rule
-	Rejected []StatefulRejectedRule
+	Rules            []*surirule.Rule
+	Rejected         []StatefulRejectedRule
+	ParseDiagnostics []StatefulRuleParseDiagnostic
 }
 
 // LoadStatefulRules parses one .rules file or a directory, then compiles every
 // rule independently. Unsupported rules and duplicate identities are reported
 // in Rejected instead of aborting the whole ruleset, which is what real ET
-// corpora require. Rules that are returned are known to compile in M1.
+// corpora require. Recoverable parse errors are reported in ParseDiagnostics.
 func LoadStatefulRules(path string, envs ...string) (*StatefulRuleSet, error) {
-	rules, err := LoadSuricataRules(path, envs...)
+	rules, diagnostics, err := loadSuricataRules(path, envs...)
 	if err != nil {
 		return nil, err
 	}
 	result := &StatefulRuleSet{
-		Rules:    make([]*surirule.Rule, 0, len(rules)),
-		Rejected: make([]StatefulRejectedRule, 0),
+		Rules:            make([]*surirule.Rule, 0, len(rules)),
+		Rejected:         make([]StatefulRejectedRule, 0),
+		ParseDiagnostics: diagnostics,
 	}
 	identities := make(map[[2]int]struct{}, len(rules))
 	for _, current := range rules {
@@ -280,13 +290,17 @@ func newStatefulAlert(alert engine.Alert) StatefulAlert {
 
 // LoadSuricataRules reads one .rules file or every .rules file under a
 // directory. Files are parsed in lexical order so rule order and flowbits
-// writers stay deterministic. Tolerant parsing is available directly through
-// ParseSuricata; this helper surfaces parse failures instead of silently
-// dropping a file.
+// writers stay deterministic. Use LoadStatefulRules to inspect diagnostics
+// from files where parsing recovered some rules.
 func LoadSuricataRules(path string, envs ...string) ([]*surirule.Rule, error) {
+	rules, _, err := loadSuricataRules(path, envs...)
+	return rules, err
+}
+
+func loadSuricataRules(path string, envs ...string) ([]*surirule.Rule, []StatefulRuleParseDiagnostic, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var files []string
 	if info.IsDir() {
@@ -303,25 +317,29 @@ func LoadSuricataRules(path string, envs ...string) ([]*surirule.Rule, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sort.Strings(files)
 	} else {
 		files = []string{path}
 	}
 	var rules []*surirule.Rule
+	var diagnostics []StatefulRuleParseDiagnostic
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		parsed, err := surirule.Parse(string(raw), envs...)
+		parsed, parseErrors, err := surirule.ParseWithDiagnostics(string(raw), envs...)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
+			return nil, nil, fmt.Errorf("%s: %w", file, err)
+		}
+		for _, parseErr := range parseErrors {
+			diagnostics = append(diagnostics, StatefulRuleParseDiagnostic{Path: file, Reason: parseErr.Error()})
 		}
 		rules = append(rules, parsed...)
 	}
-	return rules, nil
+	return rules, diagnostics, nil
 }
 
 func newStatefulDiagnostic(diagnostic engine.Diagnostic) StatefulDiagnostic {

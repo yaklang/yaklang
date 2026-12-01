@@ -2,6 +2,9 @@ package match
 
 import (
 	"encoding/hex"
+	"strings"
+	"testing"
+
 	"github.com/davecgh/go-spew/spew"
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
@@ -12,7 +15,6 @@ import (
 	"github.com/yaklang/yaklang/common/suricata/pcre"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
-	"testing"
 )
 
 type Test struct {
@@ -196,7 +198,7 @@ func TestPCRE(t *testing.T) {
 	assert.Equal(t, data.Matched{Pos: 8, Len: 2}, matches[2], "match failed")
 }
 
-func buildTCPPacket(t *testing.T, payload []byte) gopacket.Packet {
+func buildTCPPacket(t testing.TB, payload []byte) gopacket.Packet {
 	t.Helper()
 	raw, err := pcapx.PacketBuilder(
 		pcapx.WithEthernet_NextLayerType("ip"),
@@ -214,7 +216,7 @@ func buildTCPPacket(t *testing.T, payload []byte) gopacket.Packet {
 	return gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
 }
 
-func compileTestRule(t *testing.T, raw string) *Matcher {
+func compileTestRule(t testing.TB, raw string) *Matcher {
 	t.Helper()
 	rules, err := rule.Parse(raw)
 	if err != nil {
@@ -225,6 +227,32 @@ func compileTestRule(t *testing.T, raw string) *Matcher {
 		t.Fatal(err)
 	}
 	return matcher
+}
+
+func BenchmarkRelativeContentWindow(b *testing.B) {
+	for _, test := range []struct {
+		name    string
+		repeats int
+	}{
+		{"single", 1},
+		{"repeated", 512},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			matcher := compileTestRule(b, `alert tcp-pkt any any -> any any (content:"A"; content:"B"; distance:3; within:4; sid:1;)`)
+			// The only valid window is at the end. Both match lists grow with the payload.
+			payload := []byte(strings.Repeat("AB---------", test.repeats-1) + "A---B")
+			packet := buildTCPPacket(b, payload)
+			if !matcher.MatchPackage(packet) {
+				b.Fatal("missing the final relative match")
+			}
+			b.SetBytes(int64(len(payload)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				matcher.MatchPackage(packet)
+			}
+		})
+	}
 }
 
 func TestContentCaseSensitivity(t *testing.T) {
