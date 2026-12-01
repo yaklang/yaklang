@@ -2,6 +2,7 @@ package ssadb
 
 import (
 	"context"
+	"errors"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
@@ -53,6 +54,18 @@ func (*AuditResult) TableName() string {
 func GetResultByID(resultID uint) (*AuditResult, error) {
 	var result AuditResult
 	if err := GetDB().Where("id = ?", resultID).First(&result).Error; err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func GetResultByUUID(uuid string) (*AuditResult, error) {
+	db := GetDB()
+	if db == nil {
+		return nil, errors.New("SSA database is unavailable")
+	}
+	var result AuditResult
+	if err := db.Where("result_uuid = ?", uuid).First(&result).Error; err != nil {
 		return nil, err
 	}
 	return &result, nil

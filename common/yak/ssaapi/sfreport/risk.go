@@ -50,12 +50,8 @@ type Risk struct {
 	RiskFeatureHash string `json:"risk_feature_hash"`
 }
 
-func NewRisk(ssarisk *schema.SSARisk, r *Report, value ...*ssaapi.Value) (*Risk, []string) {
-	if ssarisk == nil {
-		return &Risk{}, nil
-	}
-
-	risk := &Risk{
+func newRiskFromMetadata(ssarisk *schema.SSARisk) *Risk {
+	return &Risk{
 		ID:   ssarisk.ID,
 		Hash: ssarisk.Hash,
 		Time: ssarisk.CreatedAt,
@@ -82,7 +78,13 @@ func NewRisk(ssarisk *schema.SSARisk, r *Report, value ...*ssaapi.Value) (*Risk,
 		LatestDisposalStatus: ssarisk.LatestDisposalStatus,
 		RiskFeatureHash:      ssarisk.RiskFeatureHash,
 	}
+}
 
+func NewRisk(ssarisk *schema.SSARisk, r *Report, value ...*ssaapi.Value) (*Risk, []string) {
+	if ssarisk == nil {
+		return &Risk{}, nil
+	}
+	risk := newRiskFromMetadata(ssarisk)
 	var irSourceHashes []string
 	// Generate data flow paths if available. A memory scan has no result row,
 	// so a live result is addressed by ResultUUID instead of ResultID.

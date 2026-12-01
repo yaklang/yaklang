@@ -3,10 +3,75 @@ package sfreport
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 )
+
+func TestReportResolvesRiskAfterResultEviction(t *testing.T) {
+	const rule = `desc(mode: "source", language: general)
+${*}.pattern_regex(/marker/) as $hit
+alert $hit`
+	target := ssaapi.NewSourceQueryTarget(t.Name(), map[string]string{"sample.txt": "marker"})
+	first, err := target.SyntaxFlowWithError(rule, ssaapi.QueryWithMemory())
+	require.NoError(t, err)
+	risks := first.GetRisks()
+	require.Len(t, risks, 1)
+	risk := *risks[0]
+	for i := 0; i < 32; i++ {
+		_, err := target.SyntaxFlowWithError(rule, ssaapi.QueryWithMemory())
+		require.NoError(t, err)
+	}
+	require.Nil(t, ssaapi.CreateResultFromUUID(risk.ResultUUID))
+
+	db := ssadb.GetDB()
+	row := &ssadb.AuditResult{ResultUUID: uuid.NewString()}
+	require.NoError(t, db.Create(row).Error)
+	t.Cleanup(func() { db.Unscoped().Delete(row) })
+	// Memory IDs and persisted row IDs are allocated independently.
+	risk.ResultID = uint64(row.ID)
+	result, err := ResultForRisk(&risk)
+	require.Error(t, err)
+	require.Nil(t, result)
+
+	report := NewReport(IRifyFullReportType)
+	report.AddSyntaxFlowRisks(&risk)
+	reported := report.GetRisk(risk.Hash)
+	require.NotNil(t, reported)
+	require.NotEmpty(t, reported.CodeFragment)
+	require.Equal(t, risk.CodeFragment, reported.CodeFragment)
+	require.Equal(t, risk.CodeSourceUrl, reported.CodeSourceURL)
+	require.Equal(t, risk.CodeRange, reported.CodeRange)
+	require.Empty(t, reported.DataFlowPaths)
+	require.Len(t, report.File, 1)
+	require.Contains(t, report.File[0].Risks, risk.Hash)
+	require.Len(t, report.Rules, 1)
+	require.Contains(t, report.Rules[0].Risks, risk.Hash)
+
+	// A caller retaining the original result can still produce the full graph.
+	withResult := NewReport(IRifyFullReportType)
+	withResult.ConvertSSARiskToReport(&risk, first)
+	require.NotEmpty(t, withResult.GetRisk(risk.Hash).DataFlowPaths)
+
+	for _, persisted := range []*schema.SSARisk{
+		{ResultUUID: row.ResultUUID, ResultID: uint64(row.ID)},
+		{ResultUUID: row.ResultUUID},
+		{ResultID: uint64(row.ID)}, // rows saved before result UUIDs were introduced
+	} {
+		result, err := ResultForRisk(persisted)
+		require.NoError(t, err)
+		require.Equal(t, row.ResultUUID, result.GetResultUUID())
+	}
+
+	persisted, err := ssaapi.LoadResultByID(row.ID)
+	require.NoError(t, err)
+	wrongResult := NewReport(IRifyFullReportType)
+	wrongResult.ConvertSSARiskToReport(&risk, persisted)
+	require.Empty(t, wrongResult.GetRisk(risk.Hash).DataFlowPaths)
+	require.Equal(t, riskRuleName(&risk), wrongResult.GetRisk(risk.Hash).RuleName)
+}
 
 func coveredRisk(hash, feature, mode string) *schema.SSARisk {
 	return &schema.SSARisk{
