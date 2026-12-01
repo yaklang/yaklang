@@ -2,6 +2,7 @@ package syntaxflow_scan
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/sfreport"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -20,22 +22,82 @@ import (
 func TestPreCanceledScanPersistsTerminalTask(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	var taskID string
+	var lastStatus string
+	var completion *ScanResult
 	err := StartScan(ctx,
 		WithSourceFiles("pre-canceled-"+uuid.NewString(), map[string]string{"sample.txt": "marker"}),
 		ssaconfig.WithRuleInput(&ypb.SyntaxFlowRuleInput{Content: `desc(mode: "source")
 ${*}.pattern_regex(/marker/) as $hit
 alert $hit`}),
 		ssaconfig.WithNoSaveRisk(true),
-		WithProcessCallback(func(id, _ string, _ float64, _ *RuleProcessInfoList) { taskID = id }),
+		WithProcessCallback(func(_, status string, _ float64, _ *RuleProcessInfoList) { lastStatus = status }),
+		WithScanResultCallback(func(result *ScanResult) { completion = result }),
 	)
 	require.ErrorIs(t, err, context.Canceled)
-	require.NotEmpty(t, taskID)
-	stored, err := schema.GetSyntaxFlowScanTaskById(ssadb.GetDB(), taskID)
+	require.Equal(t, schema.SYNTAXFLOWSCAN_DONE, lastStatus)
+	require.NotNil(t, completion)
+	require.Equal(t, lastStatus, completion.Status)
+	stored, err := schema.GetSyntaxFlowScanTaskById(ssadb.GetDB(), completion.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, schema.SYNTAXFLOWSCAN_DONE, stored.Status)
 	require.Equal(t, "client canceled", stored.Reason)
 	require.Zero(t, stored.SuccessQuery+stored.FailedQuery+stored.SkipQuery)
+}
+
+type failingFlushReport struct {
+	sfreport.IReport
+	err error
+}
+
+func (r failingFlushReport) Flush() error { return r.err }
+
+func TestCanceledScanReportsFlushFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	flushErr := errors.New("could not flush findings")
+	var completion *ScanResult
+	var lastStatus string
+	err := StartScan(ctx,
+		WithReporter(failingFlushReport{sfreport.NewReport(sfreport.IRifyReportType), flushErr}),
+		ssaconfig.WithNoSaveRisk(true),
+		WithProcessCallback(func(_, status string, _ float64, _ *RuleProcessInfoList) { lastStatus = status }),
+		WithScanResultCallback(func(result *ScanResult) { completion = result }),
+	)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, flushErr)
+	require.NotNil(t, completion)
+	require.Equal(t, schema.SYNTAXFLOWSCAN_ERROR, lastStatus)
+	require.Equal(t, lastStatus, completion.Status)
+	stored, err := schema.GetSyntaxFlowScanTaskById(ssadb.GetDB(), completion.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, lastStatus, stored.Status)
+	require.Contains(t, stored.Reason, flushErr.Error())
+}
+
+func TestScanErrorPublishesPersistedStatus(t *testing.T) {
+	var lastStatus string
+	var completion *ScanResult
+	var stored *schema.SyntaxFlowScanTask
+	var loadErr error
+	err := StartScan(context.Background(),
+		ssaconfig.WithRuleInputRaw("value as $hit"),
+		WithProcessCallback(func(id, status string, _ float64, _ *RuleProcessInfoList) {
+			lastStatus = status
+			if status == schema.SYNTAXFLOWSCAN_ERROR {
+				stored, loadErr = schema.GetSyntaxFlowScanTaskById(ssadb.GetDB(), id)
+			}
+		}),
+		WithScanResultCallback(func(result *ScanResult) { completion = result }),
+	)
+	require.ErrorContains(t, err, "programs is empty")
+	require.Equal(t, schema.SYNTAXFLOWSCAN_ERROR, lastStatus)
+	require.NoError(t, loadErr)
+	require.NotNil(t, stored)
+	require.Equal(t, lastStatus, stored.Status)
+	require.Contains(t, stored.Reason, "programs is empty")
+	require.NotNil(t, completion)
+	require.Equal(t, lastStatus, completion.Status)
+	require.Equal(t, stored.TaskId, completion.TaskID)
 }
 
 type waitingScanTarget struct {

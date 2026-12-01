@@ -72,16 +72,17 @@ func Scan(ctx context.Context, option ...ssaconfig.Option) (retErr error) {
 		// Stop waited for every queued risk callback, so the pending batch is
 		// complete. Write it before the task row so a caller that sees the
 		// finished task can also read every finding.
-		retErr = utils.JoinErrors(retErr, rt.Flush())
+		flushErr := rt.Flush()
 		if ownsRuntime {
-			retErr = utils.JoinErrors(retErr, rt.Close())
+			flushErr = utils.JoinErrors(flushErr, rt.Close())
 		}
+		retErr = utils.JoinErrors(retErr, flushErr)
 		m.saveReport()
 
 		// Only the scan boundary can publish terminal states. Workers have
 		// exited and their queued progress and results have been delivered.
 		switch {
-		case canceled:
+		case canceled && flushErr == nil:
 			m.setStatus(schema.SYNTAXFLOWSCAN_DONE)
 			m.taskRecorder.Reason = "client canceled"
 		case retErr != nil:
@@ -96,11 +97,10 @@ func Scan(ctx context.Context, option ...ssaconfig.Option) (retErr error) {
 		if err := m.SaveTask(); err != nil {
 			log.Errorf("save syntaxflow task failed: %v", err)
 			retErr = utils.JoinErrors(retErr, err)
+			return
 		}
-		if retErr == nil {
-			m.processMonitor.reportSnapshot(m.processMonitor.snapshotInfoList(true))
-			m.notifyCompletion()
-		}
+		m.processMonitor.reportSnapshot(m.processMonitor.snapshotInfoList(true))
+		m.notifyCompletion()
 	}()
 	var run func() error
 	switch controlMode {
