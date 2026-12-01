@@ -1,6 +1,6 @@
 # C++ memory samples
 
-C++ fixtures cover legal and unsafe memory use. There is no C++ frontend in this branch. The files are fixtures only; no scan test parses them.
+C++ fixtures cover legal and unsafe memory use. The C++ frontend parses these files. `rule_test.go` requires UAF hits on the error samples and no hits on all normal samples.
 
 ## normal/
 

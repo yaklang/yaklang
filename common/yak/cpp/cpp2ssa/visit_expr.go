@@ -337,6 +337,7 @@ func (b *singleFileBuilder) visitNewExpression(expression *cppparser.NewExpressi
 	if typ != nil {
 		value.SetType(typ)
 	}
+	ssa.MarkHeapAlloc(value)
 	args := b.visitNewInitializer(expression.NewInitializer_())
 	if blueprint, ok := typ.(*ssa.Blueprint); ok && !utils.IsNil(blueprint) {
 		if constructor := blueprint.GetMagicMethod(ssa.Constructor, b.FunctionBuilder); !utils.IsNil(constructor) {
@@ -363,10 +364,20 @@ func (b *singleFileBuilder) visitNewInitializer(raw cppparser.INewInitializer_Co
 }
 
 func (b *singleFileBuilder) visitDeleteExpression(expression *cppparser.DeleteExpressionContext) ssa.Value {
-	// TODO(ssa-cpp): `delete` evaluates its operand but has no lifetime effect;
-	// the expression lowers to nil.
+	if expression == nil {
+		return b.EmitConstInstNil()
+	}
+	operand := ssa.Value(nil)
 	if cast := expression.CastExpression(); cast != nil {
-		b.evalNode(cast)
+		operand = b.evalNode(cast)
+	}
+	if operand != nil {
+		// Model delete as a call so the lifetime CFG sees a free site with the
+		// deleted pointer as its argument. MarkFree is keyed by site, so each
+		// delete keeps a distinct call.
+		callee := b.EmitUndefined("delete")
+		site := b.EmitCall(b.NewCall(callee, []ssa.Value{operand}))
+		ssa.MarkFree(site, operand)
 	}
 	return b.EmitConstInstNil()
 }
@@ -411,7 +422,11 @@ func (b *singleFileBuilder) visitPostfixExpression(expression *cppparser.Postfix
 			if method := b.memberMethodForValue(object, name); !utils.IsNil(method) {
 				return method
 			}
-			return b.ReadMemberCallValue(object, b.EmitConstInst(name))
+			value := b.ReadMemberCallValue(object, b.EmitConstInst(name))
+			if expression.Arrow() != nil && value != nil && object != nil {
+				ssa.MarkDeref(value, object)
+			}
+			return value
 		case expression.PlusPlus() != nil || expression.MinusMinus() != nil:
 			// The postfix form also updates the lvalue; treating it as a pure
 			// BinOp would leave `i++` without an assignment and the loop
@@ -771,10 +786,11 @@ func (b *singleFileBuilder) postfixLValue(expression *cppparser.PostfixExpressio
 				name = id.GetText()
 			}
 			if name != "" && object != nil {
-				// TODO(ssa-cpp): the member write does not reach a later read;
-				// `box.value = 5` leaves box.value undefined.
 				key := b.EmitConstInst(name)
 				value := b.ReadMemberCallValue(object, key)
+				if expression.Arrow() != nil && value != nil {
+					ssa.MarkDeref(value, object)
+				}
 				return value, b.CreateMemberCallVariable(object, key, true)
 			}
 			return object, nil

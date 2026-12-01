@@ -33,9 +33,8 @@ error samples and stay clean on the normal samples.
 | Go | constant index `4` | out-of-bounds read/write | matching normal samples |
 | Java | `*<uninitializedRead()>` | uninitialized read | normal uninitialized read |
 | LowIR | `*<memLeak()>` | heap leak | heap object released before exit |
-
-C++ and Rust have no frontend in this branch. Their samples are fixtures for a
-future frontend and do not have scan tests.
+| C++ | `*<uaf()>` | use-after-free, double delete | all normal C++ samples |
+| Rust | `*<uaf()>` | use-after-drop, use-after-move | all normal Rust samples |
 
 ## Sample matrix
 
@@ -48,8 +47,8 @@ future frontend and do not have scan tests.
 | Object members, escape, pointer identity | Go | Samples only; alias unit tests cover objects |
 | Heap object, alias, nested fields, try-with-resources | Java | Samples only; Java uninitialized rule is covered |
 | Resource leak, reference count | Java | Samples only |
-| Move, borrow, drop, Box, struct array | Rust | Fixtures only; `rustc` checks the move/drop errors |
-| new/delete, RAII, vector, nested union | C++ | Fixtures only; no C++ frontend |
+| Move, borrow, drop, Box, struct array | Rust | Rust UAF rule plus sample-only cases |
+| new/delete, RAII, vector, nested union | C++ | C++ UAF rule plus sample-only cases |
 | Stack slots, GEP, call memory, phi, alias | LowIR | LowIR leak rule plus sample-only cases |
 
 ## LowIR metadata
@@ -70,10 +69,10 @@ Each `.lowir` file starts with `#` metadata lines. The loader strips them before
 ## Layout
 
 - `c/`: C samples and one lifetime rule test.
-- `cpp/`: C++ fixtures. No C++ frontend in this branch.
+- `cpp/`: C++ samples and one UAF rule test.
 - `golang/`: Go samples and one bounds-index rule test.
 - `java/`: Java samples and one uninitialized-read rule test.
-- `rust/`: move, borrow and drop fixtures. No Rust frontend.
+- `rust/`: Rust samples and one UAF rule test.
 - `lowir/`: LowIR samples and one leak rule test.
 - `parse_helper.go`: sample loader, parser, and rule runner. Package name is `memtest`.
 
@@ -81,13 +80,13 @@ Alias unit tests live in `common/yak/ssa/alias/store_test.go`.
 
 ## Known gaps
 
-- Database reload recovers `__HeapAlloc__` markers only; alias edges, member
-  values and accesses are process-local.
+- Database reload restores the JSON snapshots stored in `ir_programs`
+  (`memory_facts`, `alias_facts`). Old databases without snapshots only recover
+  `__HeapAlloc__` markers.
 - Field offsets come from type or class member order; binary-recovered offsets
   are not written to `memory.Layout`.
 - Cross-procedure summaries cover direct parameter stores only. `memcpy`,
   indirect parameters and unknown calls do not define their destination.
-- C++ and Rust have no frontend.
 - Go and Java do not emit `Phi` for simple if/else merges.
 - Go out-of-bounds tests assert that the indexed constant survives; the
   bounds analyzer is not implemented.
