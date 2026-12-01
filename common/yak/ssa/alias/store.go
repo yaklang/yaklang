@@ -436,3 +436,81 @@ func appendUnique(values []int64, value int64) []int64 {
 	}
 	return append(values, value)
 }
+
+// Snapshot is a serializable copy of alias edges. It is stored next to the IR
+// so database reloads keep points-to and field/index alias behavior.
+type Snapshot struct {
+	Assigns  map[int64][]int64      `json:"assigns,omitempty"`
+	Phis     map[int64][]int64      `json:"phis,omitempty"`
+	Members  map[int64][]MemberEdge `json:"members,omitempty"`
+	Offsets  map[int64]OffsetEdge   `json:"offsets,omitempty"`
+	Objects  []int64                `json:"objects,omitempty"`
+	Pointers []int64                `json:"pointers,omitempty"`
+}
+
+// Snapshot returns a copy of every alias edge.
+func (s *Store) Snapshot() Snapshot {
+	if s == nil {
+		return Snapshot{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := Snapshot{
+		Assigns: make(map[int64][]int64, len(s.assigns)),
+		Phis:    make(map[int64][]int64, len(s.phis)),
+		Members: make(map[int64][]MemberEdge, len(s.members)),
+		Offsets: make(map[int64]OffsetEdge, len(s.offsets)),
+	}
+	for key, value := range s.assigns {
+		out.Assigns[key] = append([]int64(nil), value...)
+	}
+	for key, value := range s.phis {
+		out.Phis[key] = append([]int64(nil), value...)
+	}
+	for key, value := range s.members {
+		out.Members[key] = append([]MemberEdge(nil), value...)
+	}
+	for key, value := range s.offsets {
+		out.Offsets[key] = value
+	}
+	for value := range s.objects {
+		out.Objects = append(out.Objects, value)
+	}
+	for value := range s.pointers {
+		out.Pointers = append(out.Pointers, value)
+	}
+	return out
+}
+
+// Restore replaces the store contents with a snapshot.
+func (s *Store) Restore(snapshot Snapshot) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.assigns = make(map[int64][]int64, len(snapshot.Assigns))
+	s.phis = make(map[int64][]int64, len(snapshot.Phis))
+	s.members = make(map[int64][]MemberEdge, len(snapshot.Members))
+	s.offsets = make(map[int64]OffsetEdge, len(snapshot.Offsets))
+	s.objects = make(map[int64]struct{}, len(snapshot.Objects))
+	s.pointers = make(map[int64]struct{}, len(snapshot.Pointers))
+	for key, value := range snapshot.Assigns {
+		s.assigns[key] = append([]int64(nil), value...)
+	}
+	for key, value := range snapshot.Phis {
+		s.phis[key] = append([]int64(nil), value...)
+	}
+	for key, value := range snapshot.Members {
+		s.members[key] = append([]MemberEdge(nil), value...)
+	}
+	for key, value := range snapshot.Offsets {
+		s.offsets[key] = value
+	}
+	for _, value := range snapshot.Objects {
+		s.objects[value] = struct{}{}
+	}
+	for _, value := range snapshot.Pointers {
+		s.pointers[value] = struct{}{}
+	}
+}

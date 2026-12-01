@@ -214,6 +214,16 @@ func (prog *Program) createSubProgram(name string, kind ssadb.ProgramKind, path 
 	subProg.ExportValue = utils.NewSafeMapWithKey[string, Value]()
 	subProg.ReExportTable = utils.NewSafeMapWithKey[string, *ReExportInfo]()
 	subProg.Application = prog.Application
+	// Memory and alias facts are application-scoped: value IDs are unique in
+	// the compile cache, and a query may start in one file and follow values
+	// into another. Sharing one store also makes database serialization a
+	// single application snapshot.
+	if app := subProg.Application; app != nil {
+		subProg.memStore = app.Memory()
+		subProg.memOnce.Do(func() {})
+		subProg.aliasStore = app.Alias()
+		subProg.aliasOnce.Do(func() {})
+	}
 	if prog.Application != nil && prog.Application.Build != nil {
 		subProg.Build = prog.Application.Build
 	} else {
