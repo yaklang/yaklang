@@ -2,6 +2,7 @@ package engine
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -263,4 +264,275 @@ func packetRef(number uint64) pcaputil.PacketReference {
 
 func tcpLayer(seq, ack uint32, syn, ackFlag, rst bool) *layers.TCP {
 	return &layers.TCP{Seq: seq, Ack: ack, SYN: syn, ACK: ackFlag, RST: rst}
+}
+
+func TestCallbacksDoNotDeadlockOnReentry(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`alert tcp-pkt any any -> any any (sid:9915100; rev:1;)`)
+	require.NoError(t, err)
+	packet := buildTCPPacketForBenchmark(t)
+
+	runWithin := func(name string, fn func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			fn()
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s deadlocked inside callback", name)
+		}
+	}
+
+	t.Run("close-in-alert", func(t *testing.T) {
+		var eng *StatefulEngine
+		var callbacks atomic.Int32
+		eng, err := NewStatefulEngine(rules, Config{
+			OnAlert: func(Alert) {
+				callbacks.Add(1)
+				require.NoError(t, eng.Close())
+			},
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+		flow := testFlowSnapshot(101)
+		eng.Handle(InspectionEvent{View: ViewFlowCreated, Flow: flow})
+		runWithin("close-in-alert", func() {
+			res := eng.Handle(InspectionEvent{View: ViewNormalizedPacket, Timestamp: time.Unix(1, 0), Flow: flow, Packet: packet})
+			require.Len(t, res.Alerts, 1)
+			require.Empty(t, res.Diagnostics)
+		})
+		require.Equal(t, int32(1), callbacks.Load())
+		require.Equal(t, uint64(1), eng.Stats().Alerts)
+	})
+
+	t.Run("reload-in-alert", func(t *testing.T) {
+		var eng *StatefulEngine
+		var callbacks atomic.Int32
+		eng, err := NewStatefulEngine(rules, Config{
+			OnAlert: func(Alert) {
+				callbacks.Add(1)
+				require.NoError(t, eng.Reload(nil))
+			},
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+		flow := testFlowSnapshot(102)
+		eng.Handle(InspectionEvent{View: ViewFlowCreated, Flow: flow})
+		runWithin("reload-in-alert", func() {
+			res := eng.Handle(InspectionEvent{View: ViewNormalizedPacket, Timestamp: time.Unix(1, 0), Flow: flow, Packet: packet})
+			require.Len(t, res.Alerts, 1)
+		})
+		require.Equal(t, int32(1), callbacks.Load())
+		require.Equal(t, uint64(1), eng.Stats().Alerts)
+		require.Equal(t, uint64(1), eng.Stats().Prefilter.Reloads)
+		require.Zero(t, eng.Stats().Prefilter.ActiveRules)
+	})
+
+	t.Run("retire-in-diagnostic", func(t *testing.T) {
+		var eng *StatefulEngine
+		var callbacks atomic.Int32
+		flow := testFlowSnapshot(103)
+		eng, err := NewStatefulEngine(rules, Config{
+			OnDiagnostic: func(Diagnostic) {
+				callbacks.Add(1)
+				eng.Handle(InspectionEvent{View: ViewFlowClosed, Flow: flow})
+			},
+		})
+		require.NoError(t, err)
+		defer eng.Close()
+		eng.Handle(InspectionEvent{View: ViewFlowCreated, Flow: flow})
+		runWithin("retire-in-diagnostic", func() {
+			res := eng.Handle(InspectionEvent{View: ViewStream, Direction: 2, Flow: flow})
+			require.Len(t, res.Diagnostics, 1)
+			require.Equal(t, "invalid-direction", res.Diagnostics[0].Kind)
+		})
+		require.Equal(t, int32(1), callbacks.Load())
+		require.Equal(t, uint64(1), eng.Stats().Diagnostics)
+		require.Zero(t, eng.Stats().ActiveFlows)
+	})
+}
+
+func TestUDPFlowCapacityExhaustionFailsClosed(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert udp any any -> any any (dsize:>0; sid:9915101; rev:1;)
+alert udp any any -> any any (flow:established; dsize:>0; sid:9915102; rev:1;)
+alert udp any any -> any any (flow:to_client; dsize:>0; sid:9915103; rev:1;)
+`)
+	require.NoError(t, err)
+	var mu sync.Mutex
+	var alertSIDs []int
+	var diagKinds []string
+	eng, err := NewStatefulEngine(rules, Config{
+		MaxFlows: 1,
+		OnAlert: func(a Alert) {
+			mu.Lock()
+			alertSIDs = append(alertSIDs, a.Rule.Sid)
+			mu.Unlock()
+		},
+		OnDiagnostic: func(d Diagnostic) {
+			mu.Lock()
+			diagKinds = append(diagKinds, d.Kind)
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	// Fill the single flow table slot before feeding a UDP packet.
+	eng.Handle(InspectionEvent{View: ViewFlowCreated, Flow: testFlowSnapshot(1)})
+	raw := serializeUDP(t, "192.0.2.50", "192.0.2.51", 45000, 4545, gopacket.Payload([]byte("PRESSURE-CONTROL")))
+	pkt := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
+	res := eng.Handle(InspectionEvent{
+		View:       ViewNormalizedPacket,
+		Timestamp:  time.Unix(1, 0),
+		Packet:     pkt,
+		References: []pcaputil.PacketReference{packetRef(1)},
+	})
+	require.Len(t, res.Alerts, 1)
+	require.Equal(t, 9915101, res.Alerts[0].Rule.Sid)
+	require.Len(t, res.Diagnostics, 1)
+	require.Equal(t, "flow-unavailable", res.Diagnostics[0].Kind)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []int{9915101}, alertSIDs)
+	require.Equal(t, []string{"flow-unavailable"}, diagKinds)
+	require.Equal(t, uint64(1), eng.Stats().Alerts)
+}
+
+func TestCoalescedAndSplitHTTPTransactions(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert http any any -> any any (flow:established,to_server; http.uri; content:"/ready-a"; startswith; bsize:8; sid:9915001; rev:1;)
+alert http any any -> any any (flow:established,to_server; http.uri; content:"/ready-b"; startswith; bsize:8; sid:9915002; rev:1;)
+alert http any any -> any any (flow:established,to_server; http.method; content:"GET"; bsize:3; sid:9915003; rev:1;)
+alert http any any -> any any (flow:established,to_client; http.stat_code; content:"200"; bsize:3; sid:9915004; rev:1;)
+alert http any any -> any any (flow:established,to_client; http.stat_code; content:"204"; bsize:3; sid:9915005; rev:1;)
+alert http any any -> any any (flow:established,to_server; http.user_agent; content:!"DifferentClient"; sid:9915006; rev:1;)
+alert tcp any any -> any any (flow:established,to_server,only_stream; content:"Host: example.test"; sid:9915090; rev:1;)
+`)
+	require.NoError(t, err)
+
+	req1 := []byte("GET /ready-a HTTP/1.1\r\nHost: example.test\r\nUser-Agent: AuditClient\r\n\r\n")
+	req2 := []byte("GET /ready-b HTTP/1.1\r\nHost: example.test\r\n\r\n")
+	resp1 := []byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+	resp2 := []byte("HTTP/1.1 204 No Content\r\n\r\n")
+
+	for _, disablePrefilter := range []bool{false, true} {
+		for _, split := range []bool{false, true} {
+			name := "coalesced"
+			if split {
+				name = "split-coalesced"
+			}
+			if disablePrefilter {
+				name += "-linear"
+			} else {
+				name += "-prefilter"
+			}
+			t.Run(name, func(t *testing.T) {
+				var mu sync.Mutex
+				sidCounts := map[int]int{}
+				eng, err := NewStatefulEngine(rules, Config{
+					DisablePrefilter: disablePrefilter,
+					OnAlert: func(a Alert) {
+						mu.Lock()
+						sidCounts[a.Rule.Sid]++
+						mu.Unlock()
+					},
+				})
+				require.NoError(t, err)
+				defer eng.Close()
+
+				adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+				require.NoError(t, err)
+				analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+				require.NoError(t, err)
+
+				base := time.Unix(1700020000, 0)
+				cSeq, sSeq := uint32(11), uint32(21)
+				feedTCP(t, analyzer, base, 45000, 8080, 10, 0, "syn", nil)
+				feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 45000, 20, 11, "syn,ack", nil)
+				feedTCP(t, analyzer, base.Add(2*time.Millisecond), 45000, 8080, 11, 21, "ack", nil)
+
+				if split {
+					part1 := req1[:21]
+					part2 := append(append([]byte(nil), req1[21:]...), req2...)
+					feedTCP(t, analyzer, base.Add(3*time.Millisecond), 45000, 8080, cSeq, sSeq, "ack,psh", part1)
+					cSeq += uint32(len(part1))
+					feedTCP(t, analyzer, base.Add(4*time.Millisecond), 45000, 8080, cSeq, sSeq, "ack,psh", part2)
+					cSeq += uint32(len(part2))
+
+					rPart1 := resp1[:12]
+					rPart2 := append(append([]byte(nil), resp1[12:]...), resp2...)
+					feedTCP(t, analyzer, base.Add(5*time.Millisecond), 8080, 45000, sSeq, cSeq, "ack,psh", rPart1)
+					sSeq += uint32(len(rPart1))
+					feedTCP(t, analyzer, base.Add(6*time.Millisecond), 8080, 45000, sSeq, cSeq, "ack,psh", rPart2)
+					sSeq += uint32(len(rPart2))
+				} else {
+					reqs := append(append([]byte(nil), req1...), req2...)
+					feedTCP(t, analyzer, base.Add(3*time.Millisecond), 45000, 8080, cSeq, sSeq, "ack,psh", reqs)
+					cSeq += uint32(len(reqs))
+					resps := append(append([]byte(nil), resp1...), resp2...)
+					feedTCP(t, analyzer, base.Add(4*time.Millisecond), 8080, 45000, sSeq, cSeq, "ack,psh", resps)
+					sSeq += uint32(len(resps))
+				}
+				feedTCP(t, analyzer, base.Add(7*time.Millisecond), 45000, 8080, cSeq, sSeq, "fin,ack", nil)
+				require.NoError(t, analyzer.Close())
+
+				mu.Lock()
+				defer mu.Unlock()
+				expected := map[int]int{
+					9915001: 1,
+					9915002: 1,
+					9915003: 2,
+					9915004: 1,
+					9915005: 1,
+					9915006: 1,
+					9915090: 1,
+				}
+				require.Equal(t, expected, sidCounts)
+			})
+		}
+	}
+}
+
+func TestConcurrentLifecycleReloadAndCloseRace(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`alert tcp-pkt any any -> any any (sid:9915100; rev:1;)`)
+	require.NoError(t, err)
+	packet := buildTCPPacketForBenchmark(t)
+	var matches atomic.Uint64
+
+	for round := 0; round < 16; round++ {
+		eng, err := NewStatefulEngine(rules, Config{
+			OnAlert: func(Alert) { matches.Add(1) },
+		})
+		require.NoError(t, err)
+		var group sync.WaitGroup
+		for n := 0; n < 4; n++ {
+			group.Add(1)
+			go func(generation uint64) {
+				defer group.Done()
+				f := testFlowSnapshot(generation)
+				eng.Handle(InspectionEvent{View: ViewFlowCreated, Flow: f})
+				for j := 0; j < 32; j++ {
+					r := eng.Handle(InspectionEvent{View: ViewNormalizedPacket, Flow: f, Packet: packet})
+					require.Len(t, r.Alerts, 1)
+					require.Empty(t, r.Diagnostics)
+				}
+				eng.Handle(InspectionEvent{View: ViewFlowClosed, Flow: f})
+			}(uint64(n + 1))
+		}
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for j := 0; j < 4; j++ {
+				require.NoError(t, eng.Reload(rules))
+			}
+		}()
+		group.Wait()
+		require.Zero(t, eng.Stats().ActiveFlows)
+		require.NoError(t, eng.Close())
+	}
+	require.Equal(t, uint64(16*4*32), matches.Load())
 }
