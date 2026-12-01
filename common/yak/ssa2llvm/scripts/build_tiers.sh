@@ -41,6 +41,17 @@ for tier in ${TIER_LIST}; do
     bash "${SCRIPT_DIR}/build_yaklib.sh"
 done
 
+# Every rung must ship an archive: the compiler falls back to the next larger
+# tier only when the wanted one is missing, so a silently absent tier would
+# turn into a wrong-archive link instead of a build error.
+for tier in ${TIER_LIST}; do
+  archive="${OUT_DIR}/${tier}/libyak.a"
+  if [ ! -s "${archive}" ]; then
+    echo "[tiers] ERROR: tier '${tier}' produced no ${archive}" >&2
+    exit 1
+  fi
+done
+
 echo "[tiers] ladder built in ${OUT_DIR}:"
 for tier in ${TIER_LIST}; do
   printf '[tiers]   %-6s %s\n' "${tier}" "$(du -h "${OUT_DIR}/${tier}/libyak.a" | cut -f1)"

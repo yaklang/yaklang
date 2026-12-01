@@ -22,45 +22,34 @@ CI 默认不运行这组测试。手动触发 `ssa2llvm-test` 时把输入 `yak_
 | `sort` | 已验证 | 5 元素比较网络，标量排序，输出 `-2 1 3 5 5` |
 | `fibonacci` | 已验证 | 递归与迭代分别计算 0、1、10 的结果 |
 | `postfix` | 已验证 | 标量槽位作栈计算 `8 3 - 4 +`，输出 `9`，检查减法的操作数顺序 |
-| `binary_search` | 跳过 | 循环内用计算下标读切片，原生程序报 index out of range |
-| `reverse_words` | 跳过 | Split 加降序循环加嵌套 if，函数返回指针样数字 |
+| `binary_search` | 已验证 | 循环内用计算下标读切片，5 个探针输出 `0 4 3 -1 -1` |
+| `reverse_words` | 已验证 | `Split` 加降序循环加嵌套 `if` 累加字符串，保留 UTF-8 |
+| `loop_slice_write` | 已验证 | 循环体内写切片元素，循环外读到最后一次写入 |
+| `append_loop` | 已验证 | 循环内 `append` 重新赋值，`len` 与元素读一致 |
+| `nested_index` | 已验证 | 嵌套循环用内层下标读外层切片 |
+| `string_accum` | 已验证 | 循环携带字符串累加器，空串判断与拼接正确 |
 
-跳过的用例保留源码和预期输出。编译器修好后把 `skip` 字段删掉即可启用。
+后 4 个用例是修复回归的固定 fixtures，不是新的算法题。
 
-## 当前无法编译的写法
+## 已修复的误编译
 
-以下现象在 2026-12-01 用 `core` 层逐条复现。它们决定算法用例的形状，也说明为什么排序和栈没有使用切片。
+2026-12-01 之前，下列写法能编译通过但产出错误结果。修复后每个形态都有对应的测试或 fixture。
 
-1. 循环体内对切片元素赋值被丢弃。
+1. `values[mid]` 的读被提到函数入口。前端把参数成员建在入口块，编译器只在首次使用时替它发一次字段读，循环体随后反复重载该槽。
 
-   ```yak
-   a = [1, 2, 3]
-   for i = 0; i < 2; i++ { a[0] = 9 }
-   println(a[0])   // 输出 1
-   ```
+   修复：键在入口块之外定义时，参数成员读在每次使用处重新求值。
 
-2. `append` 重新赋值切片后，循环外读到旧底层数组。
+2. 循环内 `a[0] = 9` 的写丢失，循环外读到旧元素。
 
-   ```yak
-   a = [1, 2, 3]
-   for i = 0; i < 2; i++ { b = [4, 5]; a = b }
-   println(len(a)) // 2
-   println(a[0])   // 1
-   ```
+   修复：成员 phi 不再按它的合并边求值，改为在使用处从容器读字段。容器由循环体里的 `set_field` 更新。
 
-3. 嵌套循环内用内层下标读切片越过边界。
+3. 循环内 `append` 重新赋值后，循环外读元素用旧底层数组，或报 index out of range。
 
-   ```yak
-   a = [5, -2, 3]
-   for r = 0; r < 2; r++ {
-       for k = 0; k < 3; k++ { println(a[k]) }
-   }
-   // panic: index "3" out of range
-   ```
+   修复：成员读 phi 从循环携带的对象（最后一次 `append` 的结果）读字段。
 
-4. 循环内用计算下标读切片同样报越界，`binary_search` 即此形态。
+4. 循环携带字符串累加器的 `+` 被降成整数加法，`!=` 比较地址。
 
-5. 函数内 `line.Split` 加降序循环加嵌套 `if` 累加字符串，返回值为指针样数字，不是字符串。
+   修复：`+` 的任一侧在 SSA 上可能是字符串（含 phi 边）就选拼接；运行时相等比较对未打标签的字也识别 C 字符串。
 
 ## 工具支持矩阵
 
@@ -72,6 +61,7 @@ CI 默认不运行这组测试。手动触发 `ssa2llvm-test` 时把输入 `yak_
 | `core` | `codec.EncodeBase64` / `DecodeBase64`、`codec.EncodeToHex` / `DecodeHex` | 分别比较编码输出 `eWFr`、`79616b` 和解码后的 `yak` |
 | `core` | `codec.AESECBEncrypt` / `AESECBDecrypt` | 对公开测试输入比较 AES-128-ECB 密文，再检查解密明文；短密钥必须返回错误 |
 | `net` | `os.Getenv`、`poc.Post`、`poc.body`、`poc.header`、`poc.timeout`、`poc.noRedirect`、`poc.save`、`poc.GetStatusCodeFromResponse`、`poc.GetHTTPPacketBody` | Go 服务核对方法、路径、请求头；Yak 从真实回包读取 201 和服务端回显的请求体 |
+| `staticanalyze` | `pcapx.OpenPcapFile`、`pcapx.CompileDisplayFilter` 等被动读取接口 | 模块已注册到 `staticanalyze` 层；本组未跑离线抓包 fixture，见下节 |
 
 AES 使用 PKCS#7 填充和固定测试密钥。只做加解密接口的回归测试。可独立核对密文：
 
@@ -80,13 +70,24 @@ printf %s yak | openssl enc -aes-128-ecb -K 30313233343536373839616263646566 | o
 # 3b 84 a2 fd 51 a2 b4 3c a3 ae ef e2 8c 1d 03 90
 ```
 
-### 为什么不打开网卡
+### pcapx 为什么在 staticanalyze 层
 
-解释器注册的模块是 `pcapx`，不是 `pcap`。标准 [AOT 层列表](../runtime/tiers/tiers.go) 不包含 `pcapx`，所以测试不调用 `pcapx.StartSniff`。是否具有本机抓包权限与模块是否被打包是两个问题。
+`pcapx` 是被动读取与离线分析（`OpenPcapFile`、显示过滤器、协议解码），不需要项目数据库。但它的实现经 `common/bin-parser` 调用 Java 类解析器和 netstack 嗅探器。把 `pcapx` 放进 `net` 层，每个只用 `http`/`poc` 的脚本的归档都会带上 Java 前端。因此 `pcapx` 与 `bin`、`netstack`、`pcapdb` 一起放在 `staticanalyze` 层。
 
 ```sh
 go run ./common/yak/ssa2llvm/cmd/tiers select pcapx
-# tiers: no runtime tier provides yaklib module(s) pcapx; tiers are core < net < staticanalyze
+# staticanalyze
 ```
 
-上面是层选择工具的错误，不是网卡权限错误。CI 的替代用例是 `http_post`：它验证回环发包和回包解析，不读取网卡流量。`pcapdb` 是 `staticanalyze` 层的另一模块；本组没有验证其文件导入或实时抓包接口。
+`pcapdb` 额外依赖项目数据库，同样只在 `staticanalyze` 层。本组未提交离线 pcap fixture：本地只构建了 `core` 层，`staticanalyze` 归档需在发布构建中生成。替代用例 `http_post` 验证回环发包和回包解析。
+
+## 层选择
+
+`runtime/tiers` 定义 `core < net < staticanalyze` 三层，每层是一个独立构建的 `libyak.a`。`scripts/build_tiers.sh` 逐层构建，任一层缺少归档就报错退出。
+
+链接用哪一层由编译产物决定。编译器先按 SSA 依赖表选最小的覆盖层；生成目标文件后再读它引用的 `yak_register_module_*` 符号，把目标文件声明的模块并入选择。磁盘上缺目标层时按 `core < net < staticanalyze` 向后回退，只增大二进制，不改正确性。链接前还会核对目标文件请求的每个模块都在归档中，缺失时报模块名，而不是让 lld 崩溃。
+
+```sh
+go run ./common/yak/ssa2llvm/cmd/tiers list
+# core net staticanalyze
+```
