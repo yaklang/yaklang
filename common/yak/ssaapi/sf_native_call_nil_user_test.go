@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -159,4 +160,26 @@ func TestExtendsByResolvesDollarPrefixedSymbol(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, sfvm.ValuesOf(childValue), got)
+}
+
+// TestFilenameByContentSkipsNilEditor covers the second nil guard in the
+// handler: a range without an editor used to be logged and then dereferenced.
+func TestFilenameByContentSkipsNilEditor(t *testing.T) {
+	prog := NewProgram(ssa.NewProgram(nil, ssa.ProgramCacheMemory, ssa.Application, nil, "", 0), nil)
+	node := ssa.NewConst("example")
+	node.SetProgram(prog.Program)
+	node.SetRange(memedit.NewRange(memedit.NewPosition(1, 0), memedit.NewPosition(1, 1)))
+	value, err := prog.NewValue(node)
+	require.NoError(t, err)
+	require.Nil(t, value.GetRange().GetEditor())
+
+	frame := sfvm.NewSFFrame(nil, "", nil)
+	frame.Flush()
+	call, err := sfvm.GetNativeCall(NativeCall_GetFilenameByContent)
+	require.NoError(t, err)
+
+	ok, got, err := call(sfvm.ValuesOf(value), frame, nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Empty(t, got)
 }
