@@ -701,8 +701,8 @@ func fetchId(i any) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	if result.GetId() > 0 {
-		return result.GetId(), true
+	if id := result.GetId(); id > 0 {
+		return id, true
 	}
 	return 0, false
 }

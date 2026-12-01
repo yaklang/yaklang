@@ -349,9 +349,20 @@ func (v Values) FileFilter(path string, mode string, rule1 map[string]string, ru
 	})
 }
 
-type instructionKey struct {
-	id      int64
-	program string
+// InstructionKey identifies an SSA instruction within its program or overlay layer.
+type InstructionKey struct {
+	ID      int64
+	Program string
+}
+
+// InstructionKeyOf returns the identity used by SSA intersection and dataflow filters.
+func InstructionKeyOf(value ValueOperator) (InstructionKey, bool) {
+	if !utils.IsNil(value) {
+		if id, ok := fetchId(value); ok {
+			return scopedInstructionID(value, id), true
+		}
+	}
+	return InstructionKey{}, false
 }
 
 func programNameOf(value ValueOperator) string {
@@ -361,8 +372,8 @@ func programNameOf(value ValueOperator) string {
 	return ""
 }
 
-func scopedInstructionID(value ValueOperator, id int64) instructionKey {
-	return instructionKey{id: id, program: programNameOf(value)}
+func scopedInstructionID(value ValueOperator, id int64) InstructionKey {
+	return InstructionKey{ID: id, Program: programNameOf(value)}
 }
 
 // dedupKey is the key type used by the value-set dedup maps (MergeValues /

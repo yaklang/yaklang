@@ -39,8 +39,9 @@ type SFFrameResult struct {
 	//
 	// MergeByResultLocked clears it, so a set never outlives the symbol state
 	// it was built from.
-	symbolIDMu    sync.Mutex
-	symbolIDCache map[string]map[int64]struct{}
+	symbolIDMu     sync.Mutex
+	symbolIDCache  symbolSets[int64]
+	symbolKeyCache symbolSets[InstructionKey]
 }
 
 // GetOrBuildSymbolIDs returns the cached id set for name, building it with
@@ -52,17 +53,46 @@ func (s *SFFrameResult) GetOrBuildSymbolIDs(name string, build func() map[int64]
 	}
 	s.symbolIDMu.Lock()
 	defer s.symbolIDMu.Unlock()
-	if ids, ok := s.symbolIDCache[name]; ok {
+	return s.symbolIDCache.getOrBuild(name, build)
+}
+
+// SymbolInstructionKeys returns the program-scoped instruction IDs bound to name.
+// Callers share the read-only set until the frame merges new symbol values.
+func (s *SFFrameResult) SymbolInstructionKeys(name string) map[InstructionKey]struct{} {
+	if s == nil || s.SymbolTable == nil || name == "" {
+		return nil
+	}
+	s.symbolIDMu.Lock()
+	defer s.symbolIDMu.Unlock()
+	return s.symbolKeyCache.getOrBuild(name, func() map[InstructionKey]struct{} {
+		values, _ := s.SymbolTable.Get(name)
+		if len(values) == 0 {
+			return nil
+		}
+		keys := make(map[InstructionKey]struct{}, len(values))
+		for _, value := range values {
+			if key, ok := InstructionKeyOf(value); ok {
+				keys[key] = struct{}{}
+			}
+		}
+		return keys
+	})
+}
+
+type symbolSets[K comparable] map[string]map[K]struct{}
+
+func (sets *symbolSets[K]) getOrBuild(name string, build func() map[K]struct{}) map[K]struct{} {
+	if ids, ok := (*sets)[name]; ok {
 		return ids
 	}
 	ids := build()
 	if len(ids) == 0 {
 		return nil
 	}
-	if s.symbolIDCache == nil {
-		s.symbolIDCache = make(map[string]map[int64]struct{}, 4)
+	if *sets == nil {
+		*sets = make(symbolSets[K], 4)
 	}
-	s.symbolIDCache[name] = ids
+	(*sets)[name] = ids
 	return ids
 }
 
@@ -73,6 +103,7 @@ func (s *SFFrameResult) ClearSymbolIDs() {
 	}
 	s.symbolIDMu.Lock()
 	s.symbolIDCache = nil
+	s.symbolKeyCache = nil
 	s.symbolIDMu.Unlock()
 }
 
