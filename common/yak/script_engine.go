@@ -20,6 +20,7 @@ import (
 	"github.com/yaklang/yaklang/common/netstack_exports"
 	"github.com/yaklang/yaklang/common/tcpmitm"
 	"github.com/yaklang/yaklang/common/utils/netutil"
+	"github.com/yaklang/yaklang/common/vpn"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/rag"
@@ -425,6 +426,7 @@ func initYaklangLib() {
 
 	// netstack (TUN device and network stack VM)
 	yaklang.Import("netstack", netstack_exports.Exports)
+	yaklang.Import("vpn", vpn.Exports)
 
 	// tcpmitm (TCP MITM framework for hijacking and inspecting TCP connections)
 	yaklang.Import("tcpmitm", tcpmitm.Exports)
