@@ -17,7 +17,9 @@ import (
 )
 
 func TestBuiltinRuleUpgradeMetadata(t *testing.T) {
-	hash, err := SyntaxFlowRuleHash()
+	// Release clients compare this generated content hash. The gzip monitor's
+	// runtime hash identifies the archive bytes, including packaging metadata.
+	hash, err := filesys.CreateLocalFSHash("buildin", filesys.WithIncludeExts(".sf"))
 	require.NoError(t, err)
 	require.Equal(t, hash, consts.ExistedSyntaxFlowEmbedFSHash, "installed clients use this hash to detect updates")
 
