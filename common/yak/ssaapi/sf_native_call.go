@@ -431,7 +431,7 @@ func init() {
 		 */
 		var result []sfvm.ValueOperator
 		var extends []*ssa.Blueprint
-		name := params.GetString(0)
+		name := strings.TrimPrefix(params.GetString(0), "$")
 		val, ok := frame.GetSymbolByName(name)
 		if !ok {
 			return false, nil, utils.Errorf("can't find symbol %s", name)
