@@ -46,12 +46,21 @@ func endpoint(value string) (host, port string, err error) {
 }
 
 func (n *Network) register(name, address, proto string, wg, psk, cert [32]byte) error {
-	if name == "" || len(name) > 128 || strings.ContainsAny(name, "\x00\r\n") {
-		return errors.New("invalid peer name")
-	}
-	addr, err := n.address(address)
-	if err != nil {
+	if address != "" {
+		addr, err := n.address(address)
+		if err != nil {
+			return err
+		}
+		_, err = n.registerAddr(name, &addr, proto, wg, psk, cert)
 		return err
+	}
+	_, err := n.registerAddr(name, nil, proto, wg, psk, cert)
+	return err
+}
+
+func (n *Network) registerAddr(name string, requested *netip.Addr, proto string, wg, psk, cert [32]byte) (PeerInfo, error) {
+	if name == "" || len(name) > 128 || strings.ContainsAny(name, "\x00\r\n") {
+		return PeerInfo{}, errors.New("invalid peer name")
 	}
 	s := n.server
 	s.mu.Lock()
@@ -59,27 +68,64 @@ func (n *Network) register(name, address, proto string, wg, psk, cert [32]byte) 
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if s.ctx.Err() != nil {
-		return net.ErrClosed
+		return PeerInfo{}, net.ErrClosed
 	}
-	if n.nodes[addr] != nil || n.peers[addr] != nil {
-		return fmt.Errorf("address %s is already assigned", addr)
+	var addr netip.Addr
+	var err error
+	if requested != nil {
+		addr = *requested
+		if n.nodes[addr] != nil || n.peers[addr] != nil {
+			return PeerInfo{}, fmt.Errorf("address %s is already assigned", addr)
+		}
+	} else {
+		addr, err = n.nextFreeAddressLocked()
+		if err != nil {
+			return PeerInfo{}, err
+		}
 	}
-	p := &peer{info: PeerInfo{name, n.name, proto, addr}, network: n, wgPublic: wg, psk: psk, certID: cert, conns: make(map[*peerConn]struct{})}
+	info := PeerInfo{Name: name, Network: n.name, Protocol: proto, Address: addr}
+	p := &peer{info: info, network: n, wgPublic: wg, psk: psk, certID: cert, conns: make(map[*peerConn]struct{})}
 	switch proto {
 	case "wireguard":
 		if wg == ([32]byte{}) || s.wgPeers[wg] != nil {
-			return errors.New("invalid or already registered WireGuard peer key")
+			return PeerInfo{}, errors.New("invalid or already registered WireGuard peer key")
 		}
 		s.wgPeers[wg] = p
 	case "openvpn":
 		if s.certPeers[cert] != nil {
-			return errors.New("OpenVPN certificate is already registered")
+			return PeerInfo{}, errors.New("OpenVPN certificate is already registered")
 		}
 		s.certPeers[cert] = p
 	}
 	p.ctx, p.cancel = context.WithCancel(s.ctx)
 	n.peers[addr] = p
-	return nil
+	return info, nil
+}
+
+func (n *Network) nextFreeAddressLocked() (netip.Addr, error) {
+	base := n.prefix.Addr().Next()
+	cur := n.nextAddr
+	if !cur.IsValid() || !n.prefix.Contains(cur) || cur == n.prefix.Addr() || !n.prefix.Contains(cur.Next()) {
+		cur = base
+	}
+	start := cur
+	for {
+		if cur.IsGlobalUnicast() && cur != n.prefix.Addr() && n.prefix.Contains(cur.Next()) && n.nodes[cur] == nil && n.peers[cur] == nil {
+			next := cur.Next()
+			if !next.IsValid() || !n.prefix.Contains(next) || !n.prefix.Contains(next.Next()) {
+				next = base
+			}
+			n.nextAddr = next
+			return cur, nil
+		}
+		cur = cur.Next()
+		if !cur.IsValid() || !n.prefix.Contains(cur) || !n.prefix.Contains(cur.Next()) {
+			cur = base
+		}
+		if cur == start {
+			return netip.Addr{}, fmt.Errorf("no free IPv4 addresses remaining in %s", n.prefix)
+		}
+	}
 }
 
 // WireGuardPublicKey identifies the server in a client configuration.
@@ -108,19 +154,35 @@ func (n *Network) AddWireGuardPeer(name, address, publicKey string, presharedKey
 
 // IssueWireGuard returns a complete wg-quick client configuration.
 func (n *Network) IssueWireGuard(name, address, remote string) (string, error) {
-	if _, _, err := endpoint(remote); err != nil {
-		return "", err
-	}
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	addr, err := n.address(address)
 	if err != nil {
 		return "", err
 	}
+	_, profile, err := n.issueWireGuardWithAddr(name, &addr, remote)
+	return profile, err
+}
+
+// IssueWireGuardAuto automatically allocates an unused virtual IPv4 address in
+// the network and returns the assigned PeerInfo alongside a wg-quick config.
+func (n *Network) IssueWireGuardAuto(name, remote string) (PeerInfo, string, error) {
+	return n.issueWireGuardWithAddr(name, nil, remote)
+}
+
+func (n *Network) issueWireGuardWithAddr(name string, addr *netip.Addr, remote string) (PeerInfo, string, error) {
+	if _, _, err := endpoint(remote); err != nil {
+		return PeerInfo{}, "", err
+	}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return PeerInfo{}, "", err
+	}
 	var psk [32]byte
 	if _, err = rand.Read(psk[:]); err != nil {
-		return "", err
+		return PeerInfo{}, "", err
 	}
-	if err = n.register(name, address, "wireguard", [32]byte(key.PublicKey().Bytes()), psk, [32]byte{}); err != nil {
-		return "", err
+	info, err := n.registerAddr(name, addr, "wireguard", [32]byte(key.PublicKey().Bytes()), psk, [32]byte{})
+	if err != nil {
+		return PeerInfo{}, "", err
 	}
 	encode := base64.StdEncoding.EncodeToString
 	const profile = `[Interface]
@@ -135,7 +197,7 @@ AllowedIPs = %s
 Endpoint = %s
 PersistentKeepalive = 25
 `
-	return fmt.Sprintf(profile, encode(key.Bytes()), address, tunnelMTU, encode(n.server.wgKey.PublicKey().Bytes()), encode(psk[:]), n.prefix, remote), nil
+	return info, fmt.Sprintf(profile, encode(key.Bytes()), info.Address, tunnelMTU, encode(n.server.wgKey.PublicKey().Bytes()), encode(psk[:]), n.prefix, remote), nil
 }
 
 // LoadWireGuardProfile enrolls the client from a single-peer wg-quick profile.
@@ -216,18 +278,34 @@ func (n *Network) LoadWireGuardProfile(name, profile string) error {
 
 // IssueOpenVPN returns an inline, certificate-authenticated UDP/TUN profile.
 func (n *Network) IssueOpenVPN(name, address, remote string) (string, error) {
-	host, port, err := endpoint(remote)
+	addr, err := n.address(address)
 	if err != nil {
 		return "", err
+	}
+	_, profile, err := n.issueOpenVPNWithAddr(name, &addr, remote)
+	return profile, err
+}
+
+// IssueOpenVPNAuto automatically allocates an unused virtual IPv4 address in
+// the network and returns the assigned PeerInfo alongside an inline .ovpn profile.
+func (n *Network) IssueOpenVPNAuto(name, remote string) (PeerInfo, string, error) {
+	return n.issueOpenVPNWithAddr(name, nil, remote)
+}
+
+func (n *Network) issueOpenVPNWithAddr(name string, addr *netip.Addr, remote string) (PeerInfo, string, error) {
+	host, port, err := endpoint(remote)
+	if err != nil {
+		return PeerInfo{}, "", err
 	}
 	s := n.server
 	cert, key, err := issueCertificate(name, x509.ExtKeyUsageClientAuth, s.ca, s.caKey)
 	if err != nil {
-		return "", err
+		return PeerInfo{}, "", err
 	}
 	block, _ := pem.Decode([]byte(cert))
-	if err = n.register(name, address, "openvpn", [32]byte{}, [32]byte{}, sha256.Sum256(block.Bytes)); err != nil {
-		return "", err
+	info, err := n.registerAddr(name, addr, "openvpn", [32]byte{}, [32]byte{}, sha256.Sum256(block.Bytes))
+	if err != nil {
+		return PeerInfo{}, "", err
 	}
 	const profile = `client
 dev tun
@@ -246,7 +324,7 @@ tun-mtu %d
 <key>
 %s</key>
 `
-	return fmt.Sprintf(profile, host, port, s.serverName(), tunnelMTU, s.identity.CA, cert, key), nil
+	return info, fmt.Sprintf(profile, host, port, s.serverName(), tunnelMTU, s.identity.CA, cert, key), nil
 }
 
 func (s *Server) serverName() string {
@@ -298,6 +376,7 @@ func (n *Network) RevokePeer(name string) bool {
 	n.mu.Lock()
 	var connections []*peerConn
 	var retired []*peer
+	var snaps []PeerInfo
 	found := false
 	for addr, p := range n.peers {
 		if p.info.Name != name {
@@ -308,6 +387,9 @@ func (n *Network) RevokePeer(name string) bool {
 		p.revoked = true
 		p.cancel()
 		retired = append(retired, p)
+		snap := p.info
+		snap.RemoteEndpoint = p.remote
+		snaps = append(snaps, snap)
 		p.tunnel = nil
 		for c := range p.conns {
 			connections = append(connections, c)
@@ -330,6 +412,9 @@ func (n *Network) RevokePeer(name string) bool {
 	}
 	for _, c := range connections {
 		c.Close()
+	}
+	for _, snap := range snaps {
+		s.emitPeerEvent(PeerEvent{Kind: PeerEventRevoked, Peer: snap})
 	}
 	return found
 }

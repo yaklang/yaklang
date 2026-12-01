@@ -62,7 +62,7 @@ func joinMemoryPeer(t *testing.T, n *Network, name string) (*netstackvm.NetworkV
 	}
 	client.PacketEndpoint().SetMTU(tunnelMTU)
 	link := &tunnel{send: func(b []byte) { inject(client, b) }}
-	if !p.attach(link) {
+	if !p.attach(link, netip.AddrPort{}) {
 		t.Fatal("grant not active")
 	}
 	done := make(chan struct{})

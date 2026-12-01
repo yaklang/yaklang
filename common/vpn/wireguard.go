@@ -320,7 +320,7 @@ func (r *wgReceiver) transport(msg []byte, addr netip.AddrPort) {
 		return
 	}
 	if !k.confirmed {
-		if r.latest[k.peer] != k || !k.peer.attach(k.link) {
+		if r.latest[k.peer] != k || !k.peer.attach(k.link, addr) {
 			return
 		}
 		k.confirmed = true
@@ -338,6 +338,7 @@ func (r *wgReceiver) transport(msg []byte, addr netip.AddrPort) {
 		k.lastData = time.Now()
 	}
 	k.mu.Unlock()
+	k.peer.updateRemote(addr)
 	if active := r.current[k.peer]; len(data) > 0 && active != nil {
 		k.peer.receive(active.link, data)
 	}

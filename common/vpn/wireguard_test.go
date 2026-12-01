@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -175,5 +177,143 @@ func TestWireGuardHandshakeRekeyReplay(t *testing.T) {
 		if _, e = socket.Read(buf[:]); e == nil {
 			t.Fatal("accepted a replay")
 		}
+	}
+}
+
+func TestPeerRemoteEndpointEventsAndAutoIssue(t *testing.T) {
+	s := newTestServer(t)
+	var mu sync.Mutex
+	var events []PeerEvent
+	s.OnPeerEvent(func(ev PeerEvent) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	})
+	n, err := s.NewNetwork("corp", "10.77.0.0/29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := testNode(t, n, "host", "10.77.0.2")
+	var peerFromConn PeerInfo
+	_, err = node.HandleTCP(80, func(_ context.Context, p PeerInfo, c net.Conn) {
+		if got, ok := PeerOf(c); ok {
+			mu.Lock()
+			peerFromConn = got
+			mu.Unlock()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p1, conf1, err := n.IssueWireGuardAuto("tok-1", "127.0.0.1:51820")
+	if err != nil || !strings.Contains(conf1, p1.Address.String()+"/32") {
+		t.Fatalf("IssueWireGuardAuto p1: info=%+v err=%v", p1, err)
+	}
+	p2, ovpn2, err := n.IssueOpenVPNAuto("tok-2", "127.0.0.1:1194")
+	if err != nil || p2.Address == p1.Address || !strings.Contains(ovpn2, "<ca>") {
+		t.Fatalf("IssueOpenVPNAuto p2: info=%+v err=%v", p2, err)
+	}
+	if n.Peers() == nil || len(n.Peers()) != 2 {
+		t.Fatalf("expected 2 peers, got %d", len(n.Peers()))
+	}
+
+	// Verify real WireGuard UDP handshake populates PeerInfo.RemoteEndpoint & fires PeerEventTunnelUp/TargetProbe.
+	if err = s.Start(context.Background(), "127.0.0.1:0", "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	addr, _ := s.Endpoints()
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var psk [32]byte
+	if _, err = rand.Read(psk[:]); err != nil {
+		t.Fatal(err)
+	}
+	enc := base64.StdEncoding.EncodeToString
+	if err = n.AddWireGuardPeer("real-peer", "10.77.0.5", enc(key.PublicKey().Bytes()), enc(psk[:])); err != nil {
+		t.Fatal(err)
+	}
+	c := wgInitiator{key: key, psk: psk, server: [32]byte(s.wgKey.PublicKey().Bytes())}
+	sock, err := net.Dial("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	sock.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err = sock.Write(c.initiate(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	var rbuf [2048]byte
+	nread, err := sock.Read(rbuf[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, tx, _ := c.response(t, rbuf[:nread])
+	echo := func(ctr uint64, src, dst string) []byte {
+		raw := make([]byte, 36)
+		raw[0], raw[3], raw[8], raw[9] = 0x45, 36, 64, 1
+		copy(raw[12:], netip.MustParseAddr(src).AsSlice())
+		copy(raw[16:], netip.MustParseAddr(dst).AsSlice())
+		raw[20] = 8
+		copy(raw[28:], []byte("vpn ping"))
+		binary.BigEndian.PutUint16(raw[22:], checksum(raw[20:]))
+		binary.BigEndian.PutUint16(raw[10:], checksum(raw[:20]))
+		pkt := make([]byte, 16)
+		pkt[0] = 4
+		binary.LittleEndian.PutUint32(pkt[4:], index)
+		return append(pkt, wgcrypto.Seal(tx, nonce(ctr), raw, nil)...)
+	}
+	// Probe an unallocated IP 10.77.0.6 as well as allocated node 10.77.0.2.
+	if _, err = sock.Write(echo(0, "10.77.0.5", "10.77.0.6")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sock.Write(echo(1, "10.77.0.5", "10.77.0.2")); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until the unallocated-IP probe event is observed before revoking.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		ready := false
+		for _, ev := range events {
+			if ev.Peer.Name == "real-peer" && ev.Kind == PeerEventTargetProbe && ev.TargetAddr == netip.MustParseAddr("10.77.0.6") {
+				ready = true
+				break
+			}
+		}
+		mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !n.RevokePeer("real-peer") {
+		t.Fatal("expected RevokePeer true")
+	}
+	if !n.RevokePeer("tok-1") {
+		t.Fatal("expected tok-1 RevokePeer true")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	_ = peerFromConn
+	var sawUp, sawProbe, sawRevoked bool
+	for _, ev := range events {
+		if ev.Peer.Name == "real-peer" {
+			if ev.Kind == PeerEventTunnelUp && ev.Peer.RemoteEndpoint.IsValid() {
+				sawUp = true
+			}
+			if ev.Kind == PeerEventTargetProbe && ev.TargetAddr == netip.MustParseAddr("10.77.0.6") && ev.IPProtocol == 1 && ev.Peer.RemoteEndpoint.IsValid() {
+				sawProbe = true
+			}
+			if ev.Kind == PeerEventRevoked {
+				sawRevoked = true
+			}
+		}
+	}
+	if !sawUp || !sawProbe || !sawRevoked {
+		t.Fatalf("missing expected peer events: up=%v probe=%v revoked=%v events=%+v", sawUp, sawProbe, sawRevoked, events)
 	}
 }
