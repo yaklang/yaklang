@@ -872,6 +872,29 @@ func (y *YakitTable) Append(data ...interface{}) {
 }
 
 func MarshalYakitOutput(t interface{}) (string, string) {
+	if risk, ok := t.(*schema.Risk); ok {
+		if risk == nil {
+			return "", ""
+		}
+		output := risk.ToGRPCModel()
+		output.CreatedAt = time.Now().Unix()
+		output.UpdatedAt = output.CreatedAt
+		// The risk event wire format uses byte arrays for packet evidence.
+		raw, err := json.Marshal(struct {
+			*ypb.Risk
+			Request  []uint16 `json:"Request"`
+			Response []uint16 `json:"Response"`
+		}{
+			Risk:     output,
+			Request:  riskEventPacketBytes(output.Request),
+			Response: riskEventPacketBytes(output.Response),
+		})
+		if err != nil {
+			return "", ""
+		}
+		return "json-risk", string(raw)
+	}
+
 	raw, err := json.Marshal(t)
 	if err != nil {
 		return "", ""
@@ -882,25 +905,6 @@ func MarshalYakitOutput(t interface{}) (string, string) {
 		return "fingerprint", string(raw)
 	case *synscan.SynScanResult:
 		return "synscan-result", string(raw)
-	case *schema.Risk:
-		ret.CreatedAt = time.Now()
-		ret.UpdatedAt = time.Now()
-		output := ret.ToGRPCModel()
-		a, err := utils.ToMapParams(output)
-		if err != nil {
-			return "", ""
-		}
-		a["Request"] = funk.Map(output.Request, func(i byte) uint {
-			return uint(i)
-		}).([]uint)
-		a["Response"] = funk.Map(output.Response, func(i byte) uint {
-			return uint(i)
-		}).([]uint)
-		raw, err := json.Marshal(a)
-		if err != nil {
-			return "", ""
-		}
-		return "json-risk", string(raw)
 	case *schema.HTTPFlow:
 		return "json-httpflow", string(raw)
 	case *YakitTable:
@@ -936,6 +940,14 @@ func MarshalYakitOutput(t interface{}) (string, string) {
 	default:
 		return "json", string(raw)
 	}
+}
+
+func riskEventPacketBytes(packet []byte) []uint16 {
+	numbers := make([]uint16, len(packet))
+	for i, value := range packet {
+		numbers[i] = uint16(value)
+	}
+	return numbers
 }
 
 func NewPortFromMatchResult(f *fp.MatchResult) *schema.Port {
