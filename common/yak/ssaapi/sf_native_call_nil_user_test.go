@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -123,4 +125,38 @@ func TestSFNativeCallStillHandlesRealValues(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, res.GetValues("filenames"))
 	})
+}
+
+// TestExtendsByResolvesDollarPrefixedSymbol pins the documented a<extendsBy($b)>
+// form. The symbol table stores names without '$', so the parameter must be
+// stripped before lookup; otherwise the handler reports "can't find symbol".
+func TestExtendsByResolvesDollarPrefixedSymbol(t *testing.T) {
+	prog := NewProgram(ssa.NewProgram(nil, ssa.ProgramCacheMemory, ssa.Application, nil, "", 0), nil)
+	missing := &Value{ParentProgram: prog}
+	parent := ssa.NewBlueprint("Parent")
+	child := ssa.NewBlueprint("Child")
+	child.AddParentBlueprintRelationOnly(parent)
+	wrapBlueprint := func(bp *ssa.Blueprint) *Value {
+		bp.SetKind(ssa.BlueprintClass)
+		node := ssa.NewConst(bp.Name)
+		node.SetProgram(prog.Program)
+		node.SetTypeExact(bp)
+		value, err := prog.NewValue(node)
+		require.NoError(t, err)
+		return value
+	}
+	parentValue, childValue := wrapBlueprint(parent), wrapBlueprint(child)
+
+	frame := sfvm.NewSFFrame(nil, "", nil)
+	frame.Flush()
+	frame.GetSymbolTable().Set("parent", sfvm.ValuesOf(missing, parentValue))
+
+	params := sfvm.NewNativeCallActualParams(&sfvm.RecursiveConfigItem{Key: "0", Value: "$parent"})
+	call, err := sfvm.GetNativeCall(NativeCall_ExtendsBy)
+	require.NoError(t, err)
+
+	ok, got, err := call(sfvm.ValuesOf(missing, childValue), frame, params)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, sfvm.ValuesOf(childValue), got)
 }
