@@ -3,11 +3,13 @@ package test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/yakscripttools"
 	"github.com/yaklang/yaklang/common/schema"
@@ -75,6 +77,44 @@ func buildFindTestDir(t *testing.T) string {
 	write("sub/helper_test.go", "package sub\n")
 	write("sub2/data.json", "{}\n")
 	return root
+}
+
+func TestFindFile_PaginatesMatchingFiles(t *testing.T) {
+	tool := getFindFileTool(t)
+	root := buildFindTestDir(t)
+	for _, page := range []struct {
+		offset int
+		files  []string
+		more   bool
+	}{
+		{0, []string{filepath.Join(root, "main.go"), filepath.Join(root, "sub", "helper.go")}, true},
+		{1, []string{filepath.Join(root, "sub", "helper.go"), filepath.Join(root, "sub", "helper_test.go")}, false},
+		{2, []string{filepath.Join(root, "sub", "helper_test.go")}, false},
+	} {
+		result, err := tool.InvokeWithParams(aitool.InvokeParams{
+			"dir": root, "pattern": "*", "include-ext": ".go", "type": "f", "max": 2, "offset": page.offset,
+		})
+		require.NoError(t, err)
+		require.True(t, result.Success)
+		raw, err := json.Marshal(result.Data.(*aitool.ToolExecutionResult).Result)
+		require.NoError(t, err)
+		var got struct {
+			Files      []string `json:"files"`
+			HasMore    bool     `json:"has_more"`
+			NextOffset *int     `json:"next_offset"`
+			ScanError  string   `json:"scan_error"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &got))
+		require.Empty(t, got.ScanError)
+		require.Equal(t, page.files, got.Files)
+		require.Equal(t, page.more, got.HasMore)
+		if page.more {
+			require.NotNil(t, got.NextOffset)
+			require.Equal(t, page.offset+len(page.files), *got.NextOffset)
+		} else {
+			require.Nil(t, got.NextOffset)
+		}
+	}
 }
 
 // TestFindFile_GlobExactFilename verifies that glob mode with a plain filename like "go.mod"
