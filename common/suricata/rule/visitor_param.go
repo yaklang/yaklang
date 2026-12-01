@@ -17,6 +17,55 @@ var flowTokens = map[string]struct{}{
 	"established": {}, "not_established": {}, "stateless": {}, "only_stream": {}, "no_stream": {},
 }
 
+var commonRuleKeywords = map[string]string{
+	"msg": "msg", "sid": "sid", "rev": "rev", "gid": "gid",
+	"classtype": "classtype", "reference": "reference", "priority": "priority", "metadata": "metadata",
+	"target": "target", "tag": "tag", "content": "content", "nocase": "nocase",
+	"depth": "depth", "offset": "offset", "distance": "distance", "within": "within",
+	"startswith": "startswith", "endswith": "endswith", "fast_pattern": "fast_pattern",
+	"pcre": "pcre", "rawbytes": "rawbytes", "isdataat": "isdataat", "bsize": "bsize", "dsize": "dsize",
+	"byte_test": "byte_test", "byte_jump": "byte_jump", "byte_math": "byte_math", "byte_extract": "byte_extract",
+	"flow": "flow", "flowbits": "flowbits", "flowint": "flowint", "xbits": "xbits", "noalert": "noalert",
+	"threshold": "threshold", "detection_filter": "detection_filter", "stream_size": "stream_size",
+	"flow.age": "flow.age", "flow.pkts": "flow.pkts", "flow.bytes": "flow.bytes",
+	"flags": "flags", "seq": "seq", "ack": "ack", "window": "window", "ttl": "ttl", "id": "id",
+	"tos": "tos", "sameip": "sameip", "ip_proto": "ip_proto", "fragbits": "fragbits", "fragoffset": "fragoffset",
+	"itype": "itype", "icode": "icode", "icmp_id": "icmp_id", "icmp_seq": "icmp_seq",
+	"http.method": "http.method", "http_method": "http_method", "http.uri": "http.uri", "http_uri": "http_uri",
+	"http.uri.raw": "http.uri.raw", "http_raw_uri": "http_raw_uri", "http.header": "http.header", "http_header": "http_header",
+	"http.header.raw": "http.header.raw", "http_raw_header": "http_raw_header", "http.header_names": "http.header_names",
+	"http.user_agent": "http.user_agent", "http_user_agent": "http_user_agent", "http.host": "http.host", "http_host": "http_host",
+	"http.cookie": "http.cookie", "http_cookie": "http_cookie", "http.request_body": "http.request_body",
+	"http_client_body": "http_client_body", "http.response_body": "http.response_body", "http_server_body": "http_server_body",
+	"http.stat_code": "http.stat_code", "http_stat_code": "http_stat_code", "http.stat_msg": "http.stat_msg", "http_stat_msg": "http_stat_msg",
+	"http.request_line": "http.request_line", "http.response_line": "http.response_line", "http.start": "http.start",
+	"http.content_type": "http.content_type", "http.content_len": "http.content_len", "http.protocol": "http.protocol",
+	"http.referer": "http.referer", "http.accept": "http.accept", "http.accept_enc": "http.accept_enc",
+	"http.accept_lang": "http.accept_lang", "http.connection": "http.connection", "http.server": "http.server", "http.location": "http.location",
+	"http.request_header": "http.request_header", "http.response_header": "http.response_header",
+	"tls.sni": "tls.sni", "tls_sni": "tls_sni", "tls.cert_subject": "tls.cert_subject", "tls.cert_issuer": "tls.cert_issuer",
+	"tls.cert_serial": "tls.cert_serial", "tls.cert_fingerprint": "tls.cert_fingerprint", "tls.certs": "tls.certs",
+	"tls.cert_chain_len": "tls.cert_chain_len", "tls_cert_expired": "tls_cert_expired", "tls.cert_expired": "tls.cert_expired",
+	"tls_cert_valid": "tls_cert_valid", "tls.cert_valid": "tls.cert_valid", "tls.version": "tls.version",
+	"ja3.hash": "ja3.hash", "ja3.string": "ja3.string", "ja3s.hash": "ja3s.hash", "ja3s.string": "ja3s.string",
+	"dns.query": "dns.query", "dns_query": "dns_query", "dns.queries.rrname": "dns.queries.rrname",
+	"dns.opcode": "dns.opcode", "dns.rcode": "dns.rcode", "dns.rrtype": "dns.rrtype",
+	"file.data": "file.data", "file_data": "file_data", "file.magic": "file.magic", "filesize": "filesize",
+	"app-layer-protocol": "app-layer-protocol", "app-layer-event": "app-layer-event",
+	"dcerpc.iface": "dcerpc.iface", "dcerpc.opnum": "dcerpc.opnum", "dcerpc.stub_data": "dcerpc.stub_data",
+	"dotprefix": "dotprefix", "to_lowercase": "to_lowercase", "header_lowercase": "header_lowercase",
+	"url_decode": "url_decode", "strip_whitespace": "strip_whitespace", "strip_pseudo_headers": "strip_pseudo_headers",
+	"to_sha1": "to_sha1", "to_sha256": "to_sha256", "to_md5": "to_md5", "base64_decode": "base64_decode", "base64_data": "base64_data",
+	"ssh.proto": "ssh.proto", "ssh.software": "ssh.software", "pkt_data": "pkt_data",
+}
+
+func internRuleKeyword(key string) string {
+	if s, ok := commonRuleKeywords[key]; ok {
+		return s
+	}
+	return strings.Clone(key)
+}
+
 func parseCommaParts(raw string) []string {
 	pieces := strings.Split(raw, ",")
 	parts := make([]string, 0, len(pieces))
@@ -322,15 +371,15 @@ func mustSoloSingleSetting(ssts []parser.ISingleSettingContext) (bool, string) {
 	}
 	ctx := ssts[0].(*parser.SingleSettingContext)
 	negative := ctx.Negative() != nil
-	data := ctx.GetText()
+	data := strings.TrimSpace(ctx.GetText())
 	if negative {
-		data = strings.TrimPrefix(data, "!")
+		data = strings.TrimSpace(strings.TrimPrefix(data, "!"))
 	} else if ctx.Settingcontent() == nil && strings.HasPrefix(data, "!") {
-		// The lexer keeps '!' inside unquoted settings so byte_test operators
-		// such as !& and != survive. A leading '!' on a non-quoted setting is
-		// still the Suricata negative prefix.
+		// The lexer keeps '!' (and preceding spaces on unquoted settings) so
+		// operators such as !& and != survive. A leading '!' outside a quoted
+		// string is still the Suricata negative prefix.
 		negative = true
-		data = strings.TrimPrefix(data, "!")
+		data = strings.TrimSpace(strings.TrimPrefix(data, "!"))
 	}
 	return negative, data
 }
@@ -421,6 +470,9 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 	contentRule := new(ContentRule)
 
 	params := i.AllParam()
+	if rule.SettingMap == nil && len(params) > 0 {
+		rule.SettingMap = make(map[string]string, len(params))
+	}
 	for i := 0; i < len(params); i++ {
 		if params[i] == nil {
 			continue
@@ -430,7 +482,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		// Suricata resolves rule keyword names case-insensitively. Normalizing
 		// here also keeps SettingMap/capability lookups consistent for rules
 		// such as "Content:".
-		key = strings.ToLower(strings.TrimSpace(key))
+		key = internRuleKeyword(strings.ToLower(strings.TrimSpace(key)))
 		if key == "" {
 			continue
 		}
@@ -447,7 +499,14 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		if rule.SettingMap == nil {
 			rule.SettingMap = make(map[string]string)
 		}
-		rule.SettingMap[key] = vStr
+		// Preserve option values in SettingMap for keys whose values are queried
+		// (bsize/dsize) or short; large option values already live in typed Rule
+		// fields (Message, PCRE, Metadata, Content, Reference).
+		if key == "bsize" || key == "dsize" || len(vStr) <= 32 {
+			rule.SettingMap[key] = strings.Clone(vStr)
+		} else {
+			rule.SettingMap[key] = ""
+		}
 		if key == "pkt_data" {
 			if STATUS != HasNone {
 				multipleBufferMatching.transfer(contentRule)
@@ -537,8 +596,6 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 		}
 
-		log.Debugf("key: %#v value: %#v", key, vStr)
-
 		switch key {
 		// meta keywords
 		case "sid":
@@ -548,23 +605,27 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "gid":
 			rule.Gid, _ = strconv.Atoi(vStr)
 		case "classtype":
-			rule.ClassType = vStr
+			rule.ClassType = strings.Clone(vStr)
 		case "reference":
 			if rule.Reference == nil {
-				rule.Reference = map[string]string{}
+				rule.Reference = make(map[string]string, 1)
 			}
 			if len(ssts) == 2 {
-				rule.Reference[ssts[0].GetText()] = ssts[1].GetText()
+				rule.Reference[strings.Clone(ssts[0].GetText())] = strings.Clone(ssts[1].GetText())
 			} else {
-				rule.Reference[vStr] = ""
+				rule.Reference[strings.Clone(vStr)] = ""
 			}
 		case "msg":
-			rule.Message, _ = strconv.Unquote(vStr)
+			msg, _ := strconv.Unquote(vStr)
+			rule.Message = strings.Clone(msg)
 		case "priority":
 			rule.Priority, _ = strconv.Atoi(vStr)
 		case "metadata":
+			if len(ssts) > 0 && rule.Metadata == nil {
+				rule.Metadata = make([]string, 0, len(ssts))
+			}
 			for _, v := range ssts {
-				rule.Metadata = append(rule.Metadata, v.GetText())
+				rule.Metadata = append(rule.Metadata, strings.Clone(v.GetText()))
 			}
 		case "target":
 			// target only selects which endpoint an alert points at; it does
@@ -1055,8 +1116,13 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if value == "" {
 				value = vStr
 			}
-			rule.ContentRuleConfig.AppLayerProtocol = strings.ToLower(strings.TrimSpace(value))
+			protoName := strings.ToLower(strings.TrimSpace(value))
+			rule.ContentRuleConfig.AppLayerProtocol = protoName
 			rule.ContentRuleConfig.AppLayerProtocolNegated = negative
+			rule.ContentRuleConfig.AppLayerProtocols = append(rule.ContentRuleConfig.AppLayerProtocols, AppLayerProtocolCheck{
+				Protocol: protoName,
+				Negated:  negative,
+			})
 		case "app-layer-event":
 			negative, value := mustSoloSingleSetting(ssts)
 			if value == "" {

@@ -2,8 +2,10 @@ package engine
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -513,6 +515,7 @@ func (e *StatefulEngine) releaseFlowStream(flow *flowRuntime, direction int) {
 	released := len(flow.stream[direction])
 	flow.stream[direction] = nil
 	flow.tcpLiterals[direction] = tcpLiteralCandidates{}
+	flow.h2Decoders[direction] = nil
 	e.subStreamBytes(int64(released))
 }
 
@@ -644,13 +647,23 @@ func (e *StatefulEngine) flushCloseDelimitedHTTP(flow *flowRuntime, closeEvent I
 			synth.Timestamp = closeEvent.Timestamp
 		}
 		if flow.h2Confirmed {
-			h2Payload := fullStream
-			if tunnelOff := flow.httpTunnelOffset[dir]; tunnelOff > 0 && tunnelOff <= len(fullStream) && flow.httpTunneled {
-				h2Payload = fullStream[tunnelOff:]
+			h2Start := flow.httpNextOffset[dir]
+			if tunnelOff := flow.httpTunnelOffset[dir]; tunnelOff > h2Start && tunnelOff <= len(fullStream) && flow.httpTunneled {
+				h2Start = tunnelOff
 			}
-			if h2All, ok := match.ExtractHTTP2Messages(pkt, h2Payload, true); ok && flow.h2Processed[dir] < len(h2All) {
-				e.evalHTTPProviders(plans, prefilter, headerMeta, synth, flow, h2Payload, h2All[flow.h2Processed[dir]:], result)
-				flow.h2Processed[dir] = len(h2All)
+			dec := flow.h2Decoders[dir]
+			if dec == nil {
+				dec = match.NewHTTP2StreamDecoder()
+				flow.h2Decoders[dir] = dec
+			}
+			h2Payload := fullStream[h2Start:]
+			if h2Msgs, consumed := dec.Consume(pkt, h2Payload, true); len(h2Msgs) > 0 || consumed > 0 {
+				if len(h2Msgs) > 0 {
+					e.evalHTTPProviders(plans, prefilter, headerMeta, synth, flow, h2Payload, h2Msgs, result)
+				}
+				if h2Start+consumed > flow.httpNextOffset[dir] {
+					flow.httpNextOffset[dir] = h2Start + consumed
+				}
 			}
 			continue
 		}
@@ -896,6 +909,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 	nextDNSOffset := 0
 	var h2Messages []*match.HTTPBufferProvider
 	var h2Payload []byte
+	nextH2Offset := 0
 	if event.View == ViewStream && flow != nil {
 		observeSOCKS5Tunnel(flow)
 		fullStreamPayload = flow.stream[event.Direction]
@@ -903,9 +917,12 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		if tunnelOff := flow.httpTunnelOffset[event.Direction]; tunnelOff > 0 && tunnelOff <= len(fullStreamPayload) && (flow.httpTunneled || (flow.httpPendingConnect && event.Direction == flow.httpConnectDir)) {
 			tlsStreamPayload = fullStreamPayload[tunnelOff:]
 		}
+		if match.LooksLikeHTTP2ClientPreface(tlsStreamPayload) {
+			flow.h2Confirmed = true
+		}
 		httpStart := flow.httpNextOffset[event.Direction]
 		httpOffset = httpStart
-		if snap.hasHTTPPlans || ((snap.hasTLSPlans || snap.hasAppLayerPlans) && !flow.httpTunneled) {
+		if !flow.h2Confirmed && (snap.hasHTTPPlans || ((snap.hasTLSPlans || snap.hasAppLayerPlans) && !flow.httpTunneled)) {
 			httpMessages, nextHTTPOffset, httpHasTrailing, httpLooksLike = extractHTTPMessages(flow, event.Direction, fullStreamPayload, false)
 			if len(httpMessages) > 0 {
 				httpOffset = httpMessages[0].offset
@@ -915,14 +932,20 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		} else {
 			httpHasTrailing = httpStart < len(fullStreamPayload)
 		}
-		if match.LooksLikeHTTP2ClientPreface(tlsStreamPayload) {
-			flow.h2Confirmed = true
-		}
 		if snap.hasHTTPPlans && flow.h2Confirmed {
-			h2Payload = tlsStreamPayload
-			if h2All, ok := match.ExtractHTTP2Messages(event.Packet, h2Payload, false); ok && flow.h2Processed[event.Direction] < len(h2All) {
-				h2Messages = h2All[flow.h2Processed[event.Direction]:]
+			h2Start := flow.httpNextOffset[event.Direction]
+			if tunnelOff := flow.httpTunnelOffset[event.Direction]; tunnelOff > h2Start && tunnelOff <= len(fullStreamPayload) && flow.httpTunneled {
+				h2Start = tunnelOff
 			}
+			dec := flow.h2Decoders[event.Direction]
+			if dec == nil {
+				dec = match.NewHTTP2StreamDecoder()
+				flow.h2Decoders[event.Direction] = dec
+			}
+			h2Payload = fullStreamPayload[h2Start:]
+			var h2Consumed int
+			h2Messages, h2Consumed = dec.Consume(event.Packet, h2Payload, false)
+			nextH2Offset = h2Start + h2Consumed
 		}
 		if snap.hasDNSPlans && flow.dnsNextOffset[event.Direction] >= 0 {
 			nextDNSOffset = flow.dnsNextOffset[event.Direction]
@@ -1069,6 +1092,17 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 				}
 			}
 		}
+		if event.View == ViewStream && !isHTTP && !isTLS && !isDNS && !streamOnce {
+			if g := plan.anchoredPrefix; g != nil {
+				end := min(len(streamPayload), g.maxEnd)
+				if end < g.offset+len(g.literal) || !match.ContainsLiteral(streamPayload[g.offset:end], g.literal, g.caseless) {
+					return
+				}
+			}
+			if cursor > 0 && plan.pureLiteralStream && !plan.hasNewStreamEvidence(streamPayload, cursor) {
+				return
+			}
+		}
 		matched, evidenceEnd, err := plan.matchWithShared(event, flow, streamPayload, planHTTP, planTLS, planDNS, effectiveAppProto)
 		if err != nil {
 			e.diagnostic(&result, event, plan.Rule, "match-error", err.Error())
@@ -1181,7 +1215,6 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			headerMeta = extractPacketHeaderMeta(event.Packet)
 		}
 		e.evalHTTPProviders(plans, prefilter, headerMeta, event, flow, h2Payload, h2Messages, &result)
-		flow.h2Processed[event.Direction] += len(h2Messages)
 	}
 
 	// Evaluate any subsequent coalesced/pipelined HTTP messages in the same
@@ -1254,7 +1287,11 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 	// Advance the per-direction HTTP and DNS message cursors only after every
 	// rule has seen all complete messages.
 	if event.View == ViewStream && flow != nil {
-		if len(httpMessages) > 0 {
+		if flow.h2Confirmed {
+			if nextH2Offset > flow.httpNextOffset[event.Direction] {
+				flow.httpNextOffset[event.Direction] = nextH2Offset
+			}
+		} else if len(httpMessages) > 0 {
 			flow.httpNextOffset[event.Direction] = nextHTTPOffset
 		}
 		if len(dnsMessages) > 0 {
@@ -1312,22 +1349,26 @@ func populatePacketEndpoints(event *InspectionEvent) {
 		return
 	}
 	flow := network.NetworkFlow()
-	source, err := netip.ParseAddr(flow.Src().String())
-	if err != nil {
+	source, ok := netip.AddrFromSlice(flow.Src().Raw())
+	if !ok {
 		return
 	}
-	destination, err := netip.ParseAddr(flow.Dst().String())
-	if err != nil {
+	destination, ok := netip.AddrFromSlice(flow.Dst().Raw())
+	if !ok {
 		return
 	}
 	var sourcePort, destinationPort uint16
 	if transport := event.Packet.TransportLayer(); transport != nil {
 		transportFlow := transport.TransportFlow()
-		if endpoint, err := netip.ParseAddrPort(transportFlow.Src().String()); err == nil {
-			sourcePort = endpoint.Port()
+		if raw := transportFlow.Src().Raw(); len(raw) == 2 {
+			sourcePort = binary.BigEndian.Uint16(raw)
+		} else if p, err := strconv.ParseUint(transportFlow.Src().String(), 10, 16); err == nil {
+			sourcePort = uint16(p)
 		}
-		if endpoint, err := netip.ParseAddrPort(transportFlow.Dst().String()); err == nil {
-			destinationPort = endpoint.Port()
+		if raw := transportFlow.Dst().Raw(); len(raw) == 2 {
+			destinationPort = binary.BigEndian.Uint16(raw)
+		} else if p, err := strconv.ParseUint(transportFlow.Dst().String(), 10, 16); err == nil {
+			destinationPort = uint16(p)
 		}
 	}
 	event.Flow.First = Endpoint{Address: source.Unmap(), Port: sourcePort}

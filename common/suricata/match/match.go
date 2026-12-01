@@ -398,7 +398,7 @@ func (c *matchContext) matchPacket(pk gopacket.Packet, overridePayload []byte) (
 
 func matchMutex(c *matchContext) error {
 	switch c.Rule.Protocol {
-	case protocol.IP:
+	case protocol.IP, protocol.IPv4, protocol.IPv6:
 		c.Attach(ipMatcher, ipCfgMatch, ipParser)
 		if c.Rule.SourcePort != nil && !c.Rule.SourcePort.Any ||
 			c.Rule.DestinationPort != nil && !c.Rule.DestinationPort.Any {
@@ -582,9 +582,9 @@ func (c *matchContext) takeJumpCursor(mdf modifier.Modifier) (int, bool) {
 	return state.position, true
 }
 
-// GetPrevMatched return true if the previous motch for current modifier existed.
+// GetPrevMatched return true if the previous match for current modifier existed.
 func (c *matchContext) GetPrevMatched(mdf modifier.Modifier) ([]data.Matched, bool) {
-	if c.prevModifier == mdf {
+	if c.prevModifier == mdf && len(c.prevMatched) > 0 {
 		return c.prevMatched, true
 	}
 	return nil, false

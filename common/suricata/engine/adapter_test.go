@@ -139,7 +139,7 @@ func TestLateTCPPacketDoesNotRestoreClosedStreamHeader(t *testing.T) {
 	adapter.remember(ref, ownPacket(gopacket.NewPacket(wire, layers.LayerTypeEthernet, gopacket.Default)))
 	adapter.onFlowPacket(flow, nil, []pcaputil.PacketReference{ref}, time.Unix(1, 0))
 	require.True(t, joined)
-	require.Empty(t, adapter.flowPacket)
+	require.Zero(t, adapter.activeFlowHeaders())
 }
 
 func serializeTCP(t testing.TB, srcPort, dstPort uint16, seq, ack uint32, flags string, payload []byte) []byte {

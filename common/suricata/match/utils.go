@@ -15,9 +15,20 @@ func negIf(flag bool, val bool) bool {
 
 // find all index of sub in s
 func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
+	if len(sep) == 0 {
+		indexes := make([]data.Matched, len(s)+1)
+		for i := range indexes {
+			indexes[i] = data.Matched{Pos: i, Len: 0}
+		}
+		return indexes
+	}
+	if len(sep) > len(s) {
+		return nil
+	}
 	var indexes []data.Matched
-	if !nocase && len(sep) != 0 {
-		for offset := 0; offset <= len(s)-len(sep); {
+	limit := len(s) - len(sep)
+	if !nocase {
+		for offset := 0; offset <= limit; {
 			position := bytes.Index(s[offset:], sep)
 			if position < 0 {
 				break
@@ -28,35 +39,141 @@ func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
 		}
 		return indexes
 	}
-	var cmp func([]byte, []byte) bool
-	if nocase {
-		cmp = equalFoldASCII
-	} else {
-		cmp = bytes.Equal
+
+	// Case-insensitive SIMD scan: track the next lowercase/uppercase position of
+	// sep[0] so bytes.IndexByte skips non-matching regions without re-scanning.
+	lo0 := asciiLowerByte(sep[0])
+	hi0 := lo0
+	if lo0 >= 'a' && lo0 <= 'z' {
+		hi0 = lo0 - ('a' - 'A')
+	}
+	loLast := asciiLowerByte(sep[len(sep)-1])
+	hiLast := loLast
+	if loLast >= 'a' && loLast <= 'z' {
+		hiLast = loLast - ('a' - 'A')
 	}
 
-	for i := 0; i < len(s)-len(sep)+1; i++ {
-		if cmp(s[i:i+len(sep)], sep) {
-			indexes = append(indexes, data.Matched{
-				Pos: i,
-				Len: len(sep),
-			})
+	nextLo, nextHi := -1, -1
+	findNext := func(from int, target byte) int {
+		if from > limit {
+			return limit + 1
+		}
+		idx := bytes.IndexByte(s[from:limit+1], target)
+		if idx < 0 {
+			return limit + 1
+		}
+		return from + idx
+	}
+
+	offset := 0
+	if lo0 == hi0 {
+		for offset <= limit {
+			idx := bytes.IndexByte(s[offset:limit+1], lo0)
+			if idx < 0 {
+				break
+			}
+			pos := offset + idx
+			tail := s[pos+len(sep)-1]
+			if (tail == loLast || tail == hiLast) && equalFoldASCII(s[pos:pos+len(sep)], sep) {
+				indexes = append(indexes, data.Matched{Pos: pos, Len: len(sep)})
+			}
+			offset = pos + 1
+		}
+		return indexes
+	}
+
+	nextLo = findNext(0, lo0)
+	nextHi = findNext(0, hi0)
+	for {
+		pos := nextLo
+		if nextHi < pos {
+			pos = nextHi
+		}
+		if pos > limit {
+			break
+		}
+		tail := s[pos+len(sep)-1]
+		if (tail == loLast || tail == hiLast) && equalFoldASCII(s[pos:pos+len(sep)], sep) {
+			indexes = append(indexes, data.Matched{Pos: pos, Len: len(sep)})
+		}
+		offset = pos + 1
+		if nextLo == pos {
+			nextLo = findNext(offset, lo0)
+		}
+		if nextHi == pos {
+			nextHi = findNext(offset, hi0)
 		}
 	}
-
 	return indexes
+}
+
+// ContainsLiteral reports whether literal appears in buffer using fast SIMD
+// search (and case-insensitive ASCII folding when nocase is true) without allocating.
+func ContainsLiteral(buffer, literal []byte, nocase bool) bool {
+	return containsLiteral(buffer, literal, nocase)
 }
 
 func containsLiteral(buffer, literal []byte, nocase bool) bool {
 	if !nocase {
 		return bytes.Contains(buffer, literal)
 	}
-	for i := 0; i <= len(buffer)-len(literal); i++ {
-		if equalFoldASCII(buffer[i:i+len(literal)], literal) {
+	if len(literal) == 0 {
+		return true
+	}
+	if len(literal) > len(buffer) {
+		return false
+	}
+	limit := len(buffer) - len(literal)
+	lo0 := asciiLowerByte(literal[0])
+	hi0 := lo0
+	if lo0 >= 'a' && lo0 <= 'z' {
+		hi0 = lo0 - ('a' - 'A')
+	}
+	if lo0 == hi0 {
+		for offset := 0; offset <= limit; {
+			idx := bytes.IndexByte(buffer[offset:limit+1], lo0)
+			if idx < 0 {
+				return false
+			}
+			pos := offset + idx
+			if equalFoldASCII(buffer[pos:pos+len(literal)], literal) {
+				return true
+			}
+			offset = pos + 1
+		}
+		return false
+	}
+	findNext := func(from int, target byte) int {
+		if from > limit {
+			return limit + 1
+		}
+		idx := bytes.IndexByte(buffer[from:limit+1], target)
+		if idx < 0 {
+			return limit + 1
+		}
+		return from + idx
+	}
+	nextLo := findNext(0, lo0)
+	nextHi := findNext(0, hi0)
+	for {
+		pos := nextLo
+		if nextHi < pos {
+			pos = nextHi
+		}
+		if pos > limit {
+			return false
+		}
+		if equalFoldASCII(buffer[pos:pos+len(literal)], literal) {
 			return true
 		}
+		offset := pos + 1
+		if nextLo == pos {
+			nextLo = findNext(offset, lo0)
+		}
+		if nextHi == pos {
+			nextHi = findNext(offset, hi0)
+		}
 	}
-	return false
 }
 
 func equalFoldASCII(a, b []byte) bool {

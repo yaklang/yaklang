@@ -399,44 +399,47 @@ func (v *RuleSyntaxVisitor) VisitAddress(i *parser.AddressContext) (addr *Addres
 	if i == nil {
 		return nil
 	}
-	addr = &AddressRule{Config: v.Config}
-	defer func() {
-		if addr != nil {
-			addr.Prepare()
+	cacheKey := ""
+	if v != nil {
+		cacheKey = trim(i.GetText())
+		if cached, ok := v.addrCache[cacheKey]; ok {
+			return cached
 		}
-	}()
+	}
+	addr = &AddressRule{Config: v.Config}
 	if i.Any() != nil {
 		addr.Any = true
-		return addr
-	}
-	if i.Negative() != nil {
+	} else if i.Negative() != nil {
 		addr.Negative = true
 		addr.SubRules = append(addr.SubRules, v.VisitAddress(i.Address(0).(*parser.AddressContext)))
-		return addr
-	}
-	switch true {
-	case i.Ipv4() != nil:
-		addr.IPv4CIDR = trim(i.Ipv4().GetText())
-		return addr
-	case i.Ipv6() != nil:
-		addr.IPv6CIDR = trim(i.Ipv6().GetText())
-		return addr
-	case i.Environment_var() != nil:
-		addr.Env = strings.Trim(trim(i.Environment_var().GetText()), "${}")
-		return addr
-	case len(i.AllAddress()) > 0:
-		var subs []*AddressRule
-		for _, r := range i.AllAddress() {
-			if r == nil {
-				continue
+	} else {
+		switch true {
+		case i.Ipv4() != nil:
+			addr.IPv4CIDR = strings.Clone(trim(i.Ipv4().GetText()))
+		case i.Ipv6() != nil:
+			addr.IPv6CIDR = strings.Clone(trim(i.Ipv6().GetText()))
+		case i.Environment_var() != nil:
+			addr.Env = strings.Clone(strings.Trim(trim(i.Environment_var().GetText()), "${}"))
+		case len(i.AllAddress()) > 0:
+			var subs []*AddressRule
+			for _, r := range i.AllAddress() {
+				if r == nil {
+					continue
+				}
+				subs = append(subs, v.VisitAddress(r.(*parser.AddressContext)))
 			}
-			subs = append(subs, v.VisitAddress(r.(*parser.AddressContext)))
+			addr.SubRules = subs
+		default:
+			log.Debugf("unhandled unit: %v", i.GetText())
+			addr.Any = true
 		}
-		addr.SubRules = subs
-		return addr
-	default:
-		log.Debugf("unhandled unit: %v", i.GetText())
-		addr.Any = true
-		return addr
 	}
+	addr.Prepare()
+	if v != nil && cacheKey != "" {
+		if v.addrCache == nil {
+			v.addrCache = make(map[string]*AddressRule, 32)
+		}
+		v.addrCache[strings.Clone(cacheKey)] = addr
+	}
+	return addr
 }

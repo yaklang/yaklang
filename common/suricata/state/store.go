@@ -155,7 +155,7 @@ func (s *Store) Cleanup(now time.Time) (int, error) {
 		now = s.clock.Now()
 	}
 	removed := 0
-	if s.cfg.FlowIdleTimeout > 0 {
+	if s.cfg.FlowIdleTimeout > 0 && s.flowCount.Load() > 0 {
 		for i := range s.flows {
 			sh := &s.flows[i]
 			sh.Lock()
@@ -172,29 +172,33 @@ func (s *Store) Cleanup(now time.Time) (int, error) {
 			sh.Unlock()
 		}
 	}
-	for i := range s.xbits {
-		sh := &s.xbits[i]
-		sh.Lock()
-		for key, entry := range sh.items {
-			if !entry.expiresAt.IsZero() && !now.Before(entry.lastTime) && !now.Before(entry.expiresAt) {
-				delete(sh.items, key)
-				s.xbitCount.Add(-1)
-				removed++
+	if s.xbitCount.Load() > 0 {
+		for i := range s.xbits {
+			sh := &s.xbits[i]
+			sh.Lock()
+			for key, entry := range sh.items {
+				if !entry.expiresAt.IsZero() && !now.Before(entry.lastTime) && !now.Before(entry.expiresAt) {
+					delete(sh.items, key)
+					s.xbitCount.Add(-1)
+					removed++
+				}
 			}
+			sh.Unlock()
 		}
-		sh.Unlock()
 	}
-	for i := range s.thresholds {
-		sh := &s.thresholds[i]
-		sh.Lock()
-		for key, entry := range sh.items {
-			if !now.Before(entry.lastTime) && !now.Before(entry.windowStart.Add(entry.spec.Window)) {
-				delete(sh.items, key)
-				s.thresholdCount.Add(-1)
-				removed++
+	if s.thresholdCount.Load() > 0 {
+		for i := range s.thresholds {
+			sh := &s.thresholds[i]
+			sh.Lock()
+			for key, entry := range sh.items {
+				if thresholdEntryExpired(entry, now, s.cfg.FlowIdleTimeout) {
+					delete(sh.items, key)
+					s.thresholdCount.Add(-1)
+					removed++
+				}
 			}
+			sh.Unlock()
 		}
-		sh.Unlock()
 	}
 	s.cleaned.Add(uint64(removed))
 	return removed, nil

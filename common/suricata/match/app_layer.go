@@ -5,13 +5,14 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 func attachAppLayerMatchers(c *matchContext) {
 	if c.Rule == nil || c.Rule.ContentRuleConfig == nil {
 		return
 	}
-	if c.Rule.ContentRuleConfig.AppLayerProtocol != "" {
+	if c.Rule.ContentRuleConfig.AppLayerProtocol != "" || len(c.Rule.ContentRuleConfig.AppLayerProtocols) > 0 {
 		c.Attach(appLayerProtocolMatcher)
 	}
 	if len(c.Rule.ContentRuleConfig.AppLayerEvents) > 0 {
@@ -55,79 +56,104 @@ func DetectAppLayerProtocol(payload []byte) string {
 // negated ("!tls", "!http") checks.
 func appLayerProtocolMatcher(c *matchContext) error {
 	config := c.Rule.ContentRuleConfig
-	if config == nil || config.AppLayerProtocol == "" {
+	if config == nil {
 		return nil
+	}
+	checks := config.AppLayerProtocols
+	if len(checks) == 0 {
+		if config.AppLayerProtocol == "" {
+			return nil
+		}
+		checks = []rule.AppLayerProtocolCheck{{
+			Protocol: config.AppLayerProtocol,
+			Negated:  config.AppLayerProtocolNegated,
+		}}
 	}
 	if proto := c.flowAppProto; proto != "" {
 		if proto == "undetermined" {
 			c.Reject()
 			return nil
 		}
-		var detected bool
-		switch config.AppLayerProtocol {
-		case "http", "http1":
-			detected = proto == "http" || proto == "http1"
-		case "http2", "tls", "ssh", "dns", "telnet", "rdp", "smtp", "ftp", "snmp", "dcerpc":
-			detected = proto == config.AppLayerProtocol
-		default:
-			c.Reject()
-			return nil
+		for _, check := range checks {
+			var detected bool
+			switch check.Protocol {
+			case "http", "http1":
+				detected = proto == "http" || proto == "http1"
+			case "http2", "tls", "ssh", "dns", "telnet", "rdp", "smtp", "ftp", "snmp", "dcerpc":
+				detected = proto == check.Protocol
+			default:
+				c.Reject()
+				return nil
+			}
+			if check.Negated {
+				detected = !detected
+			}
+			if !c.Must(detected) {
+				return nil
+			}
 		}
-		if config.AppLayerProtocolNegated {
-			detected = !detected
-		}
-		c.Must(detected)
 		return nil
 	}
 	payload := c.GetBuffer(modifier.Default)
-	if len(payload) == 0 && config.AppLayerProtocol != "dns" && c.PK != nil && c.PK.TransportLayer() != nil {
+	allDNS := true
+	for _, check := range checks {
+		if check.Protocol != "dns" {
+			allDNS = false
+			break
+		}
+	}
+	if len(payload) == 0 && !allDNS && c.PK != nil && c.PK.TransportLayer() != nil {
 		// Control/handshake packets with empty transport payload carry no
 		// application protocol and must not fire negated rules prematurely.
 		c.Reject()
 		return nil
 	}
-	var detected bool
-	switch config.AppLayerProtocol {
-	case "http", "http1":
-		detected = looksLikeHTTP(payload)
-	case "http2":
-		detected = LooksLikeHTTP2(payload)
-	case "tls":
-		detected = LooksLikeTLS(payload)
-	case "ssh":
-		detected = LooksLikeSSH(payload)
-	case "dns":
-		if c.sharedDNS != nil || c.dns != nil {
-			detected = true
-		} else {
-			_, _, _, detected = ExtractDNSQueryName(c.PK)
-			if !detected && len(payload) >= 14 {
-				_, wire, complete, invalid := TCPDNSMessageFraming(payload)
-				if complete && !invalid && ParseTCPDNSMessage(wire) != nil {
-					detected = true
+	for _, check := range checks {
+		var detected bool
+		switch check.Protocol {
+		case "http", "http1":
+			detected = looksLikeHTTP(payload)
+		case "http2":
+			detected = LooksLikeHTTP2(payload)
+		case "tls":
+			detected = LooksLikeTLS(payload)
+		case "ssh":
+			detected = LooksLikeSSH(payload)
+		case "dns":
+			if c.sharedDNS != nil || c.dns != nil {
+				detected = true
+			} else {
+				_, _, _, detected = ExtractDNSQueryName(c.PK)
+				if !detected && len(payload) >= 14 {
+					_, wire, complete, invalid := TCPDNSMessageFraming(payload)
+					if complete && !invalid && ParseTCPDNSMessage(wire) != nil {
+						detected = true
+					}
 				}
 			}
+		case "telnet":
+			detected = looksLikeTelnet(payload)
+		case "rdp":
+			detected = looksLikeRDP(payload)
+		case "smtp":
+			detected = looksLikeSMTP(payload)
+		case "ftp":
+			detected = looksLikeFTP(payload)
+		case "snmp":
+			_, detected = ParseSNMPVersion(payload)
+		case "dcerpc":
+			detected = LooksLikeDCERPC(payload)
+		default:
+			c.Reject()
+			return nil
 		}
-	case "telnet":
-		detected = looksLikeTelnet(payload)
-	case "rdp":
-		detected = looksLikeRDP(payload)
-	case "smtp":
-		detected = looksLikeSMTP(payload)
-	case "ftp":
-		detected = looksLikeFTP(payload)
-	case "snmp":
-		_, detected = ParseSNMPVersion(payload)
-	case "dcerpc":
-		detected = LooksLikeDCERPC(payload)
-	default:
-		c.Reject()
-		return nil
+		if check.Negated {
+			detected = !detected
+		}
+		if !c.Must(detected) {
+			return nil
+		}
 	}
-	if config.AppLayerProtocolNegated {
-		detected = !detected
-	}
-	c.Must(detected)
 	return nil
 }
 

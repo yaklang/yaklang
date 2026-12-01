@@ -269,48 +269,112 @@ func (v *RuleSyntaxVisitor) VisitDstPort(i *parser.Dest_portContext) *PortRule {
 	return p
 }
 
+// ConcreteSupersetPorts expands small concrete positive port rules (and small
+// positive Config port-group variables such as $HTTP_PORTS) into uint16 values
+// up to maxCount for prefilter indexing. Returns ok=false for Any, negative
+// constraints, unbounded ranges, or groups exceeding maxCount.
+func (p *PortRule) ConcreteSupersetPorts(maxCount int) ([]uint16, bool) {
+	if p == nil || maxCount <= 0 {
+		return nil, false
+	}
+	p.Prepare()
+	if p.Any || p.Negative {
+		return nil, false
+	}
+	if p.Env != "" {
+		if p.envMatcher != nil {
+			return p.envMatcher.EnumerateUint16(maxCount)
+		}
+		return nil, false
+	}
+	if len(p.positiveRules) > 0 {
+		var out []uint16
+		seen := make(map[uint16]struct{}, 8)
+		for _, sub := range p.positiveRules {
+			subPorts, ok := sub.ConcreteSupersetPorts(maxCount)
+			if !ok {
+				return nil, false
+			}
+			for _, port := range subPorts {
+				if _, exists := seen[port]; !exists {
+					if len(out) >= maxCount {
+						return nil, false
+					}
+					seen[port] = struct{}{}
+					out = append(out, port)
+				}
+			}
+		}
+		return out, len(out) > 0
+	}
+	if len(p.portRanges) == 0 {
+		return nil, false
+	}
+	total := 0
+	for _, r := range p.portRanges {
+		if r.max < r.min {
+			return nil, false
+		}
+		total += int(r.max) - int(r.min) + 1
+		if total > maxCount {
+			return nil, false
+		}
+	}
+	if total == 0 {
+		return nil, false
+	}
+	out := make([]uint16, 0, total)
+	for _, r := range p.portRanges {
+		for port := int(r.min); port <= int(r.max); port++ {
+			out = append(out, uint16(port))
+		}
+	}
+	return out, true
+}
+
 func (v *RuleSyntaxVisitor) VisitPortRule(i *parser.PortContext) *PortRule {
 	if i == nil {
 		return nil
 	}
+	cacheKey := ""
+	if v != nil {
+		cacheKey = trim(i.GetText())
+		if cached, ok := v.portCache[cacheKey]; ok {
+			return cached
+		}
+	}
 	r := &PortRule{Config: v.Config}
-	defer r.Prepare()
-	if i.Any() != nil {
+	switch {
+	case i.Any() != nil:
 		r.Any = true
-		return r
-	}
-
-	if i.Environment_var() != nil {
-		r.Env = strings.Trim(trim(i.Environment_var().GetText()), "${}")
-		return r
-	}
-
-	if i.Negative() != nil {
+	case i.Environment_var() != nil:
+		r.Env = strings.Clone(strings.Trim(trim(i.Environment_var().GetText()), "${}"))
+	case i.Negative() != nil:
 		r.Negative = true
 		r.Rules = append(r.Rules, v.VisitPortRule(i.Port(0).(*parser.PortContext)))
-		return r
-	}
-
-	if i.Colon() == nil {
-		if len(i.AllINT()) == 1 && i.INT(0) != nil {
-			port := atoi(strings.TrimSpace(i.INT(0).GetText()))
-			if port >= 0 && port <= 65535 {
-				u := uint16(port)
-				r.portRanges = []portRange{{min: u, max: u}}
-			}
-			return r
+	case i.Colon() == nil && len(i.AllINT()) == 1 && i.INT(0) != nil:
+		port := atoi(strings.TrimSpace(i.INT(0).GetText()))
+		if port >= 0 && port <= 65535 {
+			u := uint16(port)
+			r.portRanges = []portRange{{min: u, max: u}}
 		}
-	} else {
+	case i.Colon() != nil:
 		if pr, ok := parsePortRangeExpr(i.GetText()); ok {
 			r.portRanges = []portRange{pr}
 		}
-		return r
+	default:
+		var rules []*PortRule
+		for _, subRule := range i.AllPort() {
+			rules = append(rules, v.VisitPortRule(subRule.(*parser.PortContext)))
+		}
+		r.Rules = rules
 	}
-
-	var rules []*PortRule
-	for _, subRule := range i.AllPort() {
-		rules = append(rules, v.VisitPortRule(subRule.(*parser.PortContext)))
+	r.Prepare()
+	if v != nil && cacheKey != "" {
+		if v.portCache == nil {
+			v.portCache = make(map[string]*PortRule, 32)
+		}
+		v.portCache[strings.Clone(cacheKey)] = r
 	}
-	r.Rules = rules
 	return r
 }

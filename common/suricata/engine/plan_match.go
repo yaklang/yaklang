@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +13,7 @@ import (
 
 func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 	if p.Rule != nil {
-		if rule.UsesRawBytes(p.Rule) || rule.UsesDSize(p.Rule) {
+		if rule.UsesRawBytes(p.Rule) || rule.UsesDSize(p.Rule) || rule.UsesPacketHeaderBuffers(p.Rule) {
 			return view == ViewNormalizedPacket
 		}
 		if len(p.StreamSize) > 0 && p.Rule.Protocol != "tcp-pkt" {
@@ -25,7 +24,7 @@ func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 			// Stateful HTTP/HTTP2 rules inspect the ordered per-direction TCP
 			// stream so split requests/responses/frames are parsed together.
 			// Explicit stateless/no_stream rules stay on the packet lane.
-			if p.Flow != nil && !p.Flow.Stateless && !p.Flow.NoStream {
+			if p.Flow == nil || (!p.Flow.Stateless && !p.Flow.NoStream) {
 				return view == ViewStream
 			}
 			return view == ViewNormalizedPacket
@@ -35,7 +34,7 @@ func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 			// Stateful TLS handshake fields (SNI, JA3, certificates) are parsed
 			// from the ordered stream so split records are visible. Explicit
 			// stateless/no_stream rules keep the packet view.
-			if p.Flow != nil && !p.Flow.Stateless && !p.Flow.NoStream {
+			if p.Flow == nil || (!p.Flow.Stateless && !p.Flow.NoStream) {
 				return view == ViewStream
 			}
 			return view == ViewNormalizedPacket
@@ -247,13 +246,13 @@ func (p *CompiledRulePlan) hasNewStreamEvidence(stream []byte, cursor int) bool 
 		if start < 0 {
 			start = 0
 		}
-		haystack, needle := stream[start:], content.Content
-		if content.Nocase {
-			haystack, needle = bytes.ToLower(haystack), bytes.ToLower(needle)
-		}
-		if index := bytes.Index(haystack, needle); index >= 0 && start+index+len(needle) > cursor {
+		caseless := content.Nocase || len(content.Transforms) > 0
+		if match.ContainsLiteral(stream[start:], content.Content, caseless) {
 			return true
 		}
+	}
+	if p.pureLiteralStream {
+		return false
 	}
 	// PCRE and state-only rules need the full matcher to decide whether new data
 	// produces a match; advancing the cursor still prevents old-only replays.
@@ -266,7 +265,7 @@ func hasPayloadRule(current *rule.Rule) bool {
 
 func hasRawContentWindow(current *rule.Rule) bool {
 	config := current.ContentRuleConfig
-	if config == nil || config.AppLayerProtocol != "" {
+	if config == nil || config.AppLayerProtocol != "" || len(config.AppLayerProtocols) > 0 {
 		return false
 	}
 	anchored := false
