@@ -3,8 +3,8 @@ desc(
 	language: "lua"
 	title: "结构匹配：Lua require 加载动态模块名"
 	title_zh: "结构匹配：Lua require 加载动态模块名"
-	type: vuln
-	level: "middle"
+	type: audit
+	level: "low"
 	rule_id: "lua-require-dynamic"
 	risk: "code-injection"
 	cwe: "CWE-94"
@@ -52,7 +52,7 @@ NEG
 require?(*?{!opcode: const},) as $hit
 
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "结构匹配：Lua require 加载动态模块名",
 	title_zh: "结构匹配：Lua require 加载动态模块名",
 	message: "检测到结构匹配：Lua require 加载动态模块名，请确认数据来源并人工复核。",
