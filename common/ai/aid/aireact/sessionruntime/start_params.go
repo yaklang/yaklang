@@ -22,6 +22,9 @@ func ConvertStartParamsToReActConfig(i *ypb.AIStartParams) []aicommon.ConfigOpti
 	opts = append(opts, aicommon.WithSingleAIModelMode(i.GetSingleModelMode()), aicommon.WithNetworkDebug(i.GetNetworkDebug()))
 	opts = append(opts, aicommon.WithClientUI(i.GetClientUI()))
 	opts = append(opts, aicommon.WithImageInput(i.GetImageInput()))
+	if i.GetWorkSpaceId() > 0 {
+		opts = append(opts, aicommon.WithAIWorkSpaceID(i.GetWorkSpaceId()))
+	}
 	enableMultiAgent, goalModeEnabled, goalMinIterations, maxSubAgents := resolveAIExecutionStrategy(i)
 	if i.DisallowRequireForUserPrompt {
 		opts = append(opts, aicommon.WithAllowRequireForUserInteract(false))
@@ -171,6 +174,13 @@ func ResolveSessionStartParams(db *gorm.DB, sessionID string, request *ypb.AISta
 		request = &ypb.AIStartParams{}
 	}
 	if !preferCached || db == nil || strings.TrimSpace(sessionID) == "" {
+		// Even when all other cached config is intentionally ignored, workspace
+		// identity remains sticky for an existing session.
+		if db != nil && strings.TrimSpace(sessionID) != "" {
+			if cached, err := yakit.GetAISessionMetaStartParamsBySessionID(db, sessionID); err == nil && cached.GetWorkSpaceId() > 0 {
+				request.WorkSpaceId = cached.GetWorkSpaceId()
+			}
+		}
 		return request, nil
 	}
 

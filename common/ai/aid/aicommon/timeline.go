@@ -33,6 +33,9 @@ type Timeline struct {
 	memoryCallbacks         timelineCallbackRegistry[TimelineMemoryEvent]
 	// Serializes runtime cache updates and their journal deltas across shared configs.
 	toolCacheMu sync.Mutex
+	// Serializes AI workspace snapshot diff+append so concurrent CRUD updates
+	// cannot create duplicate or out-of-order workspace mutations.
+	aiWorkSpaceMu sync.Mutex
 
 	extraMetaInfo    func() string // extra meta info for timeline, like runtime id, etc.
 	config           AICallerConfigIf

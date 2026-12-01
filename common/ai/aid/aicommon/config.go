@@ -177,6 +177,10 @@ type Config struct {
 	SessionTitle       string
 	SessionPromptState *SessionPromptState
 	ImageInput         *ypb.AIImageInputConfig
+	// AIWorkSpaceID binds the session to one AI workspace for its lifetime.
+	// Directory updates are applied as Timeline deltas; identity is immutable.
+	AIWorkSpaceID       int64
+	aiWorkSpaceSnapshot *AIWorkSpaceSnapshot
 
 	// memory triage id
 	MemoryTriageId string
@@ -4544,6 +4548,11 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	// Disable tool use flag
 	opts = append(opts, WithDisableToolUse(i.DisableToolUse))
 	opts = append(opts, WithImageInput(i.GetImageInputConfig()))
+	if i.aiWorkSpaceSnapshot != nil {
+		opts = append(opts, WithAIWorkSpaceSnapshot(i.aiWorkSpaceSnapshot))
+	} else if i.AIWorkSpaceID > 0 {
+		opts = append(opts, WithAIWorkSpaceID(i.AIWorkSpaceID))
+	}
 
 	// Keep the policy with the shared manager: NewConfig applies this flag
 	// to the manager, so a child default must not reopen parent MCP access.

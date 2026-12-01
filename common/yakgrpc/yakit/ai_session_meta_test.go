@@ -470,3 +470,33 @@ func TestExtractTitleFromEventContent_DoesNotUseRawStructuredJSON(t *testing.T) 
 	title := extractTitleFromEventContent([]byte(`{"focus_mode":"","unknown":"not a display title"}`))
 	require.Empty(t, title)
 }
+
+func TestAISessionStartParamsWorkSpaceBindingIsSticky(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	cached := &ypb.AIStartParams{TimelineSessionID: "workspace-session", WorkSpaceId: 11}
+	_, err = CreateOrUpdateAISessionMetaStartParams(db, "workspace-session", cached)
+	require.NoError(t, err)
+
+	stored, err := GetAISessionMetaStartParamsBySessionID(db, "workspace-session")
+	require.NoError(t, err)
+	require.EqualValues(t, 11, stored.GetWorkSpaceId())
+
+	merged := MergeCachedAISessionStartParams(stored, &ypb.AIStartParams{WorkSpaceId: 22})
+	require.EqualValues(t, 11, merged.GetWorkSpaceId(), "a cached binding must win over a reconnect request")
+
+	legacy := MergeCachedAISessionStartParams(&ypb.AIStartParams{}, &ypb.AIStartParams{WorkSpaceId: 22})
+	require.EqualValues(t, 22, legacy.GetWorkSpaceId(), "an older session without a binding may establish one")
+
+	overlaid := OverlayAISessionStartParams(stored, &ypb.AIStartParams{WorkSpaceId: 22})
+	require.EqualValues(t, 11, overlaid.GetWorkSpaceId(), "runtime config overlays must not switch workspace identity")
+
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, "workspace-session", &ypb.AIStartParams{WorkSpaceId: 22}, time.Now())
+	require.NoError(t, err)
+	stored, err = GetAISessionMetaStartParamsBySessionID(db, "workspace-session")
+	require.NoError(t, err)
+	require.EqualValues(t, 11, stored.GetWorkSpaceId(), "attach/start persistence must preserve the existing binding")
+}

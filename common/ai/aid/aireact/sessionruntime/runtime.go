@@ -35,6 +35,10 @@ type ReActSessionRuntime interface {
 	ReserveSession(ctx context.Context, sessionID, ownerID string) (SessionReservation, error)
 	Connect(ctx context.Context, req ConnectRequest, onEvent ReActEventHandler) (ReActConnection, error)
 	IsSessionBusy(sessionID string) bool
+	// NotifyAIWorkSpaceUpdated applies a profile-level workspace CRUD change to
+	// every running session bound to that workspace. It returns the number of
+	// sessions whose Timeline actually changed.
+	NotifyAIWorkSpaceUpdated(workspaceID int64, snapshot *aicommon.AIWorkSpaceSnapshot) int
 	QuiesceSessions(ctx context.Context, sessionIDs []string) (SessionQuiescence, error)
 	QuiesceAll(ctx context.Context) (SessionQuiescence, error)
 }
@@ -365,6 +369,31 @@ func (r *reActSessionRuntime) validReservationLocked(entry *reActSessionState, r
 func (r *reActSessionRuntime) IsSessionBusy(sessionID string) bool {
 	sessionID = normalizeReActSessionID(sessionID)
 	return r.sessionBusyReason(sessionID) != reActSessionAvailable
+}
+
+// NotifyAIWorkSpaceUpdated fans a profile-level workspace change out to live
+// sessions owned by this runtime. Scoping to the runtime avoids notifying a
+// session that belongs to another Server/profile database in the same process.
+func (r *reActSessionRuntime) NotifyAIWorkSpaceUpdated(workspaceID int64, snapshot *aicommon.AIWorkSpaceSnapshot) int {
+	if r == nil || workspaceID <= 0 {
+		return 0
+	}
+	r.mu.Lock()
+	targets := make([]*aireact.ReAct, 0, len(r.entries))
+	for _, entry := range r.entries {
+		if entry != nil && entry.runtime != nil && entry.runtime.react != nil {
+			targets = append(targets, entry.runtime.react)
+		}
+	}
+	r.mu.Unlock()
+
+	changed := 0
+	for _, react := range targets {
+		if react != nil && react.GetAIWorkSpaceID() == workspaceID && react.ApplyAIWorkSpaceUpdate(workspaceID, snapshot) {
+			changed++
+		}
+	}
+	return changed
 }
 
 func (r *reActSessionRuntime) Connect(ctx context.Context, req ConnectRequest, onEvent ReActEventHandler) (ReActConnection, error) {

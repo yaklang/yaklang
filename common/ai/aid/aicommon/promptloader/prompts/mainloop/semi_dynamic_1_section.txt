@@ -1,6 +1,9 @@
 {{/* WorkspaceContext: 工作区目录、运行平台等共享环境信息。 */ -}}
 {{ if .WorkspaceContext }}{{ .WorkspaceContext }}
 
+{{ end }}{{/* AIWorkSpaceContext: 冻结后收敛的会话工作区完整状态; 未冻结的目录变化留在 Timeline Open。 */ -}}
+{{ if .AIWorkSpaceContext }}{{ .AIWorkSpaceContext }}
+
 {{ end }}{{/* SkillsContext: 当前已加载的技能说明。 */ -}}
 {{ if .SkillsContext }}{{ .SkillsContext }}{{ end }}
 {{/* PromotedRecentTools: Timeline 冻结后提升的工具说明和直接调用参数 schema；未冻结的变更留在 Timeline Open。 */ -}}

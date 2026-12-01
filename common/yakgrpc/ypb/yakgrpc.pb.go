@@ -11156,8 +11156,12 @@ type AIStartParams struct {
 	// Opt-in complete model HTTP diagnostics. Includes credentials/prompts, stored locally and exported with AI logs.
 	NetworkDebug *bool `protobuf:"varint,52,opt,name=NetworkDebug,proto3,oneof" json:"NetworkDebug,omitempty"`
 	// Connection-local, build-generated component catalog and interaction capabilities.
-	ClientUI      string              `protobuf:"bytes,53,opt,name=ClientUI,proto3" json:"ClientUI,omitempty"`
-	ImageInput    *AIImageInputConfig `protobuf:"bytes,54,opt,name=ImageInput,proto3" json:"ImageInput,omitempty"`
+	ClientUI   string              `protobuf:"bytes,53,opt,name=ClientUI,proto3" json:"ClientUI,omitempty"`
+	ImageInput *AIImageInputConfig `protobuf:"bytes,54,opt,name=ImageInput,proto3" json:"ImageInput,omitempty"`
+	// AIWorkSpaceId binds this session to one AI workspace at startup. A running
+	// session never switches workspace identity; directory changes are delivered
+	// as Timeline deltas by UpdateAIWorkSpace.
+	WorkSpaceId   int64 `protobuf:"varint,57,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11561,6 +11565,13 @@ func (x *AIStartParams) GetImageInput() *AIImageInputConfig {
 		return x.ImageInput
 	}
 	return nil
+}
+
+func (x *AIStartParams) GetWorkSpaceId() int64 {
+	if x != nil {
+		return x.WorkSpaceId
+	}
+	return 0
 }
 
 type AIExecutionStrategy struct {
@@ -84467,7 +84478,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x03Url\x18\x03 \x01(\tR\x03Url\"=\n" +
 	"\x13AIEnabledCapability\x12\x12\n" +
 	"\x04Name\x18\x01 \x01(\tR\x04Name\x12\x12\n" +
-	"\x04Type\x18\x02 \x01(\tR\x04Type\"\xb8\x14\n" +
+	"\x04Type\x18\x02 \x01(\tR\x04Type\"\xda\x14\n" +
 	"\rAIStartParams\x12$\n" +
 	"\rCoordinatorId\x18\x11 \x01(\tR\rCoordinatorId\x12\x1a\n" +
 	"\bSequence\x18\x12 \x01(\x03R\bSequence\x12.\n" +
@@ -84528,7 +84539,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\bClientUI\x185 \x01(\tR\bClientUI\x127\n" +
 	"\n" +
 	"ImageInput\x186 \x01(\v2\x17.ypb.AIImageInputConfigR\n" +
-	"ImageInputB\x1b\n" +
+	"ImageInput\x12 \n" +
+	"\vWorkSpaceId\x189 \x01(\x03R\vWorkSpaceIdB\x1b\n" +
 	"\x19_DisableContextAutoAdjustB\x0f\n" +
 	"\r_NetworkDebug\"\xa5\x02\n" +
 	"\x13AIExecutionStrategy\x12*\n" +

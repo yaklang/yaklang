@@ -55,6 +55,9 @@ func (p *PromotableTimelineItem) OpenPromptText() string {
 	if p != nil && p.Kind == TimelinePromotedKindReportedRisk {
 		return timelineReportedRiskPrompt(p)
 	}
+	if p != nil && p.Kind == TimelinePromotedKindAIWorkSpace {
+		return timelineAIWorkSpaceOpenPrompt(p)
+	}
 	if p == nil {
 		return ""
 	}
