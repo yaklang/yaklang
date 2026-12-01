@@ -49,6 +49,7 @@ var ruleCases = []struct {
 		files: map[string]string{
 			"a.java":         "String password = \"SuperSecret123\";",
 			"safe.java":      "password = \"changeme\";\napi_key = \"password\";",
+			"Const.java":     "class Const { static final int DEFAULT_PASSWORD_NUM_ITERATIONS = 350_000; static final int PASSWORD_LENGTH = 4096; static final boolean SECRET_REQUIRED = true; }",
 			"cfg.properties": "db.password = \"rootpw\"",
 		},
 		wantHits: 2,
