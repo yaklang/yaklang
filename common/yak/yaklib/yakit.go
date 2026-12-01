@@ -993,27 +993,28 @@ func NewPortFromSynScanResult(f *synscan.SynScanResult) *schema.Port {
 }
 
 func YakitMessageGenerator(i interface{}) ([]byte, error) {
-	raw, err := json.Marshal(i)
-	if err != nil {
-		return nil, err
-	}
-
-	msg := &YakitMessage{}
+	var messageType string
 	switch i.(type) {
 	case *YakitStatusCard:
-		msg.Type = "status-card"
-		msg.Content = raw
+		messageType = "status-card"
 	case *YakitProgress:
-		msg.Type = "progress"
-		msg.Content = raw
+		messageType = "progress"
 	case *YakitLog:
-		msg.Type = "log"
-		msg.Content = raw
+		messageType = "log"
 	default:
+		if _, err := json.Marshal(i); err != nil {
+			return nil, err
+		}
 		return nil, utils.Errorf("unknown type: %v", reflect.TypeOf(i))
 	}
 
-	return json.Marshal(msg)
+	return json.Marshal(struct {
+		Type    string      `json:"type"`
+		Content interface{} `json:"content"`
+	}{
+		Type:    messageType,
+		Content: i,
+	})
 }
 
 // 设置基本图形
