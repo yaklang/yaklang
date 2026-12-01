@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/go-llvm"
+	"github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/patch"
 	"github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/tiers"
 )
 
@@ -51,6 +52,17 @@ func prepareAndLinkBinary(comp *Compiler, finalLL, outputFile string, cfg *Compi
 	deps := comp.YaklibDependencies()
 	for mod := range deps {
 		usedModules = append(usedModules, mod)
+	}
+	// The object also decides: it names every yak_register_module_* symbol the
+	// link must resolve, including calls the front end reached through an
+	// `any`-typed value that the dependency table above cannot see. Choosing
+	// the tier from these too keeps the archive and the artifact in agreement.
+	if objModules, err := patch.RequestedModules(objPath); err == nil {
+		for _, mod := range objModules {
+			if !containsModule(usedModules, mod) {
+				usedModules = append(usedModules, mod)
+			}
+		}
 	}
 	// The tier is chosen from the script's own modules, before the closure
 	// below adds the groups those modules drag in. Groups are sections inside
@@ -103,7 +115,7 @@ func prepareAndLinkBinary(comp *Compiler, finalLL, outputFile string, cfg *Compi
 	// cross-register init callbacks. Keep the whole shared closure for this
 	// tier; the core and net tiers still prune per script.
 	if tier == "staticanalyze" {
-		for _, g := range []string{"sharednet", "ssafront", "ssa", "cli", "poc", "ai", "tools", "httptpl"} {
+		for _, g := range []string{"sharednet", "ssafront", "ssa", "cli", "poc", "ai", "tools", "httptpl", "bin", "netstack"} {
 			if !containsModule(usedModules, g) {
 				usedModules = append(usedModules, g)
 			}
@@ -158,6 +170,10 @@ var moduleGroupDeps = []struct {
 	{"poc", []string{"cli", "sharednet"}},
 	{"http", []string{"cli", "poc", "sharednet"}},
 	{"cli", []string{"sharednet"}},
+	// pcapx reads packets through bin-parser inspectors and the netstack
+	// sniffers. Both are split groups, so a pcapx script has to keep them or
+	// the archive pruner redirects those calls to a stub.
+	{"pcapx", []string{"bin", "netstack"}},
 	{"ssa", []string{"cli", "poc", "ssafront", "sharednet", "ai"}},
 	// The ai/liteforge/sandbox/rag/dyn/hook modules share the common/yak
 	// monolith and the common/ai subtree, whose package init functions

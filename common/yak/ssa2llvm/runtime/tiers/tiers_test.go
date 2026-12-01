@@ -95,3 +95,29 @@ func TestLargestCoversEveryTier(t *testing.T) {
 		}
 	}
 }
+
+// TestPcapxShipsWithStaticAnalyze pins where packet capture lives. pcapx
+// (passive file reading and offline analysis) reads through bin-parser
+// inspectors and the netstack sniffers, so it needs the bin and netstack
+// groups that only the staticanalyze archive carries; adding it to net would
+// pull the Java class parser and its decompiler into every HTTP script's
+// archive. pcapdb additionally needs the project database, which is why it
+// stays out of core and net too.
+func TestPcapxShipsWithStaticAnalyze(t *testing.T) {
+	for _, name := range []string{"core", "net"} {
+		tier, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("tier %q missing", name)
+		}
+		if tier.Covers([]string{"pcapx"}) {
+			t.Errorf("tier %q must not carry pcapx: its bin-parser closure would pull the Java frontend into every script of that tier", name)
+		}
+	}
+	largest := Largest()
+	if !largest.Covers([]string{"pcapx"}) {
+		t.Errorf("largest tier %q must carry pcapx", largest.Name)
+	}
+	if !largest.Covers([]string{"pcapdb"}) {
+		t.Errorf("largest tier %q must carry pcapdb", largest.Name)
+	}
+}

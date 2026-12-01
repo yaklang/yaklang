@@ -81,6 +81,7 @@ func keptImplies(a, b string) bool {
 // two in sync so the start-up reachability check sees the same closure the
 // linker will use.
 var elfsplitModuleGroupDeps = map[string][]string{
+	"pcapx":       {"bin", "netstack"},
 	"poc":         {"cli", "sharednet"},
 	"http":        {"cli", "poc", "sharednet"},
 	"cli":         {"sharednet"},
