@@ -163,13 +163,13 @@ func TestAMD64Disassembles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("partial disassemble: %v", err)
 	}
-	decodeErrors := 0
+	dataBytes := 0
 	for _, diagnostic := range partial.Diagnostics {
-		if diagnostic.Code == "decode-error" {
-			decodeErrors++
+		if diagnostic.Code == "data-in-code" {
+			dataBytes++
 		}
 	}
-	if partial.Instructions != 1 || decodeErrors != 1 {
+	if partial.Instructions != 1 || dataBytes != 1 {
 		t.Fatalf("bad partial disassembly: %+v", partial)
 	}
 }
@@ -480,13 +480,14 @@ func TestAMD64DecodeErrors(t *testing.T) {
 	}
 	// SALC is invalid in 64-bit mode. A region that ends inside a one-byte
 	// prefix is a truncated tail, not a decode error, so the invalid opcode
-	// has to carry its own complete encoding.
+	// has to carry its own complete encoding. An encoding that cannot be an
+	// instruction at all is data, not a decoder gap.
 	result, err := (Parser{}).Parse(context.Background(), amd64Request(t, 0x5000, []byte{0x90, 0xd6}))
 	if err != nil {
 		t.Fatalf("partially decodable region rejected: %v", err)
 	}
-	if diagnosticCount(result, "decode-error") != 1 {
-		t.Fatalf("decode error was not reported: %+v", result.Diagnostics)
+	if diagnosticCount(result, "data-in-code") != 1 {
+		t.Fatalf("data bytes were not reported: %+v", result.Diagnostics)
 	}
 	if blocks := allBlocks(result.IR); len(blocks) == 0 || blocks[len(blocks)-1].Instructions[len(blocks[len(blocks)-1].Instructions)-1].Kind != core.OpTrap {
 		t.Fatal("truncated region did not end in a trap")

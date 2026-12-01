@@ -45,6 +45,8 @@ func legacyOpaque(profile Profile, code []byte) *vectorEncoding {
 		return legacyShadowStackAE(profile, code, pos, rex)
 	case mapID == 0 && (opcode == 0xa6 || opcode == 0xa7) && hasF3:
 		return legacyPadlock(profile, code, pos, opcode)
+	case mapID == 0 && opcode == 0x01:
+		return legacyMonitorx(code, pos)
 	case mapID == 0x38 && opcode == 0xcf && has66:
 		return legacyGFNI(profile, code, pos, rex, "gf2p8mulb", false)
 	case mapID == 0x38:
@@ -242,6 +244,39 @@ var xopAccumulate = map[byte]string{
 	0xed: "vpshaw",
 	0xee: "vpshad",
 	0xef: "vpshaq",
+}
+
+// legacyMonitorx decodes the AMD monitor group that x86asm lacks:
+// MONITORX, MWAITX, CLZERO and RDPRU.
+func legacyMonitorx(code []byte, pos int) *vectorEncoding {
+	if pos >= len(code) || code[pos]>>6 != 3 {
+		return nil
+	}
+	names := map[byte]string{0xfa: "monitorx", 0xfb: "mwaitx", 0xfc: "clzero", 0xfd: "rdpru"}
+	name := names[code[pos]]
+	if name == "" {
+		return nil
+	}
+	return &vectorEncoding{size: pos + 1, name: name, width: 128}
+}
+
+// legacyGroup1Byte decodes the 0x82 alias of the 0x80 group, which 32-bit
+// code uses for the immediate forms.
+func legacyGroup1Byte(profile Profile, code []byte, pos int, rex byte) *vectorEncoding {
+	size, mod, reg, rm, ok := legacyModRM(code, pos)
+	if !ok || size >= len(code) {
+		return nil
+	}
+	names := [...]string{"add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"}
+	encoding := &vectorEncoding{size: size + 1, name: names[reg]}
+	if mod == 3 {
+		if name, ok := legacyGPRName(profile, rm+rexB(rex), 8); ok {
+			encoding.sources = append(encoding.sources, name)
+		}
+	} else {
+		encoding.memory = true
+	}
+	return encoding
 }
 
 // legacyPadlock decodes the VIA PadLock ACE forms that OpenSSL emits behind an
@@ -465,10 +500,25 @@ func legacySHA(profile Profile, code []byte, pos int, rex byte, name string, imm
 // legacyRandom decodes RDSEED (0F C7 /7). RDRAND is decoded by x86asm, so only
 // the missing form takes this path.
 func legacyRandom(profile Profile, code []byte, pos int, rex byte, has66, hasF2, hasF3 bool) *vectorEncoding {
-	if hasF2 || hasF3 {
+	if hasF2 {
 		return nil
 	}
 	size, mod, reg, rm, ok := legacyModRM(code, pos)
+	if hasF3 {
+		// RDPID shares 0F C7 /7 with RDSEED and writes the r/m register.
+		if !ok || mod != 3 || reg != 7 {
+			return nil
+		}
+		bits := uint16(32)
+		if rexW(rex) {
+			bits = 64
+		}
+		name, valid := legacyGPRName(profile, rm+rexB(rex), bits)
+		if !valid {
+			return nil
+		}
+		return &vectorEncoding{size: size, name: "rdpid", width: bits, dest: name}
+	}
 	if !ok || mod != 3 || reg != 7 {
 		return nil
 	}

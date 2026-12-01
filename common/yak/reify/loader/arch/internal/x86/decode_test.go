@@ -3,6 +3,7 @@ package x86
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -81,5 +82,24 @@ func TestTruncatedVectorTailStopsQuietly(t *testing.T) {
 		if diagnostic.Code == "decode-error" {
 			t.Fatalf("truncated vector tail reported %q: %s", diagnostic.Code, diagnostic.Message)
 		}
+	}
+}
+
+func TestInvalidEncodingIsData(t *testing.T) {
+	profile := Profile{Name: "amd64", Mode: 64, Bits: 64}
+	for _, code := range [][]byte{
+		{0x60, 0x20, 0x60, 0x20},
+		{0xff, 0xff, 0x1b, 0xfe},
+		{0xfe, 0xfe, 0xfe, 0xfe},
+		{0x1f, 0x00, 0x00, 0x00},
+		{0xd6, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90},
+	} {
+		if _, _, err := decodeInstruction(profile, code, 0x1000); !errors.Is(err, errInvalidEncoding) {
+			t.Fatalf("% x: err = %v, want errInvalidEncoding", code, err)
+		}
+	}
+	// A valid instruction the tables do not know keeps a plain decode error.
+	if _, _, err := decodeInstruction(profile, []byte{0x0f, 0x0b}, 0x1000); err != nil {
+		t.Fatalf("UD2 rejected: %v", err)
 	}
 }

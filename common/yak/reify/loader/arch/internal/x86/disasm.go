@@ -24,6 +24,11 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 		return nil, err
 	}
 	if len(prog.decoded) == 0 {
+		for _, item := range diagnostics.items {
+			if item.Code == "data-in-code" {
+				return &core.Disassembly{Diagnostics: diagnostics.finish()}, nil
+			}
+		}
 		message := fmt.Sprintf("%s: no instruction decoded at 0x%x", profile.Name, request.Address)
 		if len(diagnostics.items) > 0 {
 			message += ": " + diagnostics.items[0].Message
