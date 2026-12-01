@@ -20,9 +20,12 @@ type LazyInstruction struct {
 	Value
 	User
 	// cache
-	id          int64
-	variableDB  map[string]*ssadb.IrIndex
-	variable    map[string]*Variable
+	id int64
+	// variable caches restored Variables by name. Subprograms share one
+	// ProgramCache, so the compile-unit pipeline can hand the same lazy
+	// instruction to several goroutines; SafeMap owns the locking, and
+	// GetOrLoad's double check restores each name exactly once.
+	variable    *utils.SafeMapWithKey[string, *Variable]
 	ir          *ssadb.IrCode
 	programName string
 	cache       *ProgramCache
@@ -104,7 +107,7 @@ func NewLazyInstructionFromIrCode(ir *ssadb.IrCode, prog *Program, ignoreCache .
 	lz := &LazyInstruction{
 		id:          ir.GetIdInt64(),
 		ir:          ir,
-		variable:    make(map[string]*Variable),
+		variable:    utils.NewSafeMapWithKey[string, *Variable](),
 		programName: ir.ProgramName,
 		cache:       prog.Cache,
 		prog:        prog,
@@ -809,17 +812,13 @@ func (lz *LazyInstruction) GetVariable(n string) *Variable {
 	if utils.IsNil(lz.Value) {
 		return nil
 	}
-	if v, ok := lz.variable[n]; ok {
-		return v
-	}
-	{
+	v, _ := lz.variable.GetOrLoad(n, func() (*Variable, error) {
 		v := GetVariableFromDB(lz.id, n, lz.programName)
 		v.Assign(lz)
 		RestoreVariableFinish(v)
-		lz.variable[n] = v
-		return v
-	}
-	// return lz.Value.GetVariable(n)
+		return v, nil
+	})
+	return v
 }
 
 func (lz *LazyInstruction) Masked() bool {
