@@ -3,6 +3,7 @@ package ssaapi
 import (
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,7 +92,14 @@ func getResultCacheId() uint {
 	return uint(resultCacheId.Inc())
 }
 
-var resultCache = utils.NewTTLCache[*SyntaxFlowResult](10 * time.Minute)
+const (
+	resultCacheTTL      = 10 * time.Minute
+	resultCacheCapacity = 32
+)
+
+// Each result can retain a full query graph and its source editors. Limit the
+// number of results held by each lookup cache as well as their idle lifetime.
+var resultCache = utils.NewCacheExWithTTLAndCapacity[string, *SyntaxFlowResult](resultCacheTTL, resultCacheCapacity)
 
 func CreateResultFromCache(kind ssaconfig.SFResultSaveKind, id uint64) *SyntaxFlowResult {
 	if kind == ssaconfig.SFResultSaveNone {
@@ -117,11 +125,12 @@ func setResultToCache(kind ssaconfig.SFResultSaveKind, res *SyntaxFlowResult) {
 	}
 }
 
-// liveResults holds results that may never get a database row. A report export
-// only sees the risk row, so it resolves the alert value through ResultUUID.
-// The TTL matches the saved-result cache: a scan publishes a risk while the
-// producing result is still fresh.
-var liveResults = utils.NewTTLCache[*SyntaxFlowResult](10 * time.Minute)
+// liveResults provides recent UUID lookups for results that may have no row.
+var liveResults = utils.NewCacheExWithTTLAndCapacity[string, *SyntaxFlowResult](resultCacheTTL, resultCacheCapacity)
+
+// activeRiskResults pins each result during synchronous risk delivery. Report
+// handlers must be able to resolve its UUID even if other queries evict it.
+var activeRiskResults sync.Map // result UUID -> *SyntaxFlowResult
 
 func registerLiveResult(res *SyntaxFlowResult) {
 	if res == nil || res.resultUUID == "" {
@@ -130,11 +139,14 @@ func registerLiveResult(res *SyntaxFlowResult) {
 	liveResults.Set(res.resultUUID, res)
 }
 
-// CreateResultFromUUID returns an in-process result by its UUID. Database
-// results are resolvable this way too while their cache entry is alive.
+// CreateResultFromUUID returns the result being delivered to a risk handler or
+// a result still in the bounded process cache.
 func CreateResultFromUUID(id string) *SyntaxFlowResult {
 	if id == "" {
 		return nil
+	}
+	if res, ok := activeRiskResults.Load(id); ok {
+		return res.(*SyntaxFlowResult)
 	}
 	if res, ok := liveResults.Get(id); ok {
 		return res

@@ -288,6 +288,10 @@ func (r *SyntaxFlowResult) stageRisk(variable string, index int, value *Value) (
 		}
 		r.auditHanded[name] = struct{}{}
 	}
+	if ssaRisk.ResultUUID != "" {
+		activeRiskResults.Store(ssaRisk.ResultUUID, r)
+		defer activeRiskResults.Delete(ssaRisk.ResultUUID)
+	}
 	for _, fn := range r.onRisk {
 		fn(ssaRisk, audits...)
 	}
