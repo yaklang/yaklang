@@ -28,9 +28,9 @@ DESC
 ```java
 String userInput = request.getParameter("cmd");
 if (userInput.matches("^[a-zA-Z0-9]+$")) {
-Runtime.getRuntime().exec(userInput);
+    Runtime.getRuntime().exec(userInput);
 } else {
-throw new IllegalArgumentException("非法输入");
+    throw new IllegalArgumentException("非法输入");
 }
 ```
 #### 2. 使用白名单
@@ -39,9 +39,9 @@ throw new IllegalArgumentException("非法输入");
 List<String> allowedCommands = Arrays.asList("ls", "pwd", "whoami");
 String userInput = request.getParameter("cmd");
 if (allowedCommands.contains(userInput)) {
-Runtime.getRuntime().exec(userInput);
+    Runtime.getRuntime().exec(userInput);
 } else {
-throw new IllegalArgumentException("不允许的命令");
+    throw new IllegalArgumentException("不允许的命令");
 }
 ```
 #### 3. 参数化命令
@@ -72,9 +72,9 @@ alert $output for {
 ```java
 String userInput = request.getParameter("cmd");
 if (userInput.matches("^[a-zA-Z0-9]+$")) {
-Runtime.getRuntime().exec(userInput);
+    Runtime.getRuntime().exec(userInput);
 } else {
-throw new IllegalArgumentException("非法输入");
+    throw new IllegalArgumentException("非法输入");
 }
 ```
 #### 2. 使用白名单
@@ -83,9 +83,9 @@ throw new IllegalArgumentException("非法输入");
 List<String> allowedCommands = Arrays.asList("ls", "pwd", "whoami");
 String userInput = request.getParameter("cmd");
 if (allowedCommands.contains(userInput)) {
-Runtime.getRuntime().exec(userInput);
+    Runtime.getRuntime().exec(userInput);
 } else {
-throw new IllegalArgumentException("不允许的命令");
+    throw new IllegalArgumentException("不允许的命令");
 }
 ```
 #### 3. 参数化命令

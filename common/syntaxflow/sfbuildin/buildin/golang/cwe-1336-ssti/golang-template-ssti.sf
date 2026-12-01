@@ -15,21 +15,21 @@ SSTI 漏洞通常发生在以下场景：
 ```go
 package main
 import (
-"fmt"
-"html/template"
-"net/http"
+    "fmt"
+    "html/template"
+    "net/http"
 )
 func main() {
-http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
-// 获取用户输入
-username := r.URL.Query().Get("name")
-// 直接拼接用户输入到模板中，存在SSTI风险
-tmpl := fmt.Sprintf("Hello, %s!", username)
-// 渲染模板
-t := template.Must(template.New("greet").Parse(tmpl))
-t.Execute(w, nil)
-})
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
+        // 获取用户输入
+        username := r.URL.Query().Get("name")
+        // 直接拼接用户输入到模板中，存在SSTI风险
+        tmpl := fmt.Sprintf("Hello, %s!", username)
+        // 渲染模板
+        t := template.Must(template.New("greet").Parse(tmpl))
+        t.Execute(w, nil)
+    })
+    http.ListenAndServe(":8080", nil)
 }
 ```
 攻击者可以通过注入模板语法来执行恶意代码，例如在`name`参数中输入 `{{ 7 * 7 }}`，服务端会将 `Hello, {{ 7 * 7 }}!` 作为模板进行解析，并输出 `Hello, 49!`，验证了SSTI的存在。如果模板引擎或上下文提供了危险函数，更可能导致任意命令执行。
@@ -48,19 +48,19 @@ DESC
 ```go
 package main
 import (
-"html/template"
-"net/http"
+    "html/template"
+    "net/http"
 )
 func main() {
-http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
-// 获取用户输入
-username := r.URL.Query().Get("name")
-// 使用安全的模板变量替换
-t := template.Must(template.New("greet").Parse("Hello, {{ . }}!"))
-// 将用户输入作为数据传递，模板引擎会自动处理转义
-t.Execute(w, username)
-})
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
+        // 获取用户输入
+        username := r.URL.Query().Get("name")
+        // 使用安全的模板变量替换
+        t := template.Must(template.New("greet").Parse("Hello, {{ . }}!"))
+        // 将用户输入作为数据传递，模板引擎会自动处理转义
+        t.Execute(w, username)
+    })
+    http.ListenAndServe(":8080", nil)
 }
 ```
 2. **对用户输入进行严格的输入验证和过滤**
@@ -90,7 +90,6 @@ $sink.Parse?(* #{until: `* & $input`}-> ) as $high
 
 alert $high for {
 	desc: <<<DESC
-	risk: "服务器端模板注入（SSTI）",
 ### 漏洞描述
 1. **漏洞原理**
 在 Go 语言中，CWE-1336（Server-Side Template Injection, SSTI）漏洞通常发生在使用模板引擎时，未对用户输入进行严格过滤，导致攻击者可以注入恶意代码。当应用程序将用户可控的数据或请求参数直接用于动态生成或修改模板内容，而没有进行适当的安全处理（如转义或验证）时，攻击者就可以通过注入模板引擎可识别的特殊语法来执行任意操作。这可能导致任意代码执行、敏感信息泄露或服务中断，因此属于高风险漏洞。
@@ -101,21 +100,21 @@ SSTI 漏洞通常发生在以下场景：
 ```go
 package main
 import (
-"fmt"
-"html/template"
-"net/http"
+    "fmt"
+    "html/template"
+    "net/http"
 )
 func main() {
-http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
-// 获取用户输入
-username := r.URL.Query().Get("name")
-// 直接拼接用户输入到模板中，存在SSTI风险
-tmpl := fmt.Sprintf("Hello, %s!", username)
-// 渲染模板
-t := template.Must(template.New("greet").Parse(tmpl))
-t.Execute(w, nil)
-})
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
+        // 获取用户输入
+        username := r.URL.Query().Get("name")
+        // 直接拼接用户输入到模板中，存在SSTI风险
+        tmpl := fmt.Sprintf("Hello, %s!", username)
+        // 渲染模板
+        t := template.Must(template.New("greet").Parse(tmpl))
+        t.Execute(w, nil)
+    })
+    http.ListenAndServe(":8080", nil)
 }
 ```
 攻击者可以通过注入模板语法来执行恶意代码，例如在`name`参数中输入 `{{ 7 * 7 }}`，服务端会将 `Hello, {{ 7 * 7 }}!` 作为模板进行解析，并输出 `Hello, 49!`，验证了SSTI的存在。如果模板引擎或上下文提供了危险函数，更可能导致任意命令执行。
@@ -136,19 +135,19 @@ DESC
 ```go
 package main
 import (
-"html/template"
-"net/http"
+    "html/template"
+    "net/http"
 )
 func main() {
-http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
-// 获取用户输入
-username := r.URL.Query().Get("name")
-// 使用安全的模板变量替换
-t := template.Must(template.New("greet").Parse("Hello, {{ . }}!"))
-// 将用户输入作为数据传递，模板引擎会自动处理转义
-t.Execute(w, username)
-})
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/greet", func(w http.ResponseWriter, r *http.Request) {
+        // 获取用户输入
+        username := r.URL.Query().Get("name")
+        // 使用安全的模板变量替换
+        t := template.Must(template.New("greet").Parse("Hello, {{ . }}!"))
+        // 将用户输入作为数据传递，模板引擎会自动处理转义
+        t.Execute(w, username)
+    })
+    http.ListenAndServe(":8080", nil)
 }
 ```
 2. **对用户输入进行严格的输入验证和过滤**

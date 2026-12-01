@@ -18,14 +18,14 @@ import java.security.NoSuchAlgorithmException;
 import java.security.spec.RSAKeyGenParameterSpec;
 import java.math.BigInteger;
 public class InsecureRSAKeyGeneration {
-public static void main(String[] args) throws Exception {
-// 使用1024位的密钥长度生成RSA密钥对 (不安全)
-KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
-RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(1024, BigInteger.valueOf(65537)); // 触发告警
-keyPairGenerator.initialize(spec);
-KeyPair keyPair = keyPairGenerator.generateKeyPair();
-// ...
-}
+    public static void main(String[] args) throws Exception {
+        // 使用1024位的密钥长度生成RSA密钥对 (不安全)
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
+        RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(1024, BigInteger.valueOf(65537)); // 触发告警
+        keyPairGenerator.initialize(spec);
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
+        // ...
+    }
 }
 ```
 3. **潜在影响**
@@ -46,14 +46,14 @@ import java.security.NoSuchAlgorithmException;
 import java.security.spec.RSAKeyGenParameterSpec;
 import java.math.BigInteger;
 public class SecureRSAKeyGeneration {
-public static void main(String[] args) throws Exception {
-// 使用2048位的密钥长度生成RSA密钥对 (安全)
-KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
-RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(2048, BigInteger.valueOf(65537)); // 修复方法：使用2048或更高的密钥长度
-keyPairGenerator.initialize(spec);
-KeyPair keyPair = keyPairGenerator.generateKeyPair();
-// ...
-}
+    public static void main(String[] args) throws Exception {
+        // 使用2048位的密钥长度生成RSA密钥对 (安全)
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
+        RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(2048, BigInteger.valueOf(65537)); // 修复方法：使用2048或更高的密钥长度
+        keyPairGenerator.initialize(spec);
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
+        // ...
+    }
 }
 ```
 2. **查阅最新密码学指南**
@@ -88,14 +88,14 @@ import java.security.NoSuchAlgorithmException;
 import java.security.spec.RSAKeyGenParameterSpec;
 import java.math.BigInteger;
 public class SecureRSAKeyGeneration {
-public static void main(String[] args) throws Exception {
-// 使用2048位的密钥长度生成RSA密钥对 (安全)
-KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
-RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(2048, BigInteger.valueOf(65537)); // 修复方法：使用2048或更高的密钥长度
-keyPairGenerator.initialize(spec);
-KeyPair keyPair = keyPairGenerator.generateKeyPair();
-// ...
-}
+    public static void main(String[] args) throws Exception {
+        // 使用2048位的密钥长度生成RSA密钥对 (安全)
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
+        RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(2048, BigInteger.valueOf(65537)); // 修复方法：使用2048或更高的密钥长度
+        keyPairGenerator.initialize(spec);
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
+        // ...
+    }
 }
 ```
 2. **查阅最新密码学指南**
@@ -117,14 +117,14 @@ import java.security.NoSuchAlgorithmException;
 import java.security.spec.RSAKeyGenParameterSpec;
 import java.math.BigInteger;
 public class InsecureRSAKeyGeneration {
-public static void main(String[] args) throws Exception {
-// 使用1024位的密钥长度生成RSA密钥对 (不安全)
-KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
-RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(1024, BigInteger.valueOf(65537)); // 触发告警
-keyPairGenerator.initialize(spec);
-KeyPair keyPair = keyPairGenerator.generateKeyPair();
-// ...
-}
+    public static void main(String[] args) throws Exception {
+        // 使用1024位的密钥长度生成RSA密钥对 (不安全)
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
+        RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(1024, BigInteger.valueOf(65537)); // 触发告警
+        keyPairGenerator.initialize(spec);
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
+        // ...
+    }
 }
 ```
 3. **潜在影响**

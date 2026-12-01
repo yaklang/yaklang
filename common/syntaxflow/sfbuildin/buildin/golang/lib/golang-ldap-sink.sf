@@ -22,20 +22,20 @@ desc(
 ```go
 package main
 import (
-"log"
-ldap "gopkg.in/ldap.v2"
+    "log"
+    ldap "gopkg.in/ldap.v2"
 )
 func authenticate(username, password string) bool {
-l, err := ldap.Dial("tcp", "ldap.example.com:389") // 潜在的 LDAP 注入风险
-if err != nil {
-log.Fatalf("Failed to connect to LDAP server: %s", err)
-}
-defer l.Close()
-err = l.Bind("cn=admin,dc=example,dc=com", password)
-if err != nil {
-log.Fatalf("Failed to bind: %s", err)
-}
-return true
+    l, err := ldap.Dial("tcp", "ldap.example.com:389") // 潜在的 LDAP 注入风险
+    if err != nil {
+        log.Fatalf("Failed to connect to LDAP server: %s", err)
+    }
+    defer l.Close()
+    err = l.Bind("cn=admin,dc=example,dc=com", password)
+    if err != nil {
+        log.Fatalf("Failed to bind: %s", err)
+    }
+    return true
 }
 ```
 上述代码示例展示了直接调用 `Dial()` 方法连接到 LDAP 服务器的情况，但未对用户输入进行严格校验，可能导致潜在的 LDAP 注入风险。
@@ -69,43 +69,43 @@ DESC
 #### 6. 示例：安全地构造 LDAP 查询 (Go 伪代码)
 ```go
 import (
-"fmt"
-"strings"
-ldap "github.com/go-ldap/ldap"
+    "fmt"
+    "strings"
+    ldap "github.com/go-ldap/ldap"
 )
 // Insecure example (vulnerable to injection)
 func insecureSearch(l *ldap.Conn, username string) {
-filter := fmt.Sprintf("(uid=%s)", username) // Direct string formatting
-searchRequest := ldap.NewSearchRequest(
-"ou=users,dc=example,dc=com",
-ldap.ScopeWholeSubtree,
-ldap.NeverDerefAliases,
-0, 0, false,
-filter,
-[]string{"dn"},
-nil,
-)
-_, err := l.Search(searchRequest)
-// error handling and result processing
+    filter := fmt.Sprintf("(uid=%s)", username) // Direct string formatting
+    searchRequest := ldap.NewSearchRequest(
+        "ou=users,dc=example,dc=com",
+        ldap.ScopeWholeSubtree,
+        ldap.NeverDerefAliases,
+        0, 0, false,
+        filter,
+        []string{"dn"},
+        nil,
+    )
+    _, err := l.Search(searchRequest)
+    // error handling and result processing
 }
 
 // Secure example (using proper escaping)
 func secureSearch(l *ldap.Conn, username string) {
-// Example of manual escaping (refer to RFC 4515 for complete escaping rules)
-escapeUsername := ldap.EscapeFilter(username) // Use library provided escaping if available
-// Or implement manually based on RFC 4515
-filter := fmt.Sprintf("(uid=%s)", escapeUsername) // Use escaped input
-searchRequest := ldap.NewSearchRequest(
-"ou=users,dc=example,dc=com",
-ldap.ScopeWholeSubtree,
-ldap.NeverDerefAliases,
-0, 0, false,
-filter,
-[]string{"dn"},
-nil,
-)
-_, err := l.Search(searchRequest)
-// error handling and result processing
+    // Example of manual escaping (refer to RFC 4515 for complete escaping rules)
+    escapeUsername := ldap.EscapeFilter(username) // Use library provided escaping if available
+    // Or implement manually based on RFC 4515
+    filter := fmt.Sprintf("(uid=%s)", escapeUsername) // Use escaped input
+    searchRequest := ldap.NewSearchRequest(
+        "ou=users,dc=example,dc=com",
+        ldap.ScopeWholeSubtree,
+        ldap.NeverDerefAliases,
+        0, 0, false,
+        filter,
+        []string{"dn"},
+        nil,
+    )
+    _, err := l.Search(searchRequest)
+    // error handling and result processing
 }
 ```
 **注意:** 上述安全示例中的 `ldap.EscapeFilter` 是一个通用转义的伪代码表示，实际应用中应查找所使用的 LDAP 库是否提供官方的转义或参数化接口，或者参考 RFC 4515 标准自行实现完整的 LDAP 过滤器转义逻辑。
@@ -144,42 +144,42 @@ alert $output for {
 #### 6. 示例：安全地构造 LDAP 查询 (Go 伪代码)
 ```go
 import (
-"fmt"
-"strings"
-ldap "github.com/go-ldap/ldap"
+    "fmt"
+    "strings"
+    ldap "github.com/go-ldap/ldap"
 )
 // Insecure example (vulnerable to injection)
 func insecureSearch(l *ldap.Conn, username string) {
-filter := fmt.Sprintf("(uid=%s)", username) // Direct string formatting
-searchRequest := ldap.NewSearchRequest(
-"ou=users,dc=example,dc=com",
-ldap.ScopeWholeSubtree,
-ldap.NeverDerefAliases,
-0, 0, false,
-filter,
-[]string{"dn"},
-nil,
-)
-_, err := l.Search(searchRequest)
-// error handling and result processing
+    filter := fmt.Sprintf("(uid=%s)", username) // Direct string formatting
+    searchRequest := ldap.NewSearchRequest(
+        "ou=users,dc=example,dc=com",
+        ldap.ScopeWholeSubtree,
+        ldap.NeverDerefAliases,
+        0, 0, false,
+        filter,
+        []string{"dn"},
+        nil,
+    )
+    _, err := l.Search(searchRequest)
+    // error handling and result processing
 }
 // Secure example (using proper escaping)
 func secureSearch(l *ldap.Conn, username string) {
-// Example of manual escaping (refer to RFC 4515 for complete escaping rules)
-escapedUsername := ldap.EscapeFilter(username) // Use library provided escaping if available
-// Or implement manually based on RFC 4515
-filter := fmt.Sprintf("(uid=%s)", escapedUsername) // Use escaped input
-searchRequest := ldap.NewSearchRequest(
-"ou=users,dc=example,dc=com",
-ldap.ScopeWholeSubtree,
-ldap.NeverDerefAliases,
-0, 0, false,
-filter,
-[]string{"dn"},
-nil,
-)
-_, err := l.Search(searchRequest)
-// error handling and result processing
+    // Example of manual escaping (refer to RFC 4515 for complete escaping rules)
+    escapedUsername := ldap.EscapeFilter(username) // Use library provided escaping if available
+    // Or implement manually based on RFC 4515
+    filter := fmt.Sprintf("(uid=%s)", escapedUsername) // Use escaped input
+    searchRequest := ldap.NewSearchRequest(
+        "ou=users,dc=example,dc=com",
+        ldap.ScopeWholeSubtree,
+        ldap.NeverDerefAliases,
+        0, 0, false,
+        filter,
+        []string{"dn"},
+        nil,
+    )
+    _, err := l.Search(searchRequest)
+    // error handling and result processing
 }
 ```
 **注意:** 上述安全示例中的 `ldap.EscapeFilter` 是一个通用转义的伪代码表示，实际应用中应查找所使用的 LDAP 库是否提供官方的转义或参数化接口，或者参考 RFC 4515 标准自行实现完整的 LDAP 过滤器转义逻辑。
@@ -200,20 +200,20 @@ SOLUTION
 ```go
 package main
 import (
-"log"
-ldap "gopkg.in/ldap.v2"
+    "log"
+    ldap "gopkg.in/ldap.v2"
 )
 func authenticate(username, password string) bool {
-l, err := ldap.Dial("tcp", "ldap.example.com:389") // 潜在的 LDAP 注入风险
-if err != nil {
-log.Fatalf("Failed to connect to LDAP server: %s", err)
-}
-defer l.Close()
-err = l.Bind("cn=admin,dc=example,dc=com", password)
-if err != nil {
-log.Fatalf("Failed to bind: %s", err)
-}
-return true
+    l, err := ldap.Dial("tcp", "ldap.example.com:389") // 潜在的 LDAP 注入风险
+    if err != nil {
+        log.Fatalf("Failed to connect to LDAP server: %s", err)
+    }
+    defer l.Close()
+    err = l.Bind("cn=admin,dc=example,dc=com", password)
+    if err != nil {
+        log.Fatalf("Failed to bind: %s", err)
+    }
+    return true
 }
 ```
 上述代码示例展示了直接调用 `Dial()` 方法连接到 LDAP 服务器的情况，但未对用户输入进行严格校验，可能导致潜在的 LDAP 注入风险。

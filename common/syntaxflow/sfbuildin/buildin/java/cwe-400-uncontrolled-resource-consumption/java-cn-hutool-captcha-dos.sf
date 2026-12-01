@@ -17,10 +17,10 @@ cn.hutool.captcha库在生成验证码时，允许用户通过参数控制验证
 ```java
 // 存在漏洞的代码示例
 public void vul(@RequestParam Integer width, @RequestParam Integer height, HttpServletResponse response) throws IOException {
-// ...
-// 验证码参数可控 造成拒绝服务攻击
-ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
-// ...
+    // ...
+    // 验证码参数可控 造成拒绝服务攻击
+    ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
+    // ...
 }
 ```
 在此示例中，`width` 和 `height` 参数直接来源于 `@RequestParam` 注解获取的用户输入，未进行任何合法性校验。
@@ -36,22 +36,22 @@ DESC
 ```java
 // 修复代码示例
 public void vul(@RequestParam Integer width, @RequestParam Integer height, HttpServletResponse response) throws IOException {
-// 对 width 和 height 进行严格校验，例如限定最大值
-if (width == null || height == null || width <= 0 || height <= 0 || width > 1000 || height > 500) {
-// 可以返回错误信息或者使用默认值
-width = 200; // 使用默认值
-height = 100; // 使用默认值
-// 或者throw new IllegalArgumentException("无效的验证码尺寸");
-}
-response.setContentType("image/jpeg");
-response.setHeader("Pragma", "no-cache");
-response.setHeader("Cache-Control", "no-cache");
-ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
-try {
-shearCaptcha.write(response.getOutputStream());
-} catch (IOException e) {
-throw new RuntimeException(e);
-}
+    // 对 width 和 height 进行严格校验，例如限定最大值
+    if (width == null || height == null || width <= 0 || height <= 0 || width > 1000 || height > 500) {
+        // 可以返回错误信息或者使用默认值
+        width = 200; // 使用默认值
+        height = 100; // 使用默认值
+        // 或者throw new IllegalArgumentException("无效的验证码尺寸");
+    }
+    response.setContentType("image/jpeg");
+    response.setHeader("Pragma", "no-cache");
+    response.setHeader("Cache-Control", "no-cache");
+    ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
+    try {
+        shearCaptcha.write(response.getOutputStream());
+    } catch (IOException e) {
+        throw new RuntimeException(e);
+    }
 }
 ```
 2. **优先使用预定义的或服务内部控制的固定尺寸**
@@ -91,22 +91,22 @@ alert $mid for {
 ```java
 // 修复代码示例
 public void vul(@RequestParam Integer width, @RequestParam Integer height, HttpServletResponse response) throws IOException {
-// 对 width 和 height 进行严格校验，例如限定最大值
-if (width == null || height == null || width <= 0 || height <= 0 || width > 1000 || height > 500) {
-// 可以返回错误信息或者使用默认值
-width = 200; // 使用默认值
-height = 100; // 使用默认值
-// 或者throw new IllegalArgumentException("无效的验证码尺寸");
-}
-response.setContentType("image/jpeg");
-response.setHeader("Pragma", "no-cache");
-response.setHeader("Cache-Control", "no-cache");
-ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
-try {
-shearCaptcha.write(response.getOutputStream());
-} catch (IOException e) {
-throw new RuntimeException(e);
-}
+    // 对 width 和 height 进行严格校验，例如限定最大值
+    if (width == null || height == null || width <= 0 || height <= 0 || width > 1000 || height > 500) {
+        // 可以返回错误信息或者使用默认值
+        width = 200; // 使用默认值
+        height = 100; // 使用默认值
+        // 或者throw new IllegalArgumentException("无效的验证码尺寸");
+    }
+    response.setContentType("image/jpeg");
+    response.setHeader("Pragma", "no-cache");
+    response.setHeader("Cache-Control", "no-cache");
+    ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
+    try {
+        shearCaptcha.write(response.getOutputStream());
+    } catch (IOException e) {
+        throw new RuntimeException(e);
+    }
 }
 ```
 2. **优先使用预定义的或服务内部控制的固定尺寸**
@@ -123,10 +123,10 @@ cn.hutool.captcha库在生成验证码时，允许用户通过参数控制验证
 ```java
 // 存在漏洞的代码示例
 public void vul(@RequestParam Integer width, @RequestParam Integer height, HttpServletResponse response) throws IOException {
-// ...
-// 验证码参数可控 造成拒绝服务攻击
-ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
-// ...
+    // ...
+    // 验证码参数可控 造成拒绝服务攻击
+    ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
+    // ...
 }
 ```
 在此示例中，`width` 和 `height` 参数直接来源于 `@RequestParam` 注解获取的用户输入，未进行任何合法性校验。
@@ -155,10 +155,10 @@ cn.hutool.captcha库在生成验证码时，允许用户通过参数控制验证
 ```java
 // 存在漏洞的代码示例
 public void vul(@RequestParam Integer width, @RequestParam Integer height, HttpServletResponse response) throws IOException {
-// ...
-// 验证码参数可控 造成拒绝服务攻击
-ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
-// ...
+    // ...
+    // 验证码参数可控 造成拒绝服务攻击
+    ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
+    // ...
 }
 ```
 在此示例中，`width` 和 `height` 参数直接来源于 `@RequestParam` 注解获取的用户输入，未进行任何合法性校验。
@@ -176,22 +176,22 @@ DESC
 ```java
 // 修复代码示例
 public void vul(@RequestParam Integer width, @RequestParam Integer height, HttpServletResponse response) throws IOException {
-// 对 width 和 height 进行严格校验，例如限定最大值
-if (width == null || height == null || width <= 0 || height <= 0 || width > 1000 || height > 500) {
-// 可以返回错误信息或者使用默认值
-width = 200; // 使用默认值
-height = 100; // 使用默认值
-// 或者throw new IllegalArgumentException("无效的验证码尺寸");
-}
-response.setContentType("image/jpeg");
-response.setHeader("Pragma", "no-cache");
-response.setHeader("Cache-Control", "no-cache");
-ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
-try {
-shearCaptcha.write(response.getOutputStream());
-} catch (IOException e) {
-throw new RuntimeException(e);
-}
+    // 对 width 和 height 进行严格校验，例如限定最大值
+    if (width == null || height == null || width <= 0 || height <= 0 || width > 1000 || height > 500) {
+        // 可以返回错误信息或者使用默认值
+        width = 200; // 使用默认值
+        height = 100; // 使用默认值
+        // 或者throw new IllegalArgumentException("无效的验证码尺寸");
+    }
+    response.setContentType("image/jpeg");
+    response.setHeader("Pragma", "no-cache");
+    response.setHeader("Cache-Control", "no-cache");
+    ShearCaptcha shearCaptcha = CaptchaUtil.createShearCaptcha(width, height,4,3);
+    try {
+        shearCaptcha.write(response.getOutputStream());
+    } catch (IOException e) {
+        throw new RuntimeException(e);
+    }
 }
 ```
 2. **优先使用预定义的或服务内部控制的固定尺寸**

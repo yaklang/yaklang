@@ -21,8 +21,8 @@ desc(
 ```java
 @GetMapping("/view")
 public String viewPage(@RequestParam String page, Model model) {
-// 这里直接使用用户提供的参数作为模板名，这是不安全的
-return page;
+    // 这里直接使用用户提供的参数作为模板名，这是不安全的
+    return page;
 }
 ```
 攻击者可以尝试提交类似 `page=__${T(java.lang.Runtime).getRuntime().exec('calc.exe')}__` 的输入，如果模板引擎（如 Thymeleaf）配置不当，可能导致代码执行。
@@ -44,8 +44,8 @@ DESC
 // 修复代码示例 (将硬编码视图名 "home")
 @GetMapping("/view")
 public String viewPage(@RequestParam String page, Model model) {
-// 硬编码视图名，忽略用户输入 page
-return "home";
+    // 硬编码视图名，忽略用户输入 page
+    return "home";
 }
 ```
 或者使用预定义的、不可变的视图名列表进行校验。
@@ -53,13 +53,13 @@ return "home";
 // 修复代码示例 (参考 demo.java 中的 viewPage4 方法的改进版本)
 @GetMapping("/view4")
 public String viewPage4(@RequestParam String page, Model model) {
-List<String> allowedPages = Arrays.asList("home", "about", "contact");
-// 对用户输入进行严格匹配，并返回白名单中的视图名
-if (allowedPages.contains(page.toLowerCase())) {
-return page.toLowerCase(); // 返回小写版本的白名单视图名
-}
-// 如果输入不在白名单中，返回错误页面或者默认页面
-return "error";
+    List<String> allowedPages = Arrays.asList("home", "about", "contact");
+    // 对用户输入进行严格匹配，并返回白名单中的视图名
+    if (allowedPages.contains(page.toLowerCase())) {
+        return page.toLowerCase(); // 返回小写版本的白名单视图名
+    }
+    // 如果输入不在白名单中，返回错误页面或者默认页面
+    return "error";
 }
 ```
 
@@ -69,13 +69,13 @@ return "error";
 // 修复代码示例 (对输入进行更严格的过滤和校验)
 @GetMapping("/view2")
 public String viewPage2(@RequestParam String page, Model model) {
-// 允许只包含字母、数字和下划线的页面名
-if (!page.matches("^[a-zA-Z0-9_]+$")) {
-// 输入不符合要求，返回错误或者抛出异常
-return "errorPage";
-}
-// 可以在这里添加白名单检查，确保页面名是预期的
-return page;
+    // 允许只包含字母、数字和下划线的页面名
+    if (!page.matches("^[a-zA-Z0-9_]+$")) {
+        // 输入不符合要求，返回错误或者抛出异常
+        return "errorPage";
+    }
+    // 可以在这里添加白名单检查，确保页面名是预期的
+    return page;
 }
 ```
 
@@ -89,8 +89,8 @@ return page;
 @ResponseBody
 @GetMapping("/safe/viewer")
 public String viewPage3(@RequestParam String page, Model model) {
-// 使用 @ResponseBody，返回的字符串会被直接写入响应体，而不是作为视图名解析
-return page;
+    // 使用 @ResponseBody，返回的字符串会被直接写入响应体，而不是作为视图名解析
+    return page;
 }
 ```
 SOLUTION
@@ -123,8 +123,8 @@ alert $withoutCall for {
 // 修复代码示例 (将硬编码视图名 "home")
 @GetMapping("/view")
 public String viewPage(@RequestParam String page, Model model) {
-// 硬编码视图名，忽略用户输入 page
-return "home";
+    // 硬编码视图名，忽略用户输入 page
+    return "home";
 }
 ```
 或者使用预定义的、不可变的视图名列表进行校验。
@@ -132,13 +132,13 @@ return "home";
 // 修复代码示例 (参考 demo.java 中的 viewPage4 方法的改进版本)
 @GetMapping("/view4")
 public String viewPage4(@RequestParam String page, Model model) {
-List<String> allowedPages = Arrays.asList("home", "about", "contact");
-// 对用户输入进行严格匹配，并返回白名单中的视图名
-if (allowedPages.contains(page.toLowerCase())) {
-return page.toLowerCase(); // 返回小写版本的白名单视图名
-}
-// 如果输入不在白名单中，返回错误页面或者默认页面
-return "error";
+    List<String> allowedPages = Arrays.asList("home", "about", "contact");
+    // 对用户输入进行严格匹配，并返回白名单中的视图名
+    if (allowedPages.contains(page.toLowerCase())) {
+        return page.toLowerCase(); // 返回小写版本的白名单视图名
+    }
+    // 如果输入不在白名单中，返回错误页面或者默认页面
+    return "error";
 }
 ```
 #### 2. 对用户输入进行严格的输入验证和过滤
@@ -147,13 +147,13 @@ return "error";
 // 修复代码示例 (对输入进行更严格的过滤和校验)
 @GetMapping("/view2")
 public String viewPage2(@RequestParam String page, Model model) {
-// 允许只包含字母、数字和下划线的页面名
-if (!page.matches("^[a-zA-Z0-9_]+$")) {
-// 输入不符合要求，返回错误或者抛出异常
-return "errorPage";
-}
-// 可以在这里添加白名单检查，确保页面名是预期的
-return page;
+    // 允许只包含字母、数字和下划线的页面名
+    if (!page.matches("^[a-zA-Z0-9_]+$")) {
+        // 输入不符合要求，返回错误或者抛出异常
+        return "errorPage";
+    }
+    // 可以在这里添加白名单检查，确保页面名是预期的
+    return page;
 }
 ```
 #### 3. 使用安全的模板引擎配置或沙箱机制
@@ -165,8 +165,8 @@ return page;
 @ResponseBody
 @GetMapping("/safe/viewer")
 public String viewPage3(@RequestParam String page, Model model) {
-// 使用 @ResponseBody，返回的字符串会被直接写入响应体，而不是作为视图名解析
-return page;
+    // 使用 @ResponseBody，返回的字符串会被直接写入响应体，而不是作为视图名解析
+    return page;
 }
 ```
 SOLUTION
@@ -184,8 +184,8 @@ SOLUTION
 ```java
 @GetMapping("/view")
 public String viewPage(@RequestParam String page, Model model) {
-// 这里直接使用用户提供的参数作为模板名，这是不安全的
-return page;
+    // 这里直接使用用户提供的参数作为模板名，这是不安全的
+    return page;
 }
 ```
 攻击者可以尝试提交类似 `page=__${T(java.lang.Runtime).getRuntime().exec('calc.exe')}__` 的输入，如果模板引擎（如 Thymeleaf）配置不当，可能导致代码执行。
@@ -223,8 +223,8 @@ alert $unsafeFilteredSink for {
 // 修复代码示例 (将硬编码视图名 "home")
 @GetMapping("/view")
 public String viewPage(@RequestParam String page, Model model) {
-// 硬编码视图名，忽略用户输入 page
-return "home";
+    // 硬编码视图名，忽略用户输入 page
+    return "home";
 }
 ```
 或者使用预定义的、不可变的视图名列表进行校验。
@@ -232,13 +232,13 @@ return "home";
 // 修复代码示例 (参考 demo.java 中的 viewPage4 方法的改进版本)
 @GetMapping("/view4")
 public String viewPage4(@RequestParam String page, Model model) {
-List<String> allowedPages = Arrays.asList("home", "about", "contact");
-// 对用户输入进行严格匹配，并返回白名单中的视图名
-if (allowedPages.contains(page.toLowerCase())) {
-return page.toLowerCase(); // 返回小写版本的白名单视图名
-}
-// 如果输入不在白名单中，返回错误页面或者默认页面
-return "error";
+    List<String> allowedPages = Arrays.asList("home", "about", "contact");
+    // 对用户输入进行严格匹配，并返回白名单中的视图名
+    if (allowedPages.contains(page.toLowerCase())) {
+        return page.toLowerCase(); // 返回小写版本的白名单视图名
+    }
+    // 如果输入不在白名单中，返回错误页面或者默认页面
+    return "error";
 }
 ```
 #### 2. 对用户输入进行严格的输入验证和过滤
@@ -247,13 +247,13 @@ return "error";
 // 修复代码示例 (对输入进行更严格的过滤和校验)
 @GetMapping("/view2")
 public String viewPage2(@RequestParam String page, Model model) {
-// 允许只包含字母、数字和下划线的页面名
-if (!page.matches("^[a-zA-Z0-9_]+$")) {
-// 输入不符合要求，返回错误或者抛出异常
-return "errorPage";
-}
-// 可以在这里添加白名单检查，确保页面名是预期的
-return page;
+    // 允许只包含字母、数字和下划线的页面名
+    if (!page.matches("^[a-zA-Z0-9_]+$")) {
+        // 输入不符合要求，返回错误或者抛出异常
+        return "errorPage";
+    }
+    // 可以在这里添加白名单检查，确保页面名是预期的
+    return page;
 }
 ```
 #### 3. 使用安全的模板引擎配置或沙箱机制
@@ -265,8 +265,8 @@ return page;
 @ResponseBody
 @GetMapping("/safe/viewer")
 public String viewPage3(@RequestParam String page, Model model) {
-// 使用 @ResponseBody，返回的字符串会被直接写入响应体，而不是作为视图名解析
-return page;
+    // 使用 @ResponseBody，返回的字符串会被直接写入响应体，而不是作为视图名解析
+    return page;
 }
 ```
 SOLUTION
@@ -284,8 +284,8 @@ SOLUTION
 ```java
 @GetMapping("/view")
 public String viewPage(@RequestParam String page, Model model) {
-// 这里直接使用用户提供的参数作为模板名，这是不安全的
-return page;
+    // 这里直接使用用户提供的参数作为模板名，这是不安全的
+    return page;
 }
 ```
 攻击者可以尝试提交类似 `page=__${T(java.lang.Runtime).getRuntime().exec('calc.exe')}__` 的输入，如果模板引擎（如 Thymeleaf）配置不当，可能导致代码执行。

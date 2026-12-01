@@ -99,7 +99,7 @@ alert $mid for {
 ```go
 query := c.Query("q")
 c.HTML(http.StatusOK, "vulns/xss_reflected.tmpl", gin.H{
-"Query": template.HTMLEscapeString(query),
+    "Query": template.HTMLEscapeString(query),
 })
 ```
 在上述代码中，`template.HTMLEscapeString`方法被用来转义用户输入的查询参数`query`，以避免XSS攻击。
@@ -113,14 +113,14 @@ SOLUTION
 ```go
 package api
 import (
-"github.com/gin-gonic/gin"
-"net/http"
+    "github.com/gin-gonic/gin"
+    "net/http"
 )
 func XSSReflectedHandler(c *gin.Context) {
-query := c.Query("q")
-c.HTML(http.StatusOK, "vulns/xss_reflected.tmpl", gin.H{
-"Query": query,
-})
+    query := c.Query("q")
+    c.HTML(http.StatusOK, "vulns/xss_reflected.tmpl", gin.H{
+        "Query": query,
+    })
 }
 ```
 攻击者构造恶意URL `http://example.com/?q=<script>alert('XSS')</script>`，当受害者点击该链接时，恶意脚本将在其浏览器中执行。

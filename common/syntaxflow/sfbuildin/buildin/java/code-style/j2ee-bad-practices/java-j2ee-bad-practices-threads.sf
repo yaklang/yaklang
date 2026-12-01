@@ -84,25 +84,25 @@ alert $thread for {
 @Resource(lookup = "java:comp/env/wm/MyWorkManager") // 查找 WorkManager
 private WorkManager workManager;
 public class MyServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-try {
-Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
-workManager.scheduleWork(task); // 提交任务给容器管理的线程池
-} catch (WorkException e) {
-e.printStackTrace();
-}
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        try {
+            Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
+            workManager.scheduleWork(task); // 提交任务给容器管理的线程池
+        } catch (WorkException e) {
+            e.printStackTrace();
+        }
+    }
 }
 class MyWork implements org.jboss.resource.adapter.work.Work {
-@Override
-public void run() {
-// 在容器管理的线程中执行任务逻辑
-System.out.println("Executing task in WorkManager thread");
-}
-@Override
-public void release() {
-// 清理资源
-}
+    @Override
+    public void run() {
+        // 在容器管理的线程中执行任务逻辑
+        System.out.println("Executing task in WorkManager thread");
+    }
+    @Override
+    public void release() {
+        // 清理资源
+    }
 }
 ```
 #### 2. 使用 Java EE Concurrency Utilities
@@ -111,12 +111,12 @@ Java EE 7 引入了 Concurrency Utilities (JSR 236)，提供了 `ManagedExecutor
 @Resource // 注入 ManagedExecutorService
 private ManagedExecutorService executorService;
 public class AnotherServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-executorService.submit(() -> {
-// 在容器管理的线程中执行异步任务
-System.out.println("Executing task in ManagedExecutorService thread");
-});
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        executorService.submit(() -> {
+            // 在容器管理的线程中执行异步任务
+            System.out.println("Executing task in ManagedExecutorService thread");
+        });
+    }
 }
 ```
 #### 3. 避免使用 ThreadLocal
@@ -131,7 +131,7 @@ SOLUTION
 示例代码如下：
 ```java
 Thread t = new Thread(() -> {
-// 线程任务
+    // 线程任务
 });
 t.start(); // 直接启动线程
 ```
@@ -155,25 +155,25 @@ alert $threadLocal for {
 @Resource(lookup = "java:comp/env/wm/MyWorkManager") // 查找 WorkManager
 private WorkManager workManager;
 public class MyServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-try {
-Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
-workManager.scheduleWork(task); // 提交任务给容器管理的线程池
-} catch (WorkException e) {
-e.printStackTrace();
-}
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        try {
+            Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
+            workManager.scheduleWork(task); // 提交任务给容器管理的线程池
+        } catch (WorkException e) {
+            e.printStackTrace();
+        }
+    }
 }
 class MyWork implements org.jboss.resource.adapter.work.Work {
-@Override
-public void run() {
-// 在容器管理的线程中执行任务逻辑
-System.out.println("Executing task in WorkManager thread");
-}
-@Override
-public void release() {
-// 清理资源
-}
+    @Override
+    public void run() {
+        // 在容器管理的线程中执行任务逻辑
+        System.out.println("Executing task in WorkManager thread");
+    }
+    @Override
+    public void release() {
+        // 清理资源
+    }
 }
 ```
 #### 2. 使用 Java EE Concurrency Utilities
@@ -182,12 +182,12 @@ Java EE 7 引入了 Concurrency Utilities (JSR 236)，提供了 `ManagedExecutor
 @Resource // 注入 ManagedExecutorService
 private ManagedExecutorService executorService;
 public class AnotherServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-executorService.submit(() -> {
-// 在容器管理的线程中执行异步任务
-System.out.println("Executing task in ManagedExecutorService thread");
-});
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        executorService.submit(() -> {
+            // 在容器管理的线程中执行异步任务
+            System.out.println("Executing task in ManagedExecutorService thread");
+        });
+    }
 }
 ```
 #### 3. 避免使用 ThreadLocal
@@ -228,25 +228,25 @@ alert $weak for {
 @Resource(lookup = "java:comp/env/wm/MyWorkManager") // 查找 WorkManager
 private WorkManager workManager;
 public class MyServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-try {
-Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
-workManager.scheduleWork(task); // 提交任务给容器管理的线程池
-} catch (WorkException e) {
-e.printStackTrace();
-}
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        try {
+            Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
+            workManager.scheduleWork(task); // 提交任务给容器管理的线程池
+        } catch (WorkException e) {
+            e.printStackTrace();
+        }
+    }
 }
 class MyWork implements org.jboss.resource.adapter.work.Work {
-@Override
-public void run() {
-// 在容器管理的线程中执行任务逻辑
-System.out.println("Executing task in WorkManager thread");
-}
-@Override
-public void release() {
-// 清理资源
-}
+    @Override
+    public void run() {
+        // 在容器管理的线程中执行任务逻辑
+        System.out.println("Executing task in WorkManager thread");
+    }
+    @Override
+    public void release() {
+        // 清理资源
+    }
 }
 ```
 #### 2. 使用 Java EE Concurrency Utilities
@@ -255,12 +255,12 @@ Java EE 7 引入了 Concurrency Utilities (JSR 236)，提供了 `ManagedExecutor
 @Resource // 注入 ManagedExecutorService
 private ManagedExecutorService executorService;
 public class AnotherServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-executorService.submit(() -> {
-// 在容器管理的线程中执行异步任务
-System.out.println("Executing task in ManagedExecutorService thread");
-});
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        executorService.submit(() -> {
+            // 在容器管理的线程中执行异步任务
+            System.out.println("Executing task in ManagedExecutorService thread");
+        });
+    }
 }
 ```
 #### 3. 避免使用 ThreadLocal
@@ -275,13 +275,13 @@ SOLUTION
 示例代码如下：
 ```java
 Thread t = new Thread(() -> {
-// 线程任务
+    // 线程任务
 });
 t.start(); // 启动线程
 try {
-Thread.sleep(1000); // 让线程休眠
+    Thread.sleep(1000); // 让线程休眠
 } catch (InterruptedException e) {
-e.printStackTrace();
+    e.printStackTrace();
 }
 t.stop(); // 停止线程
 ```
@@ -300,17 +300,17 @@ alert $run for {
 示例代码如下：
 ```java
 public class MyRunnable implements Runnable {
-@Override
-public void run() {
-// 这里执行一些任务
-System.out.println("Running in a new thread!");
-}
+    @Override
+    public void run() {
+        // 这里执行一些任务
+        System.out.println("Running in a new thread!");
+    }
 }
 public class MyServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-Thread t = new Thread(new MyRunnable());
-t.start(); // 直接启动线程，J2EE 不推荐
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        Thread t = new Thread(new MyRunnable());
+        t.start(); // 直接启动线程，J2EE 不推荐
+    }
 }
 ```
 DESC
@@ -327,25 +327,25 @@ DESC
 @Resource(lookup = "java:comp/env/wm/MyWorkManager") // 查找 WorkManager
 private WorkManager workManager;
 public class MyServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-try {
-Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
-workManager.scheduleWork(task); // 提交任务给容器管理的线程池
-} catch (WorkException e) {
-e.printStackTrace();
-}
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        try {
+            Work task = new MyWork(); // 实现 org.jboss.resource.adapter.work.Work 接口
+            workManager.scheduleWork(task); // 提交任务给容器管理的线程池
+        } catch (WorkException e) {
+            e.printStackTrace();
+        }
+    }
 }
 class MyWork implements org.jboss.resource.adapter.work.Work {
-@Override
-public void run() {
-// 在容器管理的线程中执行任务逻辑
-System.out.println("Executing task in WorkManager thread");
-}
-@Override
-public void release() {
-// 清理资源
-}
+    @Override
+    public void run() {
+        // 在容器管理的线程中执行任务逻辑
+        System.out.println("Executing task in WorkManager thread");
+    }
+    @Override
+    public void release() {
+        // 清理资源
+    }
 }
 ```
 #### 2. 使用 Java EE Concurrency Utilities
@@ -354,12 +354,12 @@ Java EE 7 引入了 Concurrency Utilities (JSR 236)，提供了 `ManagedExecutor
 @Resource // 注入 ManagedExecutorService
 private ManagedExecutorService executorService;
 public class AnotherServlet extends HttpServlet {
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
-executorService.submit(() -> {
-// 在容器管理的线程中执行异步任务
-System.out.println("Executing task in ManagedExecutorService thread");
-});
-}
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+        executorService.submit(() -> {
+            // 在容器管理的线程中执行异步任务
+            System.out.println("Executing task in ManagedExecutorService thread");
+        });
+    }
 }
 ```
 #### 3. 避免使用 ThreadLocal

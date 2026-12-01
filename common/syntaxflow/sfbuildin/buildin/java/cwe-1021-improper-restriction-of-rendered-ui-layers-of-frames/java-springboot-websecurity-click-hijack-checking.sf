@@ -111,12 +111,12 @@ alert $vuln for {
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception
 {
-// ... 其他配置
-return httpSecurity
-.headers().frameOptions().deny()
-.and().authorizeRequests()
-// ... 其他授权配置
-.build();
+    // ... 其他配置
+    return httpSecurity
+    .headers().frameOptions().deny()
+    .and().authorizeRequests()
+    // ... 其他授权配置
+    .build();
 }
 ```
 **方式二：使用 `SAMEORIGIN` 仅允许同源网站嵌入**
@@ -124,12 +124,12 @@ return httpSecurity
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception
 {
-// ... 其他配置
-return httpSecurity
-.headers().frameOptions().sameOrigin()
-.and().authorizeRequests()
-// ... 其他授权配置
-.build();
+    // ... 其他配置
+    return httpSecurity
+    .headers().frameOptions().sameOrigin()
+    .and().authorizeRequests()
+    // ... 其他授权配置
+    .build();
 }
 ```
 #### 2. 使用 `Content-Security-Policy` (CSP)
@@ -139,13 +139,13 @@ CSP 提供了更灵活和强大的控制方式，可以用来更精细地控制�
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception
 {
-// ... 其他配置
-return httpSecurity
-.headers()
-.contentSecurityPolicy("frame-ancestors 'self' https://example.com;") // 示例：只允许同源或指定域嵌入
-.and().authorizeRequests()
-// ... 其他授权配置
-.build();
+    // ... 其他配置
+    return httpSecurity
+    .headers()
+    .contentSecurityPolicy("frame-ancestors 'self' https://example.com;") // 示例：只允许同源或指定域嵌入
+    .and().authorizeRequests()
+    // ... 其他授权配置
+    .build();
 }
 ```
 上述示例中的`frame-ancestors 'self' https://example.com;`表示只允许同源或`https://example.com`网站嵌入页面。根据实际需求调整允许的源。
@@ -161,12 +161,12 @@ SOLUTION
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception
 {
-// ... 其他配置
-return httpSecurity
-.headers().frameOptions().disable()
-.and().authorizeRequests()
-// ... 其他授权配置
-.build();
+    // ... 其他配置
+    return httpSecurity
+    .headers().frameOptions().disable()
+    .and().authorizeRequests()
+    // ... 其他授权配置
+    .build();
 }
 ```
 3. **潜在影响**

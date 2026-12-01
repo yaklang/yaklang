@@ -76,7 +76,7 @@ alert $mid for {
 // 避免直接使用用户输入的模板内容
 String userInput = request.getParameter("template");
 if (!isValidTemplate(userInput)) {
-throw new IllegalArgumentException("非法模板内容");
+    throw new IllegalArgumentException("非法模板内容");
 }
 Velocity.init();
 Velocity.evaluate(new org.apache.velocity.VelocityContext(), new java.io.StringWriter(), "", userInput);
@@ -111,11 +111,11 @@ Velocity 是一种基于 Java 的模板引擎，用于动态生成 HTML、XML �
 import org.apache.velocity.app.Velocity;
 import java.util.Properties;
 public class VulnerableApp {
-public static void main(String[] args) {
-String userInput = request.getParameter("template"); // 用户输入的模板内容
-Velocity.init();
-Velocity.evaluate(new org.apache.velocity.VelocityContext(), new java.io.StringWriter(), "", userInput);
-}
+    public static void main(String[] args) {
+        String userInput = request.getParameter("template"); // 用户输入的模板内容
+        Velocity.init();
+        Velocity.evaluate(new org.apache.velocity.VelocityContext(), new java.io.StringWriter(), "", userInput);
+    }
 }
 ```
 在上述代码中，`userInput` 直接作为 `Velocity.evaluate` 的模板参数使用。如果攻击者提供包含恶意指令的模板（如 `#set($cmd='id') $cmd.execute()`），将导致命令执行。
@@ -140,7 +140,7 @@ alert $high for {
 // 避免直接使用用户输入的模板内容
 String userInput = request.getParameter("template");
 if (!isValidTemplate(userInput)) {
-throw new IllegalArgumentException("非法模板内容");
+    throw new IllegalArgumentException("非法模板内容");
 }
 Velocity.init();
 Velocity.evaluate(new org.apache.velocity.VelocityContext(), new java.io.StringWriter(), "", userInput);
@@ -176,11 +176,11 @@ Velocity 是一种基于 Java 的模板引擎，用于动态生成 HTML、XML �
 import org.apache.velocity.app.Velocity;
 import java.util.Properties;
 public class VulnerableApp {
-public static void main(String[] args) {
-String userInput = request.getParameter("template"); // 用户输入的模板内容
-Velocity.init();
-Velocity.evaluate(new org.apache.velocity.VelocityContext(), new java.io.StringWriter(), "", userInput);
-}
+    public static void main(String[] args) {
+        String userInput = request.getParameter("template"); // 用户输入的模板内容
+        Velocity.init();
+        Velocity.evaluate(new org.apache.velocity.VelocityContext(), new java.io.StringWriter(), "", userInput);
+    }
 }
 ```
 在上述代码中，`userInput` 直接作为 `Velocity.evaluate` 的模板参数使用。如果攻击者提供包含恶意指令的模板（如 `#set($cmd='id') $cmd.execute()`），将导致命令执行。

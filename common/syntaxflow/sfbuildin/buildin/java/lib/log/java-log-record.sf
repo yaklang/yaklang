@@ -18,36 +18,36 @@ DESCRIPTION
 
 #### 1. 避免记录敏感信息
    在记录日志时，避免直接输出未经处理的用户输入或敏感信息（如密码、信用卡号等）。可以通过屏蔽特定字段来保护隐私。
-   ```java
-   public void logUserDetails(String username, String password) {
-       // 屏蔽密码字段
-       logger.info("User logged in: " + username + ", Password: [REDACTED]");
-   }
-   ```
+```java
+public void logUserDetails(String username, String password) {
+    // 屏蔽密码字段
+    logger.info("User logged in: " + username + ", Password: [REDACTED]");
+}
+```
 
 #### 2. 使用结构化日志记录
    采用结构化日志记录方式，确保日志条目清晰且易于解析，同时减少敏感信息泄露的可能性。
-   ```java
-   import org.slf4j.Logger;
-   import org.slf4j.LoggerFactory;
+```java
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-   public class StructuredLoggingExample {
-       private static final Logger logger = LoggerFactory.getLogger(StructuredLoggingExample.class);
+public class StructuredLoggingExample {
+    private static final Logger logger = LoggerFactory.getLogger(StructuredLoggingExample.class);
 
-       public void logEvent(String event, String user) {
-           // 使用键值对形式记录日志
-           logger.info("event={}, user={}", event, user);
-       }
-   }
-   ```
+    public void logEvent(String event, String user) {
+        // 使用键值对形式记录日志
+        logger.info("event={}, user={}", event, user);
+    }
+}
+```
 
 #### 3. 实施日志级别控制
    根据应用需求合理设置日志级别（DEBUG、INFO、WARN、ERROR），以避免过多无关日志。
-   ```java
-   if (logger.isDebugEnabled()) {
-       logger.debug("Detailed debug information for developers.");
-   }
-   ```
+```java
+if (logger.isDebugEnabled()) {
+    logger.debug("Detailed debug information for developers.");
+}
+```
 
 #### 4. 配置日志轮转和权限
    - 设置日志文件的最大大小，并启用自动轮转功能，防止日志文件无限增长。

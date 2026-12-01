@@ -25,28 +25,28 @@ XXE（XML External Entity）漏洞是 XML 解析器在解析 XML 文档时，未
 ```go
 package main
 import (
-"encoding/xml"
-"fmt"
-"strings"
+    "encoding/xml"
+    "fmt"
+    "strings"
 )
 func main() {
-xmlData := `<?xml version="1.0"?>
+    xmlData := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <person>
 <name>&xxe;</name>
 <age>30</age>
 </person>`
-var person Person
-decoder := xml.NewDecoder(strings.NewReader(xmlData))
-// 启用非严格模式（可能导致漏洞）
-decoder.Strict = false
-// decoder.Entity = xml.HTMLEntity // 如果不禁用，HTMLEntity也会解析，但system entities会处理file://等
-err := decoder.Decode(&person)
-if err != nil {
-fmt.Println("Error unmarshalling XML:", err)
-return
-}
-fmt.Println("Name:", person.Name) // 如果XXE成功，会输出/etc/passwd的内容
+    var person Person
+    decoder := xml.NewDecoder(strings.NewReader(xmlData))
+    // 启用非严格模式（可能导致漏洞）
+    decoder.Strict = false
+    // decoder.Entity = xml.HTMLEntity // 如果不禁用，HTMLEntity也会解析，但system entities会处理file://等
+    err := decoder.Decode(&person)
+    if err != nil {
+        fmt.Println("Error unmarshalling XML:", err)
+        return
+    }
+    fmt.Println("Name:", person.Name) // 如果XXE成功，会输出/etc/passwd的内容
 }
 ```
 3. **潜在影响**
@@ -67,33 +67,33 @@ Golang 的 `encoding/xml` 标准库的 `xml.Decoder` 在默认情况下（v1.11+
 ```go
 package main
 import (
-"encoding/xml"
-"fmt"
-"strings"
+    "encoding/xml"
+    "fmt"
+    "strings"
 )
 type Person struct {
-Name string `xml:"name"`
-Age  int `xml:"age"`
+    Name string `xml:"name"`
+    Age  int `xml:"age"`
 }
 func main() {
-// 模拟用户 XML 输入
-xmlData := `<?xml version="1.0"?>
+    // 模拟用户 XML 输入
+    xmlData := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <person>
 <name>&xxe;</name>
 <age>30</age>
 </person>`
-var person Person
-decoder := xml.NewDecoder(strings.NewReader(xmlData))
-// 避免显式设置 decoder.Strict = false 或 decoder.Entity 为不安全的值
-// 依赖 Go >= 1.11 的默认安全行为
-err := decoder.Decode(&person)
-if err != nil {
-fmt.Println("Error unmarshalling XML:", err)
-return
-}
-fmt.Println("Name:", person.Name)
-fmt.Println("Age:", person.Age)
+    var person Person
+    decoder := xml.NewDecoder(strings.NewReader(xmlData))
+    // 避免显式设置 decoder.Strict = false 或 decoder.Entity 为不安全的值
+    // 依赖 Go >= 1.11 的默认安全行为
+    err := decoder.Decode(&person)
+    if err != nil {
+        fmt.Println("Error unmarshalling XML:", err)
+        return
+    }
+    fmt.Println("Name:", person.Name)
+    fmt.Println("Age:", person.Age)
 }
 ```
 #### 2. 输入验证和过滤
@@ -126,33 +126,33 @@ Golang 的 `encoding/xml` 标准库的 `xml.Decoder` 在默认情况下（v1.11+
 ```go
 package main
 import (
-"encoding/xml"
-"fmt"
-"strings"
+    "encoding/xml"
+    "fmt"
+    "strings"
 )
 type Person struct {
-Name string `xml:"name"`
-Age  int `xml:"age"`
+    Name string `xml:"name"`
+    Age  int `xml:"age"`
 }
 func main() {
-// 模拟用户 XML 输入
-xmlData := `<?xml version="1.0"?>
+    // 模拟用户 XML 输入
+    xmlData := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <person>
 <name>&xxe;</name>
 <age>30</age>
 </person>`
-var person Person
-decoder := xml.NewDecoder(strings.NewReader(xmlData))
-// 避免显式设置 decoder.Strict = false 或 decoder.Entity 为不安全的值
-// 依赖 Go >= 1.11 的默认安全行为
-err := decoder.Decode(&person)
-if err != nil {
-fmt.Println("Error unmarshalling XML:", err)
-return
-}
-fmt.Println("Name:", person.Name)
-fmt.Println("Age:", person.Age)
+    var person Person
+    decoder := xml.NewDecoder(strings.NewReader(xmlData))
+    // 避免显式设置 decoder.Strict = false 或 decoder.Entity 为不安全的值
+    // 依赖 Go >= 1.11 的默认安全行为
+    err := decoder.Decode(&person)
+    if err != nil {
+        fmt.Println("Error unmarshalling XML:", err)
+        return
+    }
+    fmt.Println("Name:", person.Name)
+    fmt.Println("Age:", person.Age)
 }
 ```
 #### 2. 输入验证和过滤
@@ -181,28 +181,28 @@ XXE（XML External Entity）漏洞是 XML 解析器在解析 XML 文档时，未
 ```go
 package main
 import (
-"encoding/xml"
-"fmt"
-"strings"
+    "encoding/xml"
+    "fmt"
+    "strings"
 )
 func main() {
-xmlData := `<?xml version="1.0"?>
+    xmlData := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <person>
 <name>&xxe;</name>
 <age>30</age>
 </person>`
-var person Person
-decoder := xml.NewDecoder(strings.NewReader(xmlData))
-// 启用非严格模式（可能导致漏洞）
-decoder.Strict = false
-// decoder.Entity = xml.HTMLEntity // 如果不禁用，HTMLEntity也会解析，但system entities会处理file://等
-err := decoder.Decode(&person)
-if err != nil {
-fmt.Println("Error unmarshalling XML:", err)
-return
-}
-fmt.Println("Name:", person.Name) // 如果XXE成功，会输出/etc/passwd的内容
+    var person Person
+    decoder := xml.NewDecoder(strings.NewReader(xmlData))
+    // 启用非严格模式（可能导致漏洞）
+    decoder.Strict = false
+    // decoder.Entity = xml.HTMLEntity // 如果不禁用，HTMLEntity也会解析，但system entities会处理file://等
+    err := decoder.Decode(&person)
+    if err != nil {
+        fmt.Println("Error unmarshalling XML:", err)
+        return
+    }
+    fmt.Println("Name:", person.Name) // 如果XXE成功，会输出/etc/passwd的内容
 }
 ```
 3. **潜在影响**

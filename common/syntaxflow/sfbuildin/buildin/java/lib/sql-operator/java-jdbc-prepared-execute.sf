@@ -102,16 +102,16 @@ alert $output for {
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?";  // 使用占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 确保对用户输入进行适当转换和校验
-try {
-int id = Integer.parseInt(userInput);
-pstmt.setInt(1, id);  // 绑定参数
-} catch (NumberFormatException e) {
-// 处理非数字输入，例如抛出异常或返回错误信息
-throw new IllegalArgumentException("Invalid user ID format.");
-}
-ResultSet rs = pstmt.executeQuery();
-// ...
+    // 确保对用户输入进行适当转换和校验
+    try {
+        int id = Integer.parseInt(userInput);
+        pstmt.setInt(1, id);  // 绑定参数
+    } catch (NumberFormatException e) {
+        // 处理非数字输入，例如抛出异常或返回错误信息
+        throw new IllegalArgumentException("Invalid user ID format.");
+    }
+    ResultSet rs = pstmt.executeQuery();
+    // ...
 }
 ```
 #### 2. 对用户输入进行严格的输入验证和过滤
@@ -120,11 +120,11 @@ ResultSet rs = pstmt.executeQuery();
 // 示例：限制用户ID为数字且在指定范围内
 String userInput = request.getParameter("id");
 if (userInput == null || !userInput.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("Invalid user ID.");
+    throw new IllegalArgumentException("Invalid user ID.");
 }
 int id = Integer.parseInt(userInput);
 if (id <= 0 || id > 1000) { // 假设ID在 1 到 1000 之间
-throw new IllegalArgumentException("User ID out of valid range.");
+    throw new IllegalArgumentException("User ID out of valid range.");
 }
 // ... 使用验证后的id
 ```

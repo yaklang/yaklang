@@ -167,21 +167,21 @@ import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
 import org.xml.sax.helpers.DefaultHandler;
 public class XMLReaderFactorySafe {
-public void parseXml(String xml) {
-try {
-XMLReader reader = XMLReaderFactory.createXMLReader();
-// 禁用外部通用实体
-reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
-// 禁用外部参数实体
-reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-// 禁用 DTD 声明，这是最严格的防护措施
-reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-reader.setContentHandler(new DefaultHandler());
-reader.parse(xml);
-} catch (SAXException | ParserConfigurationException | IOException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        try {
+            XMLReader reader = XMLReaderFactory.createXMLReader();
+            // 禁用外部通用实体
+            reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            // 禁用外部参数实体
+            reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            // 禁用 DTD 声明，这是最严格的防护措施
+            reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            reader.setContentHandler(new DefaultHandler());
+            reader.parse(xml);
+        } catch (SAXException | ParserConfigurationException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 使用安全配置的 EntityResolver
@@ -198,29 +198,29 @@ import java.io.IOException;
 import java.io.StringReader;
 import org.xml.sax.helpers.DefaultHandler;
 public class SecureEntityResolver implements EntityResolver {
-@Override
-public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
-// 仅允许解析本地文件或特定的安全资源
-if (systemId != null && systemId.startsWith("file://")) {
-// 检查文件路径是否安全，例如在允许的目录中
-if (isAllowedFilePath(systemId)) {
-return new InputSource(systemId);
-} else {
-// 拒绝解析不安全的文件路径
-throw new SAXException("Forbidden file path: " + systemId);
-}
-} else if (systemId != null && systemId.startsWith("http://")){
-// 拒绝解析外部 HTTP/HTTPS 资源
-throw new SAXException("Forbidden http entity: " + systemId);
-}
-// 对于其他未处理的实体，返回空InputSource或者抛出异常
-return new InputSource(new StringReader("")); // 返回空InputSource以避免解析
-}
-private boolean isAllowedFilePath(String systemId) {
-// 实现文件路径白名单或沙箱检查逻辑
-// 示例：只允许解析 /safe_dtd/ 目录下的文件
-return systemId.startsWith("file:///safe_dtd/");
-}
+    @Override
+    public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
+        // 仅允许解析本地文件或特定的安全资源
+        if (systemId != null && systemId.startsWith("file://")) {
+            // 检查文件路径是否安全，例如在允许的目录中
+            if (isAllowedFilePath(systemId)) {
+                return new InputSource(systemId);
+            } else {
+                // 拒绝解析不安全的文件路径
+                throw new SAXException("Forbidden file path: " + systemId);
+            }
+        } else if (systemId != null && systemId.startsWith("http://")){
+            // 拒绝解析外部 HTTP/HTTPS 资源
+            throw new SAXException("Forbidden http entity: " + systemId);
+        }
+        // 对于其他未处理的实体，返回空InputSource或者抛出异常
+        return new InputSource(new StringReader("")); // 返回空InputSource以避免解析
+    }
+    private boolean isAllowedFilePath(String systemId) {
+        // 实现文件路径白名单或沙箱检查逻辑
+        // 示例：只允许解析 /safe_dtd/ 目录下的文件
+        return systemId.startsWith("file:///safe_dtd/");
+    }
 }
 // 在解析代码中使用 SecureEntityResolver
 XMLReader reader = XMLReaderFactory.createXMLReader();
@@ -248,15 +248,15 @@ import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
 import org.xml.sax.helpers.DefaultHandler;
 public class XMLReaderFactoryUnsafe {
-public void parseXml(String xml) {
-try {
-XMLReader reader = XMLReaderFactory.createXMLReader();
-reader.setContentHandler(new DefaultHandler());
-reader.parse(xml); // 未设置安全特性，存在 XXE 风险
-} catch (SAXException | ParserConfigurationException | IOException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        try {
+            XMLReader reader = XMLReaderFactory.createXMLReader();
+            reader.setContentHandler(new DefaultHandler());
+            reader.parse(xml); // 未设置安全特性，存在 XXE 风险
+        } catch (SAXException | ParserConfigurationException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**

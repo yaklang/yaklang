@@ -22,22 +22,22 @@ import java.io.IOException;
 import java.io.PrintWriter;
 @WebServlet("/groovyExec")
 public class GroovyExecServlet extends HttpServlet {
-protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-response.setContentType("text/html");
-PrintWriter out = response.getWriter();
-String script = request.getParameter("script"); // 直接获取用户输入的脚本
-if (script != null && !script.isEmpty()) {
-try {
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(script); // 直接执行用户输入的脚本
-out.println("Result: " + result);
-} catch (Exception e) {
-out.println("Error: " + e.getMessage());
-}
-} else {
-out.println("Please provide a script parameter.");
-}
-}
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        response.setContentType("text/html");
+        PrintWriter out = response.getWriter();
+        String script = request.getParameter("script"); // 直接获取用户输入的脚本
+        if (script != null && !script.isEmpty()) {
+            try {
+                GroovyShell shell = new GroovyShell();
+                Object result = shell.evaluate(script); // 直接执行用户输入的脚本
+                out.println("Result: " + result);
+            } catch (Exception e) {
+                out.println("Error: " + e.getMessage());
+            }
+        } else {
+            out.println("Please provide a script parameter.");
+        }
+    }
 }
 ```
 攻击者可以通过发送类似 `?script='calc'.execute().text` 的请求来执行系统命令。
@@ -49,10 +49,10 @@ out.println("Please provide a script parameter.");
 - **作为攻击跳板:** 受感染的服务器可能被用于发起对内部网络或其他外部目标的攻击。
 DESC
 	fix: <<<FIX
-    在使用Groovy脚本引擎时，确保对输入进行严格的验证和过滤。避免直接执行用户输入的Groovy代码，或者使用安全的沙箱环境来限制代码的执行权限。此外，可以考虑使用其他更安全的脚本语言或框架来实现动态脚本执行的需求。
+在使用Groovy脚本引擎时，确保对输入进行严格的验证和过滤。避免直接执行用户输入的Groovy代码，或者使用安全的沙箱环境来限制代码的执行权限。此外，可以考虑使用其他更安全的脚本语言或框架来实现动态脚本执行的需求。
 FIX
 	ref: <<<REF
-    https://docs.groovy-lang.org/next/html/api/groovy/lang/GroovyShell.html
+https://docs.groovy-lang.org/next/html/api/groovy/lang/GroovyShell.html
 REF
 	rule_id: "2446f3b6-3db3-4414-b593-4219073220c4"
 )
@@ -80,26 +80,26 @@ import groovy.lang.GroovyShell;
 import groovy.lang.Binding;
 import java.security.Permission;
 public class SecureGroovyExecution {
-public static void main(String[] args) {
-Binding binding = new Binding();
-GroovyShell shell = new GroovyShell(binding);
-// 设置安全管理器以限制权限
-System.setSecurityManager(new SecurityManager() {
-@Override
-public void checkPermission(Permission perm) {
-if (perm.getName().startsWith("exitVM")) {
-throw new SecurityException("Exit operation not allowed.");
-}
-}
-});
-try {
-String script = "println 'Hello, World!'"; // 受信任的脚本示例
-Object result = shell.evaluate(script);
-System.out.println(result);
-} catch (Exception e) {
-System.err.println("Error: " + e.getMessage());
-}
-}
+    public static void main(String[] args) {
+        Binding binding = new Binding();
+        GroovyShell shell = new GroovyShell(binding);
+        // 设置安全管理器以限制权限
+        System.setSecurityManager(new SecurityManager() {
+            @Override
+            public void checkPermission(Permission perm) {
+                if (perm.getName().startsWith("exitVM")) {
+                    throw new SecurityException("Exit operation not allowed.");
+                }
+            }
+        });
+        try {
+            String script = "println 'Hello, World!'"; // 受信任的脚本示例
+            Object result = shell.evaluate(script);
+            System.out.println(result);
+        } catch (Exception e) {
+            System.err.println("Error: " + e.getMessage());
+        }
+    }
 }
 ```
 #### 2. 对用户输入进行严格验证和过滤
@@ -107,22 +107,22 @@ System.err.println("Error: " + e.getMessage());
 ```java
 // 示例：白名单验证
 private boolean isValidScript(String script) {
-List<String> allowedScripts = Arrays.asList("println 'Hello'", "return 42");
-return allowedScripts.contains(script);
+    List<String> allowedScripts = Arrays.asList("println 'Hello'", "return 42");
+    return allowedScripts.contains(script);
 }
 protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String userScript = request.getParameter("script");
-if (userScript != null && !userScript.isEmpty()) {
-if (isValidScript(userScript)) {
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(userScript);
-response.getWriter().println("Result: " + result);
-} else {
-response.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid script input.");
-}
-} else {
-response.getWriter().println("Please provide a valid script parameter.");
-}
+    String userScript = request.getParameter("script");
+    if (userScript != null && !userScript.isEmpty()) {
+        if (isValidScript(userScript)) {
+            GroovyShell shell = new GroovyShell();
+            Object result = shell.evaluate(userScript);
+            response.getWriter().println("Result: " + result);
+        } else {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid script input.");
+        }
+    } else {
+        response.getWriter().println("Please provide a valid script parameter.");
+    }
 }
 ```
 #### 3. 替换危险方法或组件
@@ -140,22 +140,22 @@ import java.io.IOException;
 import java.io.PrintWriter;
 @WebServlet("/secureEval")
 public class SecureEvalServlet extends HttpServlet {
-protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String script = request.getParameter("script");
-response.setContentType("text/html");
-PrintWriter out = response.getWriter();
-if (script != null && !script.isEmpty()) {
-ScriptEngine engine = new ScriptEngineManager().getEngineByName("nashorn");
-try {
-Object result = engine.eval(script);
-out.println("Result: " + result);
-} catch (Exception e) {
-out.println("Error: " + e.getMessage());
-}
-} else {
-out.println("Please provide a script parameter.");
-}
-}
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        String script = request.getParameter("script");
+        response.setContentType("text/html");
+        PrintWriter out = response.getWriter();
+        if (script != null && !script.isEmpty()) {
+            ScriptEngine engine = new ScriptEngineManager().getEngineByName("nashorn");
+            try {
+                Object result = engine.eval(script);
+                out.println("Result: " + result);
+            } catch (Exception e) {
+                out.println("Error: " + e.getMessage());
+            }
+        } else {
+            out.println("Please provide a script parameter.");
+        }
+    }
 }
 ```
 SOLUTION
@@ -177,22 +177,22 @@ import java.io.IOException;
 import java.io.PrintWriter;
 @WebServlet("/groovyExec")
 public class GroovyExecServlet extends HttpServlet {
-protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-response.setContentType("text/html");
-PrintWriter out = response.getWriter();
-String script = request.getParameter("script"); // 直接获取用户输入的脚本
-if (script != null && !script.isEmpty()) {
-try {
-GroovyShell shell = new GroovyShell();
-Object result = shell.evaluate(script); // 直接执行用户输入的脚本
-out.println("Result: " + result);
-} catch (Exception e) {
-out.println("Error: " + e.getMessage());
-}
-} else {
-out.println("Please provide a script parameter.");
-}
-}
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        response.setContentType("text/html");
+        PrintWriter out = response.getWriter();
+        String script = request.getParameter("script"); // 直接获取用户输入的脚本
+        if (script != null && !script.isEmpty()) {
+            try {
+                GroovyShell shell = new GroovyShell();
+                Object result = shell.evaluate(script); // 直接执行用户输入的脚本
+                out.println("Result: " + result);
+            } catch (Exception e) {
+                out.println("Error: " + e.getMessage());
+            }
+        } else {
+            out.println("Please provide a script parameter.");
+        }
+    }
 }
 ```
 攻击者可以通过发送类似 `?script='calc'.execute().text` 的请求来执行系统命令。

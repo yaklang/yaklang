@@ -151,21 +151,21 @@ SOLUTION
 ```go
 package main
 import (
-"encoding/json"
-"github.com/beego/beego/v2/server/web"
+    "encoding/json"
+    "github.com/beego/beego/v2/server/web"
 )
 func (c *JsonpVuln1Controller) Get() {
-callback := c.GetString("callback")
-c.Ctx.ResponseWriter.Header().Set("Content-Type", "application/javascript")
-jsonp := make(map[string]interface{})
-jsonp["username"] = "admin"
-jsonp["password"] = "admin@123" // 包含敏感信息
-data, err := json.Marshal(jsonp)
-output := callback + "(" + string(data) + ")"
-if err != nil {
-panic(err)
-}
-c.Ctx.ResponseWriter.Write([]byte(output))
+    callback := c.GetString("callback")
+    c.Ctx.ResponseWriter.Header().Set("Content-Type", "application/javascript")
+    jsonp := make(map[string]interface{})
+    jsonp["username"] = "admin"
+    jsonp["password"] = "admin@123" // 包含敏感信息
+    data, err := json.Marshal(jsonp)
+    output := callback + "(" + string(data) + ")"
+    if err != nil {
+        panic(err)
+    }
+    c.Ctx.ResponseWriter.Write([]byte(output))
 }
 ```
 攻击者可以通过调用该接口获取包含用户名和密码的JSONP响应，进一步利用这些信息发起后续攻击。

@@ -36,18 +36,18 @@ DESC
 // 修复代码示例 1: 检查文件删除结果
 File file = new File("temp.txt");
 if (file.delete()) {
-System.out.println("文件删除成功");
+    System.out.println("文件删除成功");
 } else {
-System.out.println("文件删除失败");
-// 考虑异常处理或重试逻辑
+    System.out.println("文件删除失败");
+    // 考虑异常处理或重试逻辑
 }
 // 修复代码示例 2: 检查 read() 方法返回值
 InputStream is = new FileInputStream("data.bin");
 int data = is.read();
 while (data != -1) {
-// 处理读取到的数据
-System.out.print((char) data);
-data = is.read(); // 再次读取并检查返回值
+    // 处理读取到的数据
+    System.out.print((char) data);
+    data = is.read(); // 再次读取并检查返回值
 }
 is.close(); // 确保流被关闭
 // 修复代码示例 3: 检查 skipBytes() 返回值
@@ -55,10 +55,10 @@ RandomAccessFile raf = new RandomAccessFile("large_file.bin", "r");
 long bytesToSkip = 1024;
 long actualSkipped = raf.skipBytes((int)bytesToSkip); // 注意 skipBytes 返回 int
 if (actualSkipped == bytesToSkip) {
-System.out.println("成功跳过指定字节数");
+    System.out.println("成功跳过指定字节数");
 } else {
-System.out.println("未能完全跳过指定字节数，实际跳过 " + actualSkipped + " 字节");
-// 根据实际情况处理，可能需要循环调用 skipBytes 或使用 skip 方法
+    System.out.println("未能完全跳过指定字节数，实际跳过 " + actualSkipped + " 字节");
+    // 根据实际情况处理，可能需要循环调用 skipBytes 或使用 skip 方法
 }
 raf.close();
 ```
@@ -69,12 +69,12 @@ raf.close();
 ```java
 // 使用 try-with-resources 确保流关闭
 try (InputStream is = new FileInputStream("data.bin")) {
-int data;
-while ((data = is.read()) != -1) {
-// 处理数据
-}
+    int data;
+    while ((data = is.read()) != -1) {
+        // 处理数据
+    }
 } catch (IOException e) {
-e.printStackTrace(); // 打印异常信息或进行其他错误处理
+    e.printStackTrace(); // 打印异常信息或进行其他错误处理
 }
 ```
 SOLUTION
@@ -100,18 +100,18 @@ alert $weak for {
 // 修复代码示例 1: 检查文件删除结果
 File file = new File("temp.txt");
 if (file.delete()) {
-System.out.println("文件删除成功");
+    System.out.println("文件删除成功");
 } else {
-System.out.println("文件删除失败");
-// 考虑异常处理或重试逻辑
+    System.out.println("文件删除失败");
+    // 考虑异常处理或重试逻辑
 }
 // 修复代码示例 2: 检查 read() 方法返回值
 InputStream is = new FileInputStream("data.bin");
 int data = is.read();
 while (data != -1) {
-// 处理读取到的数据
-System.out.print((char) data);
-data = is.read(); // 再次读取并检查返回值
+    // 处理读取到的数据
+    System.out.print((char) data);
+    data = is.read(); // 再次读取并检查返回值
 }
 is.close(); // 确保流被关闭
 // 修复代码示例 3: 检查 skipBytes() 返回值
@@ -119,10 +119,10 @@ RandomAccessFile raf = new RandomAccessFile("large_file.bin", "r");
 long bytesToSkip = 1024;
 long actualSkipped = raf.skipBytes((int)bytesToSkip); // 注意 skipBytes 返回 int
 if (actualSkipped == bytesToSkip) {
-System.out.println("成功跳过指定字节数");
+    System.out.println("成功跳过指定字节数");
 } else {
-System.out.println("未能完全跳过指定字节数，实际跳过 " + actualSkipped + " 字节");
-// 根据实际情况处理，可能需要循环调用 skipBytes 或使用 skip 方法
+    System.out.println("未能完全跳过指定字节数，实际跳过 " + actualSkipped + " 字节");
+    // 根据实际情况处理，可能需要循环调用 skipBytes 或使用 skip 方法
 }
 raf.close();
 ```
@@ -133,12 +133,12 @@ raf.close();
 ```java
 // 使用 try-with-resources 确保流关闭
 try (InputStream is = new FileInputStream("data.bin")) {
-int data;
-while ((data = is.read()) != -1) {
-// 处理数据
-}
+    int data;
+    while ((data = is.read()) != -1) {
+        // 处理数据
+    }
 } catch (IOException e) {
-e.printStackTrace(); // 打印异常信息或进行其他错误处理
+    e.printStackTrace(); // 打印异常信息或进行其他错误处理
 }
 ```
 SOLUTION

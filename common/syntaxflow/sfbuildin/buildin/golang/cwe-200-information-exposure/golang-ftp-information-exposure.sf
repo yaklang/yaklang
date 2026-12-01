@@ -101,37 +101,37 @@ alert $low for {
 ```go
 // 示例：在获取系统类型后进行脱敏处理
 func getSystemType(conn *ftp.ServerConn) {
-systemType, err := conn.SystemType()
-if err != nil {
-fmt.Println("Failed to get system type:", err)
-return
-}
-// 根据匹配到的关键字进行脱敏
-if strings.Contains(systemType, "UNIX") || strings.Contains(systemType, "Windows") {
-fmt.Println("System type: [REDACTED]") // 脱敏输出
-} else {
-fmt.Println("System type:", systemType) // 输出非敏感或未知信息
-}
+    systemType, err := conn.SystemType()
+    if err != nil {
+        fmt.Println("Failed to get system type:", err)
+        return
+    }
+    // 根据匹配到的关键字进行脱敏
+    if strings.Contains(systemType, "UNIX") || strings.Contains(systemType, "Windows") {
+        fmt.Println("System type: [REDACTED]") // 脱敏输出
+    } else {
+        fmt.Println("System type:", systemType) // 输出非敏感或未知信息
+    }
 }
 // 示例：限制列出目录范围
 func listFiles(conn *ftp.ServerConn, dir string) {
-allowedDir := "/var/www/uploads"
-// 检查请求的目录是否在允许的范围内
-if !strings.HasPrefix(dir, allowedDir) {
-fmt.Println("Access denied: directory not allowed")
-return
-}
-entries, err := conn.List(dir)
-if err != nil {
-fmt.Println("Failed to list files:", err)
-return
-}
-// 过滤掉隐藏文件（以'.'开头的文件）
-for _, entry := range entries {
-if !strings.HasPrefix(entry.Name, ".") {
-fmt.Println(entry.Name)
-}
-}
+    allowedDir := "/var/www/uploads"
+    // 检查请求的目录是否在允许的范围内
+    if !strings.HasPrefix(dir, allowedDir) {
+        fmt.Println("Access denied: directory not allowed")
+        return
+    }
+    entries, err := conn.List(dir)
+    if err != nil {
+        fmt.Println("Failed to list files:", err)
+        return
+    }
+    // 过滤掉隐藏文件（以'.'开头的文件）
+    for _, entry := range entries {
+        if !strings.HasPrefix(entry.Name, ".") {
+            fmt.Println(entry.Name)
+        }
+    }
 }
 ```
 3. **实施精细的权限控制**

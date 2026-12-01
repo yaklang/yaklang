@@ -33,15 +33,15 @@ DESC
 
 #### 1. 使用参数化查询（Parameterized Search）
    使用参数化查询是防御LDAP注入最有效的方法。JNDI API支持参数化查询，通过使用占位符并在单独的参数数组中提供绑定值，可以确保用户输入被视为数据而不是LDAP语法的一部分。
-   ```java
-   // 修复代码示例
-   String username = request.getParameter("username");
-   // 使用占位符 {0}
-   String searchFilter = "(&(objectClass=user)(sAMAccountName={0}))";
-   // 在单独的数组中提供参数值
-   Object[] searchArguments = new Object[]{username};
-   NamingEnumeration answer = ctx.search("dc=example,dc=com", searchFilter, searchArguments, searchCtls);
-   ```
+```java
+// 修复代码示例
+String username = request.getParameter("username");
+// 使用占位符 {0}
+String searchFilter = "(&(objectClass=user)(sAMAccountName={0}))";
+// 在单独的数组中提供参数值
+Object[] searchArguments = new Object[]{username};
+NamingEnumeration answer = ctx.search("dc=example,dc=com", searchFilter, searchArguments, searchCtls);
+```
 
 #### 2. 对用户输入进行严格过滤和转义
    如果无法使用参数化查询，必须对用户输入进行严格的过滤和转义。这包括移除或转义所有可能被解释为LDAP特殊字符的输入，如`()`, `*`, `\`, `/`, `+`, `,`, `;`, `=`, `!`, `<`, `>`, `|`, `&`, `.` 等。

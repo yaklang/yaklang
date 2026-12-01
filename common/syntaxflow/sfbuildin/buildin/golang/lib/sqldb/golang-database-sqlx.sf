@@ -15,7 +15,7 @@ userInput := r.URL.Query().Get("id")
 query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput)
 rows, err := db.Query(query)
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 defer rows.Close()
 ```
@@ -37,7 +37,7 @@ query := "SELECT * FROM users WHERE id = :id"
 args := map[string]interface{}{"id": userInput}
 rows, err := db.NamedQuery(query, args)
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 defer rows.Close()
 ```
@@ -45,17 +45,17 @@ defer rows.Close()
 对用户输入实施类型、格式或范围限制，拒绝非法输入。
 ```go
 if !regexp.MustCompile(`^[0-9]+$`).MatchString(userInput) {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid input", http.StatusBadRequest)
+    return
 }
 ```
 #### 3. 使用ORM框架
 通过ORM（如GORM）内置的安全机制自动处理参数化，避免手动拼接SQL。
 ```go
 type User struct {
-ID uint
-Name string
-Age int
+    ID uint
+    Name string
+    Age int
 }
 var users []User
 db.Where("id = ?", userInput).Find(&users)
@@ -88,7 +88,7 @@ query := "SELECT * FROM users WHERE id = :id"
 args := map[string]interface{}{"id": userInput}
 rows, err := db.NamedQuery(query, args)
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 defer rows.Close()
 ```
@@ -97,8 +97,8 @@ defer rows.Close()
 对用户输入实施类型、格式或范围限制，拒绝非法输入。
 ```go
 if !regexp.MustCompile(`^[0-9]+$`).MatchString(userInput) {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid input", http.StatusBadRequest)
+    return
 }
 ```
 
@@ -106,9 +106,9 @@ return
 通过ORM（如GORM）内置的安全机制自动处理参数化，避免手动拼接SQL。
 ```go
 type User struct {
-ID uint
-Name string
-Age int
+    ID uint
+    Name string
+    Age int
 }
 var users []User
 db.Where("id = ?", userInput).Find(&users)
@@ -127,7 +127,7 @@ userInput := r.URL.Query().Get("id")
 query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput)
 rows, err := db.Query(query)
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 defer rows.Close()
 ```

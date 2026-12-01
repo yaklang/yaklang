@@ -19,13 +19,13 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 public class InsecureFileReaderServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String fileName = request.getParameter("file");
-String filePath = "path/to/safe/directory/" + fileName; // 未对fileName进行检查或清理
-File file = new File(filePath);
-// ... 后续文件读取操作
-}
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        String fileName = request.getParameter("file");
+        String filePath = "path/to/safe/directory/" + fileName; // 未对fileName进行检查或清理
+        File file = new File(filePath);
+        // ... 后续文件读取操作
+    }
 }
 ```
 攻击者可以通过构造 `fileName` 为 `../../../../etc/passwd` 来尝试读取系统密码文件。
@@ -44,13 +44,13 @@ DESC
 // 修复代码示例 (简单清理示例，更健壮的清理需要考虑多种编码和操作系统差异)
 String fileName = request.getParameter("file");
 if (fileName != null) {
-// 移除 '../' 和 '..\\' 等目录穿越字符
-fileName = fileName.replace("../", "").replace("..\\", "");
-// 还可以进一步限制文件名只能包含字母、数字和特定安全字符
-if (!fileName.matches("^[a-zA-Z0-9_\\-\\|\\.\\u4e00-\\u9fa5]+$")) {
-response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid file name.");
-return;
-}
+    // 移除 '../' 和 '..\\' 等目录穿越字符
+    fileName = fileName.replace("../", "").replace("..\\", "");
+    // 还可以进一步限制文件名只能包含字母、数字和特定安全字符
+    if (!fileName.matches("^[a-zA-Z0-9_\\-\\|\\.\\u4e00-\\u9fa5]+$")) {
+        response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid file name.");
+        return;
+    }
 }
 String filePath = "path/to/safe/directory/" + fileName;
 ```
@@ -60,23 +60,23 @@ String filePath = "path/to/safe/directory/" + fileName;
 // 修复代码示例 (使用 Canonical Path 验证)
 private static final String BASE_DIR = "/usr/local/apache-tomcat/webapps/ROOT/safe_directory/";
 protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String requestedFile = request.getParameter("file");
-// 构建潜在的完整路径
-File file = new File(BASE_DIR, requestedFile);
-// 获取文件的规范路径，此方法会解析并消除目录穿透符
-String canonicalRequestedPath = file.getCanonicalPath();
-String canonicalBaseDirPath = new File(BASE_DIR).getCanonicalPath();
-// 检查文件的规范路径是否以安全目录的规范路径开头
-if (!canonicalRequestedPath.startsWith(canonicalBaseDirPath)) {
-response.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
-return;
-}
-// ... 后续的文件读取操作，现在可以安全地使用 file 对象
-if (!file.exists()) {
-response.sendError(HttpServletResponse.SC_NOT_FOUND, "File not found");
-return;
-}
-// ... 安全的文件操作
+    String requestedFile = request.getParameter("file");
+    // 构建潜在的完整路径
+    File file = new File(BASE_DIR, requestedFile);
+    // 获取文件的规范路径，此方法会解析并消除目录穿透符
+    String canonicalRequestedPath = file.getCanonicalPath();
+    String canonicalBaseDirPath = new File(BASE_DIR).getCanonicalPath();
+    // 检查文件的规范路径是否以安全目录的规范路径开头
+    if (!canonicalRequestedPath.startsWith(canonicalBaseDirPath)) {
+        response.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
+        return;
+    }
+    // ... 后续的文件读取操作，现在可以安全地使用 file 对象
+    if (!file.exists()) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND, "File not found");
+        return;
+    }
+    // ... 安全的文件操作
 }
 ```
 #### 3. 限制文件访问范围
@@ -126,13 +126,13 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 public class InsecureFileReaderServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String fileName = request.getParameter("file");
-String filePath = "path/to/safe/directory/" + fileName; // 未对fileName进行检查或清理
-File file = new File(filePath);
-// ... 后续文件读取操作
-}
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        String fileName = request.getParameter("file");
+        String filePath = "path/to/safe/directory/" + fileName; // 未对fileName进行检查或清理
+        File file = new File(filePath);
+        // ... 后续文件读取操作
+    }
 }
 ```
 攻击者可以通过构造 `fileName` 为 `../../../../etc/passwd` 来尝试读取系统密码文件。
@@ -155,13 +155,13 @@ DESC
 // 修复代码示例 (简单清理示例，更健壮的清理需要考虑多种编码和操作系统差异)
 String fileName = request.getParameter("file");
 if (fileName != null) {
-// 移除 '../' 和 '..\\' 等目录穿越字符
-fileName = fileName.replace("../", "").replace("..\\", "");
-// 还可以进一步限制文件名只能包含字母、数字和特定安全字符
-if (!fileName.matches("^[a-zA-Z0-9_\\-\\|\\.\\u4e00-\\u9fa5]+$")) {
-response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid file name.");
-return;
-}
+    // 移除 '../' 和 '..\\' 等目录穿越字符
+    fileName = fileName.replace("../", "").replace("..\\", "");
+    // 还可以进一步限制文件名只能包含字母、数字和特定安全字符
+    if (!fileName.matches("^[a-zA-Z0-9_\\-\\|\\.\\u4e00-\\u9fa5]+$")) {
+        response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid file name.");
+        return;
+    }
 }
 String filePath = "path/to/safe/directory/" + fileName;
 ```
@@ -171,23 +171,23 @@ String filePath = "path/to/safe/directory/" + fileName;
 // 修复代码示例 (使用 Canonical Path 验证)
 private static final String BASE_DIR = "/usr/local/apache-tomcat/webapps/ROOT/safe_directory/";
 protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String requestedFile = request.getParameter("file");
-// 构建潜在的完整路径
-File file = new File(BASE_DIR, requestedFile);
-// 获取文件的规范路径，此方法会解析并消除目录穿透符
-String canonicalRequestedPath = file.getCanonicalPath();
-String canonicalBaseDirPath = new File(BASE_DIR).getCanonicalPath();
-// 检查文件的规范路径是否以安全目录的规范路径开头
-if (!canonicalRequestedPath.startsWith(canonicalBaseDirPath)) {
-response.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
-return;
-}
-// ... 后续的文件读取操作，现在可以安全地使用 file 对象
-if (!file.exists()) {
-response.sendError(HttpServletResponse.SC_NOT_FOUND, "File not found");
-return;
-}
-// ... 安全的文件操作
+    String requestedFile = request.getParameter("file");
+    // 构建潜在的完整路径
+    File file = new File(BASE_DIR, requestedFile);
+    // 获取文件的规范路径，此方法会解析并消除目录穿透符
+    String canonicalRequestedPath = file.getCanonicalPath();
+    String canonicalBaseDirPath = new File(BASE_DIR).getCanonicalPath();
+    // 检查文件的规范路径是否以安全目录的规范路径开头
+    if (!canonicalRequestedPath.startsWith(canonicalBaseDirPath)) {
+        response.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
+        return;
+    }
+    // ... 后续的文件读取操作，现在可以安全地使用 file 对象
+    if (!file.exists()) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND, "File not found");
+        return;
+    }
+    // ... 安全的文件操作
 }
 ```
 #### 3. 限制文件访问范围
@@ -224,13 +224,13 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 public class InsecureFileReaderServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String fileName = request.getParameter("file");
-String filePath = "path/to/safe/directory/" + fileName; // 未对fileName进行检查或清理
-File file = new File(filePath);
-// ... 后续文件读取操作
-}
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        String fileName = request.getParameter("file");
+        String filePath = "path/to/safe/directory/" + fileName; // 未对fileName进行检查或清理
+        File file = new File(filePath);
+        // ... 后续文件读取操作
+    }
 }
 ```
 攻击者可以通过构造 `fileName` 为 `../../../../etc/passwd` 来尝试读取系统密码文件。
@@ -252,13 +252,13 @@ DESC
 // 修复代码示例 (简单清理示例，更健壮的清理需要考虑多种编码和操作系统差异)
 String fileName = request.getParameter("file");
 if (fileName != null) {
-// 移除 '../' 和 '..\\' 等目录穿越字符
-fileName = fileName.replace("../", "").replace("..\\", "");
-// 还可以进一步限制文件名只能包含字母、数字和特定安全字符
-if (!fileName.matches("^[a-zA-Z0-9_\\-\\|\\.\\u4e00-\\u9fa5]+$")) {
-response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid file name.");
-return;
-}
+    // 移除 '../' 和 '..\\' 等目录穿越字符
+    fileName = fileName.replace("../", "").replace("..\\", "");
+    // 还可以进一步限制文件名只能包含字母、数字和特定安全字符
+    if (!fileName.matches("^[a-zA-Z0-9_\\-\\|\\.\\u4e00-\\u9fa5]+$")) {
+        response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid file name.");
+        return;
+    }
 }
 String filePath = "path/to/safe/directory/" + fileName;
 ```
@@ -268,23 +268,23 @@ String filePath = "path/to/safe/directory/" + fileName;
 // 修复代码示例 (使用 Canonical Path 验证)
 private static final String BASE_DIR = "/usr/local/apache-tomcat/webapps/ROOT/safe_directory/";
 protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-String requestedFile = request.getParameter("file");
-// 构建潜在的完整路径
-File file = new File(BASE_DIR, requestedFile);
-// 获取文件的规范路径，此方法会解析并消除目录穿透符
-String canonicalRequestedPath = file.getCanonicalPath();
-String canonicalBaseDirPath = new File(BASE_DIR).getCanonicalPath();
-// 检查文件的规范路径是否以安全目录的规范路径开头
-if (!canonicalRequestedPath.startsWith(canonicalBaseDirPath)) {
-response.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
-return;
-}
-// ... 后续的文件读取操作，现在可以安全地使用 file 对象
-if (!file.exists()) {
-response.sendError(HttpServletResponse.SC_NOT_FOUND, "File not found");
-return;
-}
-// ... 安全的文件操作
+    String requestedFile = request.getParameter("file");
+    // 构建潜在的完整路径
+    File file = new File(BASE_DIR, requestedFile);
+    // 获取文件的规范路径，此方法会解析并消除目录穿透符
+    String canonicalRequestedPath = file.getCanonicalPath();
+    String canonicalBaseDirPath = new File(BASE_DIR).getCanonicalPath();
+    // 检查文件的规范路径是否以安全目录的规范路径开头
+    if (!canonicalRequestedPath.startsWith(canonicalBaseDirPath)) {
+        response.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
+        return;
+    }
+    // ... 后续的文件读取操作，现在可以安全地使用 file 对象
+    if (!file.exists()) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND, "File not found");
+        return;
+    }
+    // ... 安全的文件操作
 }
 ```
 #### 3. 限制文件访问范围

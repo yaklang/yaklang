@@ -96,33 +96,33 @@ alert $low for {
 ```go
 // 修复代码示例
 func (c *FileUploadController) Post() {
-// 获取文件
-_, h, err := c.GetFile("file")
-if err != nil {
-// 错误处理
-return
-}
-// 检查文件类型
-if !isValidFileType(h.Filename) {
-// 文件类型不合法，拒绝上传
-return
-}
-// 保存文件
-c.SaveToFile("file", savePath)
+    // 获取文件
+    _, h, err := c.GetFile("file")
+    if err != nil {
+        // 错误处理
+        return
+    }
+    // 检查文件类型
+    if !isValidFileType(h.Filename) {
+        // 文件类型不合法，拒绝上传
+        return
+    }
+    // 保存文件
+    c.SaveToFile("file", savePath)
 }
 // 检查文件类型是否合法
 func isValidFileType(filename string) bool {
-// 设置允许上传的文件类型白名单
-allowedTypes := []string{".pdf", "image/jpeg", "image/png"}
-// 获取文件MIME类型
-contentType := mime.TypeByExtension(path.Ext(filename))
-// 检查MIME类型是否在白名单中
-for _, allowedType := range allowedTypes {
-if contentType == allowedType {
-return true
-}
-}
-return false
+    // 设置允许上传的文件类型白名单
+    allowedTypes := []string{".pdf", "image/jpeg", "image/png"}
+    // 获取文件MIME类型
+    contentType := mime.TypeByExtension(path.Ext(filename))
+    // 检查MIME类型是否在白名单中
+    for _, allowedType := range allowedTypes {
+        if contentType == allowedType {
+            return true
+        }
+    }
+    return false
 }
 ```
 此外，还可以使用专业的安全工具对上传的文件进行扫描，以检测是否存在恶意代码或病毒。
@@ -135,15 +135,15 @@ SOLUTION
 示例代码如下：
 ```go
 func (c *FileUploadVuln1Controller) Post() {
-userid := c.GetString("userid")
-_, h, err := c.GetFile("file")
-if err != nil {
-panic(err)
-}
-savePath := "static/upload/" + userid + fmt.Sprint(time.Now().Unix()) + h.Filename
-c.SaveToFile("file", savePath)
-c.Data["savePath"] = savePath
-c.TplName = "fileUpload.tpl"
+    userid := c.GetString("userid")
+    _, h, err := c.GetFile("file")
+    if err != nil {
+        panic(err)
+    }
+    savePath := "static/upload/" + userid + fmt.Sprint(time.Now().Unix()) + h.Filename
+    c.SaveToFile("file", savePath)
+    c.Data["savePath"] = savePath
+    c.TplName = "fileUpload.tpl"
 }
 ```
 在此代码中，未对上传的文件类型进行验证，攻击者可能上传恶意可执行文件，造成安全隐患。

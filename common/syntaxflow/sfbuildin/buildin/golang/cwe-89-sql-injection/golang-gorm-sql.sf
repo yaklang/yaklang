@@ -47,8 +47,8 @@ db.Raw("SELECT * FROM users WHERE name = ?", username).Scan(&users)
 ```go
 // 示例：校验输入是否为合法用户名格式
 if !isValidUsername(username) { // 实现isValidUsername函数进行校验
-http.Error(w, "Invalid username format", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid username format", http.StatusBadRequest)
+    return
 }
 ```
 3. **避免直接拼接用户输入到SQL语句中**
@@ -107,8 +107,8 @@ db.Raw("SELECT * FROM users WHERE name = ?", username).Scan(&users)
 ```go
 // 示例：校验输入是否为合法用户名格式
 if !isValidUsername(username) { // 实现 isValidUsername 函数进行校验
-http.Error(w, "Invalid username format", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid username format", http.StatusBadRequest)
+    return
 }
 ```
 3. **避免直接拼接用户输入到 SQL 语句中**

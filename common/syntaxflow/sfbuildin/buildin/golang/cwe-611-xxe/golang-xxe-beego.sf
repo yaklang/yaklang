@@ -13,23 +13,23 @@ XXE（XML External Entity）漏洞（CWE-611）是由于应用程序在解析XML
 ```go
 package main
 import (
-"bytes"
-"github.com/beevik/etree"
-"github.com/lestrrat-go/libxml2/parser"
+    "bytes"
+    "github.com/beevik/etree"
+    "github.com/lestrrat-go/libxml2/parser"
 )
 func main() {
-// 攻击者提供的恶意XML数据
-maliciousXML := `<?xml version="1.0"?>
+    // 攻击者提供的恶意XML数据
+    maliciousXML := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <foo>&xxe;</foo>`
-p := parser.New(parser.XMLParseNoEnt)
-doc, err := p.ParseReader(bytes.NewReader([]byte(maliciousXML)))
-if err != nil {
-panic(err)
-}
-defer doc.Free()
-root, _ := doc.DocumentElement()
-println(root.TextContent())
+    p := parser.New(parser.XMLParseNoEnt)
+    doc, err := p.ParseReader(bytes.NewReader([]byte(maliciousXML)))
+    if err != nil {
+        panic(err)
+    }
+    defer doc.Free()
+    root, _ := doc.DocumentElement()
+    println(root.TextContent())
 }
 ```
 在上述代码中，攻击者通过构造包含外部实体的恶意XML数据，利用`parser.XMLParseNoEnt`选项解析XML文档，导致服务器返回`/etc/passwd`文件的内容。
@@ -46,22 +46,22 @@ DESC
 ```go
 package main
 import (
-"bytes"
-"github.com/lestrrat-go/libxml2/parser"
+    "bytes"
+    "github.com/lestrrat-go/libxml2/parser"
 )
 func main() {
-// 安全的XML解析配置
-maliciousXML := `<?xml version="1.0"?>
+    // 安全的XML解析配置
+    maliciousXML := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <foo>&xxe;</foo>`
-p := parser.New(parser.XMLParseNoEnt | parser.XMLParseDTDLoad) // 禁用外部实体加载
-doc, err := p.ParseReader(bytes.NewReader([]byte(maliciousXML)))
-if err != nil {
-panic(err)
-}
-defer doc.Free()
-root, _ := doc.DocumentElement()
-println(root.TextContent())
+    p := parser.New(parser.XMLParseNoEnt | parser.XMLParseDTDLoad) // 禁用外部实体加载
+    doc, err := p.ParseReader(bytes.NewReader([]byte(maliciousXML)))
+    if err != nil {
+        panic(err)
+    }
+    defer doc.Free()
+    root, _ := doc.DocumentElement()
+    println(root.TextContent())
 }
 ```
 #### 2. 使用安全的XML解析库
@@ -69,27 +69,27 @@ println(root.TextContent())
 ```go
 package main
 import (
-"encoding/xml"
-"fmt"
+    "encoding/xml"
+    "fmt"
 )
 func main() {
-data := `<?xml version="1.0"?>
+    data := `<?xml version="1.0"?>
 <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
 <foo>&xxe;</foo>`
-var result map[string]string
-err := xml.Unmarshal([]byte(data), &result)
-if err != nil {
-fmt.Println("Error:", err)
-} else {
-fmt.Println("Parsed XML:", result)
-}
+    var result map[string]string
+    err := xml.Unmarshal([]byte(data), &result)
+    if err != nil {
+        fmt.Println("Error:", err)
+    } else {
+        fmt.Println("Parsed XML:", result)
+    }
 }
 ```
 #### 3. 输入验证与过滤
 对用户输入的XML数据进行严格验证，确保其符合预期格式和结构。
 ```go
 if !isValidXML(inputXML) {
-return errors.New("Invalid XML input")
+    return errors.New("Invalid XML input")
 }
 ```
 SOLUTION
@@ -115,25 +115,25 @@ alert $high for {
 ```go
 package main
 import (
-"github.com/beevik/etree"
+    "github.com/beevik/etree"
 )
 func safeParseXML(input []byte) {
-// 使用安全的解析器配置
-doc := etree.NewDocument()
-err := doc.ReadFromBytes(input)
-if err != nil {
-panic(err)
-}
+    // 使用安全的解析器配置
+    doc := etree.NewDocument()
+    err := doc.ReadFromBytes(input)
+    if err != nil {
+        panic(err)
+    }
 }
 ```
 #### 2. 验证和清理用户输入
 对所有用户提供的XML数据进行验证，并确保其符合预期结构。
 ```go
 func validateXML(input []byte) bool {
-// 定义允许的XML模式或结构
-allowedSchema := "<your-xml-schema>"
-// 验证XML是否符合定义的模式
-return isValidAgainstSchema(input, allowedSchema)
+    // 定义允许的XML模式或结构
+    allowedSchema := "<your-xml-schema>"
+    // 验证XML是否符合定义的模式
+    return isValidAgainstSchema(input, allowedSchema)
 }
 ```
 #### 3. 使用更安全的库
@@ -141,18 +141,18 @@ return isValidAgainstSchema(input, allowedSchema)
 ```go
 package main
 import (
-"encoding/xml"
-"fmt"
+    "encoding/xml"
+    "fmt"
 )
 func parseWithEncodingXML(input []byte) {
-type Example struct {
-Content string `xml:"content"`
-}
-var example Example
-err := xml.Unmarshal(input, &example)
-if err != nil {
-fmt.Println("Error parsing XML:", err)
-}
+    type Example struct {
+        Content string `xml:"content"`
+    }
+    var example Example
+    err := xml.Unmarshal(input, &example)
+    if err != nil {
+        fmt.Println("Error parsing XML:", err)
+    }
 }
 ```
 SOLUTION
@@ -164,16 +164,16 @@ XXE（XML External Entity）漏洞（CWE-611）是指应用程序在解析XML时
 ```go
 package main
 import (
-"bytes"
-"github.com/beevik/etree"
+    "bytes"
+    "github.com/beevik/etree"
 )
 func vulnerableParse(input []byte) {
-doc := etree.NewDocument()
-doc.ReadSettings.Entity = true // 外部实体解析开启
-err := doc.ReadFrom(bytes.NewReader(input))
-if err != nil {
-panic(err)
-}
+    doc := etree.NewDocument()
+    doc.ReadSettings.Entity = true // 外部实体解析开启
+    err := doc.ReadFrom(bytes.NewReader(input))
+    if err != nil {
+        panic(err)
+    }
 }
 ```
 攻击者可以传入恶意XML，例如：

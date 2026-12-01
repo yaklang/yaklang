@@ -34,8 +34,8 @@ DESC
 ```c
 // 示例：校验输入长度
 if (strlen(user_input) > MAX_LENGTH) {
-fprintf(stderr, "Input exceeds maximum length\n");
-exit(1);
+    fprintf(stderr, "Input exceeds maximum length\n");
+    exit(1);
 }
 ```
 
@@ -68,8 +68,8 @@ buffer[sizeof(buffer) - 1] = '\0';
 // 示例：环境变量安全处理
 char *env_var = getenv("USER_INPUT");
 if (env_var && strlen(env_var) < MAX_LEN) {
-strncpy(buffer, env_var, sizeof(buffer) - 1);
-buffer[sizeof(buffer) - 1] = '\0';
+    strncpy(buffer, env_var, sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = '\0';
 }
 ```
 SOLUTION
@@ -106,8 +106,8 @@ alert $output for {
 ```c
 // 示例：校验输入长度
 if (strlen(user_input) > MAX_LENGTH) {
-fprintf(stderr, "Input exceeds maximum length\n");
-exit(1);
+    fprintf(stderr, "Input exceeds maximum length\n");
+    exit(1);
 }
 ```
 #### 2. 使用安全函数

@@ -53,58 +53,58 @@ REFERENCE
 
 #### 1. 验证用户提供的路径参数
    对用户输入的路径参数进行全面验证，确保其符合预期格式和范围。拒绝包含向上导航组件（如`../`）的路径。
-   ```go
-   import (
-       "path/filepath"
-       "strings"
-   )
+```go
+import (
+    "path/filepath"
+    "strings"
+)
 
-   func isValidPath(baseDir, userInput string) bool {
-       cleanedPath := filepath.Clean(userInput) // 清理路径
-       if strings.Contains(cleanedPath, "..") || !strings.HasPrefix(cleanedPath, baseDir) {
-           return false
-       }
-       return true
-   }
-   ```
+func isValidPath(baseDir, userInput string) bool {
+    cleanedPath := filepath.Clean(userInput) // 清理路径
+    if strings.Contains(cleanedPath, "..") || !strings.HasPrefix(cleanedPath, baseDir) {
+        return false
+    }
+    return true
+}
+```
 
 #### 2. 限制写入操作的目录范围
    确保文件写入仅限于与应用程序相关的特定目录内，避免攻击者访问其他敏感目录。
-   ```go
-   const AllowedBaseDir = "/var/app/uploads" // 定义允许的基目录
+```go
+const AllowedBaseDir = "/var/app/uploads" // 定义允许的基目录
 
-   func writeToFile(fileName string, data []byte) error {
-       fullPath := filepath.Join(AllowedBaseDir, fileName) // 确保路径安全
-       return ioutil.WriteFile(fullPath, data, 0644)
-   }
-   ```
+func writeToFile(fileName string, data []byte) error {
+    fullPath := filepath.Join(AllowedBaseDir, fileName) // 确保路径安全
+    return ioutil.WriteFile(fullPath, data, 0644)
+}
+```
 
 #### 3. 使用更安全的文件处理方法
    Go语言提供了更安全的文件处理方式，例如使用`os`包代替`ioutil`包。相比`ioutil.WriteFile`，`os.Create`或`os.OpenFile`更加可控。
-   ```go
-   package main
-   import (
-       "fmt"
-       "os"
-   )
+```go
+package main
+import (
+    "fmt"
+    "os"
+)
 
-   func main() {
-       fileName := "safe_file.txt"
-       data := []byte("This content is written using os package.")
-       file, err := os.Create(fileName)
-       if err != nil {
-           fmt.Printf("Error creating file: %s\n", err)
-           return
-       }
-       defer file.Close()
-       _, err = file.Write(data)
-       if err != nil {
-           fmt.Printf("Error writing to file: %s\n", err)
-           return
-       }
-       fmt.Println("Data written to file successfully using os.Create and file.Write.")
-   }
-   ```
+func main() {
+    fileName := "safe_file.txt"
+    data := []byte("This content is written using os package.")
+    file, err := os.Create(fileName)
+    if err != nil {
+        fmt.Printf("Error creating file: %s\n", err)
+        return
+    }
+    defer file.Close()
+    _, err = file.Write(data)
+    if err != nil {
+        fmt.Printf("Error writing to file: %s\n", err)
+        return
+    }
+    fmt.Println("Data written to file successfully using os.Create and file.Write.")
+}
+```
 
 SOLUTION
 )

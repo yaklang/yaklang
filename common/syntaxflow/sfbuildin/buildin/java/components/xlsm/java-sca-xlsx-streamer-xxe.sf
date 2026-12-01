@@ -16,9 +16,10 @@ desc(
     <artifactId>xlsx-streamer</artifactId>
     <version>1.2.0</version>
 </dependency>
-	2.	在调用 StreamingReader.builder().open() 前，对输入流进行类型、大小、内容校验。
-	3.	对上传文件进行白名单校验（扩展名、MIME 类型、文件头 Magic Number）。
-	4.	限制内存和解析时间，防止拒绝服务攻击。
+```
+2. 在调用 StreamingReader.builder().open() 前，对输入流进行类型、大小、内容校验。
+3. 对上传文件进行白名单校验（扩展名、MIME 类型、文件头 Magic Number）。
+4. 限制内存和解析时间，防止拒绝服务攻击。
 FIX
 	rule_id: "cd3632dd-a25c-49c4-bf53-7f53fc7610ae"
 	desc: <<<DESC

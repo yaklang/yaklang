@@ -34,37 +34,37 @@ DESC
 ```php
 <?php
 function isValidPath($filePath, $targetDir) {
-$targetDir = realpath($targetDir);
-$resolvedPath = realpath($targetDir . '/' . $filePath);
-// 检查标准化后的路径是否以目标目录开头且目标目录是其父目录
-if ($resolvedPath === false || strpos($resolvedPath, $targetDir) !== 0) {
-return false;
-}
-// 进一步检查解压的条目是否是文件（避免目录遍历）
-// 并且确保其不包含 "../" 等路径穿越标识符 (尽管 realpath 已部分处理，仍建议显式检查)
-if (strpos($filePath, '../') !== false || strpos($filePath, '\..\\') !== false) {
-return false;
-}
-return true;
+    $targetDir = realpath($targetDir);
+    $resolvedPath = realpath($targetDir . '/' . $filePath);
+    // 检查标准化后的路径是否以目标目录开头且目标目录是其父目录
+    if ($resolvedPath === false || strpos($resolvedPath, $targetDir) !== 0) {
+        return false;
+    }
+    // 进一步检查解压的条目是否是文件（避免目录遍历）
+    // 并且确保其不包含 "../" 等路径穿越标识符 (尽管 realpath 已部分处理，仍建议显式检查)
+    if (strpos($filePath, '../') !== false || strpos($filePath, '\..\\') !== false) {
+        return false;
+    }
+    return true;
 }
 $targetDir = '/app/uploads/';
 $zipFile = $_FILES['file']['tmp_name'];
 // 假设使用 ZipArchive 类进行解压
 $zip = new ZipArchive;
 if ($zip->open($zipFile) === TRUE) {
-for ($i = 0; $i < $zip->numFiles; $i++) {
-$filename = $zip->getNameIndex($i);
-// 校验文件路径的合法性
-if (!isValidPath($filename, $targetDir)) {
-// 跳过或拒绝处理非法路径文件
-continue;
-}
-// 解压文件到目标目录
-$zip->extractTo($targetDir, array($filename));
-}
-$zip->close();
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $filename = $zip->getNameIndex($i);
+        // 校验文件路径的合法性
+        if (!isValidPath($filename, $targetDir)) {
+            // 跳过或拒绝处理非法路径文件
+            continue;
+        }
+        // 解压文件到目标目录
+        $zip->extractTo($targetDir, array($filename));
+    }
+    $zip->close();
 } else {
-// 处理zip文件打开失败
+    // 处理zip文件打开失败
 }
 ?>
 ```

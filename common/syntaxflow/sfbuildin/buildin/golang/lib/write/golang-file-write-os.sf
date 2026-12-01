@@ -15,24 +15,24 @@ desc(
 ```go
 package main
 import (
-"fmt"
-"net/http"
-"os"
+    "fmt"
+    "net/http"
+    "os"
 )
 func writeFile(w http.ResponseWriter, r *http.Request) {
-filePath := r.URL.Query().Get("file")
-content := r.URL.Query().Get("content")
-// 写入文件内容
-err := os.WriteFile(filePath, []byte(content), 0644)
-if err != nil {
-fmt.Fprintf(w, "Error: %v", err)
-return
-}
-fmt.Fprintf(w, "File written successfully")
+    filePath := r.URL.Query().Get("file")
+    content := r.URL.Query().Get("content")
+    // 写入文件内容
+    err := os.WriteFile(filePath, []byte(content), 0644)
+    if err != nil {
+        fmt.Fprintf(w, "Error: %v", err)
+        return
+    }
+    fmt.Fprintf(w, "File written successfully")
 }
 func main() {
-http.HandleFunc("/write", writeFile)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/write", writeFile)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 在上述示例中，攻击者可以通过构造恶意输入（如`../../etc/passwd`）实现路径遍历攻击。
@@ -54,7 +54,7 @@ filePath := filepath.Join("/var/www/uploads", userProvidedPath)
 在写入文件之前，验证用户提供的文件路径是否在预期的目录范围内。
 ```go
 if !strings.HasPrefix(filePath, "/var/www/uploads/") {
-return fmt.Errorf("invalid file path")
+    return fmt.Errorf("invalid file path")
 }
 ```
 #### 3. 限制文件写入权限
@@ -62,7 +62,7 @@ return fmt.Errorf("invalid file path")
 ```go
 err = os.WriteFile(safePath, []byte(content), 0644)
 if err != nil {
-return fmt.Errorf("error writing file: %v", err)
+    return fmt.Errorf("error writing file: %v", err)
 }
 ```
 #### 4. 日志记录与监控
@@ -93,7 +93,7 @@ filePath := filepath.Join("/var/www/uploads", userProvidedPath)
 在写入文件之前，验证用户提供的文件路径是否在预期的目录范围内。
 ```go
 if !strings.HasPrefix(filePath, "/var/www/uploads/") {
-return fmt.Errorf("invalid file path")
+    return fmt.Errorf("invalid file path")
 }
 ```
 #### 3. 限制文件写入权限
@@ -101,7 +101,7 @@ return fmt.Errorf("invalid file path")
 ```go
 err = os.WriteFile(safePath, []byte(content), 0644)
 if err != nil {
-return fmt.Errorf("error writing file: %v", err)
+    return fmt.Errorf("error writing file: %v", err)
 }
 ```
 SOLUTION

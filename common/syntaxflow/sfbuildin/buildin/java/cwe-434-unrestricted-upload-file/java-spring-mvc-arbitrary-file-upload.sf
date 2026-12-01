@@ -131,36 +131,36 @@ DESC
 // 示例：生成随机文件名并校验文件类型
 @PostMapping("/upload")
 public ResponseEntity<String> uploadFile(@RequestParam("file") MultipartFile file) {
-// 允许的文件扩展名白名单
-List<String> allowedExtensions = Arrays.asList("jpg", "png", "pdf");
-// 获取文件扩展名
-String fileName = file.getOriginalFilename();
-String extension = fileName.substring(fileName.lastIndexOf(".") + 1);
-// 检查扩展名是否在白名单中
-if (!allowedExtensions.contains(extension.toLowerCase())) {
-return ResponseEntity.badRequest().body("不允许的文件类型");
-}
-// 校验文件内容（魔术字节示例）
-try (InputStream is = file.getInputStream()) {
-byte[] headerBytes = new byte[8];
-is.read(headerBytes);
-String headerHex = DatatypeConverter.printHexBinary(headerBytes).toLowerCase();
-if (!headerHex.startsWith("ffd8") && !headerHex.startsWith("8950")) { // JPG/PNG 魔术字节
-return ResponseEntity.badRequest().body("非法文件内容");
-}
-} catch (IOException e) {
-return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件读取失败");
-}
-// 生成随机文件名
-String randomFileName = UUID.randomUUID().toString() + "." + extension;
-Path savePath = Paths.get("/safe/upload/path/" + randomFileName);
-// 保存文件
-try {
-Files.copy(file.getInputStream(), savePath, StandardCopyOption.REPLACE_EXISTING);
-return ResponseEntity.ok("文件上传成功: " + randomFileName);
-} catch (IOException e) {
-return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件保存失败");
-}
+    // 允许的文件扩展名白名单
+    List<String> allowedExtensions = Arrays.asList("jpg", "png", "pdf");
+    // 获取文件扩展名
+    String fileName = file.getOriginalFilename();
+    String extension = fileName.substring(fileName.lastIndexOf(".") + 1);
+    // 检查扩展名是否在白名单中
+    if (!allowedExtensions.contains(extension.toLowerCase())) {
+        return ResponseEntity.badRequest().body("不允许的文件类型");
+    }
+    // 校验文件内容（魔术字节示例）
+    try (InputStream is = file.getInputStream()) {
+        byte[] headerBytes = new byte[8];
+        is.read(headerBytes);
+        String headerHex = DatatypeConverter.printHexBinary(headerBytes).toLowerCase();
+        if (!headerHex.startsWith("ffd8") && !headerHex.startsWith("8950")) { // JPG/PNG 魔术字节
+            return ResponseEntity.badRequest().body("非法文件内容");
+        }
+    } catch (IOException e) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件读取失败");
+    }
+    // 生成随机文件名
+    String randomFileName = UUID.randomUUID().toString() + "." + extension;
+    Path savePath = Paths.get("/safe/upload/path/" + randomFileName);
+    // 保存文件
+    try {
+        Files.copy(file.getInputStream(), savePath, StandardCopyOption.REPLACE_EXISTING);
+        return ResponseEntity.ok("文件上传成功: " + randomFileName);
+    } catch (IOException e) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件保存失败");
+    }
 }
 ```
 SOLUTION
@@ -197,36 +197,36 @@ alert $low for {
 // 示例：生成随机文件名并校验文件类型
 @PostMapping("/upload")
 public ResponseEntity<String> uploadFile(@RequestParam("file") MultipartFile file) {
-// 允许的文件扩展名白名单
-List<String> allowedExtensions = Arrays.asList("jpg", "png", "pdf");
-// 获取文件扩展名
-String fileName = file.getOriginalFilename();
-String extension = fileName.substring(fileName.lastIndexOf(".") + 1);
-// 检查扩展名是否在白名单中
-if (!allowedExtensions.contains(extension.toLowerCase())) {
-return ResponseEntity.badRequest().body("不允许的文件类型");
-}
-// 校验文件内容（魔术字节示例）
-try (InputStream is = file.getInputStream()) {
-byte[] headerBytes = new byte[8];
-is.read(headerBytes);
-String headerHex = DatatypeConverter.printHexBinary(headerBytes).toLowerCase();
-if (!headerHex.startsWith("ffd8") && !headerHex.startsWith("8950")) { // JPG/PNG 魔术字节
-return ResponseEntity.badRequest().body("非法文件内容");
-}
-} catch (IOException e) {
-return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件读取失败");
-}
-// 生成随机文件名
-String randomFileName = UUID.randomUUID().toString() + "." + extension;
-Path savePath = Paths.get("/safe/upload/path/" + randomFileName);
-// 保存文件
-try {
-Files.copy(file.getInputStream(), savePath, StandardCopyOption.REPLACE_EXISTING);
-return ResponseEntity.ok("文件上传成功: " + randomFileName);
-} catch (IOException e) {
-return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件保存失败");
-}
+    // 允许的文件扩展名白名单
+    List<String> allowedExtensions = Arrays.asList("jpg", "png", "pdf");
+    // 获取文件扩展名
+    String fileName = file.getOriginalFilename();
+    String extension = fileName.substring(fileName.lastIndexOf(".") + 1);
+    // 检查扩展名是否在白名单中
+    if (!allowedExtensions.contains(extension.toLowerCase())) {
+        return ResponseEntity.badRequest().body("不允许的文件类型");
+    }
+    // 校验文件内容（魔术字节示例）
+    try (InputStream is = file.getInputStream()) {
+        byte[] headerBytes = new byte[8];
+        is.read(headerBytes);
+        String headerHex = DatatypeConverter.printHexBinary(headerBytes).toLowerCase();
+        if (!headerHex.startsWith("ffd8") && !headerHex.startsWith("8950")) { // JPG/PNG 魔术字节
+            return ResponseEntity.badRequest().body("非法文件内容");
+        }
+    } catch (IOException e) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件读取失败");
+    }
+    // 生成随机文件名
+    String randomFileName = UUID.randomUUID().toString() + "." + extension;
+    Path savePath = Paths.get("/safe/upload/path/" + randomFileName);
+    // 保存文件
+    try {
+        Files.copy(file.getInputStream(), savePath, StandardCopyOption.REPLACE_EXISTING);
+        return ResponseEntity.ok("文件上传成功: " + randomFileName);
+    } catch (IOException e) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("文件保存失败");
+    }
 }
 ```
 SOLUTION

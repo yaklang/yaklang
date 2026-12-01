@@ -19,22 +19,22 @@ desc(
 <?php
 // 高风险案例（直接使用未过滤参数）
 function deleteFile() {
-$file = $_GET['file']; // 直接接收用户输入
-ftp_delete($ftp_conn, $file); // 触发高风险告警
+    $file = $_GET['file']; // 直接接收用户输入
+    ftp_delete($ftp_conn, $file); // 触发高风险告警
 }
 // 中风险案例（过滤不充分）
 function uploadFile() {
-$path = $_POST['path'];
-$filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
-ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
+    $path = $_POST['path'];
+    $filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
+    ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
 }
 // 低风险案例（存在潜在绕过，需审计过滤逻辑）
 function createDir() {
-$dir = sanitizeInput($_GET['dir']);
-ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
+    $dir = sanitizeInput($_GET['dir']);
+    ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
 }
 function sanitizeInput($input) {
-return preg_replace('/\..\//', '', $input); // 未处理URL编码路径
+    return preg_replace('/\..\//', '', $input); // 未处理URL编码路径
 }
 ?>
 ```
@@ -52,26 +52,26 @@ DESC
 <?php
 // 修复代码示例：严格路径验证
 function safeDeleteFile() {
-$file = $_GET['file'];
-if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
-ftp_delete($ftp_conn, $file);
-} else {
-// 处理非法输入，如记录日志或返回错误
-error_log("Invalid FTP file path attempted: " . $file);
-echo "Error: Invalid file path.";
-}
+    $file = $_GET['file'];
+    if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
+        ftp_delete($ftp_conn, $file);
+    } else {
+        // 处理非法输入，如记录日志或返回错误
+        error_log("Invalid FTP file path attempted: " . $file);
+        echo "Error: Invalid file path.";
+    }
 }
 function isValidFtpPath($path) {
-// 示例验证逻辑：
-// 1. 检查路径是否包含 '..' 进行路径穿越
-if (strpos($path, '..') !== false) {
-return false;
-}
-// 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
-// if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
-//     return false;
-// }
-return true;
+    // 示例验证逻辑：
+    // 1. 检查路径是否包含 '..' 进行路径穿越
+    if (strpos($path, '..') !== false) {
+        return false;
+    }
+    // 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
+    // if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
+    //     return false;
+    // }
+    return true;
 }
 ?>
 ```
@@ -122,26 +122,26 @@ alert $high for {
 <?php
 // 修复代码示例：严格路径验证
 function safeDeleteFile() {
-$file = $_GET['file'];
-if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
-ftp_delete($ftp_conn, $file);
-} else {
-// 处理非法输入，如记录日志或返回错误
-error_log("Invalid FTP file path attempted: " . $file);
-echo "Error: Invalid file path.";
-}
+    $file = $_GET['file'];
+    if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
+        ftp_delete($ftp_conn, $file);
+    } else {
+        // 处理非法输入，如记录日志或返回错误
+        error_log("Invalid FTP file path attempted: " . $file);
+        echo "Error: Invalid file path.";
+    }
 }
 function isValidFtpPath($path) {
-// 示例验证逻辑：
-// 1. 检查路径是否包含 '..' 进行路径穿越
-if (strpos($path, '..') !== false) {
-return false;
-}
-// 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
-// if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
-//     return false;
-// }
-return true;
+    // 示例验证逻辑：
+    // 1. 检查路径是否包含 '..' 进行路径穿越
+    if (strpos($path, '..') !== false) {
+        return false;
+    }
+    // 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
+    // if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
+    //     return false;
+    // }
+    return true;
 }
 ?>
 ```
@@ -168,22 +168,22 @@ SOLUTION
 <?php
 // 高风险案例（直接使用未过滤参数）
 function deleteFile() {
-$file = $_GET['file']; // 直接接收用户输入
-ftp_delete($ftp_conn, $file); // 触发高风险告警
+    $file = $_GET['file']; // 直接接收用户输入
+    ftp_delete($ftp_conn, $file); // 触发高风险告警
 }
 // 中风险案例（过滤不充分）
 function uploadFile() {
-$path = $_POST['path'];
-$filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
-ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
+    $path = $_POST['path'];
+    $filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
+    ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
 }
 // 低风险案例（存在潜在绕过，需审计过滤逻辑）
 function createDir() {
-$dir = sanitizeInput($_GET['dir']);
-ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
+    $dir = sanitizeInput($_GET['dir']);
+    ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
 }
 function sanitizeInput($input) {
-return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
+    return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
 }
 ?>
 ```
@@ -222,22 +222,22 @@ alert $mid for {
 <?php
 // 高风险案例（直接使用未过滤参数）
 function deleteFile() {
-$file = $_GET['file']; // 直接接收用户输入
-ftp_delete($ftp_conn, $file); // 触发高风险告警
+    $file = $_GET['file']; // 直接接收用户输入
+    ftp_delete($ftp_conn, $file); // 触发高风险告警
 }
 // 中风险案例（过滤不充分）
 function uploadFile() {
-$path = $_POST['path'];
-$filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
-ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
+    $path = $_POST['path'];
+    $filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
+    ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
 }
 // 低风险案例（存在潜在绕过，需审计过滤逻辑）
 function createDir() {
-$dir = sanitizeInput($_GET['dir']);
-ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
+    $dir = sanitizeInput($_GET['dir']);
+    ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
 }
 function sanitizeInput($input) {
-return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
+    return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
 }
 ?>
 ```
@@ -258,26 +258,26 @@ DESC
 <?php
 // 修复代码示例：严格路径验证
 function safeDeleteFile() {
-$file = $_GET['file'];
-if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
-ftp_delete($ftp_conn, $file);
-} else {
-// 处理非法输入，如记录日志或返回错误
-error_log("Invalid FTP file path attempted: " . $file);
-echo "Error: Invalid file path.";
-}
+    $file = $_GET['file'];
+    if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
+        ftp_delete($ftp_conn, $file);
+    } else {
+        // 处理非法输入，如记录日志或返回错误
+        error_log("Invalid FTP file path attempted: " . $file);
+        echo "Error: Invalid file path.";
+    }
 }
 function isValidFtpPath($path) {
-// 示例验证逻辑：
-// 1. 检查路径是否包含 '..' 进行路径穿越
-if (strpos($path, '..') !== false) {
-return false;
-}
-// 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
-// if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
-//     return false;
-// }
-return true;
+    // 示例验证逻辑：
+    // 1. 检查路径是否包含 '..' 进行路径穿越
+    if (strpos($path, '..') !== false) {
+        return false;
+    }
+    // 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
+    // if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
+    //     return false;
+    // }
+    return true;
 }
 ?>
 ```
@@ -303,26 +303,26 @@ alert $low for {
 <?php
 // 修复代码示例：严格路径验证
 function safeDeleteFile() {
-$file = $_GET['file'];
-if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
-ftp_delete($ftp_conn, $file);
-} else {
-// 处理非法输入，如记录日志或返回错误
-error_log("Invalid FTP file path attempted: " . $file);
-echo "Error: Invalid file path.";
-}
+    $file = $_GET['file'];
+    if (isValidFtpPath($file)) { // 使用自定义函数验证路径合法性
+        ftp_delete($ftp_conn, $file);
+    } else {
+        // 处理非法输入，如记录日志或返回错误
+        error_log("Invalid FTP file path attempted: " . $file);
+        echo "Error: Invalid file path.";
+    }
 }
 function isValidFtpPath($path) {
-// 示例验证逻辑：
-// 1. 检查路径是否包含 '..' 进行路径穿越
-if (strpos($path, '..') !== false) {
-return false;
-}
-// 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
-// if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
-//     return false;
-// }
-return true;
+    // 示例验证逻辑：
+    // 1. 检查路径是否包含 '..' 进行路径穿越
+    if (strpos($path, '..') !== false) {
+        return false;
+    }
+    // 2. 根据实际需求添加更多验证，如只允许在特定目录下操作，或验证文件名/目录名符合预期格式
+    // if (!preg_match('/^[a-zA-Z0-9_\/\-]+\.txt$/', $path)) { // 示例：只允许特定格式和扩展名的文件
+    //     return false;
+    // }
+    return true;
 }
 ?>
 ```
@@ -349,22 +349,22 @@ SOLUTION
 <?php
 // 高风险案例（直接使用未过滤参数）
 function deleteFile() {
-$file = $_GET['file']; // 直接接收用户输入
-ftp_delete($ftp_conn, $file); // 触发高风险告警
+    $file = $_GET['file']; // 直接接收用户输入
+    ftp_delete($ftp_conn, $file); // 触发高风险告警
 }
 // 中风险案例（过滤不充分）
 function uploadFile() {
-$path = $_POST['path'];
-$filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
-ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
+    $path = $_POST['path'];
+    $filtered = str_replace('../', '', $path); // 简单过滤（不足以防御URL编码的路径遍历）
+    ftp_fput($ftp_conn, $filtered, $fp); // 触发中风险告警（可绕过）
 }
 // 低风险案例（存在潜在绕过，需审计过滤逻辑）
 function createDir() {
-$dir = sanitizeInput($_GET['dir']);
-ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
+    $dir = sanitizeInput($_GET['dir']);
+    ftp_mkdir($ftp_conn, $dir); // 触发低风险告警
 }
 function sanitizeInput($input) {
-return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
+    return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
 }
 ?>
 ```

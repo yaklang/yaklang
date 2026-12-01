@@ -172,7 +172,7 @@ UriComponentsBuilder.fromHttpUrl("http://example.com/api").queryParam("param", u
 在将用户输入用于URL构造之前，进行严格的验证和过滤，确保输入符合预期格式。
 ```java
 if (!isValidUserInput(userInput)) {
-throw new IllegalArgumentException("Invalid input");
+    throw new IllegalArgumentException("Invalid input");
 }
 ```
 
@@ -180,7 +180,7 @@ throw new IllegalArgumentException("Invalid input");
 通过配置白名单机制，限制`RestTemplate`发起请求的目标域名或IP地址，防止向非预期的目标发起请求。
 ```java
 if (!isWhitelisted(url)) {
-throw new SecurityException("URL is not whitelisted");
+    throw new SecurityException("URL is not whitelisted");
 }
 ```
 

@@ -16,16 +16,16 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 public class Example {
-public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
-final XMLInputFactory factory = XMLInputFactory.newInstance(); // 未设置安全属性
-final XMLStreamReader xmlReader;
-if (charEncoding != null) {
-xmlReader = factory.createXMLStreamReader(stream, charEncoding);
-} else {
-xmlReader = factory.createXMLStreamReader(stream);
-}
-// ... 后续解析逻辑 ...
-}
+    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
+        final XMLInputFactory factory = XMLInputFactory.newInstance(); // 未设置安全属性
+        final XMLStreamReader xmlReader;
+        if (charEncoding != null) {
+            xmlReader = factory.createXMLStreamReader(stream, charEncoding);
+        } else {
+            xmlReader = factory.createXMLStreamReader(stream);
+        }
+        // ... 后续解析逻辑 ...
+    }
 }
 ```
 攻击者可以构造包含外部实体引用的恶意 XML 作为输入流，导致应用程序尝试加载外部资源。
@@ -51,20 +51,20 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import java.io.InputStream;
 public class Example {
-public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
-final XMLInputFactory factory = XMLInputFactory.newInstance();
-// 明确禁用外部实体支持
-factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-// 明确禁用 DTD 支持 (虽然通常禁用外部实体后DTD中外部引用已无效，但作为防御深度推荐禁用)
-factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-final XMLStreamReader xmlReader;
-if (charEncoding != null) {
-xmlReader = factory.createXMLStreamReader(stream, charEncoding);
-} else {
-xmlReader = factory.createXMLStreamReader(stream);
-}
-// ... 后续解析逻辑 ...
-}
+    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
+        final XMLInputFactory factory = XMLInputFactory.newInstance();
+        // 明确禁用外部实体支持
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        // 明确禁用 DTD 支持 (虽然通常禁用外部实体后DTD中外部引用已无效，但作为防御深度推荐禁用)
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        final XMLStreamReader xmlReader;
+        if (charEncoding != null) {
+            xmlReader = factory.createXMLStreamReader(stream, charEncoding);
+        } else {
+            xmlReader = factory.createXMLStreamReader(stream);
+        }
+        // ... 后续解析逻辑 ...
+    }
 }
 ```
 #### 2. 使用安全配置的工厂方法 (如果可用)
@@ -92,20 +92,20 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import java.io.InputStream;
 public class Example {
-public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
-final XMLInputFactory factory = XMLInputFactory.newInstance();
-// 明确禁用外部实体支持
-factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-// 明确禁用 DTD 支持 (虽然通常禁用外部实体后DTD中外部引用已无效，但作为防御深度推荐禁用)
-factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-final XMLStreamReader xmlReader;
-if (charEncoding != null) {
-xmlReader = factory.createXMLStreamReader(stream, charEncoding);
-} else {
-xmlReader = factory.createXMLStreamReader(stream);
-}
-// ... 后续解析逻辑 ...
-}
+    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
+        final XMLInputFactory factory = XMLInputFactory.newInstance();
+        // 明确禁用外部实体支持
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        // 明确禁用 DTD 支持 (虽然通常禁用外部实体后DTD中外部引用已无效，但作为防御深度推荐禁用)
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        final XMLStreamReader xmlReader;
+        if (charEncoding != null) {
+            xmlReader = factory.createXMLStreamReader(stream, charEncoding);
+        } else {
+            xmlReader = factory.createXMLStreamReader(stream);
+        }
+        // ... 后续解析逻辑 ...
+    }
 }
 ```
 #### 2. 使用安全配置的工厂方法 (如果可用)
@@ -125,16 +125,16 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 public class Example {
-public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
-final XMLInputFactory factory = XMLInputFactory.newInstance(); // 未设置安全属性
-final XMLStreamReader xmlReader;
-if (charEncoding != null) {
-xmlReader = factory.createXMLStreamReader(stream, charEncoding);
-} else {
-xmlReader = factory.createXMLStreamReader(stream);
-}
-// ... 后续解析逻辑 ...
-}
+    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
+        final XMLInputFactory factory = XMLInputFactory.newInstance(); // 未设置安全属性
+        final XMLStreamReader xmlReader;
+        if (charEncoding != null) {
+            xmlReader = factory.createXMLStreamReader(stream, charEncoding);
+        } else {
+            xmlReader = factory.createXMLStreamReader(stream);
+        }
+        // ... 后续解析逻辑 ...
+    }
 }
 ```
 攻击者可以构造包含外部实体引用的恶意 XML 作为输入流，导致应用程序尝试加载外部资源。

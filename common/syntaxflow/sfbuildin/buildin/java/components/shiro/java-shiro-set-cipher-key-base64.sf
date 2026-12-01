@@ -14,10 +14,10 @@ Apache Shiro 是一个广泛使用的 Java 安全框架。当 Shiro 的记住我
 示例代码:
 ```java
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-cookieRememberMeManager.setCookie(rememberMeCookie());
-cookieRememberMeManager.setCipherKey(Base64.decode("fCq+/xW488hMTCD+cmJ3aQ==")); // 硬编码的密钥
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    cookieRememberMeManager.setCookie(rememberMeCookie());
+    cookieRememberMeManager.setCipherKey(Base64.decode("fCq+/xW488hMTCD+cmJ3aQ==")); // 硬编码的密钥
+    return cookieRememberMeManager;
 }
 ```
 3. **潜在影响**
@@ -38,13 +38,13 @@ import org.apache.shiro.web.mgt.CookieRememberMeManager;
 // ... 其他 Shiro 配置
 @Bean
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-// ... 设置 cookie
-// 生成一个随机密钥
-AesCipherService cipherService = new AesCipherService();
-byte[] key = cipherService.generateNewKey().getEncoded();
-cookieRememberMeManager.setCipherKey(key);
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    // ... 设置 cookie
+    // 生成一个随机密钥
+    AesCipherService cipherService = new AesCipherService();
+    byte[] key = cipherService.generateNewKey().getEncoded();
+    cookieRememberMeManager.setCipherKey(key);
+    return cookieRememberMeManager;
 }
 ```
 2. **从安全配置源加载密钥**
@@ -59,11 +59,11 @@ import org.springframework.context.annotation.Bean;
 private String cipherKeyBase64;
 @Bean
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-// ... 设置 cookie
-// 从配置加载并设置密钥
-cookieRememberMeManager.setCipherKey(Base64.decode(cipherKeyBase64));
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    // ... 设置 cookie
+    // 从配置加载并设置密钥
+    cookieRememberMeManager.setCipherKey(Base64.decode(cipherKeyBase64));
+    return cookieRememberMeManager;
 }
 ```
 **注意:** 使用此方法时，仍需确保外部配置源的安全性，防止密钥泄露。
@@ -89,10 +89,10 @@ Apache Shiro 是一个广泛使用的 Java 安全框架。当 Shiro 的记住我
 示例代码:
 ```java
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-cookieRememberMeManager.setCookie(rememberMeCookie());
-cookieRememberMeManager.setCipherKey(Base64.decode("fCq+/xW488hMTCD+cmJ3aQ==")); // 硬编码的密钥
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    cookieRememberMeManager.setCookie(rememberMeCookie());
+    cookieRememberMeManager.setCipherKey(Base64.decode("fCq+/xW488hMTCD+cmJ3aQ==")); // 硬编码的密钥
+    return cookieRememberMeManager;
 }
 ```
 3. **潜在影响**
@@ -115,13 +115,13 @@ import org.apache.shiro.web.mgt.CookieRememberMeManager;
 // ... 其他 Shiro 配置
 @Bean
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-// ... 设置 cookie
-// 生成一个随机密钥
-AesCipherService cipherService = new AesCipherService();
-byte[] key = cipherService.generateNewKey().getEncoded();
-cookieRememberMeManager.setCipherKey(key);
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    // ... 设置 cookie
+    // 生成一个随机密钥
+    AesCipherService cipherService = new AesCipherService();
+    byte[] key = cipherService.generateNewKey().getEncoded();
+    cookieRememberMeManager.setCipherKey(key);
+    return cookieRememberMeManager;
 }
 ```
 2. **从安全配置源加载密钥**
@@ -136,11 +136,11 @@ import org.springframework.context.annotation.Bean;
 private String cipherKeyBase64;
 @Bean
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-// ... 设置 cookie
-// 从配置加载并设置密钥
-cookieRememberMeManager.setCipherKey(Base64.decode(cipherKeyBase64));
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    // ... 设置 cookie
+    // 从配置加载并设置密钥
+    cookieRememberMeManager.setCipherKey(Base64.decode(cipherKeyBase64));
+    return cookieRememberMeManager;
 }
 ```
 **注意:** 使用此方法时，仍需确保外部配置源的安全性，防止密钥泄露。
@@ -169,13 +169,13 @@ import org.apache.shiro.web.mgt.CookieRememberMeManager;
 // ... 其他 Shiro 配置
 @Bean
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-// ... 设置 cookie
-// 生成一个随机密钥
-AesCipherService cipherService = new AesCipherService();
-byte[] key = cipherService.generateNewKey().getEncoded();
-cookieRememberMeManager.setCipherKey(key);
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    // ... 设置 cookie
+    // 生成一个随机密钥
+    AesCipherService cipherService = new AesCipherService();
+    byte[] key = cipherService.generateNewKey().getEncoded();
+    cookieRememberMeManager.setCipherKey(key);
+    return cookieRememberMeManager;
 }
 ```
 2. **从安全配置源加载密钥**
@@ -190,11 +190,11 @@ import org.springframework.context.annotation.Bean;
 private String cipherKeyBase64;
 @Bean
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-// ... 设置 cookie
-// 从配置加载并设置密钥
-cookieRememberMeManager.setCipherKey(Base64.decode(cipherKeyBase64));
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    // ... 设置 cookie
+    // 从配置加载并设置密钥
+    cookieRememberMeManager.setCipherKey(Base64.decode(cipherKeyBase64));
+    return cookieRememberMeManager;
 }
 ```
 **注意:** 使用此方法时，仍需确保外部配置源的安全性，防止密钥泄露。
@@ -212,10 +212,10 @@ Apache Shiro 是一个广泛使用的 Java 安全框架。当 Shiro 的记住我
 示例代码:
 ```java
 public CookieRememberMeManager rememberMeManager() {
-CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
-cookieRememberMeManager.setCookie(rememberMeCookie());
-cookieRememberMeManager.setCipherKey(Base64.decode("fCq+/xW488hMTCD+cmJ3aQ==")); // 硬编码的密钥
-return cookieRememberMeManager;
+    CookieRememberMeManager cookieRememberMeManager = new CookieRememberMeManager();
+    cookieRememberMeManager.setCookie(rememberMeCookie());
+    cookieRememberMeManager.setCipherKey(Base64.decode("fCq+/xW488hMTCD+cmJ3aQ==")); // 硬编码的密钥
+    return cookieRememberMeManager;
 }
 ```
 3. **潜在影响**

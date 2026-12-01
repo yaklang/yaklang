@@ -36,41 +36,41 @@ DESC
 
 #### 1. 避免直接执行命令
    使用C标准库函数替代命令执行（如`readdir`代替`system("ls")`）：
-   ```c
+```c
 #include <stdio.h>
-   // 安全示例：使用目录操作API
-   #include <dirent.h>
-   void safe_list_dir(const char *path) {
-       DIR *dir = opendir(path);
-       struct dirent *entry;
-       while ((entry = readdir(dir)) != NULL) {
-           printf("%s\n", entry->d_name);
-       }
-       closedir(dir);
-   }
-   ```
+// 安全示例：使用目录操作API
+#include <dirent.h>
+void safe_list_dir(const char *path) {
+    DIR *dir = opendir(path);
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        printf("%s\n", entry->d_name);
+    }
+    closedir(dir);
+}
+```
 
 #### 2. 严格验证输入
    对用户输入进行白名单校验（仅允许字母、数字和指定符号）：
-   ```c
-   int is_valid_input(const char *input) {
-       const char *allowed_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/";
-       for (int i = 0; input[i]; i++) {
-           if (!strchr(allowed_chars, input[i])) {
-               return 0;
-           }
-       }
-       return 1;
-   }
-   ```
+```c
+int is_valid_input(const char *input) {
+    const char *allowed_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/";
+    for (int i = 0; input[i]; i++) {
+        if (!strchr(allowed_chars, input[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+```
 
 #### 3. 使用安全的API设计
    如果必须执行命令，应使用`execve`并直接传递参数数组（避免Shell解析）：
-   ```c
-   // 安全执行命令
-   char *args[] = {"/bin/ls", "-l", "safe_dir", NULL};
-   execve(args[0], args, NULL);
-   ```
+```c
+// 安全执行命令
+char *args[] = {"/bin/ls", "-l", "safe_dir", NULL};
+execve(args[0], args, NULL);
+```
 
 #### 4. 最小化权限
    以非特权用户身份运行程序，通过`chroot`或容器限制文件系统访问。
@@ -120,11 +120,11 @@ alert $high for {
    #include <stdlib.h>
    #include <string.h>
    void vulnerable_file_list(const char *directory) {
-   char command[256];
-   // 不安全的命令构建 - 直接拼接用户输入
-   sprintf(command, "ls -la %s", directory);
-   // 执行系统命令
-   system(command);
+       char command[256];
+       // 不安全的命令构建 - 直接拼接用户输入
+       sprintf(command, "ls -la %s", directory);
+       // 执行系统命令
+       system(command);
    }
    ```
    攻击者输入 `; rm -rf /` 可删除系统文件；输入 `| cat /etc/passwd` 可读取敏感文件。

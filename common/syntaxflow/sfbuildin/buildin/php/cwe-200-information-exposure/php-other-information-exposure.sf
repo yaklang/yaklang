@@ -18,11 +18,11 @@ desc(
 // 示例1：直接输出错误信息
 $result = preg_match('/[a-z]+/', 'abc', $matches);
 if ($result === false) {
-echo preg_last_error_msg(); // 直接输出详细错误信息
+    echo preg_last_error_msg(); // 直接输出详细错误信息
 }
 // 示例2：根据 GET 参数输出调试信息
 if (isset($_GET['debug']) && $_GET['debug'] == 'true') {
-print_r(debug_backtrace()); // 暴露调用栈信息
+    print_r(debug_backtrace()); // 暴露调用栈信息
 }
 ?>
 ```
@@ -57,13 +57,13 @@ ini_set('error_log', '/path/to/your/error.log');
 // 修复示例1：将错误信息记录到日志而不是输出
 $result = preg_match('/[a-z]+/', 'abc', $matches);
 if ($result === false) {
-error_log("PCRE error: " . preg_last_error_msg()); // 记录到日志
-// 可以显示一个通用的错误信息给用户
-// echo "An error occurred.";
+    error_log("PCRE error: " . preg_last_error_msg()); // 记录到日志
+    // 可以显示一个通用的错误信息给用户
+    // echo "An error occurred.";
 }
 // 修复示例2：限制调试信息的输出，或只对授权用户开放
 if (isset($_GET['debug']) && $_GET['debug'] == 'true' && current_user_can_access_debug()) { // 检查用户权限
-print_r(debug_backtrace());
+    print_r(debug_backtrace());
 }
 ?>
 ```
@@ -118,13 +118,13 @@ ini_set('error_log', '/path/to/your/error.log');
 // 修复示例1：将错误信息记录到日志而不是输出
 $result = preg_match('/[a-z]+/', 'abc', $matches);
 if ($result === false) {
-error_log("PCRE error: " . preg_last_error_msg()); // 记录到日志
-// 可以显示一个通用的错误信息给用户
-// echo "An error occurred.";
+    error_log("PCRE error: " . preg_last_error_msg()); // 记录到日志
+    // 可以显示一个通用的错误信息给用户
+    // echo "An error occurred.";
 }
 // 修复示例2：限制调试信息的输出，或只对授权用户开放
 if (isset($_GET['debug']) && $_GET['debug'] == 'true' && current_user_can_access_debug()) { // 检查用户权限
-print_r(debug_backtrace());
+    print_r(debug_backtrace());
 }
 ?>
 ```
@@ -148,11 +148,11 @@ SOLUTION
 // 示例1：直接输出错误信息
 $result = preg_match('/[a-z]+/', 'abc', $matches);
 if ($result === false) {
-echo preg_last_error_msg(); // 直接输出详细错误信息
+    echo preg_last_error_msg(); // 直接输出详细错误信息
 }
 // 示例2：根据 GET 参数输出调试信息
 if (isset($_GET['debug']) && $_GET['debug'] == 'true') {
-print_r(debug_backtrace()); // 暴露调用栈信息
+    print_r(debug_backtrace()); // 暴露调用栈信息
 }
 ?>
 ```

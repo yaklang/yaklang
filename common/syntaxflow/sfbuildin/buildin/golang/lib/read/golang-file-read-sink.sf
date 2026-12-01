@@ -12,21 +12,21 @@ desc(
 ```go
 package main
 import (
-"bufio"
-"fmt"
-"os"
+    "bufio"
+    "fmt"
+    "os"
 )
 func main() {
-filePath := os.Args[1] // 用户输入的文件路径
-file, err := os.Open(filePath)
-if err != nil {
-fmt.Println("Error:", err)
-return
-}
-defer file.Close()
-reader := bufio.NewReader(file)
-data, _ := reader.ReadString('\n')
-fmt.Println("File Content:", data)
+    filePath := os.Args[1] // 用户输入的文件路径
+    file, err := os.Open(filePath)
+    if err != nil {
+        fmt.Println("Error:", err)
+        return
+    }
+    defer file.Close()
+    reader := bufio.NewReader(file)
+    data, _ := reader.ReadString('\n')
+    fmt.Println("File Content:", data)
 }
 ```
 如果攻击者传入路径 `../../etc/passwd`，可能会读取系统关键文件。
@@ -64,46 +64,46 @@ DESC
 ```go
 package main
 import (
-"fmt"
-"os"
-"path/filepath"
+    "fmt"
+    "os"
+    "path/filepath"
 )
 func main() {
-baseDir := "/safe/directory" // 安全的基础目录
-userInput := os.Args[1]
-// 构造绝对路径并验证是否在基础目录下
-absPath, err := filepath.Abs(filepath.Join(baseDir, userInput))
-if err != nil || !filepath.HasPrefix(absPath, baseDir) {
-fmt.Println("Invalid file path")
-return
-}
-// 打开文件
-file, err := os.Open(absPath)
-if err != nil {
-fmt.Println("Error:", err)
-return
-}
-defer file.Close()
-fmt.Println("File opened successfully:", absPath)
+    baseDir := "/safe/directory" // 安全的基础目录
+    userInput := os.Args[1]
+    // 构造绝对路径并验证是否在基础目录下
+    absPath, err := filepath.Abs(filepath.Join(baseDir, userInput))
+    if err != nil || !filepath.HasPrefix(absPath, baseDir) {
+        fmt.Println("Invalid file path")
+        return
+    }
+    // 打开文件
+    file, err := os.Open(absPath)
+    if err != nil {
+        fmt.Println("Error:", err)
+        return
+    }
+    defer file.Close()
+    fmt.Println("File opened successfully:", absPath)
 }
 ```
 #### 2. 使用白名单限制文件访问
 通过白名单机制限制可访问的文件范围，避免直接使用用户输入。
 ```go
 allowedFiles := map[string]bool{
-"/safe/file1.txt": true,
-"/safe/file2.log": true,
+    "/safe/file1.txt": true,
+    "/safe/file2.log": true,
 }
 userInput := os.Args[1]
 if !allowedFiles[userInput] {
-fmt.Println("Access to this file is not allowed")
-return
+    fmt.Println("Access to this file is not allowed")
+    return
 }
 // 打开文件
 file, err := os.Open(userInput)
 if err != nil {
-fmt.Println("Error:", err)
-return
+    fmt.Println("Error:", err)
+    return
 }
 defer file.Close()
 ```
@@ -111,8 +111,8 @@ defer file.Close()
 记录所有文件访问操作，并结合日志分析工具监控可疑行为。
 ```go
 func logFileAccess(filePath string) {
-fmt.Printf("File accessed: %s\n", filePath)
-// 可集成日志工具发送至集中式日志管理系统
+    fmt.Printf("File accessed: %s\n", filePath)
+    // 可集成日志工具发送至集中式日志管理系统
 }
 logFileAccess(absPath)
 ```
@@ -140,46 +140,46 @@ alert $output for {
 ```go
 package main
 import (
-"fmt"
-"os"
-"path/filepath"
+    "fmt"
+    "os"
+    "path/filepath"
 )
 func main() {
-baseDir := "/safe/directory" // 安全的基础目录
-userInput := os.Args[1]
-// 构造绝对路径并验证是否在基础目录下
-absPath, err := filepath.Abs(filepath.Join(baseDir, userInput))
-if err != nil || !filepath.HasPrefix(absPath, baseDir) {
-fmt.Println("Invalid file path")
-return
-}
-// 打开文件
-file, err := os.Open(absPath)
-if err != nil {
-fmt.Println("Error:", err)
-return
-}
-defer file.Close()
-fmt.Println("File opened successfully:", absPath)
+    baseDir := "/safe/directory" // 安全的基础目录
+    userInput := os.Args[1]
+    // 构造绝对路径并验证是否在基础目录下
+    absPath, err := filepath.Abs(filepath.Join(baseDir, userInput))
+    if err != nil || !filepath.HasPrefix(absPath, baseDir) {
+        fmt.Println("Invalid file path")
+        return
+    }
+    // 打开文件
+    file, err := os.Open(absPath)
+    if err != nil {
+        fmt.Println("Error:", err)
+        return
+    }
+    defer file.Close()
+    fmt.Println("File opened successfully:", absPath)
 }
 ```
 #### 2. 使用白名单限制文件访问
 通过白名单机制限制可访问的文件范围，避免直接使用用户输入。
 ```go
 allowedFiles := map[string]bool{
-"/safe/file1.txt": true,
-"/safe/file2.log": true,
+    "/safe/file1.txt": true,
+    "/safe/file2.log": true,
 }
 userInput := os.Args[1]
 if !allowedFiles[userInput] {
-fmt.Println("Access to this file is not allowed")
-return
+    fmt.Println("Access to this file is not allowed")
+    return
 }
 // 打开文件
 file, err := os.Open(userInput)
 if err != nil {
-fmt.Println("Error:", err)
-return
+    fmt.Println("Error:", err)
+    return
 }
 defer file.Close()
 ```
@@ -187,8 +187,8 @@ defer file.Close()
 记录所有文件访问操作，并结合日志分析工具监控可疑行为。
 ```go
 func logFileAccess(filePath string) {
-fmt.Printf("File accessed: %s\n", filePath)
-// 可集成日志工具发送至集中式日志管理系统
+    fmt.Printf("File accessed: %s\n", filePath)
+    // 可集成日志工具发送至集中式日志管理系统
 }
 logFileAccess(absPath)
 ```
@@ -203,21 +203,21 @@ SOLUTION
 ```go
 package main
 import (
-"bufio"
-"fmt"
-"os"
+    "bufio"
+    "fmt"
+    "os"
 )
 func main() {
-filePath := os.Args[1] // 用户输入的文件路径
-file, err := os.Open(filePath)
-if err != nil {
-fmt.Println("Error:", err)
-return
-}
-defer file.Close()
-reader := bufio.NewReader(file)
-data, _ := reader.ReadString('\n')
-fmt.Println("File Content:", data)
+    filePath := os.Args[1] // 用户输入的文件路径
+    file, err := os.Open(filePath)
+    if err != nil {
+        fmt.Println("Error:", err)
+        return
+    }
+    defer file.Close()
+    reader := bufio.NewReader(file)
+    data, _ := reader.ReadString('\n')
+    fmt.Println("File Content:", data)
 }
 ```
 如果攻击者传入路径 `../../etc/passwd`，可能会读取系统关键文件。

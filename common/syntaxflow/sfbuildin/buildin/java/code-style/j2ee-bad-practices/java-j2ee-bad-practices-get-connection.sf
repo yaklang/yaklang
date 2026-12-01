@@ -18,17 +18,17 @@ REFERENCE
 import java.sql.Connection;
 import java.sql.DriverManager;
 public class UnsafeDatabaseConnection {
-public static void main(String[] args) {
-try {
-Connection conn = DriverManager.getConnection(
-"jdbc:mysql://localhost:3306/mydb", "user", "password"
-);
-// ... 执行数据库操作 ...
-conn.close();
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        try {
+            Connection conn = DriverManager.getConnection(
+                "jdbc:mysql://localhost:3306/mydb", "user", "password"
+            );
+            // ... 执行数据库操作 ...
+            conn.close();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -47,27 +47,27 @@ import javax.naming.InitialContext;
 import javax.sql.DataSource;
 import java.sql.Connection;
 public class SafeJndiDataSource {
-private static final String DATA_SOURCE_JNDI_NAME = "java:comp/env/jdbc/MyDataSource";
-public void useDataSource() {
-Connection conn = null;
-try {
-InitialContext ctx = new InitialContext();
-DataSource dataSource = (DataSource) ctx.lookup(DATA_SOURCE_JNDI_NAME);
-conn = dataSource.getConnection();
-System.out.println("Connection obtained via JNDI DataSource.");
-// 执行数据库操作...
-} catch (Exception e) {
-e.printStackTrace();
-} finally {
-if (conn != null) {
-try {
-conn.close();
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
-}
-}
+    private static final String DATA_SOURCE_JNDI_NAME = "java:comp/env/jdbc/MyDataSource";
+    public void useDataSource() {
+        Connection conn = null;
+        try {
+            InitialContext ctx = new InitialContext();
+            DataSource dataSource = (DataSource) ctx.lookup(DATA_SOURCE_JNDI_NAME);
+            conn = dataSource.getConnection();
+            System.out.println("Connection obtained via JNDI DataSource.");
+            // 执行数据库操作...
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }
+    }
 }
 ```
 #### 2. 使用Spring等框架管理数据源
@@ -78,28 +78,28 @@ import org.springframework.context.support.ClassPathXmlApplicationContext;
 import javax.sql.DataSource;
 import java.sql.Connection;
 public class SafeSpringDataSource {
-private DataSource dataSource;
-public void setDataSource(DataSource dataSource) {
-this.dataSource = dataSource;
-}
-public void useDataSource() {
-Connection conn = null;
-try {
-conn = dataSource.getConnection();
-System.out.println("Connection obtained via Spring managed DataSource.");
-// 执行数据库操作...
-} catch (Exception e) {
-e.printStackTrace();
-} finally {
-if (conn != null) {
-try {
-conn.close();
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
-}
-}
+    private DataSource dataSource;
+    public void setDataSource(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+    public void useDataSource() {
+        Connection conn = null;
+        try {
+            conn = dataSource.getConnection();
+            System.out.println("Connection obtained via Spring managed DataSource.");
+            // 执行数据库操作...
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }
+    }
 }
 ```
 #### 3. 避免硬编码数据库连接信息
@@ -124,26 +124,26 @@ import javax.naming.InitialContext;
 import javax.sql.DataSource;
 import java.sql.Connection;
 public class SomeDao {
-private static final String DATA_SOURCE_JNDI_NAME = "jdbc/mydb"; // 容器中配置的JNDI名称
-public void accessDatabase() {
-Connection conn = null;
-try {
-InitialContext ctx = new InitialContext();
-DataSource dataSource = (DataSource) ctx.lookup(DATA_SOURCE_JNDI_NAME);
-conn = dataSource.getConnection();
-// ... 数据库操作 ...
-} catch (Exception e) {
-e.printStackTrace();
-} finally {
-if (conn != null) {
-try {
-conn.close();
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
-}
-}
+    private static final String DATA_SOURCE_JNDI_NAME = "jdbc/mydb"; // 容器中配置的JNDI名称
+    public void accessDatabase() {
+        Connection conn = null;
+        try {
+            InitialContext ctx = new InitialContext();
+            DataSource dataSource = (DataSource) ctx.lookup(DATA_SOURCE_JNDI_NAME);
+            conn = dataSource.getConnection();
+            // ... 数据库操作 ...
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }
+    }
 }
 ```
 #### 2. 使用Spring等框架管理数据源
@@ -167,27 +167,27 @@ e.printStackTrace();
 import javax.sql.DataSource;
 import java.sql.Connection;
 public class SomeDao {
-private DataSource dataSource;
-public void setDataSource(DataSource dataSource) {
-this.dataSource = dataSource;
-}
-public void accessDatabase() {
-Connection conn = null;
-try {
-conn = dataSource.getConnection();
-// ... 数据库操作 ...
-} catch (Exception e) {
-e.printStackTrace();
-} finally {
-if (conn != null) {
-try {
-conn.close();
-} catch (Exception e) {
-e.printStackTrace();
-}
-}
-}
-}
+    private DataSource dataSource;
+    public void setDataSource(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+    public void accessDatabase() {
+        Connection conn = null;
+        try {
+            conn = dataSource.getConnection();
+            // ... 数据库操作 ...
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }
+    }
 }
 ```
 #### 3. 避免硬编码数据库连接信息

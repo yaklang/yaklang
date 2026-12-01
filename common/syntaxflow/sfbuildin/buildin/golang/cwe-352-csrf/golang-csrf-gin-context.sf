@@ -118,17 +118,17 @@ alert $high for {
 ```go
 // 生成CSRF令牌
 func GenerateCSRFToken(c *gin.Context) string {
-csrfToken, _ := c.Cookie("csrfToken")
-if csrfToken == "" {
-csrfToken = uuid.New().String()
-c.SetCookie("csrfToken", csrfToken, 3600, "/", "", false, true)
-}
-return csrfToken
+    csrfToken, _ := c.Cookie("csrfToken")
+    if csrfToken == "" {
+        csrfToken = uuid.New().String()
+        c.SetCookie("csrfToken", csrfToken, 3600, "/", "", false, true)
+    }
+    return csrfToken
 }
 // 验证CSRF令牌
 func VerifyCSRFToken(c *gin.Context, csrfToken string) bool {
-cookieToken, _ := c.Cookie("csrfToken")
-return cookieToken == csrfToken
+    cookieToken, _ := c.Cookie("csrfToken")
+    return cookieToken == csrfToken
 }
 ```
 #### 2. 设置SameSite属性
@@ -136,8 +136,8 @@ return cookieToken == csrfToken
 ```go
 // 设置SameSite属性
 func SetSameSiteCookie(c *gin.Context, username string) {
-c.SetCookie("username", username, 3600, "/", "", false, true)
-c.SetCookie("username", username, 3600, "/", "", true, true)
+    c.SetCookie("username", username, 3600, "/", "", false, true)
+    c.SetCookie("username", username, 3600, "/", "", true, true)
 }
 ```
 #### 3. 使用验证码
@@ -145,8 +145,8 @@ c.SetCookie("username", username, 3600, "/", "", true, true)
 ```go
 // 使用验证码
 func VerifyCaptcha(c *gin.Context) bool {
-captcha := c.PostForm("captcha")
-return captcha == "correct"
+    captcha := c.PostForm("captcha")
+    return captcha == "correct"
 }
 ```
 #### 4. 使用安全的HTTP头部
@@ -154,8 +154,8 @@ return captcha == "correct"
 ```go
 // 设置HTTP头部
 func SetSecurityHeaders(c *gin.Context) {
-c.Writer.Header().Set("X-Frame-Options", "DENY")
-c.Writer.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none';")
+    c.Writer.Header().Set("X-Frame-Options", "DENY")
+    c.Writer.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none';")
 }
 ```
 SOLUTION
@@ -167,11 +167,11 @@ CSRF攻击利用了Web应用的信任用户浏览器的机制，攻击者通过�
 // 存在漏洞的代码示例
 ```go
 func CSRFHandler(c *gin.Context) {
-username, _ := c.Cookie("username")
-c.HTML(http.StatusOK, "vulns/csrf.tmpl", gin.H{
-"isLoggedIn": username != "",
-"username":   username,
-})
+    username, _ := c.Cookie("username")
+    c.HTML(http.StatusOK, "vulns/csrf.tmpl", gin.H{
+        "isLoggedIn": username != "",
+        "username":   username,
+    })
 }
 ```
 攻击者可以构造一个链接，当用户点击该链接时，会向应用发送一个包含恶意数据的请求，如果用户已经登录到该应用，那么这个请求就会被应用当作合法请求执行，从而导致安全问题。

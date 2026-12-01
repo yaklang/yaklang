@@ -16,8 +16,8 @@ desc(
 $path = $_GET["path"]; // 用户可控的解压路径
 $zip = new ZipArchive();
 if ($zip->open('uploaded.zip') === TRUE) {
-$zip->extractTo($path); // 直接使用用户输入的路径进行解压
-$zip->close();
+    $zip->extractTo($path); // 直接使用用户输入的路径进行解压
+    $zip->close();
 }
 ```
 在上述示例中，如果用户通过GET请求提供 `path=../../../../tmp/`，且`uploaded.zip`包含一个文件名为`evil.php`的文件，解压后`evil.php`将会被放置在`/tmp/`目录下。
@@ -41,19 +41,19 @@ $userInputPath = $_GET['path'];
 $extractPath = realpath($baseExtractPath . '/' . $userInputPath); // 结合基准路径并规范化
 // 校验解压路径是否在基准目录内
 if (strpos($extractPath, $baseExtractPath) !== 0) {
-die('Invalid extract path');
+    die('Invalid extract path');
 }
 $zip = new ZipArchive();
 if ($zip->open('uploaded.zip') === TRUE) {
-// 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
-for ($i = 0; $i < $zip->numFiles; $i++) {
-$filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
-die('Malicious path detected in zip file');
-}
-}
-$zip->extractTo($extractPath); // 使用校验后的安全路径
-$zip->close();
+    // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $filename = $zip->getNameIndex($i);
+        if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
+            die('Malicious path detected in zip file');
+        }
+    }
+    $zip->extractTo($extractPath); // 使用校验后的安全路径
+    $zip->close();
 }
 ```
 2. **对压缩包内的文件名进行校验**
@@ -101,19 +101,19 @@ $userInputPath = $_GET['path'];
 $extractPath = realpath($baseExtractPath . '/' . $userInputPath); // 结合基准路径并规范化
 // 校验解压路径是否在基准目录内
 if (strpos($extractPath, $baseExtractPath) !== 0) {
-die('Invalid extract path');
+    die('Invalid extract path');
 }
 $zip = new ZipArchive();
 if ($zip->open('uploaded.zip') === TRUE) {
-// 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
-for ($i = 0; $i < $zip->numFiles; $i++) {
-$filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
-die('Malicious path detected in zip file');
-}
-}
-$zip->extractTo($extractPath); // 使用校验后的安全路径
-$zip->close();
+    // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $filename = $zip->getNameIndex($i);
+        if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
+            die('Malicious path detected in zip file');
+        }
+    }
+    $zip->extractTo($extractPath); // 使用校验后的安全路径
+    $zip->close();
 }
 ```
 2. **对压缩包内的文件名进行校验**
@@ -132,8 +132,8 @@ SOLUTION
 $path = $_GET["path"]; // 用户可控的解压路径
 $zip = new ZipArchive();
 if ($zip->open('uploaded.zip') === TRUE) {
-$zip->extractTo($path); // 直接使用用户输入的路径进行解压
-$zip->close();
+    $zip->extractTo($path); // 直接使用用户输入的路径进行解压
+    $zip->close();
 }
 ```
 在上述示例中，如果用户通过GET请求提供 `path=../../../../tmp/`，且`uploaded.zip`包含一个文件名为`evil.php`的文件，解压后`evil.php`将会被放置在`/tmp/`目录下。
@@ -175,19 +175,19 @@ $userInputPath = $_GET['path'];
 $extractPath = realpath($baseExtractPath . '/' . $userInputPath); // 结合基准路径并规范化
 // 校验解压路径是否在基准目录内
 if (strpos($extractPath, $baseExtractPath) !== 0) {
-die('Invalid extract path');
+    die('Invalid extract path');
 }
 $zip = new ZipArchive();
 if ($zip->open('uploaded.zip') === TRUE) {
-// 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
-for ($i = 0; $i < $zip->numFiles; $i++) {
-$filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
-die('Malicious path detected in zip file');
-}
-}
-$zip->extractTo($extractPath); // 使用校验后的安全路径
-$zip->close();
+    // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $filename = $zip->getNameIndex($i);
+        if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
+            die('Malicious path detected in zip file');
+        }
+    }
+    $zip->extractTo($extractPath); // 使用校验后的安全路径
+    $zip->close();
 }
 ```
 2. **对压缩包内的文件名进行校验**
@@ -221,19 +221,19 @@ $userInputPath = $_GET['path'];
 $extractPath = realpath($baseExtractPath . '/' . $userInputPath); // 结合基准路径并规范化
 // 校验解压路径是否在基准目录内
 if (strpos($extractPath, $baseExtractPath) !== 0) {
-die('Invalid extract path');
+    die('Invalid extract path');
 }
 $zip = new ZipArchive();
 if ($zip->open('uploaded.zip') === TRUE) {
-// 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
-for ($i = 0; $i < $zip->numFiles; $i++) {
-$filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
-die('Malicious path detected in zip file');
-}
-}
-$zip->extractTo($extractPath); // 使用校验后的安全路径
-$zip->close();
+    // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $filename = $zip->getNameIndex($i);
+        if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
+            die('Malicious path detected in zip file');
+        }
+    }
+    $zip->extractTo($extractPath); // 使用校验后的安全路径
+    $zip->close();
 }
 ```
 2. **对压缩包内的文件名进行校验**

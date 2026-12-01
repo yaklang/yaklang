@@ -36,7 +36,7 @@ DESC
 // 示例：验证文件名是否合法
 String userInput = request.getParameter("filename");
 if (!userInput.matches("^[a-zA-Z0-9_-]+\\.[a-zA-Z]{3}$")) {
-throw new IllegalArgumentException("非法文件名");
+    throw new IllegalArgumentException("非法文件名");
 }
 ```
 
@@ -47,7 +47,7 @@ throw new IllegalArgumentException("非法文件名");
 Path basePath = Paths.get("/safe/directory/");
 Path filePath = basePath.resolve(userInput).normalize();
 if (!filePath.startsWith(basePath)) {
-throw new SecurityException("访问越界");
+    throw new SecurityException("访问越界");
 }
 ```
 
@@ -57,7 +57,7 @@ throw new SecurityException("访问越界");
 // 示例：限制文件操作范围
 List<String> allowedDirectories = Arrays.asList("/uploads", "/data");
 if (!allowedDirectories.stream().anyMatch(filePath::startsWith)) {
-throw new SecurityException("禁止访问此目录");
+    throw new SecurityException("禁止访问此目录");
 }
 ```
 
@@ -115,7 +115,7 @@ DESC
 // 示例：验证文件名是否合法
 String userInput = request.getParameter("filename");
 if (!userInput.matches("^[a-zA-Z0-9_-]+\.[a-zA-Z]{3}$")) {
-throw new IllegalArgumentException("非法文件名");
+    throw new IllegalArgumentException("非法文件名");
 }
 ```
 #### 2. 使用标准化路径
@@ -125,7 +125,7 @@ throw new IllegalArgumentException("非法文件名");
 Path basePath = Paths.get("/safe/directory/");
 Path filePath = basePath.resolve(userInput).normalize();
 if (!filePath.startsWith(basePath)) {
-throw new SecurityException("访问越界");
+    throw new SecurityException("访问越界");
 }
 ```
 #### 3. 限制文件操作范围
@@ -134,7 +134,7 @@ throw new SecurityException("访问越界");
 // 示例：限制文件操作范围
 List<String> allowedDirectories = Arrays.asList("/uploads", "/data");
 if (!allowedDirectories.stream().anyMatch(filePath::startsWith)) {
-throw new SecurityException("禁止访问此目录");
+    throw new SecurityException("禁止访问此目录");
 }
 ```
 #### 4. 最小权限原则

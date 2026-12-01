@@ -111,15 +111,15 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URL;
 public class ImageLoader {
-public static void main(String[] args) {
-try {
-// 直接从 URL 读取图像数据 (潜在风险点)
-BufferedImage image = ImageIO.read(new URL("http://example.com/image.jpg"));
-System.out.println("Image loaded successfully.");
-} catch (IOException e) {
-System.err.println("Error loading image: " + e.getMessage());
-}
-}
+    public static void main(String[] args) {
+        try {
+            // 直接从 URL 读取图像数据 (潜在风险点)
+            BufferedImage image = ImageIO.read(new URL("http://example.com/image.jpg"));
+            System.out.println("Image loaded successfully.");
+        } catch (IOException e) {
+            System.err.println("Error loading image: " + e.getMessage());
+        }
+    }
 }
 ```
 审计这样的代码可以帮助开发者识别需要进一步审查和加固的点。
@@ -142,28 +142,28 @@ import java.io.IOException;
 import java.net.URL;
 import java.util.List;
 public class SecureImageLoader {
-private static final List<String> ALLOWED_DOMAINS = List.of("trusted-domain.com", "another-trusted-domain.com");
-public static void main(String[] args) {
-String imageUrl = "http://example.com/image.jpg";
-if (isValidUrl(imageUrl)) {
-try {
-BufferedImage image = ImageIO.read(new URL(imageUrl));
-System.out.println("Image loaded successfully.");
-} catch (IOException e) {
-System.err.println("Error loading image: " + e.getMessage());
-}
-} else {
-System.err.println("Invalid or untrusted URL.");
-}
-}
-private static boolean isValidUrl(String url) {
-try {
-URL parsedUrl = new URL(url);
-return ALLOWED_DOMAINS.contains(parsedUrl.getHost());
-} catch (Exception e) {
-return false;
-}
-}
+    private static final List<String> ALLOWED_DOMAINS = List.of("trusted-domain.com", "another-trusted-domain.com");
+    public static void main(String[] args) {
+        String imageUrl = "http://example.com/image.jpg";
+        if (isValidUrl(imageUrl)) {
+            try {
+                BufferedImage image = ImageIO.read(new URL(imageUrl));
+                System.out.println("Image loaded successfully.");
+            } catch (IOException e) {
+                System.err.println("Error loading image: " + e.getMessage());
+            }
+        } else {
+            System.err.println("Invalid or untrusted URL.");
+        }
+    }
+    private static boolean isValidUrl(String url) {
+        try {
+            URL parsedUrl = new URL(url);
+            return ALLOWED_DOMAINS.contains(parsedUrl.getHost());
+        } catch (Exception e) {
+            return false;
+        }
+    }
 }
 ```
 SOLUTION

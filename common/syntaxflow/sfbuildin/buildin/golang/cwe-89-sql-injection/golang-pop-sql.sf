@@ -13,15 +13,15 @@ SQL注入是一种严重的安全漏洞，它允许攻击者通过操控应用�
 ```golang
 // 存在漏洞的Go代码示例 (使用Pop库)
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-// ...连接数据库代码...
-var users []User
-// 直接拼接用户输入到RawQuery中，存在SQL注入风险
-query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
-if err := db.RawQuery(query).Scan(&users); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    // ...连接数据库代码...
+    var users []User
+    // 直接拼接用户输入到RawQuery中，存在SQL注入风险
+    query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
+    if err := db.RawQuery(query).Scan(&users); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 ```
 3. **潜在影响**
@@ -41,26 +41,26 @@ DESC
 ```golang
 // 修复代码示例 (使用Pop的Where方法进行参数化查询)
 func secureLogin(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-// ...连接数据库代码...
-var users []User
-// 使用Pop的Where方法和参数化查询
-q := db.Where("name = ?", username)
-if err := q.All(&users); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    // ...连接数据库代码...
+    var users []User
+    // 使用Pop的Where方法和参数化查询
+    q := db.Where("name = ?", username)
+    if err := q.All(&users); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 // 或者如果必须使用RawQuery，使用参数化占位符
 func secureRawQueryLogin(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-// ...连接数据库代码...
-var user User
-// 使用?作为占位符，并将用户输入作为参数传递给RawQuery
-if err := db.RawQuery("SELECT * FROM users WHERE name = ?", username).First(&user); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    // ...连接数据库代码...
+    var user User
+    // 使用?作为占位符，并将用户输入作为参数传递给RawQuery
+    if err := db.RawQuery("SELECT * FROM users WHERE name = ?", username).First(&user); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 ```
 #### 2. 对用户输入进行严格的输入验证和过滤
@@ -68,27 +68,27 @@ log.Fatal(err)
 ```golang
 // 示例：简单校验用户名是否包含特殊字符 (不全面的示例，参数化查询优先)
 import (
-"regexp"
+    "regexp"
 )
 func validateUsername(username string) bool {
-// 简单示例，实际场景应更全面
-validUsername := regexp.MustCompile("^[a-zA-Z0-9_]+$")
-return validUsername.MatchString(username)
+    // 简单示例，实际场景应更全面
+    validUsername := regexp.MustCompile("^[a-zA-Z0-9_]+$")
+    return validUsername.MatchString(username)
 }
 func secureLoginWithValidation(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-if !validateUsername(username) {
-http.Error(w, "Invalid username", http.StatusBadRequest)
-return
-}
-// ...继续使用参数化查询...
-// ...连接数据库代码...
-var users []User
-q := db.Where("name = ?", username)
-if err := q.All(&users); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    if !validateUsername(username) {
+        http.Error(w, "Invalid username", http.StatusBadRequest)
+        return
+    }
+    // ...继续使用参数化查询...
+    // ...连接数据库代码...
+    var users []User
+    q := db.Where("name = ?", username)
+    if err := q.All(&users); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 ```
 #### 3. 避免使用`fmt.Sprintf`或字符串拼接构造SQL查询
@@ -127,26 +127,26 @@ alert $high for {
 ```golang
 // 修复代码示例 (使用 Pop 的 Where 方法进行参数化查询)
 func secureLogin(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-// ...连接数据库代码...
-var users []User
-// 使用 Pop 的 Where 方法和参数化查询
-q := db.Where("name = ?", username)
-if err := q.All(&users); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    // ...连接数据库代码...
+    var users []User
+    // 使用 Pop 的 Where 方法和参数化查询
+    q := db.Where("name = ?", username)
+    if err := q.All(&users); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 // 或者如果必须使用 RawQuery，使用参数化占位符
 func secureRawQueryLogin(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-// ...连接数据库代码...
-var user User
-// 使用 ? 作为占位符，并将用户输入作为参数传递给 RawQuery
-if err := db.RawQuery("SELECT * FROM users WHERE name = ?", username).First(&user); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    // ...连接数据库代码...
+    var user User
+    // 使用 ? 作为占位符，并将用户输入作为参数传递给 RawQuery
+    if err := db.RawQuery("SELECT * FROM users WHERE name = ?", username).First(&user); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 ```
 #### 2. 对用户输入进行严格的输入验证和过滤
@@ -154,27 +154,27 @@ log.Fatal(err)
 ```golang
 // 示例：简单校验用户名是否包含特殊字符 (不全面的示例，参数化查询优先)
 import (
-"regexp"
+    "regexp"
 )
 func validateUsername(username string) bool {
-// 简单示例，实际场景应更全面
-validUsername := regexp.MustCompile("^[a-zA-Z0-9_]+$")
-return validUsername.MatchString(username)
+    // 简单示例，实际场景应更全面
+    validUsername := regexp.MustCompile("^[a-zA-Z0-9_]+$")
+    return validUsername.MatchString(username)
 }
 func secureLoginWithValidation(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-if !validateUsername(username) {
-http.Error(w, "Invalid username", http.StatusBadRequest)
-return
-}
-// ...继续使用参数化查询...
-// ...连接数据库代码...
-var users []User
-q := db.Where("name = ?", username)
-if err := q.All(&users); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    if !validateUsername(username) {
+        http.Error(w, "Invalid username", http.StatusBadRequest)
+        return
+    }
+    // ...继续使用参数化查询...
+    // ...连接数据库代码...
+    var users []User
+    q := db.Where("name = ?", username)
+    if err := q.All(&users); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 ```
 #### 3. 避免使用 `fmt.Sprintf` 或字符串拼接构造 SQL 查询
@@ -191,15 +191,15 @@ SQL注入是一种严重的安全漏洞，它允许攻击者通过操控应用�
 ```golang
 // 存在漏洞的 Go 代码示例 (使用 Pop 库)
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-// ...连接数据库代码...
-var users []User
-// 直接拼接用户输入到 RawQuery 中，存在 SQL 注入风险
-query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
-if err := db.RawQuery(query).Scan(&users); err != nil {
-log.Fatal(err)
-}
-// ...处理结果...
+    username := r.FormValue("username")
+    // ...连接数据库代码...
+    var users []User
+    // 直接拼接用户输入到 RawQuery 中，存在 SQL 注入风险
+    query := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
+    if err := db.RawQuery(query).Scan(&users); err != nil {
+        log.Fatal(err)
+    }
+    // ...处理结果...
 }
 ```
 3. **潜在影响**

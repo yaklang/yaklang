@@ -157,11 +157,11 @@ alert $output for {
 ```java
 import javax.servlet.http.HttpServletRequest;
 class Demo {
-public void vulnerableMethod(HttpServletRequest request) {
-String userInput = request.getParameter("input"); // 用户控制的输入
-String sql = "SELECT * FROM users WHERE username = '" + userInput + "'"; // 直接拼接用户输入
-// 执行SQL语句 (潜在SQL注入风险)
-}
+    public void vulnerableMethod(HttpServletRequest request) {
+        String userInput = request.getParameter("input"); // 用户控制的输入
+        String sql = "SELECT * FROM users WHERE username = '" + userInput + "'"; // 直接拼接用户输入
+        // 执行SQL语句 (潜在SQL注入风险)
+    }
 }
 ```
 攻击者可以提供恶意输入，如 `'; DROP TABLE users; --`，从而篡改SQL语句逻辑，导致数据泄露或破坏。
@@ -202,15 +202,15 @@ DESC
 // 示例：验证输入是否为数字且在特定范围内
 String userIdStr = request.getParameter("userId");
 try {
-int userId = Integer.parseInt(userIdStr);
-if (userId < 1 || userId > 1000) {
-// 处理非法范围错误
-throw new IllegalArgumentException("User ID out of valid range.");
-}
-// 使用合法的 userId 进行后续操作
+    int userId = Integer.parseInt(userIdStr);
+    if (userId < 1 || userId > 1000) {
+        // 处理非法范围错误
+        throw new IllegalArgumentException("User ID out of valid range.");
+    }
+    // 使用合法的 userId 进行后续操作
 } catch (NumberFormatException e) {
-// 处理非数字格式错误
-throw new IllegalArgumentException("Invalid user ID format.");
+    // 处理非数字格式错误
+    throw new IllegalArgumentException("Invalid user ID format.");
 }
 ```
 #### 2. 对用户输入进行适当的编码或转义（Output Encoding/Escaping）
@@ -229,9 +229,9 @@ response.getWriter().write("<div>" + safeComment + "</div>");
 String username = request.getParameter("username");
 String sql = "SELECT * FROM users WHERE username = ?";
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-pstmt.setString(1, username); // 参数化设置用户输入
-ResultSet rs = pstmt.executeQuery();
-// 处理结果
+    pstmt.setString(1, username); // 参数化设置用户输入
+    ResultSet rs = pstmt.executeQuery();
+    // 处理结果
 }
 ```
 - **命令执行**：避免直接将用户输入拼接到操作系统命令。如果必须执行外部命令，应使用安全的API（如`ProcessBuilder`）并通过参数列表而非单一字符串传递用户输入，并对输入进行严格白名单限制。

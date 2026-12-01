@@ -102,12 +102,12 @@ DESC
 // 修复代码示例：要求认证才能访问Actuator端点
 @Override
 protected void configure(HttpSecurity http) throws Exception {
-http
-.authorizeRequests()
-.antMatchers("/actuator/**").authenticated() // 需要认证
-.anyRequest().authenticated()
-.and()
-.httpBasic(); // 或者使用其他认证方式
+    http
+    .authorizeRequests()
+    .antMatchers("/actuator/**").authenticated() // 需要认证
+    .anyRequest().authenticated()
+    .and()
+    .httpBasic(); // 或者使用其他认证方式
 }
 ```
 2. **配置Actuator端点暴露**
@@ -143,12 +143,12 @@ alert $sink for {
 // 修复代码示例：要求认证才能访问Actuator端点
 @Override
 protected void configure(HttpSecurity http) throws Exception {
-http
-.authorizeRequests()
-.antMatchers("/actuator/**").authenticated() // 需要认证
-.anyRequest().authenticated() // 其他请求需要认证
-.and()
-.httpBasic(); // 使用 HTTP Basic 认证
+    http
+    .authorizeRequests()
+    .antMatchers("/actuator/**").authenticated() // 需要认证
+    .anyRequest().authenticated() // 其他请求需要认证
+    .and()
+    .httpBasic(); // 使用 HTTP Basic 认证
 }
 ```
 2. **配置Actuator端点暴露**
@@ -169,10 +169,10 @@ Spring Boot Actuator提供了一系列生产环境就绪的功能，如监控和
 // 示例一：Spring Security配置放行Actuator端点
 @Override
 protected void configure(HttpSecurity http) throws Exception {
-http
-.authorizeRequests()
-.antMatchers("/actuator/**").permitAll() // 不安全配置
-.anyRequest().authenticated();
+    http
+    .authorizeRequests()
+    .antMatchers("/actuator/**").permitAll() // 不安全配置
+    .anyRequest().authenticated();
 }
 ```
 3. **潜在影响**

@@ -14,17 +14,17 @@ CORS（跨域资源共享）是一种浏览器安全机制，用于控制哪些�
 ```go
 package main
 import (
-"github.com/beego/beego/v2/server/web"
+    "github.com/beego/beego/v2/server/web"
 )
 type CorsVuln1Controller struct {
-beego.Controller
+    beego.Controller
 }
 func (c *CorsVuln1Controller) Get() {
-origin := c.Ctx.Request.Header.Get("Origin")
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Credentials", "true")
-c.Data["json"] = map[string]string{"username": "admin", "password": "admin@123"}
-c.ServeJSON()
+    origin := c.Ctx.Request.Header.Get("Origin")
+    c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
+    c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Credentials", "true")
+    c.Data["json"] = map[string]string{"username": "admin", "password": "admin@123"}
+    c.ServeJSON()
 }
 ```
 在上述代码中，服务器直接反射了客户端发送的`Origin`头，并将其设置为`Access-Control-Allow-Origin`响应头值。如果攻击者构造恶意请求，则可以从目标网站窃取用户敏感信息。
@@ -44,18 +44,18 @@ REFERENCE
 明确指定允许访问的可信域名，避免使用通配符`*`或反射`Origin`头。
 ```go
 func (c *CorsSafeController) Get() {
-allowedOrigins := map[string]bool{
-"https://trusted-domain.com": true,
-"https://another-trusted-domain.com": true,
-}
-origin := c.Ctx.Request.Header.Get("Origin")
-if allowedOrigins[origin] {
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-} else {
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", "")
-}
-c.Data["json"] = map[string]string{"message": "CORS policy applied"}
-c.ServeJSON()
+    allowedOrigins := map[string]bool{
+        "https://trusted-domain.com": true,
+        "https://another-trusted-domain.com": true,
+    }
+    origin := c.Ctx.Request.Header.Get("Origin")
+    if allowedOrigins[origin] {
+        c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
+    } else {
+        c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", "")
+    }
+    c.Data["json"] = map[string]string{"message": "CORS policy applied"}
+    c.ServeJSON()
 }
 ```
 #### 2. 避免使用`Access-Control-Allow-Credentials: true`与通配符
@@ -68,16 +68,16 @@ c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", "https://truste
 对于复杂的应用程序，推荐将CORS逻辑封装到独立的中间件模块。
 ```go
 func corsMiddleware(next http.Handler) http.Handler {
-return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-allowedOrigins := map[string]bool{
-"https://trusted-domain.com": true,
-}
-origin := r.Header.Get("Origin")
-if allowedOrigins[origin] {
-w.Header().Set("Access-Control-Allow-Origin", origin)
-}
-next.ServeHTTP(w, r)
-})
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        allowedOrigins := map[string]bool{
+            "https://trusted-domain.com": true,
+        }
+        origin := r.Header.Get("Origin")
+        if allowedOrigins[origin] {
+            w.Header().Set("Access-Control-Allow-Origin", origin)
+        }
+        next.ServeHTTP(w, r)
+    })
 }
 ```
 SOLUTION
@@ -103,18 +103,18 @@ alert $high for {
 明确指定允许访问的可信域名，避免使用通配符`*`或反射`Origin`头。
 ```go
 func (c *CorsSafeController) Get() {
-allowedOrigins := map[string]bool{
-"https://trusted-domain.com": true,
-"https://another-trusted-domain.com": true,
-}
-origin := c.Ctx.Request.Header.Get("Origin")
-if allowedOrigins[origin] {
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-} else {
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", "")
-}
-c.Data["json"] = map[string]string{"message": "CORS policy applied"}
-c.ServeJSON()
+    allowedOrigins := map[string]bool{
+        "https://trusted-domain.com": true,
+        "https://another-trusted-domain.com": true,
+    }
+    origin := c.Ctx.Request.Header.Get("Origin")
+    if allowedOrigins[origin] {
+        c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
+    } else {
+        c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", "")
+    }
+    c.Data["json"] = map[string]string{"message": "CORS policy applied"}
+    c.ServeJSON()
 }
 ```
 #### 2. 避免使用`Access-Control-Allow-Credentials: true`与通配符
@@ -127,16 +127,16 @@ c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", "https://truste
 对于复杂的应用程序，推荐将CORS逻辑封装到独立的中间件模块。
 ```go
 func corsMiddleware(next http.Handler) http.Handler {
-return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-allowedOrigins := map[string]bool{
-"https://trusted-domain.com": true,
-}
-origin := r.Header.Get("Origin")
-if allowedOrigins[origin] {
-w.Header().Set("Access-Control-Allow-Origin", origin)
-}
-next.ServeHTTP(w, r)
-})
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        allowedOrigins := map[string]bool{
+            "https://trusted-domain.com": true,
+        }
+        origin := r.Header.Get("Origin")
+        if allowedOrigins[origin] {
+            w.Header().Set("Access-Control-Allow-Origin", origin)
+        }
+        next.ServeHTTP(w, r)
+    })
 }
 ```
 SOLUTION
@@ -149,17 +149,17 @@ CORS（跨域资源共享）是一种浏览器安全机制，用于控制哪些�
 ```go
 package main
 import (
-"github.com/beego/beego/v2/server/web"
+    "github.com/beego/beego/v2/server/web"
 )
 type CorsVuln1Controller struct {
-beego.Controller
+    beego.Controller
 }
 func (c *CorsVuln1Controller) Get() {
-origin := c.Ctx.Request.Header.Get("Origin")
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Credentials", "true")
-c.Data["json"] = map[string]string{"username": "admin", "password": "admin@123"}
-c.ServeJSON()
+    origin := c.Ctx.Request.Header.Get("Origin")
+    c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Origin", origin)
+    c.Ctx.ResponseWriter.Header().Set("Access-Control-Allow-Credentials", "true")
+    c.Data["json"] = map[string]string{"username": "admin", "password": "admin@123"}
+    c.ServeJSON()
 }
 ```
 在上述代码中，服务器直接反射了客户端发送的`Origin`头，并将其设置为`Access-Control-Allow-Origin`响应头值。如果攻击者构造恶意请求，则可以从目标网站窃取用户敏感信息。

@@ -115,25 +115,25 @@ alert $high for {
 // 修复或建议的代码示例
 @GetMapping("/deleteFile")
 public String deleteFile(@RequestParam String filename) {
-// 1. 定义允许操作的根目录
-Path baseDir = Paths.get("/path/to/safe/directory");
-// 2. 校验文件名格式，防止恶意字符
-if (!filename.matches("^[a-zA-Z0-9_.-]+$")) {
-return "Invalid filename";
-}
-// 3. 安全地组合路径并进行规范化
-Path filePath = baseDir.resolve(filename).normalize().toAbsolutePath();
-// 4. 确保规范化后的路径仍然在允许的根目录下，防止路径遍历
-if (!filePath.startsWith(baseDir.toAbsolutePath())) {
-return "Access denied: Path traversal attempt";
-}
-try {
-Files.deleteIfExists(filePath); // 使用安全的NIO Files API
-return "File deleted successfully";
-} catch (IOException e) {
-// Log exception
-return "Failed to delete file: " + e.getMessage();
-}
+    // 1. 定义允许操作的根目录
+    Path baseDir = Paths.get("/path/to/safe/directory");
+    // 2. 校验文件名格式，防止恶意字符
+    if (!filename.matches("^[a-zA-Z0-9_.-]+$")) {
+        return "Invalid filename";
+    }
+    // 3. 安全地组合路径并进行规范化
+    Path filePath = baseDir.resolve(filename).normalize().toAbsolutePath();
+    // 4. 确保规范化后的路径仍然在允许的根目录下，防止路径遍历
+    if (!filePath.startsWith(baseDir.toAbsolutePath())) {
+        return "Access denied: Path traversal attempt";
+    }
+    try {
+        Files.deleteIfExists(filePath); // 使用安全的NIO Files API
+        return "File deleted successfully";
+    } catch (IOException e) {
+        // Log exception
+        return "Failed to delete file: " + e.getMessage();
+    }
 }
 ```
 3. **最小权限原则**

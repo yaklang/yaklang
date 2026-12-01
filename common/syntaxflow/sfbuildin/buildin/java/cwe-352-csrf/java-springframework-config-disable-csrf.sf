@@ -19,12 +19,12 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configuration.WebSecurityConfigurerAdapter;
 @EnableWebSecurity
 public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
-@Override
-protected void configure(HttpSecurity http) throws Exception {
-http
-.csrf().disable().and() // 禁用 CSRF 保护
-// ... 其他配置
-}
+    @Override
+    protected void configure(HttpSecurity http) throws Exception {
+        http
+        .csrf().disable().and() // 禁用 CSRF 保护
+        // ... 其他配置
+    }
 }
 ```
 3. **潜在影响**
@@ -45,14 +45,14 @@ import org.springframework.security.config.annotation.web.configuration.WebSecur
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 @EnableWebSecurity
 public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
-@Override
-protected void configure(HttpSecurity http) throws Exception {
-http
-.csrf().enable() // 显式启用 CSRF 保护 (通常不需要，因为默认启用)
-.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()) // 配置 CSRF 令牌的存储方式，例如使用 Cookie
-.and()
-// ... 其他配置
-}
+    @Override
+    protected void configure(HttpSecurity http) throws Exception {
+        http
+        .csrf().enable() // 显式启用 CSRF 保护 (通常不需要，因为默认启用)
+        .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()) // 配置 CSRF 令牌的存储方式，例如使用 Cookie
+        .and()
+        // ... 其他配置
+    }
 }
 ```
 #### 2. 确保所有写操作请求都包含有效的CSRF令牌
@@ -65,14 +65,14 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configuration.WebSecurityConfigurerAdapter;
 @EnableWebSecurity
 public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
-@Override
-protected void configure(HttpSecurity http) throws Exception {
-http
-.csrf()
-.ignoringAntMatchers("/api/**") // 对 /api/** 路径禁用 CSRF 保护
-.and()
-// ... 其他配置
-}
+    @Override
+    protected void configure(HttpSecurity http) throws Exception {
+        http
+        .csrf()
+        .ignoringAntMatchers("/api/**") // 对 /api/** 路径禁用 CSRF 保护
+        .and()
+        // ... 其他配置
+    }
 }
 ```
 #### 4. 使用合适的CSRF令牌存储方式

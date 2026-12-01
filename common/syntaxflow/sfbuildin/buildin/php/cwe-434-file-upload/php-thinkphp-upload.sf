@@ -15,12 +15,12 @@ desc(
 namespace app\controller;
 use think\facade\Filesystem;
 class UploadController {
-public function upload() {
-$file = request()->file('file');
-// 这里假设未对文件类型和内容进行充分验证
-$savename = Filesystem::disk('public')->putFile('uploads', $file);
-return json(['savename' => $savename]);
-}
+    public function upload() {
+        $file = request()->file('file');
+        // 这里假设未对文件类型和内容进行充分验证
+        $savename = Filesystem::disk('public')->putFile('uploads', $file);
+        return json(['savename' => $savename]);
+    }
 }
 ```
 攻击者可以通过发送恶意请求，上传一个名为`shell.php`的文件到`public/uploads`目录，文件内容为`<?php system($_GET['cmd']); ?>`，然后访问`/uploads/shell.php?cmd=whoami`来执行系统命令。
@@ -55,28 +55,28 @@ use think\facade\Filesystem;
 use think\exception\ValidateException;
 class UploadController
 {
-public function upload()
-{
-$file = request()->file('file');
-// 严格验证文件
-try {
-$savename = Filesystem::disk('public')->putFile(
-// 指定上传路径
-'uploads',
-$file,
-// 配置上传规则：图片类型，大小限制，后缀限制
-[ 'fileExt' => ['jpg', 'jpeg', 'png', 'gif'], 'fileMime' => ['image/jpeg', 'image/png', 'image/gif'], 'fileSize' => 1024 * 1024 ] // 1MB
-);
-} catch (ValidateException $e) {
-// 验证失败，返回错误信息
-return json(['code' => 0, 'msg' => $e->getMessage()]);
-}
-if (false === $savename) {
-// 文件保存失败，处理错误
-return json(['code' => 0, 'msg' => '文件上传失败！']);
-}
-return json(['code' => 1, 'savename' => $savename]);
-}
+    public function upload()
+    {
+        $file = request()->file('file');
+        // 严格验证文件
+        try {
+            $savename = Filesystem::disk('public')->putFile(
+                // 指定上传路径
+                'uploads',
+                $file,
+                // 配置上传规则：图片类型，大小限制，后缀限制
+                [ 'fileExt' => ['jpg', 'jpeg', 'png', 'gif'], 'fileMime' => ['image/jpeg', 'image/png', 'image/gif'], 'fileSize' => 1024 * 1024 ] // 1MB
+            );
+        } catch (ValidateException $e) {
+            // 验证失败，返回错误信息
+            return json(['code' => 0, 'msg' => $e->getMessage()]);
+        }
+        if (false === $savename) {
+            // 文件保存失败，处理错误
+            return json(['code' => 0, 'msg' => '文件上传失败！']);
+        }
+        return json(['code' => 1, 'savename' => $savename]);
+    }
 }
 ```
 #### 5. 加强日志监控与审计
@@ -123,28 +123,28 @@ use think\facade\Filesystem;
 use think\exception\ValidateException;
 class UploadController
 {
-public function upload()
-{
-$file = request()->file('file');
-// 严格验证文件
-try {
-$savename = Filesystem::disk('public')->putFile(
-// 指定上传路径
-'uploads',
-$file,
-// 配置上传规则：图片类型，大小限制，后缀限制
-[ 'fileExt' => ['jpg', 'jpeg', 'png', 'gif'], 'fileMime' => ['image/jpeg', 'image/png', 'image/gif'], 'fileSize' => 1024 * 1024 ] // 1MB
-);
-} catch (ValidateException $e) {
-// 验证失败，返回错误信息
-return json(['code' => 0, 'msg' => $e->getMessage()]);
-}
-if (false === $savename) {
-// 文件保存失败，处理错误
-return json(['code' => 0, 'msg' => '文件上传失败！']);
-}
-return json(['code' => 1, 'savename' => $savename]);
-}
+    public function upload()
+    {
+        $file = request()->file('file');
+        // 严格验证文件
+        try {
+            $savename = Filesystem::disk('public')->putFile(
+                // 指定上传路径
+                'uploads',
+                $file,
+                // 配置上传规则：图片类型，大小限制，后缀限制
+                [ 'fileExt' => ['jpg', 'jpeg', 'png', 'gif'], 'fileMime' => ['image/jpeg', 'image/png', 'image/gif'], 'fileSize' => 1024 * 1024 ] // 1MB
+            );
+        } catch (ValidateException $e) {
+            // 验证失败，返回错误信息
+            return json(['code' => 0, 'msg' => $e->getMessage()]);
+        }
+        if (false === $savename) {
+            // 文件保存失败，处理错误
+            return json(['code' => 0, 'msg' => '文件上传失败！']);
+        }
+        return json(['code' => 1, 'savename' => $savename]);
+    }
 }
 ```
 #### 5. 加强日志监控与审计
@@ -161,12 +161,12 @@ SOLUTION
 namespace app\controller;
 use think\facade\Filesystem;
 class UploadController {
-public function upload() {
-$file = request()->file('file');
-// 这里假设未对文件类型和内容进行充分验证
-$savename = Filesystem::disk('public')->putFile('uploads', $file);
-return json(['savename' => $savename]);
-}
+    public function upload() {
+        $file = request()->file('file');
+        // 这里假设未对文件类型和内容进行充分验证
+        $savename = Filesystem::disk('public')->putFile('uploads', $file);
+        return json(['savename' => $savename]);
+    }
 }
 ```
 攻击者可以通过发送恶意请求，上传一个名为`shell.php`的文件到`public/uploads`目录，文件内容为`<?php system($_GET['cmd']); ?>`，然后访问`/uploads/shell.php?cmd=whoami`来执行系统命令。
@@ -211,28 +211,28 @@ use think\facade\Filesystem;
 use think\exception\ValidateException;
 class UploadController
 {
-public function upload()
-{
-$file = request()->file('file');
-// 严格验证文件
-try {
-$savename = Filesystem::disk('public')->putFile(
-// 指定上传路径
-'uploads',
-$file,
-// 配置上传规则：图片类型，大小限制，后缀限制
-[ 'fileExt' => ['jpg', 'jpeg', 'png', 'gif'], 'fileMime' => ['image/jpeg', 'image/png', 'image/gif'], 'fileSize' => 1024 * 1024 ] // 1MB
-);
-} catch (ValidateException $e) {
-// 验证失败，返回错误信息
-return json(['code' => 0, 'msg' => $e->getMessage()]);
-}
-if (false === $savename) {
-// 文件保存失败，处理错误
-return json(['code' => 0, 'msg' => '文件上传失败！']);
-}
-return json(['code' => 1, 'savename' => $savename]);
-}
+    public function upload()
+    {
+        $file = request()->file('file');
+        // 严格验证文件
+        try {
+            $savename = Filesystem::disk('public')->putFile(
+                // 指定上传路径
+                'uploads',
+                $file,
+                // 配置上传规则：图片类型，大小限制，后缀限制
+                [ 'fileExt' => ['jpg', 'jpeg', 'png', 'gif'], 'fileMime' => ['image/jpeg', 'image/png', 'image/gif'], 'fileSize' => 1024 * 1024 ] // 1MB
+            );
+        } catch (ValidateException $e) {
+            // 验证失败，返回错误信息
+            return json(['code' => 0, 'msg' => $e->getMessage()]);
+        }
+        if (false === $savename) {
+            // 文件保存失败，处理错误
+            return json(['code' => 0, 'msg' => '文件上传失败！']);
+        }
+        return json(['code' => 1, 'savename' => $savename]);
+    }
 }
 ```
 #### 5. 加强日志监控与审计
@@ -249,12 +249,12 @@ SOLUTION
 namespace app\controller;
 use think\facade\Filesystem;
 class UploadController {
-public function upload() {
-$file = request()->file('file');
-// 这里假设未对文件类型和内容进行充分验证
-$savename = Filesystem::disk('public')->putFile('uploads', $file);
-return json(['savename' => $savename]);
-}
+    public function upload() {
+        $file = request()->file('file');
+        // 这里假设未对文件类型和内容进行充分验证
+        $savename = Filesystem::disk('public')->putFile('uploads', $file);
+        return json(['savename' => $savename]);
+    }
 }
 ```
 攻击者可以通过发送恶意请求，上传一个名为`shell.php`的文件到`public/uploads`目录，文件内容为`<?php system($_GET['cmd']); ?>`，然后访问`/uploads/shell.php?cmd=whoami`来执行系统命令。

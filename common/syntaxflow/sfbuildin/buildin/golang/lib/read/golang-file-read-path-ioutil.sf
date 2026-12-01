@@ -45,84 +45,84 @@ DESC
 
 #### 1. 使用`os`包替代`io/ioutil`
    `io/ioutil`已被废弃，推荐使用标准库中的`os`包进行文件读取操作。例如，使用`os.ReadFile`代替`ioutil.ReadFile`。
-   ```go
-   package main
-   import (
-       "fmt"
-       "os"
-   )
+```go
+package main
+import (
+    "fmt"
+    "os"
+)
 
-   func main() {
-       fileName := "example.txt"
-       data, err := os.ReadFile(fileName) // 安全的文件读取方式
-       if err != nil {
-           fmt.Printf("Error reading file: %v\n", err)
-           return
-       }
-       fmt.Println(string(data))
-   }
-   ```
+func main() {
+    fileName := "example.txt"
+    data, err := os.ReadFile(fileName) // 安全的文件读取方式
+    if err != nil {
+        fmt.Printf("Error reading file: %v\n", err)
+        return
+    }
+    fmt.Println(string(data))
+}
+```
 
 #### 2. 文件路径合法性检查
    在读取文件之前，应对文件路径进行严格的合法性校验，防止路径穿越等攻击。
-   ```go
-   package main
-   import (
-       "fmt"
-       "os"
-       "path/filepath"
-   )
+```go
+package main
+import (
+    "fmt"
+    "os"
+    "path/filepath"
+)
 
-   func main() {
-       baseDir := "/tmp/safe_directory" // 基础目录
-       requestedFile := "../passwd"      // 恶意路径
+func main() {
+    baseDir := "/tmp/safe_directory" // 基础目录
+    requestedFile := "../passwd"      // 恶意路径
 
-       absPath, _ := filepath.Abs(filepath.Join(baseDir, requestedFile))
-       if !strings.HasPrefix(absPath, baseDir) {
-           fmt.Println("Invalid file path")
-           return
-       }
+    absPath, _ := filepath.Abs(filepath.Join(baseDir, requestedFile))
+    if !strings.HasPrefix(absPath, baseDir) {
+        fmt.Println("Invalid file path")
+        return
+    }
 
-       content, err := os.ReadFile(absPath)
-       if err != nil {
-           fmt.Printf("Error reading file: %v\n", err)
-           return
-       }
-       fmt.Println(string(content))
-   }
-   ```
+    content, err := os.ReadFile(absPath)
+    if err != nil {
+        fmt.Printf("Error reading file: %v\n", err)
+        return
+    }
+    fmt.Println(string(content))
+}
+```
 
 #### 3. 设置文件操作权限
    对文件操作设置最小权限原则，确保程序仅能访问必要的文件和目录，降低因误用文件读取导致的风险。
 
 #### 4. 避免直接读取用户可控路径
    不要直接将用户提供的路径作为文件读取的目标，应先对其进行规范化处理并验证其安全性。
-   ```go
-   package main
-   import (
-       "fmt"
-       "os"
-       "path/filepath"
-   )
+```go
+package main
+import (
+    "fmt"
+    "os"
+    "path/filepath"
+)
 
-   func main() {
-       userProvidedPath := "../../secret_file"
-       safeBase := "/var/www/html/uploads"
+func main() {
+    userProvidedPath := "../../secret_file"
+    safeBase := "/var/www/html/uploads"
 
-       resolvedPath, _ := filepath.Abs(userProvidedPath)
-       if !strings.HasPrefix(resolvedPath, safeBase) {
-           fmt.Println("Access denied.")
-           return
-       }
+    resolvedPath, _ := filepath.Abs(userProvidedPath)
+    if !strings.HasPrefix(resolvedPath, safeBase) {
+        fmt.Println("Access denied.")
+        return
+    }
 
-       content, err := os.ReadFile(resolvedPath)
-       if err != nil {
-           fmt.Printf("Error reading file: %v\n", err)
-           return
-       }
-       fmt.Println(string(content))
-   }
-   ```
+    content, err := os.ReadFile(resolvedPath)
+    if err != nil {
+        fmt.Printf("Error reading file: %v\n", err)
+        return
+    }
+    fmt.Println(string(content))
+}
+```
 SOLUTION
 	reference: <<<REFERENCE
 [Go io/ioutil Documentation (Deprecated)](https://pkg.go.dev/io/ioutil)

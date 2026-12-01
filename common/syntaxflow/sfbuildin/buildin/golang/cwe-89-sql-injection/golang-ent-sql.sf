@@ -15,18 +15,18 @@ SQL 注入漏洞通常发生在以下场景：
 存在漏洞的代码示例:
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer client.Close()
-input := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
-ctx := context.Background()
-users, err := client.User.Query().Where(user.Name(input)).All(ctx) // 这里存在SQL注入风险
-if err != nil {
-log.Fatal(err)
-}
+    username := r.FormValue("username")
+    client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer client.Close()
+    input := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
+    ctx := context.Background()
+    users, err := client.User.Query().Where(user.Name(input)).All(ctx) // 这里存在SQL注入风险
+    if err != nil {
+        log.Fatal(err)
+    }
 }
 ```
 3. **潜在影响**
@@ -46,18 +46,18 @@ DESC
 修复代码示例：
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer client.Close()
-ctx := context.Background()
-// 使用 ent 的参数化查询方法
-users, err := client.User.Query().Where(user.Name(username)).All(ctx) // username 作为参数传递
-if err != nil {
-log.Fatal(err)
-}
+    username := r.FormValue("username")
+    client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer client.Close()
+    ctx := context.Background()
+    // 使用 ent 的参数化查询方法
+    users, err := client.User.Query().Where(user.Name(username)).All(ctx) // username 作为参数传递
+    if err != nil {
+        log.Fatal(err)
+    }
 }
 ```
 2. **输入验证和过滤**
@@ -65,16 +65,16 @@ log.Fatal(err)
 示例：验证用户名是否只包含字母和数字：
 ```go
 import (
-"regexp"
+    "regexp"
 )
 var validUsername = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-if !validUsername.MatchString(username) {
-http.Error(w, "Invalid username format", http.StatusBadRequest)
-return
-}
-// ... 后续安全查询处理 ...
+    username := r.FormValue("username")
+    if !validUsername.MatchString(username) {
+        http.Error(w, "Invalid username format", http.StatusBadRequest)
+        return
+    }
+    // ... 后续安全查询处理 ...
 }
 ```
 3. **最小权限原则**
@@ -110,18 +110,18 @@ alert $high for {
 修复代码示例：
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer client.Close()
-ctx := context.Background()
-// 使用 ent 的参数化查询方法
-users, err := client.User.Query().Where(user.Name(username)).All(ctx) // username 作为参数传递
-if err != nil {
-log.Fatal(err)
-}
+    username := r.FormValue("username")
+    client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer client.Close()
+    ctx := context.Background()
+    // 使用 ent 的参数化查询方法
+    users, err := client.User.Query().Where(user.Name(username)).All(ctx) // username 作为参数传递
+    if err != nil {
+        log.Fatal(err)
+    }
 }
 ```
 2. **输入验证和过滤**
@@ -129,16 +129,16 @@ log.Fatal(err)
 示例：验证用户名是否只包含字母和数字：
 ```go
 import (
-"regexp"
+    "regexp"
 )
 var validUsername = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-if !validUsername.MatchString(username) {
-http.Error(w, "Invalid username format", http.StatusBadRequest)
-return
-}
-// ... 后续安全查询处理 ...
+    username := r.FormValue("username")
+    if !validUsername.MatchString(username) {
+        http.Error(w, "Invalid username format", http.StatusBadRequest)
+        return
+    }
+    // ... 后续安全查询处理 ...
 }
 ```
 3. **最小权限原则**
@@ -157,18 +157,18 @@ SQL 注入漏洞通常发生在以下场景：
 存在漏洞的代码示例:
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer client.Close()
-input := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
-ctx := context.Background()
-users, err := client.User.Query().Where(user.Name(input)).All(ctx) // 这里存在SQL注入风险
-if err != nil {
-log.Fatal(err)
-}
+    username := r.FormValue("username")
+    client, err := ent.Open("mysql", "user:password@tcp(localhost:3306)/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer client.Close()
+    input := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", username)
+    ctx := context.Background()
+    users, err := client.User.Query().Where(user.Name(input)).All(ctx) // 这里存在SQL注入风险
+    if err != nil {
+        log.Fatal(err)
+    }
 }
 ```
 3. **潜在影响**

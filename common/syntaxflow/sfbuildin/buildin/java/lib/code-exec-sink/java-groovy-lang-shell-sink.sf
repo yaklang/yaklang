@@ -44,13 +44,13 @@ import java.security.Permissions;
 import groovy.lang.GroovyShell;
 // 创建一个简单的安全策略，严格限制权限
 class RestrictedPolicy extends Policy {
-@Override
-public Permissions getPermissions(java.security.CodeSource codesource) {
-Permissions perms = new Permissions();
-// 仅允许读写位于特定路径的文件，具体路径需要根据应用实际情况调整
-perms.add(new java.io.FilePermission("/secure/path/-", "read,write"));
-return perms;
-}
+    @Override
+    public Permissions getPermissions(java.security.CodeSource codesource) {
+        Permissions perms = new Permissions();
+        // 仅允许读写位于特定路径的文件，具体路径需要根据应用实际情况调整
+        perms.add(new java.io.FilePermission("/secure/path/-", "read,write"));
+        return perms;
+    }
 }
 // 设置安全策略
 Policy.setPolicy(new RestrictedPolicy());
@@ -118,13 +118,13 @@ import java.security.Permissions;
 import groovy.lang.GroovyShell;
 // 创建一个简单的安全策略，严格限制权限
 class RestrictedPolicy extends Policy {
-@Override
-public Permissions getPermissions(java.security.CodeSource codesource) {
-Permissions perms = new Permissions();
-// 仅允许读写位于特定路径的文件，具体路径需要根据应用实际情况调整
-perms.add(new java.io.FilePermission("/secure/path/-", "read,write"));
-return perms;
-}
+    @Override
+    public Permissions getPermissions(java.security.CodeSource codesource) {
+        Permissions perms = new Permissions();
+        // 仅允许读写位于特定路径的文件，具体路径需要根据应用实际情况调整
+        perms.add(new java.io.FilePermission("/secure/path/-", "read,write"));
+        return perms;
+    }
 }
 // 设置安全策略
 Policy.setPolicy(new RestrictedPolicy());

@@ -195,15 +195,15 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.sql.ResultSet;
 public class SafeHibernateCode {
-private SessionFactory sessionFactory;
-public void safeConnectionWithTryWithResources() throws Exception {
-ConnectionProvider provider = sessionFactory.getConnectionProvider();
-try (Connection conn = provider.getConnection();
-Statement stmt = conn.createStatement();
-ResultSet rs = stmt.executeQuery("SELECT * FROM users")) {
-// 处理结果集...
-} // 所有资源在此处自动关闭
-}
+    private SessionFactory sessionFactory;
+    public void safeConnectionWithTryWithResources() throws Exception {
+        ConnectionProvider provider = sessionFactory.getConnectionProvider();
+        try (Connection conn = provider.getConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery("SELECT * FROM users")) {
+            // 处理结果集...
+        } // 所有资源在此处自动关闭
+    }
 }
 ```
 #### 2. 使用 `try-finally` 块手动关闭连接
@@ -216,23 +216,23 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.sql.ResultSet;
 public class SafeHibernateCode {
-private SessionFactory sessionFactory;
-public void safeConnectionWithTryFinally() throws Exception {
-ConnectionProvider provider = sessionFactory.getConnectionProvider();
-Connection conn = null;
-Statement stmt = null;
-ResultSet rs = null;
-try {
-conn = provider.getConnection();
-stmt = conn.createStatement();
-rs = stmt.executeQuery("SELECT * FROM users");
-// 使用结果集...
-} finally {
-if (rs != null) { try { rs.close(); } catch (Exception e) { /* log error */ } }
-if (stmt != null) { try { stmt.close(); } catch (Exception e) { /* log error */ } }
-if (conn != null) { try { conn.close(); } catch (Exception e) { /* log error */ } }
-}
-}
+    private SessionFactory sessionFactory;
+    public void safeConnectionWithTryFinally() throws Exception {
+        ConnectionProvider provider = sessionFactory.getConnectionProvider();
+        Connection conn = null;
+        Statement stmt = null;
+        ResultSet rs = null;
+        try {
+            conn = provider.getConnection();
+            stmt = conn.createStatement();
+            rs = stmt.executeQuery("SELECT * FROM users");
+            // 使用结果集...
+        } finally {
+            if (rs != null) { try { rs.close(); } catch (Exception e) { /* log error */ } }
+            if (stmt != null) { try { stmt.close(); } catch (Exception e) { /* log error */ } }
+            if (conn != null) { try { conn.close(); } catch (Exception e) { /* log error */ } }
+        }
+    }
 }
 ```
 #### 3. 避免直接使用 `ConnectionProvider` 获取连接
@@ -243,28 +243,28 @@ import net.sf.hibernate.Session;
 import net.sf.hibernate.Transaction;
 import net.sf.hibernate.SessionFactory;
 public class RecommendedHibernateCode {
-private SessionFactory sessionFactory;
-public void recommendedHibernateSessionUsage() throws Exception {
-Session session = null;
-Transaction tx = null;
-try {
-session = sessionFactory.openSession();
-tx = session.beginTransaction();
-// 使用 Hibernate 原生 API 或 HQL/JPQL 查询
-List<?> users = session.createQuery("from User").list();
-// 处理结果...
-tx.commit();
-} catch (RuntimeException e) {
-if (tx != null && tx.isActive()) {
-tx.rollback();
-}
-throw e;
-} finally {
-if (session != null) {
-session.close();
-}
-}
-}
+    private SessionFactory sessionFactory;
+    public void recommendedHibernateSessionUsage() throws Exception {
+        Session session = null;
+        Transaction tx = null;
+        try {
+            session = sessionFactory.openSession();
+            tx = session.beginTransaction();
+            // 使用 Hibernate 原生 API 或 HQL/JPQL 查询
+            List<?> users = session.createQuery("from User").list();
+            // 处理结果...
+            tx.commit();
+        } catch (RuntimeException e) {
+            if (tx != null && tx.isActive()) {
+                tx.rollback();
+            }
+            throw e;
+        } finally {
+            if (session != null) {
+                session.close();
+            }
+        }
+    }
 }
 ```
 #### 4. 使用 Hibernate 的 `doWork` 方法安全访问底层连接 (如果确实需要直接使用 JDBC)
@@ -277,25 +277,25 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 public class SafeDoWorkExample {
-private SessionFactory sessionFactory;
-public void safeConnectionWithDoWork() throws Exception {
-Session session = null;
-try {
-session = sessionFactory.openSession();
-session.doWork(connection -> {
-try (PreparedStatement stmt = connection.prepareStatement("SELECT * FROM products")) {
-ResultSet rs = stmt.executeQuery();
-// 处理结果集...
-} catch (Exception e) {
-throw new HibernateException("JDBC operation failed", e);
-}
-});
-} finally {
-if (session != null) {
-session.close();
-}
-}
-}
+    private SessionFactory sessionFactory;
+    public void safeConnectionWithDoWork() throws Exception {
+        Session session = null;
+        try {
+            session = sessionFactory.openSession();
+            session.doWork(connection -> {
+                try (PreparedStatement stmt = connection.prepareStatement("SELECT * FROM products")) {
+                    ResultSet rs = stmt.executeQuery();
+                    // 处理结果集...
+                } catch (Exception e) {
+                    throw new HibernateException("JDBC operation failed", e);
+                }
+            });
+        } finally {
+            if (session != null) {
+                session.close();
+            }
+        }
+    }
 }
 ```
 SOLUTION

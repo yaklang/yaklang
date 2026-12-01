@@ -15,10 +15,10 @@ desc(
 <?php
 // 存在漏洞的代码示例
 class Example {
-public $file;
-public function __destruct() {
-unlink($this->file); // 危险操作：删除文件
-}
+    public $file;
+    public function __destruct() {
+        unlink($this->file); // 危险操作：删除文件
+    }
 }
 $data = $_GET['data']; // 从用户输入获取序列化数据
 unserialize($data); // 直接反序列化用户输入
@@ -63,7 +63,7 @@ $options = ['allowed_classes' => ['MyApp\SafeClass']];
 $object = unserialize($data, $options);
 // 修复代码示例：检查数据格式和内容
 if (!is_string($data) || !is_valid_serialized_format($data)) {
-die("Invalid serialized data");
+    die("Invalid serialized data");
 }
 // 进行更精细的属性值检查...
 $object = unserialize($data);
@@ -132,7 +132,7 @@ $options = ['allowed_classes' => ['MyApp\SafeClass']];
 $object = unserialize($data, $options);
 // 修复代码示例：检查数据格式和内容
 if (!is_string($data) || !is_valid_serialized_format($data)) {
-die("Invalid serialized data");
+    die("Invalid serialized data");
 }
 // 进行更精细的属性值检查...
 $object = unserialize($data);
@@ -156,10 +156,10 @@ SOLUTION
 <?php
 // 存在漏洞的代码示例
 class Example {
-public $file;
-public function __destruct() {
-unlink($this->file); // 危险操作：删除文件
-}
+    public $file;
+    public function __destruct() {
+        unlink($this->file); // 危险操作：删除文件
+    }
 }
 $data = $_GET['data']; // 从用户输入获取序列化数据
 unserialize($data); // 直接反序列化用户输入
@@ -220,7 +220,7 @@ $options = ['allowed_classes' => ['MyApp\SafeClass']];
 $object = unserialize($data, $options);
 // 修复代码示例：检查数据格式和内容
 if (!is_string($data) || !is_valid_serialized_format($data)) {
-die("Invalid serialized data");
+    die("Invalid serialized data");
 }
 // 进行更精细的属性值检查...
 $object = unserialize($data);
@@ -244,10 +244,10 @@ SOLUTION
 <?php
 // 存在漏洞的代码示例
 class Example {
-public $file;
-public function __destruct() {
-unlink($this->file); // 危险操作：删除文件
-}
+    public $file;
+    public function __destruct() {
+        unlink($this->file); // 危险操作：删除文件
+    }
 }
 $data = $_GET['data']; // 从用户输入获取序列化数据
 unserialize($data); // 直接反序列化用户输入
@@ -303,7 +303,7 @@ $options = ['allowed_classes' => ['MyApp\SafeClass']];
 $object = unserialize($data, $options);
 // 修复代码示例：检查数据格式和内容
 if (!is_string($data) || !is_valid_serialized_format($data)) {
-die("Invalid serialized data");
+    die("Invalid serialized data");
 }
 // 进行更精细的属性值检查...
 $object = unserialize($data);
@@ -327,10 +327,10 @@ SOLUTION
 <?php
 // 存在漏洞的代码示例
 class Example {
-public $file;
-public function __destruct() {
-unlink($this->file); // 危险操作：删除文件
-}
+    public $file;
+    public function __destruct() {
+        unlink($this->file); // 危险操作：删除文件
+    }
 }
 $data = $_GET['data']; // 从用户输入获取序列化数据
 unserialize($data); // 直接反序列化用户输入

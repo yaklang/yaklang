@@ -45,7 +45,7 @@ implementation 'org.xerial:sqlite-jdbc:3.40.1.0' // 使用安全的版本
 String dbName = request.getParameter("dbName"); // 用户输入数据库名称
 // 仅允许预定义的数据库名称
 if (!("users.sqlite".equals(dbName) || "products.sqlite".equals(dbName))) {
-throw new IllegalArgumentException("Invalid database name");
+    throw new IllegalArgumentException("Invalid database name");
 }
 String url = "jdbc:sqlite:" + dbName; // 使用校验后的或硬编码的名称
 Connection connection = DriverManager.getConnection(url);
@@ -89,7 +89,7 @@ implementation 'org.xerial:sqlite-jdbc:3.40.1.0' // 使用安全的版本
 String dbName = request.getParameter("dbName"); // 用户输入数据库名称
 // 仅允许预定义的数据库名称
 if (!("users.sqlite".equals(dbName) || "products.sqlite".equals(dbName))) {
-throw new IllegalArgumentException("Invalid database name");
+    throw new IllegalArgumentException("Invalid database name");
 }
 String url = "jdbc:sqlite:" + dbName; // 使用校验后的或硬编码的名称
 Connection connection = DriverManager.getConnection(url);

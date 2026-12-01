@@ -59,62 +59,62 @@ DESC
 
 #### 1. 使用安全配置的XML解析器
    在Golang中，`encoding/xml`包默认不会解析外部实体，但为了确保安全性，建议显式设置`Strict`模式为`true`并配置`Entity`字段为`xml.HTMLEntity`以防止意外问题。
-   ```go
-   package main
+```go
+package main
 
-   import (
-       "encoding/xml"
-       "fmt"
-       "os"
-   )
+import (
+    "encoding/xml"
+    "fmt"
+    "os"
+)
 
-   type User struct {
-       Name string `xml:"name"`
-       Email string `xml:"email"`
-   }
+type User struct {
+    Name string `xml:"name"`
+    Email string `xml:"email"`
+}
 
-   func main() {
-       data := []byte(`<?xml version="1.0"?>
-       <user>
-           <name>John Doe</name>
-           <email>john.doe@example.com</email>
-       </user>`)
+func main() {
+    data := []byte(`<?xml version="1.0"?>
+    <user>
+        <name>John Doe</name>
+        <email>john.doe@example.com</email>
+    </user>`)
 
-       decoder := xml.NewDecoder(bytes.NewReader(data))
-       decoder.Strict = true
-       decoder.Entity = xml.HTMLEntity
+    decoder := xml.NewDecoder(bytes.NewReader(data))
+    decoder.Strict = true
+    decoder.Entity = xml.HTMLEntity
 
-       var user User
-       err := decoder.Decode(&user)
-       if err != nil {
-           fmt.Println("Error:", err)
-       } else {
-           fmt.Printf("User: %+v\n", user)
-       }
-   }
-   ```
+    var user User
+    err := decoder.Decode(&user)
+    if err != nil {
+        fmt.Println("Error:", err)
+    } else {
+        fmt.Printf("User: %+v\n", user)
+    }
+}
+```
 
 #### 2. 验证和清理用户输入
    即使使用了安全配置的XML解析器，仍需对所有用户输入进行验证和清理，确保其不包含恶意内容。
-   ```go
-   func validateInput(input []byte) bool {
-       // 简单检查是否存在DTD声明
-       if bytes.Contains(input, []byte("<!DOCTYPE")) {
-           return false
-       }
-       return true
-   }
-   ```
+```go
+func validateInput(input []byte) bool {
+    // 简单检查是否存在DTD声明
+    if bytes.Contains(input, []byte("<!DOCTYPE")) {
+        return false
+    }
+    return true
+}
+```
 
 #### 3. 禁用外部实体解析
    如果不需要处理任何外部实体，可以在解析前移除或过滤相关XML特性。
-   ```go
-   func sanitizeXML(data []byte) []byte {
-       // 移除DTD声明部分
-       re := regexp.MustCompile(`(?i)<!DOCTYPE[^>]*>`)
-       return re.ReplaceAll(data, []byte{})
-   }
-   ```
+```go
+func sanitizeXML(data []byte) []byte {
+    // 移除DTD声明部分
+    re := regexp.MustCompile(`(?i)<!DOCTYPE[^>]*>`)
+    return re.ReplaceAll(data, []byte{})
+}
+```
 
 SOLUTION
 	reference: <<<REFERENCE

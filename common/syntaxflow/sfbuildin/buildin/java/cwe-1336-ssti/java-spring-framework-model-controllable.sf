@@ -15,11 +15,11 @@ desc(
 ```java
 @GetMapping("/")
 public ModelAndView handleRequest(@RequestParam String viewName) {
-// 使用白名单验证用户输入，防止恶意注入
-if (!viewName.matches("^[a-zA-Z0-9_-]+$")) {
-throw new IllegalArgumentException("Invalid view name");
-}
-return new ModelAndView(viewName);
+    // 使用白名单验证用户输入，防止恶意注入
+    if (!viewName.matches("^[a-zA-Z0-9_-]+$")) {
+        throw new IllegalArgumentException("Invalid view name");
+    }
+    return new ModelAndView(viewName);
 }
 ```
 #### 2. 使用安全的模板引擎配置
@@ -33,13 +33,13 @@ spring.thymeleaf.template-resolver-order=LEGACYHTML5
 ```java
 @GetMapping(MODEL + "/edit.do")
 public ModelAndView edit(String id) {
-if (!id.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("Invalid id format");
-}
-ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html");
-CoreOrg org = orgConsoleService.queryById(id);
-view.addObject("org", org);
-return view;
+    if (!id.matches("^[0-9]+$")) {
+        throw new IllegalArgumentException("Invalid id format");
+    }
+    ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html");
+    CoreOrg org = orgConsoleService.queryById(id);
+    view.addObject("org", org);
+    return view;
 }
 ```
 #### 4. 定期代码审查
@@ -55,22 +55,22 @@ SOLUTION
 ```java
 @GetMapping("/")
 public ModelAndView handleRequest(@RequestParam String viewName) {
-// 直接使用用户输入作为视图名，若这里使用了易受SSTI攻击的模板引擎
-return new ModelAndView(viewName);
+    // 直接使用用户输入作为视图名，若这里使用了易受SSTI攻击的模板引擎
+    return new ModelAndView(viewName);
 }
 ```
 另一个示例是规则中提供的：
 ```java
 @Controller
 public class OrgConsoleController {
-@GetMapping(MODEL + "/edit.do")
-@Function("org.edit")
-public ModelAndView edit(String id) {
-ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html"); // 用户输入id被拼接到模板路径
-CoreOrg org = orgConsoleService.queryById(id);
-view.addObject("org", org);
-return view;
-}
+    @GetMapping(MODEL + "/edit.do")
+    @Function("org.edit")
+    public ModelAndView edit(String id) {
+        ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html"); // 用户输入id被拼接到模板路径
+        CoreOrg org = orgConsoleService.queryById(id);
+        view.addObject("org", org);
+        return view;
+    }
 }
 ```
 如果攻击者能控制 `id` 参数，并将其设置为 `../../../../etc/passwd` (对于某些模板引擎，这可能读取文件内容)，或者具有模板引擎执行能力的payload，则可能导致代码执行。
@@ -111,11 +111,11 @@ alert $filteredSource for {
 ```java
 @GetMapping("/")
 public ModelAndView handleRequest(@RequestParam String viewName) {
-// 使用白名单验证用户输入，防止恶意注入
-if (!viewName.matches("^[a-zA-Z0-9_-]+$")) {
-throw new IllegalArgumentException("Invalid view name");
-}
-return new ModelAndView(viewName);
+    // 使用白名单验证用户输入，防止恶意注入
+    if (!viewName.matches("^[a-zA-Z0-9_-]+$")) {
+        throw new IllegalArgumentException("Invalid view name");
+    }
+    return new ModelAndView(viewName);
 }
 ```
 #### 2. 使用安全的模板引擎配置
@@ -129,13 +129,13 @@ spring.thymeleaf.template-resolver-order=LEGACYHTML5
 ```java
 @GetMapping(MODEL + "/edit.do")
 public ModelAndView edit(String id) {
-if (!id.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("Invalid id format");
-}
-ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html");
-CoreOrg org = orgConsoleService.queryById(id);
-view.addObject("org", org);
-return view;
+    if (!id.matches("^[0-9]+$")) {
+        throw new IllegalArgumentException("Invalid id format");
+    }
+    ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html");
+    CoreOrg org = orgConsoleService.queryById(id);
+    view.addObject("org", org);
+    return view;
 }
 ```
 #### 4. 定期代码审查
@@ -151,22 +151,22 @@ SOLUTION
 ```java
 @GetMapping("/")
 public ModelAndView handleRequest(@RequestParam String viewName) {
-// 直接使用用户输入作为视图名，若这里使用了易受SSTI攻击的模板引擎
-return new ModelAndView(viewName);
+    // 直接使用用户输入作为视图名，若这里使用了易受SSTI攻击的模板引擎
+    return new ModelAndView(viewName);
 }
 ```
 另一个示例是规则中提供的：
 ```java
 @Controller
 public class OrgConsoleController {
-@GetMapping(MODEL + "/edit.do")
-@Function("org.edit")
-public ModelAndView edit(String id) {
-ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html"); // 用户输入id被拼接到模板路径
-CoreOrg org = orgConsoleService.queryById(id);
-view.addObject("org", org);
-return view;
-}
+    @GetMapping(MODEL + "/edit.do")
+    @Function("org.edit")
+    public ModelAndView edit(String id) {
+        ModelAndView view = new ModelAndView("/admin/org" + id + "/edit.html"); // 用户输入id被拼接到模板路径
+        CoreOrg org = orgConsoleService.queryById(id);
+        view.addObject("org", org);
+        return view;
+    }
 }
 ```
 如果攻击者能控制 `id` 参数，并将其设置为 `../../../../etc/passwd` (对于某些模板引擎，这可能读取文件内容)，或者具有模板引擎执行能力的payload，则可能导致代码执行。

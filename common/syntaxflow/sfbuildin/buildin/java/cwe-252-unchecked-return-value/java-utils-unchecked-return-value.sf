@@ -33,15 +33,15 @@ DESC
 Lock lock = new ReentrantLock();
 boolean acquired = lock.tryLock(); // 检查返回值
 if (acquired) {
-try {
-// 执行需要锁保护的代码
-System.out.println("执行受保护代码...");
-} finally {
-lock.unlock(); // 确保在 finally 块中释放锁
-}
+    try {
+        // 执行需要锁保护的代码
+        System.out.println("执行受保护代码...");
+    } finally {
+        lock.unlock(); // 确保在 finally 块中释放锁
+    }
 } else {
-// 未能获取锁，执行相应处理，如重试、等待或报错
-System.out.println("未能立即获取到锁");
+    // 未能获取锁，执行相应处理，如重试、等待或报错
+    System.out.println("未能立即获取到锁");
 }
 ```
 2. **使用`lock()`代替`tryLock()`**
@@ -51,10 +51,10 @@ System.out.println("未能立即获取到锁");
 Lock lock = new ReentrantLock();
 lock.lock(); // 阻塞直到获取锁
 try {
-// 执行需要锁保护的代码
-System.out.println("执行受保护代码...");
+    // 执行需要锁保护的代码
+    System.out.println("执行受保护代码...");
 } finally {
-lock.unlock();
+    lock.unlock();
 }
 ```
 3. **规范的异常处理**
@@ -78,14 +78,14 @@ alert $weak for {
 Lock lock = new ReentrantLock();
 boolean acquired = lock.tryLock(); // 检查返回值
 if (acquired) {
-try {
-// 执行需要锁保护的代码
-} finally {
-lock.unlock(); // 确保在 finally 块中释放锁
-}
+    try {
+        // 执行需要锁保护的代码
+    } finally {
+        lock.unlock(); // 确保在 finally 块中释放锁
+    }
 } else {
-// 未能获取锁，执行相应处理，如重试、等待或报错
-System.out.println("未能立即获取到锁");
+    // 未能获取锁，执行相应处理，如重试、等待或报错
+    System.out.println("未能立即获取到锁");
 }
 ```
 2. **使用`lock()`代替`tryLock()`**: 如果需要阻塞直到获取到锁，可以使用`lock()`方法，它会阻塞直到获取到锁，无需检查返回值（除非考虑中断）。
@@ -94,9 +94,9 @@ System.out.println("未能立即获取到锁");
 Lock lock = new ReentrantLock();
 lock.lock(); // 阻塞直到获取锁
 try {
-// 执行需要锁保护的代码
+    // 执行需要锁保护的代码
 } finally {
-lock.unlock();
+    lock.unlock();
 }
 ```
 3. **规范的异常处理**: 对于可能抛出异常的方法，使用 `try-catch` 或 `try-with-resources` 结构确保错误得到妥善处理。

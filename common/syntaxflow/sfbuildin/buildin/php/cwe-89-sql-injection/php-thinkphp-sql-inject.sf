@@ -16,22 +16,22 @@ namespace app\controller;
 use think\Db;
 class User
 {
-public function getUsers()
-{
-$id = input('get.id'); // 直接获取外部参数
-$result = Db::table('user')
-->where('id = ' . $id) // 直接拼接用户输入到SQL语句
-->find();
-return json($result);
-}
-// 存在风险的更新操作
-public function updateUser()
-{
-$newName = input('post.name');
-Db::table('user')
-->where('id', input('post.id')) // 直接使用外部参数作为条件
-->update(['username' => $newName]);
-}
+    public function getUsers()
+    {
+        $id = input('get.id'); // 直接获取外部参数
+        $result = Db::table('user')
+        ->where('id = ' . $id) // 直接拼接用户输入到SQL语句
+        ->find();
+        return json($result);
+    }
+    // 存在风险的更新操作
+    public function updateUser()
+    {
+        $newName = input('post.name');
+        Db::table('user')
+        ->where('id', input('post.id')) // 直接使用外部参数作为条件
+        ->update(['username' => $newName]);
+    }
 }
 ```
 3. **潜在影响**
@@ -50,31 +50,31 @@ namespace app\controller;
 use think\Db;
 class User
 {
-public function getUsers()
-{
-$id = input('get.id/d'); // 使用/d过滤，确保输入是数字
-if ($id === null) {
-// 处理非法输入，例如返回错误信息或默认值
-// return json(['error' => 'Invalid ID'], 400);
-$id = 0; // 示例：使用默认值
-}
-$result = Db::table('user')
-->where('id', $id) // 将 $id 作为参数传递
-->find();
-return json($result);
-}
-// 修复代码示例：修复updateUser方法
-public function updateUser()
-{
-$newName = input('post.name');
-$id = input('post.id/d'); // 确保id是数字
-if ($id === null) {
-// 处理非法输入
-}
-Db::table('user')
-->where('id', $id) // 将 $id 作为参数传递
-->update(['username' => $newName]);
-}
+    public function getUsers()
+    {
+        $id = input('get.id/d'); // 使用/d过滤，确保输入是数字
+        if ($id === null) {
+            // 处理非法输入，例如返回错误信息或默认值
+            // return json(['error' => 'Invalid ID'], 400);
+            $id = 0; // 示例：使用默认值
+        }
+        $result = Db::table('user')
+        ->where('id', $id) // 将 $id 作为参数传递
+        ->find();
+        return json($result);
+    }
+    // 修复代码示例：修复updateUser方法
+    public function updateUser()
+    {
+        $newName = input('post.name');
+        $id = input('post.id/d'); // 确保id是数字
+        if ($id === null) {
+            // 处理非法输入
+        }
+        Db::table('user')
+        ->where('id', $id) // 将 $id 作为参数传递
+        ->update(['username' => $newName]);
+    }
 }
 ```
 #### 2. 使用ORM或Query Builder
@@ -89,7 +89,7 @@ $user = Db::name('user')->where('id', $id)->find();
 ```php
 $id = input('get.id/d'); // 仅接受数字，非数字返回null
 if ($id === null) {
-// 非法输入，拒绝请求
+    // 非法输入，拒绝请求
 }
 ```
 SOLUTION
@@ -154,22 +154,22 @@ namespace app\controller;
 use think\Db;
 class User
 {
-public function getUsers()
-{
-$id = input('get.id'); // 直接获取外部参数
-$result = Db::table('user')
-->where('id = ' . $id) // 直接拼接用户输入到SQL语句
-->find();
-return json($result);
-}
-// 存在风险的更新操作
-public function updateUser()
-{
-$newName = input('post.name');
-Db::table('user')
-->where('id', input('post.id')) // 直接使用外部参数作为条件
-->update(['username' => $newName]);
-}
+    public function getUsers()
+    {
+        $id = input('get.id'); // 直接获取外部参数
+        $result = Db::table('user')
+        ->where('id = ' . $id) // 直接拼接用户输入到SQL语句
+        ->find();
+        return json($result);
+    }
+    // 存在风险的更新操作
+    public function updateUser()
+    {
+        $newName = input('post.name');
+        Db::table('user')
+        ->where('id', input('post.id')) // 直接使用外部参数作为条件
+        ->update(['username' => $newName]);
+    }
 }
 ```
 3. **潜在影响**
@@ -189,31 +189,31 @@ namespace app\controller;
 use think\Db;
 class User
 {
-public function getUsers()
-{
-$id = input('get.id/d'); // 使用/d过滤，确保输入是数字
-if ($id === null) {
-// 处理非法输入，例如返回错误信息或默认值
-// return json(['error' => 'Invalid ID'], 400);
-$id = 0; // 示例：使用默认值
-}
-$result = Db::table('user')
-->where('id', $id) // 将 $id 作为参数传递
-->find();
-return json($result);
-}
-// 修复代码示例：修复updateUser方法
-public function updateUser()
-{
-$newName = input('post.name');
-$id = input('post.id/d'); // 确保id是数字
-if ($id === null) {
-// 处理非法输入
-}
-Db::table('user')
-->where('id', $id) // 将 $id 作为参数传递
-->update(['username' => $newName]);
-}
+    public function getUsers()
+    {
+        $id = input('get.id/d'); // 使用/d过滤，确保输入是数字
+        if ($id === null) {
+            // 处理非法输入，例如返回错误信息或默认值
+            // return json(['error' => 'Invalid ID'], 400);
+            $id = 0; // 示例：使用默认值
+        }
+        $result = Db::table('user')
+        ->where('id', $id) // 将 $id 作为参数传递
+        ->find();
+        return json($result);
+    }
+    // 修复代码示例：修复updateUser方法
+    public function updateUser()
+    {
+        $newName = input('post.name');
+        $id = input('post.id/d'); // 确保id是数字
+        if ($id === null) {
+            // 处理非法输入
+        }
+        Db::table('user')
+        ->where('id', $id) // 将 $id 作为参数传递
+        ->update(['username' => $newName]);
+    }
 }
 ```
 #### 2. 使用ORM或Query Builder
@@ -228,7 +228,7 @@ $user = Db::name('user')->where('id', $id)->find();
 ```php
 $id = input('get.id/d'); // 仅接受数字，非数字返回null
 if ($id === null) {
-// 非法输入，拒绝请求
+    // 非法输入，拒绝请求
 }
 ```
 SOLUTION

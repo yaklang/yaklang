@@ -52,12 +52,12 @@ SOLUTION
 例如，在以下场景中，该规则能够检测到相关调用：
 ```java
 public class Demo {
-public static void main(String[] args) {
-String str = "hello";
-if (str.contains("he")) { // 包含"contain"关键字的调用
-System.out.println("ok");
-}
-}
+    public static void main(String[] args) {
+        String str = "hello";
+        if (str.contains("he")) { // 包含"contain"关键字的调用
+            System.out.println("ok");
+        }
+    }
 }
 ```
 上述代码中的`str.contains("he")`调用会被匹配并返回。

@@ -44,19 +44,19 @@ DESC
 
 #### 1. 路径规范化与验证
    在进行任何文件写入操作之前，必须对路径进行严格的验证和清理，确保其始终位于安全基目录内。
-   ```go
-   // 修复代码示例
-   safePath := "/var/www/html"
-   userInput := "../../etc/passwd"
-   basePath := path.Clean(path.Join(safePath, userInput))
-   if !strings.HasPrefix(basePath, safePath) {
-       return errors.New("invalid path")
-   }
-   err := ioutil.WriteFile(basePath, []byte("content"), 0644)
-   if err != nil {
-       // 处理错误
-   }
-   ```
+```go
+// 修复代码示例
+safePath := "/var/www/html"
+userInput := "../../etc/passwd"
+basePath := path.Clean(path.Join(safePath, userInput))
+if !strings.HasPrefix(basePath, safePath) {
+    return errors.New("invalid path")
+}
+err := ioutil.WriteFile(basePath, []byte("content"), 0644)
+if err != nil {
+    // 处理错误
+}
+```
 
 #### 2. 最小权限原则
    应用程序在运行过程中应遵循最小权限原则，仅赋予必要的文件系统访问权限。这样即使路径验证失败，攻击者也无法访问或修改关键文件。

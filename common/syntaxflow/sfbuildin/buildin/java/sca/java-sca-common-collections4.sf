@@ -12,10 +12,10 @@ desc(
 ```java
 // 存在漏洞的场景示例 (简略表示，实际Payload构造复杂)
 try (ObjectInputStream ois = new ObjectInputStream(socket.getInputStream())) {
-Object obj = ois.readObject(); // 对不可信来源数据进行反序列化
-// ... 后续处理
+    Object obj = ois.readObject(); // 对不可信来源数据进行反序列化
+    // ... 后续处理
 } catch (Exception e) {
-e.printStackTrace();
+    e.printStackTrace();
 }
 ```
 3. **潜在影响**
@@ -106,10 +106,10 @@ SOLUTION
 ```java
 // 存在漏洞的场景示例 (简略表示，实际Payload构造复杂)
 try (ObjectInputStream ois = new ObjectInputStream(socket.getInputStream())) {
-Object obj = ois.readObject(); // 对不可信来源数据进行反序列化
-// ... 后续处理
+    Object obj = ois.readObject(); // 对不可信来源数据进行反序列化
+    // ... 后续处理
 } catch (Exception e) {
-e.printStackTrace();
+    e.printStackTrace();
 }
 ```
 3. **潜在影响**

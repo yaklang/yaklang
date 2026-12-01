@@ -52,57 +52,57 @@ DESC
 
 #### 1. 使用参数化查询（Prepared Statements）
    参数化查询是防止SQL注入的最有效方法之一。通过预编译SQL语句并绑定用户输入，可以确保用户输入不会被解释为SQL代码的一部分。
-   ```c
-   #include <stdio.h>
-   #include <string.h>
-   #include <mysql/mysql.h>
-   void safe_login(MYSQL *conn, const char *username, const char *password) {
-       MYSQL_STMT *stmt;
-       MYSQL_BIND bind[2];
-       // 使用参数化查询
-       const char *query = "SELECT * FROM users WHERE username=? AND password=?";
-       stmt = mysql_stmt_init(conn);
-       if (!stmt) {
-           printf("Could not initialize statement\n");
-           return;
-       }
-       if (mysql_stmt_prepare(stmt, query, strlen(query)) != 0) {
-           printf("Could not prepare statement\n");
-           mysql_stmt_close(stmt);
-           return;
-       }
-       // 绑定参数
-       memset(bind, 0, sizeof(bind));
-       bind[0].buffer_type = MYSQL_TYPE_STRING;
-       bind[0].buffer = (void *)username;
-       bind[0].buffer_length = strlen(username);
-       bind[1].buffer_type = MYSQL_TYPE_STRING;
-       bind[1].buffer = (void *)password;
-       bind[1].buffer_length = strlen(password);
-       mysql_stmt_bind_param(stmt, bind);
-       if (mysql_stmt_execute(stmt) != 0) {
-           printf("Statement execution failed: %s\n", mysql_stmt_error(stmt));
-       } else {
-           printf("Query executed successfully\n");
-       }
-       mysql_stmt_close(stmt);
-   }
-   ```
+```c
+#include <stdio.h>
+#include <string.h>
+#include <mysql/mysql.h>
+void safe_login(MYSQL *conn, const char *username, const char *password) {
+    MYSQL_STMT *stmt;
+    MYSQL_BIND bind[2];
+    // 使用参数化查询
+    const char *query = "SELECT * FROM users WHERE username=? AND password=?";
+    stmt = mysql_stmt_init(conn);
+    if (!stmt) {
+        printf("Could not initialize statement\n");
+        return;
+    }
+    if (mysql_stmt_prepare(stmt, query, strlen(query)) != 0) {
+        printf("Could not prepare statement\n");
+        mysql_stmt_close(stmt);
+        return;
+    }
+    // 绑定参数
+    memset(bind, 0, sizeof(bind));
+    bind[0].buffer_type = MYSQL_TYPE_STRING;
+    bind[0].buffer = (void *)username;
+    bind[0].buffer_length = strlen(username);
+    bind[1].buffer_type = MYSQL_TYPE_STRING;
+    bind[1].buffer = (void *)password;
+    bind[1].buffer_length = strlen(password);
+    mysql_stmt_bind_param(stmt, bind);
+    if (mysql_stmt_execute(stmt) != 0) {
+        printf("Statement execution failed: %s\n", mysql_stmt_error(stmt));
+    } else {
+        printf("Query executed successfully\n");
+    }
+    mysql_stmt_close(stmt);
+}
+```
 
 #### 2. 输入验证和过滤
    对用户的输入进行严格的验证和过滤，拒绝非法输入。例如，确保用户名和密码只包含允许的字符。
-   ```c
-   #include <ctype.h>
-   #include <stdbool.h>
-   bool is_valid_input(const char *input) {
-       for (int i = 0; input[i] != '\0'; i++) {
-           if (!isalnum(input[i])) {
-               return false;
-           }
-       }
-       return true;
-   }
-   ```
+```c
+#include <ctype.h>
+#include <stdbool.h>
+bool is_valid_input(const char *input) {
+    for (int i = 0; input[i] != '\0'; i++) {
+        if (!isalnum(input[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+```
 
 #### 3. 使用ORM框架
    考虑使用ORM（对象关系映射）框架，这些框架通常内置了防止SQL注入的机制，能够自动处理参数化查询。

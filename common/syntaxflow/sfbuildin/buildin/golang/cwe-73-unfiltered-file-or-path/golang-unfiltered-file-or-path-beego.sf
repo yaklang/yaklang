@@ -92,32 +92,31 @@ $sink?{* #{ until: `* & $input - $safe`}-> } as $low
 
 alert $low for {
 	solution: <<<SOLUTION
-	risk: "路径穿越",
 ### 修复建议
 #### 1. 验证和限制用户输入路径
 确保所有从用户接收的路径都经过严格的验证，防止路径遍历攻击。例如，可以使用以下方法：
 ```go
 import (
-"path/filepath"
-"strings"
+    "path/filepath"
+    "strings"
 )
 func validateFilePath(basePath, userPath string) (string, error) {
-// 清洗路径，去除多余的 '..' 和 '.'
-cleanPath := filepath.Clean(userPath)
-// 检查是否在基础路径下
-if !strings.HasPrefix(cleanPath, basePath) {
-return "", fmt.Errorf("非法路径")
-}
-return cleanPath, nil
+    // 清洗路径，去除多余的 '..' 和 '.'
+    cleanPath := filepath.Clean(userPath)
+    // 检查是否在基础路径下
+    if !strings.HasPrefix(cleanPath, basePath) {
+        return "", fmt.Errorf("非法路径")
+    }
+    return cleanPath, nil
 }
 ```
 #### 2. 使用预定义的安全路径
 避免直接使用用户输入的路径，而是通过组合预定义的安全路径与用户输入来生成最终路径。
 ```go
 func getSafeFilePath(userInput string) (string, error) {
-safeBasePath := "/var/www/safe/"
-finalPath := filepath.Join(safeBasePath, userInput)
-return finalPath, nil
+    safeBasePath := "/var/www/safe/"
+    finalPath := filepath.Join(safeBasePath, userInput)
+    return finalPath, nil
 }
 ```
 #### 3. 利用框架内置防护机制
@@ -125,7 +124,7 @@ return finalPath, nil
 ```go
 file := c.GetString("file")
 if !isValidPath(file) {
-c.Abort("403")
+    c.Abort("403")
 }
 ```
 #### 4. 日志记录与监控
@@ -139,12 +138,12 @@ SOLUTION
 这种漏洞通常发生在文件读取功能中，当应用未能限制用户输入的文件路径时，攻击者可以构造恶意请求来访问服务器上的任意文件。例如：
 ```go
 func (c *PathTraversalVuln1Controller) Get() {
-file := c.GetString("file") // 用户可控输入
-output, err := ioutil.ReadFile(file)
-if err != nil {
-panic(err)
-}
-c.Ctx.ResponseWriter.Write(output)
+    file := c.GetString("file") // 用户可控输入
+    output, err := ioutil.ReadFile(file)
+    if err != nil {
+        panic(err)
+    }
+    c.Ctx.ResponseWriter.Write(output)
 }
 ```
 攻击者可以通过路径遍历（如 `../../etc/passwd`）访问系统文件，进而获取敏感信息或破坏系统。

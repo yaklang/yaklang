@@ -44,22 +44,22 @@ import org.dom4j.io.SAXReader;
 import org.xml.sax.SAXException;
 import java.io.File;
 public class SAXReaderSafe {
-public void parseXml(String xml) {
-SAXReader reader = new SAXReader();
-try {
-// 禁用DOCTYPE声明，从而禁用外部实体
-reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-// 可选：禁用外部通用实体和参数实体
-reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
-reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-Document doc = reader.read(new File(xml));
-System.out.println(doc.getRootElement().getName());
-} catch (DocumentException e) {
-e.printStackTrace();
-} catch (SAXException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        SAXReader reader = new SAXReader();
+        try {
+            // 禁用DOCTYPE声明，从而禁用外部实体
+            reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            // 可选：禁用外部通用实体和参数实体
+            reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            Document doc = reader.read(new File(xml));
+            System.out.println(doc.getRootElement().getName());
+        } catch (DocumentException e) {
+            e.printStackTrace();
+        } catch (SAXException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 
@@ -68,11 +68,11 @@ e.printStackTrace();
 ```java
 // 仅为示例伪代码，需实现org.xml.sax.EntityResolver接口
 public class CustomEntityResolver implements EntityResolver {
-@Override
-public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
-// 拒绝对外部资源的引用
-throw new SAXException("External entity reference not allowed.");
-}
+    @Override
+    public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
+        // 拒绝对外部资源的引用
+        throw new SAXException("External entity reference not allowed.");
+    }
 }
 // 在SAXReader中使用自定义解析器
 SAXReader reader = new SAXReader();
@@ -110,22 +110,22 @@ import org.dom4j.io.SAXReader;
 import org.xml.sax.SAXException;
 import java.io.File;
 public class SAXReaderSafe {
-public void parseXml(String xml) {
-SAXReader reader = new SAXReader();
-try {
-// 禁用DOCTYPE声明，从而禁用外部实体
-reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-// 可选：禁用外部通用实体和参数实体
-reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
-reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-Document doc = reader.read(new File(xml));
-System.out.println(doc.getRootElement().getName());
-} catch (DocumentException e) {
-e.printStackTrace();
-} catch (SAXException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        SAXReader reader = new SAXReader();
+        try {
+            // 禁用DOCTYPE声明，从而禁用外部实体
+            reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            // 可选：禁用外部通用实体和参数实体
+            reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            Document doc = reader.read(new File(xml));
+            System.out.println(doc.getRootElement().getName());
+        } catch (DocumentException e) {
+            e.printStackTrace();
+        } catch (SAXException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 设置安全的实体解析器
@@ -133,11 +133,11 @@ e.printStackTrace();
 ```java
 // 仅为示例伪代码，需实现org.xml.sax.EntityResolver接口
 public class CustomEntityResolver implements EntityResolver {
-@Override
-public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
-// 拒绝对外部资源的引用
-throw new SAXException("External entity reference not allowed.");
-}
+    @Override
+    public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
+        // 拒绝对外部资源的引用
+        throw new SAXException("External entity reference not allowed.");
+    }
 }
 // 在SAXReader中使用自定义解析器
 SAXReader reader = new SAXReader();

@@ -110,7 +110,6 @@ $new().Funcs?(* #{until: `* ?{<fullTypeName>?{have: 'sprig'}}`}-> ) as $low;
 
 alert $low for {
 	solution: <<<SOLUTION
-	risk: "服务器端模板注入（SSTI）",
 ### 修复建议
 #### 1. 避免直接使用用户输入作为模板内容
 通过避免直接将未经验证的用户输入传递给模板引擎，可以有效防止SSTI漏洞。
@@ -118,7 +117,7 @@ alert $low for {
 // 示例：对用户输入进行严格的验证和过滤
 usertemplate := c.GetString("template", "default-template")
 if !isValidTemplate(usertemplate) { // 自定义验证函数
-return errors.New("invalid template content")
+    return errors.New("invalid template content")
 }
 ```
 #### 2. 使用安全模板配置
@@ -135,10 +134,10 @@ t, _ = t.Parse(usertemplate)
 ```go
 // 示例：使用第三方沙盒工具（如seccomp）
 sandbox.Run(func() {
-err := t.Execute(&buff, struct{}{})
-if err != nil {
-panic(err)
-}
+    err := t.Execute(&buff, struct{}{})
+    if err != nil {
+        panic(err)
+    }
 })
 ```
 SOLUTION
@@ -151,27 +150,27 @@ Sprig函数库风险：`sprig.FuncMap()` 提供了大量内置函数（如文件
 ```go
 package main
 import (
-"bytes"
-"html/template"
-"io/ioutil"
-"os"
-"github.com/Masterminds/sprig"
+    "bytes"
+    "html/template"
+    "io/ioutil"
+    "os"
+    "github.com/Masterminds/sprig"
 )
 func main() {
-os.Setenv("go-sec-code-secret-key", "b81024f158eefcf60792ae9df9524f82")
-usertemplate := os.Args[1] // 用户可控的模板输入
-t := template.New("ssti").Funcs(sprig.FuncMap())
-t, _ = t.Parse(usertemplate)
-buff := bytes.Buffer{}
-err := t.Execute(&buff, struct{}{})
-if err != nil {
-panic(err)
-}
-data, err := ioutil.ReadAll(&buff)
-if err != nil {
-panic(err)
-}
-println(string(data))
+    os.Setenv("go-sec-code-secret-key", "b81024f158eefcf60792ae9df9524f82")
+    usertemplate := os.Args[1] // 用户可控的模板输入
+    t := template.New("ssti").Funcs(sprig.FuncMap())
+    t, _ = t.Parse(usertemplate)
+    buff := bytes.Buffer{}
+    err := t.Execute(&buff, struct{}{})
+    if err != nil {
+        panic(err)
+    }
+    data, err := ioutil.ReadAll(&buff)
+    if err != nil {
+        panic(err)
+    }
+    println(string(data))
 }
 ```
 攻击者可通过构造特殊输入（如 `{{. | env}}` 或 `{{. | exec}}`）获取敏感环境变量或执行系统命令。
