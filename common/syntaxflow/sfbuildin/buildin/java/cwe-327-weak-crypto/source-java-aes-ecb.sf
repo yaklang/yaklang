@@ -34,12 +34,14 @@ POS
 	"safefile://CryptSafe.java": <<<NEG
 import javax.crypto.Cipher;
 class CryptSafe {
-  Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+  Cipher a = Cipher.getInstance("AES/GCM/NoPadding");
+  Cipher b = Cipher.getInstance("DES/ECB/PKCS5Padding");
+  Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding");
 }
 NEG
 )
 
-${*.java}.pattern_regex(/Cipher\.getInstance\(\s*["'][^"']*ECB/) as $hit
+${*.java}.pattern_regex(/Cipher\.getInstance\(\s*["']AES\/[^"']*ECB/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 Java AES/ECB 模式",
