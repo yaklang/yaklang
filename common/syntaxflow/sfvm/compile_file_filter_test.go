@@ -75,17 +75,29 @@ func TestCompileBuiltinWebSocketUIFilter(t *testing.T) {
 	frame, err := NewSyntaxFlowVirtualMachine().Compile(string(content))
 	require.NoError(t, err)
 
-	var pattern string
+	var fieldPattern, messagePattern string
 	for _, code := range frame.Codes {
-		if code.OpCode == OpFileFilterReg && len(code.Values) == 1 && strings.Contains(code.Values[0], "plaintextUrl") {
-			pattern = code.Values[0]
-			break
+		if code.OpCode != OpFileFilterReg || len(code.Values) != 1 {
+			continue
+		}
+		pattern := code.Values[0]
+		if strings.Contains(pattern, "plaintextUrl") {
+			fieldPattern = pattern
+		}
+		if strings.Contains(pattern, `\x{4E00}`) {
+			messagePattern = pattern
 		}
 	}
-	require.NotEmpty(t, pattern)
-	filter, err := regexp.Compile(pattern)
-	require.NoError(t, err)
-	require.True(t, filter.MatchString("界面提示"))
-	require.True(t, filter.MatchString("plaintextUrl"))
-	require.False(t, filter.MatchString("ordinary text"))
+	require.NotEmpty(t, fieldPattern)
+	require.NotEmpty(t, messagePattern)
+	for _, tc := range []struct{ pattern, line string }{
+		{fieldPattern, `"plaintextUrl": "ws://example"`},
+		{messagePattern, `"界面提示 ws://example"`},
+		{messagePattern, `"ws://example 仅用于示例"`},
+	} {
+		filter, err := regexp.Compile(tc.pattern)
+		require.NoError(t, err)
+		require.Contains(t, filter.FindString(tc.line), "ws://")
+		require.False(t, filter.MatchString(`new WebSocket("ws://example/服务"); // 连接服务`))
+	}
 }

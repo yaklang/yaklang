@@ -2120,7 +2120,7 @@
   {
     "rule_id": "source-detect-insecure-websocket",
     "rule_name": "检测到不安全的 WebSocket 连接",
-    "hash": "b61b4d65beaf1375a39b4c7b0277d477ef747809724f61127cd83ed85ec0a273",
+    "hash": "79b91de6273d47ca80a1a305410ddc07eb50d4090638af4f48b38ed1717f8cb1",
     "version": "20261201.0001"
   },
   {
