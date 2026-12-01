@@ -296,4 +296,7 @@ type ContentRule struct {
 	ExtraFlags []string
 
 	Modifier modifier.Modifier
+	// BufferInstance identifies the sticky buffer selection that owns this
+	// condition. Explicitly selecting a multi-buffer again starts a new group.
+	BufferInstance uint32
 }

@@ -231,8 +231,10 @@ func modifierMapping(str string) modifier.Modifier {
 		return modifier.HTTPConnection
 	case "http_response_line", "http.response_line":
 		return modifier.HTTPResponseLine
-	case "dns_query", "dns.query", "dns.query.name":
+	case "dns_query", "dns.query":
 		return modifier.DNSQuery
+	case "dns.queries.rrname", "dns.query.name":
+		return modifier.DNSQuestionName
 	case "http_header", "http.header":
 		return modifier.HTTPHeader
 	case "http_raw_header", "http.raw_header", "http.header.raw":
@@ -335,6 +337,7 @@ func mustSoloSingleSetting(ssts []parser.ISingleSettingContext) (bool, string) {
 
 type MultipleBufferMatching struct {
 	last       modifier.Modifier
+	instance   uint32
 	sticky     bool
 	dotPrefix  bool
 	transforms []string
@@ -342,7 +345,7 @@ type MultipleBufferMatching struct {
 
 func isAlwaysStickyModifier(mdf modifier.Modifier) bool {
 	switch mdf {
-	case modifier.DNSQuery, modifier.FileData, modifier.HTTPHeader,
+	case modifier.DNSQuery, modifier.DNSQuestionName, modifier.FileData, modifier.HTTPHeader,
 		modifier.HTTPHeaderRaw, modifier.HTTPRequestHeader, modifier.HTTPResponseHeader,
 		modifier.HTTPHeaderNames, modifier.HTTPHost, modifier.HTTPHostRaw,
 		modifier.TLSSNI, modifier.TLSCertSubject, modifier.TLSCertIssuer,
@@ -360,6 +363,7 @@ func isAlwaysStickyModifier(mdf modifier.Modifier) bool {
 // buffer that follows them, so a new buffer clears pending transforms.
 func (m *MultipleBufferMatching) start(mdf modifier.Modifier, sticky bool) {
 	m.last = mdf
+	m.instance++
 	m.sticky = sticky || isAlwaysStickyModifier(mdf)
 	m.dotPrefix = false
 	m.transforms = nil
@@ -386,6 +390,9 @@ func (m *MultipleBufferMatching) transfer(contentRule *ContentRule) {
 		contentRule.Modifier = m.last
 	} else if !m.sticky && !isAlwaysStickyModifier(contentRule.Modifier) {
 		m.last = modifier.Default
+	}
+	if contentRule.Modifier == m.last && modifier.IsMultiBuffer(m.last) {
+		contentRule.BufferInstance = m.instance
 	}
 	if m.dotPrefix {
 		contentRule.DotPrefix = true
@@ -464,7 +471,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 		case HasContent:
 			if mdf := modifierMapping(key); mdf != modifier.Default {
-				if key == "base64_data" || multipleBufferMatching.sticky || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData {
+				if key == "base64_data" || multipleBufferMatching.sticky || modifier.IsMultiBuffer(mdf) || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData {
 					// Active sticky buffers and base64_data open a new buffer
 					// rather than attaching backwards to the preceding content.
 					multipleBufferMatching.transfer(contentRule)

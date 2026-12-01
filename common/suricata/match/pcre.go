@@ -1,11 +1,13 @@
 package match
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 
 	"github.com/yaklang/yaklang/common/suricata/data"
+	"github.com/yaklang/yaklang/common/suricata/pcre"
 	"github.com/yaklang/yaklang/common/suricata/rule"
-	"golang.org/x/exp/slices"
 )
 
 func newPCREMatch(r *rule.ContentRule) (matchHandler, error) {
@@ -14,64 +16,106 @@ func newPCREMatch(r *rule.ContentRule) (matchHandler, error) {
 		return nil, fmt.Errorf("compile pcre %q: %w", r.PCRE, err)
 	}
 	return func(c *matchContext) error {
-		var indexes []data.Matched
 		buffer := c.GetBuffer(r.Modifier)
 		if (r.PCREParsed.RawBytes() || r.RawBytes) && c.PK != nil {
 			buffer = c.PK.Data()
 		}
 		buffer = applyBufferTransforms(buffer, r.Transforms, r.DotPrefix)
-
 		jumpPosition, hasJump := c.takeJumpCursor(r.Modifier)
 
-		baseOffset := 0
-		allPrevMatches, existed := c.GetPrevMatched(r.Modifier)
-		if existed && r.PCREParsed.Relative() {
-			if !c.Must(len(allPrevMatches) > 0) {
-				return nil
+		if anchors, exists := c.GetPrevMatched(r.Modifier); r.PCREParsed.Relative() && exists {
+			if err := matchRelativePCRE(c, r, matcher, buffer, anchors); err != nil {
+				c.Reject()
+				return fmt.Errorf("match pcre %q: %w", r.PCRE, err)
 			}
-			prevMatch := allPrevMatches[0]
-			baseOffset = prevMatch.Pos + prevMatch.Len
-			if !c.Must(baseOffset >= 0 && baseOffset <= len(buffer)) {
-				return nil
-			}
-			buffer = buffer[baseOffset:]
+			return nil
 		}
 
-		indexes, err = matcher.Match(buffer)
+		var hits []data.Matched
+		var err error
+		if hasJump && r.PCREParsed.Anchored() {
+			hits, err = matcher.MatchAt(buffer, jumpPosition)
+		} else {
+			hits, err = matcher.Match(buffer)
+			if hasJump {
+				hits = slices.DeleteFunc(hits, func(hit data.Matched) bool { return hit.Pos < jumpPosition })
+			}
+		}
 		if err != nil {
 			c.Reject()
 			return fmt.Errorf("match pcre %q: %w", r.PCRE, err)
 		}
-		if hasJump {
-			indexes = slices.DeleteFunc(indexes, func(match data.Matched) bool {
-				absolute := match.Pos + baseOffset
-				if r.PCREParsed.StartsWith() {
-					return absolute != jumpPosition
-				}
-				return absolute < jumpPosition
-			})
+		if c.Must(negIf(r.Negative, len(hits) > 0)) && !r.Negative {
+			c.SetPrevMatched(r.Modifier, hits)
 		}
-		if r.PCREParsed.StartsWith() && !hasJump {
-			indexes = slices.DeleteFunc(indexes, func(match data.Matched) bool {
-				return match.Pos != 0
-			})
-		}
-		if r.Negative {
-			if len(indexes) > 0 {
-				c.Reject()
-			}
-			return nil
-		}
-		if !c.Must(len(indexes) > 0) {
-			return nil
-		}
-		if baseOffset != 0 {
-			for i := range indexes {
-				indexes[i].Pos += baseOffset
-			}
-		}
-
-		c.SetPrevMatched(r.Modifier, indexes)
 		return nil
 	}, nil
+}
+
+func matchRelativePCRE(c *matchContext, r *rule.ContentRule, matcher *pcre.Matcher, buffer []byte, anchors []data.Matched) error {
+	var hits, current []data.Matched
+	var evidence map[data.Matched]int
+	if r.Negative {
+		hits, evidence = anchors[:0], c.prevEvidence
+	}
+	previousOffset := -1
+	var subjectBytes, resultCount int
+	for _, anchor := range anchors {
+		offset := anchor.End()
+		if offset < 0 || offset > len(buffer) {
+			continue
+		}
+		if offset != previousOffset {
+			// A relative PCRE receives a new subject at each anchor. Share
+			// the existing limits across those searches, including empty ones.
+			subjectBytes += max(1, len(buffer)-offset)
+			if subjectBytes > pcre.DefaultSubjectLimit {
+				return pcre.ErrSubjectLimit
+			}
+			var err error
+			current, err = matcher.Match(buffer[offset:])
+			if err != nil {
+				return err
+			}
+			resultCount += len(current)
+			if resultCount > pcre.DefaultResultLimit {
+				return pcre.ErrResultLimit
+			}
+			previousOffset = offset
+			if !r.Negative {
+				for i := range current {
+					current[i].Pos += offset
+				}
+				if len(hits) == 0 {
+					hits = current
+				} else {
+					hits = append(hits, current...)
+				}
+			}
+		}
+		if r.Negative {
+			if len(current) == 0 {
+				hits = append(hits, anchor)
+			}
+		} else if len(c.prevEvidence) > 0 {
+			for _, hit := range current {
+				evidence = recordMatchEvidence(evidence, hit, matchEvidenceEnd(anchor, c.prevEvidence))
+			}
+		}
+	}
+
+	if !c.Must(len(hits) > 0) {
+		return nil
+	}
+	if !r.Negative && len(anchors) > 1 {
+		slices.SortFunc(hits, func(a, b data.Matched) int {
+			if byEnd := cmp.Compare(a.End(), b.End()); byEnd != 0 {
+				return byEnd
+			}
+			return cmp.Compare(a.Pos, b.Pos)
+		})
+		hits = slices.Compact(hits)
+	}
+	c.setPrevMatchedWithEvidence(r.Modifier, hits, evidence)
+	return nil
 }

@@ -7,8 +7,26 @@ import (
 
 	"github.com/gopacket/gopacket"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/suricata/data"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
+
+func TestRelativeWindowTracksFarthestEligibleEvidence(t *testing.T) {
+	early := data.Matched{Pos: 0, Len: 1}
+	late := data.Matched{Pos: 2, Len: 1}
+	first := data.Matched{Pos: 3, Len: 1}
+	second := data.Matched{Pos: 5, Len: 1}
+	pastEnd := data.Matched{Pos: 7, Len: 1}
+	within := 4
+	matched, evidence := filterRelativeContent(
+		[]data.Matched{first, second, pastEnd},
+		[]data.Matched{early, late},
+		map[data.Matched]int{early: 10, late: 7},
+		nil, &within, false,
+	)
+	require.Equal(t, []data.Matched{first, second}, matched)
+	require.Equal(t, map[data.Matched]int{first: 10, second: 7}, evidence)
+}
 
 func TestCompileRuleRejectsProtocolMismatch(t *testing.T) {
 	for _, raw := range []string{

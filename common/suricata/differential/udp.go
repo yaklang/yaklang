@@ -72,3 +72,16 @@ func DNSResponseFirstFlow() UDPFlow {
 		Payload: dns,
 	}}}
 }
+
+func dnsQuestionBuffersFlow() UDPFlow {
+	client, server := net.IPv4(192, 0, 2, 10), net.IPv4(198, 51, 100, 53)
+	questions := []layers.DNSQuestion{
+		{Name: []byte("first.test"), Type: layers.DNSTypeA, Class: layers.DNSClassIN},
+		{Name: []byte("second.test"), Type: layers.DNSTypeA, Class: layers.DNSClassIN},
+	}
+	return UDPFlow{Datagrams: []UDPDatagram{
+		{SrcIP: client, DstIP: server, SrcPort: 53000, DstPort: 53, Payload: &layers.DNS{ID: 8, Questions: questions}},
+		{SrcIP: server, DstIP: client, SrcPort: 53, DstPort: 53000, Payload: &layers.DNS{ID: 8, QR: true, Questions: questions}},
+		{SrcIP: client, DstIP: server, SrcPort: 53000, DstPort: 53, Payload: &layers.DNS{ID: 9}},
+	}}
+}

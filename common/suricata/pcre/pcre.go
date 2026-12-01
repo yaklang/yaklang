@@ -70,6 +70,7 @@ type PCRE struct {
 	relative      bool
 	dollarEndOnly bool
 	startsWith    bool
+	anchored      bool
 	rawBytes      bool
 	ungreedy      bool
 }
@@ -135,7 +136,7 @@ func ParsePCREStr(pattern string) (*PCRE, error) {
 			case 'x':
 				pcre.extended = true
 			case 'A':
-				pcre.startsWith = true
+				pcre.anchored = true
 			case 'E':
 				pcre.dollarEndOnly = true
 			case 'G':
@@ -177,7 +178,7 @@ func ParsePCREStr(pattern string) (*PCRE, error) {
 			}
 		}
 	}
-	pcre.startsWith = pcre.startsWith || beginText
+	pcre.startsWith = pcre.anchored || beginText
 	return &pcre, nil
 }
 
@@ -211,6 +212,7 @@ func (p *PCRE) Matcher() (*Matcher, error) {
 		DotAll:        p.singleline,
 		Extended:      p.extended,
 		Ungreedy:      p.ungreedy,
+		Anchored:      p.anchored,
 		DollarEndOnly: p.dollarEndOnly,
 		MatchLimit:    matchLimit,
 		DepthLimit:    depthLimit,
@@ -246,6 +248,10 @@ func (p *PCRE) StartsWith() bool {
 	return p.startsWith
 }
 
+func (p *PCRE) Anchored() bool {
+	return p.anchored
+}
+
 func (p *PCRE) Generator() (*Generator, error) {
 	re, err := syntax.Parse(p.expr, syntax.Perl)
 	if err != nil {
@@ -269,6 +275,9 @@ func (p *PCRE) IgnoreCase() bool {
 }
 
 func (p *Matcher) Match(content []byte) ([]data.Matched, error) {
+	if p.anchored {
+		return p.MatchAt(content, 0)
+	}
 	if len(content) > DefaultSubjectLimit {
 		return nil, ErrSubjectLimit
 	}
@@ -295,6 +304,23 @@ func (p *Matcher) Match(content []byte) ([]data.Matched, error) {
 		})
 	}
 	return matches, nil
+}
+
+// MatchAt checks for a match starting at the given byte offset. PCRE2 retains
+// the original subject so lookbehind and absolute anchors see its full span.
+func (p *Matcher) MatchAt(content []byte, offset int) ([]data.Matched, error) {
+	if len(content) > DefaultSubjectLimit {
+		return nil, ErrSubjectLimit
+	}
+	match, err := p.matcher.FindFrom(content, offset, pcre2lite.MatchAnchored)
+	if err != nil {
+		return nil, fmt.Errorf("match pcre: %w", err)
+	}
+	if match == nil || len(match.Groups) == 0 || match.Groups[0].IsUnset() {
+		return nil, nil
+	}
+	span := match.Groups[0]
+	return []data.Matched{{Pos: span.Start, Len: span.End - span.Start}}, nil
 }
 
 func (p *Generator) Generate() []byte {

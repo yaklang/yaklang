@@ -400,6 +400,9 @@ func (v *ruleValidator) validateModel() {
 		if contentRule.Modifier == modifier.DNSQuery && protocol != "dns" {
 			v.add(ValidationStageModel, "dns.query", "DNS query buffers require the dns protocol", KeywordUnsupported)
 		}
+		if contentRule.Modifier == modifier.DNSQuestionName && protocol != "dns" {
+			v.add(ValidationStageModel, "dns.queries.rrname", "DNS question name buffers require the dns protocol", KeywordUnsupported)
+		}
 		if contentRule.Modifier == modifier.UDPHDR && protocol != "udp" {
 			v.add(ValidationStageModel, "udp.hdr", "UDP header buffers require the udp protocol", KeywordUnsupported)
 		}

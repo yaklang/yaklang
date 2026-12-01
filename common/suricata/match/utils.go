@@ -2,6 +2,7 @@ package match
 
 import (
 	"bytes"
+
 	"github.com/yaklang/yaklang/common/suricata/data"
 )
 
@@ -16,7 +17,7 @@ func negIf(flag bool, val bool) bool {
 func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
 	var cmp func([]byte, []byte) bool
 	if nocase {
-		cmp = bytes.EqualFold
+		cmp = equalFoldASCII
 	} else {
 		cmp = bytes.Equal
 	}
@@ -32,4 +33,24 @@ func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
 	}
 
 	return indexes
+}
+
+func equalFoldASCII(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i, first := range a {
+		second := b[i]
+		if first != second && asciiLowerByte(first) != asciiLowerByte(second) {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLowerByte(value byte) byte {
+	if value >= 'A' && value <= 'Z' {
+		return value + ('a' - 'A')
+	}
+	return value
 }

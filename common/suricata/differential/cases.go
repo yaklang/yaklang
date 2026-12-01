@@ -121,8 +121,75 @@ alert tcp any any -> any any (msg:"checker"; flow:to_server,established,only_str
 			Engines:     []Engine{EngineYaklang, EngineSuricata},
 			Traffic:     DNSResponseFirstFlow(),
 		},
+		dnsQuestionBuffersCase(),
+		httpRequestHeaderBuffersCase(),
+		byteOrientedRulesCase(),
+		backwardStreamWindowCase(),
 	}
 	return append(cases, relativeContentCases()...)
+}
+
+func byteOrientedRulesCase() Case {
+	return Case{
+		Name:        "byte-oriented-rules",
+		Description: "packet regex and nocase matching follow byte and cursor semantics",
+		Rules: `alert tcp-pkt any any -> any any (msg:"multiline anchor"; pcre:"/^line-marker/m"; sid:9907090; rev:1;)
+alert tcp-pkt any any -> any any (msg:"unanchored alternative"; pcre:"/^prefix|line-marker/"; sid:9907091; rev:1;)
+alert tcp-pkt any any -> any any (msg:"two octets"; pcre:"/yes ..q/"; sid:9907092; rev:1;)
+alert tcp-pkt any any -> any any (msg:"unicode case mismatch"; content:"|c3 84|tag"; nocase; sid:9907093; rev:1;)
+alert tcp-pkt any any -> any any (msg:"ascii case around high bytes"; content:"|c3 a4|TAG"; nocase; sid:9907094; rev:1;)
+alert tcp-pkt any any -> any any (msg:"relative regex later anchor"; content:"cand:"; pcre:"/^yes/R"; sid:9907095; rev:1;)
+alert tcp-pkt any any -> any any (msg:"relative negative regex"; content:"cand:"; pcre:!"/^no/R"; content:"yes"; distance:0; within:3; sid:9907096; rev:1;)
+alert tcp-pkt any any -> any any (msg:"vertical tab whitespace"; pcre:"/A\sB/"; sid:9907097; rev:1;)
+alert tcp-pkt any any -> any any (msg:"explicit start anchor"; pcre:"/line-marker/A"; sid:9907098; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: NewTCPFlow(40109, 44080, []byte("lead\nline-marker cand:no cand:yes \xc3\xa9q \xc3\xa4tag A\vB"), []byte("lead\nline-marker A\vB")),
+	}
+}
+
+func backwardStreamWindowCase() Case {
+	return Case{
+		Name:        "relative-window-backward-stream",
+		Description: "a later TCP segment can complete a rule whose final cursor points into earlier data",
+		Rules: `alert tcp any any -> any any (msg:"backward stream window"; flow:to_server,established,only_stream; content:"A"; content:"B"; distance:-2; within:2; sid:9907100; rev:1;)
+alert tcp any any -> any any (msg:"backward then forward window"; flow:to_server,established,only_stream; content:"C"; content:"B"; distance:-3; within:1; content:"A"; distance:0; within:1; sid:9907101; rev:1;)
+alert tcp any any -> any any (msg:"backward then relative PCRE"; flow:to_server,established,only_stream; content:"C"; content:"B"; distance:-3; within:1; pcre:"/^A/R"; sid:9907102; rev:1;)
+alert tcp any any -> any any (msg:"relative data length"; flow:to_server,established,only_stream; content:"B"; isdataat:2,relative; sid:9907110; rev:1;)
+alert tcp any any -> any any (msg:"absolute data length"; flow:to_server,established,only_stream; isdataat:2; sid:9907111; rev:1;)
+alert tcp any any -> any any (msg:"anchored content and relative data length"; flow:to_server,established,only_stream; content:"B"; startswith; isdataat:2,relative; sid:9907112; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: NewTCPFlow(40110, 44080, []byte("B"), []byte("A"), []byte("C"), []byte("padding")),
+	}
+}
+
+func dnsQuestionBuffersCase() Case {
+	return Case{
+		Name:        "dns-question-buffers",
+		Description: "each DNS query buffer matches one question, with independent explicit selections",
+		Rules: `alert dns any any -> any any (msg:"second question"; dns.query.name; content:"second.test"; sid:9907070; rev:1;)
+alert dns any any -> any any (msg:"single question required"; dns.query; content:"first"; content:"second"; sid:9907071; rev:1;)
+alert dns any any -> any any (msg:"separate questions"; dns.query; content:"first"; dns.query; content:"second"; fast_pattern; sid:9907072; rev:1;)
+alert dns any any -> any any (msg:"relative question suffix"; dns.query; content:"second"; fast_pattern; content:".test"; distance:0; within:5; sid:9907073; rev:1;)
+alert dns any any -> any any (msg:"positive and negative on one question"; dns.query; content:!"first"; content:"second"; sid:9907074; rev:1;)
+alert dns any any -> any any (msg:"one alert per DNS transaction"; dns.query; content:".test"; sid:9907075; rev:1;)
+alert dns any any -> any any (msg:"question must exist"; dns.query; content:!"missing"; sid:9907076; rev:1;)
+alert dns any any -> any any (msg:"packet and question buffers"; content:"|05|first"; dns.query; content:"second.test"; sid:9907077; rev:1;)
+alert dns any any -> any any (msg:"response question"; flow:to_client; dns.queries.rrname; content:"second.test"; sid:9907078; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: dnsQuestionBuffersFlow(),
+	}
+}
+
+func httpRequestHeaderBuffersCase() Case {
+	return Case{
+		Name:        "http-request-header-buffers",
+		Description: "a request header selection keeps its contents on one line",
+		Rules: `alert http any any -> any any (msg:"two header selections"; flow:established,to_server; http.request_header; content:"first-marker"; http.request_header; content:"second-marker"; fast_pattern; sid:9907080; rev:1;)
+alert http any any -> any any (msg:"single header required"; flow:established,to_server; http.request_header; content:"first-marker"; content:"second-marker"; sid:9907081; rev:1;)
+alert http any any -> any any (msg:"second header with fast pattern"; flow:established,to_server; http.request_header; content:"second-marker"; fast_pattern; content:"tail"; distance:1; within:4; sid:9907082; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: NewTCPFlow(40108, 80, []byte("GET / HTTP/1.1\r\nHost: example.test\r\nX-First: first-marker\r\nX-Second: second-marker tail\r\n\r\n")),
+	}
 }
 
 func relativeContentCases() []Case {
