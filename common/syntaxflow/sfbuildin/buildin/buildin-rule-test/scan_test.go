@@ -70,6 +70,8 @@ func TestSourceRuleFalsePositiveFixes(t *testing.T) {
 		filepath.Join("..", "c", "cwe-319-cleartext", "c-cleartext-transmission.sf"),
 		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-variable-expansion.sf"),
 		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-command-substitution.sf"),
+		filepath.Join("..", "general", "insecure-api", "unquoted-variable-expansion-in-command.sf"),
+		filepath.Join("..", "general", "insecure-api", "unquoted-command-substitution-in-command.sf"),
 	}
 	for _, f := range files {
 		f := f
