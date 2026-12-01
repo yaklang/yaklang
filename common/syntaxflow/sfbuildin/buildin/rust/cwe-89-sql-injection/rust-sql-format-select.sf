@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust format! 拼接 SQL SELECT"
+	title_zh: "源码匹配：Rust format! 拼接 SQL SELECT"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-sql-format-select"
+	risk: "sql-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `format!` 用字符串插值构造 `SELECT` 语句。`format!` 只是文本替换，
+不会对值做 SQL 转义；把用户输入放进 `{}` 会直接改变查询语义。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可以通过引号、`OR 1=1`、`UNION SELECT` 等载荷读取其他表、绕过
+登录校验，或在数据库权限允许时写入文件和执行扩展命令。
+
+### 检测方式
+源码模式正则要求 `format!` 的字面量以 `SELECT` 开头并包含 `{}` 或 `{变量}` 插值。
+固定 SELECT（`format!("SELECT 1")`）和不含占位符的语句不会命中；使用
+`?`/`$1` 绑定参数的查询也不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用参数绑定，不要把值拼进 SQL 文本：
+
+```rust
+let mut stmt = conn.prepare("SELECT * FROM users WHERE id = ?1")?;
+let user = stmt.query_row([user_id], |row| row.get(0))?;
+```
+
+如果必须动态拼接表名或列名，只允许来自固定白名单的标识符。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89](https://cwe.mitre.org/data/definitions/89.html)
+[rusqlite parameters](https://docs.rs/rusqlite/latest/rusqlite/struct.Statement.html)
+REFERENCE
+	alert_min: 1
+	"file://sql_select.rs": <<<POS
+fn find_user(conn: &Connection, user_id: &str) {
+    let sql = format!("SELECT * FROM users WHERE id = '{}'", user_id);
+    let _ = conn.query_row(&sql, [], |row| row.get(0));
+}
+POS
+	"safefile://sql_select_safe.rs": <<<NEG
+fn find_user(conn: &Connection, user_id: &str) {
+    let _ = conn.query_row(
+        "SELECT * FROM users WHERE id = ?1",
+        [user_id],
+        |row| row.get(0),
+    );
+    let count = format!("SELECT 1");
+    let _ = count;
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bformat!\(\s*"(?i:SELECT)\b[^"]*\{[^}"]*\}/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: SQL SELECT built with format!",
+	title_zh: "Rust：使用 format! 拼接 SQL SELECT",
+	message: "检测到 format! 构造 SELECT 语句并包含 {} 插值，请改用参数绑定。",
+	risk: "sql-injection",
+}

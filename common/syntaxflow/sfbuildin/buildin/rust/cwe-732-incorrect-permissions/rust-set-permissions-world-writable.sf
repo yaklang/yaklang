@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：文件权限设置为所有用户可写"
+	title_zh: "源码匹配：文件权限设置为所有用户可写"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-set-permissions-world-writable"
+	risk: "security-misconfiguration"
+	cwe: "CWE-732"
+	desc: <<<DESC
+### 规则说明
+检测到通过 `PermissionsExt::from_mode(0o777/0o666)`、`set_mode` 或
+`set_permissions` 把文件权限设为所有用户可写。包含口令、密钥、数据库或
+日志的文件一旦对所有本地用户可读写，隔离边界就被破坏。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+同一主机上的低权限用户或其他服务可以读取敏感文件、修改配置或注入内容，
+导致信息泄露、权限提升或持久化。
+
+### 检测方式
+源码正则匹配 `from_mode`/`set_mode`/`set_permissions` 中的 `0o777` 或
+`0o666`。使用 `0o600`、`0o640`、`0o750` 等受限权限时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+按最小权限设置文件模式：密钥和口令文件使用 `0o600`，普通数据文件使用
+`0o640`，目录使用 `0o750`。创建时通过 `OpenOptionsExt::mode` 设置权限，
+避免先创建再放宽。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+[PermissionsExt](https://doc.rust-lang.org/std/os/unix/fs/trait.PermissionsExt.html)
+REFERENCE
+	alert_min: 1
+	"file://world_writable.rs": <<<POS
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+fn open(path: &Path) -> std::io::Result<()> {
+    let perms = fs::Permissions::from_mode(0o777);
+    fs::set_permissions(path, perms)?;
+    let mut perms = fs::metadata(path)?.permissions();
+    perms.set_mode(0o666);
+    fs::set_permissions(path, perms)
+}
+POS
+	"safefile://world_writable_safe.rs": <<<NEG
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+fn open(path: &Path) -> std::io::Result<()> {
+    let perms = fs::Permissions::from_mode(0o600);
+    fs::set_permissions(path, perms)?;
+    let mut perms = fs::metadata(path)?.permissions();
+    perms.set_mode(0o640);
+    fs::set_permissions(path, perms)
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?:from_mode|set_mode)\s*\(\s*0o(?:777|666)\b|set_permissions\s*\([^;\n]{0,120}?0o(?:777|666)\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: world-writable file permissions",
+	title_zh: "Rust：文件权限对所有用户可写",
+	message: "检测到 0o777/0o666 文件权限，请按最小权限收紧到 0o600/0o640。",
+	risk: "security-misconfiguration",
+}

@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala Jackson readValue 反序列化变量"
+	title_zh: "SSA 匹配：Scala Jackson readValue 反序列化变量"
+	type: audit
+	level: "low"
+	rule_id: "scala-jackson-readvalue-variable"
+	risk: "deserialization"
+	cwe: "CWE-502"
+	desc: <<<DESC
+### 规则说明
+Jackson 的 `readValue` 把 JSON 恢复为对象。默认关闭多态类型时风险较低，但如果启用了 `activateDefaultTyping` 或目标类型包含危险 setter，仍可能被利用。
+
+### 风险类型
+deserialization
+
+### 影响
+攻击者可构造恶意 JSON 触发类型混淆、属性覆盖或 gadget 链。
+
+### 检测方式
+SSA 扫描匹配 `readValue` 真实调用，第一个实参是函数参数。常量 JSON 字面量不会命中；规则不检查 ObjectMapper 的多态配置，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要对不可信输入启用 `activateDefaultTyping`。
+为目标类型使用明确的 DTO，并关闭未知属性。
+开启 `FAIL_ON_UNKNOWN_PROPERTIES` 等严格校验，限制可反序列化的类型。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502: Deserialization of Untrusted Data](https://cwe.mitre.org/data/definitions/502.html)
+[Jackson Polymorphic Deserialization](https://github.com/FasterXML/jackson-docs/wiki/JacksonPolymorphicDeserialization)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import com.fasterxml.jackson.databind.ObjectMapper
+
+object Bad {
+  def parse(mapper: ObjectMapper, payload: String) = {
+    mapper.readValue(payload, classOf[String])
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import com.fasterxml.jackson.databind.ObjectMapper
+
+object Ok {
+  def parse(mapper: ObjectMapper) = {
+    mapper.readValue("fixed", classOf[String])
+  }
+}
+NEG
+)
+
+readValue?(*?{opcode: param} as $payload, *) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "Jackson readValue 读取变量数据",
+	title_zh: "Jackson readValue 读取变量数据",
+	message: "readValue 反序列化变量输入，需确认未启用危险类型信息。",
+	risk: "deserialization",
+}

@@ -1,0 +1,63 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua ngx.re 使用动态正则模式"
+	title_zh: "结构匹配：Lua ngx.re 使用动态正则模式"
+	type: audit
+	level: "middle"
+	rule_id: "lua-ngx-re-dynamic-pattern"
+	risk: "regex-dos"
+	cwe: "CWE-1333"
+	desc: <<<DESC
+### 规则说明
+`ngx.re.match` 和 `ngx.re.find` 的第二个参数是正则模式。模式来自请求参数或
+配置值时，攻击者可以构造嵌套量词和歧义分支，让 PCRE 在匹配长输入时发生灾难性
+回溯，占满 worker 的 CPU。
+
+### 风险类型
+regex-dos
+
+### 影响
+少量并发请求即可让 nginx worker 长时间占用 CPU，正常请求无法得到处理。
+
+### 检测方式
+结构模式分别匹配 `ngx.re.match` 和 `ngx.re.find` 的第二个实参不是常量。固定
+模式字符串不报告；命中仍需确认输入长度和正则复杂度。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 正则模式使用固定字面量，不要由请求参数决定。
+- 必须动态匹配时，限制输入长度，禁用复杂量词，并设置 PCRE 的匹配限制。
+- 把不可信正则放到有超时和并发上限的独立任务中。
+
+```lua
+local m = ngx.re.match(body, "^(\\w{1,64})$", "jo")
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-1333](https://cwe.mitre.org/data/definitions/1333.html)
+[OpenResty: ngx.re.match](https://github.com/openresty/lua-nginx-module#ngxrematch)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<UNSAFE
+local subject = ngx.req.get_body_data()
+local pattern = ngx.var.arg_pattern
+local m = ngx.re.match(subject, pattern)
+local n = ngx.re.find(subject, pattern)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local m = ngx.re.match("abc", "^(\\w+)$")
+local n = ngx.re.find("abc", "^(\\w+)$")
+SAFE
+)
+
+ngx.re.match?(*, *?{!opcode: const},) as $hit
+ngx.re.find?(*, *?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: ngx.re with dynamic pattern",
+	title_zh: "Lua：ngx.re 使用动态正则模式",
+	message: "检测到 ngx.re.match/find 的模式来自运行时数据，恶意模式可造成灾难性回溯。",
+	risk: "regex-dos",
+}

@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 常量中硬编码 API 密钥"
+	title_zh: "源码匹配：Rust 常量中硬编码 API 密钥"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-hardcoded-api-key-const"
+	risk: "hardcoded-key"
+	cwe: "CWE-798"
+	desc: <<<DESC
+### 规则说明
+检测到名字以 API_KEY、ACCESS_KEY、SECRET_KEY、PRIVATE_KEY 或
+API_TOKEN/AUTH_TOKEN/ACCESS_TOKEN 结尾的 `const`/`static` 字符串常量，
+初始值为足够长的字符串字面量。这类常量通常直接保存云服务、第三方 API
+或内部鉴权令牌。
+
+### 风险类型
+hardcoded-key
+
+### 影响
+密钥会随源码、Git 历史和构建产物一起分发。攻击者拿到后可调用对应服务、
+读取数据或产生费用；若密钥具备管理权限，还可能进一步接管账号。
+
+### 检测方式
+源码正则要求常量名以密钥词结尾，且类型为 `&str`/`&'static str`、初始值
+是普通字符串字面量。名字只是以 `_ENV`、`_LEN`、`_NAME` 结尾，或值来自
+环境变量、运行时拼接时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把密钥移到环境变量、Vault/KMS 等密钥管理服务或部署期注入的配置中，并
+为不同环境使用不同密钥。已泄露的密钥要立即吊销并轮换，同时清理仓库
+历史和构建产物。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-798](https://cwe.mitre.org/data/definitions/798.html)
+[CWE-321](https://cwe.mitre.org/data/definitions/321.html)
+REFERENCE
+	alert_min: 1
+	"file://api_key.rs": <<<POS
+const STRIPE_API_KEY: &str = "sk_live_51H8xQ2LkdIwHu7ix";
+static GITHUB_API_TOKEN: &'static str = "ghp_16C7e42F292c6912E7710c838347Ae178B4a";
+
+fn client() -> (&'static str, &'static str) {
+    (STRIPE_API_KEY, GITHUB_API_TOKEN)
+}
+POS
+	"safefile://api_key_safe.rs": <<<NEG
+const API_KEY_ENV: &str = "STRIPE_API_KEY";
+const API_KEY_LEN: usize = 32;
+
+fn api_key() -> String {
+    std::env::var(API_KEY_ENV).expect("STRIPE_API_KEY is required")
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?i)\b(?:const|static)\s+(?:mut\s+)?(?:[A-Za-z_][A-Za-z0-9_]*_)?(?:API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|AUTH_TOKEN|API_TOKEN|ACCESS_TOKEN)\s*:\s*&(?:'static\s+)?str\s*=\s*"[^"\n]{8,}"/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: hardcoded API key constant",
+	title_zh: "Rust：常量中硬编码 API 密钥",
+	message: "检测到常量字符串直接保存 API 密钥或访问令牌，请改用密钥管理服务。",
+	risk: "hardcoded-key",
+}

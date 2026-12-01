@@ -1,0 +1,60 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "Scala DigestUtils 使用 MD5"
+	title_zh: "Scala DigestUtils 使用 MD5"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-digestutils-md5"
+	risk: "weak-hash"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+Apache Commons Codec 的 `DigestUtils.md5Hex` 使用 MD5 计算摘要。MD5 已有实用碰撞攻击，不适合签名、完整性校验或安全令牌派生。
+
+### 风险类型
+weak-hash
+
+### 影响
+攻击者可以制造碰撞、伪造校验值，或在口令哈希泄露后加速破解。
+
+### 检测方式
+SSA 模式匹配真实调用及其常量实参，忽略注释和字符串里的同名文本。规则只检查单个调用，不追踪变量来源，是否处于安全场景需要结合调用点确认。
+规则匹配 `DigestUtils.md5Hex(...)` 调用；使用 `sha256Hex` 等更强算法时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 改用 `DigestUtils.sha256Hex` 或 SHA-3。
+- 口令使用 Argon2、scrypt 或 bcrypt 等专用口令哈希。
+- 需要完整性保护时使用 HMAC 或带签名的消息格式。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327: Use of a Broken or Risky Cryptographic Algorithm](https://cwe.mitre.org/data/definitions/327.html)
+[Apache Commons Codec DigestUtils](https://commons.apache.org/proper/commons-codec/apidocs/org/apache/commons/codec/digest/DigestUtils.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import org.apache.commons.codec.digest.DigestUtils
+
+object Bad {
+  def fingerprint(value: String) = DigestUtils.md5Hex(value)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import org.apache.commons.codec.digest.DigestUtils
+
+object Ok {
+  def fingerprint(value: String) = DigestUtils.sha256Hex(value)
+}
+NEG
+)
+
+DigestUtils.md5Hex?(*?{have: /.*/} as $arg) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala DigestUtils 使用 MD5",
+	title_zh: "Scala DigestUtils 使用 MD5",
+	message: "Apache Commons DigestUtils.md5Hex 使用 MD5 计算摘要。",
+	risk: "weak-hash",
+}

@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala Files 读取变量 Paths.get 路径"
+	title_zh: "源码匹配：Scala Files 读取变量 Paths.get 路径"
+	type: audit
+	level: "low"
+	rule_id: "scala-files-paths-get-variable"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`Files.readAllBytes`、`Files.readString`、`Files.write`、`Files.delete` 等 API 接收 `Paths.get(变量)` 时，变量可以包含目录穿越片段。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以读取、覆盖或删除应用有权访问的任意文件。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `Files.*(Paths.get(标识符))` 或 `Files.*(Path.of(标识符))`。常量路径不会命中；复杂表达式需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把输入限制在固定基目录下，对规范化路径做前缀校验。
+文件名使用白名单或服务端生成的标识。
+对删除、写入操作额外做权限检查。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[Java Files API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.nio.file.Files
+import java.nio.file.Paths
+
+object Bad {
+  def read(userPath: String) = {
+    Files.readAllBytes(Paths.get(userPath))
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.nio.file.Files
+import java.nio.file.Paths
+
+object Ok {
+  def read() = {
+    Files.readAllBytes(Paths.get("/etc/app/config"))
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bFiles\s*\.\s*(?:readAllBytes|readString|readAllLines|write|writeString|delete|copy|move|newInputStream|newOutputStream|lines)\s*\(\s*(?:Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(\s*[A-Za-z_]\w*\s*\)/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "Files API 使用变量路径",
+	title_zh: "Files API 使用变量路径",
+	message: "Files 读写/删除操作使用 Paths.get(变量)，需确认路径已限制。",
+	risk: "path-traversal",
+}

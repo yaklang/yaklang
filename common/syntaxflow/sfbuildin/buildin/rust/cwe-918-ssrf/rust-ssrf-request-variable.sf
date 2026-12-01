@@ -1,0 +1,79 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust HTTP 客户端 request 使用变量 URL"
+	title_zh: "源码匹配：Rust HTTP 客户端 request 使用变量 URL"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-ssrf-request-variable"
+	risk: "ssrf"
+	desc: <<<DESC
+### 规则说明
+检测到 HTTP 客户端以 `request(Method::..., 变量)` 的形式发起请求。第二
+个参数是运行时目标地址时，如果它来自外部输入，攻击者可以控制服务端请求
+的 host 和 path，形成 SSRF。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可以访问内网管理接口、云元数据端点或回环服务，绕过网络边界并泄露
+凭据。
+
+### 检测方式
+源码模式正则匹配 `.request(Method::<方法>, 小写标识符)` 的调用。固定 URL
+字符串和全大写常量不会命中。命中只说明 URL 在运行时决定，仍需确认输入
+来源和出站校验策略。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只允许固定的目标主机，或对传入 URL 做解析和白名单校验：
+
+```rust
+let parsed = url::Url::parse(&target_url)?;
+if parsed.host_str() != Some("api.example.com") {
+    return Err("host not allowed".into());
+}
+client.request(Method::GET, parsed).send().await?;
+```
+
+同时关闭自动重定向，拒绝回环和私网地址。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+[reqwest::Client::request](https://docs.rs/reqwest/latest/reqwest/struct.Client.html#method.request)
+REFERENCE
+	alert_min: 1
+	"file://ssrf_request.rs": <<<POS
+use reqwest::Method;
+
+async fn fetch(client: &reqwest::Client, target_url: &str) {
+    let _ = client.request(Method::GET, target_url).send().await;
+}
+POS
+	"safefile://ssrf_request_safe.rs": <<<NEG
+use reqwest::Method;
+
+const API_URL: &str = "https://api.example.com/items";
+
+async fn fetch(client: &reqwest::Client) {
+    let _ = client
+        .request(Method::GET, "https://api.example.com/items")
+        .send()
+        .await;
+}
+
+async fn fetch_const(client: &reqwest::Client) {
+    let _ = client.request(Method::GET, API_URL).send().await;
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\.request\(\s*Method::[A-Za-z_]+\s*,\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: HTTP request with variable URL",
+	title_zh: "Rust：HTTP 请求使用变量 URL",
+	message: "检测到 request(Method, 变量) 形式的目标地址，请确认 URL 来源并校验主机。",
+	risk: "ssrf",
+}

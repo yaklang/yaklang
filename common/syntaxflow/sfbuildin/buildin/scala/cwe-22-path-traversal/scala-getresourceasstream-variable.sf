@@ -1,0 +1,59 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala getResourceAsStream 使用变量路径"
+	title_zh: "SSA 匹配：Scala getResourceAsStream 使用变量路径"
+	type: audit
+	level: "low"
+	rule_id: "scala-getresourceasstream-variable"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`Class.getResourceAsStream` 和 `ClassLoader.getResourceAsStream` 按资源名读取 classpath。变量资源名可以让攻击者探测或读取打包在应用中的配置、密钥。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可读取 classpath 中的敏感资源，或探测应用结构。
+
+### 检测方式
+SSA 扫描匹配 `getResourceAsStream` 真实调用的第一个实参是函数参数。常量资源名不会命中；如果变量已经过白名单，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+资源名使用固定常量或白名单映射。
+不要用用户输入直接拼接资源路径。
+敏感配置不要打包进应用 classpath。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[Class.getResourceAsStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getResourceAsStream(java.lang.String))
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+object Bad {
+  def load(path: String) = {
+    getClass.getResourceAsStream(path)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+object Ok {
+  def load() = {
+    getClass.getResourceAsStream("/application.conf")
+  }
+}
+NEG
+)
+
+getResourceAsStream?(*?{opcode: param} as $path) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "getResourceAsStream 使用变量路径",
+	title_zh: "getResourceAsStream 使用变量路径",
+	message: "getResourceAsStream 接收变量资源名，可能读取 classpath 中的敏感资源。",
+	risk: "path-traversal",
+}

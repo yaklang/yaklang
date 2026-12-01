@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Scala 密钥对长度不足"
+	title_zh: "Scala 密钥对长度不足"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-keypairgenerator-weak-keysize"
+	risk: "insufficient-key-size"
+	cwe: "CWE-326"
+	desc: <<<DESC
+### 规则说明
+`KeyPairGenerator.getInstance("RSA"|"DSA")` 后调用 `initialize(512|1024)` 生成的密钥长度低于现代安全基线。1024 位 RSA 已不适合长期保护数据。
+
+### 风险类型
+insufficient-key-size
+
+### 影响
+攻击者可以借助因子分解或预计算恢复私钥，解密历史流量或伪造签名。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在同一个表达式附近匹配 `KeyPairGenerator.getInstance("RSA"|"DSA")` 和 `initialize(512|1024)`；使用 2048 位及以上时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- RSA 至少使用 2048 位，长期数据建议 3072 位以上。
+- 新系统优先使用 ECDSA/Ed25519 等现代算法。
+- 检查证书和密钥库中的历史密钥，制定迁移计划。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-326: Inadequate Encryption Strength](https://cwe.mitre.org/data/definitions/326.html)
+[Java KeyPairGenerator API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyPairGenerator.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.security.KeyPairGenerator
+
+object Bad {
+  def keyPair() = KeyPairGenerator.getInstance("RSA").initialize(1024)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.security.KeyPairGenerator
+
+object Ok {
+  def keyPair() = KeyPairGenerator.getInstance("RSA").initialize(2048)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bKeyPairGenerator\.getInstance\(\s*"(?:RSA|DSA)"\s*\)[\s\S]{0,200}?\.initialize\(\s*(?:512|1024)\b/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala 密钥对长度不足",
+	title_zh: "Scala 密钥对长度不足",
+	message: "KeyPairGenerator 使用 512/1024 位 RSA 或 DSA 密钥，强度不足。",
+	risk: "insufficient-key-size",
+}

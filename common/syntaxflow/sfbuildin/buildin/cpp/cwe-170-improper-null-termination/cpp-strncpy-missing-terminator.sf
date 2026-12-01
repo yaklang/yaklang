@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ strncpy 未补 NUL 结尾"
+	title_zh: "源码匹配：C++ strncpy 未补 NUL 结尾"
+	type: audit
+	level: "low"
+	rule_id: "cpp-strncpy-missing-terminator"
+	risk: "buffer-overflow"
+	cwe: "CWE-170"
+	desc: <<<DESC
+### 规则说明
+检测到 `strncpy` 调用后附近没有显式写入 NUL 结尾。`strncpy` 在源长度达到上限时不会自动补 NUL；目标数组剩余内容是未定义的旧数据，后续按 C 字符串读取会越过逻辑长度。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+未终止的字符串会让 `strlen`、`strcpy`、日志和协议解析继续读越界，既可能泄露相邻内存，也可能在后续拷贝时扩大写入范围。
+
+### 检测方式
+源码模式正则匹配 `strncpy(` 调用，并检查其后 120 字节内是否出现 `目标[...] = '\0'`。显式补 NUL 的写法不会命中。该检查是文本启发式，无法跟踪跨函数或提前返回的终止逻辑，因此标记为审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+为目标数组保留最后一个字节并显式补 NUL：
+
+```cpp
+char buffer[64];
+strncpy(buffer, user_input, sizeof(buffer) - 1);
+buffer[sizeof(buffer) - 1] = '\0';
+```
+
+更推荐使用 `snprintf` 或 `std::string`，由接口保证终止：
+
+```cpp
+char buffer[64];
+snprintf(buffer, sizeof(buffer), "%s", user_input.c_str());
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-170](https://cwe.mitre.org/data/definitions/170.html)
+[strncpy](https://en.cppreference.com/w/c/string/byte/strncpy)
+REFERENCE
+	alert_num: 1
+	"file://strncpy_no_terminator.cpp": <<<POS
+#include <cstring>
+
+void copy_name(const char* src) {
+    char buffer[32];
+    strncpy(buffer, src, sizeof(buffer));
+}
+POS
+	"safefile://strncpy_terminated_safe.cpp": <<<NEG
+#include <cstring>
+
+void copy_name(const char* src) {
+    char buffer[32];
+    strncpy(buffer, src, sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = '\0';
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*\"][^\n\"]*?)?\bstrncpy\s*\(\s*[^,\n]+,\s*[^,\n]+,\s*[^\n]*?\)\s*;(?![\s\S]{0,120}?\[[^\]\n]*\]\s*=\s*'\\0')/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: strncpy result may not be NUL terminated",
+	title_zh: "C++：strncpy 结果可能未补 NUL",
+	message: "检测到 strncpy 后没有显式补 NUL，请保留最后一个字节并终止字符串。",
+	risk: "buffer-overflow",
+}

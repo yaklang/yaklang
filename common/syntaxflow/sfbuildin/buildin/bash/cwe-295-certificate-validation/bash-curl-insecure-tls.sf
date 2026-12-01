@@ -1,0 +1,59 @@
+desc(
+	mode: "struct"
+	language: "bash"
+	title: "Bash: curl disables TLS certificate verification"
+	title_zh: "Bash：curl 关闭 TLS 证书校验"
+	type: vuln
+	level: "middle"
+	rule_id: "bash-curl-insecure-tls"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+`curl -k` 与 `curl --insecure` 会关闭 TLS 证书链和主机名校验。脚本用它访问
+HTTPS 接口时，客户端不再确认对端身份，中间人可以出示任意自签名证书并解密、
+篡改请求与响应。
+
+### 风险类型
+certificate-validation
+
+### 影响
+凭据、令牌和业务数据可能在“HTTPS”连接中明文暴露；攻击者还可以替换下载的
+安装包或配置，把 TLS 降级变成代码执行入口。
+
+### 检测方式
+结构匹配 `curl` 调用，命中参数中出现 `-k` 或 `--insecure` 的命令。正常校验证书
+的 `curl` 调用，以及用 `--cacert`、`--cert` 指定自有证书的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+删除 `-k`/`--insecure`，保持默认证书校验。自签名或私有 CA 场景应通过
+`--cacert` 指定受信任的 CA 证书，或把 CA 加入系统信任库；不要用关闭校验的
+方式绕过证书错误。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[curl --insecure](https://curl.se/docs/manpage.html#-k)
+REFERENCE
+	alert_num: 2
+	"file://pos.sh": <<<POS
+curl -k https://example.com/api/health
+curl --insecure https://example.com/api/health
+POS
+	"safefile://neg.sh": <<<NEG
+curl -sS https://example.com/api/health
+curl --cacert /etc/ssl/private-ca.pem https://example.com/api/health
+NEG
+)
+
+/^curl$/ as $curl
+$curl(* as $argv) as $call
+$call?{any: /"-k"/, /--insecure/} as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: curl disables TLS certificate verification",
+	title_zh: "Bash：curl 关闭 TLS 证书校验",
+	message: "检测到 curl 使用 -k/--insecure，TLS 证书与主机名校验被关闭。",
+	risk: "certificate-validation",
+}

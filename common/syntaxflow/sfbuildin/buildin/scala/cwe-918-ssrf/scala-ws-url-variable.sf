@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala Play WS.url 请求变量地址"
+	title_zh: "SSA 匹配：Scala Play WS.url 请求变量地址"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-ws-url-variable"
+	risk: "ssrf"
+	cwe: "CWE-918"
+	desc: <<<DESC
+### 规则说明
+Play WS 的 `WS.url(url)` 会用服务端身份发起 HTTP 请求。URL 来自变量且没有目的地白名单时，攻击者可以让应用访问内网服务、云元数据地址或任意外部站点。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可探测内网、读取云元数据凭证，或把应用当作请求代理。
+
+### 检测方式
+SSA 扫描匹配 `WS.url` 真实调用的第一个实参是函数参数。常量 URL 不会命中；如果变量已经过严格域名白名单，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只允许固定的协议、域名和端口，使用白名单校验。
+拒绝 IP 字面量、私有地址和重定向到内网的响应。
+把外部请求放到独立网络区域，并限制返回内容大小。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918: Server-Side Request Forgery](https://cwe.mitre.org/data/definitions/918.html)
+[Play WS](https://www.playframework.com/documentation/latest/ScalaWS)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.api.libs.ws.WS
+
+object Bad {
+  def fetch(url: String) = {
+    WS.url(url)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.api.libs.ws.WS
+
+object Ok {
+  def fetch() = {
+    WS.url("https://example.com/status")
+  }
+}
+NEG
+)
+
+WS.url?(*?{opcode: param} as $url) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "WS.url 使用变量地址",
+	title_zh: "WS.url 使用变量地址",
+	message: "WS.url 接收变量 URL，攻击者可让服务端访问内网或任意地址。",
+	risk: "ssrf",
+}

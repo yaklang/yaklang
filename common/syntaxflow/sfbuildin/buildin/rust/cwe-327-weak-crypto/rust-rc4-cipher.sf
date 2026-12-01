@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 使用 RC4"
+	title_zh: "源码匹配：Rust 使用 RC4"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-rc4-cipher"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+检测到 `rc4` crate 的 `Rc4::new` 流密码实例。RC4 存在大量统计偏差和
+密钥调度弱点，已被 TLS、WEP 等协议淘汰，不属于可用的加密算法。
+
+### 风险类型
+weak-cryptographic-algorithm
+
+### 影响
+攻击者可以通过密文统计分析恢复明文或密钥，破坏机密性；RC4 也没有
+完整性保护，密文可被篡改。
+
+### 检测方式
+源码正则匹配 `Rc4::new` 或 `rc4::Rc4::new`。使用 ChaCha20、AES-GCM 等
+现代算法时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 AES-GCM 或 ChaCha20-Poly1305。历史数据需要解密时，把 RC4 限制在
+一次性迁移代码中，并尽快重新加密。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+[rc4 crate](https://docs.rs/rc4/latest/rc4/)
+REFERENCE
+	alert_min: 1
+	"file://rc4_cipher.rs": <<<POS
+use rc4::{KeyInit, Rc4};
+
+fn legacy_stream(key: &[u8]) {
+    let mut cipher = Rc4::new(key.into());
+}
+POS
+	"safefile://rc4_cipher_safe.rs": <<<NEG
+use chacha20::ChaCha20;
+
+fn modern_stream(key: &[u8; 32], nonce: &[u8; 12]) {
+    let mut cipher = ChaCha20::new(key.into(), nonce.into());
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:rc4\s*::\s*)?Rc4\s*::\s*new\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: RC4 stream cipher",
+	title_zh: "Rust：使用 RC4 流密码",
+	message: "检测到 RC4 流密码，请改用 AES-GCM 或 ChaCha20-Poly1305。",
+	risk: "weak-cryptographic-algorithm",
+}

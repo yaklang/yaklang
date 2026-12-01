@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 解析运行时 XML 输入（XXE 审计）"
+	title_zh: "源码匹配：Rust 解析运行时 XML 输入（XXE 审计）"
+	type: audit
+	level: "low"
+	rule_id: "rust-xxe-reader-untrusted"
+	risk: "xxe"
+	desc: <<<DESC
+### 规则说明
+检测到 `quick-xml` 或 `xml-rs` 解析运行时 XML 字符串/文件。两个 crate
+默认不展开外部实体，但如果代码自定义了实体解析器、启用了 DTD 处理，或
+把解析结果继续交给支持外部实体的组件，就可能形成 XXE 或实体膨胀。
+
+### 风险类型
+xxe
+
+### 影响
+可导致读取本地文件、发起内网请求、实体膨胀导致内存/CPU 耗尽，或把解析
+结果用于后续注入点。
+
+### 检测方式
+源码模式正则匹配 `quick_xml::Reader::from_str/from_file`、
+`xml::reader::EventReader::new` 和 `xml::Reader::from_str`，且参数是运行时
+标识符。常量 XML 字面量不会命中。命中只说明解析了动态 XML，需要确认
+实体/DTD 配置和输入来源。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只解析可信来源的 XML，或改用 JSON 等不支持 DTD 的格式。必须解析外部 XML
+时，显式禁用 DTD 和外部实体，并限制文档大小、实体数量和嵌套深度。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-611](https://cwe.mitre.org/data/definitions/611.html)
+[quick-xml](https://docs.rs/quick-xml/latest/quick_xml/)
+[xml-rs](https://docs.rs/xml/latest/xml/)
+REFERENCE
+	alert_min: 1
+	"file://xxe_reader.rs": <<<POS
+fn parse(document: &str) {
+    let mut reader = quick_xml::Reader::from_str(document);
+    let _ = reader;
+}
+POS
+	"safefile://xxe_reader_safe.rs": <<<NEG
+fn parse_static() {
+    let mut reader = quick_xml::Reader::from_str("<root/>");
+    let _ = reader;
+}
+
+fn parse_static_bytes() {
+    let reader = xml::reader::EventReader::new(std::io::Cursor::new(b"<root/>"));
+    let _ = reader;
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:quick_xml::(?:Reader|reader::Reader)::from_(?:str|file)|xml::(?:reader::)?EventReader::new|xml::(?:reader::)?Reader::from_str)\s*\(\s*(?:(?:std::io::)?Cursor::new\(\s*)?&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: runtime XML parsing",
+	title_zh: "Rust：解析运行时 XML",
+	message: "检测到 quick-xml/xml-rs 解析运行时 XML，请确认已禁用 DTD 与外部实体。",
+	risk: "xxe",
+}

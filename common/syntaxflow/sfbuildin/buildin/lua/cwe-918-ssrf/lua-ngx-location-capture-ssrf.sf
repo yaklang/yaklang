@@ -1,0 +1,59 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：ngx.location.capture 请求用户可控路径"
+	title_zh: "结构匹配：ngx.location.capture 请求用户可控路径"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-ngx-location-capture-ssrf"
+	risk: "ssrf"
+	cwe: "CWE-918"
+	desc: <<<DESC
+### 规则说明
+`ngx.location.capture` 发起 Nginx 内部子请求。路径来自 `ngx.var` 时，攻击者可以访问
+本不对外暴露的内部 location、管理接口或上游服务，形成服务端请求伪造（SSRF）。虽然请求
+不直接出网，但内部 location 可能代理到任意上游。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可以探测内网服务、读取元数据接口、触发内部管理操作，或借助代理 location 访问
+任意主机。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按调用名 `ngx.location.capture` 和第一个实参
+过滤：只保留实参依赖 `ngx.var` 的调用。固定内部路径不会告警。SSA 不能证明目标路径
+是否经过白名单校验。
+
+### 参考
+- [CWE-918：服务端请求伪造（SSRF）](https://cwe.mitre.org/data/definitions/918.html)
+- [OpenResty 文档：ngx.location.capture](https://github.com/openresty/lua-nginx-module#ngxlocationcapture)
+DESC
+	solution: <<<SOLUTION
+- 不要把请求参数直接作为子请求路径。使用固定的内部 location 名称。
+- 必须动态拼接时，只允许预定义的枚举值，并在服务端做映射。
+- 内部 location 使用 `internal;` 限制外部直接访问，并单独校验上游地址。
+- 对子请求结果做超时和大小限制。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+ngx.location.capture(ngx.var.arg_url)
+POS
+	"safefile://ok.lua": <<<NEG
+ngx.location.capture("/internal/health")
+NEG
+)
+
+ngx.location.capture?(*?{have: /ngx\.var/},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：ngx.location.capture 请求用户可控路径",
+	title_zh: "结构匹配：ngx.location.capture 请求用户可控路径",
+	message: "检测到结构匹配：ngx.location.capture 请求用户可控路径，请确认数据来源并人工复核。",
+	risk: "ssrf",
+}

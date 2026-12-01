@@ -1,0 +1,62 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Scala math.random 用于安全场景"
+	title_zh: "Scala math.random 用于安全场景"
+	type: audit
+	level: "low"
+	rule_id: "scala-math-random"
+	risk: "weak-randomness"
+	cwe: "CWE-338"
+	desc: <<<DESC
+### 规则说明
+`scala.math.random` 基于 `java.util.Random`，输出可预测。用它生成会话标识、重置令牌、验证码或密钥材料时，攻击者观察到少量输出后就能推算出后续值。
+
+### 风险类型
+weak-randomness
+
+### 影响
+攻击者可以预测令牌、枚举验证码或复用会话，导致认证绕过和账户接管。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `math.random()` 和 `scala.math.random()`。普通抽样、展示和游戏用途也会命中，因此规则标记为 audit；`java.security.SecureRandom` 不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 安全令牌使用 `java.security.SecureRandom`，读取足够字节并做 Base64/Hex 编码。
+- 不要用随机数输出直接派生密钥、会话 ID 或 CSRF token。
+- 令牌至少 128 位熵，并设置合理的过期时间。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator](https://cwe.mitre.org/data/definitions/338.html)
+[scala.math.random](https://www.scala-lang.org/api/current/scala/math/index.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+object Bad {
+  def resetToken(): Double = math.random()
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.security.SecureRandom
+
+object Ok {
+  def resetToken(): Array[Byte] = {
+    val bytes = new Array[Byte](16)
+    new SecureRandom().nextBytes(bytes)
+    bytes
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\b(?:scala\.math\.)?math\.random\(\)/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "Scala math.random 用于安全场景",
+	title_zh: "Scala math.random 用于安全场景",
+	message: "math.random() 是可预测的伪随机数，不能用于令牌或密钥。",
+	risk: "weak-randomness",
+}

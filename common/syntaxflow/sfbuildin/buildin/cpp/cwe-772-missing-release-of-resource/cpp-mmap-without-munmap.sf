@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ mmap 后未见 munmap"
+	title_zh: "源码匹配：C++ mmap 后未见 munmap"
+	type: audit
+	level: "low"
+	rule_id: "cpp-mmap-without-munmap"
+	risk: "resource-leak"
+	cwe: "CWE-772"
+	desc: <<<DESC
+### 规则说明
+检测到 `mmap` 调用后 400 字符内没有 `munmap`。`mmap` 会在进程地址空间建立映射，映射不会因为局部变量离开作用域而消失，必须用 `munmap` 显式解除。
+
+### 风险类型
+resource-leak
+
+### 影响
+反复映射会消耗虚拟地址空间和物理页，最终导致后续映射失败或进程被 OOM 杀死。文件映射还会额外持有文件引用。
+
+### 检测方式
+源码模式正则匹配 `mmap(...)` 语句，并检查其后 400 字符内是否出现 `munmap(`。该规则是局部文本启发式，跨函数解除映射和进程生命周期内常驻的共享映射不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+用 RAII 封装映射并在析构时解除：
+
+```cpp
+struct Mapping {
+    void* address = MAP_FAILED;
+    size_t length = 0;
+    ~Mapping() { if (address != MAP_FAILED) munmap(address, length); }
+};
+```
+
+必须手写时，确保所有返回路径都调用 `munmap(region, length)`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-772](https://cwe.mitre.org/data/definitions/772.html)
+[mmap](https://man7.org/linux/man-pages/man2/mmap.2.html)
+REFERENCE
+	alert_num: 1
+	"file://mmap_leak.cpp": <<<POS
+#include <sys/mman.h>
+
+void map_file(int fd, size_t length) {
+    void* region = mmap(nullptr, length, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (region == MAP_FAILED) {
+        return;
+    }
+    (void)region;
+}
+POS
+	"safefile://mmap_released_safe.cpp": <<<NEG
+#include <sys/mman.h>
+
+void map_file(int fd, size_t length) {
+    void* region = mmap(nullptr, length, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (region == MAP_FAILED) {
+        return;
+    }
+    munmap(region, length);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bmmap\s*\([^\n;]*\)\s*;(?![\s\S]{0,400}?\bmunmap\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: mmap region is not unmapped nearby",
+	title_zh: "C++：mmap 后未见 munmap",
+	message: "检测到 mmap 后 400 字符内没有 munmap，请确认映射会在所有路径解除。",
+	risk: "resource-leak",
+}

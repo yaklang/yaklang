@@ -1,0 +1,88 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ filesystem::path 拼接动态路径"
+	title_zh: "源码匹配：C++ filesystem::path 使用 / 拼接动态路径"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-filesystem-path-join-dynamic"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::filesystem::path` 与变量用 `/` 运算符拼接，或以 `_path`、`_dir`、`_base` 等命名的
+路径变量与变量拼接。`path::operator/` 只做路径拼接，不做规范化或校验；右侧如果是 `../` 开头
+的相对路径，拼接结果会跳出基目录，右侧如果是绝对路径，则会直接替换整个基路径。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以通过 `../../etc/passwd` 或绝对路径读取、覆盖基目录之外的文件，导致敏感文件泄露、
+配置篡改，配合上传目录还能写入可执行脚本。
+
+### 检测方式
+源码模式正则匹配两种写法：`std::filesystem::path("/srv/uploads") / file_name` 这样的表达式，
+以及 `base_dir / file_name` 这样以 `_path`/`_dir`/`_base` 等结尾的变量名。右侧是字符串字面量
+（`std::filesystem::path("/etc") / "app.conf"`）不会命中。变量名启发式无法识别任意命名的
+`path` 对象，命中后仍需确认右侧是否来自外部输入、拼接结果是否经过 `weakly_canonical`
+与基目录前缀校验。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+拼接后先规范化，再确认结果仍在基目录内：
+
+```cpp
+std::filesystem::path resolve_inside(const std::filesystem::path& base,
+                                     const std::string& name) {
+    auto candidate = std::filesystem::weakly_canonical(base / name);
+    auto normalized_base = std::filesystem::weakly_canonical(base);
+    auto relative = candidate.lexically_relative(normalized_base);
+    if (relative.empty() || relative.native().rfind("..", 0) == 0) {
+        throw std::invalid_argument("path escapes base directory");
+    }
+    return candidate;
+}
+```
+
+不要只检查字符串里是否包含 `..`：编码、符号链接和绝对路径都能绕过简单过滤。能用固定文件
+ID 或白名单映射时，优先使用白名单，不要直接拼接用户提供的路径。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[std::filesystem::path::operator/](https://en.cppreference.com/w/cpp/filesystem/path/operator_slash)
+REFERENCE
+	alert_num: 2
+	"file://path_join_dynamic.cpp": <<<POS
+#include <filesystem>
+#include <string>
+
+std::filesystem::path upload_target(const std::string& file_name) {
+    return std::filesystem::path("/srv/uploads") / file_name;
+}
+POS
+	"file://path_join_variable.cpp": <<<POS2
+#include <filesystem>
+#include <string>
+
+std::string legacy_join(const std::filesystem::path& base_dir, const std::string& file_name) {
+    return (base_dir / file_name).string();
+}
+POS2
+	"safefile://path_join_literal_safe.cpp": <<<NEG
+#include <filesystem>
+
+std::filesystem::path config_path() {
+    return std::filesystem::path("/etc") / "app.conf";
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\b(?:std\s*::\s*)?(?:filesystem|fs)\s*::\s*path\s*\([^)\n]*\)|\b[A-Za-z_]\w*_(?:path|dir|directory|root|base|prefix|folder))\s*\/\s*[A-Za-z_]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: filesystem path joined with a dynamic component",
+	title_zh: "C++：filesystem 路径拼接动态分量",
+	message: "检测到 filesystem 路径与变量拼接，请确认拼接结果是否规范化并限制在基目录内。",
+	risk: "path-traversal",
+}

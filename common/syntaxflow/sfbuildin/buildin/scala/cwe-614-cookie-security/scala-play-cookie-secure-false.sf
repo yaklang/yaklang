@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Play Cookie 关闭 Secure"
+	title_zh: "Play Cookie 关闭 Secure"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-cookie-secure-false"
+	risk: "cookie-security"
+	cwe: "CWE-614"
+	desc: <<<DESC
+### 规则说明
+Play 的 `Cookie` 构造参数 `secure = false` 允许浏览器在 HTTP 请求中发送该 Cookie。会话标识因此可能经过明文链路，被网络路径上的攻击者窃听。
+
+### 风险类型
+cookie-security
+
+### 影响
+攻击者可以在同一网络内嗅探会话 Cookie 并复用登录态；在 HTTPS 站点上关闭 Secure 还会让降级请求泄露凭据。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在 `Cookie(` 调用中查找 `secure = false`，只覆盖 Play Cookie；`HttpCookie` 由 Akka 规则覆盖。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 生产环境 Cookie 设置 `secure = true`，站点只通过 HTTPS 提供服务。
+- 配合 HSTS 阻止浏览器发起明文请求。
+- 本地 HTTP 调试使用独立配置，不要把 `secure = false` 带到生产。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute](https://cwe.mitre.org/data/definitions/614.html)
+[Play Framework Cookie API](https://www.playframework.com/documentation/2.8.x/api/scala/play/api/mvc/Cookie.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.api.mvc.Cookie
+
+object Bad {
+  val sessionCookie = Cookie("PLAY_SESSION", value, secure = false)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.api.mvc.Cookie
+
+object Ok {
+  val sessionCookie = Cookie("PLAY_SESSION", value, secure = true, httpOnly = true)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bCookie\([^)]*secure\s*=\s*false/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play Cookie 关闭 Secure",
+	title_zh: "Play Cookie 关闭 Secure",
+	message: "Play Cookie 显式设置 secure = false，Cookie 会随明文 HTTP 发送。",
+	risk: "cookie-security",
+}

@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust format! 拼接 SQL 写入语句"
+	title_zh: "源码匹配：Rust format! 拼接 SQL 写入语句"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-sql-format-mutation"
+	risk: "sql-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `format!` 用字符串插值构造 `INSERT`、`UPDATE` 或 `DELETE` 语句。
+写入语句的值一旦由外部输入拼接，攻击者可以修改 WHERE 条件、插入任意行
+或删除整表数据。
+
+### 风险类型
+sql-injection
+
+### 影响
+可导致数据被篡改或删除、绕过业务约束、写入恶意记录；在数据库权限较高时
+还可能通过文件写入或扩展功能执行代码。
+
+### 检测方式
+源码模式正则要求 `format!` 字面量以 `INSERT`、`UPDATE` 或 `DELETE` 开头
+并包含 `{}` 或 `{变量}` 插值。固定语句和不含占位符的语句不会命中；参数绑定写法
+不在此规则范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把值改为绑定参数：
+
+```rust
+conn.execute(
+    "UPDATE accounts SET balance = ?1 WHERE id = ?2",
+    (amount, account_id),
+)?;
+```
+
+动态表名、列名必须来自固定白名单，不能直接使用用户输入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89](https://cwe.mitre.org/data/definitions/89.html)
+[rusqlite parameters](https://docs.rs/rusqlite/latest/rusqlite/struct.Statement.html)
+REFERENCE
+	alert_min: 1
+	"file://sql_mutation.rs": <<<POS
+fn update_balance(conn: &Connection, account_id: &str, amount: u64) {
+    let sql = format!(
+        "UPDATE accounts SET balance = {} WHERE id = '{}'",
+        amount, account_id
+    );
+    let _ = conn.execute(&sql, []);
+}
+POS
+	"safefile://sql_mutation_safe.rs": <<<NEG
+fn update_balance(conn: &Connection, account_id: &str, amount: u64) {
+    let _ = conn.execute(
+        "UPDATE accounts SET balance = ?1 WHERE id = ?2",
+        (amount, account_id),
+    );
+    let cleanup = format!("DELETE FROM sessions WHERE expired = 1");
+    let _ = cleanup;
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bformat!\(\s*"(?i:(?:INSERT|UPDATE|DELETE))\b[^"]*\{[^}"]*\}/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: SQL write statement built with format!",
+	title_zh: "Rust：使用 format! 拼接 SQL 写入语句",
+	message: "检测到 format! 构造 INSERT/UPDATE/DELETE 语句并包含 {} 插值，请改用参数绑定。",
+	risk: "sql-injection",
+}

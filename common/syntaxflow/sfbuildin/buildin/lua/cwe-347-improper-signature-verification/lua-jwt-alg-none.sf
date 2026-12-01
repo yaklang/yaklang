@@ -1,0 +1,61 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：resty.jwt 使用 alg=none"
+	title_zh: "源码匹配：resty.jwt 使用 alg=none"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-jwt-alg-none"
+	risk: "improper-authentication"
+	cwe: "CWE-347"
+	desc: <<<DESC
+### 规则说明
+JWT 头部把 `alg` 设为 `none` 表示不签名。校验方如果接受这个头部，攻击者可以自行
+构造任意 payload 的令牌并通过校验。常见来源是复制示例代码、调试开关或把算法选择交给
+客户端。
+
+### 风险类型
+improper-authentication
+
+### 影响
+攻击者可以伪造任意用户身份、提升权限或篡改令牌中的业务字段，完全绕过签名校验。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描 `.lua` 源文件文本，匹配 `alg = "none"` 形式的
+表字段赋值。模式不区分该表最终用于签名还是校验，也不处理运行时拼接的算法名。注释和
+字符串中的同名文本可能命中。
+
+### 参考
+- [CWE-347：签名验证不恰当](https://cwe.mitre.org/data/definitions/347.html)
+- [RFC 7515：JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515)
+- [lua-resty-jwt 文档](https://github.com/SkyLothar/lua-resty-jwt)
+DESC
+	solution: <<<SOLUTION
+- 校验方固定允许的算法列表，拒绝 `none` 和与密钥类型不匹配的算法。
+- 不要把算法选择交给令牌头部；服务端按密钥类型决定使用哪种算法。
+- 签名和校验都从配置读取算法，配置值使用枚举而不是自由字符串。
+- 增加回归测试，确认 `alg=none` 令牌一定校验失败。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-347](https://cwe.mitre.org/data/definitions/347.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+local header = {alg = "none", typ = "JWT"}
+local token = jwt:sign(secret, {sub = "u"})
+POS
+	"safefile://ok.lua": <<<NEG
+local header = {alg = "HS256", typ = "JWT"}
+local token = jwt:sign(secret, {sub = "u"})
+NEG
+)
+
+${/\.lua$/}.pattern_regex(/(?m)\balg\s*=\s*["']none["']/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码匹配：resty.jwt 使用 alg=none",
+	title_zh: "源码匹配：resty.jwt 使用 alg=none",
+	message: "检测到源码匹配：resty.jwt 使用 alg=none，请确认数据来源并人工复核。",
+	risk: "improper-authentication",
+}

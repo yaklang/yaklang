@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua 将 cjson.decode 结果直接交给 load"
+	title_zh: "源码匹配：Lua 将 cjson.decode 结果直接交给 load"
+	type: audit
+	level: "middle"
+	rule_id: "lua-cjson-decode-load-chain"
+	risk: "deserialization"
+	cwe: "CWE-502"
+	desc: <<<DESC
+### 规则说明
+`cjson.decode` 可以把 JSON 字符串还原成 Lua 字符串。把它的返回值直接传给
+`load` 时，攻击者只需提交 `"os.execute('id')"` 这样的 JSON 字符串，就能让
+服务把数据当作代码执行。这条链路把反序列化和动态代码加载连在一起，属于典型的
+不安全反序列化。
+
+### 风险类型
+deserialization
+
+### 影响
+可导致任意 Lua 代码执行、命令执行和敏感数据读取。
+
+### 检测方式
+源码模式匹配 `load(cjson.decode(...))` 的直接组合。先解码到变量、再用固定
+源码字符串调用 `load` 的写法不在匹配范围内，因此该规则只覆盖最危险的直连
+形态，标记为 audit。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 不要把解码结果传给 `load`、`loadstring` 或 `dofile`。
+- JSON 只用于数据交换；需要动态行为时使用受限的规则表或白名单操作码。
+- 必须加载代码时，校验签名和来源，并在独立低权限进程中运行。
+
+```lua
+local obj = cjson.decode(body)
+if type(obj) ~= "table" then
+    return ngx.exit(ngx.HTTP_BAD_REQUEST)
+end
+handle(obj.action)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502](https://cwe.mitre.org/data/definitions/502.html)
+[Lua 5.4 手册：load](https://www.lua.org/manual/5.4/manual.html#pdf-load)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local body = ngx.req.get_body_data()
+local fn = load(cjson.decode(body))
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local body = ngx.req.get_body_data()
+local data = cjson.decode(body)
+local fn = load("return 1")
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/\bload\s*\(\s*cjson\.decode\s*\(/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: load(cjson.decode(...)) chain",
+	title_zh: "Lua：cjson.decode 结果直接交给 load",
+	message: "检测到 JSON 解码结果直接作为 Lua 代码加载，攻击者可用 JSON 字符串携带可执行代码。",
+	risk: "deserialization",
+}

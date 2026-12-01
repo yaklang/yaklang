@@ -1,0 +1,73 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：用弱随机数生成安全令牌"
+	title_zh: "源码匹配：用弱随机数生成安全令牌"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-insecure-random-token"
+	risk: "weak-randomness"
+	cwe: "CWE-338"
+	desc: <<<DESC
+### 规则说明
+检测到名字为 token、secret、password、api_key、session_id、csrf、nonce、
+salt、otp 或 reset_code 的变量直接由 `rand::thread_rng()` 或
+`rand::random()` 生成。ThreadRng 在部分平台使用用户态 PRNG，且没有明确
+承诺密码学强度；这类变量应使用 `OsRng`/`getrandom`。
+
+### 风险类型
+weak-randomness
+
+### 影响
+令牌或 nonce 可预测时，攻击者可以猜测会话 ID、重置码或 CSRF token，
+绕过认证、接管账号或重放请求。
+
+### 检测方式
+源码正则要求变量名以安全敏感词结尾，且初始化表达式直接调用
+`thread_rng()`/`random()`。使用 `OsRng`、`getrandom` 或普通变量名
+（如宽度、计数）时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+安全令牌改用 `OsRng.next_u64()`、`getrandom::getrandom(&mut buf)` 或
+`rand::rngs::OsRng` 生成足够长度的随机字节，并编码为 URL-safe 字符串。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-338](https://cwe.mitre.org/data/definitions/338.html)
+[CWE-330](https://cwe.mitre.org/data/definitions/330.html)
+REFERENCE
+	alert_min: 1
+	"file://random_token.rs": <<<POS
+fn make_session() -> u64 {
+    let session_id: u64 = rand::random::<u64>();
+    session_id
+}
+
+fn make_csrf() -> u64 {
+    let csrf_token = rand::thread_rng().next_u64();
+    csrf_token
+}
+POS
+	"safefile://random_token_safe.rs": <<<NEG
+use rand::rngs::OsRng;
+use rand::RngCore;
+
+fn make_session() -> u64 {
+    let session_id: u64 = OsRng.next_u64();
+    session_id
+}
+
+fn width() -> u32 {
+    rand::random::<u32>()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?i)\b(?:let|const|static)\s+(?:mut\s+)?(?:[A-Za-z_][A-Za-z0-9_]*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|SESSION_ID|CSRF|NONCE|SALT|OTP|RESET_CODE)\s*(?::[^=;\n]+)?=\s*(?:rand\s*::\s*)?(?:thread_rng|random)\s*(?:::\s*<[^>\n]+>)?\s*\(\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: insecure random token",
+	title_zh: "Rust：Weak random token",
+	message: "检测到安全敏感变量由 thread_rng/random 生成，请改用 OsRng/getrandom。",
+	risk: "weak-randomness",
+}

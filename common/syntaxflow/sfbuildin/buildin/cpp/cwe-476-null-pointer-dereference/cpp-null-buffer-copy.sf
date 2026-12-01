@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 内存拷贝写入空目标"
+	title_zh: "源码匹配：C++ 内存拷贝写入空目标"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-null-buffer-copy"
+	risk: "null-dereference"
+	cwe: "CWE-476"
+	desc: <<<DESC
+### 规则说明
+检测到 `memcpy`、`memmove` 或 `memset` 的第一个实参是 `NULL`、`nullptr` 或字面量 `0`。目标为空时这些函数没有合法的写入位置，行为未定义。
+
+### 风险类型
+null-dereference
+
+### 影响
+在常见平台上会立即触发 SIGSEGV 使进程崩溃。若长度为零，标准库可能选择不写，但这是实现相关的边界行为，不能作为安全保证。
+
+### 检测方式
+源码模式正则锚定内存拷贝函数的第一个实参为空指针常量。传入有效缓冲区变量的调用不会命中。命中是明确的逻辑错误，但仍需确认该分支是否可执行。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+在拷贝前确认目标缓冲区有效，并把失败传给调用方：
+
+```cpp
+if (buffer == nullptr || length == 0) {
+    return ERROR_INVALID_ARGUMENT;
+}
+memcpy(buffer, source, length);
+```
+
+C++ 优先使用 `std::span` 或 `std::vector`，避免空目标与长度分离传递。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-476](https://cwe.mitre.org/data/definitions/476.html)
+[memcpy](https://en.cppreference.com/w/c/string/byte/memcpy)
+REFERENCE
+	alert_num: 1
+	"file://null_buffer_copy.cpp": <<<POS
+#include <cstring>
+
+void clear_target(const char* source, size_t length) {
+    memcpy(nullptr, source, length);
+}
+POS
+	"safefile://valid_buffer_copy_safe.cpp": <<<NEG
+#include <cstring>
+
+void clear_target(char* destination, const char* source, size_t length) {
+    memcpy(destination, source, length);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bmem(?:cpy|move|set)\s*\(\s*(?:NULL|nullptr|0)\s*,/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: memory copy writes to a null destination",
+	title_zh: "C++：内存拷贝写入空目标",
+	message: "检测到 memcpy/memmove/memset 的目标为空指针，请先校验目标缓冲区。",
+	risk: "null-dereference",
+}

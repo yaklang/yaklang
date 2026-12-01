@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：JWT 关闭声明校验"
+	title_zh: "源码匹配：JWT 关闭声明校验"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-jwt-disabled-claims-validation"
+	risk: "authentication-bypass"
+	cwe: "CWE-347"
+	desc: <<<DESC
+### 规则说明
+检测到把 `validate_exp`、`validate_aud`、`validate_nbf`、`validate_iss` 或
+`validate_sub` 设为 `false`，或者清空 `required_spec_claims`。签名仍然有效，
+但过期、受众、生效时间等关键声明不再检查，令牌的生命周期和适用范围失效。
+
+### 风险类型
+authentication-bypass
+
+### 影响
+被盗或过期的令牌可以继续使用，面向其他受众签发的令牌也可能被本服务接受；
+攻击者可以扩大令牌的可用范围并延长攻击窗口。
+
+### 检测方式
+源码正则匹配 `validate_* = false` 和 `required_spec_claims.clear()`。保留
+默认校验或显式设置 `true` 时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+保持 `exp`、`aud`、`iss` 等声明校验开启，并为服务设置明确的受众和签发者。
+确需兼容旧令牌时，应使用独立的验证路径并设置短期过渡。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-347](https://cwe.mitre.org/data/definitions/347.html)
+[CWE-613](https://cwe.mitre.org/data/definitions/613.html)
+REFERENCE
+	alert_min: 1
+	"file://jwt_claims.rs": <<<POS
+use jsonwebtoken::{Algorithm, Validation};
+
+fn validation() -> Validation {
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.validate_exp = false;
+    validation.validate_aud = false;
+    validation.required_spec_claims.clear();
+    validation
+}
+POS
+	"safefile://jwt_claims_safe.rs": <<<NEG
+use jsonwebtoken::{Algorithm, Validation};
+
+fn validation() -> Validation {
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.validate_exp = true;
+    validation.validate_aud = true;
+    validation.set_required_spec_claims(&["exp", "aud"]);
+    validation
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bvalidate_(?:exp|aud|nbf|iss|sub)\s*=\s*false\b|\brequired_spec_claims\s*\.\s*clear\s*\(\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: JWT claims validation disabled",
+	title_zh: "Rust：JWT 声明校验被关闭",
+	message: "检测到关闭 JWT 声明校验，请保留 exp/aud/iss 等检查。",
+	risk: "authentication-bypass",
+}

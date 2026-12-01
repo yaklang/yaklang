@@ -1,0 +1,59 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala ProcessBuilder 使用变量命令"
+	title_zh: "源码匹配：Scala ProcessBuilder 使用变量命令"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-processbuilder-variable"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+`new ProcessBuilder(cmd)` 接收单个字符串时，会按空白拆分命令；如果 cmd 来自用户输入，攻击者可以替换程序或追加参数。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可在应用进程权限下执行任意系统命令。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配单参数 `new ProcessBuilder(标识符)`。字符串常量或参数数组不会命中；复杂表达式需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `new ProcessBuilder("program", arg1, arg2)` 的参数数组形式。
+对每个参数做白名单校验，不要把用户输入拼成一个命令字符串。
+以最小权限运行子进程。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78: Improper Neutralization of Special Elements used in an OS Command](https://cwe.mitre.org/data/definitions/78.html)
+[Java ProcessBuilder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ProcessBuilder.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+object Bad {
+  def run(cmd: String) = {
+    new ProcessBuilder(cmd)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+object Ok {
+  def run() = {
+    new ProcessBuilder("ls", "-l")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+ProcessBuilder\s*\(\s*[A-Za-z_]\w*\s*\)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "ProcessBuilder 使用变量命令",
+	title_zh: "ProcessBuilder 使用变量命令",
+	message: "new ProcessBuilder(变量) 把变量当命令执行，可能造成命令注入。",
+	risk: "command-injection",
+}

@@ -1,0 +1,77 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 压缩包条目名直接拼接解压路径（Zip Slip）"
+	title_zh: "源码匹配：Rust 压缩包条目名直接拼接解压路径（Zip Slip）"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-zip-slip-entry-name"
+	risk: "path-traversal"
+	desc: <<<DESC
+### 规则说明
+检测到 `Path::join`/`PathBuf` 拼接直接使用压缩包条目的 `name()`。条目名
+来自压缩包本身，可以包含 `../` 或绝对路径；如果解压时直接用 `name()`
+拼输出路径，而不是先经过 `enclosed_name()` 校验，文件会被写到目标目录
+之外，即 Zip Slip。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以覆盖解压目录之外的配置文件、启动脚本或定时任务，进而执行任意
+代码；也可以覆盖应用文件造成拒绝服务。
+
+### 检测方式
+源码模式正则匹配 `.join(条目变量.name())` 的写法。先调用
+`enclosed_name()` 再把返回的受控路径用于 `join` 的安全写法不会命中。
+注意 `zip` crate 较新版本的 `ZipArchive::extract` 内部会做路径清理；本规则
+针对手工解压时直接使用 `name()` 的代码。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `enclosed_name()` 或 `mangled_name()` 取得已清理的路径，并再次确认
+结果位于目标目录内：
+
+```rust
+if let Some(name) = entry.enclosed_name() {
+    let outpath = dest.join(name);
+    // 仍然建议校验 outpath.starts_with(dest)
+}
+```
+
+不要直接把 `entry.name()` 拼进文件路径。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[zip::read::ZipFile::enclosed_name](https://docs.rs/zip/latest/zip/read/struct.ZipFile.html#method.enclosed_name)
+REFERENCE
+	alert_min: 1
+	"file://zip_slip.rs": <<<POS
+use std::path::{Path, PathBuf};
+
+fn entry_path(entry: &mut zip::read::ZipFile, dest: &Path) -> PathBuf {
+    Path::new(dest).join(entry.name())
+}
+POS
+	"safefile://zip_slip_safe.rs": <<<NEG
+use std::path::{Path, PathBuf};
+
+fn entry_path(entry: &mut zip::read::ZipFile, dest: &Path) -> Option<PathBuf> {
+    let name = entry.enclosed_name()?;
+    Some(dest.join(name))
+}
+
+fn fixed(entry: &mut zip::read::ZipFile, dest: &Path) -> PathBuf {
+    Path::new(dest).join("fixed.txt")
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\.join\(\s*&?\s*[A-Za-z_][A-Za-z0-9_]*\s*\.\s*name\(\s*\)\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: Zip Slip via entry name",
+	title_zh: "Rust：压缩包条目名导致 Zip Slip",
+	message: "检测到压缩包条目 name() 直接拼接到解压路径，请改用 enclosed_name() 并校验目标目录。",
+	risk: "path-traversal",
+}

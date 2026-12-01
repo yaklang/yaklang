@@ -1,0 +1,58 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：ngx.redirect 使用用户可控地址"
+	title_zh: "结构匹配：ngx.redirect 使用用户可控地址"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-ngx-open-redirect"
+	risk: "open-redirect"
+	cwe: "CWE-601"
+	desc: <<<DESC
+### 规则说明
+`ngx.redirect` 把客户端重定向到参数指定的地址。目标来自 `ngx.var`（查询参数、请求头等）
+时，攻击者可以构造指向钓鱼站点的链接，借用可信域名完成跳转。
+
+### 风险类型
+open-redirect
+
+### 影响
+攻击者可以伪装登录、找回密码、支付等链接，诱导用户提交凭据或下载恶意文件，也可用于
+绕过某些基于域名白名单的校验。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按调用名 `ngx.redirect` 和第一个实参过滤：只保留
+实参依赖 `ngx.var` 的调用。固定路径 `ngx.redirect("/login")` 不会告警。SSA 能看到
+`ngx.var` 的符号名，但看不到参数是否经过白名单校验。
+
+### 参考
+- [CWE-601：URL 重定向到不可信站点（开放重定向）](https://cwe.mitre.org/data/definitions/601.html)
+- [OpenResty 文档：ngx.redirect](https://github.com/openresty/lua-nginx-module#ngxredirect)
+DESC
+	solution: <<<SOLUTION
+- 不要把请求参数直接作为跳转目标。只允许站内相对路径和预定义路由。
+- 需要跳回原页面时，把目标写入服务端会话，或对目标做签名校验。
+- 对外部域名使用精确白名单，不要只检查前缀或是否包含合法域名。
+- 对以 `//`、`\\`、`http:`、`javascript:` 开头的值直接拒绝。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-601](https://cwe.mitre.org/data/definitions/601.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+ngx.redirect(ngx.var.arg_next)
+POS
+	"safefile://ok.lua": <<<NEG
+ngx.redirect("/login")
+NEG
+)
+
+ngx.redirect?(*?{have: /ngx\.var/},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：ngx.redirect 使用用户可控地址",
+	title_zh: "结构匹配：ngx.redirect 使用用户可控地址",
+	message: "检测到结构匹配：ngx.redirect 使用用户可控地址，请确认数据来源并人工复核。",
+	risk: "open-redirect",
+}

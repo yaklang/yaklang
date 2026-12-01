@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala printStackTrace 输出异常栈"
+	title_zh: "源码匹配：Scala printStackTrace 输出异常栈"
+	type: audit
+	level: "low"
+	rule_id: "scala-printstacktrace"
+	risk: "information-exposure"
+	cwe: "CWE-209"
+	desc: <<<DESC
+### 规则说明
+`printStackTrace()` 把完整异常栈写到标准错误或日志，包含类名、文件路径和内部调用链。生产环境直接输出会帮助攻击者了解应用结构。
+
+### 风险类型
+information-exposure
+
+### 影响
+攻击者可获得内部路径、依赖版本和调用链信息，为后续利用提供线索。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `.printStackTrace()` 调用。使用结构化日志记录异常对象的写法不会命中；规则不判断是否面向外部用户。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用日志框架记录异常对象，例如 `logger.error("failed", e)`。
+对外响应只返回通用错误信息，不返回异常栈。
+生产环境关闭详细错误输出。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-209: Generation of Error Message Containing Sensitive Information](https://cwe.mitre.org/data/definitions/209.html)
+[OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+object Bad {
+  def run() = {
+    try {
+      val value = 1 / 0
+      value
+    } catch {
+      case e: Exception => e.printStackTrace()
+    }
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+object Ok {
+  def run() = {
+    try {
+      val value = 1 / 0
+      value
+    } catch {
+      case e: Exception => e.getStackTrace
+    }
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\.printStackTrace\s*\(\s*\)/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "printStackTrace 直接输出异常栈",
+	title_zh: "printStackTrace 直接输出异常栈",
+	message: "printStackTrace 把异常栈写到标准错误，可能泄露路径、配置和内部实现。",
+	risk: "information-exposure",
+}

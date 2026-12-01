@@ -1,0 +1,60 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua require 加载动态模块名"
+	title_zh: "结构匹配：Lua require 加载动态模块名"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-require-dynamic"
+	risk: "code-injection"
+	cwe: "CWE-94"
+	desc: <<<DESC
+### 规则说明
+`require` 按运行时字符串查找并加载 Lua 模块。模块名来自请求参数、环境变量或数据库时，
+攻击者可以把加载目标指向自己可控的目录或模块（配合 `package.path` 篡改），在服务进程内
+执行任意 Lua 代码。
+
+### 风险类型
+code-injection
+
+### 影响
+攻击者可在应用进程内加载恶意模块，读取全局状态和凭据，或劫持后续请求的处理逻辑。
+如果模块名还能包含路径分隔符，影响范围会扩大到加载服务器上的其它 Lua 文件。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按调用名 `require` 和第一个实参过滤：只保留
+实参不是常量的调用。`require("cjson.safe")` 这类固定模块名不会告警。注释和字符串字面量
+不参与匹配。SSA 只能看到调用点的实参，不能证明模块名一定来自外部输入。
+
+### 参考
+- [CWE-94：对生成代码的控制不恰当（代码注入）](https://cwe.mitre.org/data/definitions/94.html)
+- [Lua 5.4 手册：require](https://www.lua.org/manual/5.4/manual.html#pdf-require)
+DESC
+	solution: <<<SOLUTION
+- 不要用请求参数拼接模块名。插件机制改为固定注册表中的模块名。
+- 必须动态加载时，只允许预先声明的白名单名称，并在加载前做精确匹配。
+- 不要把可写目录加入 `package.path` 或 `package.cpath`。
+- 在独立进程中运行不可信模块，用操作系统权限隔离文件和凭据。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-94](https://cwe.mitre.org/data/definitions/94.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+local plugin = ngx.var.arg_plugin
+local mod = require(plugin)
+POS
+	"safefile://ok.lua": <<<NEG
+local cjson = require("cjson.safe")
+NEG
+)
+
+require?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：Lua require 加载动态模块名",
+	title_zh: "结构匹配：Lua require 加载动态模块名",
+	message: "检测到结构匹配：Lua require 加载动态模块名，请确认数据来源并人工复核。",
+	risk: "code-injection",
+}

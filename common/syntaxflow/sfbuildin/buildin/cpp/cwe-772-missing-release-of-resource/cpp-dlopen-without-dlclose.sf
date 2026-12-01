@@ -1,0 +1,75 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ dlopen 后未见 dlclose"
+	title_zh: "源码匹配：C++ dlopen 后未见 dlclose"
+	type: audit
+	level: "low"
+	rule_id: "cpp-dlopen-without-dlclose"
+	risk: "resource-leak"
+	cwe: "CWE-772"
+	desc: <<<DESC
+### 规则说明
+检测到 `dlopen` 调用后 400 字符内没有 `dlclose`。每次成功加载都会增加动态库的引用计数并映射代码段，只有 `dlclose` 才会减少引用计数并触发卸载。
+
+### 风险类型
+resource-leak
+
+### 影响
+插件热加载或反复执行加载路径时会持续占用地址空间和库句柄，最终导致映射耗尽或内存增长。未卸载的库还会让旧版本的全局状态一直存活。
+
+### 检测方式
+源码模式正则匹配 `dlopen(...)` 语句，并检查其后 400 字符内是否出现 `dlclose(`。该规则是局部文本启发式，跨函数卸载和进程级故意常驻的库不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 RAII 管理动态库句柄：
+
+```cpp
+struct Library {
+    void* handle = nullptr;
+    explicit Library(const char* path) : handle(dlopen(path, RTLD_NOW)) {}
+    ~Library() { if (handle != nullptr) dlclose(handle); }
+};
+```
+
+必须手写时，确保加载成功后的所有路径都调用 `dlclose`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-772](https://cwe.mitre.org/data/definitions/772.html)
+[dlopen](https://man7.org/linux/man-pages/man3/dlopen.3.html)
+REFERENCE
+	alert_num: 1
+	"file://dlopen_leak.cpp": <<<POS
+#include <dlfcn.h>
+
+void load_plugin(const char* path) {
+    void* handle = dlopen(path, RTLD_NOW);
+    if (handle == nullptr) {
+        return;
+    }
+    (void)dlsym(handle, "plugin_init");
+}
+POS
+	"safefile://dlopen_closed_safe.cpp": <<<NEG
+#include <dlfcn.h>
+
+void load_plugin(const char* path) {
+    void* handle = dlopen(path, RTLD_NOW);
+    if (handle == nullptr) {
+        return;
+    }
+    (void)dlsym(handle, "plugin_init");
+    dlclose(handle);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bdlopen\s*\([^\n;]*\)\s*;(?![\s\S]{0,400}?\bdlclose\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: dlopen handle is not closed nearby",
+	title_zh: "C++：dlopen 后未见 dlclose",
+	message: "检测到 dlopen 后 400 字符内没有 dlclose，请确认动态库句柄会释放。",
+	risk: "resource-leak",
+}

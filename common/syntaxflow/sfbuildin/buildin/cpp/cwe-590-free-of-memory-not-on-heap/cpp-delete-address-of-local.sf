@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ delete 栈对象地址"
+	title_zh: "源码匹配：C++ delete 栈对象地址"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-delete-address-of-local"
+	risk: "use-after-free"
+	cwe: "CWE-590"
+	desc: <<<DESC
+### 规则说明
+检测到 `delete &变量` 或 `delete[] &变量`。`delete` 只能释放 `new` 表达式返回的指针；对栈对象、全局对象或成员取地址后删除，会让运行时用错误的分配器元数据处理该地址。
+
+### 风险类型
+use-after-free
+
+### 影响
+析构函数会在对象仍由作用域管理时被调用，随后再次析构或访问会造成重复释放和释放后使用。堆分配器也可能因非法指针而崩溃。
+
+### 检测方式
+源码模式正则匹配 `delete` 后紧跟取地址运算符 `&`。删除普通指针变量的写法不会命中。规则不区分标量与数组 delete，命中后需要确认对象来源。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+只删除 `new` 返回的指针：
+
+```cpp
+Widget* widget = new Widget();
+// ...
+delete widget;
+```
+
+栈对象直接按值使用，不需要 `delete`：
+
+```cpp
+Widget widget;
+widget.run();
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-590](https://cwe.mitre.org/data/definitions/590.html)
+[delete expression](https://en.cppreference.com/w/cpp/language/delete)
+REFERENCE
+	alert_num: 1
+	"file://delete_address_of_local.cpp": <<<POS
+struct Widget { ~Widget(); };
+
+void release() {
+    Widget widget;
+    delete &widget;
+}
+POS
+	"safefile://delete_pointer_safe.cpp": <<<NEG
+struct Widget { ~Widget(); };
+
+void release(Widget* pointer) {
+    delete pointer;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bdelete\s+(?:\[\s*\]\s*)?&\s*[A-Za-z_]\w*\s*;/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: delete called on the address of an object",
+	title_zh: "C++：delete 栈对象地址",
+	message: "检测到 delete &变量，该地址不是 new 返回的指针，请只删除堆对象。",
+	risk: "use-after-free",
+}

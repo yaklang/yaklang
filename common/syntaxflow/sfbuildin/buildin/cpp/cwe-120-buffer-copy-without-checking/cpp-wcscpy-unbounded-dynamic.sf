@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ wcscpy 宽字符无界拷贝"
+	title_zh: "源码匹配：C++ wcscpy 宽字符无界拷贝"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-wcscpy-unbounded-dynamic"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `wcscpy` 把非字面量宽字符串拷贝到固定 `wchar_t` 缓冲区。`wcscpy` 按宽字符逐个复制，直到源的 NUL 结束符，不检查目标数组长度；一个宽字符通常占 2 或 4 字节，越界放大效应比 `strcpy` 更明显。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+越界会覆盖相邻的宽字符缓冲区、栈帧或堆对象。由于写入单位更大，少量的字符溢出就能破坏指针与控制数据，导致崩溃或任意代码执行。
+
+### 检测方式
+源码模式正则锚定 `wcscpy(` 的第二个实参，排除 `L"..."` 宽字符串字面量。`wcsncpy`、`wcsncpy_s` 等带长度接口不会命中。命中说明拷贝长度没有受目标容量约束。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `std::wstring` 管理宽字符串：
+
+```cpp
+std::wstring copy = user_input;
+```
+
+必须写入固定数组时，使用带长度的 `wcsncpy` 并显式写入结尾 NUL：
+
+```cpp
+wchar_t buffer[64];
+wcsncpy(buffer, user_input.c_str(), sizeof(buffer) / sizeof(buffer[0]) - 1);
+buffer[sizeof(buffer) / sizeof(buffer[0]) - 1] = L'\0';
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[wcscpy](https://en.cppreference.com/w/c/string/wide/wcscpy)
+REFERENCE
+	alert_num: 1
+	"file://wcscpy_dynamic.cpp": <<<POS
+#include <cwchar>
+
+void copy_wide(const wchar_t* src) {
+    wchar_t buffer[32];
+    wcscpy(buffer, src);
+}
+POS
+	"safefile://wcscpy_literal_safe.cpp": <<<NEG
+#include <cwchar>
+
+void copy_wide() {
+    wchar_t buffer[32];
+    wcscpy(buffer, L"fixed");
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bwcscpy\s*\(\s*[^,\n]+,\s*(?!\s*L?")/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: unbounded wcscpy from dynamic source",
+	title_zh: "C++：wcscpy 拷贝动态宽字符串",
+	message: "检测到 wcscpy 的源不是宽字符串字面量，请确认 wchar_t 缓冲区容量。",
+	risk: "buffer-overflow",
+}

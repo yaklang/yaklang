@@ -1,0 +1,62 @@
+desc(
+	mode: "source"
+	language: "bash"
+	title: "Bash: PATH includes the current directory"
+	title_zh: "Bash：PATH 包含当前目录"
+	type: audit
+	level: "middle"
+	rule_id: "bash-path-current-directory"
+	risk: "security-misconfiguration"
+	cwe: "CWE-426"
+	desc: <<<DESC
+### 规则说明
+把 `.`、`$PWD` 或 `$(pwd)` 放进 `PATH` 后，shell 会在当前工作目录查找命令。
+如果脚本在下载目录、解压目录或用户可写的项目目录中运行，攻击者放置同名
+`ls`、`git`、`curl` 等文件即可劫持后续命令。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+以脚本运行账户的权限执行攻击者放置的同名程序；root 或 CI 环境中的脚本会
+放大为提权或构建链投毒。
+
+### 检测方式
+源码模式匹配行首的 `PATH=` 赋值（允许 `export` 前缀），要求值中出现当前目录
+组件 `.`、`$PWD`、`${PWD}` 或 `$(pwd)`。追加 `$PATH` 本身、或使用
+`$PWD/bin` 这类绝对子目录的赋值不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要在 `PATH` 中使用 `.`、`$PWD` 或 `$(pwd)`。需要运行当前目录的程序时写
+显式路径 `./tool`；需要加入项目目录时使用绝对路径，并确保该目录不可被
+低权限用户写入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-426](https://cwe.mitre.org/data/definitions/426.html)
+[PATH environment variable](https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap08.html)
+REFERENCE
+	alert_num: 4
+	"file://pos.sh": <<<POS
+PATH=.:$PATH
+PATH=$PWD:$PATH
+PATH=$(pwd):/usr/bin
+export PATH=".:/usr/local/bin:$PATH"
+POS
+	"safefile://neg.sh": <<<NEG
+PATH=$PATH:/opt/app/bin
+PATH=/usr/local/bin:/usr/bin:/bin
+export PATH="$PWD/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
+NEG
+)
+
+${/\.(sh|bash|zsh|ksh)$/}.pattern_regex(/(?m)^[ \t]*(?:export[ \t]+)?PATH=(?:\.(?::|$)|["']\.(?::|["']|$)|[^\n]*?(?:[=:]\.(?::|["']|$)|["']\.(?::|["']|$)|\$PWD(?::|["']|$)|\$\{PWD\}(?::|["']|$)|\$\(pwd\)(?::|["']|$)))[^\n]*$/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Bash: PATH includes the current directory",
+	title_zh: "Bash：PATH 包含当前目录",
+	message: "检测到 PATH 赋值包含当前目录组件，命令查找可能被当前目录劫持。",
+	risk: "security-misconfiguration",
+}

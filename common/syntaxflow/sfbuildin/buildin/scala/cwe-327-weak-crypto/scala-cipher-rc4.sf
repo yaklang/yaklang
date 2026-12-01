@@ -1,0 +1,60 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "Scala Cipher 使用 RC4"
+	title_zh: "Scala Cipher 使用 RC4"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-cipher-rc4"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+`Cipher.getInstance(...)` 选择了 RC4/ARCFOUR。该算法或模式已经不适合保护敏感数据，攻击者可以在可接受的时间内恢复明文或伪造密文。
+
+### 风险类型
+weak-cryptographic-algorithm
+
+### 影响
+机密性和完整性都可能被破坏；具体影响取决于加密的数据和攻击者能观察到的密文数量。
+
+### 检测方式
+SSA 模式匹配真实调用及其常量实参，忽略注释和字符串里的同名文本。规则只检查单个调用，不追踪变量来源，是否处于安全场景需要结合调用点确认。
+规则按 `Cipher.getInstance` 的常量算法名匹配 `RC4/ARCFOUR`；使用 AES/GCM/NoPadding 的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 用 AES-GCM 替代 RC4。
+- 使用带认证的加密模式，并为每条消息生成随机 nonce/IV。
+- 不要用弱算法兼容旧数据；需要迁移时先解密再重新加密。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327: Use of a Broken or Risky Cryptographic Algorithm](https://cwe.mitre.org/data/definitions/327.html)
+[Java Cipher API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import javax.crypto.Cipher
+
+object Bad {
+  def encrypt() = Cipher.getInstance("RC4")
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import javax.crypto.Cipher
+
+object Ok {
+  def encrypt() = Cipher.getInstance("AES/GCM/NoPadding")
+}
+NEG
+)
+
+Cipher.getInstance?(*?{opcode: const && have: /^(?:RC4|ARCFOUR)$/}) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala Cipher 使用 RC4",
+	title_zh: "Scala Cipher 使用 RC4",
+	message: "Cipher 使用弱加密算法：RC4/ARCFOUR。",
+	risk: "weak-cryptographic-algorithm",
+}

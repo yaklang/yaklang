@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Scala 自定义 TrustManager 跳过证书校验"
+	title_zh: "Scala 自定义 TrustManager 跳过证书校验"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-trust-all-manager"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+代码实现 `X509TrustManager` 时把 `checkServerTrusted` 写成空方法，等于接受任意服务端证书。攻击者可以用自签名证书发起中间人攻击。
+
+### 风险类型
+certificate-validation
+
+### 影响
+HTTPS 连接失去身份认证，攻击者可以解密和篡改流量，窃取凭据和业务数据。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `checkServerTrusted(...) = {}` 或 `= ()` 的空实现。实现中调用 `checkValidity`、证书链校验或系统 TrustManager 时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 使用 JVM 默认 TrustManager，不要自定义空校验。
+- 需要固定证书时使用公钥固定或证书白名单，而不是跳过校验。
+- 测试环境使用受信任的测试 CA，不要关闭生产校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295: Improper Certificate Validation](https://cwe.mitre.org/data/definitions/295.html)
+[Java X509TrustManager API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/X509TrustManager.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.security.cert.X509Certificate
+
+object Bad {
+  val trustAll = new X509TrustManager {
+    def checkServerTrusted(chain: Array[X509Certificate], authType: String): Unit = {}
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.security.cert.X509Certificate
+
+object Ok {
+  val strict = new X509TrustManager {
+    def checkServerTrusted(chain: Array[X509Certificate], authType: String): Unit = {
+      chain.head.checkValidity()
+    }
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bdef\s+checkServerTrusted\s*\([^)]*\)[^\n]*=\s*(?:\{\s*\}|\(\s*\))/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala 自定义 TrustManager 跳过证书校验",
+	title_zh: "Scala 自定义 TrustManager 跳过证书校验",
+	message: "X509TrustManager.checkServerTrusted 为空实现，服务端证书不会被校验。",
+	risk: "certificate-validation",
+}

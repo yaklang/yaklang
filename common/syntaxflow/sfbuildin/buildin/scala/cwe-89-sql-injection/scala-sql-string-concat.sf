@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala SQL 语句字符串拼接"
+	title_zh: "源码匹配：Scala SQL 语句字符串拼接"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-sql-string-concat"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+在 `execute*`、`SQL(` 等调用中，以 `SELECT`/`INSERT`/`UPDATE`/`DELETE` 开头的字符串字面量后紧跟 `+`，说明 SQL 结构由运行时变量拼接。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可注入 UNION、子查询或注释符，读取敏感数据并绕过业务过滤。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `execute`/`executeQuery`/`executeUpdate`/`executeLargeUpdate`/`SQL(` 后 SQL 关键字字面量与 `+` 的组合。参数化查询（`?` 占位符）不会命中；注释和字符串中的相同文本可能命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用参数化查询，把变量放到 `?` 占位符中绑定。
+动态排序、表名和列名使用固定白名单，不要直接拼接。
+对输入做长度、类型和字符集校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89: Improper Neutralization of Special Elements used in an SQL Command](https://cwe.mitre.org/data/definitions/89.html)
+[OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.sql.Statement
+
+object Bad {
+  def query(stmt: Statement, name: String) = {
+    stmt.executeQuery("select * from users where name = '" + name + "'")
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.sql.Statement
+
+object Ok {
+  def query(stmt: Statement) = {
+    stmt.executeQuery("select * from users where name = ?")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?m)(?:execute(?:Query|Update|LargeUpdate)?|SQL)\s*\(\s*"[^"\n]*(?i:select|insert|update|delete)[^"\n]*"\s*\+/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "SQL 语句使用字符串拼接",
+	title_zh: "SQL 语句使用字符串拼接",
+	message: "SQL 关键字字面量后紧跟 + 拼接，变量内容会改变查询结构。",
+	risk: "sql-injection",
+}

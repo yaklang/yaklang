@@ -1,0 +1,68 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 内联 format! 作为查询参数"
+	title_zh: "源码匹配：Rust 内联 format! 作为查询参数"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-sql-inline-format-query"
+	risk: "sql-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `query`、`query_row`、`query_map`、`execute` 或 `prepare` 的参数
+直接写成 `format!("SELECT ...")`、`format!("INSERT ...")` 等。内联写法让
+SQL 文本在调用点就混入运行时值，参数绑定完全失效。
+
+### 风险类型
+sql-injection
+
+### 影响
+外部输入可以改变 SQL 结构，导致越权读取、数据篡改、认证绕过，严重时可
+借助数据库扩展功能执行系统命令。
+
+### 检测方式
+源码模式正则匹配查询方法调用中直接出现的 `format!`，并要求格式串以
+`SELECT`、`INSERT`、`UPDATE` 或 `DELETE` 开头。查询文本为固定字面量或
+绑定参数的调用不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把查询文本写成固定字面量，值通过参数数组传入：
+
+```rust
+let stmt = conn.prepare("SELECT * FROM users WHERE name = ?1")?;
+let rows = stmt.query_map([name], |row| row.get(0))?;
+```
+
+不要在查询参数位置直接调用 `format!`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89](https://cwe.mitre.org/data/definitions/89.html)
+[rusqlite parameters](https://docs.rs/rusqlite/latest/rusqlite/struct.Statement.html)
+REFERENCE
+	alert_min: 1
+	"file://sql_inline.rs": <<<POS
+fn find_user(conn: &Connection, name: &str) {
+    let rows = conn.query(
+        &format!("SELECT * FROM users WHERE name = '{}'", name),
+        [],
+    );
+}
+POS
+	"safefile://sql_inline_safe.rs": <<<NEG
+fn find_user(conn: &Connection, name: &str) {
+    let rows = conn.query("SELECT * FROM users WHERE name = ?1", [name]);
+    let stmt = conn.prepare("DELETE FROM sessions WHERE expired = 1");
+    let _ = (rows, stmt);
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\.\s*(?:query|query_row|query_map|execute|prepare)\s*\(\s*&?\s*format!\(\s*"(?i:(?:SELECT|INSERT|UPDATE|DELETE))\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: format! inlined into SQL query",
+	title_zh: "Rust：SQL 查询内联 format!",
+	message: "检测到查询/执行方法直接接收 format! 构造的 SQL，请改用参数绑定。",
+	risk: "sql-injection",
+}

@@ -1,0 +1,100 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ OpenSSL 遗留 DES/RC4/MD5 接口"
+	title_zh: "源码匹配：C++ OpenSSL 使用 DES/RC4/MD5 遗留接口"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-legacy-des-rc4-md5-api"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+检测到 OpenSSL 的 `DES_*`、`RC4`/`RC4_set_key` 和 `MD5_*` 接口。DES 的有效密钥只有 56 位，
+RC4 的输出密钥流存在偏差，MD5 已有实用的碰撞构造；三者都不应再用于保护数据、口令或签名。
+
+### 风险类型
+weak-cryptographic-algorithm
+
+### 影响
+DES/RC4 加密的数据可以在可接受时间内被暴力破解或区分攻击恢复，MD5 碰撞可用于伪造证书、
+文件校验值和部分签名协议，导致机密性、完整性同时失效。
+
+### 检测方式
+源码模式正则按符号名匹配：`DES_ecb_encrypt`、`DES_set_key_unchecked`、`DES_cbc_encrypt`、
+`RC4(...)`、`RC4_set_key(...)`、`MD5_Init/Update/Final` 会命中；`DES_key_schedule` 这类类型名
+不会命中。`EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), ...)` 等现代 EVP 接口也不会命中。
+命中说明使用了遗留算法，仍需确认该数据是否属于需要长期保护的敏感数据。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+迁移到 OpenSSL EVP 接口和现代算法：
+
+```cpp
+EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key, iv);
+```
+
+对称加密使用 AES-256-GCM 或 ChaCha20-Poly1305，并保证每次加密使用唯一 nonce。口令存储
+使用 Argon2id、scrypt 或 PBKDF2-HMAC-SHA256 等带盐、可调代价的口令哈希，不要直接用 MD5/SHA1。
+如果遗留密文需要兼容，只在新数据写入时使用强算法，并尽快安排密钥与格式迁移。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+[OpenSSL EVP 对称加密](https://docs.openssl.org/master/man3/EVP_EncryptInit/)
+[NIST SP 800-131A Rev.2](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final)
+REFERENCE
+	alert_num: 5
+	"file://des_legacy.cpp": <<<POS
+#include <openssl/des.h>
+
+void legacy_des(const_DES_cblock* in, DES_cblock* out, DES_key_schedule* schedule) {
+    DES_ecb_encrypt(in, out, schedule, DES_ENCRYPT);
+}
+POS
+	"file://rc4_legacy.cpp": <<<POS2
+#include <openssl/rc4.h>
+
+void legacy_rc4(RC4_KEY* key, const unsigned char* in, unsigned char* out) {
+    RC4(key, 16, in, out);
+}
+POS2
+	"file://md5_legacy.cpp": <<<POS3
+#include <openssl/md5.h>
+
+void legacy_md5(const unsigned char* data, unsigned char* digest) {
+    MD5_CTX ctx;
+    MD5_Init(&ctx);
+    MD5_Update(&ctx, data, 16);
+    MD5_Final(digest, &ctx);
+}
+POS3
+	"safefile://modern_evp.cpp": <<<NEG
+#include <openssl/evp.h>
+
+bool encrypt_aes_gcm(const unsigned char* key, const unsigned char* iv,
+                     const unsigned char* in, int in_len, unsigned char* out) {
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (ctx == nullptr) {
+        return false;
+    }
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key, iv) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        return false;
+    }
+    int out_len = 0;
+    EVP_EncryptUpdate(ctx, out, &out_len, in, in_len);
+    EVP_CIPHER_CTX_free(ctx);
+    return true;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\bDES_(?:set_key(?:_unchecked)?|ecb_encrypt|cbc_encrypt|encrypt|decrypt|random_key|string_to_key)\b|\bRC4(?:_set_key)?\s*\(|\bMD5_(?:Init|Update|Final)\b)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: legacy DES/RC4/MD5 crypto API",
+	title_zh: "C++：使用 DES/RC4/MD5 遗留加密接口",
+	message: "检测到 DES、RC4 或 MD5 接口，请改用 AES-GCM、ChaCha20-Poly1305 或现代口令哈希。",
+	risk: "weak-cryptographic-algorithm",
+}

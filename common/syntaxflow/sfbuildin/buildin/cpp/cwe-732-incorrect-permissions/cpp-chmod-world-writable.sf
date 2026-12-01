@@ -1,0 +1,90 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ chmod 0777 / umask(0) / perms::all"
+	title_zh: "源码匹配：C++ 设置所有人可写权限"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-chmod-world-writable"
+	risk: "security-misconfiguration"
+	cwe: "CWE-732"
+	desc: <<<DESC
+### 规则说明
+检测到 `chmod` 把权限设为 `0777`/`0666`，`umask(0)` 清空默认掩码，或
+`std::filesystem::permissions(..., perms::all)` 授予所有权限。这些写法让任意本地用户读取、
+修改或替换程序创建的文件。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+同主机上的低权限用户或受感染进程可以篡改配置文件、替换脚本或共享库、读取日志与上传内容，
+从而提升权限或破坏服务。对上传目录而言，世界可写还常与代码执行组合。
+
+### 检测方式
+源码模式正则按实参匹配 `chmod` 的权限位（`0777`、`777`、`0666`、`S_IRWXU|S_IRWXG|S_IRWXO`）、
+`umask(0)` 和 `perms::all`。`chmod(path, 0644)`、`umask(0022)` 和只授予属主权限的
+`permissions(path, perms::owner_read | perms::owner_write)` 不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+按最小权限设置文件模式：
+
+```cpp
+chmod(path, S_IRUSR | S_IWUSR);          // 0600
+chmod(dir, S_IRWXU);                     // 0700
+umask(S_IRWXG | S_IRWXO);                // 0022 或更严格
+```
+
+需要多用户共享时，使用专用用户组并授予组权限（`0660`、`0770`），不要开放 `other`。临时文件和
+上传目录应使用 `mkstemp`、`O_CREAT | O_EXCL` 或 `std::filesystem::permissions` 明确设置属主
+权限，并在创建后立即收紧，避免先创建再 chmod 的窗口。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+[chmod(2)](https://man7.org/linux/man-pages/man2/chmod.2.html)
+[umask(2)](https://man7.org/linux/man-pages/man2/umask.2.html)
+REFERENCE
+	alert_num: 3
+	"file://chmod_world_writable.cpp": <<<POS
+#include <sys/stat.h>
+
+void prepare_uploads(const char* path) {
+    chmod(path, 0777);
+}
+POS
+	"file://umask_zero.cpp": <<<POS2
+#include <sys/stat.h>
+
+void loose_umask(void) {
+    umask(0);
+}
+POS2
+	"file://perms_all.cpp": <<<POS3
+#include <filesystem>
+
+void share_directory(const std::filesystem::path& path) {
+    std::filesystem::permissions(path, std::filesystem::perms::all);
+}
+POS3
+	"safefile://restricted_permissions.cpp": <<<NEG
+#include <filesystem>
+#include <sys/stat.h>
+
+void restricted(const char* path, const std::filesystem::path& dir) {
+    chmod(path, 0644);
+    umask(0022);
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_read |
+                                           std::filesystem::perms::owner_write);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\bchmod\s*\(\s*[^,()\n]+,\s*(?:0?777|0?666|S_IRWXU\s*\|\s*S_IRWXG\s*\|\s*S_IRWXO)\b|\bumask\s*\(\s*0\s*\)|\bpermissions\s*\(\s*[^,()\n]+,\s*(?:std\s*::\s*)?(?:filesystem\s*::\s*)?perms\s*::\s*all\b)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: world-writable file or directory permissions",
+	title_zh: "C++：设置所有人可写权限",
+	message: "检测到 chmod 0777、umask(0) 或 perms::all，请改用最小权限。",
+	risk: "security-misconfiguration",
+}

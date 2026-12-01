@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua 使用固定 /tmp 文件路径"
+	title_zh: "源码匹配：Lua 使用固定 /tmp 文件路径"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-fixed-tmp-path"
+	risk: "symlink-toctou"
+	cwe: "CWE-377"
+	desc: <<<DESC
+### 规则说明
+`/tmp` 是全局可写目录。代码使用固定名称（如 `/tmp/app.lock`、`/tmp/upload.bin`）
+时，其他本地用户可以先创建同名文件或符号链接，抢占后续的创建、写入或删除操作。
+调用返回路径到真正使用路径之间存在检查时间与使用时间（TOCTOU）窗口。
+
+### 风险类型
+symlink-toctou
+
+### 影响
+攻击者可以把高权限进程的写入引向任意文件，覆盖配置或写入可执行内容；也可以
+读取其他用户写入临时目录的数据。
+
+### 检测方式
+源码模式匹配文件 API 直接使用 `/tmp/固定名称` 字面量。`os.tmpname()`、变量路径
+和 `/var/tmp` 等不在本次匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 使用 `io.tmpfile()`，让创建和打开成为同一步操作。
+- 必须使用路径时，在仅当前用户可写的目录中创建，并以排他方式打开。
+- 不要在 `/tmp` 下使用固定文件名；不要跟随符号链接或复用已存在的路径。
+
+```lua
+local f = assert(io.tmpfile())
+f:write("job output")
+f:close()
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-377](https://cwe.mitre.org/data/definitions/377.html)
+[Lua 5.4 手册：io.tmpfile](https://www.lua.org/manual/5.4/manual.html#pdf-io.tmpfile)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local f = assert(io.open("/tmp/app.lock", "w"))
+f:write("locked")
+f:close()
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local path = os.tmpname()
+local f = assert(io.open(path, "w"))
+f:close()
+local g = assert(io.open("/var/lib/app/state.db", "r"))
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/\b(?:io\.open|io\.lines|os\.remove|os\.rename)\s*\(\s*["\']\/tmp\/[A-Za-z0-9_.-]+["\']/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: fixed /tmp file path",
+	title_zh: "Lua：使用固定 /tmp 文件路径",
+	message: "检测到固定 /tmp 文件路径，其他本地用户可以抢占该路径或放置符号链接。",
+	risk: "symlink-toctou",
+}

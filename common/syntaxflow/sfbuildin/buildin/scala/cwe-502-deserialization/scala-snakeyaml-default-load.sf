@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala SnakeYAML 默认构造 load"
+	title_zh: "源码匹配：Scala SnakeYAML 默认构造 load"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-snakeyaml-default-load"
+	risk: "deserialization"
+	cwe: "CWE-502"
+	desc: <<<DESC
+### 规则说明
+SnakeYAML 的 `new Yaml()` 默认允许 YAML 文档通过 `!!` 标签实例化任意类。对不可信 YAML 调用 `load` 可触发反序列化 gadget。
+
+### 风险类型
+deserialization
+
+### 影响
+攻击者可以执行任意代码、读取文件或修改应用状态。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `new Yaml()`（可带包名）后直接链式调用 `load(`。常量 YAML 参数不会命中；使用 `SafeConstructor`、`Constructor` 白名单或 `TagInspector` 的写法也不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `new Yaml(new SafeConstructor())`，或显式设置 `LoaderOptions` 与 `TagInspector` 白名单。
+只解析简单 Map/List 时使用安全构造器。
+不要解析不可信来源的 YAML。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502: Deserialization of Untrusted Data](https://cwe.mitre.org/data/definitions/502.html)
+[SnakeYAML SafeConstructor](https://bitbucket.org/snakeyaml/snakeyaml/wiki/Documentation)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import org.yaml.snakeyaml.Yaml
+
+object Bad {
+  def parse(data: String) = {
+    val value = new Yaml().load(data)
+    value
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import org.yaml.snakeyaml.Yaml
+
+object Ok {
+  def parse(data: String) = {
+    val value = new Yaml().load("fixed: true")
+    value
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:org\.yaml\.snakeyaml\.)?Yaml\s*\(\s*\)\s*\.\s*load\s*\(\s*[A-Za-z_][\w.]*\s*\)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "SnakeYAML 默认构造解析",
+	title_zh: "SnakeYAML 默认构造解析",
+	message: "new Yaml().load 使用默认构造，可实例化任意类型。",
+	risk: "deserialization",
+}

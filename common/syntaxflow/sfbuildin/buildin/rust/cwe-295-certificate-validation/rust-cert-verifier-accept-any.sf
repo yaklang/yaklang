@@ -1,0 +1,89 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：rustls 自定义校验器接受任意证书"
+	title_zh: "源码匹配：rustls 自定义校验器接受任意证书"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-cert-verifier-accept-any"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+检测到 `ServerCertVerifier` 实现中的 `verify_server_cert` 直接返回
+`Ok(ServerCertVerified::assertion())`。这等于告诉 rustls 任意服务端证书
+都有效，证书链、主机名和有效期校验全部失效。
+
+### 风险类型
+certificate-validation
+
+### 影响
+中间人可以使用自签名证书解密、篡改 HTTPS 流量，窃取凭据和会话；客户端
+无法区分真实服务端和攻击者。
+
+### 检测方式
+源码正则要求 `impl ServerCertVerifier for ...` 中出现
+`fn verify_server_cert`，并在其后返回 `ServerCertVerified::assertion()`。
+校验失败返回 `Err(...)` 或调用 `WebPkiServerVerifier` 的实现不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+删除自定义的“全部接受”校验器，使用 `WebPkiServerVerifier` 和
+`RootCertStore` 完成标准校验。测试环境需要信任自签名证书时，把该证书
+加入根证书库，而不是跳过校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[rustls ServerCertVerifier](https://docs.rs/rustls/latest/rustls/client/danger/trait.ServerCertVerifier.html)
+REFERENCE
+	alert_min: 1
+	"file://accept_any.rs": <<<POS
+use rustls::client::danger::{ServerCertVerified, ServerCertVerifier};
+use rustls::{Certificate, Error, ServerName};
+
+struct AcceptAny;
+
+impl ServerCertVerifier for AcceptAny {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &Certificate,
+        _intermediates: &[Certificate],
+        _server_name: &ServerName,
+        _scts: &mut dyn Iterator<Item = &[u8]>,
+        _ocsp_response: &[u8],
+        _now: std::time::SystemTime,
+    ) -> Result<ServerCertVerified, Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+}
+POS
+	"safefile://accept_any_safe.rs": <<<NEG
+use rustls::client::danger::{ServerCertVerified, ServerCertVerifier};
+use rustls::{Certificate, Error, ServerName};
+
+struct RejectInvalid;
+
+impl ServerCertVerifier for RejectInvalid {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &Certificate,
+        _intermediates: &[Certificate],
+        _server_name: &ServerName,
+        _scts: &mut dyn Iterator<Item = &[u8]>,
+        _ocsp_response: &[u8],
+        _now: std::time::SystemTime,
+    ) -> Result<ServerCertVerified, Error> {
+        Err(Error::General("certificate rejected".into()))
+    }
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?s)\bimpl\s+(?:rustls::client::danger::)?ServerCertVerifier\s+for\s+\w+[\s\S]{0,500}?fn\s+verify_server_cert\b[\s\S]{0,800}?Ok\s*\(\s*ServerCertVerified::assertion\s*\(\s*\)\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: rustls verifier accepts any certificate",
+	title_zh: "Rust：rustls 校验器接受任意证书",
+	message: "检测到 verify_server_cert 直接返回 assertion()，证书校验被绕过。",
+	risk: "certificate-validation",
+}

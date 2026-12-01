@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ malloc 使用指针的 sizeof"
+	title_zh: "源码匹配：C++ malloc 使用指针的 sizeof"
+	type: audit
+	level: "low"
+	rule_id: "cpp-malloc-sizeof-pointer"
+	risk: "buffer-overflow"
+	cwe: "CWE-131"
+	desc: <<<DESC
+### 规则说明
+检测到 `malloc(sizeof(标识符))`，其中 `sizeof` 的实参是裸标识符。若该标识符是指针变量，`sizeof` 只返回指针宽度（4 或 8 字节），而不是指针指向对象的完整大小，分配结果会明显不足。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+调用方按完整结构体或数组写入时，会越过实际分配的小块，破坏堆元数据和相邻对象。即使只写入一个字段，也可能因为结构体尾部字段越界而损坏内存。
+
+### 检测方式
+源码模式正则匹配 `malloc(sizeof(小写标识符))`。`sizeof(*ptr)`、`sizeof(Type)` 和 `sizeof(struct Type)` 不会命中。规则无法从文本判断标识符是否为指针，因此是审计项，需要结合声明确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+对指针使用解引用后的 `sizeof`，或直接使用类型名：
+
+```cpp
+Node* node = static_cast<Node*>(malloc(sizeof(*node)));
+Node* other = static_cast<Node*>(malloc(sizeof(Node)));
+```
+
+C++ 优先使用 `new` 或容器，由编译器计算对象大小：
+
+```cpp
+auto node = std::make_unique<Node>();
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-131](https://cwe.mitre.org/data/definitions/131.html)
+[sizeof operator](https://en.cppreference.com/w/cpp/language/sizeof)
+REFERENCE
+	alert_num: 1
+	"file://malloc_sizeof_pointer.cpp": <<<POS
+#include <cstdlib>
+
+struct Node { int value; Node* next; };
+
+Node* make_node(Node* prototype) {
+    return static_cast<Node*>(malloc(sizeof(prototype)));
+}
+POS
+	"safefile://malloc_sizeof_type_safe.cpp": <<<NEG
+#include <cstdlib>
+
+struct Node { int value; Node* next; };
+
+Node* make_node(Node* prototype) {
+    Node* from_value = static_cast<Node*>(malloc(sizeof(*prototype)));
+    Node* from_type = static_cast<Node*>(malloc(sizeof(Node)));
+    (void)from_type;
+    return from_value;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bmalloc\s*\(\s*sizeof\s*\(\s*[a-z_]\w*\s*\)\s*\)/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: malloc uses sizeof a pointer variable",
+	title_zh: "C++：malloc 使用指针变量的 sizeof",
+	message: "检测到 malloc(sizeof(variable))，若变量是指针会分配不足，请改用 sizeof(*ptr) 或 sizeof(Type)。",
+	risk: "buffer-overflow",
+}

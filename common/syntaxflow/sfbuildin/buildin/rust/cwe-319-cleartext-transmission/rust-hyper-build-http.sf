@@ -1,0 +1,57 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：hyper 客户端使用明文 HTTP"
+	title_zh: "源码匹配：hyper 客户端使用明文 HTTP"
+	type: audit
+	level: "low"
+	rule_id: "rust-hyper-build-http"
+	risk: "cleartext-transmission"
+	cwe: "CWE-319"
+	desc: <<<DESC
+### 规则说明
+检测到 `hyper::Client::builder().build_http()` 构造明文 HTTP 客户端。
+`build_http` 不使用 TLS 连接器，所有请求和响应都以明文经过网络。
+
+### 风险类型
+cleartext-transmission
+
+### 影响
+网络中的攻击者可以读取或修改请求内容、窃取 Authorization 头和 Cookie，
+也可以注入恶意响应。
+
+### 检测方式
+源码正则匹配同一构建链上的 `hyper::Client::builder()` 和 `build_http`。
+使用 `build(https_connector)` 或 `hyper-rustls` 连接器时不会命中；这是
+一条审计规则，需要结合实际网络边界确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 `hyper-rustls` 或 `hyper-tls` 提供的 HTTPS 连接器，并保留证书校验。
+只有本机回环通信才考虑明文 HTTP。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-319](https://cwe.mitre.org/data/definitions/319.html)
+[hyper Client](https://docs.rs/hyper/latest/hyper/client/struct.Client.html)
+REFERENCE
+	alert_min: 1
+	"file://hyper_http.rs": <<<POS
+fn client() -> hyper::Client<hyper::client::HttpConnector> {
+    hyper::Client::builder().build_http::<hyper::Body>()
+}
+POS
+	"safefile://hyper_http_safe.rs": <<<NEG
+fn client(connector: hyper_tls::HttpsConnector<hyper::client::HttpConnector>) -> hyper::Client<hyper_tls::HttpsConnector<hyper::client::HttpConnector>> {
+    hyper::Client::builder().build(connector)
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?s)\bhyper\s*::\s*Client\s*::\s*builder\s*\(\s*\)[\s\S]{0,300}?build_http\s*(?:::\s*<[^>\n]+>)?\s*\(/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: hyper plaintext HTTP client",
+	title_zh: "Rust：hyper 明文 HTTP 客户端",
+	message: "检测到 hyper build_http 构造明文客户端，请确认是否需要 HTTPS。",
+	risk: "cleartext-transmission",
+}
