@@ -71,6 +71,25 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) (InspectionEvent, 
 	if exists {
 		flow = e.flows[key]
 	}
+	if flow == nil && len(e.flows) >= e.maxFlows && !e.nextUDPExpiry.IsZero() && now.After(e.nextUDPExpiry) {
+		e.flowsMu.Unlock()
+		e.cleanupUDPFlows(now)
+		e.flowsMu.Lock()
+		if key, exists = e.udpIndex[tuple]; exists {
+			flow = e.flows[key]
+		}
+	}
+	if flow == nil && len(e.flows) >= e.maxFlows && len(e.udpIndex) > max(1, e.maxFlows/2) {
+		e.flowsMu.Unlock()
+		if e.evictOneUnestablishedUDP() {
+			e.flowsMu.Lock()
+			if key, exists = e.udpIndex[tuple]; exists {
+				flow = e.flows[key]
+			}
+		} else {
+			e.flowsMu.Lock()
+		}
+	}
 	if flow == nil {
 		if len(e.flows) >= e.maxFlows {
 			e.flowsMu.Unlock()
@@ -94,6 +113,16 @@ func (e *StatefulEngine) attachUDPFlow(event InspectionEvent) (InspectionEvent, 
 		}
 		e.flows[key] = flow
 		e.udpIndex[tuple] = key
+		e.udpOrder = append(e.udpOrder, key)
+		if len(e.udpOrder) > e.maxFlows*2 {
+			compacted := e.udpOrder[:0]
+			for _, candidate := range e.udpOrder {
+				if _, ok := e.flows[candidate]; ok {
+					compacted = append(compacted, candidate)
+				}
+			}
+			e.udpOrder = compacted
+		}
 	}
 	if now.After(flow.lastSeen) {
 		flow.lastSeen = now
@@ -188,4 +217,51 @@ func (e *StatefulEngine) cleanupUDPFlows(now time.Time) {
 			_, _ = e.store.DeleteFlow(key)
 		}
 	}
+}
+
+// evictOneUnestablishedUDP retires the oldest single-direction (unestablished)
+// UDP pseudo-flow when the flow table reaches MaxFlows, preventing high-rate
+// UDP scan floods from starving new TCP/UDP sessions.
+func (e *StatefulEngine) evictOneUnestablishedUDP() bool {
+	for attempts := 0; attempts < 16; attempts++ {
+		e.flowsMu.Lock()
+		var victimKey FlowKey
+		var victim *flowRuntime
+		for len(e.udpOrder) > 0 {
+			candidateKey := e.udpOrder[0]
+			e.udpOrder = e.udpOrder[1:]
+			if f := e.flows[candidateKey]; f != nil {
+				victimKey = candidateKey
+				victim = f
+				break
+			}
+		}
+		e.flowsMu.Unlock()
+		if victim == nil {
+			return false
+		}
+		victim.mu.Lock()
+		e.flowsMu.Lock()
+		retire := e.flows[victimKey] == victim && victim.transport == uint8(layers.IPProtocolUDP) && !victim.established && !victim.closed
+		var snapshot FlowSnapshot
+		if retire {
+			victim.closed = true
+			snapshot = victim.snapshot
+			delete(e.flows, victimKey)
+			if e.udpIndex[victim.udpTuple] == victimKey {
+				delete(e.udpIndex, victim.udpTuple)
+			}
+		} else if e.flows[victimKey] == victim && victim.transport == uint8(layers.IPProtocolUDP) && !victim.closed {
+			e.udpOrder = append(e.udpOrder, victimKey)
+		}
+		e.flowsMu.Unlock()
+		victim.mu.Unlock()
+		if retire {
+			if stateKey, err := stateFlowKey(e.epoch, snapshot); err == nil {
+				_, _ = e.store.DeleteFlow(stateKey)
+			}
+			return true
+		}
+	}
+	return false
 }

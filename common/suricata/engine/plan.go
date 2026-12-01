@@ -26,6 +26,7 @@ type CompiledRulePlan struct {
 	isHTTP        bool
 	isHTTP2       bool
 	isTLS         bool
+	isDNS         bool
 	usesDCERPC    bool
 	acceptsPacket bool
 	acceptsStream bool
@@ -102,6 +103,7 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 		plan.isHTTP = r.Protocol == "http" || r.Protocol == "http1" || (isTCPProto && !usesSSH && usesHTTP)
 		plan.isHTTP2 = r.Protocol == "http2" || (r.ContentRuleConfig != nil && r.ContentRuleConfig.HTTP2Config != nil)
 		plan.isTLS = r.Protocol == "tls" || (isTCPProto && !usesSSH && !usesHTTP && usesTLS)
+		plan.isDNS = r.Protocol == "dns"
 		plan.usesDCERPC = rule.UsesDCERPC(r)
 	}
 	plan.acceptsPacket = plan.acceptsView(ViewNormalizedPacket)

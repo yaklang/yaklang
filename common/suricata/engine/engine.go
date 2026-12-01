@@ -56,8 +56,10 @@ type Stats struct {
 }
 
 type ruleSnapshot struct {
-	plans     []*CompiledRulePlan
-	prefilter *enginePrefilter
+	plans        []*CompiledRulePlan
+	prefilter    *enginePrefilter
+	hasHTTPPlans bool
+	hasDNSPlans  bool
 }
 
 type StatefulEngine struct {
@@ -84,6 +86,7 @@ type StatefulEngine struct {
 	captureOption  pcaputil.CaptureOption
 
 	udpIndex      map[udpTupleKey]FlowKey
+	udpOrder      []FlowKey
 	udpGeneration atomic.Uint64
 	udpTimeout    time.Duration
 	nextUDPExpiry time.Time // protected by flowsMu
@@ -106,6 +109,7 @@ type StatefulEngine struct {
 func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapshot, error) {
 	identities := make(map[[2]int]struct{}, len(rules))
 	plans := make([]*CompiledRulePlan, 0, len(rules))
+	var hasHTTPPlans, hasDNSPlans bool
 	for index, current := range rules {
 		if current == nil || current.Sid <= 0 {
 			return nil, fmt.Errorf("stateful rule requires a positive sid")
@@ -120,6 +124,12 @@ func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapsh
 			return nil, fmt.Errorf("compile stateful rule sid=%d: %w", current.Sid, err)
 		}
 		plan.Index = uint64(index + 1)
+		if plan.isHTTP {
+			hasHTTPPlans = true
+		}
+		if plan.isDNS {
+			hasDNSPlans = true
+		}
 		plans = append(plans, plan)
 	}
 	var pf *enginePrefilter
@@ -127,8 +137,10 @@ func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapsh
 		pf = buildEnginePrefilter(plans)
 	}
 	return &ruleSnapshot{
-		plans:     plans,
-		prefilter: pf,
+		plans:        plans,
+		prefilter:    pf,
+		hasHTTPPlans: hasHTTPPlans,
+		hasDNSPlans:  hasDNSPlans,
 	}, nil
 }
 
@@ -235,7 +247,9 @@ func (e *StatefulEngine) Handle(event InspectionEvent) Result {
 		e.flow(event.Flow.Key, true)
 		return Result{}
 	case ViewFlowClosed:
-		return e.closeFlow(event)
+		result := e.closeFlow(event)
+		e.dispatchCallbacks(result)
+		return result
 	case ViewNormalizedPacket:
 		e.packetEvents.Add(1)
 		event, flowCapacityExceeded = e.attachUDPFlow(event)
@@ -287,6 +301,7 @@ func (e *StatefulEngine) Close() error {
 	e.flowsMu.Lock()
 	e.flows = make(map[FlowKey]*flowRuntime)
 	e.udpIndex = make(map[udpTupleKey]FlowKey)
+	e.udpOrder = nil
 	e.flowsMu.Unlock()
 	return e.store.Close()
 }
@@ -333,11 +348,24 @@ func (e *StatefulEngine) flow(key FlowKey, create bool) *flowRuntime {
 		return nil
 	}
 	e.flowsMu.Lock()
-	defer e.flowsMu.Unlock()
 	if _, closed := e.tombstones[key]; closed {
+		e.flowsMu.Unlock()
 		return nil
 	}
 	flow := e.flows[key]
+	if flow == nil && create && len(e.flows) >= e.maxFlows && len(e.udpIndex) > 0 {
+		e.flowsMu.Unlock()
+		if e.evictOneUnestablishedUDP() {
+			e.flowsMu.Lock()
+			if _, closed := e.tombstones[key]; closed {
+				e.flowsMu.Unlock()
+				return nil
+			}
+			flow = e.flows[key]
+		} else {
+			e.flowsMu.Lock()
+		}
+	}
 	if flow == nil && create && len(e.flows) < e.maxFlows {
 		flow = &flowRuntime{
 			streamCursor: make(map[ruleDirection]int),
@@ -345,16 +373,21 @@ func (e *StatefulEngine) flow(key FlowKey, create bool) *flowRuntime {
 		}
 		e.flows[key] = flow
 	}
+	e.flowsMu.Unlock()
 	return flow
 }
 
 func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
+	var result Result
 	e.flowsMu.Lock()
 	flow := e.flows[event.Flow.Key]
 	e.flowsMu.Unlock()
 	if flow != nil {
 		flow.mu.Lock()
 		defer flow.mu.Unlock()
+		if !flow.closed && !flow.incomplete && !event.Flow.PendingGaps {
+			e.flushCloseDelimitedHTTP(flow, event, &result)
+		}
 		flow.closed = true
 		flow.incomplete = event.Flow.PendingGaps
 	}
@@ -376,7 +409,7 @@ func (e *StatefulEngine) closeFlow(event InspectionEvent) Result {
 	if key, err := stateFlowKey(e.epoch, event.Flow); err == nil {
 		_, _ = e.store.DeleteFlow(key)
 	}
-	return Result{}
+	return result
 }
 
 func (e *StatefulEngine) releaseFlowStream(flow *flowRuntime, direction int) {
@@ -391,9 +424,191 @@ func (e *StatefulEngine) releaseFlowStream(flow *flowRuntime, direction int) {
 	e.flowsMu.Unlock()
 }
 
+// compactConsumedHTTPStream slides unconsumed trailing bytes to index 0 when a
+// long-lived keep-alive HTTP connection approaches MaxStreamBytes or the
+// global stream budget.
+func (e *StatefulEngine) compactConsumedHTTPStream(flow *flowRuntime, direction int) {
+	consumed := flow.httpNextOffset[direction]
+	if consumed <= 0 || direction < 0 || direction > 1 {
+		return
+	}
+	buf := flow.stream[direction]
+	if consumed >= len(buf) {
+		flow.stream[direction] = nil
+	} else {
+		remaining := len(buf) - consumed
+		copy(buf[:remaining], buf[consumed:])
+		flow.stream[direction] = buf[:remaining]
+	}
+	flow.httpNextOffset[direction] = 0
+	if flow.dnsNextOffset[direction] > 0 {
+		flow.dnsNextOffset[direction] = max(0, flow.dnsNextOffset[direction]-consumed)
+	}
+	flow.tcpLiterals[direction] = tcpLiteralCandidates{}
+	for k, cur := range flow.streamCursor {
+		if k.direction == direction {
+			flow.streamCursor[k] = max(0, cur-consumed)
+		}
+	}
+	e.flowsMu.Lock()
+	e.streamBytes -= int64(consumed)
+	if e.streamBytes < 0 {
+		e.streamBytes = 0
+	}
+	e.flowsMu.Unlock()
+}
+
 type httpStreamMessage struct {
-	offset  int
-	payload []byte
+	offset       int
+	payload      []byte
+	headResponse bool
+}
+
+type dnsStreamMessage struct {
+	offset   int
+	wire     []byte
+	provider *match.DNSBufferProvider
+}
+
+func extractHTTPMessages(flow *flowRuntime, direction int, fullStreamPayload []byte, eof bool) (messages []httpStreamMessage, nextOffset int, hasTrailing bool, looksLike bool) {
+	httpStart := flow.httpNextOffset[direction]
+	hasTrailing = httpStart < len(fullStreamPayload)
+	nextOffset = httpStart
+	for nextOffset < len(fullStreamPayload) {
+		remaining := fullStreamPayload[nextOffset:]
+		if !match.LooksLikeHTTP(remaining) {
+			break
+		}
+		looksLike = true
+		headExpected := len(flow.httpPendingHead[direction]) > 0 && flow.httpPendingHead[direction][0]
+		length, complete, isResp, isHeadReq, isInterimResp := match.HTTPMessageFraming(remaining, headExpected, eof)
+		if !complete || length <= 0 || nextOffset+length > len(fullStreamPayload) {
+			break
+		}
+		if !isResp {
+			peer := 1 - direction
+			if len(flow.httpPendingHead[peer]) < 64 {
+				flow.httpPendingHead[peer] = append(flow.httpPendingHead[peer], isHeadReq)
+			}
+		} else if !isInterimResp && len(flow.httpPendingHead[direction]) > 0 {
+			flow.httpPendingHead[direction] = flow.httpPendingHead[direction][1:]
+		}
+		messages = append(messages, httpStreamMessage{
+			offset:       nextOffset,
+			payload:      fullStreamPayload[nextOffset : nextOffset+length],
+			headResponse: isResp && headExpected,
+		})
+		nextOffset += length
+	}
+	return messages, nextOffset, hasTrailing, looksLike
+}
+
+func (e *StatefulEngine) flushCloseDelimitedHTTP(flow *flowRuntime, closeEvent InspectionEvent, result *Result) {
+	e.snapshotMu.RLock()
+	defer e.snapshotMu.RUnlock()
+	snap := e.snapshot
+	if snap == nil || !snap.hasHTTPPlans || len(snap.plans) == 0 {
+		return
+	}
+	plans := snap.plans
+	prefilter := snap.prefilter
+	if prefilter != nil && !prefilter.streamHTTP.hasPlans {
+		return
+	}
+	for dir := 0; dir < 2; dir++ {
+		if flow.streamOverflow[dir] || flow.lastStreamPacket[dir] == nil {
+			continue
+		}
+		fullStream := flow.stream[dir]
+		if flow.httpNextOffset[dir] >= len(fullStream) {
+			continue
+		}
+		messages, nextOffset, _, _ := extractHTTPMessages(flow, dir, fullStream, true)
+		if len(messages) == 0 {
+			continue
+		}
+		pkt := flow.lastStreamPacket[dir]
+		headerMeta := extractPacketHeaderMeta(pkt)
+		synth := InspectionEvent{
+			View:       ViewStream,
+			Timestamp:  flow.lastStreamTime[dir],
+			Flow:       closeEvent.Flow,
+			Direction:  dir,
+			Packet:     pkt,
+			PacketData: flow.lastStreamData[dir],
+			References: flow.lastStreamRefs[dir],
+		}
+		if synth.Timestamp.IsZero() {
+			synth.Timestamp = closeEvent.Timestamp
+		}
+		for _, msg := range messages {
+			var sharedHTTP *match.HTTPBufferProvider
+			if prefilter != nil {
+				collector := prefilter.acquireCollector()
+				sharedHTTP = prefilter.collectHTTPStreamCandidates(collector, pkt, headerMeta, msg.payload, msg.headResponse)
+				candidates := collector.sorted()
+				e.candidatesEvaluated.Add(uint64(len(candidates)))
+				if prefilter.streamHTTP.planCount > len(candidates) {
+					e.rulesSkipped.Add(uint64(prefilter.streamHTTP.planCount - len(candidates)))
+				}
+				for _, idx := range candidates {
+					e.evalHTTPPlan(plans[idx], idx, synth, flow, msg.payload, headerMeta, sharedHTTP, result)
+				}
+				if sharedHTTP != nil && sharedHTTP.WasDecompressed() {
+					e.decompressedHTTPBodies.Add(1)
+				}
+				prefilter.releaseCollector(collector)
+			} else {
+				sharedHTTP = match.ParseHTTPStreamFramed(pkt, msg.payload, msg.headResponse)
+				for idx, plan := range plans {
+					if !plan.isHTTP {
+						continue
+					}
+					e.candidatesEvaluated.Add(1)
+					e.evalHTTPPlan(plan, idx, synth, flow, msg.payload, headerMeta, sharedHTTP, result)
+				}
+			}
+		}
+		flow.httpNextOffset[dir] = nextOffset
+	}
+}
+
+func (e *StatefulEngine) evalHTTPPlan(plan *CompiledRulePlan, index int, event InspectionEvent, flow *flowRuntime, payload []byte, headerMeta packetHeaderMeta, sharedHTTP *match.HTTPBufferProvider, result *Result) {
+	if !plan.isHTTP || !plan.acceptsStream {
+		return
+	}
+	if !matchFlow(plan.Flow, flow, event.Direction) {
+		return
+	}
+	if headerMeta.hasAddr && !matchRuleHeaderFast(plan.Rule, headerMeta) {
+		return
+	}
+	if len(plan.StreamSize) > 0 && !plan.matchStreamSize(flow, false) {
+		return
+	}
+	matched, _, err := plan.matchWithShared(event, flow, payload, sharedHTTP, nil, nil)
+	if err != nil {
+		e.diagnostic(result, event, plan.Rule, "match-error", err.Error())
+		return
+	}
+	if !matched {
+		return
+	}
+	stateResult, err := e.applyState(plan, event)
+	if err != nil {
+		e.diagnostic(result, event, plan.Rule, "state-error", err.Error())
+		return
+	}
+	if !stateResult.qualified {
+		return
+	}
+	if !stateResult.emit || plan.NoAlert {
+		e.suppressed.Add(1)
+		return
+	}
+	alert := buildAlert(plan.Rule, event)
+	result.Alerts = append(result.Alerts, alert)
+	e.alerts.Add(1)
 }
 
 func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded bool) Result {
@@ -448,6 +663,9 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			if flow.streamOverflow[event.Direction] {
 				return result
 			}
+			if len(flow.stream[event.Direction])+len(event.Payload) > e.maxStreamBytes && flow.httpNextOffset[event.Direction] > 0 {
+				e.compactConsumedHTTPStream(flow, event.Direction)
+			}
 			if len(flow.stream[event.Direction])+len(event.Payload) > e.maxStreamBytes {
 				flow.streamOverflow[event.Direction] = true
 				e.releaseFlowStream(flow, event.Direction)
@@ -455,6 +673,11 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 				return result
 			}
 			e.flowsMu.Lock()
+			if e.streamBytes+int64(len(event.Payload)) > e.maxTotalStreamBytes && flow.httpNextOffset[event.Direction] > 0 {
+				e.flowsMu.Unlock()
+				e.compactConsumedHTTPStream(flow, event.Direction)
+				e.flowsMu.Lock()
+			}
 			if e.streamBytes+int64(len(event.Payload)) > e.maxTotalStreamBytes {
 				e.flowsMu.Unlock()
 				flow.streamOverflow[event.Direction] = true
@@ -465,41 +688,12 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			e.streamBytes += int64(len(event.Payload))
 			e.flowsMu.Unlock()
 			flow.stream[event.Direction] = append(flow.stream[event.Direction], event.Payload...)
-		}
-	}
-
-	httpOffset := 0
-	var httpPayload []byte
-	var fullStreamPayload []byte
-	var httpMessages []httpStreamMessage
-	var httpHasTrailing bool
-	var httpLooksLike bool
-	nextHTTPOffset := 0
-	if event.View == ViewStream && flow != nil {
-		fullStreamPayload = flow.stream[event.Direction]
-		httpStart := flow.httpNextOffset[event.Direction]
-		httpHasTrailing = httpStart < len(fullStreamPayload)
-		nextHTTPOffset = httpStart
-		for nextHTTPOffset < len(fullStreamPayload) {
-			remaining := fullStreamPayload[nextHTTPOffset:]
-			if !match.LooksLikeHTTP(remaining) {
-				break
+			if event.Packet != nil {
+				flow.lastStreamPacket[event.Direction] = event.Packet
+				flow.lastStreamData[event.Direction] = event.PacketData
+				flow.lastStreamTime[event.Direction] = event.Timestamp
+				flow.lastStreamRefs[event.Direction] = event.References
 			}
-			httpLooksLike = true
-			length, complete := match.HTTPMessageLength(remaining)
-			if !complete || length <= 0 || nextHTTPOffset+length > len(fullStreamPayload) {
-				break
-			}
-			httpMessages = append(httpMessages, httpStreamMessage{
-				offset:  nextHTTPOffset,
-				payload: fullStreamPayload[nextHTTPOffset : nextHTTPOffset+length],
-			})
-			nextHTTPOffset += length
-		}
-		httpOffset = httpStart
-		if len(httpMessages) > 0 {
-			httpOffset = httpMessages[0].offset
-			httpPayload = httpMessages[0].payload
 		}
 	}
 
@@ -511,6 +705,66 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 	}
 	plans := snap.plans
 	prefilter := snap.prefilter
+
+	httpOffset := 0
+	var httpPayload []byte
+	var httpHeadResponse bool
+	var fullStreamPayload []byte
+	var httpMessages []httpStreamMessage
+	var httpHasTrailing bool
+	var httpLooksLike bool
+	nextHTTPOffset := 0
+	var dnsMessages []dnsStreamMessage
+	var dnsPayload []byte
+	var sharedDNS *match.DNSBufferProvider
+	nextDNSOffset := 0
+	if event.View == ViewStream && flow != nil {
+		fullStreamPayload = flow.stream[event.Direction]
+		httpStart := flow.httpNextOffset[event.Direction]
+		httpOffset = httpStart
+		if snap.hasHTTPPlans {
+			httpMessages, nextHTTPOffset, httpHasTrailing, httpLooksLike = extractHTTPMessages(flow, event.Direction, fullStreamPayload, false)
+			if len(httpMessages) > 0 {
+				httpOffset = httpMessages[0].offset
+				httpPayload = httpMessages[0].payload
+				httpHeadResponse = httpMessages[0].headResponse
+			}
+		} else {
+			httpHasTrailing = httpStart < len(fullStreamPayload)
+		}
+		if snap.hasDNSPlans && flow.dnsNextOffset[event.Direction] >= 0 {
+			nextDNSOffset = flow.dnsNextOffset[event.Direction]
+			for nextDNSOffset < len(fullStreamPayload) {
+				msgLen, wire, complete, invalid := match.TCPDNSMessageFraming(fullStreamPayload[nextDNSOffset:])
+				if invalid {
+					if nextDNSOffset == 0 {
+						flow.dnsNextOffset[event.Direction] = -1
+					}
+					break
+				}
+				if !complete || msgLen <= 0 {
+					break
+				}
+				provider := match.ParseTCPDNSMessage(wire)
+				if provider == nil {
+					if nextDNSOffset == 0 {
+						flow.dnsNextOffset[event.Direction] = -1
+					}
+					break
+				}
+				dnsMessages = append(dnsMessages, dnsStreamMessage{
+					offset:   nextDNSOffset,
+					wire:     wire,
+					provider: provider,
+				})
+				nextDNSOffset += msgLen
+			}
+			if len(dnsMessages) > 0 {
+				dnsPayload = dnsMessages[0].wire
+				sharedDNS = dnsMessages[0].provider
+			}
+		}
+	}
 
 	var sharedHTTP *match.HTTPBufferProvider
 	var sharedTLS *match.TLSBufferProvider
@@ -556,6 +810,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		cursor := 0
 		isHTTP := plan.isHTTP
 		isTLS := plan.isTLS
+		isDNS := plan.isDNS
 		if event.View == ViewStream && flow != nil && isTLS && flow.tlsMatched[streamKey] {
 			// TLS buffers are handshake-scoped. Once a rule matched a
 			// direction, later stream frames repeat the same certificate or
@@ -563,13 +818,19 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			return
 		}
 		if event.View == ViewStream && flow != nil {
-			if isHTTP {
+			switch {
+			case isHTTP:
 				cursor = httpOffset
 				streamPayload = httpPayload
 				if len(streamPayload) == 0 {
 					return
 				}
-			} else {
+			case isDNS:
+				streamPayload = dnsPayload
+				if len(streamPayload) == 0 {
+					return
+				}
+			default:
 				cursor = flow.streamCursor[streamKey]
 				streamPayload = fullStreamPayload
 				flow.streamCursor[streamKey] = len(streamPayload)
@@ -583,7 +844,11 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		if isTLS {
 			planTLS = sharedTLS
 		}
-		matched, evidenceEnd, err := plan.matchWithShared(event, flow, streamPayload, planHTTP, planTLS)
+		var planDNS *match.DNSBufferProvider
+		if isDNS {
+			planDNS = sharedDNS
+		}
+		matched, evidenceEnd, err := plan.matchWithShared(event, flow, streamPayload, planHTTP, planTLS, planDNS)
 		if err != nil {
 			e.diagnostic(&result, event, plan.Rule, "match-error", err.Error())
 			return
@@ -591,7 +856,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		if !matched {
 			return
 		}
-		if event.View == ViewStream && !isHTTP && !isTLS && evidenceEnd <= cursor {
+		if event.View == ViewStream && !isHTTP && !isTLS && !isDNS && evidenceEnd <= cursor {
 			return
 		}
 		var packetMetadata *gopacket.PacketMetadata
@@ -645,7 +910,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		collector := prefilter.acquireCollector()
 		if event.View == ViewStream {
 			var httpFastFailed, tlsFastFailed bool
-			sharedHTTP, sharedTLS, headerMeta, httpFastFailed, tlsFastFailed = prefilter.collectStreamCandidates(collector, event.Packet, flow, event.Direction, fullStreamPayload, httpPayload, httpHasTrailing, httpLooksLike)
+			sharedHTTP, sharedTLS, headerMeta, httpFastFailed, tlsFastFailed = prefilter.collectStreamCandidates(collector, event.Packet, flow, event.Direction, fullStreamPayload, httpPayload, httpHeadResponse, httpHasTrailing, httpLooksLike, sharedDNS)
 			if httpFastFailed {
 				e.streamFastFailHTTP.Add(1)
 			}
@@ -668,6 +933,9 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		}
 		prefilter.releaseCollector(collector)
 	} else {
+		if event.View == ViewStream && len(httpPayload) > 0 && snap.hasHTTPPlans {
+			sharedHTTP = match.ParseHTTPStreamFramed(event.Packet, httpPayload, httpHeadResponse)
+		}
 		e.candidatesEvaluated.Add(uint64(len(plans)))
 		for index := range plans {
 			evalPlan(index)
@@ -680,12 +948,13 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 	for i := 1; i < len(httpMessages); i++ {
 		httpOffset = httpMessages[i].offset
 		httpPayload = httpMessages[i].payload
+		httpHeadResponse = httpMessages[i].headResponse
 		if prefilter != nil {
 			if !prefilter.streamHTTP.hasPlans {
 				continue
 			}
 			collector := prefilter.acquireCollector()
-			sharedHTTP = prefilter.collectHTTPStreamCandidates(collector, event.Packet, headerMeta, httpPayload)
+			sharedHTTP = prefilter.collectHTTPStreamCandidates(collector, event.Packet, headerMeta, httpPayload, httpHeadResponse)
 			candidates := collector.sorted()
 			e.candidatesEvaluated.Add(uint64(len(candidates)))
 			if prefilter.streamHTTP.planCount > len(candidates) {
@@ -699,7 +968,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			}
 			prefilter.releaseCollector(collector)
 		} else {
-			sharedHTTP = nil
+			sharedHTTP = match.ParseHTTPStreamFramed(event.Packet, httpPayload, httpHeadResponse)
 			for index, plan := range plans {
 				if !plan.isHTTP {
 					continue
@@ -710,11 +979,45 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		}
 	}
 
-	// Advance the per-direction HTTP message cursor only after every HTTP rule
-	// has seen all complete messages. Incomplete trailing bytes stay at the same
-	// offset until more stream bytes arrive.
-	if event.View == ViewStream && flow != nil && len(httpMessages) > 0 {
-		flow.httpNextOffset[event.Direction] = nextHTTPOffset
+	// Evaluate any subsequent framed DNS-over-TCP messages in the same stream event.
+	for i := 1; i < len(dnsMessages); i++ {
+		dnsPayload = dnsMessages[i].wire
+		sharedDNS = dnsMessages[i].provider
+		if prefilter != nil {
+			if !prefilter.pktDNS.hasPlans {
+				continue
+			}
+			collector := prefilter.acquireCollector()
+			prefilter.collectDNSStreamCandidates(collector, headerMeta, sharedDNS)
+			candidates := collector.sorted()
+			e.candidatesEvaluated.Add(uint64(len(candidates)))
+			if prefilter.pktDNS.planCount > len(candidates) {
+				e.rulesSkipped.Add(uint64(prefilter.pktDNS.planCount - len(candidates)))
+			}
+			for _, index := range candidates {
+				evalPlan(index)
+			}
+			prefilter.releaseCollector(collector)
+		} else {
+			for index, plan := range plans {
+				if !plan.isDNS {
+					continue
+				}
+				e.candidatesEvaluated.Add(1)
+				evalPlan(index)
+			}
+		}
+	}
+
+	// Advance the per-direction HTTP and DNS message cursors only after every
+	// rule has seen all complete messages.
+	if event.View == ViewStream && flow != nil {
+		if len(httpMessages) > 0 {
+			flow.httpNextOffset[event.Direction] = nextHTTPOffset
+		}
+		if len(dnsMessages) > 0 {
+			flow.dnsNextOffset[event.Direction] = nextDNSOffset
+		}
 	}
 	return result
 }

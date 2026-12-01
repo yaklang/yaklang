@@ -143,6 +143,12 @@ func (m *Matcher) MatchStreamEvidenceWithShared(pk gopacket.Packet, payload []by
 // and/or TLS buffer providers and optional flow-level DCE/RPC context bindings
 // bridged from pcaputil protocol dissection.
 func (m *Matcher) MatchStreamEvidenceWithDCERPC(pk gopacket.Packet, payload []byte, sharedHTTP *HTTPBufferProvider, sharedTLS *TLSBufferProvider, dcerpcBindings map[uint16]DCERPCBinding) (bool, int, error) {
+	return m.MatchStreamEvidenceWithAll(pk, payload, sharedHTTP, sharedTLS, nil, dcerpcBindings)
+}
+
+// MatchStreamEvidenceWithAll evaluates a stream rule using pre-parsed HTTP,
+// TLS, and/or DNS buffer providers and optional flow-level DCE/RPC bindings.
+func (m *Matcher) MatchStreamEvidenceWithAll(pk gopacket.Packet, payload []byte, sharedHTTP *HTTPBufferProvider, sharedTLS *TLSBufferProvider, sharedDNS *DNSBufferProvider, dcerpcBindings map[uint16]DCERPCBinding) (bool, int, error) {
 	if m == nil || m.matcher == nil || pk == nil {
 		return false, 0, nil
 	}
@@ -154,7 +160,7 @@ func (m *Matcher) MatchStreamEvidenceWithDCERPC(pk gopacket.Packet, payload []by
 	if sharedTLS != nil {
 		innerTLS = sharedTLS.inner
 	}
-	return m.matcher.matchPayloadEvidenceWithShared(pk, payload, innerHTTP, innerTLS, dcerpcBindings)
+	return m.matcher.matchPayloadEvidenceWithShared(pk, payload, innerHTTP, innerTLS, sharedDNS, dcerpcBindings)
 }
 
 // MatchPackageWithDCERPC evaluates a packet rule with optional flow-level
@@ -163,7 +169,7 @@ func (m *Matcher) MatchPackageWithDCERPC(pk gopacket.Packet, dcerpcBindings map[
 	if m == nil || m.matcher == nil || pk == nil {
 		return false, nil
 	}
-	matched, _, err := m.matcher.matchPayloadEvidenceWithShared(pk, nil, nil, nil, dcerpcBindings)
+	matched, _, err := m.matcher.matchPayloadEvidenceWithShared(pk, nil, nil, nil, nil, dcerpcBindings)
 	return matched, err
 }
 
@@ -201,6 +207,7 @@ type matchContext struct {
 	overridePayload     []byte
 	sharedHTTP          *httpProvider
 	sharedTLS           *tlsProvider
+	sharedDNS           *DNSBufferProvider
 	dns                 *layers.DNS
 	dcerpcBindings      map[uint16]DCERPCBinding
 	protocolEvidenceEnd int
@@ -272,6 +279,7 @@ func (c *matchContext) Tidy() {
 	c.overridePayload = nil
 	c.sharedHTTP = nil
 	c.sharedTLS = nil
+	c.sharedDNS = nil
 	c.dns = nil
 	c.dcerpcBindings = nil
 	c.protocolEvidenceEnd = 0
@@ -330,10 +338,10 @@ func (c *matchContext) MatchPayload(pk gopacket.Packet, payload []byte) (bool, e
 }
 
 func (c *matchContext) MatchPayloadEvidence(pk gopacket.Packet, payload []byte) (bool, int, error) {
-	return c.matchPayloadEvidenceWithShared(pk, payload, nil, nil, nil)
+	return c.matchPayloadEvidenceWithShared(pk, payload, nil, nil, nil, nil)
 }
 
-func (c *matchContext) matchPayloadEvidenceWithShared(pk gopacket.Packet, payload []byte, sharedHTTP *httpProvider, sharedTLS *tlsProvider, dcerpcBindings map[uint16]DCERPCBinding) (bool, int, error) {
+func (c *matchContext) matchPayloadEvidenceWithShared(pk gopacket.Packet, payload []byte, sharedHTTP *httpProvider, sharedTLS *tlsProvider, sharedDNS *DNSBufferProvider, dcerpcBindings map[uint16]DCERPCBinding) (bool, int, error) {
 	c.lock.Lock()
 	c.Tidy()
 	defer c.lock.Unlock()
@@ -341,6 +349,7 @@ func (c *matchContext) matchPayloadEvidenceWithShared(pk gopacket.Packet, payloa
 	c.overridePayload = payload
 	c.sharedHTTP = sharedHTTP
 	c.sharedTLS = sharedTLS
+	c.sharedDNS = sharedDNS
 	c.dcerpcBindings = dcerpcBindings
 	if err := c.match(); err != nil {
 		return false, 0, fmt.Errorf("match failed: %w", err)
