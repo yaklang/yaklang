@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 	"github.com/yaklang/yaklang/common/suricata/match"
@@ -36,6 +37,7 @@ type flowRuntime struct {
 	stream          [2][]byte
 	streamOverflow  [2]bool
 	streamCursor    map[ruleDirection]int
+	packetMatches   [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
 	tlsMatched      map[ruleDirection]bool
 	httpNextOffset  [2]int
 	dcerpcBindings  map[uint16]match.DCERPCBinding

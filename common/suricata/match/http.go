@@ -23,6 +23,7 @@ import (
 	"github.com/yaklang/yaklang/common/pcapx"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
@@ -177,9 +178,17 @@ func (p *HTTPBufferProvider) WasDecompressed() bool {
 	return p != nil && p.inner != nil && p.inner.decompressed
 }
 
-// LooksLikeHTTP performs a cheap O(1) prefix check to fast-fail non-HTTP
+// LooksLikeHTTP performs a bounded prefix check to fast-fail non-HTTP
 // stream payloads before running any HTTP parser or HTTP rule bucket.
 func LooksLikeHTTP(payload []byte) bool {
+	if hasCommonHTTPPrefix(payload) {
+		return true
+	}
+	_, ok := httpStartLine(payload[:min(len(payload), 4096)])
+	return ok
+}
+
+func hasCommonHTTPPrefix(payload []byte) bool {
 	if len(payload) < 4 {
 		return false
 	}
@@ -217,16 +226,7 @@ func LooksLikeHTTP(payload []byte) bool {
 	case 'S': // SEARCH
 		return bytes.HasPrefix(payload, []byte("SEARCH "))
 	}
-	// Fallback: check if first line contains " HTTP/" (handles uncommon WebDAV/custom methods).
-	limit := len(payload)
-	if limit > 4096 {
-		limit = 4096
-	}
-	line := payload[:limit]
-	if nl := bytes.IndexByte(line, '\n'); nl >= 0 {
-		line = line[:nl]
-	}
-	return bytes.Contains(line, []byte(" HTTP/"))
+	return false
 }
 
 // LooksLikeTLS performs a cheap O(1) header check matching parseTLSRecords:
@@ -326,8 +326,41 @@ func newHTTPBufferProvider(pk gopacket.Packet) *httpProvider {
 	return newHTTPBufferProviderFromPayload(pk, pk.TransportLayer().LayerPayload(), false)
 }
 
+func httpStartLine(payload []byte) (response, valid bool) {
+	line, _, terminated := bytes.Cut(lowhttp.TrimLeftHTTPPacket(payload), []byte("\n"))
+	line = bytes.TrimRight(line, "\r \t")
+	if bytes.Equal(line, []byte("PRI * HTTP/2.0")) {
+		return false, false
+	}
+	first, rest, ok := bytes.Cut(line, []byte(" "))
+	if !ok {
+		return false, false
+	}
+	if bytes.HasPrefix(first, []byte("HTTP/")) {
+		_, _, validVersion := http.ParseHTTPVersion(string(first))
+		code, _, _ := bytes.Cut(bytes.TrimLeft(rest, " "), []byte(" "))
+		return true, validVersion && len(code) == 3 &&
+			code[0] >= '1' && code[0] <= '9' &&
+			code[1] >= '0' && code[1] <= '9' &&
+			code[2] >= '0' && code[2] <= '9'
+	}
+	// HTTP/0.9 simple requests use GET with an absolute path and no version.
+	if terminated && bytes.Equal(first, []byte("GET")) && bytes.HasPrefix(rest, []byte("/")) && bytes.IndexAny(rest, " \t\r") < 0 {
+		return false, true
+	}
+	targetEnd := bytes.LastIndexByte(rest, ' ')
+	if targetEnd <= 0 {
+		return false, false
+	}
+	_, _, validVersion := http.ParseHTTPVersion(string(rest[targetEnd+1:]))
+	return false, validVersion && httpguts.ValidHeaderFieldName(string(first)) && len(bytes.TrimSpace(rest[:targetEnd])) > 0
+}
+
 func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requireComplete bool) *httpProvider {
-	if len(payload) == 0 {
+	// The lowhttp parsers can repair arbitrary input. Require an HTTP
+	// start line on the wire before exposing any detection buffers.
+	response, valid := httpStartLine(payload)
+	if !valid {
 		return nil
 	}
 	// Do not expose a partial HTTP stream message as matchable. Waiting for
@@ -339,11 +372,7 @@ func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requir
 			return nil
 		}
 	}
-	a, b, c := lowhttp.GetHTTPPacketFirstLine(payload)
-	if a == "" || b == "" || c == "" {
-		return nil
-	}
-	if strings.HasPrefix(a, "HTTP/") {
+	if response {
 		var res *http.Response
 		var err error
 		if requireComplete {

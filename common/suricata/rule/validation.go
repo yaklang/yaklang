@@ -162,6 +162,24 @@ func UsesRawBytes(r *Rule) bool {
 	return false
 }
 
+// UsesDSize reports whether the rule tests the current packet's payload length.
+func UsesDSize(r *Rule) bool {
+	if r == nil {
+		return false
+	}
+	if _, ok := r.SettingMap["dsize"]; ok {
+		return true
+	}
+	if r.ContentRuleConfig != nil {
+		for _, content := range r.ContentRuleConfig.ContentRules {
+			if content != nil && content.DSize != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isTCPBasedProtocol(protocol string) bool {
 	switch protocol {
 	case "tcp", "tcp-pkt", "http", "http1", "http2", "tls", "smtp", "ftp", "ftp-data", "smb", "ssh", "rdp", "dcerpc", "telnet", "sip", "tcp-stream":
@@ -324,6 +342,9 @@ func (v *ruleValidator) validateModel() {
 	}
 
 	protocol := normalizeKeyword(v.rule.Protocol)
+	if (protocol == "tcp-stream" || config.Flow != nil && config.Flow.OnlyStream) && UsesDSize(v.rule) {
+		v.add(ValidationStageModel, "dsize", "packet payload length conflicts with tcp-stream or flow:only_stream", KeywordUnsupported)
+	}
 	if config.DNS != nil && protocol != "dns" {
 		v.add(ValidationStageModel, "dns", "DNS constraints require the dns protocol", KeywordUnsupported)
 	}
