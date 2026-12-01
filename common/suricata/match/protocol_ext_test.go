@@ -180,6 +180,30 @@ func TestDCERPCv5Andv4Matching(t *testing.T) {
 	v4PDU := buildDCERPCv4Request(t, srvsvcLE, 31, utf16Stub)
 	require.True(t, udpMatcher.MatchPackage(buildTestUDPPacket(t, "198.51.100.5", "10.0.0.10", 51234, 139, v4PDU)))
 	require.False(t, udpMatcher.MatchPackage(buildTestUDPPacket(t, "198.51.100.5", "10.0.0.10", 51234, 139, buildDCERPCv4Request(t, srvsvcLE, 32, utf16Stub))))
+
+	// 4. Multi-fragment CO Request (stub_data split across PFC_FIRST_FRAG + PFC_LAST_FRAG)
+	// and Response opnum correlation by call_id.
+	reqFrag1 := buildDCERPCv5Request(0, 31, []byte("prefix\\"))
+	reqFrag1[3] = dcerpcFlagFirstFrag // PFC_FIRST_FRAG only
+	binary.LittleEndian.PutUint32(reqFrag1[12:16], 77)
+	reqFrag2 := buildDCERPCv5Request(0, 31, []byte("..\\..\\evil"))
+	reqFrag2[3] = dcerpcFlagLastFrag // PFC_LAST_FRAG only
+	binary.LittleEndian.PutUint32(reqFrag2[12:16], 77)
+	fragStream := append(append([]byte(nil), bindPDU...), reqFrag1...)
+	fragStream = append(fragStream, reqFrag2...)
+	require.True(t, m.MatchPackage(buildExtTCPPacket(t, "198.51.100.5", "10.0.0.10", 51234, 445, fragStream)))
+
+	// Response with same call_id=77 inherits opnum=31 from preceding Request.
+	respPDU := buildDCERPCv5Request(0, 0, []byte("resp\\..\\..\\ok"))
+	respPDU[2] = dcerpcPTypeResponse
+	binary.LittleEndian.PutUint32(respPDU[12:16], 77)
+	binary.LittleEndian.PutUint32(reqPDU[12:16], 77)
+	respRules, err := rule.ParseStrictRule(`alert tcp any any -> any any (msg:"DCERPC Resp Opnum"; dcerpc.iface:4b324fc8-1670-01d3-1278-5a47bf6ee188; dcerpc.opnum:31; dcerpc.stub_data; content:"resp\\..\\"; sid:2008799; rev:1;)`)
+	require.NoError(t, err)
+	respMatcher, err := CompileRule(respRules[0])
+	require.NoError(t, err)
+	respStream := append(append(append([]byte(nil), bindPDU...), reqPDU...), respPDU...)
+	require.True(t, respMatcher.MatchPackage(buildExtTCPPacket(t, "198.51.100.5", "10.0.0.10", 445, 51234, respStream)))
 }
 
 func TestFileMagicAndFileSizeMatching(t *testing.T) {

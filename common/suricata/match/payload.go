@@ -143,6 +143,22 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			}()
 		}
 
+		recordContentMatches := func(indexes []data.Matched) {
+			if distance != nil || within != nil {
+				anchors, exists := c.GetPrevMatched(mdf)
+				if !exists || len(anchors) == 0 {
+					anchors = c.bufferStart[:]
+				}
+				matches, evidence := filterRelativeContent(indexes, anchors, c.prevEvidence, distance, within, negate)
+				negate = false
+				if c.Must(len(matches) > 0) {
+					c.setPrevMatchedWithEvidence(mdf, matches, evidence)
+				}
+				return
+			}
+			c.SetPrevMatched(mdf, indexes)
+		}
+
 		if r.StartsWith || r.EndsWith {
 			position := 0
 			if r.StartsWith {
@@ -155,7 +171,11 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 					position = *depth - len(r.Content)
 				}
 			}
-			if !c.Must(position >= 0 && position <= len(buffer)-len(r.Content) && (!useJump || position >= jumpPosition)) {
+			inBounds := position >= 0 && position <= len(buffer)-len(r.Content) && (!useJump || position >= jumpPosition)
+			if r.EndsWith && offset != nil && position < *offset {
+				inBounds = false
+			}
+			if !c.Must(inBounds) {
 				return nil
 			}
 			value := buffer[position : position+len(r.Content)]
@@ -164,7 +184,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 				matches = equalFoldASCII(value, r.Content)
 			}
 			if c.Must(matches) {
-				c.SetPrevMatched(mdf, []data.Matched{{Pos: position, Len: len(r.Content)}})
+				recordContentMatches([]data.Matched{{Pos: position, Len: len(r.Content)}})
 			}
 			return nil
 		}
@@ -193,16 +213,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 			indexes[i].Pos += left
 		}
 
-		if anchors, exists := c.GetPrevMatched(mdf); exists && (distance != nil || within != nil) {
-			matches, evidence := filterRelativeContent(indexes, anchors, c.prevEvidence, distance, within, negate)
-			negate = false
-			if c.Must(len(matches) > 0) {
-				c.setPrevMatchedWithEvidence(mdf, matches, evidence)
-			}
-			return nil
-		}
-
-		c.SetPrevMatched(mdf, indexes)
+		recordContentMatches(indexes)
 		return nil
 	}, nil
 }
@@ -722,15 +733,26 @@ func parseByteExtract(raw string) (byteExtractSpec, error) {
 	return spec, nil
 }
 
+func relativeByteAnchorEnd(c *matchContext, mdf modifier.Modifier) (int, bool) {
+	prev, ok := c.GetPrevMatched(mdf)
+	if ok && len(prev) > 0 {
+		last := prev[len(prev)-1]
+		return last.Pos + last.Len, true
+	}
+	if mdf != modifier.Default {
+		return 0, true
+	}
+	return 0, false
+}
+
 func (s byteExtractSpec) extract(c *matchContext, mdf modifier.Modifier, buffer []byte) bool {
 	position := s.offset
 	if s.relative {
-		prev, ok := c.GetPrevMatched(mdf)
-		if !ok || len(prev) == 0 {
+		anchorEnd, ok := relativeByteAnchorEnd(c, mdf)
+		if !ok {
 			return false
 		}
-		last := prev[len(prev)-1]
-		position += last.Pos + last.Len
+		position += anchorEnd
 	}
 	if position < 0 || position > len(buffer) {
 		return false
@@ -896,12 +918,11 @@ func parseByteMath(raw string) (byteMathSpec, error) {
 func (s byteMathSpec) eval(c *matchContext, mdf modifier.Modifier, buffer []byte) bool {
 	position := s.offset
 	if s.relative {
-		prev, ok := c.GetPrevMatched(mdf)
-		if !ok || len(prev) == 0 {
+		anchorEnd, ok := relativeByteAnchorEnd(c, mdf)
+		if !ok {
 			return false
 		}
-		last := prev[len(prev)-1]
-		position += last.Pos + last.Len
+		position += anchorEnd
 	}
 	if position < 0 || position+s.bytes > len(buffer) {
 		return false
@@ -941,10 +962,13 @@ func (s byteMathSpec) eval(c *matchContext, mdf modifier.Modifier, buffer []byte
 	case "+":
 		res = extracted + rval
 	case "-":
-		if extracted < rval {
-			res = 0
+		if extracted < rval && s.bytes <= 4 {
+			res = uint64(uint32(extracted) - uint32(rval))
 		} else {
 			res = extracted - rval
+			if res > math.MaxInt64 {
+				res &= math.MaxInt64
+			}
 		}
 	case "*":
 		res = extracted * rval
@@ -1024,12 +1048,11 @@ func (s byteJumpSpec) target(c *matchContext, mdf modifier.Modifier, buffer []by
 	}
 	readBase := 0
 	if s.relative {
-		prev, ok := c.GetPrevMatched(mdf)
-		if !ok || len(prev) == 0 {
+		anchorEnd, ok := relativeByteAnchorEnd(c, mdf)
+		if !ok {
 			return 0, false
 		}
-		last := prev[len(prev)-1]
-		readBase = last.Pos + last.Len
+		readBase = anchorEnd
 	}
 	readPosition := readBase + s.offset
 	if readPosition < 0 || readPosition > len(buffer) {
@@ -1106,12 +1129,11 @@ func (s byteTestSpec) matches(c *matchContext, mdf modifier.Modifier, buffer []b
 	}
 	position := s.offset
 	if s.relative {
-		prev, ok := c.GetPrevMatched(mdf)
-		if !ok || len(prev) == 0 {
+		anchorEnd, ok := relativeByteAnchorEnd(c, mdf)
+		if !ok {
 			return false
 		}
-		last := prev[len(prev)-1]
-		position += last.Pos + last.Len
+		position += anchorEnd
 	}
 	if position < 0 {
 		return false
@@ -1484,18 +1506,56 @@ func attachPayloadMatcher(c *matchContext) error {
 	return nil
 }
 
+func isCaseOnlyTransforms(transforms []string) bool {
+	for _, t := range transforms {
+		switch t {
+		case "to_lowercase", "to_uppercase":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func attachFastPattern(c *matchContext) error {
-	if len(c.Rule.ContentRuleConfig.ContentRules) <= 1 {
+	rules := c.Rule.ContentRuleConfig.ContentRules
+	if len(rules) <= 1 {
 		return nil
 	}
-	idx := slices.IndexFunc(c.Rule.ContentRuleConfig.ContentRules, func(rule *rule.ContentRule) bool {
-		return rule.FastPattern && !rule.Negative
+	cr0 := rules[0]
+	cr0Bounded := cr0 != nil && !cr0.Negative && cr0.PCREParsed == nil && len(cr0.Content) > 0 &&
+		cr0.OffsetVar == "" && cr0.DepthVar == "" &&
+		(cr0.StartsWith || (cr0.Depth != nil && *cr0.Depth <= 64))
+
+	idx := slices.IndexFunc(rules, func(rule *rule.ContentRule) bool {
+		return rule != nil && rule.FastPattern && !rule.Negative
 	})
+	if idx == -1 && !cr0Bounded && cr0 != nil {
+		bestLen := len(cr0.Content) + 1
+		for i := 1; i < len(rules); i++ {
+			cand := rules[i]
+			if cand == nil || cand.Negative || cand.RawBytes || cand.PCREParsed != nil || len(cand.Content) < 4 {
+				continue
+			}
+			if cand.Modifier == modifier.Base64Data || modifier.IsMultiBuffer(cand.Modifier) || cand.DotPrefix || !isCaseOnlyTransforms(cand.Transforms) {
+				continue
+			}
+			if len(cand.Content) > bestLen {
+				bestLen = len(cand.Content)
+				idx = i
+			}
+		}
+	}
 	if idx == -1 {
 		return nil
 	}
 
-	selected := c.Rule.ContentRuleConfig.ContentRules[idx]
+	selected := rules[idx]
+	if cr0Bounded && selected.Modifier == cr0.Modifier {
+		// cr0 already rejects non-matching buffers within <= 64 bytes; scanning
+		// a potentially multi-megabyte stream first would cost more than cr0.
+		return nil
+	}
 	if selected.Modifier == modifier.Base64Data || modifier.IsMultiBuffer(selected.Modifier) {
 		// The full payload workflow selects the current value or decoded buffer.
 		return nil

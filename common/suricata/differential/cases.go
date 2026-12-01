@@ -6,12 +6,14 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"math/big"
 	"net"
 	"time"
 
+	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"golang.org/x/net/http2/hpack"
 )
@@ -138,6 +140,8 @@ alert tcp any any -> any any (msg:"checker"; flow:to_server,established,only_str
 		http2HPACKStickyBuffersCase(),
 		tlsCertValidityAndChainLenCase(),
 		flowMetricsPktsBytesAgeCase(),
+		thresholdBackoffAndIPv46AndSMTPCase(),
+		auditSyntaxAndProtocolSemanticsCase(),
 		byteOrientedRulesCase(),
 		backwardStreamWindowCase(),
 	}
@@ -618,5 +622,129 @@ alert tcp any any -> any 8081 (msg:"flow age too high"; flow:established,to_serv
 alert tcp any any -> any 8081 (msg:"toserver unpadded bytes wrong"; flow:established,to_server; content:"HELLO"; flow.bytes:toserver,167; sid:9907183; rev:1;)`,
 		Engines: []Engine{EngineYaklang, EngineSuricata},
 		Traffic: NewTCPFlow(40119, 8081, []byte("HELLO")),
+	}
+}
+
+func ipv6TCPFrame(srcPort, dstPort uint16, payload []byte) ([]byte, error) {
+	eth := &layers.Ethernet{
+		SrcMAC:       net.HardwareAddr{0x02, 0, 0, 0, 0, 1},
+		DstMAC:       net.HardwareAddr{0x02, 0, 0, 0, 0, 2},
+		EthernetType: layers.EthernetTypeIPv6,
+	}
+	ip6 := &layers.IPv6{
+		Version:    6,
+		HopLimit:   64,
+		NextHeader: layers.IPProtocolTCP,
+		SrcIP:      net.ParseIP("2001:db8::1"),
+		DstIP:      net.ParseIP("2001:db8::2"),
+	}
+	tcp := &layers.TCP{
+		SrcPort: layers.TCPPort(srcPort),
+		DstPort: layers.TCPPort(dstPort),
+		Seq:     1001,
+		Ack:     9001,
+		ACK:     true,
+		PSH:     true,
+		Window:  64240,
+	}
+	if err := tcp.SetNetworkLayerForChecksum(ip6); err != nil {
+		return nil, err
+	}
+	buf := gopacket.NewSerializeBuffer()
+	opts := gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}
+	if err := gopacket.SerializeLayers(buf, opts, eth, ip6, tcp, gopacket.Payload(payload)); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), buf.Bytes()...), nil
+}
+
+type rawFramesTraffic [][]byte
+
+func (r rawFramesTraffic) Frames() ([][]byte, error) {
+	return r, nil
+}
+
+func thresholdBackoffAndIPv46AndSMTPCase() Case {
+	// 1. 10 packets triggering threshold: type backoff, track by_flow, count 1, multiplier 2 -> packets 1,2,4,8 (4 alerts).
+	backoffPayloads := make([][]byte, 10)
+	for i := range backoffPayloads {
+		backoffPayloads[i] = []byte("BACKOFF-PKT")
+	}
+
+	// 2. SMTP session with multipart base64 attachment containing "MIME-SECRET-PAYLOAD".
+	b64 := base64.StdEncoding.EncodeToString([]byte("header-info: MIME-SECRET-PAYLOAD\n"))
+	mimeMsg := "From: <a@test>\r\nTo: <b@test>\r\nSubject: test\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=\"bnd42\"\r\n\r\n" +
+		"--bnd42\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"secret.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		b64 + "\r\n--bnd42--\r\n.\r\n"
+	smtpFlow := bidirectionalTCPFlow(40121, 25,
+		tcpDirectionSegment{toServer: false, payload: []byte("220 mail.test ESMTP\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("EHLO client.test\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 mail.test\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("MAIL FROM:<a@test>\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 OK\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("RCPT TO:<b@test>\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 OK\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("DATA\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("354 End data with <CR><LF>.<CR><LF>\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte(mimeMsg)},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 Queued\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("QUIT\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("221 Bye\r\n")},
+	)
+
+	// 3. One IPv4 packet and one IPv6 packet carrying "IPVER-MARKER".
+	ip6Frame, _ := ipv6TCPFrame(40122, 8099, []byte("IPVER-MARKER"))
+	ip4Flow := NewTCPFlow(40123, 8099, []byte("IPVER-MARKER"))
+
+	return Case{
+		Name:        "backoff-ipv4-ipv6-smtp-mime",
+		Description: "threshold type backoff by_flow, ipv4/ipv6 protocol gates, and SMTP MIME base64 file.data",
+		Rules: `alert tcp-pkt any any -> any 8082 (msg:"backoff flow"; flow:established,to_server; content:"BACKOFF-PKT"; threshold:type backoff, track by_flow, count 1, multiplier 2; sid:9907190; rev:1;)
+alert smtp any any -> any 25 (msg:"smtp mime b64"; flow:established,to_server; file.data; content:"MIME-SECRET-PAYLOAD"; sid:9907195; rev:1;)
+alert ipv6 any any -> any any (msg:"ipv6 marker"; content:"IPVER-MARKER"; sid:9907200; rev:1;)
+alert ipv4 any any -> any any (msg:"ipv4 marker"; content:"IPVER-MARKER"; sid:9907201; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: multiTraffic{
+			NewTCPFlow(40120, 8082, backoffPayloads...),
+			smtpFlow,
+			rawFramesTraffic{ip6Frame},
+			ip4Flow,
+		},
+	}
+}
+
+func auditSyntaxAndProtocolSemanticsCase() Case {
+	return Case{
+		Name:        "audit-sv-syntax-and-semantics",
+		Description: "no-flow HTTP spaces/negated empty User-Agent, multi app-layer-protocol negation, compact pipe hex, ORed flowbits, endswith distance/within, and base64_data initial within",
+		Rules: `alert http any any -> any any (msg:"raw uri spaces"; http.uri; content:"/raw space"; sid:9907210; rev:1;)
+alert http any any -> any any (msg:"space neg empty ua"; http.user_agent; content: !"u"; sid:9907211; rev:1;)
+alert tcp any any -> any 8083 (msg:"multi app neg + compact hex"; flow:to_server; app-layer-protocol:!http; app-layer-protocol:!tls; content:"|43555354|"; sid:9907212; rev:1;)
+alert tcp any any -> any 8084 (msg:"ored isnotset clear"; content:"ZERO"; flowbits:isnotset,fb_a|fb_b; sid:9907215; rev:1;)
+alert tcp any any -> any 8084 (msg:"set fb_a"; content:"ONE"; flowbits:set,fb_a; noalert; sid:9907213; rev:1;)
+alert tcp any any -> any 8084 (msg:"ored isset"; content:"TWO"; flowbits:isset,fb_b|fb_a; sid:9907214; rev:1;)
+alert tcp any any -> any 8084 (msg:"ored isnotset partial"; content:"TWO"; flowbits:isnotset,fb_a|fb_b; sid:9907216; rev:1;)
+alert tcp any any -> any 8084 (msg:"set fb_b"; content:"THREE"; flowbits:set,fb_b; noalert; sid:9907217; rev:1;)
+alert tcp any any -> any 8085 (msg:"endswith distance within"; content:"yYYYYYYYYYYYYYYYY"; distance:9; within:29; endswith; sid:9907218; rev:1;)
+alert http any any -> any any (msg:"base64 initial within"; flow:established,to_server; http.request_body; base64_decode:bytes 16; base64_data; content:"|ff 01|"; within:2; sid:9907219; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: multiTraffic{
+			NewTCPFlow(40124, 80, []byte("POST /raw space/path HTTP/1.1\r\nHost: ex.test\r\nUser-Agent:\r\nContent-Length: 4\r\n\r\n/wEA")),
+			NewTCPFlow(40125, 80, []byte("POST /ok HTTP/1.1\r\nHost: ex.test\r\nContent-Length: 8\r\n\r\nAAA//wEA")),
+			NewTCPFlow(40126, 8083, []byte("SSH-2.0-OpenSSH_9.0_CUST\r\n")),
+			NewTCPFlow(40130, 8083, []byte("GET /CUST HTTP/1.1\r\nHost: ex.test\r\n\r\n")),
+			bidirectionalTCPFlow(40127, 8084,
+				tcpDirectionSegment{toServer: true, payload: []byte("ZERO")},
+				tcpDirectionSegment{toServer: false, payload: []byte("Z-ACK")},
+				tcpDirectionSegment{toServer: true, payload: []byte("ONE")},
+				tcpDirectionSegment{toServer: false, payload: []byte("O-ACK")},
+				tcpDirectionSegment{toServer: true, payload: []byte("TWO")},
+				tcpDirectionSegment{toServer: false, payload: []byte("T-ACK")},
+				tcpDirectionSegment{toServer: true, payload: []byte("THREE")},
+			),
+			NewTCPFlow(40128, 8085, []byte("xxxxxxxxxxxxxxxxxyYYYYYYYYYYYYYYYY")),
+			NewTCPFlow(40129, 8085, []byte("xxxxxxxxxxxxxxxxxXXXXXyYYYYYYYYYYYYYYYY")),
+		},
 	}
 }

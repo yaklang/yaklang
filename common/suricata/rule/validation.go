@@ -165,6 +165,24 @@ func UsesRawBytes(r *Rule) bool {
 	return false
 }
 
+// UsesPacketHeaderBuffers reports whether the rule explicitly selects a L3/L4
+// packet header sticky buffer (tcp.hdr, udp.hdr, ipv4.hdr, ipv6.hdr, icmp*.hdr).
+func UsesPacketHeaderBuffers(r *Rule) bool {
+	if r == nil || r.ContentRuleConfig == nil {
+		return false
+	}
+	for _, content := range r.ContentRuleConfig.ContentRules {
+		if content == nil {
+			continue
+		}
+		switch content.Modifier {
+		case modifier.TCPHDR, modifier.UDPHDR, modifier.IPv4HDR, modifier.IPv6HDR, modifier.ICMPV4HDR, modifier.ICMPV6HDR:
+			return true
+		}
+	}
+	return false
+}
+
 // UsesDSize reports whether the rule tests the current packet's payload length.
 func UsesDSize(r *Rule) bool {
 	if r == nil {
@@ -221,7 +239,7 @@ func (v *ruleValidator) validateHeader() {
 	}
 
 	switch normalizeKeyword(v.rule.Protocol) {
-	case "ip", "dns", "http", "http1", "http2", "tcp", "tcp-pkt", "udp", "icmp", "icmpv6", "tls",
+	case "ip", "ipv4", "ipv6", "dns", "http", "http1", "http2", "tcp", "tcp-pkt", "udp", "icmp", "icmpv6", "tls",
 		"smtp", "ftp", "ftp-data", "smb", "ssh", "rdp", "dcerpc", "snmp", "telnet", "sip", "ike", "bittorrent-dht", "tcp-stream":
 	default:
 		v.add(ValidationStageHeader, "protocol", fmt.Sprintf("protocol %q is not supported by the matcher", v.rule.Protocol), KeywordUnsupported)
@@ -370,13 +388,22 @@ func (v *ruleValidator) validateModel() {
 	if config.HTTPConfig != nil && protocol != "http" && protocol != "http1" && protocol != "tcp" && protocol != "tcp-pkt" {
 		v.add(ValidationStageModel, "http", "HTTP constraints require the http protocol", KeywordUnsupported)
 	}
-	if config.AppLayerProtocol != "" {
-		switch config.AppLayerProtocol {
-		case "http", "http1", "http2", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp", "snmp", "dcerpc":
-		default:
-			v.add(ValidationStageModel, "app-layer-protocol", fmt.Sprintf("app-layer-protocol %q is not supported", config.AppLayerProtocol), KeywordUnsupported)
+	appChecks := config.AppLayerProtocols
+	if len(appChecks) == 0 && config.AppLayerProtocol != "" {
+		appChecks = []AppLayerProtocolCheck{{
+			Protocol: config.AppLayerProtocol,
+			Negated:  config.AppLayerProtocolNegated,
+		}}
+	}
+	if len(appChecks) > 0 {
+		for _, check := range appChecks {
+			switch check.Protocol {
+			case "http", "http1", "http2", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp", "snmp", "dcerpc":
+			default:
+				v.add(ValidationStageModel, "app-layer-protocol", fmt.Sprintf("app-layer-protocol %q is not supported", check.Protocol), KeywordUnsupported)
+			}
 		}
-		if !isTCPBasedProtocol(protocol) && protocol != "udp" && protocol != "dns" && protocol != "ip" {
+		if !isTCPBasedProtocol(protocol) && protocol != "udp" && protocol != "dns" && protocol != "ip" && protocol != "ipv4" && protocol != "ipv6" {
 			v.add(ValidationStageModel, "app-layer-protocol", "app-layer-protocol requires a TCP, UDP, DNS, HTTP or IP protocol", KeywordUnsupported)
 		}
 	}
@@ -432,11 +459,11 @@ func (v *ruleValidator) validateModel() {
 		if contentRule.Modifier == modifier.UDPHDR && protocol != "udp" {
 			v.add(ValidationStageModel, "udp.hdr", "UDP header buffers require the udp protocol", KeywordUnsupported)
 		}
-		if contentRule.Modifier == modifier.ICMPV4HDR && protocol != "icmp" {
-			v.add(ValidationStageModel, "icmpv4.hdr", "ICMPv4 header buffers require the icmp protocol", KeywordUnsupported)
+		if contentRule.Modifier == modifier.ICMPV4HDR && protocol != "icmp" && protocol != "ipv4" {
+			v.add(ValidationStageModel, "icmpv4.hdr", "ICMPv4 header buffers require the icmp or ipv4 protocol", KeywordUnsupported)
 		}
-		if contentRule.Modifier == modifier.ICMPV6HDR && protocol != "icmpv6" && protocol != "ip" {
-			v.add(ValidationStageModel, "icmpv6.hdr", "ICMPv6 header buffers require the icmpv6 or ip protocol", KeywordUnsupported)
+		if contentRule.Modifier == modifier.ICMPV6HDR && protocol != "icmpv6" && protocol != "ip" && protocol != "ipv6" {
+			v.add(ValidationStageModel, "icmpv6.hdr", "ICMPv6 header buffers require the icmpv6, ip or ipv6 protocol", KeywordUnsupported)
 		}
 		if contentRule.Modifier == modifier.FileData || contentRule.Modifier == modifier.FileMagic {
 			switch protocol {

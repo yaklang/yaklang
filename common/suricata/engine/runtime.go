@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net/netip"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,7 +52,7 @@ type flowRuntime struct {
 	socks5Tunneled     bool
 	httpTunnelOffset   [2]int
 	h2Confirmed        bool
-	h2Processed        [2]int
+	h2Decoders         [2]*match.HTTP2StreamDecoder
 	dnsNextOffset      [2]int
 	lastStreamPacket [2]gopacket.Packet
 	lastStreamData   [2][]byte
@@ -407,7 +408,7 @@ func stateFlowKey(epoch uint64, flow FlowSnapshot) (state.FlowKey, error) {
 func stateCaptureDomain(domain pcaputil.CaptureDomain) state.CaptureDomain {
 	return state.CaptureDomain{
 		Sensor:    domain.Encapsulation,
-		Interface: fmt.Sprint(domain.Interface),
+		Interface: strconv.Itoa(domain.Interface),
 		ID:        uint64(domain.Section),
 	}
 }

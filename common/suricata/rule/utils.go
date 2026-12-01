@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var sRe = regexp.MustCompile(`(?i)\|(?P<single>[0-9a-f][0-9a-f])( (?P<after>[0-9a-f][0-9a-f]))*\|`)
+var sRe = regexp.MustCompile(`(?i)\|[ \t]*[0-9a-f]{2}(?:[ \t]*[0-9a-f]{2})*[ \t]*\|`)
 
 func unquoteAndParseHex(s string) string {
 	rawStr, err := strconv.Unquote(s)
@@ -16,8 +16,9 @@ func unquoteAndParseHex(s string) string {
 		return strings.Trim(strings.TrimSpace(s), `"`)
 	}
 	return sRe.ReplaceAllStringFunc(rawStr, func(origin string) string {
-		origin = strings.Trim(origin, " |")
+		origin = strings.Trim(origin, " \t|")
 		origin = strings.ReplaceAll(origin, " ", "")
+		origin = strings.ReplaceAll(origin, "\t", "")
 		var originBytes, _ = codec.DecodeHex(origin)
 		return string(originBytes)
 	})

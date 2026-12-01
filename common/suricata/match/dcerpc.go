@@ -26,12 +26,16 @@ const (
 	dcerpcPTypeAlterContext     uint8 = 14
 	dcerpcPTypeAlterContextResp uint8 = 15
 
+	dcerpcFlagFirstFrag  uint8 = 0x01
+	dcerpcFlagLastFrag   uint8 = 0x02
 	dcerpcFlagObjectUUID uint8 = 0x80
 )
 
 type parsedDCERPCPDU struct {
 	version    uint8 // 4 (UDP connectionless) or 5 (connection-oriented)
 	ptype      uint8
+	flags      uint8
+	callID     uint32
 	ifaceUUID  string
 	ifaceVer   uint16
 	hasIface   bool
@@ -278,9 +282,10 @@ func parseDCERPCv4(raw []byte) (parsedDCERPCPDU, bool) {
 
 func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding) ([]parsedDCERPCPDU, int) {
 	var out []parsedDCERPCPDU
+	callOpnums := make(map[uint32]uint16, 4)
 	off := 0
 	for off+16 <= len(raw) {
-		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings)
+		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings, callOpnums)
 		if !ok || fragLen < 16 {
 			break
 		}
@@ -288,10 +293,53 @@ func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding) ([]parse
 		out = append(out, pdu)
 		off += fragLen
 	}
-	return out, off
+	return coalesceDCERPCv5Fragments(out), off
 }
 
-func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCERPCPDU, int, bool) {
+func coalesceDCERPCv5Fragments(pdus []parsedDCERPCPDU) []parsedDCERPCPDU {
+	if len(pdus) <= 1 {
+		return pdus
+	}
+	const maxReassembledStub = 1 << 20
+	out := make([]parsedDCERPCPDU, 0, len(pdus))
+	type fragKey struct {
+		ptype  uint8
+		callID uint32
+	}
+	inFlight := make(map[fragKey]int)
+	for _, pdu := range pdus {
+		if pdu.version != 5 || (pdu.ptype != dcerpcPTypeRequest && pdu.ptype != dcerpcPTypeResponse) {
+			out = append(out, pdu)
+			continue
+		}
+		first := pdu.flags&dcerpcFlagFirstFrag != 0
+		last := pdu.flags&dcerpcFlagLastFrag != 0
+		key := fragKey{ptype: pdu.ptype, callID: pdu.callID}
+		if idx, open := inFlight[key]; open && !first {
+			base := &out[idx]
+			if len(base.stubData)+len(pdu.stubData) <= maxReassembledStub {
+				combined := make([]byte, len(base.stubData)+len(pdu.stubData))
+				copy(combined, base.stubData)
+				copy(combined[len(base.stubData):], pdu.stubData)
+				base.stubData = combined
+			}
+			if pdu.endOffset > base.endOffset {
+				base.endOffset = pdu.endOffset
+			}
+			if last {
+				delete(inFlight, key)
+			}
+			continue
+		}
+		out = append(out, pdu)
+		if first && !last {
+			inFlight[key] = len(out) - 1
+		}
+	}
+	return out
+}
+
+func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums map[uint32]uint16) (parsedDCERPCPDU, int, bool) {
 	if len(raw) < 16 || raw[0] != 5 || (raw[1] != 0 && raw[1] != 1) {
 		return parsedDCERPCPDU{}, 0, false
 	}
@@ -307,12 +355,15 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 	}
 	littleEndian := (raw[4] & 0x10) != 0
 	var fragLen, authLen uint16
+	var callID uint32
 	if littleEndian {
 		fragLen = binary.LittleEndian.Uint16(raw[8:10])
 		authLen = binary.LittleEndian.Uint16(raw[10:12])
+		callID = binary.LittleEndian.Uint32(raw[12:16])
 	} else {
 		fragLen = binary.BigEndian.Uint16(raw[8:10])
 		authLen = binary.BigEndian.Uint16(raw[10:12])
+		callID = binary.BigEndian.Uint32(raw[12:16])
 	}
 	if fragLen < 16 || int(fragLen) > len(raw) {
 		return parsedDCERPCPDU{}, 0, false
@@ -332,6 +383,8 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 	pdu := parsedDCERPCPDU{
 		version: 5,
 		ptype:   ptype,
+		flags:   flags,
+		callID:  callID,
 	}
 
 	switch ptype {
@@ -398,6 +451,9 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 		}
 		pdu.opnum = opnum
 		pdu.hasOpnum = true
+		if callOpnums != nil {
+			callOpnums[callID] = opnum
+		}
 		if b, ok := bindings[ctxID]; ok {
 			pdu.ifaceUUID = b.UUID
 			pdu.ifaceVer = b.VersionMajor
@@ -416,6 +472,12 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 			ctxID = binary.LittleEndian.Uint16(pduBytes[20:22])
 		} else {
 			ctxID = binary.BigEndian.Uint16(pduBytes[20:22])
+		}
+		if callOpnums != nil {
+			if op, ok := callOpnums[callID]; ok {
+				pdu.opnum = op
+				pdu.hasOpnum = true
+			}
 		}
 		if b, ok := bindings[ctxID]; ok {
 			pdu.ifaceUUID = b.UUID
@@ -441,6 +503,7 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 	}
 
 	var out []parsedDCERPCPDU
+	callOpnums := make(map[uint32]uint16, 4)
 	for i := 0; i+16 <= len(raw); {
 		if raw[i] != 5 || (raw[i+1] != 0 && raw[i+1] != 1) {
 			next := bytes.IndexByte(raw[i+1:], 5)
@@ -450,7 +513,7 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 			i += 1 + next
 			continue
 		}
-		pdu, fragLen, ok := parseOneDCERPCv5(raw[i:], bindings)
+		pdu, fragLen, ok := parseOneDCERPCv5(raw[i:], bindings, callOpnums)
 		if !ok {
 			i++
 			continue
@@ -467,5 +530,5 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 		}
 		i++
 	}
-	return out
+	return coalesceDCERPCv5Fragments(out)
 }

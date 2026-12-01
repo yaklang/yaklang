@@ -160,6 +160,7 @@ type ContentRuleConfig struct {
 	/* Application-layer protocol/event predicates */
 	AppLayerProtocol        string
 	AppLayerProtocolNegated bool
+	AppLayerProtocols       []AppLayerProtocolCheck
 	AppLayerEvents          []AppLayerEvent
 	FTPBounce               bool
 	ASN1                    *ASN1Rule
@@ -193,6 +194,11 @@ type StateOption struct {
 	Threshold *ThresholdingConfig `json:"threshold,omitempty"`
 	Metric    *StateMetricRule    `json:"metric,omitempty"`
 	NoAlert   bool                `json:"noalert,omitempty"`
+}
+
+type AppLayerProtocolCheck struct {
+	Protocol string `json:"protocol"`
+	Negated  bool   `json:"negated,omitempty"`
 }
 
 type FlowBitsOperation string

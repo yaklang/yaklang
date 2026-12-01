@@ -561,14 +561,14 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			case plan.isHTTP:
 				pf.streamHTTP.hasPlans = true
 				pf.streamHTTP.planCount++
-				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, httpAllowedBuffers, false); ok {
+				if mod, expr, flags, isRegex, _, ok := extractPrefilterPattern(plan.Rule, httpAllowedBuffers, false); ok {
 					getBuilder(httpBuilders, mod).add(expr, flags, isRegex, idx)
 				} else {
 					addHTTPAlwaysEval(&pf.streamHTTP, plan, idx)
 				}
 			case plan.isTLS:
 				pf.streamTLS.hasPlans = true
-				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, tlsAllowedBuffers, true); ok {
+				if mod, expr, flags, isRegex, _, ok := extractPrefilterPattern(plan.Rule, tlsAllowedBuffers, true); ok {
 					getBuilder(tlsBuilders, mod).add(expr, flags, isRegex, idx)
 				} else {
 					pf.streamTLS.alwaysEval = append(pf.streamTLS.alwaysEval, idx)
@@ -588,11 +588,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				if rule.UsesFileData(plan.Rule) {
 					pf.tcpFileDataPlans = append(pf.tcpFileDataPlans, idx)
 				}
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, allowed, false); ok {
-					tcpStreamBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, allowed); ok {
-					tcpStreamBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if !addDualPrefilterPattern(tcpStreamBuilder, tcpStreamBinBuilder, plan.Rule, allowed, idx) {
 					pf.streamTCP.alwaysEval = append(pf.streamTCP.alwaysEval, idx)
 				}
 			}
@@ -604,7 +600,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			case "dns":
 				pf.pktDNS.hasPlans = true
 				pf.pktDNS.planCount++
-				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, dnsAllowedBuffers, false); ok {
+				if mod, expr, flags, isRegex, _, ok := extractPrefilterPattern(plan.Rule, dnsAllowedBuffers, false); ok {
 					switch mod {
 					case modifier.DNSQuery:
 						dnsQueryBuilder.add(expr, flags, isRegex, idx)
@@ -622,47 +618,27 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				// buffers rather than raw TCP payload; keep them in alwaysEval.
 				if plan.isHTTP || plan.isHTTP2 || plan.isTLS || plan.Rule.Protocol == "smtp" || rule.UsesSSHBuffers(plan.Rule) {
 					pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, idx)
-				} else if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktTCPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktTCPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				} else if !addDualPrefilterPattern(pktTCPBuilder, pktTCPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
 					pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, idx)
 				}
 			case "udp", "ike", "bittorrent-dht", "snmp":
 				pf.pktUDP.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktUDPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktUDPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if !addDualPrefilterPattern(pktUDPBuilder, pktUDPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
 					pf.pktUDP.alwaysEval = append(pf.pktUDP.alwaysEval, idx)
 				}
 			case "icmp":
 				pf.pktICMP.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktICMPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktICMPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if !addDualPrefilterPattern(pktICMPBuilder, pktICMPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
 					pf.pktICMP.alwaysEval = append(pf.pktICMP.alwaysEval, idx)
 				}
 			case "icmpv6":
 				pf.pktICMPv6.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktICMPv6Builder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktICMPv6BinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if !addDualPrefilterPattern(pktICMPv6Builder, pktICMPv6BinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
 					pf.pktICMPv6.alwaysEval = append(pf.pktICMPv6.alwaysEval, idx)
 				}
-			case "ip":
+			case "ip", "ipv4", "ipv6":
 				pf.pktIP.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktIPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktIPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if !addDualPrefilterPattern(pktIPBuilder, pktIPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
 					pf.pktIP.alwaysEval = append(pf.pktIP.alwaysEval, idx)
 				}
 			default:
@@ -1160,7 +1136,7 @@ func (pf *enginePrefilter) collectTCPLiteralCandidates(collector *candidateColle
 		return
 	}
 	const minRetainedBytes = 64 << 10
-	const maxRetainedHits = 1024
+	const maxRetainedHits = 8192
 	if flow == nil || len(payload) < minRetainedBytes {
 		pf.streamTCP.group.scanLiterals(payload, collector)
 		pf.streamTCP.binaryAC.scan(payload, collector)
@@ -1286,6 +1262,29 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 	return meta
 }
 
+// addDualPrefilterPattern registers a rule into either the minirehs database or
+// the rawByteAC database, preferring longer binary literals (or binary
+// literals over RE2 regexes / short ASCII fragments) to minimize false positives.
+func addDualPrefilterPattern(
+	reBuilder *minirehsGroupBuilder,
+	binBuilder *rawByteACBuilder,
+	r *rule.Rule,
+	allowed map[modifier.Modifier]bool,
+	idx int,
+) bool {
+	_, expr, flags, isRegex, asciiLen, reOK := extractPrefilterPattern(r, allowed, false)
+	rawLit, caseless, binOK := extractBinaryLiteral(r, allowed)
+	if binOK && (!reOK || isRegex || len(rawLit) > asciiLen) {
+		binBuilder.add(rawLit, caseless, idx)
+		return true
+	}
+	if reOK {
+		reBuilder.add(expr, flags, isRegex, idx)
+		return true
+	}
+	return false
+}
+
 // extractPrefilterPattern chooses a single sound necessary condition (literal
 // or RE2-safe PCRE) for the rule so any input matching the rule is guaranteed
 // to match the returned (modifier, expr, flags) pattern.
@@ -1293,15 +1292,16 @@ func extractPrefilterPattern(
 	r *rule.Rule,
 	allowed map[modifier.Modifier]bool,
 	includeTLSConfig bool,
-) (modifier.Modifier, string, minirehs.Flag, bool, bool) {
+) (modifier.Modifier, string, minirehs.Flag, bool, int, bool) {
 	if r == nil || r.ContentRuleConfig == nil {
-		return modifier.Default, "", 0, false, false
+		return modifier.Default, "", 0, false, 0, false
 	}
 
 	bestScore := -1 << 30
 	var bestMod modifier.Modifier
 	var bestExpr string
 	var bestFlags minirehs.Flag
+	var bestRawLen int
 	found := false
 
 	considerLiteral := func(mod modifier.Modifier, raw []byte, caseless bool, fastPattern bool) {
@@ -1326,6 +1326,7 @@ func extractPrefilterPattern(
 			bestMod = mod
 			bestExpr = escapeASCIILiteralForRE2(exprBytes)
 			bestFlags = flags
+			bestRawLen = len(raw)
 			found = true
 		}
 	}
@@ -1362,7 +1363,7 @@ func extractPrefilterPattern(
 		considerLiteral(content.Modifier, run, caseless, content.FastPattern)
 	}
 	if found {
-		return bestMod, bestExpr, bestFlags, false, true
+		return bestMod, bestExpr, bestFlags, false, bestRawLen, true
 	}
 
 	// Secondary fallback: if the rule has no usable literal content, extract a
@@ -1382,13 +1383,13 @@ func extractPrefilterPattern(
 		if !ok {
 			continue
 		}
-		return content.Modifier, expr, flags, true, true
+		return content.Modifier, expr, flags, true, 0, true
 	}
 
-	return modifier.Default, "", 0, false, false
+	return modifier.Default, "", 0, false, 0, false
 }
 
-// extractBinaryLiteral extracts the longest sound raw-byte literal (>= 2 bytes)
+// extractBinaryLiteral extracts the best sound raw-byte literal (>= 2 bytes)
 // for rules whose positive content contains NUL or non-ASCII bytes (>= 0x80)
 // and therefore could not be indexed in UTF-8 minirehs.
 func extractBinaryLiteral(r *rule.Rule, allowed map[modifier.Modifier]bool) ([]byte, bool, bool) {
@@ -1396,6 +1397,7 @@ func extractBinaryLiteral(r *rule.Rule, allowed map[modifier.Modifier]bool) ([]b
 		return nil, false, false
 	}
 	var best []byte
+	bestScore := -1
 	bestCaseless := false
 	for _, content := range r.ContentRuleConfig.ContentRules {
 		if content == nil || content.Negative || content.RawBytes || content.PCREParsed != nil || len(content.Content) < 2 {
@@ -1408,7 +1410,12 @@ func extractBinaryLiteral(r *rule.Rule, allowed map[modifier.Modifier]bool) ([]b
 		if mutating || dotPrefix || stripPseudo {
 			continue
 		}
-		if len(content.Content) > len(best) {
+		score := len(content.Content) * 100
+		if content.FastPattern && len(content.Content) >= 4 {
+			score += 200
+		}
+		if score > bestScore {
+			bestScore = score
 			best = content.Content
 			bestCaseless = caseless
 		}

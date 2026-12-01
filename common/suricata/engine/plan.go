@@ -6,9 +6,17 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/match"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
+
+type streamPrefixGuard struct {
+	offset   int
+	maxEnd   int
+	literal  []byte
+	caseless bool
+}
 
 type CompiledRulePlan struct {
 	Index      uint64
@@ -33,6 +41,8 @@ type CompiledRulePlan struct {
 	usesDCERPC         bool
 	hasAppLayerCheck   bool
 	hasContentOrDCERPC bool
+	pureLiteralStream  bool
+	anchoredPrefix     *streamPrefixGuard
 	acceptsPacket      bool
 	acceptsStream      bool
 
@@ -145,15 +155,89 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 		plan.isTLS = r.Protocol == "tls" || (isTCPProto && !usesSSH && !usesHTTP && usesTLS)
 		plan.isDNS = r.Protocol == "dns"
 		plan.usesDCERPC = rule.UsesDCERPC(r)
-		plan.hasAppLayerCheck = r.ContentRuleConfig != nil && (r.ContentRuleConfig.AppLayerProtocol != "" || len(r.ContentRuleConfig.AppLayerEvents) > 0)
+		plan.hasAppLayerCheck = r.ContentRuleConfig != nil && (r.ContentRuleConfig.AppLayerProtocol != "" || len(r.ContentRuleConfig.AppLayerProtocols) > 0 || len(r.ContentRuleConfig.AppLayerEvents) > 0)
 		plan.hasContentOrDCERPC = hasPayloadRule(r) || plan.usesDCERPC
 	}
 	plan.acceptsPacket = plan.acceptsView(ViewNormalizedPacket)
 	plan.acceptsStream = plan.acceptsView(ViewStream)
+	classifyStreamGuards(r, plan)
 	plan.matcherPool.New = func() any {
 		return matcher.Clone()
 	}
 	return plan, nil
+}
+
+func isCaseOnlyPlanTransforms(transforms []string) bool {
+	for _, t := range transforms {
+		switch t {
+		case "to_lowercase", "to_uppercase":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func classifyStreamGuards(r *rule.Rule, plan *CompiledRulePlan) {
+	if r == nil || plan == nil || r.ContentRuleConfig == nil {
+		return
+	}
+	if plan.isHTTP || plan.isHTTP2 || plan.isTLS || plan.isDNS || r.Protocol == "smtp" ||
+		rule.UsesSSHBuffers(r) || rule.UsesFileData(r) {
+		return
+	}
+	rules := r.ContentRuleConfig.ContentRules
+	if len(rules) == 0 {
+		return
+	}
+	if cr0 := rules[0]; cr0 != nil && cr0.Modifier == modifier.Default && !cr0.Negative && !cr0.RawBytes &&
+		len(cr0.Content) > 0 && cr0.PCREParsed == nil && !cr0.DotPrefix && !cr0.Base64Data &&
+		cr0.OffsetVar == "" && cr0.DepthVar == "" && isCaseOnlyPlanTransforms(cr0.Transforms) {
+		caseless := cr0.Nocase || len(cr0.Transforms) > 0
+		if cr0.StartsWith {
+			plan.anchoredPrefix = &streamPrefixGuard{
+				offset:   0,
+				maxEnd:   len(cr0.Content),
+				literal:  cr0.Content,
+				caseless: caseless,
+			}
+		} else if cr0.Depth != nil && *cr0.Depth > 0 {
+			off := 0
+			if cr0.Offset != nil {
+				if *cr0.Offset < 0 {
+					off = -1
+				} else {
+					off = *cr0.Offset
+				}
+			}
+			if off >= 0 {
+				plan.anchoredPrefix = &streamPrefixGuard{
+					offset:   off,
+					maxEnd:   off + *cr0.Depth,
+					literal:  cr0.Content,
+					caseless: caseless,
+				}
+			}
+		}
+	}
+
+	if plan.usesDCERPC || plan.hasAppLayerCheck ||
+		len(plan.StreamSize) > 0 || len(plan.FlowAge) > 0 || len(plan.FlowPkts) > 0 || len(plan.FlowBytes) > 0 ||
+		rule.UsesRawBytes(r) || rule.UsesPacketHeaderBuffers(r) ||
+		r.ContentRuleConfig.ASN1 != nil || r.ContentRuleConfig.FileSize != nil ||
+		r.ContentRuleConfig.FTPBounce || r.ContentRuleConfig.SNMPConfig != nil {
+		return
+	}
+	for _, cr := range rules {
+		if cr == nil || cr.Modifier != modifier.Default || cr.Negative || cr.RawBytes || len(cr.Content) == 0 ||
+			cr.PCREParsed != nil || cr.IsDataAt != "" || cr.BSize != "" || cr.DSize != "" ||
+			len(cr.ByteOps) > 0 || len(cr.ByteTests) > 0 || cr.ByteTest != "" ||
+			len(cr.ByteJumps) > 0 || cr.ByteJump != "" || cr.ByteExtract != "" || cr.ByteMath != "" ||
+			cr.Base64Decode != "" || cr.Base64Data || !isCaseOnlyPlanTransforms(cr.Transforms) {
+			return
+		}
+	}
+	plan.pureLiteralStream = true
 }
 
 func validateFlowMetricDirection(keyword, dir string) error {
@@ -244,21 +328,24 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 			return fmt.Errorf("%s rules cannot use only_stream", protocol)
 		}
 		return nil
-	case "ip":
+	case "ip", "ipv4", "ipv6":
 		if len(p.StreamSize) > 0 {
 			return fmt.Errorf("stream_size requires a TCP stream")
 		}
 		if len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 {
-			return fmt.Errorf("flow metrics require a TCP/UDP flow for ip rules")
+			return fmt.Errorf("flow metrics require a TCP/UDP flow for %s rules", protocol)
+		}
+		if p.Threshold != nil && strings.EqualFold(p.Threshold.Track, "by_flow") {
+			return fmt.Errorf("threshold track by_flow requires a TCP/UDP flow for %s rules", protocol)
 		}
 		if p.Flow != nil {
 			if p.Flow.OnlyStream || p.Flow.Established || p.Flow.NotEstablished || p.Flow.ToServer || p.Flow.ToClient {
-				return fmt.Errorf("stateful flow tracking for ip rules is not supported")
+				return fmt.Errorf("stateful flow tracking for %s rules is not supported", protocol)
 			}
 		}
 		for _, option := range p.Options {
 			if option.FlowInt != nil || option.XBits != nil {
-				return fmt.Errorf("state option %s requires a TCP/UDP flow for ip rules", option.Keyword)
+				return fmt.Errorf("state option %s requires a TCP/UDP flow for %s rules", option.Keyword, protocol)
 			}
 		}
 		return nil
@@ -268,6 +355,9 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 		}
 		if len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 {
 			return fmt.Errorf("flow metrics require a TCP/UDP flow for %s rules", protocol)
+		}
+		if p.Threshold != nil && strings.EqualFold(p.Threshold.Track, "by_flow") {
+			return fmt.Errorf("threshold track by_flow requires a TCP/UDP flow for %s rules", protocol)
 		}
 		if p.Flow != nil {
 			if p.Flow.OnlyStream || p.Flow.Established || p.Flow.NotEstablished || p.Flow.ToServer || p.Flow.ToClient {

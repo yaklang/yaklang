@@ -422,12 +422,68 @@ func newHTTPBufferProviderFromPayload(pk gopacket.Packet, payload []byte, requir
 		request, err = lowhttp.ParseBytesToHttpRequest(payload)
 	}
 	if err != nil {
-		return nil
+		// httpStartLine already validated an HTTP request start line; tolerate
+		// malformed request targets (e.g. unencoded spaces in URI) that stdlib
+		// net/http rejects.
+		request = parseTolerantHTTPRequest(payload)
+		if request == nil {
+			return nil
+		}
 	}
 	return &httpProvider{
 		PK:  pk,
 		req: request,
 		raw: payload,
+	}
+}
+
+func parseTolerantHTTPRequest(payload []byte) *http.Request {
+	trimmed := lowhttp.TrimLeftHTTPPacket(payload)
+	firstLine, _, _ := bytes.Cut(trimmed, []byte("\n"))
+	firstLine = bytes.TrimSuffix(firstLine, []byte("\r"))
+	sp := bytes.IndexByte(firstLine, ' ')
+	if sp <= 0 {
+		return nil
+	}
+	method := string(firstLine[:sp])
+	rest := bytes.TrimLeft(firstLine[sp+1:], " \t")
+	proto := "HTTP/1.1"
+	major, minor := 1, 1
+	rawURI := rest
+	if lastSp := bytes.LastIndexAny(rest, " \t"); lastSp > 0 {
+		cand := rest[lastSp+1:]
+		if bytes.HasPrefix(cand, []byte("HTTP/")) {
+			if m, n, ok := http.ParseHTTPVersion(string(cand)); ok {
+				major, minor = m, n
+				proto = string(cand)
+				rawURI = bytes.TrimRight(rest[:lastSp], " \t")
+			}
+		}
+	}
+	hdr := make(http.Header)
+	headerEnd, headerLen, hasHdrEnd := findHTTPHeaderEnd(trimmed)
+	if !hasHdrEnd {
+		headerEnd = len(trimmed)
+		headerLen = len(trimmed)
+	}
+	if st := bytes.IndexByte(trimmed, '\n'); st >= 0 && st+1 <= headerEnd {
+		for _, wh := range parseWireHTTPHeaders(trimmed[st+1 : headerEnd]) {
+			for _, v := range wh.values {
+				hdr.Add(wh.name, v)
+			}
+		}
+	}
+	body := trimmed[headerLen:]
+	return &http.Request{
+		Method:        method,
+		RequestURI:    string(rawURI),
+		Proto:         proto,
+		ProtoMajor:    major,
+		ProtoMinor:    minor,
+		Host:          hdr.Get("Host"),
+		Header:        hdr,
+		ContentLength: int64(len(body)),
+		Body:          io.NopCloser(bytes.NewReader(body)),
 	}
 }
 
@@ -1371,11 +1427,15 @@ func extractRawRequestURI(raw []byte) []byte {
 	if i >= len(line) {
 		return nil
 	}
-	end := bytes.IndexAny(line[i:], " \t")
-	if end < 0 {
-		return line[i:]
+	tail := line[i:]
+	if lastSp := bytes.LastIndexAny(tail, " \t"); lastSp > 0 && bytes.HasPrefix(tail[lastSp+1:], []byte("HTTP/")) {
+		return bytes.TrimRight(tail[:lastSp], " \t")
 	}
-	return line[i : i+end]
+	end := bytes.IndexAny(tail, " \t")
+	if end < 0 {
+		return tail
+	}
+	return tail[:end]
 }
 
 func isHTTPScheme(b []byte) bool {

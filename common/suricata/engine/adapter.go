@@ -43,17 +43,28 @@ type packetSnapshot struct {
 	data   []byte
 }
 
+const numFlowHeaderShards = 64
+
+type flowHeaderShard struct {
+	mu    sync.RWMutex
+	items map[FlowKey][2]packetSnapshot
+}
+
 type PcapAdapter struct {
 	onEvent              func(InspectionEvent)
 	fastSkipTransaction  func(*pcaputil.ProtocolEvent) bool
 	maxJoin              int
 	physicalMetadataOnly bool
 
-	joinMu     sync.Mutex
-	join       map[pcaputil.PacketReference]packetSnapshot
-	joinOrder  []pcaputil.PacketReference
-	flowPacket map[FlowKey][2]packetSnapshot
-	counters   adapterCounters
+	joinMu      sync.Mutex
+	join        map[pcaputil.PacketReference]packetSnapshot
+	joinOrder   []pcaputil.PacketReference
+	flowHeaders [numFlowHeaderShards]flowHeaderShard
+	counters    adapterCounters
+}
+
+func flowHeaderShardIndex(key FlowKey) int {
+	return int((key.Generation ^ uint64(key.Domain.Section) ^ uint64(key.Domain.Interface)) & (numFlowHeaderShards - 1))
 }
 
 func NewPcapAdapter(maxPendingJoins int, onEvent func(InspectionEvent)) (*PcapAdapter, error) {
@@ -63,12 +74,15 @@ func NewPcapAdapter(maxPendingJoins int, onEvent func(InspectionEvent)) (*PcapAd
 	if maxPendingJoins <= 0 {
 		maxPendingJoins = 8192
 	}
-	return &PcapAdapter{
-		onEvent:    onEvent,
-		maxJoin:    maxPendingJoins,
-		join:       make(map[pcaputil.PacketReference]packetSnapshot),
-		flowPacket: make(map[FlowKey][2]packetSnapshot),
-	}, nil
+	adapter := &PcapAdapter{
+		onEvent: onEvent,
+		maxJoin: maxPendingJoins,
+		join:    make(map[pcaputil.PacketReference]packetSnapshot),
+	}
+	for i := range adapter.flowHeaders {
+		adapter.flowHeaders[i].items = make(map[FlowKey][2]packetSnapshot)
+	}
+	return adapter, nil
 }
 
 func (a *PcapAdapter) Options() []pcaputil.CaptureOption {
@@ -178,12 +192,24 @@ func (a *PcapAdapter) emitPacket(view InspectionView, packet gopacket.Packet) {
 	})
 }
 
+func (a *PcapAdapter) activeFlowHeaders() int {
+	total := 0
+	for i := range a.flowHeaders {
+		sh := &a.flowHeaders[i]
+		sh.mu.RLock()
+		total += len(sh.items)
+		sh.mu.RUnlock()
+	}
+	return total
+}
+
 func (a *PcapAdapter) onFlowCreated(flow *pcaputil.TrafficFlow) {
 	a.counters.flowsCreated.Add(1)
 	snapshot := snapshotFlow(flow)
-	a.joinMu.Lock()
-	a.flowPacket[snapshot.Key] = [2]packetSnapshot{}
-	a.joinMu.Unlock()
+	sh := &a.flowHeaders[flowHeaderShardIndex(snapshot.Key)]
+	sh.mu.Lock()
+	sh.items[snapshot.Key] = [2]packetSnapshot{}
+	sh.mu.Unlock()
 	a.onEvent(InspectionEvent{View: ViewFlowCreated, Flow: snapshot})
 }
 
@@ -207,13 +233,14 @@ func (a *PcapAdapter) onFlowPacket(flow *pcaputil.TrafficFlow, conn *pcaputil.Tr
 	if event.Packet == nil {
 		a.counters.joinMisses.Add(1)
 	} else {
-		a.joinMu.Lock()
-		if headers, active := a.flowPacket[event.Flow.Key]; active {
+		sh := &a.flowHeaders[flowHeaderShardIndex(event.Flow.Key)]
+		sh.mu.Lock()
+		if headers, active := sh.items[event.Flow.Key]; active {
 			// event.PacketData originates from ownPacket's freshly owned slice.
 			headers[event.Direction] = packetSnapshot{packet: event.Packet, data: event.PacketData}
-			a.flowPacket[event.Flow.Key] = headers
+			sh.items[event.Flow.Key] = headers
 		}
-		a.joinMu.Unlock()
+		sh.mu.Unlock()
 	}
 	a.onEvent(event)
 }
@@ -225,9 +252,10 @@ func (a *PcapAdapter) onStreamFrame(flow *pcaputil.TrafficFlow, conn *pcaputil.T
 	a.counters.streamFrames.Add(1)
 	flowSnapshot := snapshotFlow(flow)
 	direction := flowDirection(flow, conn)
-	a.joinMu.Lock()
-	header := a.flowPacket[flowSnapshot.Key][direction]
-	a.joinMu.Unlock()
+	sh := &a.flowHeaders[flowHeaderShardIndex(flowSnapshot.Key)]
+	sh.mu.RLock()
+	header := sh.items[flowSnapshot.Key][direction]
+	sh.mu.RUnlock()
 	a.onEvent(InspectionEvent{
 		View:       ViewStream,
 		Timestamp:  frame.Timestamp,
@@ -248,9 +276,10 @@ func (a *PcapAdapter) onFlowClosed(reason pcaputil.TrafficFlowCloseReason, flow 
 		snapshot.PendingGaps = flow.HasPendingGaps()
 	}
 	a.onEvent(InspectionEvent{View: ViewFlowClosed, Flow: snapshot, CloseReason: reason})
-	a.joinMu.Lock()
-	delete(a.flowPacket, snapshot.Key)
-	a.joinMu.Unlock()
+	sh := &a.flowHeaders[flowHeaderShardIndex(snapshot.Key)]
+	sh.mu.Lock()
+	delete(sh.items, snapshot.Key)
+	sh.mu.Unlock()
 }
 
 func (a *PcapAdapter) onProtocolEvent(event *pcaputil.ProtocolEvent) {
@@ -362,7 +391,7 @@ func snapshotEndpoint(conn *pcaputil.TrafficConnection) Endpoint {
 	}
 	var address netip.Addr
 	if ip := conn.LocalIP(); ip != nil {
-		if parsed, err := netip.ParseAddr(ip.String()); err == nil {
+		if parsed, ok := netip.AddrFromSlice(ip); ok {
 			address = parsed.Unmap()
 		}
 	}

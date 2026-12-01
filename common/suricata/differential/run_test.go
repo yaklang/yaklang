@@ -60,6 +60,8 @@ func TestTrafficRuleAuditsOnReplay(t *testing.T) {
 		}},
 		{tlsCertValidityAndChainLenCase(), map[int]int{9907170: 1, 9907171: 1}},
 		{flowMetricsPktsBytesAgeCase(), map[int]int{9907180: 1}},
+		{thresholdBackoffAndIPv46AndSMTPCase(), map[int]int{9907190: 4, 9907195: 1, 9907200: 1, 9907201: 1}},
+		{auditSyntaxAndProtocolSemanticsCase(), map[int]int{9907210: 1, 9907211: 1, 9907212: 1, 9907214: 1, 9907215: 1, 9907216: 1, 9907218: 1, 9907219: 1}},
 		{byteOrientedRulesCase(), map[int]int{9907090: 2, 9907091: 2, 9907092: 1, 9907094: 1, 9907095: 1, 9907096: 1, 9907097: 2}},
 		{backwardStreamWindowCase(), map[int]int{9907100: 1, 9907101: 1, 9907102: 1, 9907110: 1, 9907111: 1, 9907112: 1}},
 	} {

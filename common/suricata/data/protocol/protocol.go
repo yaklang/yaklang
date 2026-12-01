@@ -2,6 +2,8 @@ package protocol
 
 const (
 	IP            = "ip"
+	IPv4          = "ipv4"
+	IPv6          = "ipv6"
 	TCP           = "tcp"
 	TCPPacket     = "tcp-pkt"
 	UDP           = "udp"

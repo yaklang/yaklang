@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/antlr/v4"
 	config2 "github.com/yaklang/yaklang/common/suricata/config"
@@ -263,41 +264,60 @@ func hasBalancedRuleQuotes(line string) bool {
 	return quotes%2 == 0
 }
 
+var (
+	ruleJSONFieldOnce  sync.Once
+	ruleJSONFieldIndex map[string]int
+)
+
+func getRuleJSONFieldIndex() map[string]int {
+	ruleJSONFieldOnce.Do(func() {
+		t := reflect.TypeOf(Rule{})
+		idxMap := make(map[string]int, t.NumField())
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if f.Type.Kind() != reflect.String {
+				continue
+			}
+			if tag := f.Tag.Get("json"); tag != "" {
+				idxMap[tag] = i
+			}
+		}
+		ruleJSONFieldIndex = idxMap
+	})
+	return ruleJSONFieldIndex
+}
+
 func ParseRuleMetadata(rule *Rule) {
 	defer func() {
 		if recover() != nil {
 			return
 		}
 	}()
-	if rule == nil {
+	if rule == nil || len(rule.Metadata) == 0 {
 		return
 	}
+	fieldMap := getRuleJSONFieldIndex()
+	var rv reflect.Value
 	for _, meta := range rule.Metadata {
 		for _, item := range strings.Split(meta, ",") {
-			info := strings.Split(strings.TrimSpace(item), " ")
-			if len(info) != 2 {
+			trimmed := strings.TrimSpace(item)
+			sp := strings.IndexByte(trimmed, ' ')
+			if sp <= 0 || sp == len(trimmed)-1 || strings.IndexByte(trimmed[sp+1:], ' ') >= 0 {
 				continue
 			}
-			t := reflect.TypeOf(rule).Elem()
-			for i := 0; i < t.NumField(); i++ {
-				field := t.Field(i)
-				tag := field.Tag.Get("json")
-				if tag == info[0] {
-					if info[0] == "CVE" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					if info[0] == "updated_at" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					if info[0] == "created_at" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					if info[0] == "reviewed_at" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					reflect.ValueOf(rule).Elem().Field(i).SetString(info[1])
-				}
+			key, val := trimmed[:sp], trimmed[sp+1:]
+			fieldIdx, ok := fieldMap[key]
+			if !ok {
+				continue
 			}
+			switch key {
+			case "CVE", "updated_at", "created_at", "reviewed_at":
+				val = strings.ReplaceAll(val, "_", "-")
+			}
+			if !rv.IsValid() {
+				rv = reflect.ValueOf(rule).Elem()
+			}
+			rv.Field(fieldIdx).SetString(strings.Clone(val))
 		}
 	}
 }

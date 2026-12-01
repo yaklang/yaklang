@@ -1236,3 +1236,264 @@ alert tcp any any -> any 9095 (flow:established,to_server; flow.age:>=5; flow.pk
 	require.Equal(t, want, runReplay(false))
 	require.Equal(t, want, runReplay(true))
 }
+
+func TestPopulatePacketEndpointsAndUDPOverflowPorts(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`alert udp any any -> any 5353 (msg:"stateless udp"; content:"probe"; sid:9915601; rev:1;)`)
+	require.NoError(t, err)
+	eng, err := NewStatefulEngine(rules, Config{MaxFlows: 1, State: state.DefaultConfig()})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	// Direct ViewNormalizedPacket inspection (without pre-populated FlowSnapshot)
+	// must extract both src and dst transport ports cleanly.
+	eth := &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
+	ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: []byte{192, 0, 2, 10}, DstIP: []byte{224, 0, 0, 251}, Protocol: layers.IPProtocolUDP}
+	udp := &layers.UDP{SrcPort: 45123, DstPort: 5353}
+	require.NoError(t, udp.SetNetworkLayerForChecksum(ip))
+	buf := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip, udp, gopacket.Payload([]byte("probe-direct"))))
+	pkt := gopacket.NewPacket(buf.Bytes(), layers.LayerTypeEthernet, gopacket.Default)
+	res := eng.Handle(InspectionEvent{View: ViewNormalizedPacket, Packet: pkt, Timestamp: time.Unix(1700000100, 0)})
+	require.Len(t, res.Alerts, 1)
+	require.Equal(t, uint16(45123), res.Alerts[0].Flow.First.Port)
+	require.Equal(t, uint16(5353), res.Alerts[0].Flow.Second.Port)
+
+	// Overflow flow table (MaxFlows=1 already occupied) still preserves ports on stateless alert.
+	ip2 := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: []byte{192, 0, 2, 20}, DstIP: []byte{224, 0, 0, 251}, Protocol: layers.IPProtocolUDP}
+	udp2 := &layers.UDP{SrcPort: 49999, DstPort: 5353}
+	require.NoError(t, udp2.SetNetworkLayerForChecksum(ip2))
+	buf2 := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(buf2, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip2, udp2, gopacket.Payload([]byte("probe-overflow"))))
+	pkt2 := gopacket.NewPacket(buf2.Bytes(), layers.LayerTypeEthernet, gopacket.Default)
+	res2 := eng.Handle(InspectionEvent{View: ViewNormalizedPacket, Packet: pkt2, Timestamp: time.Unix(1700000101, 0)})
+	require.Len(t, res2.Alerts, 1)
+	require.Equal(t, uint16(49999), res2.Alerts[0].Flow.First.Port)
+	require.Equal(t, uint16(5353), res2.Alerts[0].Flow.Second.Port)
+}
+
+func TestHTTP2LongConnectionExceedsOldFrameLimitAndCompacts(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert http any any -> any any (flow:to_server,established; http.uri; content:"/h2-first"; sid:9915610; rev:1;)
+alert http any any -> any any (flow:to_server,established; http.uri; content:"/h2-five-thousand"; sid:9915611; rev:1;)
+`)
+	require.NoError(t, err)
+	// Tight MaxStreamBytes forces multiple HTTP/2 stream compactions over 5,000 requests (~140 KB total).
+	var diagKinds []string
+	eng, err := NewStatefulEngine(rules, Config{
+		MaxStreamBytes: 16 << 10,
+		State:          state.DefaultConfig(),
+		OnDiagnostic: func(d Diagnostic) {
+			diagKinds = append(diagKinds, d.Kind+":"+d.Message)
+		},
+	})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	adapter, err := NewPcapAdapter(128, func(ev InspectionEvent) { eng.Handle(ev) })
+	require.NoError(t, err)
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+
+	base := time.Unix(1700008000, 0)
+	cSeq, sSeq := uint32(11), uint32(21)
+	feedTCP(t, analyzer, base, 46901, 8080, 10, 0, "syn", nil)
+	feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46901, 20, 11, "syn,ack", nil)
+	feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46901, 8080, cSeq, sSeq, "ack", nil)
+
+	var encBuf bytes.Buffer
+	enc := hpack.NewEncoder(&encBuf)
+	encodeReq := func(streamID uint32, path string) []byte {
+		encBuf.Reset()
+		_ = enc.WriteField(hpack.HeaderField{Name: ":method", Value: "GET"})
+		_ = enc.WriteField(hpack.HeaderField{Name: ":path", Value: path})
+		_ = enc.WriteField(hpack.HeaderField{Name: ":scheme", Value: "http"})
+		_ = enc.WriteField(hpack.HeaderField{Name: ":authority", Value: "h2.local"})
+		hb := append([]byte(nil), encBuf.Bytes()...)
+		frame := make([]byte, 9+len(hb))
+		frame[0] = byte(len(hb) >> 16)
+		frame[1] = byte(len(hb) >> 8)
+		frame[2] = byte(len(hb))
+		frame[3] = 1    // HEADERS
+		frame[4] = 0x05 // END_STREAM | END_HEADERS
+		frame[5] = byte(streamID >> 24)
+		frame[6] = byte(streamID >> 16)
+		frame[7] = byte(streamID >> 8)
+		frame[8] = byte(streamID)
+		copy(frame[9:], hb)
+		return frame
+	}
+
+	var batch []byte
+	batch = append(batch, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")...)
+	settings := make([]byte, 9)
+	settings[3] = 4 // SETTINGS
+	batch = append(batch, settings...)
+	for i := 1; i <= 5000; i++ {
+		path := "/ok"
+		if i == 1 {
+			path = "/h2-first"
+		} else if i == 5000 {
+			path = "/h2-five-thousand"
+		}
+		batch = append(batch, encodeReq(uint32(2*i-1), path)...)
+		if len(batch) >= 2048 || i == 5000 {
+			feedTCP(t, analyzer, base.Add(time.Duration(i+10)*time.Millisecond), 46901, 8080, cSeq, sSeq, "ack,psh", batch)
+			cSeq += uint32(len(batch))
+			batch = batch[:0]
+		}
+	}
+	require.NoError(t, analyzer.Close())
+
+	require.Equal(t, uint64(2), eng.Stats().Alerts)
+	for _, d := range diagKinds {
+		require.False(t, strings.HasPrefix(d, "stream-limit:"), d)
+	}
+}
+
+func TestAuditSVAndScaleCorrectnessRegressions(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert http any any -> any any (msg:"no-flow http uri with raw spaces"; http.uri; content:"/raw space"; sid:9915701; rev:1;)
+alert http any any -> any any (msg:"space before neg empty ua"; http.user_agent; content: !"u"; sid:9915702; rev:1;)
+alert tls any any -> any any (msg:"no-flow split tls sni"; tls.sni; content:"sv-noflow.example.test"; sid:9915703; rev:1;)
+alert tcp any any -> any 8083 (msg:"tcp hdr option bytes"; flags:S; tcp.hdr; content:"|02 04|"; sid:9915704; rev:1;)
+alert tcp any any -> any 8084 (msg:"multi app-layer neg + compact hex"; flow:to_server; app-layer-protocol:!http; app-layer-protocol:!tls; content:"|43555354|"; sid:9915705; rev:1;)
+alert tcp any any -> any 8085 (msg:"ored isnotset all clear"; content:"ZERO"; flowbits:isnotset,fb_a|fb_b; sid:9915708; rev:1;)
+alert tcp any any -> any 8085 (msg:"set fb1"; content:"ONE"; flowbits:set,fb_a; noalert; sid:9915706; rev:1;)
+alert tcp any any -> any 8085 (msg:"ored isset"; content:"TWO"; flowbits:isset,fb_b|fb_a; sid:9915707; rev:1;)
+alert tcp any any -> any 8085 (msg:"ored isnotset partial"; content:"TWO"; flowbits:isnotset,fb_a|fb_b; sid:9915710; rev:1;)
+alert tcp any any -> any 8085 (msg:"set fb2"; content:"TWO"; flowbits:set,fb_b; noalert; sid:9915709; rev:1;)
+alert tcp any any -> any 8085 (msg:"ored isnotset all set"; content:"THREE"; flowbits:isnotset,fb_a|fb_b; sid:9915715; rev:1;)
+alert tcp any any -> any 8086 (msg:"endswith distance within"; content:"yYYYYYYYYYYYYYYYY"; distance:9; within:29; endswith; sid:9915711; rev:1;)
+alert tcp-pkt any any -> any 8087 (msg:"ipv4 hdr sticky relative byte_math add/sub"; ipv4.hdr; byte_extract:1,0,ext,relative; byte_math:bytes 1,offset 1,oper +,rvalue ext,result sumv; byte_test:2,<,sumv,2; byte_math:bytes 1,offset 1,oper -,rvalue ext,result diffv; byte_test:1,<,diffv,9; sid:9915712; rev:1;)
+alert http any any -> any any (msg:"multi-mb nocase scan"; flow:to_server,established; http.request_body; content:"NOT_IN_THIS_LARGE_BODY"; nocase; sid:9915713; rev:1;)
+alert http any any -> any any (msg:"base64_data initial within"; flow:to_server,established; http.request_body; base64_decode:bytes 16; base64_data; content:"|ff 01|"; within:2; sid:9915714; rev:1;)
+`)
+	require.NoError(t, err)
+
+	var mu sync.Mutex
+	counts := map[int]int{}
+	eng, err := NewStatefulEngine(rules, Config{
+		State: state.DefaultConfig(),
+		OnAlert: func(a Alert) {
+			mu.Lock()
+			counts[a.Rule.Sid]++
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	adapter, err := NewPcapAdapter(128, func(ev InspectionEvent) { eng.Handle(ev) })
+	require.NoError(t, err)
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+
+	base := time.Unix(1700050000, 0)
+	handshake := func(cPort, sPort uint16, tOff time.Duration) (uint32, uint32) {
+		cSeq, sSeq := uint32(11), uint32(21)
+		feedTCP(t, analyzer, base.Add(tOff), cPort, sPort, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(tOff+time.Millisecond), sPort, cPort, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(tOff+2*time.Millisecond), cPort, sPort, cSeq, sSeq, "ack", nil)
+		return cSeq, sSeq
+	}
+
+	// 1. Split HTTP request with raw spaces in URI, empty User-Agent, and large body (fast nocase).
+	cSeq, sSeq := handshake(47001, 80, 0)
+	bigBody := strings.Repeat("Z", 1<<20) + "a" + strings.Repeat("Z", 1<<20)
+	httpHdr := fmt.Sprintf("POST /raw space/path HTTP/1.1\r\nHost: ex.test\r\nUser-Agent:\r\nContent-Length: %d\r\n\r\n", len(bigBody))
+	reqBytes := append([]byte(httpHdr), bigBody...)
+	startScan := time.Now()
+	feedTCP(t, analyzer, base.Add(3*time.Millisecond), 47001, 80, cSeq, sSeq, "ack,psh", reqBytes[:12])
+	cSeq += 12
+	for off := 12; off < len(reqBytes); off += 16384 {
+		end := min(off+16384, len(reqBytes))
+		feedTCP(t, analyzer, base.Add(4*time.Millisecond), 47001, 80, cSeq, sSeq, "ack,psh", reqBytes[off:end])
+		cSeq += uint32(end - off)
+	}
+	require.Less(t, time.Since(startScan), 2*time.Second)
+
+	// 2. Missing User-Agent must NOT satisfy content:!"u" on 9915702, while base64_data within:2 must match prefix only.
+	cSeq, sSeq = handshake(47002, 80, 100*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(103*time.Millisecond), 47002, 80, cSeq, sSeq, "ack,psh",
+		[]byte("POST /ok HTTP/1.1\r\nHost: ex.test\r\nContent-Length: 4\r\n\r\n/wEA"))
+	cSeq, sSeq = handshake(47003, 80, 150*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(153*time.Millisecond), 47003, 80, cSeq, sSeq, "ack,psh",
+		[]byte("POST /ok2 HTTP/1.1\r\nHost: ex.test\r\nContent-Length: 8\r\n\r\nAAA//wEA"))
+
+	// 3. Split TLS ClientHello without flow: + duplicate re-send must fire 9915703 once.
+	sniHost := []byte("sv-noflow.example.test")
+	sniExt := make([]byte, 9+len(sniHost))
+	binary.BigEndian.PutUint16(sniExt[2:4], uint16(5+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[4:6], uint16(3+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[7:9], uint16(len(sniHost)))
+	copy(sniExt[9:], sniHost)
+	chBody := make([]byte, 45+len(sniExt))
+	binary.BigEndian.PutUint16(chBody[0:2], 0x0303)
+	binary.BigEndian.PutUint16(chBody[35:37], 2)
+	binary.BigEndian.PutUint16(chBody[37:39], 0x1301)
+	chBody[39] = 1
+	binary.BigEndian.PutUint16(chBody[41:43], uint16(len(sniExt)))
+	copy(chBody[43:], sniExt)
+	hs := append([]byte{1, byte(len(chBody) >> 16), byte(len(chBody) >> 8), byte(len(chBody))}, chBody...)
+	tlsCH := append([]byte{22, 0x03, 0x01, byte(len(hs) >> 8), byte(len(hs))}, hs...)
+	cSeq, sSeq = handshake(47004, 443, 200*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(203*time.Millisecond), 47004, 443, cSeq, sSeq, "ack,psh", tlsCH[:15])
+	cSeq += 15
+	feedTCP(t, analyzer, base.Add(204*time.Millisecond), 47004, 443, cSeq, sSeq, "ack,psh", tlsCH[15:])
+	cSeq += uint32(len(tlsCH) - 15)
+	feedTCP(t, analyzer, base.Add(205*time.Millisecond), 47004, 443, cSeq, sSeq, "ack,psh", tlsCH)
+
+	// 4. tcp.hdr MSS option on SYN packet (port 8083).
+	eth := &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
+	ip := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, SrcIP: []byte{192, 0, 2, 10}, DstIP: []byte{198, 51, 100, 20}, Protocol: layers.IPProtocolTCP}
+	synPkt := &layers.TCP{
+		SrcPort: 47005, DstPort: 8083, Seq: 100, SYN: true, Window: 65535,
+		Options: []layers.TCPOption{{OptionType: layers.TCPOptionKindMSS, OptionLength: 4, OptionData: []byte{0x05, 0xb4}}},
+	}
+	require.NoError(t, synPkt.SetNetworkLayerForChecksum(ip))
+	sbuf := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(sbuf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip, synPkt))
+	synRaw := append([]byte(nil), sbuf.Bytes()...)
+	require.NoError(t, analyzer.Feed(synRaw, gopacket.CaptureInfo{Timestamp: base.Add(250 * time.Millisecond), CaptureLength: len(synRaw), Length: len(synRaw)}, layers.LinkTypeEthernet))
+
+	// 5. Multiple app-layer-protocol:!http; app-layer-protocol:!tls; + compact hex |43555354|.
+	cSeq, sSeq = handshake(47006, 8084, 300*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(303*time.Millisecond), 47006, 8084, cSeq, sSeq, "ack,psh", []byte("RAW-CUST-DATA"))
+
+	// 6. ORed flowbits (port 8085).
+	cSeq, sSeq = handshake(47007, 8085, 350*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(352*time.Millisecond), 47007, 8085, cSeq, sSeq, "ack,psh", []byte("ZERO"))
+	cSeq += 4
+	feedTCP(t, analyzer, base.Add(353*time.Millisecond), 47007, 8085, cSeq, sSeq, "ack,psh", []byte("ONE"))
+	cSeq += 3
+	feedTCP(t, analyzer, base.Add(354*time.Millisecond), 47007, 8085, cSeq, sSeq, "ack,psh", []byte("TWO"))
+	cSeq += 3
+	feedTCP(t, analyzer, base.Add(355*time.Millisecond), 47007, 8085, cSeq, sSeq, "ack,psh", []byte("THREE"))
+
+	// 7. endswith + distance/within: 34B matches, 39B rejects (port 8086).
+	cSeq, sSeq = handshake(47008, 8086, 400*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(403*time.Millisecond), 47008, 8086, cSeq, sSeq, "ack,psh", []byte("xxxxxxxxxxxxxxxxxyYYYYYYYYYYYYYYYY"))
+	cSeq, sSeq = handshake(47009, 8086, 420*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(423*time.Millisecond), 47009, 8086, cSeq, sSeq, "ack,psh", []byte("xxxxxxxxxxxxxxxxxXXXXXyYYYYYYYYYYYYYYYY"))
+
+	// 8. ipv4.hdr + sticky relative byte_extract + byte_math +/- (port 8087).
+	cSeq, sSeq = handshake(47010, 8087, 450*time.Millisecond)
+	feedTCP(t, analyzer, base.Add(453*time.Millisecond), 47010, 8087, cSeq, sSeq, "ack,psh", []byte("IPHDR"))
+
+	require.NoError(t, analyzer.Close())
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, map[int]int{
+		9915701: 1,
+		9915702: 1,
+		9915703: 1,
+		9915704: 1,
+		9915705: 1,
+		9915707: 1,
+		9915708: 1,
+		9915710: 1,
+		9915711: 1,
+		9915712: 3,
+		9915714: 1,
+	}, counts)
+}
