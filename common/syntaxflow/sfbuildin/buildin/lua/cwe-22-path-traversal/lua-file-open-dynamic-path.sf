@@ -4,7 +4,7 @@ desc(
 	title: "结构匹配：Lua io.open 使用动态文件路径"
 	title_zh: "结构匹配：Lua io.open 使用动态文件路径"
 	type: vuln
-	level: "middle"
+	level: "low"
 	rule_id: "lua-file-open-dynamic-path"
 	risk: "path-traversal"
 	cwe: "CWE-22"
@@ -56,7 +56,7 @@ SAFE
 io.open?(*?{!opcode: const},) as $hit
 
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Lua: io.open with dynamic path",
 	title_zh: "Lua：io.open 使用动态文件路径",
 	message: "检测到 io.open 的文件名来自运行时数据，请确认已做路径规范化和根目录校验。",

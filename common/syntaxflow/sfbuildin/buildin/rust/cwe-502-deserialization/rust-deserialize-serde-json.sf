@@ -52,10 +52,18 @@ fn render(payload: &Payload) -> Result<String, serde_json::Error> {
 fn from_typed(value: serde_json::Value) -> Result<Payload, serde_json::Error> {
     serde_json::from_value(value)
 }
+
+fn from_literal() -> Result<Payload, serde_json::Error> {
+    serde_json::from_str(r#"{"name":"fixed"}"#)
+}
+
+fn from_escaped() -> Result<Payload, serde_json::Error> {
+    serde_json::from_str("{\"name\":\"fixed\"}")
+}
 NEG
 )
 
-${*.rs}.pattern_regex(/\bserde_json::(?:from_str|from_slice|from_reader)\s*\(/) as $hit
+${*.rs}.pattern_regex(/\bserde_json::(?:from_str|from_slice|from_reader)\s*\(\s*(?!&?\s*r?#*")/) as $hit
 alert $hit for {
 	level: "low",
 	title: "Rust: serde_json deserialization",

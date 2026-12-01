@@ -3,8 +3,8 @@ desc(
 	language: "rust"
 	title: "源码匹配：Rust fs 读取使用动态路径"
 	title_zh: "源码匹配：Rust fs 读取使用动态路径"
-	type: vuln
-	level: "middle"
+	type: audit
+	level: "low"
 	rule_id: "rust-path-fs-read-variable"
 	risk: "path-traversal"
 	desc: <<<DESC
@@ -65,7 +65,7 @@ NEG
 
 ${*.rs}.pattern_regex(/\bfs::(?:read_to_string|read_dir|metadata|read)\(\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Rust: fs read with dynamic path",
 	title_zh: "Rust：fs 读取使用动态路径",
 	message: "检测到 fs 读取接口使用运行时路径，请确认已规范化并校验根目录。",

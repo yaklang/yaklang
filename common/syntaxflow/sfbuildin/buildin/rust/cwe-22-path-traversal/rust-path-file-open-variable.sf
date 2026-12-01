@@ -3,8 +3,8 @@ desc(
 	language: "rust"
 	title: "源码匹配：Rust File::open 使用动态路径"
 	title_zh: "源码匹配：Rust File::open 使用动态路径"
-	type: vuln
-	level: "middle"
+	type: audit
+	level: "low"
 	rule_id: "rust-path-file-open-variable"
 	risk: "path-traversal"
 	desc: <<<DESC
@@ -70,7 +70,7 @@ NEG
 
 ${*.rs}.pattern_regex(/\bFile::open\(\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
 alert $hit for {
-	level: "middle",
+	level: "low",
 	title: "Rust: File::open with dynamic path",
 	title_zh: "Rust：File::open 使用动态路径",
 	message: "检测到 File::open 使用运行时路径，请确认已规范化并校验根目录。",
