@@ -31,6 +31,8 @@ var DefaultCompileExcludeDirNames = []string{
 	".idea",
 	".svn",
 	".vscode",
+	// macOS archive metadata tree: binary AppleDouble sidecars only
+	"__MACOSX",
 	// JS/TS build tooling
 	".next",
 	".nuxt",
@@ -177,6 +179,12 @@ var DefaultCompileExcludeGlobs = []string{
 	"**/.DS_Store",
 	"Thumbs.db",
 	"**/Thumbs.db",
+	// macOS AppleDouble resource-fork sidecars ("._name") are binary and inherit
+	// the original extension, so a .java/.go project would otherwise parse them
+	// as source and record binary bytes as syntax diagnostics. The "__MACOSX"
+	// tree itself is pruned by directory name in DefaultCompileExcludeDirNames.
+	"._*",
+	"**/._*",
 	// Documentation entry files are excluded by name in
 	// IsDocumentationFilePath (README, CHANGELOG, LICENSE, ...), applied by
 	// BuildCompileExcludeFunc together with these globs. Only those names are
