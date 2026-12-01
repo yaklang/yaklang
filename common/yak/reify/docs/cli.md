@@ -202,6 +202,31 @@ JSON 结构：
 
 文本输出末行固定为 `No instructions or SSA were checked.`。
 
+## managed
+
+`reify managed <file>` 读取托管 PE 的 CLI 元数据。默认输出程序集、模块、类型与方法计数、流布局和入口方法。
+
+| 参数 | 作用 |
+| --- | --- |
+| `--types` | 列出 TypeDef（token、特性、基类、方法数） |
+| `--methods` | 列出 MethodDef（token、RVA、名称、签名） |
+| `--type <full-name>` | 列出一个类型的基类、接口、字段和方法 |
+| `--method <name\|0x06000001>` | 解码并打印一个方法的 CIL；同名重载全部输出 |
+| `--check` | 解码全部 IL 方法，报告结构错误；硬错误返回 1 |
+| `--limit N` | 限制列表行数，0 表示全部 |
+| `--json` | 机器可读输出 |
+
+方法选择接受 `System.String::Concat` 形式或元数据 token。IL 操作数解析为 `#US` 字符串、方法/字段/类型 token 名称和分支标签；`--check` 把 `il-unknown-opcode`、`il-truncated`、`il-branch-target`、`il-decode-error`、`clr-signature-error` 等计为硬错误。
+
+```sh
+reify managed --types --limit 20 mscorlib.dll
+reify managed --type System.String mscorlib.dll
+reify managed --method System.String::Concat mscorlib.dll
+reify managed --check mscorlib.dll
+```
+
+`lift --mode asm` 输出同一份 IL 文本。`lowir`、`ssair` 和 `source` 把每条 IL 指令映射为 `il.<mnemonic>` 结构内建；基本块与分支边保留，求值栈只在块内跟踪，不重建跨块栈语义，异常处理区间记录在方法体中但不作为 SSA 边。
+
 ## lift
 
 ### asm
@@ -431,10 +456,11 @@ common/yak/reify/scripts/lift-all.sh -o /tmp/hello-main -a "$main_addr" -s "$mai
 - COFF 对象：Target 来自机器字段；符号地址是节相对偏移加 loader 分配的节基址。
 - ar 归档：Target 取自首个可解析成员；每个成员各自占一段不重叠地址，节名加成员前缀（`a.o:.text`）。
 - MZ：OS 为 `dos`，架构为 8086，位数 16。COM 映像没有头部，`check`、`inspect` 与 `lift` 需要 `--format mz` 显式指定格式；自动检测无法区分裸机器码与普通二进制文件。
-- .NET 程序集：PE 目录项 14 命中时拒绝输入，报错明确写出 CLI 头部的 RVA 与 IL 负载。
+- .NET 程序集：PE 目录项 14 命中时读取 CLI 头与 BSJB 元数据，`Kind` 为 `bytecode`。`inspect` 与 `check` 报告托管摘要，`managed` 查询类型、方法与 IL，`lift` 把 CIL 提升为结构化 LowIR 或 SSA。
 - 缺少入口字段时不输出 `entry_point`；这不表示文件没有入口。
 - 入口和节地址是映像地址，不是 ASLR 后的运行时地址。
 - `lift` 解释全部十三种注册架构。
+- 托管 PE 不经过架构解码器；`lift` 按 CLI 元数据提升 IL，`Target` 的架构只描述容器机器字段。
 - `ssair` 和 `source` 依赖 LowIR，因此也只对已实现解码器的架构有效。
 
 ## 返回码

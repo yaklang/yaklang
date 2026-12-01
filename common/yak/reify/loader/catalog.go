@@ -133,16 +133,17 @@ func (c *Catalog) ParseFormat(name string) (core.Format, bool) {
 // CheckResult combines loader-level header facts with the parser selected for
 // the reported architecture.
 type CheckResult struct {
-	Path        string            `json:"path"`
-	Size        int64             `json:"size"`
-	Loader      core.LoaderInfo   `json:"loader"`
-	Kind        core.InputKind    `json:"kind"`
-	Format      core.Format       `json:"format"`
-	Target      core.Target       `json:"target"`
-	ObjectType  string            `json:"object_type,omitempty"`
-	Sections    int               `json:"sections"`
-	Parser      *core.ParserInfo  `json:"parser,omitempty"`
-	Diagnostics []core.Diagnostic `json:"diagnostics,omitempty"`
+	Path        string               `json:"path"`
+	Size        int64                `json:"size"`
+	Loader      core.LoaderInfo      `json:"loader"`
+	Kind        core.InputKind       `json:"kind"`
+	Format      core.Format          `json:"format"`
+	Target      core.Target          `json:"target"`
+	ObjectType  string               `json:"object_type,omitempty"`
+	Sections    int                  `json:"sections"`
+	Managed     *core.ManagedSummary `json:"managed,omitempty"`
+	Parser      *core.ParserInfo     `json:"parser,omitempty"`
+	Diagnostics []core.Diagnostic    `json:"diagnostics,omitempty"`
 }
 
 // CheckFile validates a regular file's header and reports the selected loader
@@ -203,7 +204,11 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 	if checked == nil {
 		return nil, fmt.Errorf("loader %s returned no check result", loader.Name())
 	}
-	parserInfo, _, diagnostics := c.selectParser(checked.Target)
+	var parserInfo *core.ParserInfo
+	var diagnostics []core.Diagnostic
+	if checked.Kind == core.KindNative {
+		parserInfo, _, diagnostics = c.selectParser(checked.Target)
+	}
 	return &CheckResult{
 		Path:        name,
 		Size:        size,
@@ -213,6 +218,7 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 		Target:      checked.Target,
 		ObjectType:  checked.ObjectType,
 		Sections:    checked.Sections,
+		Managed:     checked.Managed,
 		Parser:      parserInfo,
 		Diagnostics: append(append([]core.Diagnostic(nil), checked.Diagnostics...), diagnostics...),
 	}, nil
@@ -295,9 +301,11 @@ func (c *Catalog) OpenAs(ctx context.Context, name string, src io.ReaderAt, size
 	if artifact.Reader == nil {
 		artifact.Reader = reader
 	}
-	_, parser, diagnostics := c.selectParser(artifact.Target)
-	artifact.Parser = parser
-	artifact.Diagnostics = append(artifact.Diagnostics, diagnostics...)
+	if artifact.Kind == core.KindNative {
+		_, parser, diagnostics := c.selectParser(artifact.Target)
+		artifact.Parser = parser
+		artifact.Diagnostics = append(artifact.Diagnostics, diagnostics...)
+	}
 	if err := core.ValidateArtifact(artifact); err != nil {
 		return nil, fmt.Errorf("loader %s metadata: %w", loader.Name(), err)
 	}

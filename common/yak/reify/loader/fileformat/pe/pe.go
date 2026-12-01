@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/reify/clr"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
@@ -78,11 +79,20 @@ func peSignaturePlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectPE(r, core.LoadOptions{})
+	image, target, _, managed, diagnostics, _, err := inspectPE(r, core.LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return core.NewCheckResult(r, core.FormatPE, target, image, diagnostics)
+	result, err := core.NewCheckResult(r, core.FormatPE, target, image, diagnostics)
+	if err != nil {
+		return nil, err
+	}
+	if managed != nil {
+		result.Kind = core.KindBytecode
+		summary := managed.Summary()
+		result.Managed = &summary
+	}
+	return result, nil
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
@@ -94,7 +104,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 // sections, imports and the exception table stay so extraction and search keep
 // the same addresses.
 func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectPE(r, options)
+	image, target, hints, managed, diagnostics, debug, err := inspectPE(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -104,13 +114,17 @@ func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.
 	}
 	artifact.Hints = hints
 	artifact.DWARF = debug
+	if managed != nil {
+		artifact.Kind = core.KindBytecode
+		artifact.Managed = managed
+	}
 	return artifact, nil
 }
 
-func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, *core.ManagedImage, []core.Diagnostic, *dwarf.Data, error) {
 	file, diagnostics, err := openPESafe(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, nil, err
 	}
 	defer file.Close()
 	mode := ""
@@ -139,16 +153,22 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 		image.ObjectType, subsystem = "PE32+", header.Subsystem
 		directories = header.DataDirectory[:]
 	default:
-		return nil, core.Target{}, nil, nil, nil, fmt.Errorf("PE image has no supported optional header")
+		return nil, core.Target{}, nil, nil, nil, nil, fmt.Errorf("PE image has no supported optional header")
 	}
 	target.OS = peOS(subsystem)
 	target.ABI = fmt.Sprintf("pe-subsystem-%d", subsystem)
-	if managed, ok := cliHeaderDirectory(directories); ok {
+	var managed *core.ManagedImage
+	if cliRVA, ok := cliHeaderDirectory(directories); ok {
 		// A managed image stores IL bytecode where a native image stores
-		// machine code. Decoding it as native code produces valid-looking
-		// garbage, so the loader refuses instead of guessing.
-		return nil, core.Target{}, nil, nil, nil, fmt.Errorf(
-			"PE image is a .NET assembly: the CLI header at RVA 0x%x holds IL bytecode, not machine code", managed)
+		// machine code. The CLI metadata is the authoritative description of
+		// that payload, so the loader reads it instead of decoding the stub as
+		// native code.
+		parsed, clrDiagnostics, err := parseManaged(reader, file, image, cliRVA)
+		if err != nil {
+			return nil, core.Target{}, nil, nil, nil, nil, fmt.Errorf("managed PE: %w", err)
+		}
+		managed = parsed
+		diagnostics = append(diagnostics, clrDiagnostics...)
 	}
 	baseOverflow := false
 	if entryRVA != 0 {
@@ -174,14 +194,14 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	if entryRVA != 0 {
 		entry, err := Address(image.Base, entryRVA)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, nil, err
+			return nil, core.Target{}, nil, nil, nil, nil, err
 		}
 		image.Entry = &entry
 	}
 	for _, section := range file.Sections {
 		address, err := Address(image.Base, section.VirtualAddress)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, nil, fmt.Errorf("section %q: %w", section.Name, err)
+			return nil, core.Target{}, nil, nil, nil, nil, fmt.Errorf("section %q: %w", section.Name, err)
 		}
 		memorySize := uint64(section.VirtualSize)
 		if memorySize < uint64(section.Size) {
@@ -245,9 +265,66 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	}
 	if !options.SkipDebug {
 		parsePEDebug(reader, file, image, directories)
-		return image, target, hints, diagnostics, dwarfSections(file), nil
+		return image, target, hints, managed, diagnostics, dwarfSections(file), nil
 	}
-	return image, target, hints, diagnostics, nil, nil
+	return image, target, hints, managed, diagnostics, nil, nil
+}
+
+// parseManaged reads the CLI header and its BSJB metadata. The metadata stays
+// out of the native code path: IL is not decoded as machine instructions.
+func parseManaged(reader *core.ByteReader, file *pe.File, image *core.Image, cliRVA uint32) (*core.ManagedImage, []core.Diagnostic, error) {
+	header, err := peReadRVA(reader, file, cliRVA, 72)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
+	}
+	headerSize := binary.LittleEndian.Uint32(header)
+	if headerSize < 72 {
+		return nil, nil, fmt.Errorf("CLI header size %d is smaller than 72", headerSize)
+	}
+	major := binary.LittleEndian.Uint16(header[4:])
+	minor := binary.LittleEndian.Uint16(header[6:])
+	metadataRVA := binary.LittleEndian.Uint32(header[8:])
+	metadataSize := binary.LittleEndian.Uint32(header[12:])
+	flags := binary.LittleEndian.Uint32(header[16:])
+	entryToken := binary.LittleEndian.Uint32(header[20:])
+	if metadataRVA == 0 || metadataSize == 0 {
+		return nil, nil, fmt.Errorf("CLI header has no metadata directory")
+	}
+	metadataBytes, err := peReadRVA(reader, file, metadataRVA, metadataSize)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", metadataRVA, err)
+	}
+	managed, diagnostics, err := clr.ParseMetadata(metadataBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	managed.MetadataRVA = metadataRVA
+	managed.MetadataSize = metadataSize
+	managed.RuntimeVersion = fmt.Sprintf("%d.%d", major, minor)
+	managed.Flags = flags
+	managed.HeaderFlags = clr.CLIHeaderFlags(flags)
+	managed.EntryPointToken = entryToken
+	if entryToken != 0 {
+		managed.EntryPoint = managedEntryPoint(managed, entryToken)
+	}
+	return managed, diagnostics, nil
+}
+
+// managedEntryPoint renders the CLI header entry token. A managed EXE names a
+// MethodDef; a mixed-mode image can name a File row in the metadata.
+func managedEntryPoint(managed *core.ManagedImage, token uint32) string {
+	switch token >> 24 {
+	case 0x06:
+		if method := managed.MethodByToken(token); method != nil {
+			if method.Signature != "" {
+				return method.Signature
+			}
+			return method.Name
+		}
+	case 0x26:
+		return fmt.Sprintf("file token 0x%08x", token)
+	}
+	return fmt.Sprintf("token 0x%08x", token)
 }
 
 const maxPEDebugSectionSize = 128 << 20

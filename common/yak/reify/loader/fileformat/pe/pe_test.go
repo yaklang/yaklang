@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/yak/reify/clr"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
@@ -178,14 +179,208 @@ func TestLoadNamesCodeSymbols(t *testing.T) {
 	t.Fatalf("symbol not recovered: %+v", artifact.Image.Symbols)
 }
 
-func TestLoadRejectsManagedAssembly(t *testing.T) {
+func TestLoadRejectsBrokenManagedHeader(t *testing.T) {
+	// The fixture sets the CLI directory but leaves the bytes as a native
+	// unwind table. A managed container is accepted only when its CLI header
+	// names a metadata root, so this must fail as a malformed managed header.
 	raw := fixture(t, fixtureOptions{managed: true})
 	_, err := (Loader{}).Load(context.Background(), newReader(t, raw))
 	if err == nil {
-		t.Fatal("managed assembly accepted")
+		t.Fatal("broken managed header accepted")
 	}
-	if !bytes.Contains([]byte(err.Error()), []byte(".NET")) {
+	if !bytes.Contains([]byte(err.Error()), []byte("CLI header")) {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// managedFixture builds a PE32+ image with one IL method and a minimal BSJB
+// metadata root. It exercises the loader, the metadata tables and the CIL body
+// decoder without depending on a system assembly.
+func managedFixture(t *testing.T) []byte {
+	t.Helper()
+	metadata := managedMetadata(t)
+	raw := make([]byte, 0xa00)
+	copy(raw, "MZ")
+	binary.LittleEndian.PutUint32(raw[0x3c:], 0x80)
+
+	optional := pe.OptionalHeader64{
+		Magic: 0x20b, ImageBase: 0x140000000, AddressOfEntryPoint: 0,
+		SectionAlignment: 0x1000, FileAlignment: 0x200, SizeOfImage: 0x4000,
+		SizeOfHeaders: 0x400, Subsystem: pe.IMAGE_SUBSYSTEM_WINDOWS_CUI, NumberOfRvaAndSizes: 16,
+	}
+	optional.DataDirectory[14] = pe.DataDirectory{VirtualAddress: 0x2000, Size: 0x48}
+
+	text := pe.SectionHeader32{
+		VirtualSize: 0x200, VirtualAddress: 0x1000, SizeOfRawData: 0x200,
+		PointerToRawData: 0x400, Characteristics: 0x60000020,
+	}
+	copy(text.Name[:], ".text")
+	meta := pe.SectionHeader32{
+		VirtualSize: 0x400, VirtualAddress: 0x2000, SizeOfRawData: 0x400,
+		PointerToRawData: 0x600, Characteristics: 0x40000040,
+	}
+	copy(meta.Name[:], ".clrmeta")
+
+	var header bytes.Buffer
+	header.WriteString("PE\x00\x00")
+	writeValue(t, &header, pe.FileHeader{
+		Machine: pe.IMAGE_FILE_MACHINE_AMD64, NumberOfSections: 2,
+		SizeOfOptionalHeader: uint16(binary.Size(optional)), Characteristics: 0x0022,
+	})
+	writeValue(t, &header, optional)
+	writeValue(t, &header, text)
+	writeValue(t, &header, meta)
+	copy(raw[0x80:], header.Bytes())
+
+	// CLI header at RVA 0x2000 and metadata at RVA 0x2020.
+	cli := raw[0x600:0x648]
+	binary.LittleEndian.PutUint32(cli[0:], 72)
+	binary.LittleEndian.PutUint16(cli[4:], 2)
+	binary.LittleEndian.PutUint16(cli[6:], 5)
+	binary.LittleEndian.PutUint32(cli[8:], 0x2020)
+	binary.LittleEndian.PutUint32(cli[12:], uint32(len(metadata)))
+	binary.LittleEndian.PutUint32(cli[16:], 0x1) // ILONLY
+	binary.LittleEndian.PutUint32(cli[20:], 0x06000001)
+	copy(raw[0x620:], metadata)
+
+	// Tiny IL body at RVA 0x1000: one byte of code, `ret`.
+	raw[0x400] = 0x06
+	raw[0x401] = 0x2a
+	return raw
+}
+
+func managedMetadata(t *testing.T) []byte {
+	t.Helper()
+	stringsHeap := []byte("\x00test\x00Program\x00Main\x00")
+	blobHeap := []byte{0x00, 0x03, 0x00, 0x00, 0x01}
+
+	// Module row, TypeDef row and MethodDef row, all with two-byte indexes.
+	var tables bytes.Buffer
+	writeValue(t, &tables, uint32(0))
+	tables.Write([]byte{2, 0, 0, 1})
+	writeValue(t, &tables, uint64(0x45)) // Module, TypeDef, MethodDef
+	writeValue(t, &tables, uint64(0))
+	writeValue(t, &tables, uint32(1))
+	writeValue(t, &tables, uint32(1))
+	writeValue(t, &tables, uint32(1))
+	writeValue(t, &tables, uint16(0)) // Generation
+	writeValue(t, &tables, uint16(1)) // Module name
+	writeValue(t, &tables, uint16(0)) // Mvid
+	writeValue(t, &tables, uint16(0)) // EncId
+	writeValue(t, &tables, uint16(0)) // EncBaseId
+	writeValue(t, &tables, uint32(0))
+	writeValue(t, &tables, uint16(6)) // TypeDef name
+	writeValue(t, &tables, uint16(0)) // TypeDef namespace
+	writeValue(t, &tables, uint16(0)) // Extends
+	writeValue(t, &tables, uint16(1)) // FieldList
+	writeValue(t, &tables, uint16(1)) // MethodList
+	writeValue(t, &tables, uint32(0x1000))
+	writeValue(t, &tables, uint16(0))    // ImplFlags
+	writeValue(t, &tables, uint16(0x16)) // Public | Static
+	writeValue(t, &tables, uint16(14))   // Method name
+	writeValue(t, &tables, uint16(1))    // Signature blob
+	writeValue(t, &tables, uint16(1))    // ParamList
+
+	const rootHeaderSize = 80
+	version := append([]byte("v4.0.30319"), 0, 0)
+	var root bytes.Buffer
+	root.WriteString("BSJB")
+	writeValue(t, &root, uint16(1))
+	writeValue(t, &root, uint16(1))
+	writeValue(t, &root, uint32(0))
+	writeValue(t, &root, uint32(len(version)))
+	root.Write(version)
+	writeValue(t, &root, uint16(0))
+	writeValue(t, &root, uint16(3))
+	writeValue(t, &root, uint32(rootHeaderSize))
+	writeValue(t, &root, uint32(tables.Len()))
+	root.WriteString("#~")
+	root.Write([]byte{0, 0})
+	stringsOffset := rootHeaderSize + tables.Len()
+	writeValue(t, &root, uint32(stringsOffset))
+	writeValue(t, &root, uint32(len(stringsHeap)))
+	root.WriteString("#Strings")
+	root.Write([]byte{0, 0, 0, 0})
+	blobOffset := stringsOffset + len(stringsHeap)
+	writeValue(t, &root, uint32(blobOffset))
+	writeValue(t, &root, uint32(len(blobHeap)))
+	root.WriteString("#Blob")
+	root.Write([]byte{0, 0, 0})
+	if root.Len() != rootHeaderSize {
+		t.Fatalf("metadata root header is %d bytes, want %d", root.Len(), rootHeaderSize)
+	}
+	root.Write(tables.Bytes())
+	root.Write(stringsHeap)
+	root.Write(blobHeap)
+	return root.Bytes()
+}
+
+func TestLoadParsesManagedAssembly(t *testing.T) {
+	raw := managedFixture(t)
+	artifact, err := (Loader{}).Load(context.Background(), newReader(t, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Kind != core.KindBytecode {
+		t.Fatalf("kind = %s, want bytecode", artifact.Kind)
+	}
+	managed := artifact.Managed
+	if managed == nil {
+		t.Fatal("managed metadata not attached")
+	}
+	if managed.Runtime != ".NET" || managed.RuntimeVersion != "2.5" || managed.MetadataVersion != "v4.0.30319" {
+		t.Fatalf("runtime = %q/%q/%q", managed.Runtime, managed.RuntimeVersion, managed.MetadataVersion)
+	}
+	if managed.EntryPoint != "static void Program::Main()" {
+		t.Fatalf("entry point = %q", managed.EntryPoint)
+	}
+	summary := managed.Summary()
+	if summary.Types != 1 || summary.Methods != 1 || summary.ILMethods != 1 {
+		t.Fatalf("summary = %+v", summary)
+	}
+	typ := managed.TypeByFullName("Program")
+	if typ == nil || len(typ.Methods) != 1 {
+		t.Fatalf("Program type = %+v", typ)
+	}
+	method := managed.MethodByToken(0x06000001)
+	if method == nil || method.Name != "Main" {
+		t.Fatalf("Main method = %+v", method)
+	}
+
+	session, err := clr.NewSession(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, diagnostics, err := session.DecodeMethod(method)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diagnostics) != 0 {
+		t.Fatalf("decode diagnostics = %+v", diagnostics)
+	}
+	if len(body.Instructions) != 1 || body.Instructions[0].Name != "ret" {
+		t.Fatalf("body = %+v", body)
+	}
+	ir, diagnostics, err := session.LowIR(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diagnostics) != 0 {
+		t.Fatalf("LowIR diagnostics = %+v", diagnostics)
+	}
+	if len(ir.Functions) != 1 || len(ir.Functions[0].Blocks) != 1 {
+		t.Fatalf("LowIR = %+v", ir)
+	}
+	if kind := ir.Functions[0].Blocks[0].Instructions[0].Kind; kind != core.OpReturn {
+		t.Fatalf("instruction = %s, want return", kind)
+	}
+
+	checked, err := (Loader{}).Check(newReader(t, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked.Kind != core.KindBytecode || checked.Managed == nil || checked.Managed.Types != 1 {
+		t.Fatalf("check = %+v", checked)
 	}
 }
 

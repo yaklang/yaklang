@@ -137,6 +137,23 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Action: env.dynamic,
 		},
 		{
+			Name:      "managed",
+			Usage:     "Inspect CLI metadata and CIL bytecode, or check every IL body",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				formatFlag(),
+				cli.BoolFlag{Name: "types", Usage: "List types"},
+				cli.BoolFlag{Name: "methods", Usage: "List methods"},
+				cli.StringFlag{Name: "type", Usage: "Show one type by full name"},
+				cli.StringFlag{Name: "method", Usage: "Show one method by name or metadata token"},
+				cli.BoolFlag{Name: "check", Usage: "Decode every IL body and report structural errors"},
+				cli.IntFlag{Name: "limit", Value: 200, Usage: "Maximum rows to print; 0 lists all"},
+				cli.StringFlag{Name: "mode", Usage: "Explicit mode: summary, types, methods, type, method or check"},
+			},
+			Action: env.managed,
+		},
+		{
 			Name:      "strings",
 			Usage:     "Decode one string with the detected language model",
 			ArgsUsage: "<file>",
@@ -313,10 +330,11 @@ func (e *commandEnv) inspect(c *cli.Context) error {
 	}
 	var text bytes.Buffer
 	fmt.Fprintln(&text, "Scope: metadata only; no disassembly or SSA")
-	fmt.Fprintf(&text, "Input: %q\nSize: %d bytes\nLoader: %s\nFormat: %s\n", artifact.Origin.Name, artifact.Origin.Size, artifact.Loader.Name(), artifact.Format)
+	fmt.Fprintf(&text, "Input: %q\nSize: %d bytes\nLoader: %s\nFormat: %s\nKind: %s\n", artifact.Origin.Name, artifact.Origin.Size, artifact.Loader.Name(), artifact.Format, artifact.Kind)
 	fmt.Fprintf(&text, "Target: %s\n", targetSummary(artifact.Target))
 	fmt.Fprintf(&text, "Parser: %s\n", parserSummary(parser))
 	reify.WriteLanguage(&text, artifact.Language)
+	reify.WriteManaged(&text, artifact.Managed)
 	if image := artifact.Image; image != nil {
 		fmt.Fprintf(&text, "Object: %s\n", image.ObjectType)
 		if entry, present := image.EntryPoint(); present {
@@ -428,9 +446,17 @@ func (e *commandEnv) check(c *cli.Context) error {
 	var text bytes.Buffer
 	fmt.Fprintf(&text, "Header check passed: %q (%s)\n", result.Path, result.Format)
 	fmt.Fprintf(&text, "Loader: %s\n", result.Loader.Name)
+	fmt.Fprintf(&text, "Kind: %s\n", result.Kind)
 	fmt.Fprintf(&text, "Target: %s\n", targetSummary(result.Target))
 	fmt.Fprintf(&text, "Parser: %s\n", parserSummary(result.Parser))
 	fmt.Fprintf(&text, "Sections: %d\n", result.Sections)
+	if managed := result.Managed; managed != nil {
+		fmt.Fprintf(&text, "Managed: %s, runtime %s, metadata %s\n", managed.Runtime, managed.RuntimeVersion, managed.MetadataVersion)
+		if managed.Assembly != "" {
+			fmt.Fprintf(&text, "Managed assembly: %s\n", managed.Assembly)
+		}
+		fmt.Fprintf(&text, "Managed types: %d; methods: %d (IL %d)\n", managed.Types, managed.Methods, managed.ILMethods)
+	}
 	for _, diagnostic := range result.Diagnostics {
 		fmt.Fprintf(&text, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
 	}
