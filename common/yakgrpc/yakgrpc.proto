@@ -1165,7 +1165,11 @@ service Yak {
   rpc GetAIModelContext(GetAIModelContextRequest) returns (AIModelContextResponse);
   rpc SetAIModelContext(SetAIModelContextRequest) returns (AIModelContextResponse);
 
-
+  // AI workspace CRUD
+  rpc CreateAIWorkSpace(AIWorkSpace) returns (DbOperateMessage);
+  rpc UpdateAIWorkSpace(AIWorkSpace) returns (DbOperateMessage);
+  rpc DeleteAIWorkSpace(AIWorkSpaceFilter) returns (DbOperateMessage);
+  rpc QueryAIWorkSpace(QueryAIWorkSpaceRequest) returns (QueryAIWorkSpaceResponse);
 }
 
 // IMBotConfig 描述一个 IM 平台 bot 的配置凭证。
@@ -11073,4 +11077,33 @@ message DeletePCAPDatabaseResponse {
   bool Deleted = 2;
   bool CleanupPending = 3;
   string CleanupError = 4; // Deletion was committed but file cleanup needs retry.
+}
+
+// AIWorkSpace describes a named set of local directories exposed to AI agents
+// as their working space. Directories are only hints for the agent; deleting
+// the workspace never deletes files on disk.
+message AIWorkSpace {
+  int64 Id = 1;
+  string Name = 2;                 // unique workspace name
+  repeated string Directories = 3; // absolute local directories associated with the workspace
+  int64 CreatedAt = 4;
+  int64 UpdatedAt = 5;
+}
+
+message AIWorkSpaceFilter {
+  repeated int64 Id = 1;
+  repeated string Name = 2;
+  // fuzzy match against Name and Directories
+  string Keyword = 3;
+}
+
+message QueryAIWorkSpaceRequest {
+  Paging Pagination = 1;
+  AIWorkSpaceFilter Filter = 2;
+}
+
+message QueryAIWorkSpaceResponse {
+  Paging Pagination = 1;
+  repeated AIWorkSpace Data = 2;
+  int64 Total = 3;
 }
