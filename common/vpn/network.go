@@ -5,6 +5,7 @@ package vpn
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
@@ -18,24 +19,59 @@ import (
 	"github.com/yaklang/yaklang/common/netstackvm"
 )
 
-const tunnelMTU = 1380
+const (
+	tunnelMTU     = 1380
+	maxPeerProbes = 64
+)
 
 type PeerInfo struct {
-	Name     string
-	Network  string
-	Protocol string
-	Address  netip.Addr
+	Name           string
+	Network        string
+	Protocol       string
+	Address        netip.Addr
+	RemoteEndpoint netip.AddrPort
+}
+
+type PeerEventKind string
+
+const (
+	PeerEventTunnelUp    PeerEventKind = "tunnel_up"
+	PeerEventTargetProbe PeerEventKind = "target_probe"
+	PeerEventRevoked     PeerEventKind = "revoked"
+)
+
+type PeerEvent struct {
+	Kind       PeerEventKind
+	Peer       PeerInfo
+	TargetAddr netip.Addr
+	IPProtocol uint8
+	TargetPort uint16
+}
+
+type probeKey struct {
+	dst   netip.Addr
+	proto uint8
+	port  uint16
+}
+
+// PeerOf returns the authenticated VPN peer metadata for an accepted VPN connection.
+func PeerOf(c net.Conn) (PeerInfo, bool) {
+	if conn, ok := c.(*peerConn); ok && conn != nil && conn.peer != nil {
+		return conn.peer.snapshotInfo(), true
+	}
+	return PeerInfo{}, false
 }
 
 type TCPHandler func(context.Context, PeerInfo, net.Conn)
 
 type Network struct {
-	server *Server
-	name   string
-	prefix netip.Prefix
-	mu     sync.RWMutex
-	nodes  map[netip.Addr]*Node
-	peers  map[netip.Addr]*peer
+	server   *Server
+	name     string
+	prefix   netip.Prefix
+	mu       sync.RWMutex
+	nextAddr netip.Addr
+	nodes    map[netip.Addr]*Node
+	peers    map[netip.Addr]*peer
 }
 
 type Node struct {
@@ -60,6 +96,8 @@ type peer struct {
 	network       *Network
 	mu            sync.Mutex
 	revoked       bool
+	remote        netip.AddrPort
+	probed        map[probeKey]struct{}
 	conns         map[*peerConn]struct{}
 	tunnel        *tunnel
 	wgPublic, psk [32]byte
@@ -82,9 +120,20 @@ func (s *Server) NewNetwork(name, cidr string) (*Network, error) {
 	if name == "" || s.networks[name] != nil {
 		return nil, fmt.Errorf("empty or duplicate network name %q", name)
 	}
-	n := &Network{server: s, name: name, prefix: prefix, nodes: make(map[netip.Addr]*Node), peers: make(map[netip.Addr]*peer)}
+	n := &Network{server: s, name: name, prefix: prefix, nextAddr: prefix.Addr().Next(), nodes: make(map[netip.Addr]*Node), peers: make(map[netip.Addr]*peer)}
 	s.networks[name] = n
 	return n, nil
+}
+
+// Peers returns a snapshot of currently enrolled peers in this network.
+func (n *Network) Peers() []PeerInfo {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	out := make([]PeerInfo, 0, len(n.peers))
+	for _, p := range n.peers {
+		out = append(out, p.snapshotInfo())
+	}
+	return out
 }
 
 func (n *Network) address(text string) (netip.Addr, error) {
@@ -121,6 +170,11 @@ func (n *Network) newNodeLocked(name string, addr netip.Addr) (*Node, error) {
 }
 
 func packetAddresses(raw []byte) (src, dst netip.Addr, packet []byte) {
+	src, dst, _, _, packet = packetInspection(raw)
+	return src, dst, packet
+}
+
+func packetInspection(raw []byte) (src, dst netip.Addr, proto uint8, dstPort uint16, packet []byte) {
 	if len(raw) < 20 || raw[0]>>4 != 4 {
 		return
 	}
@@ -129,7 +183,11 @@ func packetAddresses(raw []byte) (src, dst netip.Addr, packet []byte) {
 	if hlen < 20 || size < hlen || size > len(raw) {
 		return
 	}
-	return netip.AddrFrom4([4]byte(raw[12:16])), netip.AddrFrom4([4]byte(raw[16:20])), raw[:size]
+	proto = raw[9]
+	if (proto == 6 || proto == 17) && size >= hlen+4 {
+		dstPort = binary.BigEndian.Uint16(raw[hlen+2 : hlen+4])
+	}
+	return netip.AddrFrom4([4]byte(raw[12:16])), netip.AddrFrom4([4]byte(raw[16:20])), proto, dstPort, raw[:size]
 }
 
 func inject(vm *netstackvm.NetworkVM, data []byte) {
@@ -166,14 +224,52 @@ func (node *Node) transmit(ctx context.Context, vm *netstackvm.NetworkVM, princi
 	}
 }
 
-func (p *peer) attach(t *tunnel) bool {
+func (p *peer) snapshotInfo() PeerInfo {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	info := p.info
+	info.RemoteEndpoint = p.remote
+	p.mu.Unlock()
+	return info
+}
+
+func (p *peer) attach(t *tunnel, remote netip.AddrPort) bool {
+	p.mu.Lock()
 	if p.revoked {
+		p.mu.Unlock()
 		return false
 	}
+	wasAttached := p.tunnel != t
+	ipChanged := remote.IsValid() && p.remote.Addr() != remote.Addr()
 	p.tunnel = t
+	if remote.IsValid() {
+		p.remote = remote
+	}
+	snap := p.info
+	snap.RemoteEndpoint = p.remote
+	p.mu.Unlock()
+	if (wasAttached || ipChanged) && p.network != nil && p.network.server != nil {
+		p.network.server.emitPeerEvent(PeerEvent{Kind: PeerEventTunnelUp, Peer: snap})
+	}
 	return true
+}
+
+func (p *peer) updateRemote(remote netip.AddrPort) {
+	if !remote.IsValid() {
+		return
+	}
+	p.mu.Lock()
+	if p.revoked || p.remote == remote {
+		p.mu.Unlock()
+		return
+	}
+	ipChanged := p.remote.Addr() != remote.Addr()
+	p.remote = remote
+	snap := p.info
+	snap.RemoteEndpoint = p.remote
+	p.mu.Unlock()
+	if ipChanged && p.network != nil && p.network.server != nil {
+		p.network.server.emitPeerEvent(PeerEvent{Kind: PeerEventTunnelUp, Peer: snap})
+	}
 }
 
 func (p *peer) detach(t *tunnel) {
@@ -185,10 +281,42 @@ func (p *peer) detach(t *tunnel) {
 }
 
 func (p *peer) receive(t *tunnel, data []byte) {
-	src, dst, raw := packetAddresses(data)
+	src, dst, proto, dstPort, raw := packetInspection(data)
 	if src != p.info.Address {
 		return
 	}
+	p.mu.Lock()
+	if p.revoked || p.tunnel != t {
+		p.mu.Unlock()
+		return
+	}
+	if proto == 1 {
+		dstPort = 0
+	}
+	var emitProbe bool
+	var snap PeerInfo
+	if p.probed == nil {
+		p.probed = make(map[probeKey]struct{})
+	}
+	key := probeKey{dst: dst, proto: proto, port: dstPort}
+	if _, seen := p.probed[key]; !seen && len(p.probed) < maxPeerProbes {
+		p.probed[key] = struct{}{}
+		emitProbe = true
+		snap = p.info
+		snap.RemoteEndpoint = p.remote
+	}
+	p.mu.Unlock()
+
+	if emitProbe && p.network != nil && p.network.server != nil {
+		p.network.server.emitPeerEvent(PeerEvent{
+			Kind:       PeerEventTargetProbe,
+			Peer:       snap,
+			TargetAddr: dst,
+			IPProtocol: proto,
+			TargetPort: dstPort,
+		})
+	}
+
 	n := p.network
 	n.mu.RLock()
 	node := n.nodes[dst]
@@ -324,7 +452,7 @@ func (svc *TCPService) listen(node *Node, port int) error {
 				ctx := svc.network.server.ctx
 				info := PeerInfo{Network: svc.network.name, Protocol: "internal"}
 				if conn, ok := c.(*peerConn); ok {
-					info = conn.peer.info
+					info = conn.peer.snapshotInfo()
 					ctx = conn.peer.ctx
 				} else if a, e := netip.ParseAddrPort(c.RemoteAddr().String()); e == nil {
 					info.Address = a.Addr()

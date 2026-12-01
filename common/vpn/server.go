@@ -28,6 +28,7 @@ var Exports = map[string]interface{}{
 	"NewServer":             NewServer,
 	"NewServerFromIdentity": NewServerFromIdentity,
 	"SaveClientProfile":     SaveClientProfile,
+	"PeerOf":                PeerOf,
 }
 
 type serverIdentity struct {
@@ -51,9 +52,31 @@ type Server struct {
 	tlsConfig            *tls.Config
 	wgSocket, ovpnSocket *net.UDPConn
 	serveErr             error
+	onPeerEvent          func(PeerEvent)
 	workers              sync.WaitGroup
 	stopOnce             sync.Once
 	done                 chan struct{}
+}
+
+// OnPeerEvent registers a callback invoked when VPN peers establish tunnels,
+// probe virtual intranet destinations, or are revoked.
+func (s *Server) OnPeerEvent(fn func(PeerEvent)) {
+	s.mu.Lock()
+	s.onPeerEvent = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) emitPeerEvent(ev PeerEvent) {
+	s.mu.RLock()
+	fn := s.onPeerEvent
+	s.mu.RUnlock()
+	if fn == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	fn(ev)
 }
 
 func issueCertificate(name string, usage x509.ExtKeyUsage, ca *x509.Certificate, signer *ecdsa.PrivateKey) (certPEM, keyPEM string, err error) {

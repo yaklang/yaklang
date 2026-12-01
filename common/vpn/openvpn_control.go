@@ -407,7 +407,7 @@ func (c *ovClient) event(e ovEvent) {
 			c.cancel()
 			return
 		}
-		if !e.peer.attach(c.link) {
+		if !e.peer.attach(c.link, c.addr) {
 			c.cancel()
 			return
 		}
