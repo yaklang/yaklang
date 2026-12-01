@@ -1,6 +1,11 @@
 package match
 
 import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -204,5 +209,83 @@ func TestHTTPMessageFramingAdversarial(t *testing.T) {
 		truncated := []byte("HTTP/1.0 200 OK\r\nServer: legacy\r\n")
 		_, complete, _, _, _ = HTTPMessageFraming(truncated, false, true)
 		require.False(t, complete)
+	})
+}
+
+func TestHTTPCLTEBodyChainedEncodingAndResponseStart(t *testing.T) {
+	t.Run("cl-te-body-decoded-as-chunked", func(t *testing.T) {
+		raw := []byte("POST /clte HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nevil\r\n0\r\n\r\n")
+		parsed := ParseHTTPStream(nil, raw)
+		require.NotNil(t, parsed)
+		require.Equal(t, []byte("evil"), parsed.Get(modifier.HTTPRequestBody))
+	})
+
+	t.Run("chained-deflate-then-gzip-decompression", func(t *testing.T) {
+		var zbuf bytes.Buffer
+		zw := zlib.NewWriter(&zbuf)
+		_, err := zw.Write([]byte("INNER_SECRET_PAYLOAD"))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+
+		var gzbuf bytes.Buffer
+		gw := gzip.NewWriter(&gzbuf)
+		_, err = gw.Write(zbuf.Bytes())
+		require.NoError(t, err)
+		require.NoError(t, gw.Close())
+
+		resp := append([]byte(fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Encoding: deflate, gzip\r\nContent-Length: %d\r\n\r\n", gzbuf.Len())), gzbuf.Bytes()...)
+		parsed := ParseHTTPStream(nil, resp)
+		require.NotNil(t, parsed)
+		require.Equal(t, []byte("INNER_SECRET_PAYLOAD"), parsed.Get(modifier.HTTPResponseBody))
+		require.True(t, parsed.WasDecompressed())
+	})
+
+	t.Run("response-http-start", func(t *testing.T) {
+		respRaw := []byte("HTTP/1.1 200 OK\r\nServer: test\r\nContent-Length: 2\r\n\r\nok")
+		parsed := ParseHTTPStream(nil, respRaw)
+		require.NotNil(t, parsed)
+		require.Equal(t, []byte("HTTP/1.1 200 OK\r\nServer: test\r\nContent-Length: 2\r\n\r\n"), parsed.Get(modifier.HTTPStart))
+	})
+}
+
+func TestTLSJA3EmptyExtensionsAndServerGrease(t *testing.T) {
+	t.Run("clienthello-no-extensions-with-grease-cipher", func(t *testing.T) {
+		chBody := make([]byte, 2+32+1+2+4+2)
+		binary.BigEndian.PutUint16(chBody[0:2], 0x0303)
+		chBody[34] = 0
+		binary.BigEndian.PutUint16(chBody[35:37], 4)
+		binary.BigEndian.PutUint16(chBody[37:39], 0x0a0a)
+		binary.BigEndian.PutUint16(chBody[39:41], 0x1301)
+		chBody[41] = 1
+		chBody[42] = 0
+
+		hs := append([]byte{1, byte(len(chBody) >> 16), byte(len(chBody) >> 8), byte(len(chBody))}, chBody...)
+		rec := append([]byte{22, 0x03, 0x01, byte(len(hs) >> 8), byte(len(hs))}, hs...)
+
+		parsed := ParseTLSStream(nil, rec)
+		require.NotNil(t, parsed)
+		require.Equal(t, "771,4865,,,", string(parsed.Get(modifier.JA3String)))
+		require.Len(t, parsed.Get(modifier.JA3Hash), 32)
+	})
+
+	t.Run("serverhello-filters-grease-extension", func(t *testing.T) {
+		exts := []byte{
+			0x3a, 0x3a, 0x00, 0x00,
+			0x00, 0x2b, 0x00, 0x02, 0x03, 0x04,
+		}
+		shBody := make([]byte, 2+32+1+2+1+2+len(exts))
+		binary.BigEndian.PutUint16(shBody[0:2], 0x0303)
+		shBody[34] = 0
+		binary.BigEndian.PutUint16(shBody[35:37], 0x1301)
+		shBody[37] = 0
+		binary.BigEndian.PutUint16(shBody[38:40], uint16(len(exts)))
+		copy(shBody[40:], exts)
+
+		hs := append([]byte{2, byte(len(shBody) >> 16), byte(len(shBody) >> 8), byte(len(shBody))}, shBody...)
+		rec := append([]byte{22, 0x03, 0x03, byte(len(hs) >> 8), byte(len(hs))}, hs...)
+
+		parsed := ParseTLSStream(nil, rec)
+		require.NotNil(t, parsed)
+		require.Equal(t, "771,4865,43", string(parsed.Get(modifier.JA3SString)))
 	})
 }

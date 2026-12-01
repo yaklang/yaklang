@@ -1,6 +1,7 @@
 package differential
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net"
 
@@ -123,6 +124,9 @@ alert tcp any any -> any any (msg:"checker"; flow:to_server,established,only_str
 		},
 		dnsQuestionBuffersCase(),
 		httpRequestHeaderBuffersCase(),
+		httpURINormalizationAndProxyCase(),
+		httpHeaderOrderAndCookieCase(),
+		tlsJA3GreaseAndConnectCase(),
 		byteOrientedRulesCase(),
 		backwardStreamWindowCase(),
 	}
@@ -271,4 +275,167 @@ func retransmitFlow(clientPort, serverPort uint16, payload []byte) TCPFlow {
 	retransmit := flow.Packets[3]
 	flow.Packets = append(flow.Packets[:4], append([]TCPPacket{retransmit}, flow.Packets[4:]...)...)
 	return flow
+}
+
+type multiTraffic []Traffic
+
+func (m multiTraffic) Frames() ([][]byte, error) {
+	var all [][]byte
+	for _, traffic := range m {
+		frames, err := traffic.Frames()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, frames...)
+	}
+	return all, nil
+}
+
+type tcpDirectionSegment struct {
+	toServer bool
+	payload  []byte
+}
+
+func bidirectionalTCPFlow(clientPort, serverPort uint16, segments ...tcpDirectionSegment) TCPFlow {
+	const clientSeq = uint32(1000)
+	const serverSeq = uint32(9000)
+
+	flow := TCPFlow{
+		ClientIP:   net.IPv4(192, 0, 2, 10),
+		ServerIP:   net.IPv4(198, 51, 100, 20),
+		ClientPort: layers.TCPPort(clientPort),
+		ServerPort: layers.TCPPort(serverPort),
+		Packets: []TCPPacket{
+			{ToServer: true, Seq: clientSeq, SYN: true},
+			{ToServer: false, Seq: serverSeq, Ack: clientSeq + 1, SYN: true, ACK: true},
+			{ToServer: true, Seq: clientSeq + 1, Ack: serverSeq + 1, ACK: true},
+		},
+	}
+
+	cSeq := clientSeq + 1
+	sSeq := serverSeq + 1
+	for _, seg := range segments {
+		if seg.toServer {
+			flow.Packets = append(flow.Packets, TCPPacket{
+				ToServer: true,
+				Seq:      cSeq,
+				Ack:      sSeq,
+				ACK:      true,
+				PSH:      true,
+				Payload:  seg.payload,
+			})
+			cSeq += uint32(len(seg.payload))
+		} else {
+			flow.Packets = append(flow.Packets, TCPPacket{
+				ToServer: false,
+				Seq:      sSeq,
+				Ack:      cSeq,
+				ACK:      true,
+				PSH:      true,
+				Payload:  seg.payload,
+			})
+			sSeq += uint32(len(seg.payload))
+		}
+	}
+	flow.Packets = append(flow.Packets,
+		TCPPacket{ToServer: true, Seq: cSeq, Ack: sSeq, ACK: true, FIN: true},
+		TCPPacket{ToServer: false, Seq: sSeq, Ack: cSeq + 1, ACK: true, FIN: true},
+	)
+	return flow
+}
+
+func httpURINormalizationAndProxyCase() Case {
+	return Case{
+		Name:        "http-uri-normalization-and-proxy",
+		Description: "http.uri normalizes percent escapes, dot segments, backslashes, and proxy absolute-form URIs, while CONNECT omits http.uri",
+		Rules: `alert http any any -> any any (msg:"normalized path and query"; flow:established,to_server; http.uri; content:"/a/admin/panel?x=A+B"; bsize:20; sid:9907120; rev:1;)
+alert http any any -> any any (msg:"raw uri preserved"; flow:established,to_server; http.uri.raw; content:"/a/b/../%61dmin//panel?x=%41%2bB"; bsize:32; sid:9907121; rev:1;)
+alert http any any -> any any (msg:"raw escape absent from normalized uri"; flow:established,to_server; http.uri; content:"%61dmin"; sid:9907122; rev:1;)
+alert http any any -> any any (msg:"proxy absolute uri stripped"; flow:established,to_server; http.uri; content:"/proxy/path?k=1"; bsize:15; sid:9907123; rev:1;)
+alert http any any -> any any (msg:"proxy raw uri preserved"; flow:established,to_server; http.uri.raw; content:"http://example.test:8080/proxy/%70ath?k=1"; bsize:41; sid:9907124; rev:1;)
+alert http any any -> any any (msg:"connect raw uri present"; flow:established,to_server; http.uri.raw; content:"tunnel.example.test:443"; bsize:23; sid:9907125; rev:1;)
+alert http any any -> any any (msg:"connect normalized uri absent"; flow:established,to_server; http.uri; content:"tunnel.example.test:443"; sid:9907126; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: multiTraffic{
+			NewTCPFlow(40111, 80, []byte("GET /a/b/../%61dmin//panel?x=%41%2bB HTTP/1.1\r\nHost: example.test\r\n\r\n")),
+			NewTCPFlow(40112, 8080, []byte("GET http://example.test:8080/proxy/%70ath?k=1 HTTP/1.1\r\nHost: example.test:8080\r\n\r\n")),
+			NewTCPFlow(40113, 8080, []byte("CONNECT tunnel.example.test:443 HTTP/1.1\r\nHost: tunnel.example.test:443\r\n\r\n")),
+		},
+	}
+}
+
+func httpHeaderOrderAndCookieCase() Case {
+	return Case{
+		Name:        "http-header-order-and-cookie-exclusion",
+		Description: "http.header_names and http.header preserve wire order, merge duplicates, unfold obs-fold, and exclude Cookie/Set-Cookie from http.header",
+		Rules: `alert http any any -> any any (msg:"req header_names wire order"; flow:established,to_server; http.header_names; content:"|0d 0a|z-Custom|0d 0a|Cookie|0d 0a|A-Hdr|0d 0a 0d 0a|"; bsize:29; sid:9907130; rev:1;)
+alert http any any -> any any (msg:"req header normalized without cookie"; flow:established,to_server; http.header; content:"z-Custom: first, third|0d 0a|A-Hdr: val1 cont|0d 0a|"; bsize:42; sid:9907131; rev:1;)
+alert http any any -> any any (msg:"req cookie excluded from http.header"; flow:established,to_server; http.header; content:"Cookie:"; sid:9907132; rev:1;)
+alert http any any -> any any (msg:"req cookie buffer matches"; flow:established,to_server; http.cookie; content:"sid=123"; bsize:7; sid:9907133; rev:1;)
+alert http any any -> any any (msg:"resp header_names wire order"; flow:established,to_client; http.header_names; content:"|0d 0a|z-Resp|0d 0a|Set-Cookie|0d 0a|A-Resp|0d 0a|Content-Length|0d 0a 0d 0a|"; sid:9907134; rev:1;)
+alert http any any -> any any (msg:"resp set-cookie excluded from http.header"; flow:established,to_client; http.header; content:"Set-Cookie:"; sid:9907135; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: bidirectionalTCPFlow(40114, 80,
+			tcpDirectionSegment{toServer: true, payload: []byte("GET / HTTP/1.1\r\nz-Custom: first\r\nCookie: sid=123\r\nA-Hdr:  val1\r\n cont\r\nZ-Custom: third\r\n\r\n")},
+			tcpDirectionSegment{toServer: false, payload: []byte("HTTP/1.1 200 OK\r\nz-Resp: r1\r\nSet-Cookie: a=1\r\nA-Resp: r2\r\nContent-Length: 2\r\n\r\nok")},
+		),
+	}
+}
+
+func tlsJA3GreaseAndConnectCase() Case {
+	sniHost := []byte("tunneled.example.test")
+	sniExt := make([]byte, 9+len(sniHost))
+	binary.BigEndian.PutUint16(sniExt[0:2], 0)
+	binary.BigEndian.PutUint16(sniExt[2:4], uint16(5+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[4:6], uint16(3+len(sniHost)))
+	sniExt[6] = 0
+	binary.BigEndian.PutUint16(sniExt[7:9], uint16(len(sniHost)))
+	copy(sniExt[9:], sniHost)
+
+	greaseExt := []byte{0x1a, 0x1a, 0x00, 0x00}
+	groupsExt := []byte{0x00, 0x0a, 0x00, 0x06, 0x00, 0x04, 0x2a, 0x2a, 0x00, 0x1d}
+	pfExt := []byte{0x00, 0x0b, 0x00, 0x02, 0x01, 0x00}
+	exts := append(append(append(append([]byte(nil), greaseExt...), sniExt...), groupsExt...), pfExt...)
+
+	chBody := make([]byte, 2+32+1+2+4+2+2+len(exts))
+	binary.BigEndian.PutUint16(chBody[0:2], 0x0303)
+	for i := 2; i < 34; i++ {
+		chBody[i] = 0x11
+	}
+	chBody[34] = 0
+	binary.BigEndian.PutUint16(chBody[35:37], 4)
+	binary.BigEndian.PutUint16(chBody[37:39], 0x0a0a)
+	binary.BigEndian.PutUint16(chBody[39:41], 0x1301)
+	chBody[41] = 1
+	chBody[42] = 0
+	binary.BigEndian.PutUint16(chBody[43:45], uint16(len(exts)))
+	copy(chBody[45:], exts)
+
+	hs := make([]byte, 4+len(chBody))
+	hs[0] = 1
+	hs[1] = byte(len(chBody) >> 16)
+	hs[2] = byte(len(chBody) >> 8)
+	hs[3] = byte(len(chBody))
+	copy(hs[4:], chBody)
+
+	rec := make([]byte, 5+len(hs))
+	rec[0] = 22
+	rec[1] = 0x03
+	rec[2] = 0x01
+	binary.BigEndian.PutUint16(rec[3:5], uint16(len(hs)))
+	copy(rec[5:], hs)
+
+	return Case{
+		Name:        "tls-ja3-grease-and-connect-tunnel",
+		Description: "TLS ClientHello inside HTTP CONNECT 200 tunnel exposes SNI and strips RFC 8701 GREASE values from ja3.string and ja3.hash",
+		Rules: `alert tls any any -> any any (msg:"tunneled sni"; flow:established,to_server; tls.sni; content:"tunneled.example.test"; bsize:21; sid:9907140; rev:1;)
+alert tls any any -> any any (msg:"ja3 grease stripped string"; flow:established,to_server; ja3.string; content:"771,4865,0-10-11,29,0"; bsize:21; sid:9907141; rev:1;)
+alert tls any any -> any any (msg:"ja3 grease stripped hash"; flow:established,to_server; ja3.hash; content:"0a7c04e829b4df23863cb5b4875156ed"; bsize:32; sid:9907142; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: bidirectionalTCPFlow(40115, 8080,
+			tcpDirectionSegment{toServer: true, payload: []byte("CONNECT tunneled.example.test:443 HTTP/1.1\r\nHost: tunneled.example.test:443\r\n\r\n")},
+			tcpDirectionSegment{toServer: false, payload: []byte("HTTP/1.1 200 Connection established\r\n\r\n")},
+			tcpDirectionSegment{toServer: true, payload: rec},
+		),
+	}
 }

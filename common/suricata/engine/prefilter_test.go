@@ -167,7 +167,7 @@ alert http any any -> $HOME_NET any (msg:"http flowbit follow"; flow:established
 alert http1 any any -> $HOME_NET any (msg:"http1 urldecode"; flow:established,to_server; http.uri.raw; url_decode; to_lowercase; content:"/admin/panel"; sid:9800003; rev:1;)
 alert http any any -> $HOME_NET any (msg:"http sha1 body"; flow:established,to_server; http.request_body; to_sha1; content:"%s"; sid:9800004; rev:1;)
 alert http any any -> $HOME_NET any (msg:"http strip ws"; flow:established,to_server; http.user_agent; strip_whitespace; content:"BadAgent99"; sid:9800005; rev:1;)
-alert http any any -> $HOME_NET any (msg:"http pcre only"; flow:established,to_server; http.uri; pcre:"/\/admin\/%%50[a-z]+/i"; sid:9800006; rev:1;)
+alert http any any -> $HOME_NET any (msg:"http pcre only"; flow:established,to_server; http.uri; pcre:"/\/admin\/p[a-z]+/i"; sid:9800006; rev:1;)
 alert http any any -> $HOME_NET any (msg:"http neg only"; flow:established,to_server; http.method; content:!"DELETE"; urilen:>5; sid:9800007; rev:1;)
 alert http $HOME_NET any -> any any (msg:"http resp hdr"; flow:established,to_client; http.response_header; to_lowercase; content:"x-debug: leaked"; bsize:15; sid:9800008; rev:1;)
 alert rdp any any -> $HOME_NET 3389 (msg:"rdp banner"; flow:established,to_server; content:"Cookie: mstshash=admin"; sid:9800009; rev:1;)

@@ -513,6 +513,32 @@ func headerBuffer(hdr http.Header, name string) []byte {
 	return nil
 }
 
+// InspectHTTPFirstLine extracts whether payload starts with an HTTP response
+// status line or HTTP request line along with the method or status code.
+// It waits for a complete first line ('\n') before reporting ok=true.
+func InspectHTTPFirstLine(payload []byte) (isResp bool, method string, statusCode int, ok bool) {
+	nl := bytes.IndexByte(payload, '\n')
+	if nl < 0 {
+		return false, "", 0, false
+	}
+	line := bytes.TrimSuffix(payload[:nl], []byte("\r"))
+	fields := bytes.Fields(line)
+	if len(fields) >= 2 && bytes.HasPrefix(fields[0], []byte("HTTP/")) {
+		code, err := strconv.Atoi(string(fields[1]))
+		if err != nil {
+			return false, "", 0, false
+		}
+		return true, "", code, true
+	}
+	if len(fields) >= 3 && bytes.HasPrefix(fields[len(fields)-1], []byte("HTTP/")) {
+		return false, strings.ToUpper(string(fields[0])), 0, true
+	}
+	if len(fields) >= 2 && len(fields[0]) > 0 {
+		return false, strings.ToUpper(string(fields[0])), 0, true
+	}
+	return false, "", 0, false
+}
+
 // HTTPMessageLength returns the byte length of the first complete HTTP message
 // in payload. The boolean is false while the header block or the declared body
 // is still incomplete, allowing the engine to wait for more stream bytes.
@@ -745,6 +771,9 @@ func (h *httpProvider) bodyBuffer() []byte {
 	if h.res != nil {
 		chunked = hasChunkedEncoding(h.res.TransferEncoding)
 	}
+	if !chunked {
+		chunked = wireUsesChunkedBody(h.raw[:headerLength], h.req != nil)
+	}
 	if chunked {
 		if decoded, ok := decodeChunkedBody(body); ok {
 			body = decoded
@@ -766,16 +795,67 @@ func (h *httpProvider) bodyBuffer() []byte {
 	return body
 }
 
-// decompressHTTPBody decodes gzip, x-gzip, or deflate (zlib/raw) HTTP bodies
-// with a strict upper bound (maxHTTPDecompressBytes) to protect against zip
-// bombs. Corrupt or unsupported encodings return (nil, false) so matching
-// falls back safely to the raw body bytes.
-func decompressHTTPBody(body []byte, encoding string) ([]byte, bool) {
-	enc := strings.ToLower(strings.TrimSpace(encoding))
-	// Handle chained encodings by checking the outermost token.
-	if idx := strings.LastIndexByte(enc, ','); idx >= 0 {
-		enc = strings.TrimSpace(enc[idx+1:])
+func wireUsesChunkedBody(headerBlock []byte, isRequest bool) bool {
+	lines := bytes.Split(headerBlock, []byte("\n"))
+	if len(lines) == 0 {
+		return false
 	}
+	http11 := false
+	if isRequest {
+		fields := bytes.Fields(bytes.TrimSuffix(lines[0], []byte("\r")))
+		if len(fields) >= 3 {
+			http11 = bytes.Equal(fields[len(fields)-1], []byte("HTTP/1.1"))
+		}
+	}
+	for _, line := range lines[1:] {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		name, value, ok := bytes.Cut(line, []byte(":"))
+		if !ok || !strings.EqualFold(strings.TrimSpace(string(name)), "Transfer-Encoding") {
+			continue
+		}
+		if isRequest {
+			if http11 && bytes.EqualFold(bytes.TrimSpace(value), []byte("chunked")) {
+				return true
+			}
+		} else if strings.Contains(strings.ToLower(string(value)), "chunked") {
+			return true
+		}
+	}
+	return false
+}
+
+// decompressHTTPBody decodes chained gzip, x-gzip, or deflate (zlib/raw) HTTP
+// Content-Encoding layers from outermost (rightmost) to innermost, with a
+// strict per-layer cap (maxHTTPDecompressBytes) to protect against zip bombs.
+func decompressHTTPBody(body []byte, encoding string) ([]byte, bool) {
+	parts := strings.Split(encoding, ",")
+	cur := body
+	decodedAny := false
+	layersDecoded := 0
+	const maxDecompressLayers = 4
+	for i := len(parts) - 1; i >= 0; i-- {
+		enc := strings.ToLower(strings.TrimSpace(parts[i]))
+		if enc == "" || enc == "identity" {
+			continue
+		}
+		if layersDecoded >= maxDecompressLayers {
+			return nil, false
+		}
+		next, ok := decompressSingleHTTPEncoding(cur, enc)
+		if !ok {
+			return nil, false
+		}
+		cur = next
+		decodedAny = true
+		layersDecoded++
+	}
+	if !decodedAny {
+		return nil, false
+	}
+	return cur, true
+}
+
+func decompressSingleHTTPEncoding(body []byte, enc string) ([]byte, bool) {
 	switch enc {
 	case "gzip", "x-gzip":
 		gr, err := gzip.NewReader(bytes.NewReader(body))
@@ -843,20 +923,19 @@ func rawHTTPHeaderValue(raw []byte, name string) []byte {
 func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 	switch modi {
 	case modifier.HTTPUri:
-		return []byte(h.req.RequestURI)
+		rawURI := extractRawRequestURI(h.raw)
+		if rawURI == nil && h.req.RequestURI != "" {
+			rawURI = []byte(h.req.RequestURI)
+		}
+		return normalizeHTTPUri(h.req.Method, rawURI)
 	case modifier.HTTPUriRaw:
-		rd := bufio.NewReader(bytes.NewReader(h.raw))
-		if _, err := rd.ReadBytes(' '); err != nil {
-			return nil
+		if rawURI := extractRawRequestURI(h.raw); rawURI != nil {
+			return rawURI
 		}
-		uriraw, err := rd.ReadBytes(' ')
-		if err != nil {
-			return nil
+		if h.req.RequestURI != "" {
+			return []byte(h.req.RequestURI)
 		}
-		if len(uriraw) == 0 {
-			return nil
-		}
-		return uriraw[:len(uriraw)-1]
+		return nil
 	case modifier.HTTPMethod:
 		return []byte(h.req.Method)
 	case modifier.HTTPRequestLine:
@@ -900,7 +979,9 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 		return headerBuffer(h.req.Header, "Accept-Encoding")
 	case modifier.HTTPReferer:
 		return headerBuffer(h.req.Header, "Referer")
-	case modifier.HTTPHeader, modifier.HTTPRequestHeader:
+	case modifier.HTTPHeader:
+		return formatHTTPHeaderBuffer(h.wireHeaders(), "Cookie")
+	case modifier.HTTPRequestHeader:
 		if len(h.req.Header) == 0 {
 			return nil
 		}
@@ -952,21 +1033,7 @@ func (h *httpProvider) getReq(modi modifier.Modifier) []byte {
 	case modifier.HTTPProtocol:
 		return []byte(h.req.Proto)
 	case modifier.HTTPHeaderNames:
-		if len(h.req.Header) == 0 {
-			return nil
-		}
-		var bb bytes.Buffer
-		var names []string
-		for k := range h.req.Header {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		for _, k := range names {
-			bb.WriteString("\r\n")
-			bb.WriteString(k)
-		}
-		bb.WriteString("\r\n\r\n")
-		return bb.Bytes()
+		return formatHTTPHeaderNames(h.wireHeaders())
 	case modifier.Default:
 		return h.raw
 	}
@@ -989,7 +1056,9 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 			return nil
 		}
 		return h.raw[:ed+1]
-	case modifier.HTTPHeader, modifier.HTTPResponseHeader:
+	case modifier.HTTPHeader:
+		return formatHTTPHeaderBuffer(h.wireHeaders(), "Set-Cookie")
+	case modifier.HTTPResponseHeader:
 		if len(h.res.Header) == 0 {
 			return nil
 		}
@@ -1043,25 +1112,11 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 		if !ok {
 			return nil
 		}
-		return lowhttp.FixHTTPRequest(h.raw[:headerLen])
+		return h.raw[:headerLen]
 	case modifier.HTTPProtocol:
 		return []byte(h.res.Proto)
 	case modifier.HTTPHeaderNames:
-		if len(h.res.Header) == 0 {
-			return nil
-		}
-		var bb bytes.Buffer
-		var names []string
-		for k := range h.res.Header {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		for _, k := range names {
-			bb.WriteString("\r\n")
-			bb.WriteString(k)
-		}
-		bb.WriteString("\r\n\r\n")
-		return bb.Bytes()
+		return formatHTTPHeaderNames(h.wireHeaders())
 	case modifier.HTTPConnection:
 		return headerBuffer(h.res.Header, "Connection")
 	case modifier.Default:
@@ -1134,4 +1189,285 @@ func (h *httpProvider) getRawHeaderBlock() []byte {
 		return rest[:len(rest)-2]
 	}
 	return bytes.TrimSuffix(rest, []byte("\n"))
+}
+
+type wireHTTPHeader struct {
+	name   string
+	values []string
+}
+
+func (h *httpProvider) wireHeaders() []wireHTTPHeader {
+	rawBlock := h.getRawHeaderBlock()
+	if len(rawBlock) > 0 {
+		return parseWireHTTPHeaders(rawBlock)
+	}
+	if len(h.raw) > 0 {
+		return nil
+	}
+	var hdr http.Header
+	if h.req != nil {
+		hdr = h.req.Header
+	} else if h.res != nil {
+		hdr = h.res.Header
+	}
+	if len(hdr) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(hdr))
+	for k := range hdr {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]wireHTTPHeader, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, wireHTTPHeader{name: k, values: append([]string(nil), hdr[k]...)})
+	}
+	return out
+}
+
+func parseWireHTTPHeaders(rawBlock []byte) []wireHTTPHeader {
+	var headers []wireHTTPHeader
+	seen := make(map[string]int, 16)
+	for pos := 0; pos < len(rawBlock); {
+		nl := bytes.IndexByte(rawBlock[pos:], '\n')
+		var line []byte
+		if nl < 0 {
+			line = rawBlock[pos:]
+			pos = len(rawBlock)
+		} else {
+			line = rawBlock[pos : pos+nl]
+			pos += nl + 1
+		}
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) == 0 {
+			continue
+		}
+		if (line[0] == ' ' || line[0] == '\t') && len(headers) > 0 {
+			cont := strings.TrimSpace(string(line))
+			if cont != "" {
+				last := &headers[len(headers)-1]
+				if len(last.values) > 0 {
+					last.values[len(last.values)-1] += " " + cont
+				} else {
+					last.values = []string{cont}
+				}
+			}
+			continue
+		}
+		colon := bytes.IndexByte(line, ':')
+		if colon <= 0 {
+			continue
+		}
+		name := string(bytes.TrimSpace(line[:colon]))
+		if name == "" {
+			continue
+		}
+		val := string(bytes.TrimSpace(line[colon+1:]))
+		key := strings.ToLower(name)
+		if idx, ok := seen[key]; ok {
+			headers[idx].values = append(headers[idx].values, val)
+		} else {
+			seen[key] = len(headers)
+			headers = append(headers, wireHTTPHeader{name: name, values: []string{val}})
+		}
+	}
+	return headers
+}
+
+func formatHTTPHeaderNames(headers []wireHTTPHeader) []byte {
+	if len(headers) == 0 {
+		return nil
+	}
+	var bb bytes.Buffer
+	for _, hdr := range headers {
+		bb.WriteString("\r\n")
+		bb.WriteString(hdr.name)
+	}
+	bb.WriteString("\r\n\r\n")
+	return bb.Bytes()
+}
+
+func formatHTTPHeaderBuffer(headers []wireHTTPHeader, excludeName string) []byte {
+	if len(headers) == 0 {
+		return nil
+	}
+	var bb bytes.Buffer
+	for _, hdr := range headers {
+		if excludeName != "" && strings.EqualFold(hdr.name, excludeName) {
+			continue
+		}
+		bb.WriteString(hdr.name)
+		bb.WriteString(": ")
+		bb.WriteString(strings.Join(hdr.values, ", "))
+		bb.WriteString("\r\n")
+	}
+	if bb.Len() == 0 {
+		return []byte{}
+	}
+	return bb.Bytes()
+}
+
+func extractRawRequestURI(raw []byte) []byte {
+	if len(raw) == 0 {
+		return nil
+	}
+	line := raw
+	if nl := bytes.IndexByte(line, '\n'); nl >= 0 {
+		line = line[:nl]
+	}
+	line = bytes.TrimSuffix(line, []byte("\r"))
+	sp := bytes.IndexAny(line, " \t")
+	if sp < 0 {
+		return nil
+	}
+	i := sp
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if i >= len(line) {
+		return nil
+	}
+	end := bytes.IndexAny(line[i:], " \t")
+	if end < 0 {
+		return line[i:]
+	}
+	return line[i : i+end]
+}
+
+func isHTTPScheme(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	for i, c := range b {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeHTTPUri(method string, rawURI []byte) []byte {
+	if len(rawURI) == 0 {
+		return nil
+	}
+	if strings.EqualFold(method, "CONNECT") && rawURI[0] != '/' {
+		return nil
+	}
+	if bytes.Equal(rawURI, []byte("*")) {
+		return rawURI
+	}
+	target := rawURI
+	if idx := bytes.Index(target, []byte("://")); idx > 0 && isHTTPScheme(target[:idx]) {
+		rest := target[idx+3:]
+		if p := bytes.IndexAny(rest, "/?#"); p >= 0 {
+			if rest[p] == '/' {
+				target = rest[p:]
+			} else {
+				target = append([]byte{'/'}, rest[p:]...)
+			}
+		} else {
+			return []byte("/")
+		}
+	}
+	if len(target) > 0 && target[0] == '/' &&
+		!bytes.ContainsAny(target, "%\\") &&
+		!bytes.Contains(target, []byte("//")) &&
+		!bytes.Contains(target, []byte("/.")) {
+		return target
+	}
+
+	qIdx := bytes.IndexByte(target, '?')
+	fIdx := bytes.IndexByte(target, '#')
+	var pathPart, queryPart, fragPart []byte
+	switch {
+	case fIdx >= 0 && (qIdx < 0 || fIdx < qIdx):
+		pathPart = target[:fIdx]
+		fragPart = target[fIdx:]
+	case qIdx >= 0 && fIdx > qIdx:
+		pathPart = target[:qIdx]
+		queryPart = target[qIdx:fIdx]
+		fragPart = target[fIdx:]
+	case qIdx >= 0:
+		pathPart = target[:qIdx]
+		queryPart = target[qIdx:]
+	default:
+		pathPart = target
+	}
+
+	normPath := normalizeHTTPPath(decodePercentEscapes(pathPart))
+	var out []byte
+	out = make([]byte, 0, len(normPath)+len(queryPart)+len(fragPart))
+	out = append(out, normPath...)
+	if len(queryPart) > 0 {
+		out = append(out, '?')
+		out = append(out, decodePercentEscapes(queryPart[1:])...)
+	}
+	if len(fragPart) > 0 {
+		out = append(out, fragPart...)
+	}
+	return out
+}
+
+func decodePercentEscapes(src []byte) []byte {
+	if bytes.IndexByte(src, '%') < 0 {
+		return src
+	}
+	dst := make([]byte, 0, len(src))
+	for i := 0; i < len(src); i++ {
+		if src[i] == '%' && i+2 < len(src) {
+			hi, ok1 := hexNibble(src[i+1])
+			lo, ok2 := hexNibble(src[i+2])
+			if ok1 && ok2 {
+				dst = append(dst, (hi<<4)|lo)
+				i += 2
+				continue
+			}
+		}
+		dst = append(dst, src[i])
+	}
+	return dst
+}
+
+func normalizeHTTPPath(path []byte) []byte {
+	if len(path) == 0 {
+		return []byte("/")
+	}
+	replaced := path
+	if bytes.IndexByte(path, '\\') >= 0 {
+		replaced = bytes.ReplaceAll(append([]byte(nil), path...), []byte{'\\'}, []byte{'/'})
+	}
+	trailingSlash := bytes.HasSuffix(replaced, []byte("/")) ||
+		bytes.Equal(replaced, []byte(".")) ||
+		bytes.Equal(replaced, []byte("..")) ||
+		bytes.HasSuffix(replaced, []byte("/.")) ||
+		bytes.HasSuffix(replaced, []byte("/.."))
+
+	var segs [][]byte
+	for _, seg := range bytes.Split(replaced, []byte{'/'}) {
+		if len(seg) == 0 || bytes.Equal(seg, []byte(".")) {
+			continue
+		}
+		if bytes.Equal(seg, []byte("..")) {
+			if len(segs) > 0 {
+				segs = segs[:len(segs)-1]
+			}
+			continue
+		}
+		segs = append(segs, seg)
+	}
+	if len(segs) == 0 {
+		return []byte("/")
+	}
+	var bb bytes.Buffer
+	for _, seg := range segs {
+		bb.WriteByte('/')
+		bb.Write(seg)
+	}
+	if trailingSlash {
+		bb.WriteByte('/')
+	}
+	return bb.Bytes()
 }

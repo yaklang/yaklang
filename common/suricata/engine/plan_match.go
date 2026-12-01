@@ -65,7 +65,7 @@ func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 	if view == ViewNormalizedPacket && p.Rule != nil && p.Rule.Protocol == "tcp" && !p.isHTTP && hasRawContentWindow(p.Rule) {
 		return true
 	}
-	if hasPayloadRule(p.Rule) || rule.UsesDCERPC(p.Rule) {
+	if hasPayloadRule(p.Rule) || rule.UsesDCERPC(p.Rule) || (p.hasAppLayerCheck && (p.Flow == nil || (!p.Flow.NoStream && !p.Flow.Stateless))) {
 		return view == ViewStream
 	}
 	return view == ViewNormalizedPacket
@@ -123,10 +123,10 @@ func (p *CompiledRulePlan) matchStreamSize(flow *flowRuntime, packetView bool) b
 }
 
 func (p *CompiledRulePlan) match(event InspectionEvent, flow *flowRuntime, streamPayload []byte) (bool, int, error) {
-	return p.matchWithShared(event, flow, streamPayload, nil, nil, nil)
+	return p.matchWithShared(event, flow, streamPayload, nil, nil, nil, "")
 }
 
-func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRuntime, streamPayload []byte, sharedHTTP *match.HTTPBufferProvider, sharedTLS *match.TLSBufferProvider, sharedDNS *match.DNSBufferProvider) (bool, int, error) {
+func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRuntime, streamPayload []byte, sharedHTTP *match.HTTPBufferProvider, sharedTLS *match.TLSBufferProvider, sharedDNS *match.DNSBufferProvider, flowAppProto string) (bool, int, error) {
 	matcher := p.acquireMatcher()
 	defer p.releaseMatcher(matcher)
 	var dcerpcBindings map[uint16]match.DCERPCBinding
@@ -138,8 +138,8 @@ func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRunt
 		if event.Packet == nil {
 			return false, 0, fmt.Errorf("packet reference could not be joined to a flow")
 		}
-		if len(dcerpcBindings) > 0 {
-			matched, err := matcher.MatchPackageWithDCERPC(event.Packet, dcerpcBindings)
+		if len(dcerpcBindings) > 0 || flowAppProto != "" {
+			matched, err := matcher.MatchPackageWithContext(event.Packet, dcerpcBindings, flowAppProto)
 			return matched, 0, err
 		}
 		matched, err := matcher.MatchPackageWithError(event.Packet)
@@ -151,8 +151,8 @@ func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRunt
 		if flow == nil || event.Direction < 0 || event.Direction > 1 || flow.streamOverflow[event.Direction] {
 			return false, 0, nil
 		}
-		if sharedHTTP != nil || sharedTLS != nil || sharedDNS != nil || len(dcerpcBindings) > 0 {
-			return matcher.MatchStreamEvidenceWithAll(event.Packet, streamPayload, sharedHTTP, sharedTLS, sharedDNS, dcerpcBindings)
+		if sharedHTTP != nil || sharedTLS != nil || sharedDNS != nil || len(dcerpcBindings) > 0 || flowAppProto != "" {
+			return matcher.MatchStreamEvidenceWithContext(event.Packet, streamPayload, sharedHTTP, sharedTLS, sharedDNS, dcerpcBindings, flowAppProto)
 		}
 		return matcher.MatchStreamEvidence(event.Packet, streamPayload)
 	default:

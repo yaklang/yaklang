@@ -856,3 +856,211 @@ func TestDNSOverTCPSplitAndPipelinedStream(t *testing.T) {
 		})
 	}
 }
+
+func buildTestTLSClientHelloSNI(host string) []byte {
+	sniExt := make([]byte, 9+len(host))
+	binary.BigEndian.PutUint16(sniExt[0:2], 0)
+	binary.BigEndian.PutUint16(sniExt[2:4], uint16(5+len(host)))
+	binary.BigEndian.PutUint16(sniExt[4:6], uint16(3+len(host)))
+	sniExt[6] = 0
+	binary.BigEndian.PutUint16(sniExt[7:9], uint16(len(host)))
+	copy(sniExt[9:], host)
+
+	chBody := make([]byte, 2+32+1+2+2+2+2+len(sniExt))
+	binary.BigEndian.PutUint16(chBody[0:2], 0x0303)
+	chBody[34] = 0
+	binary.BigEndian.PutUint16(chBody[35:37], 2)
+	binary.BigEndian.PutUint16(chBody[37:39], 0x1301)
+	chBody[39] = 1
+	chBody[40] = 0
+	binary.BigEndian.PutUint16(chBody[41:43], uint16(len(sniExt)))
+	copy(chBody[43:], sniExt)
+
+	hs := make([]byte, 4+len(chBody))
+	hs[0] = 1
+	hs[1] = byte(len(chBody) >> 16)
+	hs[2] = byte(len(chBody) >> 8)
+	hs[3] = byte(len(chBody))
+	copy(hs[4:], chBody)
+
+	rec := make([]byte, 5+len(hs))
+	rec[0] = 22
+	rec[1] = 0x03
+	rec[2] = 0x01
+	binary.BigEndian.PutUint16(rec[3:5], uint16(len(hs)))
+	copy(rec[5:], hs)
+	return rec
+}
+
+func TestCONNECTTunnelToTLSAndInnerHTTP(t *testing.T) {
+	t.Run("connect-200-to-tls-sni", func(t *testing.T) {
+		rules, err := rule.ParseStrictRule(`alert tls any any -> any any (flow:established,to_server; tls.sni; content:"inner.example.test"; sid:9915401; rev:1;)`)
+		require.NoError(t, err)
+		clientHello := buildTestTLSClientHelloSNI("inner.example.test")
+
+		for _, disablePrefilter := range []bool{false, true} {
+			name := "prefilter"
+			if disablePrefilter {
+				name = "linear"
+			}
+			t.Run(name, func(t *testing.T) {
+				var alerts atomic.Int32
+				eng, err := NewStatefulEngine(rules, Config{
+					DisablePrefilter: disablePrefilter,
+					OnAlert:          func(Alert) { alerts.Add(1) },
+				})
+				require.NoError(t, err)
+				defer eng.Close()
+
+				adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+				require.NoError(t, err)
+				analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+				require.NoError(t, err)
+
+				base := time.Unix(1700036000, 0)
+				cSeq, sSeq := uint32(11), uint32(21)
+				feedTCP(t, analyzer, base, 46600, 8080, 10, 0, "syn", nil)
+				feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46600, 20, 11, "syn,ack", nil)
+				feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46600, 8080, cSeq, sSeq, "ack", nil)
+
+				connReq := []byte("CONNECT inner.example.test:443 HTTP/1.1\r\nHost: inner.example.test:443\r\n\r\n")
+				connResp := []byte("HTTP/1.1 200 Connection established\r\n\r\n")
+				feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46600, 8080, cSeq, sSeq, "ack,psh", connReq)
+				cSeq += uint32(len(connReq))
+				feedTCP(t, analyzer, base.Add(4*time.Millisecond), 8080, 46600, sSeq, cSeq, "ack,psh", connResp)
+				sSeq += uint32(len(connResp))
+				feedTCP(t, analyzer, base.Add(5*time.Millisecond), 46600, 8080, cSeq, sSeq, "ack,psh", clientHello)
+				require.NoError(t, analyzer.Close())
+
+				require.Equal(t, int32(1), alerts.Load())
+			})
+		}
+	})
+
+	t.Run("connect-200-to-inner-http", func(t *testing.T) {
+		rules, err := rule.ParseStrictRule(`alert http any any -> any any (flow:established,to_server; http.uri; content:"/tunneled/admin"; sid:9915402; rev:1;)`)
+		require.NoError(t, err)
+
+		var alerts atomic.Int32
+		eng, err := NewStatefulEngine(rules, Config{OnAlert: func(Alert) { alerts.Add(1) }})
+		require.NoError(t, err)
+		defer eng.Close()
+
+		adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+		require.NoError(t, err)
+		analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+		require.NoError(t, err)
+
+		base := time.Unix(1700037000, 0)
+		cSeq, sSeq := uint32(11), uint32(21)
+		feedTCP(t, analyzer, base, 46601, 8080, 10, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46601, 20, 11, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46601, 8080, cSeq, sSeq, "ack", nil)
+
+		connReq := []byte("CONNECT inner.example.test:80 HTTP/1.1\r\nHost: inner.example.test:80\r\n\r\n")
+		connResp := []byte("HTTP/1.1 200 Connection established\r\n\r\n")
+		innerReq := []byte("GET /tunneled/%61dmin HTTP/1.1\r\nHost: inner.example.test\r\n\r\n")
+		feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46601, 8080, cSeq, sSeq, "ack,psh", connReq)
+		cSeq += uint32(len(connReq))
+		feedTCP(t, analyzer, base.Add(4*time.Millisecond), 8080, 46601, sSeq, cSeq, "ack,psh", connResp)
+		sSeq += uint32(len(connResp))
+		feedTCP(t, analyzer, base.Add(5*time.Millisecond), 46601, 8080, cSeq, sSeq, "ack,psh", innerReq)
+		require.NoError(t, analyzer.Close())
+
+		require.Equal(t, int32(1), alerts.Load())
+	})
+}
+
+func TestStatefulAppLayerProtocolAndContentlessStreamOnce(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert tcp any any -> any 8080 (flow:established,to_server; app-layer-protocol:!http; sid:9915410; rev:1;)
+alert tcp any any -> any any (flow:established,to_client; app-layer-protocol:http; content:"200 OK"; sid:9915411; rev:1;)
+alert tcp any any -> any 53 (flow:established,to_server; app-layer-protocol:dns; sid:9915412; rev:1;)
+alert tcp any any -> any 9090 (flow:established,to_server; stream_size:client,>=,10; sid:9915413; rev:1;)
+`)
+	require.NoError(t, err)
+
+	var mu sync.Mutex
+	counts := map[int]int{}
+	eng, err := NewStatefulEngine(rules, Config{
+		OnAlert: func(a Alert) {
+			mu.Lock()
+			counts[a.Rule.Sid]++
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	adapter, err := NewPcapAdapter(128, func(event InspectionEvent) { eng.Handle(event) })
+	require.NoError(t, err)
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+
+	base := time.Unix(1700038000, 0)
+
+	// 1. Split HTTP request + response on port 8080 (must lock to "http", no !http false positive).
+	cSeq, sSeq := uint32(11), uint32(21)
+	feedTCP(t, analyzer, base, 46700, 8080, 10, 0, "syn", nil)
+	feedTCP(t, analyzer, base.Add(time.Millisecond), 8080, 46700, 20, 11, "syn,ack", nil)
+	feedTCP(t, analyzer, base.Add(2*time.Millisecond), 46700, 8080, cSeq, sSeq, "ack", nil)
+	reqPart1 := []byte("GE")
+	reqPart2 := []byte("T /ok HTTP/1.1\r\nHost: x\r\n\r\n")
+	resp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+	feedTCP(t, analyzer, base.Add(3*time.Millisecond), 46700, 8080, cSeq, sSeq, "ack,psh", reqPart1)
+	cSeq += uint32(len(reqPart1))
+	feedTCP(t, analyzer, base.Add(4*time.Millisecond), 46700, 8080, cSeq, sSeq, "ack,psh", reqPart2)
+	cSeq += uint32(len(reqPart2))
+	feedTCP(t, analyzer, base.Add(5*time.Millisecond), 8080, 46700, sSeq, cSeq, "ack,psh", resp)
+
+	// 2. Two non-HTTP segments on port 8080 (must alert 9915410 once).
+	cSeq, sSeq = 11, 21
+	feedTCP(t, analyzer, base.Add(10*time.Millisecond), 46701, 8080, 10, 0, "syn", nil)
+	feedTCP(t, analyzer, base.Add(11*time.Millisecond), 8080, 46701, 20, 11, "syn,ack", nil)
+	feedTCP(t, analyzer, base.Add(12*time.Millisecond), 46701, 8080, cSeq, sSeq, "ack", nil)
+	feedTCP(t, analyzer, base.Add(13*time.Millisecond), 46701, 8080, cSeq, sSeq, "ack,psh", []byte("CUSTOMPROTO_1\r\n"))
+	cSeq += 15
+	feedTCP(t, analyzer, base.Add(14*time.Millisecond), 46701, 8080, cSeq, sSeq, "ack,psh", []byte("CUSTOMPROTO_2\r\n"))
+
+	// 3. Split DNS-over-TCP on port 53 (must alert 9915412 once).
+	dnsLayer := &layers.DNS{
+		ID:        9,
+		RD:        true,
+		Questions: []layers.DNSQuestion{{Name: []byte("tcpdns.example.test"), Type: layers.DNSTypeA, Class: layers.DNSClassIN}},
+	}
+	sbuf := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(sbuf, gopacket.SerializeOptions{FixLengths: true}, dnsLayer))
+	dnsMsg := sbuf.Bytes()
+	framedDNS := make([]byte, 2+len(dnsMsg))
+	binary.BigEndian.PutUint16(framedDNS[:2], uint16(len(dnsMsg)))
+	copy(framedDNS[2:], dnsMsg)
+	cSeq, sSeq = 11, 21
+	feedTCP(t, analyzer, base.Add(20*time.Millisecond), 46702, 53, 10, 0, "syn", nil)
+	feedTCP(t, analyzer, base.Add(21*time.Millisecond), 53, 46702, 20, 11, "syn,ack", nil)
+	feedTCP(t, analyzer, base.Add(22*time.Millisecond), 46702, 53, cSeq, sSeq, "ack", nil)
+	feedTCP(t, analyzer, base.Add(23*time.Millisecond), 46702, 53, cSeq, sSeq, "ack,psh", framedDNS[:5])
+	cSeq += 5
+	feedTCP(t, analyzer, base.Add(24*time.Millisecond), 46702, 53, cSeq, sSeq, "ack,psh", framedDNS[5:])
+
+	// 4. Content-less stream_size on port 9090 across 6+6 bytes (must alert 9915413 once).
+	cSeq, sSeq = 11, 21
+	feedTCP(t, analyzer, base.Add(30*time.Millisecond), 46703, 9090, 10, 0, "syn", nil)
+	feedTCP(t, analyzer, base.Add(31*time.Millisecond), 9090, 46703, 20, 11, "syn,ack", nil)
+	feedTCP(t, analyzer, base.Add(32*time.Millisecond), 46703, 9090, cSeq, sSeq, "ack", nil)
+	feedTCP(t, analyzer, base.Add(33*time.Millisecond), 46703, 9090, cSeq, sSeq, "ack,psh", []byte("aaaaaa"))
+	cSeq += 6
+	feedTCP(t, analyzer, base.Add(34*time.Millisecond), 46703, 9090, cSeq, sSeq, "ack,psh", []byte("bbbbbb"))
+	cSeq += 6
+	feedTCP(t, analyzer, base.Add(35*time.Millisecond), 46703, 9090, cSeq, sSeq, "ack,psh", []byte("cccccc"))
+
+	require.NoError(t, analyzer.Close())
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, map[int]int{
+		9915410: 1,
+		9915411: 1,
+		9915412: 1,
+		9915413: 1,
+	}, counts)
+}

@@ -23,13 +23,15 @@ type CompiledRulePlan struct {
 
 	// Cached protocol/view classifications computed once at compile time so the
 	// hot inspection path does not repeatedly walk ContentRules.
-	isHTTP        bool
-	isHTTP2       bool
-	isTLS         bool
-	isDNS         bool
-	usesDCERPC    bool
-	acceptsPacket bool
-	acceptsStream bool
+	isHTTP             bool
+	isHTTP2            bool
+	isTLS              bool
+	isDNS              bool
+	usesDCERPC         bool
+	hasAppLayerCheck   bool
+	hasContentOrDCERPC bool
+	acceptsPacket      bool
+	acceptsStream      bool
 
 	// matcherPool provides independent matchContexts. A Matcher serializes
 	// calls through its own mutex; pooling clones lets different flows evaluate
@@ -105,6 +107,8 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 		plan.isTLS = r.Protocol == "tls" || (isTCPProto && !usesSSH && !usesHTTP && usesTLS)
 		plan.isDNS = r.Protocol == "dns"
 		plan.usesDCERPC = rule.UsesDCERPC(r)
+		plan.hasAppLayerCheck = r.ContentRuleConfig != nil && (r.ContentRuleConfig.AppLayerProtocol != "" || len(r.ContentRuleConfig.AppLayerEvents) > 0)
+		plan.hasContentOrDCERPC = hasPayloadRule(r) || plan.usesDCERPC
 	}
 	plan.acceptsPacket = plan.acceptsView(ViewNormalizedPacket)
 	plan.acceptsStream = plan.acceptsView(ViewStream)

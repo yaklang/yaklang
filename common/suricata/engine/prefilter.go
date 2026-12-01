@@ -1029,6 +1029,7 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	flow *flowRuntime,
 	direction int,
 	streamPayload []byte,
+	tlsStreamPayload []byte,
 	httpPayload []byte,
 	httpHeadResponse bool,
 	httpHasTrailing bool,
@@ -1058,11 +1059,11 @@ func (pf *enginePrefilter) collectStreamCandidates(
 
 	var sharedTLS *match.TLSBufferProvider
 	var tlsFastFailed bool
-	if pf.streamTLS.hasPlans && len(streamPayload) > 0 {
-		if !match.LooksLikeTLS(streamPayload) {
+	if pf.streamTLS.hasPlans && len(tlsStreamPayload) > 0 {
+		if !match.LooksLikeTLS(tlsStreamPayload) {
 			tlsFastFailed = true
 		} else {
-			sharedTLS = match.ParseTLSStream(pk, streamPayload)
+			sharedTLS = match.ParseTLSStream(pk, tlsStreamPayload)
 		}
 		if sharedTLS != nil {
 			for _, bg := range pf.streamTLS.buffers {
