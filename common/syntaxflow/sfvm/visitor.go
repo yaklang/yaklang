@@ -1,6 +1,7 @@
 package sfvm
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -113,7 +114,9 @@ func (y *SyntaxFlowVisitor) VisitStatement(raw sf.IStatementContext) {
 		return
 	case *sf.FileFilterContentContext:
 		err := y.VisitFileFilterContent(i.FileFilterContentStatement())
-		if err != nil {
+		if errors.Is(err, errInvalidFileFilterRegexp) {
+			y.addSemanticError("%v", err)
+		} else if err != nil {
 			log.Warnf("visit case *sf.FileFilterContentContext: failed: %s", err)
 		}
 	default:

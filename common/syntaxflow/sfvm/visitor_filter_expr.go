@@ -1,6 +1,7 @@
 package sfvm
 
 import (
+	"errors"
 	"reflect"
 	"regexp"
 	"strings"
@@ -65,6 +66,10 @@ func (y *SyntaxFlowVisitor) VisitFilterItem(raw sf.IFilterItemContext) error {
 			method := strings.ToLower(y.pendingFileFilterField.GetText())
 			y.pendingFileFilterField = nil
 			params, err := y.extractFileFilterParams(filter.ActualParam())
+			if errors.Is(err, errInvalidFileFilterRegexp) {
+				y.addSemanticError("%v", err)
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -210,9 +215,12 @@ func (y *SyntaxFlowVisitor) extractFileFilterParams(actualParam sf.IActualParamC
 			if nf == nil {
 				return nil
 			}
-			if nf.RegexpLiteral() != nil {
-				text := nf.RegexpLiteral().GetText()
-				out = append(out, text[1:len(text)-1])
+			if literal := nf.RegexpLiteral(); literal != nil {
+				pattern, err := fileFilterContentRegexp(literal)
+				if err != nil {
+					return err
+				}
+				out = append(out, pattern)
 			} else if nf.Identifier() != nil {
 				out = append(out, yakunquote.TryUnquote(nf.Identifier().GetText()))
 			} else if nf.Star() != nil {

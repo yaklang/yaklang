@@ -1,15 +1,18 @@
 package sfvm
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/syntaxflow/sf"
 	"github.com/yaklang/yaklang/common/utils"
 	regexp_utils "github.com/yaklang/yaklang/common/utils/regexp-utils"
 )
+
+var errInvalidFileFilterRegexp = errors.New("invalid file filter regular expression")
 
 func (y *SyntaxFlowVisitor) VisitFileFilterContent(raw sf.IFileFilterContentStatementContext) error {
 	if y == nil || raw == nil {
@@ -52,30 +55,26 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentInput(raw sf.IFileFilterConten
 		return "", nil
 	}
 
-	if i.FileName() != nil {
-		text := i.FileName().GetText()
-		// A fileName that is a single regexpLiteral (e.g. ${/.*\.java$/}) is
-		// parsed as fileName because nameFilter includes regexpLiteral; strip the
-		// surrounding slashes and compile it as a path regex so the pattern is
-		// usable by sfpattern's compilePathMatcher.
-		if strings.HasPrefix(text, "/") && strings.HasSuffix(text, "/") && len(text) >= 2 {
-			inner := text[1 : len(text)-1]
-			if reIns, err := regexp.Compile(inner); err == nil {
-				return reIns.String(), nil
-			}
+	literal := i.RegexpLiteral()
+	if name := i.FileName(); name != nil {
+		// A single regexp literal can also parse as a fileName.
+		parts := name.AllNameFilter()
+		if len(parts) == 1 {
+			literal = parts[0].RegexpLiteral()
 		}
-		return text, nil
-	} else if i.RegexpLiteral() != nil {
-		reg := i.RegexpLiteral().GetText()
-		reg = reg[1 : len(reg)-1]
-		reIns, err := regexp.Compile(reg)
-		if err != nil {
-			return "", err
+		if literal == nil {
+			return name.GetText(), nil
 		}
-		text := reIns.String()
-		return text, nil
 	}
-	return "", utils.Error("file filter content input is not identifier or regexp literal")
+	if literal == nil {
+		return "", utils.Error("file filter content input is not identifier or regexp literal")
+	}
+	text := literal.GetText()
+	pattern := text[1 : len(text)-1]
+	if _, err := regexp.Compile(pattern); err != nil {
+		return "", fmt.Errorf("%w: %v", invalidFileFilterRegexp(literal, pattern), err)
+	}
+	return pattern, nil
 }
 
 // isFileFilterMethod reports whether a field-call name is a chained file-filter
@@ -104,7 +103,11 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethod(raw sf.IFileFilterConte
 	var paramList []string
 
 	if ret := i.FileFilterContentMethodParam(); ret != nil {
-		paramMap, paramList = y.VisitFileFilterContentMethodParam(ret)
+		var err error
+		paramMap, paramList, err = y.VisitFileFilterContentMethodParam(ret)
+		if err != nil {
+			return err
+		}
 	}
 
 	m := i.Identifier().GetText()
@@ -133,44 +136,40 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethod(raw sf.IFileFilterConte
 	return nil
 }
 
-func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParam(raw sf.IFileFilterContentMethodParamContext) (map[string]string, []string) {
+func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParam(raw sf.IFileFilterContentMethodParamContext) (map[string]string, []string, error) {
 	if y == nil || raw == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	i, _ := raw.(*sf.FileFilterContentMethodParamContext)
 	if i == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	paramMap := make(map[string]string)
 	var paramList []string
 	for _, items := range i.AllFileFilterContentMethodParamItem() {
 		item := items.(*sf.FileFilterContentMethodParamItemContext)
+		value, err := y.VisitFileFilterContentMethodParamValue(item.FileFilterContentMethodParamValue())
+		if err != nil {
+			return nil, nil, err
+		}
 		if pk := item.FileFilterContentMethodParamKey(); pk != nil {
 			key := pk.(*sf.FileFilterContentMethodParamKeyContext).Identifier().GetText()
-			if pv := item.FileFilterContentMethodParamValue(); pv != nil {
-				value := y.VisitFileFilterContentMethodParamValue(pv)
-				paramMap[key] = value
-			}
+			paramMap[key] = value
 		} else {
-			value, ok := item.FileFilterContentMethodParamValue().(*sf.FileFilterContentMethodParamValueContext)
-			if !ok {
-				continue
-			}
-			res := y.VisitFileFilterContentMethodParamValue(value)
-			paramList = append(paramList, res)
+			paramList = append(paramList, value)
 		}
 	}
-	return paramMap, paramList
+	return paramMap, paramList, nil
 }
 
-func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParamValue(raw sf.IFileFilterContentMethodParamValueContext) (res string) {
+func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParamValue(raw sf.IFileFilterContentMethodParamValueContext) (res string, err error) {
 	if y == nil || raw == nil {
-		return ""
+		return "", nil
 	}
 	i, _ := raw.(*sf.FileFilterContentMethodParamValueContext)
 	if i == nil {
-		return ""
+		return "", nil
 	}
 	defer func() {
 		if newRes, err := strconv.Unquote(res); err == nil {
@@ -179,27 +178,29 @@ func (y *SyntaxFlowVisitor) VisitFileFilterContentMethodParamValue(raw sf.IFileF
 	}()
 
 	if nameFilter := i.NameFilter(); nameFilter != nil {
-		name, ok := nameFilter.(*sf.NameFilterContext)
-		if !ok {
-			return ""
+		if literal := nameFilter.RegexpLiteral(); literal != nil {
+			return fileFilterContentRegexp(literal)
 		}
-		//regexp literal
-		if reg, ok := name.RegexpLiteral().(*sf.RegexpLiteralContext); ok {
-			reg := reg.GetText()
-			reg = reg[1 : len(reg)-1]
-			if !regexp_utils.NewYakRegexpUtils(reg).CanUse() {
-				log.Errorf("regexp compile failed: %s", reg)
-				return ""
-			}
-			return reg
-		} else {
-			return nameFilter.GetText()
-		}
+		return nameFilter.GetText(), nil
 	}
 
 	if i.HereDoc() != nil {
-		return y.VisitHereDoc(i.HereDoc())
+		return y.VisitHereDoc(i.HereDoc()), nil
 	}
 
-	return ""
+	return "", nil
+}
+
+func fileFilterContentRegexp(literal sf.IRegexpLiteralContext) (string, error) {
+	text := literal.GetText()
+	pattern := text[1 : len(text)-1]
+	if !regexp_utils.NewYakRegexpUtils(pattern).CanUse() {
+		return "", invalidFileFilterRegexp(literal, pattern)
+	}
+	return pattern, nil
+}
+
+func invalidFileFilterRegexp(literal sf.IRegexpLiteralContext, pattern string) error {
+	token := literal.GetStart()
+	return fmt.Errorf("%w %q at line %d:%d", errInvalidFileFilterRegexp, pattern, token.GetLine(), token.GetColumn()+1)
 }
