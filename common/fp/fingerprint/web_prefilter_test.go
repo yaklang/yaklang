@@ -56,6 +56,34 @@ func TestMatchResourceCancellationJoinsInFlightRules(t *testing.T) {
 	}
 }
 
+func TestMatchResourceKeepsOtherPathsOnFailedRootFetch(t *testing.T) {
+	rules := []*rule.FingerPrintRule{
+		webRegexpRule("unavailable", "(token)", "/"),
+		webRegexpRule("available", "(token)", "/fixture"),
+	}
+	for _, broken := range []struct {
+		name  string
+		fetch func() (*rule.MatchResource, error)
+	}{
+		{"nil response", func() (*rule.MatchResource, error) { return nil, nil }},
+		{"panic", func() (*rule.MatchResource, error) { panic("fixture fetch failed") }},
+	} {
+		t.Run(broken.name, func(t *testing.T) {
+			var rootCalls atomic.Int32
+			got := NewMatcher().MatchResource(context.Background(), 2, rules, func(path string) (*rule.MatchResource, error) {
+				if path == "/" {
+					rootCalls.Add(1)
+					return broken.fetch()
+				}
+				return rule.NewHttpResource([]byte("token")), nil
+			})
+			require.Equal(t, int32(1), rootCalls.Load())
+			require.Len(t, got, 1)
+			require.Equal(t, "available", got[0].Product)
+		})
+	}
+}
+
 func TestWebPrefilterClosesScanWorkers(t *testing.T) {
 	if runtime.GOMAXPROCS(0) < 2 {
 		t.Skip("native parallel scans require multiple processors")

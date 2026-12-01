@@ -83,7 +83,7 @@ func operandString(value any) string {
 
 func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrintRule) (*schema.CPE, error) {
 	return execute(func(path string, field resourceField) (any, error) {
-		resource, err := getter(path)
+		resource, err := fetchMatchResource(getter, path)
 		if err != nil {
 			return nil, err
 		}

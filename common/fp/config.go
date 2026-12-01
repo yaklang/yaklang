@@ -3,18 +3,20 @@ package fp
 import (
 	"context"
 	"fmt"
-	"github.com/yaklang/yaklang/common/consts"
-	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
-	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"io/ioutil"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/jinzhu/copier"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/fp/fingerprint/parsers"
 	"github.com/yaklang/yaklang/common/fp/fingerprint/rule"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/hostsparser"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 type ConfigOption func(config *Config)
@@ -137,6 +139,7 @@ type Config struct {
 	// once
 	fingerprintRulesOnce    sync.Once
 	webFingerprintRulesOnce sync.Once
+	webFingerprintRulesMu   sync.RWMutex // protects lazy publication against config copies
 
 	WebScanDisableConnPool bool // 是否禁用 Web 扫描的连接池，默认值为 false
 }
@@ -499,11 +502,24 @@ func (c *Config) Configure(ops ...ConfigOption) {
 	}
 }
 
+func (c *Config) copyForMatch() (*Config, error) {
+	config := NewConfig()
+	c.webFingerprintRulesMu.RLock()
+	defer c.webFingerprintRulesMu.RUnlock()
+	if err := copier.Copy(config, c); err != nil {
+		return nil, err
+	}
+	config.WebFingerprintRules = slices.Clip(config.WebFingerprintRules)
+	return config, nil
+}
+
 func (c *Config) GetWebFingerprintRules() []*rule.FingerPrintRule {
 	c.webFingerprintRulesOnce.Do(func() {
 		if !c.DisableDefaultFingerprint {
 			webFingerprintRules, _ := GetDefaultWebFingerprintRules()
-			c.WebFingerprintRules = append(webFingerprintRules, c.WebFingerprintRules...)
+			c.webFingerprintRulesMu.Lock()
+			defer c.webFingerprintRulesMu.Unlock()
+			c.WebFingerprintRules = append(slices.Clip(webFingerprintRules), c.WebFingerprintRules...)
 		}
 	})
 

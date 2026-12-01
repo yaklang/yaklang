@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jinzhu/copier"
 	"github.com/pkg/errors"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/netx"
@@ -78,10 +77,9 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		return nil, utils2.Errorf("[IGNORE] %v is filtered by servicescan.excludeHosts/Ports", addr)
 	}
 
-	// 是否需要适配 ConfigOption
-	config := NewConfig()
-	if len(options) > 0 {
-		err := copier.Copy(config, f.Config)
+	config := f.Config
+	if len(options) > 0 || proto == "udp" {
+		config, err = f.Config.copyForMatch()
 		if err != nil {
 			return nil, errors.Errorf("copy config failed: %s", err)
 		}
@@ -89,20 +87,9 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		for _, p := range options {
 			p(config)
 		}
-	} else {
-		config = f.Config
 	}
 
 	if proto == "udp" {
-		// Encoded UDP ports used to overwrite the matcher's shared transport
-		// list. A later TCP target on the same matcher then dialed UDP.
-		if config == f.Config {
-			copied := NewConfig()
-			if err := copier.Copy(copied, f.Config); err != nil {
-				return nil, errors.Errorf("copy config failed: %s", err)
-			}
-			config = copied
-		}
 		config.TransportProtos = []TransportProto{UDP}
 	}
 

@@ -83,6 +83,18 @@ func NewExecutor(getter func(string) (*MatchResource, error)) *Executor {
 	return &Executor{getter: getter}
 }
 
+func fetchMatchResource(getter func(string) (*MatchResource, error), path string) (resource *MatchResource, err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = fmt.Errorf("fetch fingerprint resource %q: %w", path, utils.Error(value))
+		}
+		if resource == nil && err == nil {
+			err = fmt.Errorf("fingerprint resource %q is empty", path)
+		}
+	}()
+	return getter(path)
+}
+
 func (e *Executor) load(path string) *executionResource {
 	cached, ok := e.resources.Load(path)
 	if !ok {
@@ -91,7 +103,7 @@ func (e *Executor) load(path string) *executionResource {
 	resource := cached.(*executionResource)
 	// A failed fetch is also shared among all the rules for that path.
 	resource.once.Do(func() {
-		resource.raw, resource.err = e.getter(path)
+		resource.raw, resource.err = fetchMatchResource(e.getter, path)
 	})
 	return resource
 }
