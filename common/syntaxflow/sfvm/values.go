@@ -349,6 +349,22 @@ func (v Values) FileFilter(path string, mode string, rule1 map[string]string, ru
 	})
 }
 
+type instructionKey struct {
+	id      int64
+	program string
+}
+
+func programNameOf(value ValueOperator) string {
+	if scoped, ok := value.(interface{ GetProgramName() string }); ok {
+		return scoped.GetProgramName()
+	}
+	return ""
+}
+
+func scopedInstructionID(value ValueOperator, id int64) instructionKey {
+	return instructionKey{id: id, program: programNameOf(value)}
+}
+
 // dedupKey is the key type used by the value-set dedup maps (MergeValues /
 // RemoveValues / IntersectValues). It avoids allocating a string per element
 // (the old valueCollectionKey did `fmt.Sprintf("id:%d", id)` on every element
@@ -356,8 +372,8 @@ func (v Values) FileFilter(path string, mode string, rule1 map[string]string, ru
 // on a large project, a top GC driver).
 //
 // Layout:
-//   - kind == 1: numeric id fast path (the overwhelmingly common case — every
-//     ssaapi.Value implements ssa.GetIdIF). No string allocation.
+//   - kind == 1: instruction ID and program name (when available), so
+//     equal IDs from different overlay layers remain distinct.
 //   - kind == 2: a stable hash string (ValueOperators implementing Hash()).
 //   - kind == 3: type+pointer fallback (the rare nil-id case), string kept.
 type dedupKey struct {
@@ -374,7 +390,7 @@ func valueDedupKey(value ValueOperator) (dedupKey, bool) {
 		return dedupKey{}, false
 	}
 	if id, ok := fetchId(value); ok {
-		return dedupKey{kind: 1, id: id}, true
+		return dedupKey{kind: 1, id: id, str: programNameOf(value)}, true
 	}
 	if hasher, ok := value.(interface{ Hash() (string, bool) }); ok {
 		if hash, ok := hasher.Hash(); ok {
@@ -487,6 +503,9 @@ func valueCollectionKey(value ValueOperator) string {
 		return ""
 	}
 	if id, ok := fetchId(value); ok {
+		if name := programNameOf(value); name != "" {
+			return fmt.Sprintf("id:%q:%d", name, id)
+		}
 		return fmt.Sprintf("id:%d", id)
 	}
 	if hasher, ok := value.(interface{ Hash() (string, bool) }); ok {

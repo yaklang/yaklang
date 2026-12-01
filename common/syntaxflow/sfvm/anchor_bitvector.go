@@ -3,7 +3,6 @@ package sfvm
 import (
 	"fmt"
 	"reflect"
-	"strconv"
 
 	"github.com/yaklang/yaklang/common/utils"
 )
@@ -15,11 +14,11 @@ type anchorRestoreEntry struct {
 
 // valueIdentity is the logical identity key for slot-union:
 // duplicates in a scope source list should share the same local slot set.
-func valueIdentity(value ValueOperator) string {
+func valueIdentity(value ValueOperator) dedupKey {
 	if id, ok := fetchId(value); ok {
-		return "id:" + strconv.FormatInt(id, 10)
+		return dedupKey{kind: 1, id: id, str: programNameOf(value)}
 	}
-	return fmt.Sprintf("%p", value)
+	return dedupKey{kind: 3, str: fmt.Sprintf("%p", value)}
 }
 
 // valuePointerKey is the physical identity key for restore bookkeeping:
@@ -35,7 +34,7 @@ func valuePointerKey(value ValueOperator) string {
 		return fmt.Sprintf("%T:%d", value, v.Pointer())
 	default:
 		// Fallback: stable-enough within a single execution.
-		return fmt.Sprintf("%T:%s", value, valueIdentity(value))
+		return fmt.Sprintf("%T:%v", value, valueIdentity(value))
 	}
 }
 
@@ -64,8 +63,8 @@ func snapshotOriginalAnchorBitsOnce(sourceValues Values) []anchorRestoreEntry {
 	return restores
 }
 
-func collectLocalSlotBitsByIdentity(sourceValues Values, base int) map[string]*utils.BitVector {
-	localBitsByIdentity := make(map[string]*utils.BitVector, len(sourceValues))
+func collectLocalSlotBitsByIdentity(sourceValues Values, base int) map[dedupKey]*utils.BitVector {
+	localBitsByIdentity := make(map[dedupKey]*utils.BitVector, len(sourceValues))
 	for idx, v := range sourceValues {
 		if utils.IsNil(v) {
 			continue
@@ -81,13 +80,13 @@ func collectLocalSlotBitsByIdentity(sourceValues Values, base int) map[string]*u
 	return localBitsByIdentity
 }
 
-func applyScopedAnchorBits(restores []anchorRestoreEntry, localBitsByIdentity map[string]*utils.BitVector) {
+func applyScopedAnchorBits(restores []anchorRestoreEntry, localBitsByIdentity map[dedupKey]*utils.BitVector) {
 	// Count how many restore entries share each logical identity. When an
 	// identity maps to exactly one entry, its localBits is a freshly-built
 	// private BitVector owned only by that entry, so we can OR in place without
 	// cloning. Duplicated identities (multiple distinct objects with the same
 	// id) must still clone so each object gets its own copy.
-	identityCount := make(map[string]int, len(restores))
+	identityCount := make(map[dedupKey]int, len(restores))
 	for _, restore := range restores {
 		identityCount[valueIdentity(restore.value)]++
 	}
