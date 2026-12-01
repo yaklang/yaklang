@@ -556,6 +556,14 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
+	if artifact.Managed != nil {
+		managed, err := liftManaged(ctx, artifact, settings)
+		if err != nil {
+			_ = artifact.Close()
+			return nil, err
+		}
+		return managed, nil
+	}
 	result := &Result{Mode: settings.Mode, Artifact: artifact, Parser: ParserInfo(artifact)}
 	plan := buildExecutionPlan(settings, false, false)
 	result.Plan = &plan

@@ -181,6 +181,9 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 		return nil, err
 	}
 	defer func() { _ = artifact.Close() }()
+	if artifact.Managed != nil {
+		return liftManagedStream(ctx, artifact, settings, w)
+	}
 
 	asmOptions, err := buildASMOptions(artifact, settings)
 	if err != nil {
@@ -290,6 +293,9 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 		return nil, err
 	}
 	defer func() { _ = artifact.Close() }()
+	if artifact.Managed != nil {
+		return saveManaged(ctx, artifact, stagedName, settings)
+	}
 
 	asmOptions, err := buildASMOptions(artifact, settings)
 	if err != nil {
