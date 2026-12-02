@@ -35,11 +35,12 @@ POS
 package main
 import "os"
 func w(p string, b []byte) { os.WriteFile(p, b, 0600) }
+const invoice = "INV-107771"
 
 NEG
 )
 
-${*.go}.pattern_regex(/0777|0o777/) as $hit
+${*.go}.pattern_regex(/\b(?:os\.)?(?:Chmod|Mkdir|MkdirAll|OpenFile|WriteFile)\([^)\n]*,\s*(?:0777|0o777)\)|\b(?:os\.)?FileMode\(\s*(?:0777|0o777)\s*\)/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 Go 文件权限 0777",

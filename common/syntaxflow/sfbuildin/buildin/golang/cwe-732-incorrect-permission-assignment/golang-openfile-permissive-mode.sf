@@ -19,8 +19,11 @@ REFERENCE
 )
 
 os?{<fullTypeName>?{have: "os"}} as $os
-$os.OpenFile(* <slice(index=2)> as $perm)
-$perm?{opcode: const}?{have: /^(511|438|0777|0666)$/} as $mid
+$os.OpenFile(* as $args) as $call
+// The mode only creates a file when O_CREATE is set. A read-only open with
+// 0666 cannot create or widen permissions, so it is not this rule's finding.
+$call?{<getActualParams><slice(index=1)>?{have: "O_CREATE"}} as $create
+$create<getActualParams><slice(index=2)>?{opcode: const}?{have: /^(511|438|0777|0666)$/} as $mid
 
 alert $mid for {
 	type: "vuln",
@@ -57,6 +60,7 @@ import "os"
 
 func main() {
 	_, _ = os.OpenFile("/tmp/token.txt", os.O_CREATE|os.O_WRONLY, 0600)
+	_, _ = os.OpenFile("/tmp/token.txt", os.O_RDONLY, 0666)
 }
 SAFE
 )
