@@ -83,8 +83,14 @@ func (r *Report) AddSyntaxFlowResult(result *ssaapi.SyntaxFlowResult) bool {
 	if r.ProgramName == "" {
 		r.SetProgramName(result.GetProgramName())
 		r.SetProgramLang(result.GetProgramLang())
-		r.SetFileCount(result.GetFileCount())
-		r.SetCodeLineCount(result.GetLineCount())
+	}
+	if count := result.GetFileCount(); count > 0 {
+		r.SetFileCount(count)
+		r.fileCountDerived = false
+	}
+	if count := result.GetLineCount(); count > 0 {
+		r.SetCodeLineCount(count)
+		r.lineCountDerived = false
 	}
 
 	for risk := range result.YieldRisk() {
@@ -146,9 +152,98 @@ func (r *Report) firstOrCreateFileByPath(path string) *File {
 			return f
 		}
 	}
-	file := &File{Path: path}
+	file := &File{Path: path, Hash: map[string]string{}}
 	r.File = append(r.File, file)
 	return file
+}
+
+// hydrateFile replaces a path-only placeholder with the real file. An
+// incremental report receives a risk, not the result value, so the source is
+// read back from the IR source table. A source-mode scan has no IR row; its
+// file then comes from the live result that produced the risk.
+func (r *Report) hydrateFile(file *File, ssarisk *schema.SSARisk) {
+	if file == nil || ssarisk == nil || file.Length != 0 || file.IrSourceHash != "" {
+		return
+	}
+	// A source-mode risk has no IR row. Ask the live result first so a source
+	// scan does not query the database once per file.
+	var editor *memedit.MemEditor
+	if ssarisk.ScanMode == string(schema.SFR_MODE_SOURCE) {
+		editor = r.liveEditorForRisk(ssarisk)
+	}
+	if editor == nil {
+		if e, err := ssadb.GetEditorByFileName(ssarisk.CodeSourceUrl); err == nil {
+			editor = e
+		}
+	}
+	if editor == nil {
+		editor = r.liveEditorForRisk(ssarisk)
+	}
+	if editor == nil {
+		return
+	}
+	fullCode := r.ReportType == IRifyFullReportType || r.config.showFileContent
+	source := editor2File(editor, fullCode)
+	if source == nil {
+		return
+	}
+	source.Risks = file.Risks
+	*file = *source
+	if source.IrSourceHash == "" {
+		return
+	}
+	if r.fileByHash == nil {
+		r.fileByHash = make(map[string]*File)
+	}
+	if _, ok := r.fileByHash[source.IrSourceHash]; !ok {
+		r.fileByHash[source.IrSourceHash] = file
+	}
+	if r.IrSourceHashes == nil {
+		r.IrSourceHashes = make(map[string]struct{})
+	}
+	r.IrSourceHashes[source.IrSourceHash] = struct{}{}
+}
+
+// liveEditorForRisk resolves the editor behind a risk that is being delivered.
+// The scan pins the result while it calls risk handlers, so a source-mode
+// scan, which has no IR database, can still describe its files.
+func (r *Report) liveEditorForRisk(ssarisk *schema.SSARisk) *memedit.MemEditor {
+	if ssarisk == nil || ssarisk.Variable == "" {
+		return nil
+	}
+	result, err := ResultForRisk(ssarisk)
+	if err != nil || result == nil {
+		return nil
+	}
+	value, err := result.GetValue(ssarisk.Variable, int(ssarisk.Index))
+	if err != nil || value == nil {
+		return nil
+	}
+	rng := value.GetRange()
+	if rng == nil {
+		return nil
+	}
+	return rng.GetEditor()
+}
+
+// refreshFileStatsLocked mirrors the accumulated file list into the report
+// counters. A scan result supplies exact numbers; without one the listed
+// files are the only evidence of what was analyzed.
+func (r *Report) refreshFileStatsLocked() {
+	if r.fileCountDerived || r.FileCount == 0 {
+		r.FileCount = len(r.File)
+		r.fileCountDerived = true
+	}
+	if r.lineCountDerived || r.CodeLineCount == 0 {
+		total := 0
+		for _, f := range r.File {
+			if f != nil {
+				total += f.LineCount
+			}
+		}
+		r.CodeLineCount = total
+		r.lineCountDerived = true
+	}
 }
 
 func (r *Report) FirstOrCreateRule(rule *schema.SyntaxFlowRule) *Rule {
