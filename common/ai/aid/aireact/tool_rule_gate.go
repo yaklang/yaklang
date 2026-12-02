@@ -29,7 +29,7 @@ func securityRuleGate(ctx context.Context, toolName string, params aitool.Invoke
 
 // toolCallRuleGate hooks only the bash/shell tool and honors the master switch.
 func toolCallRuleGate(cfg *aicommon.Config) aicommon.ToolCallRuleGate {
-	if cfg == nil || cfg.DisableBuiltinSyntaxFlowRules {
+	if cfg.GetDisableBuiltinSyntaxFlowRules() {
 		return nil
 	}
 	return securityRuleGate
