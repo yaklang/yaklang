@@ -291,9 +291,10 @@ fragment Universalcharactername: '\\u' Hexquad | '\\U' Hexquad Hexquad;
 // matcher wins and the parser can accept __attribute__((...)) as an attribute.
 AttributeGnu: '__attribute__';
 
-// Local patch: `_Pragma("...")` appears before loops in vectorized test code.
+// A preprocessing pragma leaves the surrounding declarations and statements
+// in place, just like a #pragma directive.
 PragmaDirective
-    : '_Pragma' '(' (~[()\r\n] | '(' ~[()\r\n]* ')')* ')'
+    : '_Pragma' [ \t\r\n]* '(' [ \t\r\n]* StringLiteral [ \t\r\n]* ')' -> channel(HIDDEN)
     ;
 
 Identifier:

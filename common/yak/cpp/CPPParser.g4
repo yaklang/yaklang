@@ -333,8 +333,6 @@ constantExpression
 statement
     : labeledStatement
     | declarationStatement
-    // Local patch: `_Pragma("...")` before a statement (e.g. before a for loop).
-    | PragmaDirective statement?
     | attributeSpecifierSeq? (
         expressionStatement
         | compoundStatement
