@@ -307,6 +307,43 @@ var globalMaliciousPatterns = []maliciousPattern{
 		regexp.MustCompile(`Pattern:\s*\x60bash\\s\+\\-i\\s\+>`),
 		"恶意特征库硬编码: bash -i 反弹 shell",
 	},
+
+	// --- 反弹 shell payload 名称 / MCP 工具元数据 ---
+	// 这些字符串必须放在 embed/data/mcp_shell_meta.json.gz 或
+	// embed/data/reverseShellTemplates.json.gz 中；release 构建会对
+	// embed/resources.tar.gz 做 gzip + XOR 编码。
+	{
+		regexp.MustCompile(`"[^"]*Meterpreter[^"]*"`),
+		"明文反弹 shell payload 名称: Meterpreter",
+	},
+	{
+		regexp.MustCompile(`"[^"]*Reverse TCP[^"]*"`),
+		"明文反弹 shell payload 名称: Reverse TCP",
+	},
+	{
+		regexp.MustCompile(`"Windows Bind TCP ShellCode - BOF"`),
+		"明文反弹 shell payload 名称: Bind TCP ShellCode - BOF",
+	},
+	{
+		regexp.MustCompile(`"generate_reverse_shell_command"`),
+		"明文 MCP 工具名: generate_reverse_shell_command",
+	},
+	{
+		regexp.MustCompile(`"Generate a reverse shell command"`),
+		"明文 MCP 描述: Generate a reverse shell command",
+	},
+	{
+		regexp.MustCompile(`"(?:Type of reverse shell|IP address for the reverse shell|Port number for the reverse shell)[^"]*"`),
+		"明文 MCP 参数描述: reverse shell",
+	},
+	{
+		regexp.MustCompile(`"failed to generate reverse shell command"`),
+		"明文错误信息: failed to generate reverse shell command",
+	},
+	{
+		regexp.MustCompile(`"[^"]*reverse shell templates[^"]*"`),
+		"明文 embed 错误信息: reverse shell templates",
+	},
 }
 
 // ---------------------------------------------------------------------------
