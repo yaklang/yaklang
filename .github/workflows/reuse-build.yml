@@ -78,6 +78,21 @@ jobs:
   build_and_upload_asset:
     runs-on: ${{ inputs.os == 'windows-arm64' && 'windows-11-arm' || ((inputs.os == 'windows' || inputs.os == 'windows7') && 'windows-latest') || (inputs.os == 'linux-amd64' && 'ubuntu-22.04') || (inputs.os == 'linux-arm64' && 'ubuntu-24.04-arm') || (inputs.os == 'darwin-amd64' && 'macos-15-intel') || 'macos-15' }}
     steps:
+      - name: Validate reflect-pruning profile
+        shell: bash
+        env:
+          REQUESTED_PROFILE: ${{ inputs.reflect_prune_profile }}
+        run: |
+          shopt -s nocasematch
+          profile=off
+          if [[ "$REQUESTED_PROFILE" =~ ^[[:space:]]*tier(1|2)[[:space:]]*$ ]]; then
+            profile="tier${BASH_REMATCH[1]}"
+          elif ! [[ "$REQUESTED_PROFILE" =~ ^[[:space:]]*(off|none)?[[:space:]]*$ ]]; then
+            echo "Unsupported reflect-pruning profile" >&2
+            exit 1
+          fi
+          printf 'REFLECT_PRUNE_PROFILE=%s\n' "$profile" >> "$GITHUB_ENV"
+
       - name: Preserve source bytes on Windows
         if: runner.os == 'Windows'
         shell: bash
@@ -387,7 +402,7 @@ jobs:
           Write-Host "Runner: $env:PROCESSOR_ARCHITECTURE GOOS=$env:GOOS GOARCH=$env:GOARCH CGO_ENABLED=$env:CGO_ENABLED"
           Write-Host "Output file: $outputName"
 
-          $pruneProfile = "${{ inputs.reflect_prune_profile }}"
+          $pruneProfile = $env:REFLECT_PRUNE_PROFILE
           $linkSwapped = $false
           $stockLink = ""
           $backupLink = ""
@@ -506,8 +521,6 @@ jobs:
           elif [[ "${{ inputs.os }}" == linux-arm64 ]]; then
             MANYLINUX_IMAGE=quay.io/pypa/manylinux2014_aarch64
           fi
-
-          export REFLECT_PRUNE_PROFILE="${{ inputs.reflect_prune_profile }}"
 
           if [[ "${{ inputs.os }}" == linux-* ]]; then
             bash .github/scripts/build-linux-manylinux.sh \
