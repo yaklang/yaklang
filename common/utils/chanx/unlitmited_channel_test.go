@@ -9,6 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFeedWithDoneRejectsClosedInputs(t *testing.T) {
+	input := make(chan int, 1)
+	ch := &UnlimitedChan[int]{innerIn: input}
+	done := make(chan struct{})
+	close(done)
+	for i := 0; i < 64; i++ {
+		require.False(t, ch.FeedWithDone(i, done), "already canceled with room in the queue")
+	}
+	require.Empty(t, input)
+	close(input)
+	require.False(t, ch.FeedWithDone(1, nil), "the reader has closed the input")
+}
+
 func TestUnlimitedChan_BasicSendReceive(t *testing.T) {
 	ch := NewUnlimitedChan[int](context.Background(), 2)
 	ch.FeedBlock(1)
