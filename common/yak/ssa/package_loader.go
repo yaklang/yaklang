@@ -110,8 +110,11 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 
 	// 解析AST
 	// A nil cache uses the generated parser's global DFA, which is not
-	// safe for concurrent includes. One cache per parse, not a lock around it.
-	ast, err := languageBuilder.ParseAST(editor.GetSourceCode(), languageBuilder.GetAntlrCache())
+	// safe for concurrent includes. Borrow a pooled per-Program AntlrCache instead
+	// of deserializing ATNs on every included file.
+	includeCache, releaseIncludeCache := mainProgram.BorrowIncludeAntlrCache(languageBuilder)
+	ast, err := languageBuilder.ParseAST(editor.GetSourceCode(), includeCache)
+	releaseIncludeCache()
 	if err != nil {
 		log.Debugf("[INCLUDE] 解析AST失败: %s, error: %v", filename, err)
 		return utils.Errorf("parse file %s error: %v", filename, err)
@@ -284,6 +287,8 @@ func (b *FunctionBuilder) compileDirectoryPackage(name []string, once bool) erro
 	}
 	app := p.GetApplication()
 	app.ProcessInfof("Build package %v", name)
+	pkgCache, releasePkgCache := app.BorrowIncludeAntlrCache(languageBuilder)
+	defer releasePkgCache()
 	for v := range ch {
 		_path := p.Loader.GetCurrentPath()
 		p.Loader.SetCurrentPath(path)
@@ -293,7 +298,7 @@ func (b *FunctionBuilder) compileDirectoryPackage(name []string, once bool) erro
 			log.Errorf("Build with file loader failed: %s", err)
 			continue
 		}
-		ast, err := languageBuilder.ParseAST(string(raw), languageBuilder.GetAntlrCache())
+		ast, err := languageBuilder.ParseAST(string(raw), pkgCache)
 		if err != nil {
 			log.Errorf("Parse file %s error: %v", v.FileName, err)
 			continue

@@ -33,13 +33,13 @@ type programState struct {
 	pointsByFunc map[int64]map[int64]map[int64]struct{}
 }
 
-var progStates sync.Map // *ssa.Program -> *programState
+type lifetimeStateKey struct{}
 
 func getState(prog *ssa.Program) *programState {
 	if prog == nil {
 		return nil
 	}
-	if v, ok := progStates.Load(prog); ok {
+	if v, ok := prog.AnalysisCache.Load(lifetimeStateKey{}); ok {
 		return v.(*programState)
 	}
 	st := &programState{
@@ -49,7 +49,7 @@ func getState(prog *ssa.Program) *programState {
 			derefs: make(map[int64]int64),
 		},
 	}
-	actual, _ := progStates.LoadOrStore(prog, st)
+	actual, _ := prog.AnalysisCache.LoadOrStore(lifetimeStateKey{}, st)
 	return actual.(*programState)
 }
 

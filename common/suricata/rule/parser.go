@@ -166,7 +166,7 @@ func parseBatchChunk(
 	visitor.CompileRaw = chunk
 	visitor.ChunkASCII = spec.ascii
 	visitor.CharStream = charStream
-	visitor.Tokens = runner.tokenStream.GetAllTokens()
+	visitor.Tokens = runner.tokenStream.BorrowTokens()
 	visitor.OrigLines = origLines
 	visitor.Rules = make([]*Rule, 0, est)
 	visitor.Errors = nil

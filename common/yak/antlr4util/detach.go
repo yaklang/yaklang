@@ -29,7 +29,7 @@ func DetachLexerTokenSource(lexer any) {
 	if pair == nil {
 		return
 	}
-	zeroUnexportedField(pair, "tokenSource")
+	pair.DetachTokenSource()
 }
 
 // DetachParserATNSimulatorCaches clears BaseATNSimulator's DFA and
@@ -42,8 +42,7 @@ func DetachParserATNSimulatorCaches(parser antlr.Parser) {
 	if interpreter == nil {
 		return
 	}
-	zeroUnexportedField(&interpreter.BaseATNSimulator, "decisionToDFA")
-	zeroUnexportedField(&interpreter.BaseATNSimulator, "sharedContextCache")
+	interpreter.DetachCaches()
 }
 
 // SlimParserTree trims a retained ANTLR parse subtree in place.
@@ -76,7 +75,7 @@ func DetachParserNode[T antlr.Tree](node T) T {
 		n.SetParent(nil)
 		detachParserRuleContext(n)
 	case antlr.TerminalNode:
-		zeroUnexportedField(n, "parentCtx")
+		n.SetParent(nil)
 	}
 	return node
 }
@@ -128,7 +127,9 @@ func detachParserRuleContext(ctx antlr.ParserRuleContext) {
 		DetachParserATNSimulatorCaches(parserProvider.GetParser())
 	}
 	zeroUnexportedField(ctx, "parser")
-	if base := baseParserRuleContext(ctx); base != nil {
+	if clearer, ok := any(ctx).(interface{ ClearException() }); ok {
+		clearer.ClearException()
+	} else if base := baseParserRuleContext(ctx); base != nil {
 		zeroUnexportedField(base, "exception")
 	}
 }
@@ -138,12 +139,16 @@ func slimTerminalNode(node antlr.TerminalNode) {
 		return
 	}
 	SlimToken(node.GetSymbol())
-	zeroUnexportedField(node, "parentCtx")
+	node.SetParent(nil)
 }
 
 // SlimToken keeps token text/range metadata but drops lexer/input references.
 func SlimToken[T antlr.Token](token T) T {
 	if isTypedNil(token) {
+		return token
+	}
+	if slimmer, ok := any(token).(interface{ Slim() }); ok {
+		slimmer.Slim()
 		return token
 	}
 	token.SetText(token.GetText())

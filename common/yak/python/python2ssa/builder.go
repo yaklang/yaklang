@@ -32,7 +32,11 @@ var _ ssa.Builder = (*SSABuilder)(nil)
 // Returns a builder configured for Python language features.
 func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
-		PreHandlerBase: ssa.NewPreHandlerBase(),
+		PreHandlerBase: ssa.NewPreHandlerBase(func(fb *ssa.FunctionBuilder) {
+			if fb != nil {
+				fb.SupportClosure = true
+			}
+		}),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
@@ -77,7 +81,9 @@ func (*SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error 
 	}
 	// Nested defs use a fresh scope root per function; reading outer/module names goes through
 	// getParentFunctionVariable, which is only active when SupportClosure is set (see ssa readValueEx).
-	build.SupportClosure = true
+	if !build.SupportClosure {
+		build.SupportClosure = true
+	}
 	build.VisitRoot(ast)
 	return nil
 }

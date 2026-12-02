@@ -77,6 +77,9 @@ func (a *AntlrCache) ResetRuntimeCaches() {
 	}
 
 	if a.ParserATN != nil {
+		if a.ParserPredictionContextCache != nil {
+			a.ParserPredictionContextCache.Clear()
+		}
 		decisionToDFA := make([]*antlr.DFA, len(a.ParserATN.DecisionToState))
 		for i, state := range a.ParserATN.DecisionToState {
 			decisionToDFA[i] = antlr.NewDFA(state, i)
@@ -86,6 +89,9 @@ func (a *AntlrCache) ResetRuntimeCaches() {
 	}
 
 	if a.LexerATN != nil {
+		if a.LexerPredictionContextCache != nil {
+			a.LexerPredictionContextCache.Clear()
+		}
 		decisionToDFA := make([]*antlr.DFA, len(a.LexerATN.DecisionToState))
 		for i, state := range a.LexerATN.DecisionToState {
 			decisionToDFA[i] = antlr.NewDFA(state, i)
@@ -98,6 +104,12 @@ func (a *AntlrCache) ResetRuntimeCaches() {
 func (a *AntlrCache) Clear() {
 	if a == nil {
 		return
+	}
+	if a.LexerPredictionContextCache != nil {
+		a.LexerPredictionContextCache.Clear()
+	}
+	if a.ParserPredictionContextCache != nil {
+		a.ParserPredictionContextCache.Clear()
 	}
 	a.LexerDfaCache = nil
 	a.LexerPredictionContextCache = nil
@@ -226,13 +238,40 @@ func (a *AntlrCache) Empty() bool {
 	return a == nil || (a.LexerATN == nil && a.ParserATN == nil)
 }
 
+type serializedATNKey struct {
+	ptr    *int32
+	length int
+}
+
+var deserializedATNCache sync.Map // serializedATNKey -> *antlr.ATN
+
+// DeserializeCachedATN returns a shared immutable *antlr.ATN for a generated
+// grammar's static serializedATN slice, avoiding redundant deserialization per worker.
+func DeserializeCachedATN(serializedATN []int32) *antlr.ATN {
+	if len(serializedATN) == 0 {
+		return antlr.NewATNDeserializer(nil).Deserialize(serializedATN)
+	}
+	key := serializedATNKey{ptr: &serializedATN[0], length: len(serializedATN)}
+	if cached, ok := deserializedATNCache.Load(key); ok {
+		return cached.(*antlr.ATN)
+	}
+	atn := antlr.NewATNDeserializer(nil).Deserialize(serializedATN)
+	actual, _ := deserializedATNCache.LoadOrStore(key, atn)
+	return actual.(*antlr.ATN)
+}
+
+// NewAntlrCacheFromSerialized builds an AntlrCache backed by shared immutable ATNs.
+func NewAntlrCacheFromSerialized(lexer, parser []int32) *AntlrCache {
+	return createAntlrCache(lexer, parser)
+}
+
 // createAntlrCache creates new DFA cache and prediction context cache for the given ATN
 func createAntlrCache(lexer, parser []int32) *AntlrCache {
 	if !WorkerAntlrCacheEnabled() {
 		return nil
 	}
 	CreateCacheFromATN := func(serializedATN []int32) (*antlr.ATN, []*antlr.DFA, *antlr.PredictionContextCache) {
-		atn := antlr.NewATNDeserializer(nil).Deserialize(serializedATN)
+		atn := DeserializeCachedATN(serializedATN)
 		decisionToDFA := make([]*antlr.DFA, len(atn.DecisionToState))
 		for i, state := range atn.DecisionToState {
 			decisionToDFA[i] = antlr.NewDFA(state, i)
@@ -256,6 +295,38 @@ func createAntlrCache(lexer, parser []int32) *AntlrCache {
 		cache.LexerPredictionContextCache = predictionContextCache
 	}
 	return cache
+}
+
+type includeAntlrPoolKey struct {
+	lang ssaconfig.Language
+}
+
+// BorrowIncludeAntlrCache returns a warm per-Program AntlrCache for builder and
+// a release callback to return it to the pool. Scoped to Program.AnalysisCache
+// so caches are reclaimed when the Program is garbage collected.
+func (p *Program) BorrowIncludeAntlrCache(builder PreHandlerAnalyzer) (*AntlrCache, func()) {
+	if builder == nil || !WorkerAntlrCacheEnabled() {
+		return nil, func() {}
+	}
+	if p == nil {
+		return builder.GetAntlrCache(), func() {}
+	}
+	var lang ssaconfig.Language
+	if typed, ok := builder.(interface{ GetLanguage() ssaconfig.Language }); ok {
+		lang = typed.GetLanguage()
+	}
+	rawPool, _ := p.AnalysisCache.LoadOrStore(includeAntlrPoolKey{lang: lang}, &sync.Pool{})
+	pool := rawPool.(*sync.Pool)
+	if v := pool.Get(); v != nil {
+		if c, ok := v.(*AntlrCache); ok && !c.Empty() {
+			return c, func() { pool.Put(c) }
+		}
+	}
+	cache := builder.GetAntlrCache()
+	if cache.Empty() {
+		return nil, func() {}
+	}
+	return cache, func() { pool.Put(cache) }
 }
 
 func (b *PreHandlerBase) CreateAntlrCache(lexer []int32, parser []int32) *AntlrCache {

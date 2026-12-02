@@ -1,30 +1,18 @@
 package ssaapi
 
 import (
-	"sync"
-
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // ---- CFG dominator cache (intra-procedural) ----
 
-type cfgCacheKey struct {
-	progName string
-	funcID   int64
+type cfgDomCacheKey struct {
+	funcID int64
 }
 
 type domCache struct {
-	idom      map[int64]int64
+	idom     map[int64]int64
 	postIDom map[int64]int64
-}
-
-var cfgDomCache sync.Map // map[cfgCacheKey]*domCache
-
-func getProgNameForCache(p *Program) string {
-	if p == nil || p.Program == nil {
-		return ""
-	}
-	return p.Program.GetProgramName()
 }
 
 // computeDominators computes immediate dominators for all reachable blocks (block-level).
@@ -270,10 +258,12 @@ func computePostDominators(fn *ssa.Function) map[int64]int64 {
 }
 
 func getOrBuildDomCache(p *Program, funcID int64) *domCache {
-	key := cfgCacheKey{progName: getProgNameForCache(p), funcID: funcID}
-	if v, ok := cfgDomCache.Load(key); ok {
-		if c, ok := v.(*domCache); ok {
-			return c
+	if p != nil && p.Program != nil {
+		key := cfgDomCacheKey{funcID: funcID}
+		if v, ok := p.Program.AnalysisCache.Load(key); ok {
+			if c, ok := v.(*domCache); ok {
+				return c
+			}
 		}
 	}
 	fn, err := getFunctionByID(p, funcID)
@@ -284,7 +274,9 @@ func getOrBuildDomCache(p *Program, funcID int64) *domCache {
 		idom:     computeDominators(fn),
 		postIDom: computePostDominators(fn),
 	}
-	cfgDomCache.Store(key, c)
+	if p != nil && p.Program != nil {
+		p.Program.AnalysisCache.Store(cfgDomCacheKey{funcID: funcID}, c)
+	}
 	return c
 }
 
