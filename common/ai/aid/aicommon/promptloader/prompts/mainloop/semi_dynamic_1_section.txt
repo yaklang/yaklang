@@ -1,5 +1,5 @@
-{{/* WorkspaceContext: 工作区目录、运行平台等共享环境信息。 */ -}}
-{{ if .WorkspaceContext }}{{ .WorkspaceContext }}
+{{/* EnvironmentContext: 运行平台与产物垃圾桶；不包含工作区路径。 */ -}}
+{{ if .EnvironmentContext }}{{ .EnvironmentContext }}
 
 {{ end }}{{/* AIWorkSpaceContext: 冻结后收敛的会话工作区完整状态; 未冻结的目录变化留在 Timeline Open。 */ -}}
 {{ if .AIWorkSpaceContext }}{{ .AIWorkSpaceContext }}

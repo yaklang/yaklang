@@ -74,9 +74,7 @@ type PromptMaterials struct {
 	FrozenPartitions           []FrozenBlockPartition
 	SessionEvidenceSemiDynamic string
 	CurrentTime                string
-	Workspace                  bool
 	OSArch                     string
-	WorkingDir                 string
 	AIArtifactsDir             string
 
 	// PlanStatus is the read-only execution snapshot immediately before TODO.
@@ -98,7 +96,7 @@ func (m *PromptMaterials) SemiDynamicData() map[string]any {
 		return map[string]any{}
 	}
 	return map[string]any{
-		"WorkspaceContext":           m.WorkspaceContext(),
+		"EnvironmentContext":         m.EnvironmentContext(),
 		"AIWorkSpaceContext":         m.AIWorkSpaceContext,
 		"SkillsContext":              m.SkillsContext,
 		"PromotedRecentTools":        m.PromotedRecentTools,

@@ -143,9 +143,7 @@ func TestSessionArtifactsAreNotRenderedByPromptTemplates(t *testing.T) {
 	writeArtifactFile(t, cfg.Workdir, "task_1-1_done/result.txt", "result", time.Now())
 	writeArtifactFile(t, cfg.Workdir, "task_1-2_open/result.txt", "result", time.Now())
 	materials := &PromptMaterials{
-		Workspace:  true,
-		OSArch:     "darwin/arm64",
-		WorkingDir: cfg.Workdir,
+		AIArtifactsDir: cfg.Workdir,
 	}
 	ApplyPromptFrozenOpenMaterials(materials, BuildPromptFrozenOpenMaterials(cfg))
 
@@ -161,6 +159,9 @@ func TestSessionArtifactsAreNotRenderedByPromptTemplates(t *testing.T) {
 	require.NotContains(t, open, "Session Artifacts")
 	require.NotContains(t, open, "task_1-2_open")
 	require.NotContains(t, open, "# Workspace Context")
-	require.Contains(t, semi, "# Workspace Context")
+	require.NotContains(t, open, "# Environment")
+	require.Contains(t, semi, "# Environment")
+	require.Contains(t, semi, cfg.Workdir)
+	require.NotContains(t, semi, "# Workspace Context")
 	require.NotContains(t, semi, "total_files:")
 }

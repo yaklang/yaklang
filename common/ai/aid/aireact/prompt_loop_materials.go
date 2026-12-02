@@ -352,9 +352,7 @@ func (pm *PromptManager) NewPromptMaterials(base *reactloops.LoopPromptBaseMater
 		aicommon.ApplyPromptFrozenOpenMaterials(materials, base.PromptFrozenOpenMaterials)
 		materials.CurrentTime = base.CurrentTime
 		materials.OSArch = base.OSArch
-		materials.WorkingDir = base.WorkingDir
 		materials.AIArtifactsDir = base.AIArtifactsDir
-		materials.Workspace = strings.TrimSpace(base.OSArch+base.WorkingDir+base.AIArtifactsDir) != ""
 	}
 	if pm != nil && pm.react != nil && pm.react.config != nil {
 		materials.ExecutionPolicy = pm.react.config.GetExecutionPolicy()
@@ -707,8 +705,8 @@ func (pm *PromptManager) buildSemiDynamic1Observation(
 	// 关键词: section.semi_dynamic_1 子节点 Name 去前缀, UI 信息密度
 	children := []*aicommon.PromptSectionObservation{
 		aicommon.NewPromptSectionObservation(
-			"section.semi_dynamic_1.workspace", "Workspace",
-			aicommon.PromptSectionRoleSemiDynamic1, false, renderWorkspaceBlock(materials),
+			"section.semi_dynamic_1.environment", "Environment",
+			aicommon.PromptSectionRoleSemiDynamic1, false, materials.EnvironmentContext(),
 		),
 		aicommon.NewPromptSectionObservation(
 			"section.semi_dynamic_1.ai_workspace",
@@ -1043,11 +1041,6 @@ func renderSchemaBlock(schema string) string {
 		return ""
 	}
 	return fmt.Sprintf("响应格式输出JSON和<|TAG...|>，请遵守如下Schema ：\n\n<|SCHEMA|>\n```jsonschema\n%s\n```\n<|SCHEMA|>", schema)
-}
-
-// renderWorkspaceBlock observes the same read-only coordinates as the template.
-func renderWorkspaceBlock(materials *reactloops.PromptPrefixMaterials) string {
-	return materials.WorkspaceContext()
 }
 
 func renderFrozenPartitionBlock(partition aicommon.FrozenBlockPartition) string {

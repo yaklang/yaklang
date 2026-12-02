@@ -301,7 +301,6 @@ func TestPromptManager_AssembleLoopPrompt_SectionOrder(t *testing.T) {
 
 	prompt := result.Prompt
 	traitsIdx := strings.Index(prompt, "<|TRAITS|>")
-	workspaceIdx := strings.Index(prompt, "# Workspace Context")
 	timelineIdx := strings.Index(prompt, "# Timeline Memory")
 	currentTimeIdx := strings.Index(prompt, "# Current Time")
 	toolInventoryIdx := strings.Index(prompt, "# Tool Inventory")
@@ -323,7 +322,7 @@ func TestPromptManager_AssembleLoopPrompt_SectionOrder(t *testing.T) {
 	dynamicEndIdx := strings.Index(prompt, aiprojection.CreateTemplate("<|PROMPT_SECTION_dynamic_END_n123|>"))
 
 	require.NotEqual(t, -1, traitsIdx)
-	require.NotEqual(t, -1, workspaceIdx)
+	require.NotContains(t, prompt, "# Workspace Context")
 	require.NotEqual(t, -1, timelineIdx)
 	require.NotEqual(t, -1, currentTimeIdx)
 	require.NotEqual(t, -1, toolInventoryIdx)
@@ -346,13 +345,13 @@ func TestPromptManager_AssembleLoopPrompt_SectionOrder(t *testing.T) {
 	require.NotEqual(t, -1, checkpointIdx)
 	require.NotEqual(t, -1, dynamicEndIdx)
 
-	// Workspace is stable Semi1 context; the clock follows Open in Dynamic.
+	// The static workspace block is retired; workspace state comes only from
+	// Timeline Open / AI_WORKSPACE_CONTEXT.
 	require.Less(t, traitsIdx, frozenStartIdx)
 	require.Less(t, frozenStartIdx, toolInventoryIdx)
 	require.Less(t, toolInventoryIdx, frozenEndIdx)
 	require.Less(t, frozenEndIdx, semiSection1Idx)
-	require.Less(t, semiSection1Idx, workspaceIdx)
-	require.Less(t, workspaceIdx, skillsIdx)
+	require.Less(t, semiSection1Idx, skillsIdx)
 	require.Less(t, skillsIdx, semiSection2Idx)
 	require.Less(t, semiSection2Idx, persistentIdx)
 	require.Less(t, executionPolicyIdx, persistentIdx)
@@ -396,10 +395,10 @@ func TestPromptManager_AssembleLoopPrompt_SectionOrder(t *testing.T) {
 	require.Equal(t, "Tool Inventory", sections[1].Children[0].Label)
 	require.Equal(t, aicommon.PromptSectionRoleFrozenBlock, sections[1].Children[0].Role)
 
-	// semi_dynamic_1 段子结构: skills_context。
-	// 关键词: semi_dynamic_1 children, skills_context, Name 去前缀
+	// semi_dynamic_1 段子结构: Environment + skills_context。
+	// 关键词: semi_dynamic_1 children, environment, skills_context, Name 去前缀
 	require.Len(t, sections[2].Children, 2)
-	require.Equal(t, "section.semi_dynamic_1.workspace", sections[2].Children[0].Key)
+	require.Equal(t, "section.semi_dynamic_1.environment", sections[2].Children[0].Key)
 	require.Equal(t, "section.semi_dynamic_1.skills_context", sections[2].Children[1].Key)
 	require.Equal(t, aicommon.PromptSectionRoleSemiDynamic1, sections[2].Children[0].Role)
 
@@ -420,8 +419,9 @@ func TestPromptManager_AssembleLoopPrompt_SectionOrder(t *testing.T) {
 	// timeline_open 段子结构 (P1-C3 段内重排后):
 	// User history is part of the Open journal until promotion; there is no
 	// separate history child in the volatile section.
-	require.GreaterOrEqual(t, len(sections[2].Children), 2)
-	require.Equal(t, "section.semi_dynamic_1.workspace", sections[2].Children[0].Key)
+	require.Len(t, sections[2].Children, 2)
+	require.Equal(t, "section.semi_dynamic_1.environment", sections[2].Children[0].Key)
+	require.Equal(t, "section.semi_dynamic_1.skills_context", sections[2].Children[1].Key)
 	require.Len(t, sections[4].Children, 1)
 	require.Equal(t, "section.timeline_open.timeline_open", sections[4].Children[0].Key)
 	require.Equal(t, "Timeline (Open Tail)", sections[4].Children[0].Label)
