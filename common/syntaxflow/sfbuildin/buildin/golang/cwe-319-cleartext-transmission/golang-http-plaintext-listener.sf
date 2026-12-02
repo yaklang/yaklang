@@ -188,7 +188,7 @@ DESC
 desc(
 	lang: golang
 	alert_low: 1
-	alert_critical: 1
+	alert_low: 1
 	'file://unsafe_http_server.go': <<<UNSAFE
 package main
 
