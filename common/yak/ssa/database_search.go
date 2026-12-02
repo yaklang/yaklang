@@ -268,10 +268,13 @@ func matchInstructionsByVariableWithFileFilter(
 	case ProgramCacheDBRead:
 		ctx = ssadb.WithDeferredSearchOffsets(ctx)
 		var ch <-chan *ssadb.IrCode
+		// One hash→path memo for the whole program: every rule of the scan
+		// resolves a source path once instead of rebuilding the table.
+		pathCache := prog.FilePathCache()
 		if len(includeFiles) > 0 {
-			ch = ssadb.SearchVariableWithIncludeFiles(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles)
+			ch = ssadb.SearchVariableWithIncludeFilesUsingCache(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles, pathCache)
 		} else {
-			ch = ssadb.SearchVariableWithExcludeFiles(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, excludeFiles)
+			ch = ssadb.SearchVariableWithExcludeFilesUsingCache(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, excludeFiles, pathCache)
 		}
 		for ir := range ch {
 			var inst Instruction
