@@ -467,7 +467,6 @@ desc(
     </dependencies>
 </project>
 POM
-
 	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
 <project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
     <groupId>org.example.audit</groupId><artifactId>demo-hessian</artifactId><version>4.0.63</version>

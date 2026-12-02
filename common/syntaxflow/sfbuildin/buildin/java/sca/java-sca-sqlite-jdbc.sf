@@ -137,7 +137,6 @@ desc(
     </dependencies>
 </project>
 POS
-
 	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
 <project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
     <groupId>org.example.audit</groupId><artifactId>demo-sqlite-jdbc</artifactId><version>3.36.0</version>

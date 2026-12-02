@@ -177,7 +177,6 @@ desc(
     </dependencies>
 </project>
 POS
-
 	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
 <project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
     <groupId>org.example.audit</groupId><artifactId>demo-rome</artifactId><version>1.15.0</version>

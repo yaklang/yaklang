@@ -1532,74 +1532,74 @@
   {
     "rule_id": "5472c76a-afe4-4abf-b19d-dce382ff1b4a",
     "rule_name": "数据流：SCA: 检测Java Aspectjweaver 依赖漏洞",
-    "hash": "83ec1757d80388f1d142744c39da747544d90968f869d250ebbd922979250050",
-    "version": "20261202.0001"
+    "hash": "fefc31aa6f1b7401049d7c4b3952cad1b5a9f6770a7ced0dfffe6c73e558eebd",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "fa7f6bb4-ca33-4080-af72-5a9e56eb0993",
     "rule_name": "数据流：SCA: 检测Java Commons BeanUtils 依赖漏洞",
-    "hash": "37daead2d765799f59526850e2a09ec2f6589ea6c5f1017eae6115d84118003c",
-    "version": "20261202.0001"
+    "hash": "8afa10b816f18a989bf29c5ab04aecf78bdaf05ba80c40e23f1bd47f19219807",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "f271da26-f78a-4a0d-84f0-0dc539a5f5ca",
     "rule_name": "数据流：SCA: 检测Java c3p0 依赖漏洞",
-    "hash": "28efe6ad214cdaaf2d0d9026a793d98e9a91295d79b47a5ccd79d7bff2521665",
-    "version": "20261202.0001"
+    "hash": "b99d206af2a6be96f8dd9457472accb3118061d554a969c0804d16f4271fca04",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "22d585c5-0182-4b2e-b137-05e30b26f2b0",
     "rule_name": "数据流：SCA: 检测Java commons-collections 依赖漏洞",
-    "hash": "f54144de4d5019d35f7b84ef3e89117241e3b58e46e715eceb16e6e51a66af7f",
-    "version": "20261202.0001"
+    "hash": "b265419cc3695297582d8d1215c88154dcf466108890b7a10011ebf8b9e70568",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "2e9c5be0-2c5b-44fc-8928-e16d740bb0bf",
     "rule_name": "数据流：SCA: 检测Java commons-collections4 依赖漏洞",
-    "hash": "70c369bea417d0b9f9ad54c1cfeb80ac7ee76fff77884521d26d906136af056b",
-    "version": "20261202.0001"
+    "hash": "0e920c8064b606d08be6240287239fe5f082c35427c85f6400f133010cd310c7",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "392903f4-bed5-47fc-b913-03821fb22093",
     "rule_name": "数据流：SCA: 检测Java Fastjson依赖漏洞",
-    "hash": "3b00c7ba2ae6f7d7201725f36599605aa84aa65e264123e286469fac3bf0ece4",
-    "version": "20261202.0001"
+    "hash": "d3ca372fbad9044a23f0d0fca3b943ec91da8978efa4e54ae857d904661ff94d",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "0786672a-de59-4a19-8896-206bbded3cf0",
     "rule_name": "数据流：SCA: 检测Java Hessian依赖漏洞",
-    "hash": "d8468fad230f19dc0826f4b527b5723b71b79c6c67c8d8df011e29e9666f4613",
-    "version": "20261202.0001"
+    "hash": "88414713037f082cefaa51ebc0f82de281e73e98ed48138b7eb68c9321d61112",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "1da9ad25-714b-440a-8187-76b85d8c6341",
     "rule_name": "数据流：SCA: 检测Java jackson-core 依赖漏洞",
-    "hash": "f4ca4a157eb11562d5d094462eee8f81a9d02afeed7fb6d68950c710f9cb9be1",
-    "version": "20261202.0001"
+    "hash": "aa75de0306f1b18b75d49b8edd211b38834dd7227267111987520bcd0f374065",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "ed3c8646-d1f0-43ca-9288-6ac03751dcfd",
     "rule_name": "数据流：SCA: 检测Java jdbc mysql-connector 依赖漏洞",
-    "hash": "e7926caf2a9ea3c1e9dc04937effce929681f5903671d081107f82d4a94a56cd",
-    "version": "20261202.0001"
+    "hash": "113b8848194f99eb19f601f114df86957686350f327d72cc77d9bd75aa8779ca",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "6d175fef-cc6a-49a2-8ab1-4c0e20a94230",
     "rule_name": "数据流：SCA: 检测Java Resin 依赖漏洞",
-    "hash": "a16e465c97623d5cd4a8271f52c15236bbe7fdc28074654e332f0b9683d991f6",
-    "version": "20261202.0001"
+    "hash": "4ad4f7feb4cb0111ffbba1478047f72153c230f3a7a1828754c818be38203f0a",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "b1dde704-ebb1-4f6e-b95c-b50670da230f",
     "rule_name": "数据流：SCA: 检测Java rome XXE漏洞",
-    "hash": "ea9d3b1370220fa4763d8de106063d1bbf266caef1ced7985f8b12b841ac16eb",
-    "version": "20261202.0001"
+    "hash": "cdef505db83bb5dfce3360a999bd640124153db60849b339f5c22efded3d54de",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "e39dd33c-1224-4b9c-b8c9-06c5a3fa6251",
     "rule_name": "数据流：SCA: 检测Java shiro-core 依赖漏洞",
-    "hash": "6e72dd4546387c35fb0bf23ea4200a4d3d22e145437c866b223e0a80a759dc60",
-    "version": "20261202.0001"
+    "hash": "e9d01e7bece3a5b4aa1a54715d8095dfaa862cc8b88d2d9840df76b4663b554b",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "2e7fd1d6-962f-48ac-a8dd-369272833d06",
@@ -1610,20 +1610,20 @@
   {
     "rule_id": "3ffebcee-b93d-4a61-a78b-42ab110c0639",
     "rule_name": "数据流：SCA: 检测 Java sqlite-jdbc 依赖漏洞",
-    "hash": "9bc1ab72679a2001add920fe61490952b4f2724fdaed3de25e6408d770af6d6c",
-    "version": "20261202.0001"
+    "hash": "4032e50b56ba8505639dc862dd7f169b1bee6fa16d051c8983f01e67d4b895f1",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "90d07a66-fa5c-43f0-a203-1b4c9dcf5c70",
     "rule_name": "数据流：SCA: 检测Java vaadin-server依赖漏洞",
-    "hash": "aac7a1007f3b16772273fb70922c754459f04c85262ccb80a84cb5f47b359dca",
-    "version": "20261202.0001"
+    "hash": "d90ed172015051be2f069262ff505a04186c2da2e71fef3130b32b8e92690b58",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "13ffa65e-263b-44d1-842c-52419fbea084",
     "rule_name": "数据流：SCA: 检测Java XStream反序列化漏洞",
-    "hash": "7c148196fdf497176aa9dc5a66060638853e587a5c2808bf361a1dfe19dd6c29",
-    "version": "20261202.0001"
+    "hash": "9d8d050e68eea4f17e5be0c265b61ccb7df60c9e3b1688779d56c17c471a8f3d",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "2161eeef-aab5-486a-a94e-e8750d37f332",
@@ -2426,8 +2426,8 @@
   {
     "rule_id": "source-secrets-cloudflare-api-key",
     "rule_name": "检测到 Cloudflare 凭据",
-    "hash": "3c0b847a583c064ce171bac79d84680a71313b1b2406c133aaf7e504981de51b",
-    "version": "20261112.0003"
+    "hash": "f42399789f877030da52ef6adaa5ccdcff1fc7802661f128014266a338699a17",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secrets-codecov-access-token",
@@ -2486,8 +2486,8 @@
   {
     "rule_id": "source-secrets-detected-codeclimate",
     "rule_name": "检测到 Code Climate",
-    "hash": "b150e8f20eda5ed19d1460ccb54f87321e3a94b4eb2d120b4f6733f53c519f1b",
-    "version": "20261112.0001"
+    "hash": "b6037a6299b79113842145684a4710ec9382d75a86048c554b28a5193a1b2e60",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secrets-detected-facebook-access-token",
@@ -2510,8 +2510,8 @@
   {
     "rule_id": "source-secrets-detected-hockeyapp",
     "rule_name": "检测到 HockeyApp",
-    "hash": "f79a088a59d5755a584798c93aec48bfe55f10b05f4679417c86fc97eabad1a5",
-    "version": "20261202.0001"
+    "hash": "909718ddef88b486ca08b551a0a6b64f059d636b277a5817c24f7c73c6282a76",
+    "version": "20261202.0002"
   },
   {
     "rule_id": "source-secrets-detected-jwt-token",
@@ -2558,8 +2558,8 @@
   {
     "rule_id": "source-secrets-detected-pgp-private-key-block",
     "rule_name": "检测到私钥材料凭据",
-    "hash": "2296aad7587f687794b9055b32ec9292450d0c836a42633b655e1516ed0e7429",
-    "version": "20261112.0002"
+    "hash": "4f8ac411f9540f8c1cf8cf329a3904be44be6c57cdd90f18240262cd4a95b4f5",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secrets-detected-picatic-api-key",
@@ -2600,8 +2600,8 @@
   {
     "rule_id": "source-secrets-detected-sonarqube-docs-api-key",
     "rule_name": "检测到 SonarQube Docs API 密钥",
-    "hash": "7e9a4b86891b6d22b7ecee6cfd6f2cc1bb5d31c6881103da4d2bda2ea5c0c7d3",
-    "version": "20261112.0001"
+    "hash": "4f088c583023d87f507aa95ea982f671857dce5070b33a4a124d46de3aec630c",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secrets-detected-square-access-token",
@@ -5258,8 +5258,8 @@
   {
     "rule_id": "source-secrets-etc-shadow",
     "rule_name": "源码匹配：/etc/shadow 内容",
-    "hash": "d5b7f037ab2b1d174666e5b7306b5d2ee6e6f3dd1a4cc5e76762bcc42970fab8",
-    "version": "20261109.0001"
+    "hash": "ba05700c53c2326fa7b4050df6b564520794d0a84321c845cd963a53068e74d0",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secrets-username-password-uri",
