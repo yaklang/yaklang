@@ -2,11 +2,14 @@ package ssadb
 
 import (
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb/irschema"
 )
 
 // A fresh SSA database must hold every table this build registers.
@@ -66,4 +69,15 @@ func TestDeleteProgramDoesNotPayBackoffForMissingTables(t *testing.T) {
 
 	require.Less(t, elapsed, 50*time.Millisecond,
 		"deleting an absent program took %v; a missing optional table must not be retried", elapsed)
+}
+
+func TestIRSchemaRegisteredTablesMatchSSARegistry(t *testing.T) {
+	fromRegistry, err := schema.RegisteredTableNames(schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err)
+
+	fromIRSchema := irschema.RegisteredTables()
+	sort.Strings(fromIRSchema)
+
+	require.Equal(t, fromRegistry, fromIRSchema)
+	require.NotContains(t, fromIRSchema, TableIrConsts)
 }
