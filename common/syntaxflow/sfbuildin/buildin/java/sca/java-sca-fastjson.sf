@@ -329,7 +329,6 @@ AAA
     </dependencies>
 </project>
 AAA
-
 	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
 <project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
     <groupId>org.example.audit</groupId><artifactId>demo-alibaba-fastjson</artifactId><version>1.2.47</version>
