@@ -45,7 +45,7 @@ cwe_to_owasp_2021:
   "CWE-1275": ["OWASP 2021 A01:Broken Access Control"] # Sensitive Cookie with Improper SameSite Attribute
 
   # A02:2021 - Cryptographic Failures (加密机制失效)
-  "CWE-259": ["OWASP 2021 A02:Cryptographic Failures"]  # Hard-coded Password
+  "CWE-259": ["OWASP 2021 A02:Cryptographic Failures", "OWASP 2021 A07:Identification and Authentication Failures"]  # Hard-coded Password
   "CWE-261": ["OWASP 2021 A02:Cryptographic Failures"]  # Weak Cryptography for Passwords
   "CWE-296": ["OWASP 2021 A02:Cryptographic Failures"]  # Improper Following of Chain of Trust for Certificate Validation
   "CWE-310": ["OWASP 2021 A02:Cryptographic Failures"]  # Cryptographic Issues
