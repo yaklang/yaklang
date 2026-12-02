@@ -37,9 +37,14 @@ app = Flask(__name__)
 app.run(debug=False)
 
 NEG
+	"safefile://issue_5571_counter_debug_false.py": <<<NEG5571
+class Counter:
+    def run(self, debug=False): return 1
+Counter().run(debug=False)
+NEG5571
 )
 
-${*.py}.pattern_regex(/run\s*\(\s*debug\s*=\s*True|\.debug\s*=\s*True/) as $hit
+${*.py}.pattern_regex(/\b(?:app|application)\.run\s*\(\s*debug\s*=\s*True|\b(?:app|application)\.debug\s*=\s*True/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 Python Flask debug=True",

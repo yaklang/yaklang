@@ -35,9 +35,12 @@ POS
 class S { void ok() { String m = "rw-------"; } }
 
 NEG
+	"safefile://issue_5571_rw_r.java": <<<NEG5571
+import java.nio.file.attribute.PosixFilePermission; import java.util.Set; class Perm { void restrict(Set<PosixFilePermission> p) { p.remove(PosixFilePermission.OTHERS_WRITE); } }
+NEG5571
 )
 
-${*.java}.pattern_regex(/rwxrwxrwx|OTHERS_WRITE/) as $hit
+${*.java}.pattern_regex(/(?m)^(?!.*\bremove\s*\()[^\n]*(?:rwxrwxrwx|OTHERS_WRITE)/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 Java 全局可写权限",

@@ -34,9 +34,12 @@ POS
 	"safefile://neg.page-meta.xml": <<<NEG
 <apiVersion>55.0</apiVersion>
 NEG
+	"safefile://issue_5571_api_version_55.page-meta.xml": <<<NEG5571
+apiVersion 55
+NEG5571
 )
 
-${*.page-meta.xml}.pattern_regex(/<apiVersion[\s\S]*?<\/apiVersion>/) as $ctx
+${*.page-meta.xml}.pattern_regex(/(?m)^\s*<apiVersion[\s\S]*?<\/apiVersion>/) as $ctx
 ${*.page-meta.xml}.pattern_regex(/>[0-9][0-9]*\.[0-9]</) as $version
 ${*.page-meta.xml}.pattern_regex(/>[1-4][0-9]\.[0-9]</) as $below50
 ${*.page-meta.xml}.pattern_regex(/>5[0-4]\.[0-9]</) as $low2

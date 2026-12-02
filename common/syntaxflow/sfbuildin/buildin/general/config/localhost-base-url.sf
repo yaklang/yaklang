@@ -38,7 +38,7 @@ NEG
 )
 
 ${/(^|\/)(config|hugo)\.(toml|yaml|yml|json)$/}.pattern_regex(/baseURL\s*=\s*"[^"]*"/) as $c
-${/(^|\/)(config|hugo)\.(toml|yaml|yml|json)$/}.pattern_regex(/.*(localhost|127\.0\.0\.1).*|YAKLANG_SF_POS_source\-localhost\-base\-url/) as $t
+${/(^|\/)(config|hugo)\.(toml|yaml|yml|json)$/}.pattern_regex(/baseURL\s*=\s*"[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?:localhost|127\.0\.0\.1)(?::[0-9]+)?[\/"]|YAKLANG_SF_POS_source\-localhost\-base\-url/) as $t
 $t inside $c as $hit
 alert $hit for {
 	level: "middle",
