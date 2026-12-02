@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/data/numrange"
@@ -64,6 +65,102 @@ func internRuleKeyword(key string) string {
 		return s
 	}
 	return strings.Clone(key)
+}
+
+var commonShortSettingValues = map[string]string{
+	"":                      "",
+	"0":                     "0",
+	"1":                     "1",
+	"2":                     "2",
+	"3":                     "3",
+	"4":                     "4",
+	"5":                     "5",
+	"6":                     "6",
+	"7":                     "7",
+	"8":                     "8",
+	"10":                    "10",
+	"established,to_server": "established,to_server",
+	"to_server,established": "to_server,established",
+	"established,to_client": "established,to_client",
+	"to_client,established": "to_client,established",
+	"to_server":             "to_server",
+	"to_client":             "to_client",
+	"from_client":           "from_client",
+	"from_server":           "from_server",
+	"stateless":             "stateless",
+}
+
+func internShortSettingValue(v string) string {
+	if s, ok := commonShortSettingValues[v]; ok {
+		return s
+	}
+	return strings.Clone(v)
+}
+
+var commonClassTypes = map[string]string{
+	"trojan-activity":         "trojan-activity",
+	"attempted-admin":         "attempted-admin",
+	"attempted-user":          "attempted-user",
+	"web-application-attack":  "web-application-attack",
+	"web-application-activity": "web-application-activity",
+	"policy-violation":        "policy-violation",
+	"bad-unknown":             "bad-unknown",
+	"misc-activity":           "misc-activity",
+	"misc-attack":             "misc-attack",
+	"network-scan":            "network-scan",
+	"exploit-kit":             "exploit-kit",
+	"pup-activity":            "pup-activity",
+	"protocol-command-decode": "protocol-command-decode",
+	"not-suspicious":          "not-suspicious",
+	"unknown":                 "unknown",
+	"denial-of-service":       "denial-of-service",
+	"attempted-dos":           "attempted-dos",
+	"attempted-recon":         "attempted-recon",
+	"shellcode-detect":        "shellcode-detect",
+	"successful-admin":        "successful-admin",
+	"successful-user":         "successful-user",
+	"social-engineering":      "social-engineering",
+	"coin-mining":             "coin-mining",
+	"domain-c2":               "domain-c2",
+	"command-and-control":     "command-and-control",
+	"credential-theft":        "credential-theft",
+	"exploit":                 "exploit",
+	"targeted-activity":       "targeted-activity",
+}
+
+func internRuleClassType(v string) string {
+	if s, ok := commonClassTypes[v]; ok {
+		return s
+	}
+	return strings.Clone(v)
+}
+
+func lowerASCIICloned(s string) string {
+	hasUpper := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			return strings.ToLower(s)
+		}
+		if c >= 'A' && c <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if !hasUpper {
+		return strings.Clone(s)
+	}
+	if len(s) <= 64 {
+		var buf [64]byte
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[i] = c
+		}
+		return string(buf[:len(s)])
+	}
+	return strings.ToLower(s)
 }
 
 func normalizeAndInternKeyword(raw string) string {
@@ -142,18 +239,44 @@ func parseTagRule(raw string) (*TagRule, error) {
 	return &TagRule{Kind: kind, Count: count, Unit: unit}, nil
 }
 
+func normalizeAndInternFlowToken(raw string) (string, uint16, bool) {
+	s := trimLineSpace(raw)
+	switch {
+	case strings.EqualFold(s, "to_server"):
+		return "to_server", 1 << 0, true
+	case strings.EqualFold(s, "from_client"):
+		return "from_client", 1 << 1, true
+	case strings.EqualFold(s, "to_client"):
+		return "to_client", 1 << 2, true
+	case strings.EqualFold(s, "from_server"):
+		return "from_server", 1 << 3, true
+	case strings.EqualFold(s, "established"):
+		return "established", 1 << 4, true
+	case strings.EqualFold(s, "not_established"):
+		return "not_established", 1 << 5, true
+	case strings.EqualFold(s, "stateless"):
+		return "stateless", 1 << 6, true
+	case strings.EqualFold(s, "only_stream"):
+		return "only_stream", 1 << 7, true
+	case strings.EqualFold(s, "no_stream"):
+		return "no_stream", 1 << 8, true
+	default:
+		return "", 0, false
+	}
+}
+
 func parseFlowRule(parts []string) (*FlowRule, error) {
-	flow := &FlowRule{}
-	seen := make(map[string]bool)
+	flow := &FlowRule{Tokens: make([]string, 0, len(parts))}
+	var seen uint16
 	for _, raw := range parts {
-		token := strings.ToLower(strings.TrimSpace(raw))
-		if _, ok := flowTokens[token]; !ok {
+		token, bit, ok := normalizeAndInternFlowToken(raw)
+		if !ok {
 			return nil, fmt.Errorf("unknown flow token %q", raw)
 		}
-		if seen[token] {
+		if seen&bit != 0 {
 			return nil, fmt.Errorf("duplicate flow token %q", token)
 		}
-		seen[token] = true
+		seen |= bit
 		flow.Tokens = append(flow.Tokens, token)
 		switch token {
 		case "to_server", "from_client":
@@ -171,6 +294,58 @@ func parseFlowRule(parts []string) (*FlowRule, error) {
 		case "no_stream":
 			flow.NoStream = true
 		}
+	}
+	if flow.ToServer && flow.ToClient {
+		return nil, fmt.Errorf("flow direction tokens conflict")
+	}
+	if flow.Established && flow.NotEstablished {
+		return nil, fmt.Errorf("flow established and not_established conflict")
+	}
+	if flow.Stateless && (flow.Established || flow.NotEstablished || flow.OnlyStream) {
+		return nil, fmt.Errorf("flow stateless conflicts with connection or stream state")
+	}
+	if flow.OnlyStream && flow.NoStream {
+		return nil, fmt.Errorf("flow only_stream and no_stream conflict")
+	}
+	return flow, nil
+}
+
+func parseFlowRuleFromRaw(raw string) (*FlowRule, error) {
+	capHint := 1 + strings.Count(raw, ",")
+	flow := &FlowRule{Tokens: make([]string, 0, capHint)}
+	var seen uint16
+	rem := raw
+	for {
+		piece, next, hasComma := strings.Cut(rem, ",")
+		token, bit, ok := normalizeAndInternFlowToken(piece)
+		if !ok {
+			return nil, fmt.Errorf("unknown flow token %q", strings.TrimSpace(piece))
+		}
+		if seen&bit != 0 {
+			return nil, fmt.Errorf("duplicate flow token %q", token)
+		}
+		seen |= bit
+		flow.Tokens = append(flow.Tokens, token)
+		switch token {
+		case "to_server", "from_client":
+			flow.ToServer = true
+		case "to_client", "from_server":
+			flow.ToClient = true
+		case "established":
+			flow.Established = true
+		case "not_established":
+			flow.NotEstablished = true
+		case "stateless":
+			flow.Stateless = true
+		case "only_stream":
+			flow.OnlyStream = true
+		case "no_stream":
+			flow.NoStream = true
+		}
+		if !hasComma {
+			break
+		}
+		rem = next
 	}
 	if flow.ToServer && flow.ToClient {
 		return nil, fmt.Errorf("flow direction tokens conflict")
@@ -206,6 +381,53 @@ func parseFlowBits(raw string, parts []string) (*FlowBitsOption, error) {
 	default:
 		return nil, fmt.Errorf("unknown flowbits operation %q", parts[0])
 	}
+	return option, nil
+}
+
+func parseFlowBitsOp(raw string) (FlowBitsOperation, bool) {
+	s := trimLineSpace(raw)
+	switch {
+	case strings.EqualFold(s, "set"):
+		return FlowBitsSet, true
+	case strings.EqualFold(s, "isset"):
+		return FlowBitsIsSet, true
+	case strings.EqualFold(s, "isnotset"):
+		return FlowBitsIsNotSet, true
+	case strings.EqualFold(s, "unset"):
+		return FlowBitsUnset, true
+	case strings.EqualFold(s, "toggle"):
+		return FlowBitsToggle, true
+	case strings.EqualFold(s, "noalert"):
+		return FlowBitsNoAlert, true
+	default:
+		return "", false
+	}
+}
+
+func parseFlowBitsFromRaw(raw string) (*FlowBitsOption, error) {
+	part0, rest, hasComma := strings.Cut(raw, ",")
+	op, ok := parseFlowBitsOp(part0)
+	if !ok {
+		return nil, fmt.Errorf("unknown flowbits operation %q", strings.TrimSpace(part0))
+	}
+	option := &FlowBitsOption{Raw: strings.Clone(raw), Operation: op}
+	if op == FlowBitsNoAlert {
+		if hasComma {
+			return nil, fmt.Errorf("flowbits noalert does not accept a name")
+		}
+		return option, nil
+	}
+	if !hasComma {
+		return nil, fmt.Errorf("flowbits %s requires exactly one name", op)
+	}
+	if strings.IndexByte(rest, ',') >= 0 {
+		return nil, fmt.Errorf("flowbits %s requires exactly one name", op)
+	}
+	name := trimLineSpace(rest)
+	if name == "" {
+		return nil, fmt.Errorf("flowbits %s requires exactly one name", op)
+	}
+	option.Name = strings.Clone(name)
 	return option, nil
 }
 
@@ -410,37 +632,32 @@ func modifierMapping(str string) modifier.Modifier {
 	}
 	return modifier.Default
 }
-func (v *RuleSyntaxVisitor) settingText(st *parser.SettingContext) string {
-	if st == nil {
-		return ""
-	}
-	q := st.QuotedString()
-	nq := st.NonQuotedString()
+func (v *RuleSyntaxVisitor) settingTokensText(qTok, nqTok antlr.Token) string {
 	switch {
-	case nq == nil && q != nil:
-		return strings.TrimSpace(v.tokText(q))
-	case q == nil && nq != nil:
-		return strings.TrimSpace(v.tokText(nq))
-	case nq != nil && q != nil:
+	case nqTok == nil && qTok != nil:
+		return trimLineSpace(v.tokenSpan(qTok))
+	case qTok == nil && nqTok != nil:
+		return trimLineSpace(v.tokenSpan(nqTok))
+	case nqTok != nil && qTok != nil:
 		if v != nil && v.ChunkASCII {
-			s1, e1 := nq.GetSymbol().GetStart(), nq.GetSymbol().GetStop()
-			s2, e2 := q.GetSymbol().GetStart(), q.GetSymbol().GetStop()
+			s1, e1 := nqTok.GetStart(), nqTok.GetStop()
+			s2, e2 := qTok.GetStart(), qTok.GetStop()
 			if s1 >= 0 && e1 == s2-1 && e2 >= s2 && e2 < len(v.CompileRaw) {
-				return strings.TrimSpace(v.CompileRaw[s1 : e2+1])
+				return trimLineSpace(v.CompileRaw[s1 : e2+1])
 			}
 		}
-		return strings.TrimSpace(v.tokText(nq) + v.tokText(q))
+		return trimLineSpace(v.tokenSpan(nqTok) + v.tokenSpan(qTok))
 	default:
 		return ""
 	}
 }
 
-func parseSoloSetting(st *parser.SettingContext, trimmed string) (bool, string) {
-	if st == nil {
+func parseSoloSetting(hasSetting, hasNonQuoted bool, trimmed string) (bool, string) {
+	if !hasSetting {
 		return false, ""
 	}
-	if st.NonQuotedString() != nil && strings.HasPrefix(trimmed, "!") {
-		return true, strings.TrimSpace(strings.TrimPrefix(trimmed, "!"))
+	if hasNonQuoted && strings.HasPrefix(trimmed, "!") {
+		return true, trimLineSpace(strings.TrimPrefix(trimmed, "!"))
 	}
 	return false, trimmed
 }
@@ -541,6 +758,10 @@ func (m *MultipleBufferMatching) transfer(contentRule *ContentRule) {
 }
 
 func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (parseError error) {
+	return v.visitParamsTokens(i, rule, len(v.Tokens))
+}
+
+func (v *RuleSyntaxVisitor) visitParamsTokens(prm *parser.ParamsContext, rule *Rule, nextRuleStartTok int) (parseError error) {
 	const (
 		HasNone = iota
 		HasContent
@@ -549,38 +770,119 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		ContentModif
 		SavingPCRE
 	)
+	if prm == nil || prm.GetStart() == nil {
+		return nil
+	}
+	startTok := prm.GetStart()
+	tokStart := startTok.GetTokenIndex() + 1
+	if tokStart < 0 {
+		tokStart = 0
+	}
+	tokLimit := nextRuleStartTok
+	if tokLimit < 0 || tokLimit > len(v.Tokens) {
+		tokLimit = len(v.Tokens)
+	}
+	if stopTok := prm.GetStop(); stopTok != nil {
+		if si := stopTok.GetTokenIndex(); si >= startTok.GetTokenIndex() && si <= len(v.Tokens) {
+			if stopTok.GetTokenType() == parser.SuricataRuleParserParamEnd {
+				if si < tokLimit {
+					tokLimit = si
+				}
+			} else if si+1 < tokLimit {
+				tokLimit = si + 1
+			}
+		}
+	}
+
+	paramCount := 0
+	for k := tokStart; k < tokLimit; k++ {
+		tok := v.Tokens[k]
+		if tok.GetChannel() != antlr.TokenDefaultChannel {
+			continue
+		}
+		tt := tok.GetTokenType()
+		if tt == parser.SuricataRuleParserParamEnd || tt == antlr.TokenEOF {
+			tokLimit = k
+			break
+		}
+		if tt == parser.SuricataRuleParserParamCommonString {
+			paramCount++
+		}
+	}
+
+	allocContentRule := v.allocContentRule
+
 	STATUS := HasNone
 	var contents []*ContentRule
-	multipleBufferMatching := new(MultipleBufferMatching)
-	contentRule := new(ContentRule)
+	var multipleBufferMatching MultipleBufferMatching
+	contentRule := allocContentRule()
 
-	params := i.AllParam()
-	if rule.SettingMap == nil && len(params) > 0 {
-		rule.SettingMap = make(map[string]string, len(params))
+	if rule.SettingMap == nil && paramCount > 0 {
+		mapCap := paramCount
+		if mapCap > 12 {
+			mapCap = 12
+		}
+		rule.SettingMap = make(map[string]string, mapCap)
 	}
-	for i := 0; i < len(params); i++ {
-		if params[i] == nil {
+	tokens := v.Tokens
+	for idx := tokStart; idx < tokLimit; {
+		tok := tokens[idx]
+		if tok.GetChannel() != antlr.TokenDefaultChannel {
+			idx++
 			continue
 		}
-		paramctx := params[i].(*parser.ParamContext)
-		kwNode := paramctx.ParamCommonString()
-		if kwNode == nil {
+		tt := tok.GetTokenType()
+		if tt == parser.SuricataRuleParserParamEnd || tt == antlr.TokenEOF {
+			break
+		}
+		if tt != parser.SuricataRuleParserParamCommonString {
+			idx++
 			continue
 		}
+		kwTok := tok
+		idx++
+
+		var hasSetting bool
+		var qTok, nqTok antlr.Token
+		for idx < tokLimit && tokens[idx].GetChannel() != antlr.TokenDefaultChannel {
+			idx++
+		}
+		if idx < tokLimit && tokens[idx].GetTokenType() == parser.SuricataRuleParserParamColon {
+			hasSetting = true
+			idx++
+			for idx < tokLimit && tokens[idx].GetChannel() != antlr.TokenDefaultChannel {
+				idx++
+			}
+			if idx < tokLimit {
+				switch tokens[idx].GetTokenType() {
+				case parser.SuricataRuleParserQuotedString:
+					qTok = tokens[idx]
+					idx++
+				case parser.SuricataRuleParserNonQuotedString:
+					nqTok = tokens[idx]
+					idx++
+					for idx < tokLimit && tokens[idx].GetChannel() != antlr.TokenDefaultChannel {
+						idx++
+					}
+					if idx < tokLimit && tokens[idx].GetTokenType() == parser.SuricataRuleParserQuotedString {
+						qTok = tokens[idx]
+						idx++
+					}
+				}
+			}
+		}
+
 		// Suricata resolves rule keyword names case-insensitively. Normalizing
 		// here also keeps SettingMap/capability lookups consistent for rules
 		// such as "Content:".
-		key := normalizeAndInternKeyword(v.tokText(kwNode))
+		key := normalizeAndInternKeyword(v.tokenSpan(kwTok))
 		if key == "" {
 			continue
 		}
 
-		var setting *parser.SettingContext
 		var vStr string
-
-		if st := paramctx.Setting(); st != nil {
-			setting = st.(*parser.SettingContext)
-			vStr = v.settingText(setting)
+		if hasSetting {
+			vStr = v.settingTokensText(qTok, nqTok)
 		}
 		if rule.SettingMap == nil {
 			rule.SettingMap = make(map[string]string)
@@ -589,7 +891,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		// (bsize/dsize) or short; large option values already live in typed Rule
 		// fields (Message, PCRE, Metadata, Content, Reference).
 		if key == "bsize" || key == "dsize" || len(vStr) <= 32 {
-			rule.SettingMap[key] = strings.Clone(vStr)
+			rule.SettingMap[key] = internShortSettingValue(vStr)
 		} else {
 			rule.SettingMap[key] = ""
 		}
@@ -597,7 +899,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if STATUS != HasNone {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = HasNone
 			}
 			multipleBufferMatching.reset()
@@ -621,7 +923,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 					// rather than attaching backwards to the preceding content.
 					multipleBufferMatching.transfer(contentRule)
 					contents = append(contents, contentRule)
-					contentRule = new(ContentRule)
+					contentRule = allocContentRule()
 					STATUS = HasModif
 				} else {
 					STATUS = ContentModif
@@ -629,12 +931,12 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			} else if key == "content" {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = HasContent
 			} else if key == "pcre" {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = SavingPCRE
 			} else {
 				STATUS = HasContent
@@ -642,7 +944,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case SavingPCRE:
 			multipleBufferMatching.transfer(contentRule)
 			contents = append(contents, contentRule)
-			contentRule = new(ContentRule)
+			contentRule = allocContentRule()
 			if modifierMapping(key) != modifier.Default {
 				STATUS = HasModif
 			} else if key == "content" {
@@ -656,7 +958,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if modifierMapping(key) != modifier.Default {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = HasModif
 			} else if key == "content" {
 				STATUS = ModifContent
@@ -667,17 +969,17 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if modifierMapping(key) != modifier.Default {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = HasModif
 			} else if key == "content" {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = HasContent
 			} else if key == "pcre" {
 				multipleBufferMatching.transfer(contentRule)
 				contents = append(contents, contentRule)
-				contentRule = new(ContentRule)
+				contentRule = allocContentRule()
 				STATUS = SavingPCRE
 			}
 		}
@@ -691,21 +993,25 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "gid":
 			rule.Gid, _ = strconv.Atoi(vStr)
 		case "classtype":
-			rule.ClassType = strings.Clone(vStr)
+			rule.ClassType = internRuleClassType(vStr)
 		case "reference":
 			if rule.Reference == nil {
 				rule.Reference = make(map[string]string, 1)
 			}
-			if setting != nil {
+			if hasSetting {
 				rule.Reference[strings.Clone(vStr)] = ""
 			}
 		case "msg":
-			msg, _ := strconv.Unquote(vStr)
-			rule.Message = strings.Clone(msg)
+			if msg, ok := asciiUnquoteFast(vStr); ok {
+				rule.Message = strings.Clone(msg)
+			} else {
+				msg, _ := strconv.Unquote(vStr)
+				rule.Message = strings.Clone(msg)
+			}
 		case "priority":
 			rule.Priority, _ = strconv.Atoi(vStr)
 		case "metadata":
-			if setting != nil {
+			if hasSetting {
 				if rule.Metadata == nil {
 					rule.Metadata = make([]string, 0, 1)
 				}
@@ -714,7 +1020,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "target":
 			// target only selects which endpoint an alert points at; it does
 			// not change matching. Keep the normalized Suricata spelling.
-			rule.Target = strings.ToLower(vStr)
+			rule.Target = lowerASCIICloned(vStr)
 		case "tag":
 			if rule.ContentRuleConfig.Tag != nil {
 				v.Errorf("parse tag %q: duplicate tag option", vStr)
@@ -729,8 +1035,8 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 			rule.ContentRuleConfig.Tag = tag
 		case "content":
-			neg, content := parseSoloSetting(setting, vStr)
-			contentRule.Content = []byte(unquoteAndParseHex(content))
+			neg, content := parseSoloSetting(hasSetting, nqTok != nil, vStr)
+			contentRule.Content = unquoteAndParseHexBytes(content)
 			contentRule.Negative = neg
 		case "tls.version", "tls_version":
 			if rule.ContentRuleConfig.TLSConfig == nil {
@@ -777,7 +1083,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			valid := true
 			rule.ContentRuleConfig.TLSConfig.CertValid = &valid
 		case "dns.opcode", "dns_opcode":
-			neg, content := parseSoloSetting(setting, vStr)
+			neg, content := parseSoloSetting(hasSetting, nqTok != nil, vStr)
 			if rule.ContentRuleConfig.DNS == nil {
 				rule.ContentRuleConfig.DNS = &DNSRule{}
 			}
@@ -814,7 +1120,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 			rule.ContentRuleConfig.DNS.RRType = rrtype
 		case "flow":
-			flow, err := parseFlowRule(parseCommaParts(vStr))
+			flow, err := parseFlowRuleFromRaw(vStr)
 			if err != nil {
 				v.Errorf("parse flow %q: %v", vStr, err)
 				parseError = fmt.Errorf("parse flow %q: %w", vStr, err)
@@ -826,7 +1132,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				return
 			}
 			rule.ContentRuleConfig.Flow = flow
-			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, Raw: vStr, Flow: flow})
+			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, Raw: internShortSettingValue(vStr), Flow: flow})
 		case "ttl":
 			if rule.ContentRuleConfig.IPConfig == nil {
 				rule.ContentRuleConfig.IPConfig = &IPLayerRule{}
@@ -948,7 +1254,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if rule.ContentRuleConfig.TcpConfig == nil {
 				rule.ContentRuleConfig.TcpConfig = &TCPLayerRule{}
 			}
-			neg, content := parseSoloSetting(setting, vStr)
+			neg, content := parseSoloSetting(hasSetting, nqTok != nil, vStr)
 			window, err := strconv.Atoi(content)
 			if err != nil {
 				v.Errorf("parse window %q: %v", content, err)
@@ -1128,9 +1434,9 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "rpc":
 			contentRule.RPC = vStr
 		case "replace":
-			contentRule.Replace = []byte(unquoteAndParseHex(vStr))
+			contentRule.Replace = unquoteAndParseHexBytes(vStr)
 		case "pcre":
-			negative, pcreValue := parseSoloSetting(setting, vStr)
+			negative, pcreValue := parseSoloSetting(hasSetting, nqTok != nil, vStr)
 			contentRule.Negative = negative
 			contentRule.PCRE = unquotePCREString(pcreValue)
 			parsed, err := pcre.ParsePCREStr(contentRule.PCRE)
@@ -1157,17 +1463,17 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "fast_pattern":
 			contentRule.FastPattern = true
 		case "flowbits":
-			flowBits, err := parseFlowBits(vStr, parseCommaParts(vStr))
+			flowBits, err := parseFlowBitsFromRaw(vStr)
 			if err != nil {
 				v.Errorf("parse flowbits %q: %v", vStr, err)
 				parseError = fmt.Errorf("parse flowbits %q: %w", vStr, err)
 				return
 			}
-			contentRule.FlowBits = vStr
+			contentRule.FlowBits = strings.Clone(vStr)
 			if flowBits.Operation == FlowBitsNoAlert {
 				contentRule.NoAlert = true
 			}
-			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, Raw: vStr, FlowBits: flowBits})
+			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, Raw: strings.Clone(vStr), FlowBits: flowBits})
 		case "noalert":
 			contentRule.NoAlert = true
 			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, NoAlert: true})
@@ -1196,7 +1502,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			contentRule.XBits = vStr
 			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, Raw: vStr, XBits: xBits})
 		case "app-layer-protocol":
-			negative, value := parseSoloSetting(setting, vStr)
+			negative, value := parseSoloSetting(hasSetting, nqTok != nil, vStr)
 			if value == "" {
 				value = vStr
 			}
@@ -1208,7 +1514,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				Negated:  negative,
 			})
 		case "app-layer-event":
-			negative, value := parseSoloSetting(setting, vStr)
+			negative, value := parseSoloSetting(hasSetting, nqTok != nil, vStr)
 			if value == "" {
 				value = vStr
 			}
@@ -1231,7 +1537,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				if STATUS != HasNone {
 					multipleBufferMatching.transfer(contentRule)
 					contents = append(contents, contentRule)
-					contentRule = new(ContentRule)
+					contentRule = allocContentRule()
 				}
 				contentRule.Modifier = modifier.FileMagic
 				multipleBufferMatching.start(modifier.FileMagic, true)
@@ -1244,7 +1550,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				if STATUS != HasNone {
 					multipleBufferMatching.transfer(contentRule)
 					contents = append(contents, contentRule)
-					contentRule = new(ContentRule)
+					contentRule = allocContentRule()
 					STATUS = HasNone
 				}
 				contents = append(contents, &ContentRule{
