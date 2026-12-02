@@ -25,10 +25,7 @@ func MatchInstructionByOpcodesWithFileFilter(
 ) []Instruction {
 	var insts []Instruction
 	_ = diagnostics.TrackLow("ssa.MatchInstructionByOpcodes", func() error {
-		insts = matchInstructionByOpcodes(ctx, prog, opcodes...)
-		if len(includeFiles) > 0 || len(excludeFiles) > 0 {
-			insts = filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)
-		}
+		insts = matchInstructionByOpcodes(ctx, prog, includeFiles, excludeFiles, opcodes...)
 		return nil
 	})
 	return insts
@@ -74,7 +71,7 @@ func InstructionFilePath(inst Instruction) string {
 	return getInstructionFilePath(inst)
 }
 
-func matchInstructionByOpcodes(ctx context.Context, prog *Program, opcodes ...Opcode) []Instruction {
+func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles, excludeFiles []string, opcodes ...Opcode) []Instruction {
 	var insts []Instruction
 	switch prog.DatabaseKind {
 	case ProgramCacheMemory:
@@ -89,9 +86,15 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, opcodes ...Op
 				insts = append(insts, store.opcodeIndex[op]...)
 			}
 		}
+		// Resident instructions carry their editor, so the filter runs in
+		// memory; there is no SQL pass to push it into.
+		insts = filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)
 	case ProgramCacheDBRead, ProgramCacheDBWrite:
-		ch := ssadb.SearchIrCodeByOpcodes(prog.Cache.db.New(), ctx,
+		// The database applies include/exclude while plucking ids, so excluded
+		// files are never read and no LazyInstruction is built for them.
+		ch := ssadb.SearchIrCodeByOpcodesWithFileFilter(prog.Cache.db.New(), ctx,
 			prog.Name,
+			includeFiles, excludeFiles,
 			lo.Map(opcodes, func(opcode Opcode, index int) int {
 				return int(opcode)
 			})...,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/gorm"
@@ -42,7 +43,16 @@ func scanInstructionIDs(ctx context.Context, rows *sql.Rows) ([]int64, error) {
 	return ids, rows.Err()
 }
 
+// YieldIrCode lists every instruction of a program.
 func YieldIrCode(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
+	return YieldIrCodeWithFileFilter(db, ctx, progName, nil, nil)
+}
+
+// YieldIrCodeWithFileFilter applies the include/exclude file filters while the
+// code ids are plucked, so excluded files never produce rows or
+// LazyInstructions. The id pluck keeps HEAD's streaming native query instead of
+// GORM's reflected Pluck.
+func YieldIrCodeWithFileFilter(db *gorm.DB, ctx context.Context, progName string, includeFiles, excludeFiles []string) <-chan *IrCode {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -50,6 +60,7 @@ func YieldIrCode(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCo
 		db = GetDB()
 	}
 	query := db.Model(&IrCode{}).Where(TableIrCodes+".program_name = ?", progName)
+	query = applyIrCodeFileFilter(query, progName, includeFiles, excludeFiles)
 	target := programIRDBContext(ctx, db, progName)
 	ids, err := readInstructionIDsOn(ctx, query, target, TableIrCodes+".code_id")
 	if err != nil {
@@ -69,6 +80,105 @@ func WithDeferredSearchOffsets(ctx context.Context) context.Context {
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, deferredOffsetsKey{}, true)
+}
+
+// applyIrCodeFileFilter narrows an ir_codes query to rows whose source file
+// passes the include/exclude filter. It mirrors PathPassesFileFilter:
+//
+//   - a row without a source hash, or whose hash has no ir_sources row for
+//     this program, has no file path and is kept by both modes;
+//   - include keeps a row only when its file is listed;
+//   - exclude drops a row whose file is listed.
+//
+// Both cases reduce to "keep when the hash is not in the hashes of the files
+// that fail the filter", evaluated by the database. Filtering here keeps the
+// excluded rows out of the id pluck and out of the row load.
+func applyIrCodeFileFilter(query *gorm.DB, progName string, includeFiles, excludeFiles []string) *gorm.DB {
+	if len(includeFiles) == 0 && len(excludeFiles) == 0 {
+		return query
+	}
+	pathExpr := irSourcePathExpr(query)
+	notInFiles := func(files []string, pathOp string) {
+		paths := buildSQLPathSet(files, progName)
+		if len(paths) == 0 {
+			return
+		}
+		args := make([]any, 0, len(paths)+1)
+		args = append(args, progName)
+		for _, filePath := range paths {
+			args = append(args, filePath)
+		}
+		subQuery := "SELECT " + TableIrSources + ".source_code_hash FROM " + TableIrSources +
+			" WHERE " + TableIrSources + ".program_name = ?" +
+			" AND " + TableIrSources + ".source_code_hash <> ''" +
+			" AND " + pathExpr + " " + pathOp + " (" + sqlPlaceholders(len(paths)) + ")"
+		query = query.Where("COALESCE("+TableIrCodes+".source_code_hash, '') NOT IN ("+subQuery+")", args...)
+	}
+	// Exclude removes rows from the excluded files; include removes rows from
+	// every file it does not list. Both are the same "NOT IN" shape.
+	notInFiles(excludeFiles, "IN")
+	notInFiles(includeFiles, "NOT IN")
+	return query
+}
+
+// buildSQLPathSet lists every stored form a requested file can take.
+// ir_sources stores folder_path + file_name, with a leading and a trailing
+// slash and, for rows written from a live editor, the program name in the
+// folder path. Filters arrive as "/src/main.go" or as an editor URL.
+func buildSQLPathSet(files []string, programName string) []string {
+	set := BuildFilePathSet(files, programName)
+	if len(set) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(set)*2)
+	seen := make(map[string]struct{}, len(set)*2)
+	add := func(filePath string) {
+		if filePath == "" {
+			return
+		}
+		if _, ok := seen[filePath]; ok {
+			return
+		}
+		seen[filePath] = struct{}{}
+		paths = append(paths, filePath)
+	}
+	for filePath := range set {
+		add(filePath)
+		if programName != "" {
+			add("/" + programName + "/" + strings.TrimPrefix(filePath, "/"))
+		}
+	}
+	// Stable SQL text keeps the dialect's prepared-statement cache useful.
+	sort.Strings(paths)
+	return paths
+}
+
+// irSourcePathExpr is folder_path || file_name for the current dialect.
+// MySQL treats || as a logical OR unless PIPES_AS_CONCAT is set, so it needs
+// CONCAT; SQLite, PostgreSQL and DM accept ||.
+func irSourcePathExpr(db *gorm.DB) string {
+	folder := "COALESCE(" + TableIrSources + ".folder_path, '')"
+	name := "COALESCE(" + TableIrSources + ".file_name, '')"
+	if db != nil && db.Dialect() != nil && strings.EqualFold(db.Dialect().GetName(), "mysql") {
+		return "CONCAT(" + folder + ", " + name + ")"
+	}
+	return "(" + folder + " || " + name + ")"
+}
+
+func sqlPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func yieldFromIrIndex(DB *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
+	var ids []int64
+	if err := DB.Model(&IrIndex{}).Where(TableIrIndices+".program_name = ?", progName).Pluck("DISTINCT "+TableIrIndices+".value_id", &ids).Error; err != nil {
+		log.Errorf("failed to get ids from index: %v", err)
+		return emptyIrCodeChan()
+	}
+	return yieldIrCodes(ctx, progName, ids)
 }
 
 func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrCode {
@@ -345,8 +455,14 @@ func symbolLookupSQL(table, condition string, scopeArgs []any, fields []string, 
 }
 
 func SearchIrCodeByOpcodes(db *gorm.DB, ctx context.Context, progName string, opcodes ...int) <-chan *IrCode {
+	return SearchIrCodeByOpcodesWithFileFilter(db, ctx, progName, nil, nil, opcodes...)
+}
+
+// SearchIrCodeByOpcodesWithFileFilter matches opcodes and applies the
+// include/exclude file filter in SQL. Excluded files are not fetched.
+func SearchIrCodeByOpcodesWithFileFilter(db *gorm.DB, ctx context.Context, progName string, includeFiles, excludeFiles []string, opcodes ...int) <-chan *IrCode {
 	db = db.Model(&IrCode{}).Where("opcode in (?)", opcodes)
-	return YieldIrCode(db, ctx, progName)
+	return YieldIrCodeWithFileFilter(db, ctx, progName, includeFiles, excludeFiles)
 }
 
 func emptyIrCodeChan() <-chan *IrCode {

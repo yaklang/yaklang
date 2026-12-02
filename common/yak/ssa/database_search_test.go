@@ -102,7 +102,10 @@ func TestFilterInstructionsByFilesMatchesPerInstructionFilter(t *testing.T) {
 	programName := uuid.NewString()
 	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
 
-	prog := newProgramWithTTL(programName, 0, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	// A short TTL makes the instruction cache spill to the database, which is
+	// the state a rule sees after compilation finished.
+	ttl := 20 * time.Millisecond
+	prog := newProgramWithTTL(programName, ttl, ProgramCacheDBWrite, filesys.NewVirtualFs())
 	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
 
 	keepEditor := memedit.NewMemEditor("keep")
@@ -168,4 +171,71 @@ func TestFilterInstructionsByFilesMatchesPerInstructionFilter(t *testing.T) {
 		"include keeps the file plus range-less instructions")
 	require.Equal(t, ids([]Instruction{noRange}), ids(filterInstructionsByFiles(prog, all, nil, []string{"/src/keep.go", "/src/skip.go"})),
 		"range-less instructions survive exclude")
+}
+
+// TestMatchInstructionByOpcodesFiltersFilesInDatabase covers the DB branch of
+// MatchInstructionByOpcodesWithFileFilter: include/exclude run while the code
+// ids are plucked, so an excluded file is never loaded.
+func TestMatchInstructionByOpcodesFiltersFilesInDatabase(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+
+	// A short TTL makes the instruction cache spill to the database, which is
+	// the state a rule sees after compilation finished.
+	ttl := 20 * time.Millisecond
+	prog := newProgramWithTTL(programName, ttl, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+
+	keepEditor := memedit.NewMemEditor("keep")
+	keepEditor.SetProgramName(programName)
+	keepEditor.SetFolderPath("/src/")
+	keepEditor.SetFileName("keep.go")
+
+	skipEditor := memedit.NewMemEditor("skip")
+	skipEditor.SetProgramName(programName)
+	skipEditor.SetFolderPath("/src/")
+	skipEditor.SetFileName("skip.go")
+	prog.SaveEditor(keepEditor)
+	prog.SaveEditor(skipEditor)
+
+	var keepIDs, skipIDs []int64
+	for i := 0; i < 4; i++ {
+		keep := builder.EmitUndefined(fmt.Sprintf("keep_%d", i))
+		keep.SetRange(keepEditor.GetFullRange())
+		keepIDs = append(keepIDs, keep.GetId())
+
+		skip := builder.EmitUndefined(fmt.Sprintf("skip_%d", i))
+		skip.SetRange(skipEditor.GetFullRange())
+		skipIDs = append(skipIDs, skip.GetId())
+	}
+
+	builder.Finish()
+	for _, id := range append(append([]int64{}, keepIDs...), skipIDs...) {
+		waitInstructionPersisted(t, programName, id, ttl)
+	}
+	require.NoError(t, prog.Cache.sources.Flush())
+	require.Greater(t, prog.Cache.sources.PersistedCount(), 0, "source rows must reach the database")
+
+	collect := func(includeFiles, excludeFiles []string) map[int64]struct{} {
+		insts := MatchInstructionByOpcodesWithFileFilter(context.Background(), prog, includeFiles, excludeFiles, SSAOpcodeUndefined)
+		ids := make(map[int64]struct{}, len(insts))
+		for _, inst := range insts {
+			ids[inst.GetId()] = struct{}{}
+		}
+		return ids
+	}
+	requireOnlyKeep := func(includeFiles, excludeFiles []string) {
+		t.Helper()
+		ids := collect(includeFiles, excludeFiles)
+		for _, id := range keepIDs {
+			require.Contains(t, ids, id, "kept file instruction %d must be returned", id)
+		}
+		for _, id := range skipIDs {
+			require.NotContains(t, ids, id, "excluded instruction %d must not be returned", id)
+		}
+	}
+
+	requireOnlyKeep(nil, []string{"/src/skip.go"})
+	requireOnlyKeep([]string{"/src/keep.go"}, nil)
+	requireOnlyKeep([]string{"/src/keep.go"}, []string{"/src/skip.go"})
 }
