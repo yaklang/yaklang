@@ -392,7 +392,15 @@ func ownPacket(packet gopacket.Packet) packetSnapshot {
 
 func decodePacketNoCopy(packet gopacket.Packet, data []byte) gopacket.Packet {
 	decoder := gopacket.Decoder(layers.LayerTypeEthernet)
-	if link := packet.LinkLayer(); link != nil {
+	if decoded := packet.Layers(); len(decoded) > 0 && decoded[0] != nil {
+		if firstType := decoded[0].LayerType(); firstType != 0 && firstType != gopacket.LayerTypeDecodeFailure && firstType != gopacket.LayerTypePayload {
+			decoder = firstType
+		} else if link := packet.LinkLayer(); link != nil {
+			decoder = link.LayerType()
+		} else if network := packet.NetworkLayer(); network != nil {
+			decoder = network.LayerType()
+		}
+	} else if link := packet.LinkLayer(); link != nil {
 		decoder = link.LayerType()
 	} else if packet.Layer(layers.LayerTypeLoopback) != nil {
 		// gopacket decodes the loopback header without setting LinkLayer.
@@ -400,7 +408,7 @@ func decodePacketNoCopy(packet gopacket.Packet, data []byte) gopacket.Packet {
 	} else if network := packet.NetworkLayer(); network != nil {
 		decoder = network.LayerType()
 	}
-	owned := gopacket.NewPacket(data, decoder, gopacket.NoCopy)
+	owned := gopacket.NewPacket(data, decoder, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	if packet.Metadata() != nil && owned.Metadata() != nil {
 		owned.Metadata().CaptureInfo = packet.Metadata().CaptureInfo
 	}

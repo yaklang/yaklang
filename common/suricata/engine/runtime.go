@@ -38,10 +38,12 @@ type flowRuntime struct {
 	incomplete      bool
 	stream          [2][]byte
 	streamOverflow  [2]bool
-	streamCursor    map[ruleDirection]int
+	streamCursor      map[ruleDirection]int
 	streamOnceMatched map[ruleDirection]bool
-	tcpLiterals     [2]tcpLiteralCandidates
-	packetMatches    [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
+	tcpLiterals       [2]tcpLiteralCandidates
+	tcpMissingLit     [2]map[int]tcpMissingLitState
+	tcpMissingReloads [2]uint64
+	packetMatches     [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
 	tlsMatched       map[ruleDirection]bool
 	tlsHandshakeDone [2]bool
 	tlsPlaintextEnd  [2]int
@@ -56,6 +58,10 @@ type flowRuntime struct {
 	httpTunneled       bool
 	socks5Tunneled     bool
 	httpTunnelOffset   [2]int
+	httpReqQueue       []*match.HTTPBufferProvider
+	tlsHandshake       [2]*match.TLSBufferProvider
+	tlsTxDoneReloads   uint64
+	tlsTxDoneStateVer  uint64
 	h2Confirmed        bool
 	h2Decoders         [2]*match.HTTP2StreamDecoder
 	dnsNextOffset      [2]int
@@ -63,7 +69,11 @@ type flowRuntime struct {
 	lastStreamData   [2][]byte
 	lastStreamTime   [2]time.Time
 	lastStreamRefs   [2][]pcaputil.PacketReference
-	dcerpcBindings   map[uint16]match.DCERPCBinding
+	dcerpcBindings     map[uint16]match.DCERPCBinding
+	smbTracker         *match.SMBStreamTracker
+	smbStreamOffset    [2]int
+	dcerpcStreamOffset [2]int
+	dcerpcState        match.DCERPCFlowState
 	tags            []flowTag
 
 	// flow.age / flow.pkts / flow.bytes runtime counters updated per normalized packet.
@@ -91,6 +101,11 @@ type ruleDirection struct {
 	gid       int
 	sid       int
 	direction int
+}
+
+type tcpMissingLitState struct {
+	litIdx     uint16
+	checkedLen int
 }
 
 func (f *flowRuntime) observeTCP(direction int, tcp *layers.TCP) {
@@ -139,10 +154,17 @@ func (f *flowRuntime) observeProtocolEvent(ev *pcaputil.ProtocolEvent) {
 		if _, exists := f.dcerpcBindings[ctxID]; !exists && len(f.dcerpcBindings) >= maxBindingsPerFlow {
 			return
 		}
-		f.dcerpcBindings[ctxID] = match.DCERPCBinding{
+		b := match.DCERPCBinding{
 			UUID:         uuid,
 			VersionMajor: major,
 			VersionMinor: minor,
+		}
+		f.dcerpcBindings[ctxID] = b
+		if f.dcerpcState.Bindings == nil {
+			f.dcerpcState.Bindings = make(map[uint16]match.DCERPCBinding, 4)
+		}
+		if _, exists := f.dcerpcState.Bindings[ctxID]; exists || len(f.dcerpcState.Bindings) < maxBindingsPerFlow {
+			f.dcerpcState.Bindings[ctxID] = b
 		}
 	}
 	toUint16 := func(v any) (uint16, bool) {

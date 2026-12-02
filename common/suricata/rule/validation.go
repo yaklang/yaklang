@@ -414,7 +414,13 @@ func (v *ruleValidator) validateModel() {
 		for _, event := range config.AppLayerEvents {
 			switch event.Name {
 			case "http.invalid_transfer_encoding_value_in_request",
-				"http.request_auth_unrecognized":
+				"http.request_auth_unrecognized",
+				"http.request_line_leading_whitespace",
+				"http.request_header_host_invalid",
+				"http.request_header_repetition",
+				"http.response_header_repetition",
+				"http.response_invalid_status",
+				"http.response_header_invalid":
 			default:
 				v.add(ValidationStageModel, "app-layer-event", fmt.Sprintf("app-layer-event %q is not implemented", event.Name), KeywordUnsupported)
 			}

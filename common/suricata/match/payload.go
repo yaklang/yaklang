@@ -56,7 +56,7 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 
 	return func(c *matchContext) (handlerErr error) {
 		rawBytes := r.RawBytes || (r.PCREParsed != nil && r.PCREParsed.RawBytes())
-		buffer := c.GetBuffer(mdf)
+		buffer := c.GetBufferDirected(mdf, r.SubDirection)
 		if r.RawBytes && c.PK != nil {
 			buffer = c.PK.Data()
 		}
@@ -1603,7 +1603,7 @@ func attachFastPattern(c *matchContext) error {
 		return errors.New("dotprefix requires a sticky buffer")
 	}
 	c.Attach(func(c *matchContext) error {
-		buffer := c.GetBuffer(fastPatternRule.Modifier)
+		buffer := c.GetBufferDirected(fastPatternRule.Modifier, fastPatternRule.SubDirection)
 		if fastPatternRule.RawBytes && c.PK != nil {
 			buffer = c.PK.Data()
 		}

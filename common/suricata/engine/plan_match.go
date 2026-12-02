@@ -13,6 +13,12 @@ import (
 
 func (p *CompiledRulePlan) acceptsView(view InspectionView) bool {
 	if p.Rule != nil {
+		if p.Rule.Direction == "=>" {
+			return view == ViewStream
+		}
+		if p.Rule.ContentRuleConfig != nil && p.Rule.ContentRuleConfig.FileSize != nil {
+			return view == ViewStream
+		}
 		if rule.UsesRawBytes(p.Rule) || rule.UsesDSize(p.Rule) || rule.UsesPacketHeaderBuffers(p.Rule) {
 			return view == ViewNormalizedPacket
 		}
@@ -201,19 +207,38 @@ func (p *CompiledRulePlan) match(event InspectionEvent, flow *flowRuntime, strea
 }
 
 func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRuntime, streamPayload []byte, sharedHTTP *match.HTTPBufferProvider, sharedTLS *match.TLSBufferProvider, sharedDNS *match.DNSBufferProvider, flowAppProto string) (bool, int, error) {
+	return p.matchWithOptions(event, flow, streamPayload, match.StreamEvalOptions{
+		SharedHTTP:       sharedHTTP,
+		SharedTLS:        sharedTLS,
+		SharedDNS:        sharedDNS,
+		FlowAppProto:     flowAppProto,
+		StatefulFileMode: true,
+	})
+}
+
+func (p *CompiledRulePlan) matchWithOptions(event InspectionEvent, flow *flowRuntime, streamPayload []byte, opts match.StreamEvalOptions) (bool, int, error) {
 	matcher := p.acquireMatcher()
 	defer p.releaseMatcher(matcher)
-	var dcerpcBindings map[uint16]match.DCERPCBinding
-	if p.usesDCERPC && flow != nil && len(flow.dcerpcBindings) > 0 {
-		dcerpcBindings = flow.dcerpcBindings
+	opts.StatefulFileMode = true
+	if p.usesDCERPC && flow != nil {
+		if len(opts.DCERPCBindings) == 0 {
+			if len(flow.dcerpcState.Bindings) > 0 {
+				opts.DCERPCBindings = flow.dcerpcState.Bindings
+			} else if len(flow.dcerpcBindings) > 0 {
+				opts.DCERPCBindings = flow.dcerpcBindings
+			}
+		}
+		if len(opts.DCERPCCallOpnums) == 0 && len(flow.dcerpcState.CallOpnums) > 0 {
+			opts.DCERPCCallOpnums = flow.dcerpcState.CallOpnums
+		}
 	}
 	switch event.View {
 	case ViewNormalizedPacket:
 		if event.Packet == nil {
 			return false, 0, fmt.Errorf("packet reference could not be joined to a flow")
 		}
-		if len(dcerpcBindings) > 0 || flowAppProto != "" {
-			matched, err := matcher.MatchPackageWithContext(event.Packet, dcerpcBindings, flowAppProto)
+		if len(opts.DCERPCBindings) > 0 || opts.FlowAppProto != "" {
+			matched, err := matcher.MatchPackageWithOptions(event.Packet, opts)
 			return matched, 0, err
 		}
 		matched, err := matcher.MatchPackageWithError(event.Packet)
@@ -225,10 +250,7 @@ func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRunt
 		if flow == nil || event.Direction < 0 || event.Direction > 1 || flow.streamOverflow[event.Direction] {
 			return false, 0, nil
 		}
-		if sharedHTTP != nil || sharedTLS != nil || sharedDNS != nil || len(dcerpcBindings) > 0 || flowAppProto != "" {
-			return matcher.MatchStreamEvidenceWithContext(event.Packet, streamPayload, sharedHTTP, sharedTLS, sharedDNS, dcerpcBindings, flowAppProto)
-		}
-		return matcher.MatchStreamEvidence(event.Packet, streamPayload)
+		return matcher.MatchStreamEvidenceWithOptions(event.Packet, streamPayload, opts)
 	default:
 		return false, 0, nil
 	}

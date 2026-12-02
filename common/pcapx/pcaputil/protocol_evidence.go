@@ -78,6 +78,10 @@ func withEvidence(ci gopacket.CaptureInfo, e captureEvidence) gopacket.CaptureIn
 	return ci
 }
 func packetEvidence(p gopacket.Packet) captureEvidence {
+	return packetEvidenceMode(p, false)
+}
+
+func packetEvidenceMode(p gopacket.Packet, extendedTunnels bool) captureEvidence {
 	e := evidenceFrom(p.Metadata().CaptureInfo)
 	outer, directionalOuter := "", ""
 	ethernetPeers := ""
@@ -159,7 +163,7 @@ func packetEvidence(p gopacket.Packet) captureEvidence {
 			}
 		case *layers.Geneve:
 			e.Ref.Domain.Encapsulation += fmt.Sprintf("/geneve:%s:%d", outer, v.VNI)
-			if !selectedGeneve(v) {
+			if !selectedGeneveMode(v, extendedTunnels) {
 				return e // Keep its literal outer VNI, never unselected child IDs.
 			}
 		case *layers.IPv4:

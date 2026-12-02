@@ -242,6 +242,18 @@ func appLayerEventMatcher(c *matchContext) error {
 			present = httpInvalidTransferEncodingInRequest(raw)
 		case "http.request_auth_unrecognized":
 			present = httpRequestAuthUnrecognized(raw)
+		case "http.request_line_leading_whitespace":
+			present = httpRequestLineLeadingWhitespace(raw)
+		case "http.request_header_host_invalid":
+			present = httpRequestHeaderHostInvalid(raw)
+		case "http.request_header_repetition":
+			present = httpHeaderRepetition(raw, true)
+		case "http.response_header_repetition":
+			present = httpHeaderRepetition(raw, false)
+		case "http.response_invalid_status":
+			present = httpResponseInvalidStatus(raw)
+		case "http.response_header_invalid":
+			present = httpResponseHeaderInvalid(raw)
 		}
 		if event.Negated {
 			present = !present
@@ -328,6 +340,155 @@ func httpRequestAuthUnrecognized(raw []byte) bool {
 			continue
 		default:
 			return true
+		}
+	}
+	return false
+}
+
+func splitHTTPHeaderLines(raw []byte) (firstLine []byte, headers [][]byte, isResponse bool, ok bool) {
+	headerEnd := bytes.Index(raw, []byte("\r\n\r\n"))
+	if headerEnd < 0 {
+		headerEnd = bytes.Index(raw, []byte("\n\n"))
+	}
+	if headerEnd < 0 {
+		return nil, nil, false, false
+	}
+	lines := bytes.Split(raw[:headerEnd], []byte("\n"))
+	if len(lines) == 0 {
+		return nil, nil, false, false
+	}
+	firstLine = bytes.TrimSuffix(lines[0], []byte("\r"))
+	trimmed := bytes.TrimLeft(firstLine, " \t")
+	isResponse = bytes.HasPrefix(trimmed, []byte("HTTP/"))
+	return firstLine, lines[1:], isResponse, true
+}
+
+func httpRequestLineLeadingWhitespace(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	firstLine, _, isResp, ok := splitHTTPHeaderLines(raw)
+	if !ok || isResp || len(firstLine) == 0 {
+		return false
+	}
+	return firstLine[0] == ' ' || firstLine[0] == '\t'
+}
+
+func httpRequestHeaderHostInvalid(raw []byte) bool {
+	_, headers, isResp, ok := splitHTTPHeaderLines(raw)
+	if !ok || isResp {
+		return false
+	}
+	for _, line := range headers {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		key, value, hasColon := bytes.Cut(line, []byte(":"))
+		if !hasColon || !bytes.EqualFold(bytes.TrimSpace(key), []byte("Host")) {
+			continue
+		}
+		v := strings.TrimSpace(string(value))
+		if v == "" || strings.ContainsAny(v, " \t/\\?@#") {
+			return true
+		}
+		if strings.HasPrefix(v, "[") {
+			end := strings.IndexByte(v, ']')
+			if end <= 1 {
+				return true
+			}
+			rest := v[end+1:]
+			if rest != "" {
+				if rest[0] != ':' || !validHTTPPortString(rest[1:]) {
+					return true
+				}
+			}
+			continue
+		}
+		if colon := strings.IndexByte(v, ':'); colon >= 0 {
+			if strings.ContainsRune(v[colon+1:], ':') || colon == 0 || !validHTTPPortString(v[colon+1:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validHTTPPortString(port string) bool {
+	if port == "" || len(port) > 5 {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return false
+		}
+		n = n*10 + int(port[i]-'0')
+	}
+	return n >= 1 && n <= 65535
+}
+
+func httpHeaderRepetition(raw []byte, wantRequest bool) bool {
+	_, headers, isResp, ok := splitHTTPHeaderLines(raw)
+	if !ok || isResp == wantRequest {
+		return false
+	}
+	seen := make(map[string]struct{}, 8)
+	for _, line := range headers {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		key, _, hasColon := bytes.Cut(line, []byte(":"))
+		if !hasColon {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(string(key)))
+		switch name {
+		case "host", "content-length", "content-type", "content-encoding",
+			"transfer-encoding", "authorization", "user-agent", "referer",
+			"connection", "server", "location", "date", "etag", "last-modified":
+			if _, dup := seen[name]; dup {
+				return true
+			}
+			seen[name] = struct{}{}
+		}
+	}
+	return false
+}
+
+func httpResponseInvalidStatus(raw []byte) bool {
+	firstLine, _, isResp, ok := splitHTTPHeaderLines(raw)
+	if !ok || !isResp {
+		return false
+	}
+	fields := bytes.Fields(firstLine)
+	if len(fields) < 2 {
+		return true
+	}
+	code := fields[1]
+	if len(code) != 3 {
+		return true
+	}
+	if code[0] < '1' || code[0] > '5' || code[1] < '0' || code[1] > '9' || code[2] < '0' || code[2] > '9' {
+		return true
+	}
+	return false
+}
+
+func httpResponseHeaderInvalid(raw []byte) bool {
+	_, headers, isResp, ok := splitHTTPHeaderLines(raw)
+	if !ok || !isResp {
+		return false
+	}
+	for _, line := range headers {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) == 0 {
+			continue
+		}
+		colon := bytes.IndexByte(line, ':')
+		if colon <= 0 {
+			return true
+		}
+		name := line[:colon]
+		for _, b := range name {
+			if b <= ' ' || b >= 0x7f {
+				return true
+			}
 		}
 	}
 	return false

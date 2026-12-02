@@ -75,15 +75,20 @@ func (v *RuleSyntaxVisitor) VisitRule(rule *parser.RuleContext) interface{} {
 		end += 1
 	}
 	data := v.CompileRaw[rule.GetStart().GetStart():end]
+	direction := "->"
+	if rule.BothDirect() != nil {
+		direction = "<>"
+	}
+	if orig, ok := v.TransactionalLines[rule.GetStart().GetLine()]; ok {
+		direction = "=>"
+		data = orig
+	}
 	ruleIns := &Rule{
 		Raw:               utils.EscapeInvalidUTF8Byte([]byte(data)),
 		ContentRuleConfig: &ContentRuleConfig{},
 		Action:            strings.Clone(trim(rule.Action_().GetText())),
 		Protocol:          strings.Clone(trim(rule.Protocol().GetText())),
-		Direction:         "->",
-	}
-	if rule.BothDirect() != nil {
-		ruleIns.Direction = "<>"
+		Direction:         direction,
 	}
 	ruleIns.SourceAddress = v.VisitSrcAddress(rule.Src_address().(*parser.Src_addressContext))
 	ruleIns.DestinationAddress = v.VisitDstAddress(rule.Dest_address().(*parser.Dest_addressContext))

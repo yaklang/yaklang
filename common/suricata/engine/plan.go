@@ -18,6 +18,11 @@ type streamPrefixGuard struct {
 	caseless bool
 }
 
+type streamReqLit struct {
+	literal  []byte
+	caseless bool
+}
+
 type CompiledRulePlan struct {
 	Index      uint64
 	Rule       *rule.Rule
@@ -38,11 +43,16 @@ type CompiledRulePlan struct {
 	isHTTP2            bool
 	isTLS              bool
 	isDNS              bool
+	isTransactional    bool
 	usesDCERPC         bool
+	isSMBDCERPC        bool
+	usesSMBFileOrSize  bool
+	isTCPFileSize      bool
 	hasAppLayerCheck   bool
 	hasContentOrDCERPC bool
 	pureLiteralStream  bool
 	anchoredPrefix     *streamPrefixGuard
+	reqStreamLits      []streamReqLit
 	acceptsPacket      bool
 	acceptsStream      bool
 
@@ -154,7 +164,12 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 		plan.isHTTP2 = r.Protocol == "http2" || (r.ContentRuleConfig != nil && r.ContentRuleConfig.HTTP2Config != nil)
 		plan.isTLS = r.Protocol == "tls" || (isTCPProto && !usesSSH && !usesHTTP && usesTLS)
 		plan.isDNS = r.Protocol == "dns"
+		plan.isTransactional = r.Direction == "=>"
 		plan.usesDCERPC = rule.UsesDCERPC(r)
+		plan.isSMBDCERPC = plan.usesDCERPC && (r.Protocol == "smb" || r.Protocol == "dcerpc")
+		hasNonHTTPFileSize := r.ContentRuleConfig != nil && r.ContentRuleConfig.FileSize != nil && !plan.isHTTP && !plan.isHTTP2
+		plan.usesSMBFileOrSize = (r.Protocol == "smb" && rule.UsesFileData(r)) || hasNonHTTPFileSize
+		plan.isTCPFileSize = hasNonHTTPFileSize && r.Protocol == "tcp"
 		plan.hasAppLayerCheck = r.ContentRuleConfig != nil && (r.ContentRuleConfig.AppLayerProtocol != "" || len(r.ContentRuleConfig.AppLayerProtocols) > 0 || len(r.ContentRuleConfig.AppLayerEvents) > 0)
 		plan.hasContentOrDCERPC = hasPayloadRule(r) || plan.usesDCERPC
 	}
@@ -217,6 +232,20 @@ func classifyStreamGuards(r *rule.Rule, plan *CompiledRulePlan) {
 					literal:  cr0.Content,
 					caseless: caseless,
 				}
+			}
+		}
+	}
+
+	if len(plan.StreamSize) == 0 && len(plan.FlowAge) == 0 && len(plan.FlowPkts) == 0 && len(plan.FlowBytes) == 0 {
+		for _, cr := range rules {
+			if cr != nil && cr.Modifier == modifier.Default && !cr.Negative && !cr.RawBytes &&
+				len(cr.Content) >= 2 && cr.PCREParsed == nil && !cr.DotPrefix && !cr.Base64Data &&
+				isCaseOnlyPlanTransforms(cr.Transforms) {
+				caseless := cr.Nocase || len(cr.Transforms) > 0
+				plan.reqStreamLits = append(plan.reqStreamLits, streamReqLit{
+					literal:  cr.Content,
+					caseless: caseless,
+				})
 			}
 		}
 	}

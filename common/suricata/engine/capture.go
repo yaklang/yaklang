@@ -81,7 +81,14 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 	adapter.physicalMetadataOnly = true
 	adapter.borrowEventSlices = true
 	adapter.skipNonTCPReDecode = func(packet gopacket.Packet) bool {
-		return packet != nil && (!e.hasDNSPlans.Load() || packet.Layer(layers.LayerTypeUDP) == nil)
+		if packet == nil || !e.hasDNSPlans.Load() || packet.Layer(layers.LayerTypeDNS) != nil {
+			return true
+		}
+		udp, ok := packet.TransportLayer().(*layers.UDP)
+		if !ok || udp == nil {
+			return true
+		}
+		return udp.SrcPort != 53 && udp.DstPort != 53 && udp.SrcPort != 5353 && udp.DstPort != 5353
 	}
 	adapter.fastSkipTransaction = func(ev *pcaputil.ProtocolEvent) bool {
 		if e.closed.Load() {
@@ -108,6 +115,22 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 				continue
 			}
 			if err := part(config); err != nil {
+				return err
+			}
+		}
+		if err := pcaputil.WithExtendedTunnelDecapsulation(true)(config); err != nil {
+			return err
+		}
+		if err := pcaputil.WithProtocolCrossTransportSync(false)(config); err != nil {
+			return err
+		}
+		// Skip pcaputil's eager binParser session/datagram dissection unless
+		// unprefiltered transaction mode needs it; StatefulEngine tracks
+		// SMB/DCE/RPC directly on stream bytes when prefiltering is active, and
+		// pcaputil still retains transportNormalizer for tunnel decapsulation
+		// and IP fragment reassembly.
+		if !e.disablePrefilter {
+			if err := pcaputil.WithOnProtocolMessage(nil)(config); err != nil {
 				return err
 			}
 		}

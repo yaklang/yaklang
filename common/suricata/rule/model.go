@@ -156,6 +156,7 @@ type ContentRuleConfig struct {
 	SNMPConfig   *SNMPRule
 	DCERPCConfig *DCERPCRule
 	FileSize     *numrange.NumRange
+	FileSizeDir  uint8
 
 	/* Application-layer protocol/event predicates */
 	AppLayerProtocol        string
@@ -237,6 +238,12 @@ type StateMetricRule struct {
 	Range     *numrange.NumRange `json:"range"`
 }
 
+const (
+	SubDirAny      uint8 = 0
+	SubDirToServer uint8 = 1
+	SubDirToClient uint8 = 2
+)
+
 type ByteOp struct {
 	Kind string `json:"kind"`
 	Raw  string `json:"raw"`
@@ -302,6 +309,9 @@ type ContentRule struct {
 	ExtraFlags []string
 
 	Modifier modifier.Modifier
+	// SubDirection records an explicit directional disambiguator on a sticky
+	// buffer (e.g. "http.connection: to_client;" or "file.data: to_server;").
+	SubDirection uint8
 	// BufferInstance identifies the sticky buffer selection that owns this
 	// condition. Explicitly selecting a multi-buffer again starts a new group.
 	BufferInstance uint32
