@@ -45,12 +45,18 @@ REFERENCE
 	'file://pom.xml': <<<POS
 <project><dependencies><dependency><groupId>org.aspectj</groupId><artifactId>aspectjweaver</artifactId><version>1.9.4</version></dependency></dependencies></project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-aspectjweaver</artifactId><version>1.9.5</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <project><dependencies><dependency><groupId>org.aspectj</groupId><artifactId>aspectjweaver</artifactId><version>1.9.6</version></dependency></dependencies></project>
 NEG
 )
 
-__dependency__.*aspectjweaver.version as $ver;
+__dependency__./^org\.aspectj:aspectjweaver$/.version as $ver;
 $ver in (,1.9.5] as $vuln_aspectjweaver;
 alert $vuln_aspectjweaver for {
 	title: "SCA: Check Java Aspectjweaver Vulnerability",

@@ -59,7 +59,7 @@ REFERENCE
 	title_zh: "数据流：SCA: 检测 Java sqlite-jdbc 依赖漏洞"
 )
 
-__dependency__.*sqlite*jdbc.version as $ver;
+__dependency__./^org\.xerial:sqlite-jdbc$/.version as $ver;
 
 $ver in [3.8.9,3.36.0] as $vuln_sqlite_jdbc;
 alert $vuln_sqlite_jdbc for {
@@ -137,6 +137,12 @@ desc(
     </dependencies>
 </project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-sqlite-jdbc</artifactId><version>3.36.0</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"

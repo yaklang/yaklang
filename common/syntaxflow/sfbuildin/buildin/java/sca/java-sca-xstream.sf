@@ -63,7 +63,7 @@ SOLUTION
 REFERENCE
 )
 
-__dependency__.*xstream.version as $ver;
+__dependency__./^com\.thoughtworks\.xstream:xstream$/.version as $ver;
 $ver in [1.4.11.1,1.4.17] as $vuln_xstream;
 alert $vuln_xstream for {
 	title: "SCA: Check Java XStream Deserialization Vulnerabilities",
@@ -145,6 +145,12 @@ desc(
     </dependencies>
 </project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-xstream</artifactId><version>1.4.17</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"

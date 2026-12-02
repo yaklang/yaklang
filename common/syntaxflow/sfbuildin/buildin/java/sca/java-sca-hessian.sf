@@ -50,7 +50,7 @@ SOLUTION
 REFERENCE
 )
 
-__dependency__.*hessian.version as $ver;
+__dependency__./^com\.caucho:hessian$/.version as $ver;
 $ver in (,4.0.63] as $vuln_hessian;
 alert $vuln_hessian for {
 	solution: <<<SOLUTION
@@ -100,7 +100,7 @@ DESC
 }
 
 // 检查 com.alibaba:hessian-lite 版本小于 3.2.13 的不安全反序列化漏洞
-__dependency__.*alibaba*hessian*lite.version as $ver_hessian_lite;
+__dependency__./^com\.alibaba:hessian-lite$/.version as $ver_hessian_lite;
 $ver_hessian_lite in (,3.2.13) as $vuln_hessian_lite;
 alert $vuln_hessian_lite for {
 	level: "critical",
@@ -199,7 +199,7 @@ DESC
 }
 
 // 检查 com.alipay.sofa:hessian 版本小于 3.5.5 的不安全反序列化漏洞（严重）
-__dependency__.*alipay*hessian.version as $ver_sofa_hessian;
+__dependency__./^com\.alipay\.sofa:hessian$/.version as $ver_sofa_hessian;
 $ver_sofa_hessian in (,3.5.5) as $vuln_sofa_hessian_critical;
 alert $vuln_sofa_hessian_critical for {
 	title_zh: "SCA: 检测Java Hessian依赖漏洞",
@@ -296,7 +296,7 @@ DESC
 }
 
 // 检查 com.caucho:hessian 存在漏洞的版本区间
-__dependency__.*caucho*hessian.version as $ver_caucho_hessian;
+__dependency__./^com\.caucho:hessian$/.version as $ver_caucho_hessian;
 $ver_caucho_hessian in [2.5.0,2.6.9) as $vuln_caucho_hessian;
 $ver_caucho_hessian in [2.7.0,2.7.8) as $vuln_caucho_hessian;
 alert $vuln_caucho_hessian for {
@@ -346,7 +346,7 @@ SOLUTION
 }
 
 // 检查 org.apache.camel:camel-hessian 存在漏洞的版本区间
-__dependency__.*camel*hessian.version as $ver_camel_hessian;
+__dependency__./^org\.apache\.camel:camel-hessian$/.version as $ver_camel_hessian;
 $ver_camel_hessian in (,2.19.4) as $vuln_camel_hessian
 $ver_camel_hessian in [2.20.0,2.20.1) as $vuln_camel_hessian;
 alert $vuln_camel_hessian for {
@@ -396,7 +396,7 @@ DESC
 }
 
 // 检查 org.noear:solon.serialization.hessian 版本小于 2.3.3 的输入验证不当漏洞
-__dependency__."*noear*serialization*hessian".version as $ver_noear_hessian;
+__dependency__./^org\.noear:solon\.serialization\.hessian$/.version as $ver_noear_hessian;
 $ver_noear_hessian in (,2.3.3) as $vuln_noear_hessian;
 alert $vuln_noear_hessian for {
 	desc: <<<DESC
@@ -467,6 +467,12 @@ desc(
     </dependencies>
 </project>
 POM
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-hessian</artifactId><version>4.0.63</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	"safefile://pom_hessian_safe.xml": <<<CODE
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

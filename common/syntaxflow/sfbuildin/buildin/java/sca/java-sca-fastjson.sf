@@ -72,7 +72,7 @@ REFERENCE
 	title_zh: "数据流：SCA: 检测Java Fastjson依赖漏洞"
 )
 
-__dependency__.*alibaba*fastjson.version as $ver;
+__dependency__./^com\.alibaba:fastjson$/.version as $ver;
 $ver in (,1.2.47] as $vuln_1_2_47;
 alert $vuln_1_2_47 for {
 	level: "high",
@@ -329,6 +329,12 @@ AAA
     </dependencies>
 </project>
 AAA
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-alibaba-fastjson</artifactId><version>1.2.47</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	"safefile://SafeFastjsonUsage.java": <<<CODE
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.parser.ParserConfig;
