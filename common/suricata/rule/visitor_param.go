@@ -530,7 +530,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 		case HasContent:
 			if mdf := modifierMapping(key); mdf != modifier.Default {
-				if key == "base64_data" || multipleBufferMatching.sticky || modifier.IsMultiBuffer(mdf) || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData {
+				if key == "base64_data" || multipleBufferMatching.sticky || modifier.IsMultiBuffer(mdf) || mdf == modifier.FileData || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData {
 					// Active sticky buffers and base64_data open a new buffer
 					// rather than attaching backwards to the preceding content.
 					multipleBufferMatching.transfer(contentRule)

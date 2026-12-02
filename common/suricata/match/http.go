@@ -186,6 +186,29 @@ func (p *HTTPBufferProvider) WasDecompressed() bool {
 	return p != nil && p.inner != nil && p.inner.decompressed
 }
 
+// IsDoH reports whether the decoded HTTP transaction carries DNS-over-HTTP
+// (/dns-query or application/dns-message content negotiation).
+func (p *HTTPBufferProvider) IsDoH() bool {
+	if p == nil || p.inner == nil {
+		return false
+	}
+	if req := p.inner.GetRequest(); req != nil {
+		if strings.HasPrefix(req.RequestURI, "/dns-query") {
+			return true
+		}
+		if strings.Contains(strings.ToLower(req.Header.Get("Accept")), "application/dns-message") ||
+			strings.Contains(strings.ToLower(req.Header.Get("Content-Type")), "application/dns-message") {
+			return true
+		}
+	}
+	if res := p.inner.GetResponse(); res != nil {
+		if strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "application/dns-message") {
+			return true
+		}
+	}
+	return false
+}
+
 // LooksLikeHTTP performs a bounded prefix check to fast-fail non-HTTP
 // stream payloads before running any HTTP parser or HTTP rule bucket.
 func LooksLikeHTTP(payload []byte) bool {

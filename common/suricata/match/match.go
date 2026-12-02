@@ -210,6 +210,7 @@ type matchContext struct {
 	prevMatched  []data.Matched
 	prevModifier modifier.Modifier
 	prevEvidence map[data.Matched]int
+	scratchSlots [2]*[]data.Matched
 	jumpCursor   map[modifier.Modifier]jumpCursorState
 	variables    map[string]int64
 	bufferStart  [1]data.Matched
@@ -282,7 +283,51 @@ func (c *matchContext) Must(ok bool) bool {
 	return ok
 }
 
+const maxPooledMatchedCap = 65536
+
+var matchedSlicePool = sync.Pool{
+	New: func() any {
+		s := make([]data.Matched, 0, 64)
+		return &s
+	},
+}
+
+func sameMatchedBacking(a, b []data.Matched) bool {
+	if cap(a) == 0 || cap(b) == 0 {
+		return false
+	}
+	return &a[:cap(a)][0] == &b[:cap(b)][0]
+}
+
+func (c *matchContext) acquireHitScratch() (*[]data.Matched, []data.Matched) {
+	slotIdx := 0
+	if c.scratchSlots[0] != nil && sameMatchedBacking(*c.scratchSlots[0], c.prevMatched) {
+		slotIdx = 1
+	}
+	slot := c.scratchSlots[slotIdx]
+	if slot == nil {
+		slot = matchedSlicePool.Get().(*[]data.Matched)
+		c.scratchSlots[slotIdx] = slot
+	}
+	return slot, (*slot)[:0]
+}
+
+func (c *matchContext) releaseScratch() {
+	c.prevMatched = nil
+	for i, slot := range c.scratchSlots {
+		if slot == nil {
+			continue
+		}
+		if cap(*slot) <= maxPooledMatchedCap {
+			*slot = (*slot)[:0]
+			matchedSlicePool.Put(slot)
+		}
+		c.scratchSlots[i] = nil
+	}
+}
+
 func (c *matchContext) Tidy() {
+	c.releaseScratch()
 	if c.Value == nil {
 		c.Value = make(map[string]any, 4)
 	} else {
@@ -359,6 +404,7 @@ func (c *matchContext) matchPayloadEvidenceWithShared(pk gopacket.Packet, payloa
 	c.lock.Lock()
 	c.Tidy()
 	defer c.lock.Unlock()
+	defer c.releaseScratch()
 	c.PK = pk
 	c.overridePayload = payload
 	c.sharedHTTP = sharedHTTP
@@ -387,6 +433,7 @@ func (c *matchContext) matchPacket(pk gopacket.Packet, overridePayload []byte) (
 	c.lock.Lock()
 	c.Tidy()
 	defer c.lock.Unlock()
+	defer c.releaseScratch()
 	c.PK = pk
 	c.overridePayload = overridePayload
 	err := c.match()

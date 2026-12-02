@@ -2,8 +2,11 @@ package engine
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,9 +201,14 @@ func TestAdapterJoinOrderCompactsAfterSuccessfulJoins(t *testing.T) {
 		_, ok := adapter.take(ref)
 		require.True(t, ok)
 	}
-	adapter.joinMu.Lock()
-	defer adapter.joinMu.Unlock()
-	require.LessOrEqual(t, len(adapter.joinOrder), adapter.maxJoin*2)
+	totalOrder := 0
+	for i := range adapter.joinShards {
+		sh := &adapter.joinShards[i]
+		sh.mu.Lock()
+		totalOrder += len(sh.order)
+		sh.mu.Unlock()
+	}
+	require.LessOrEqual(t, totalOrder, adapter.maxJoin*2)
 }
 
 func TestDuplicateStatefulRuleIdentityRejected(t *testing.T) {
@@ -1495,5 +1503,180 @@ alert http any any -> any any (msg:"base64_data initial within"; flow:to_server,
 		9915711: 1,
 		9915712: 3,
 		9915714: 1,
+	}, counts)
+}
+
+func TestTLSHandshakeClosureAllocationAndPrecisionRound2(t *testing.T) {
+	rules, err := rule.ParseStrictRule(`
+alert tls any any -> any any (msg:"tls sni"; flow:established,to_server; tls.sni; content:"tls-closure.example.test"; sid:9915801; rev:1;)
+alert tls any any -> any any (msg:"tls flowbit setter"; flow:established,to_server; tls.sni; content:"tls-closure.example.test"; flowbits:set,tls_seen_round2; noalert; sid:9915802; rev:1;)
+alert tls any any -> any any (msg:"tls flowbit checker"; flow:established,to_client; tls.random; isdataat:1; flowbits:isset,tls_seen_round2; sid:9915803; rev:1;)
+alert tcp any any -> any 8091 (msg:"clamped distance within"; flow:established,to_server; content:"HEAD"; content:"TAIL"; distance:2; within:8; sid:9915804; rev:1;)
+alert tcp any any -> any 8091 (msg:"neg relative"; flow:established,to_server; content:"HEAD"; content:!"FORBIDDEN"; distance:0; within:16; sid:9915805; rev:1;)
+alert http any any -> any any (msg:"unrecognized ntlm auth"; flow:established,to_server; app-layer-event:http.request_auth_unrecognized; sid:9915806; rev:1;)
+alert ip any any -> any any (msg:"ipv6 ext hdr chain"; ipv6.hdr; content:"|11 00 00 00 00 00 00 00|"; offset:40; endswith; sid:9915807; rev:1;)
+alert tcp any any -> any 25 (msg:"smtp attachment before inline"; flow:established,to_server; content:"Content-Disposition|3a| attachment|3b|"; nocase; content:".zip|22|"; nocase; within:128; file_data; content:".pdf.exe"; within:64; sid:9915808; rev:1;)
+alert tcp any any -> any 8092 (msg:"doh2 dns equiv"; app-layer-protocol:dns; sid:9915809; rev:1;)
+alert tcp any any -> any 8092 (msg:"doh2 http2 equiv"; app-layer-protocol:http2; sid:9915810; rev:1;)
+alert tcp any any -> any 8092 (msg:"doh2 neg dns suppressed"; app-layer-protocol:!dns; sid:9915811; rev:1;)
+`)
+	require.NoError(t, err)
+
+	var mu sync.Mutex
+	counts := map[int]int{}
+	eng, err := NewStatefulEngine(rules, Config{
+		State: state.DefaultConfig(),
+		OnAlert: func(a Alert) {
+			mu.Lock()
+			counts[a.Rule.Sid]++
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	defer eng.Close()
+
+	adapter, err := NewPcapAdapter(128, func(ev InspectionEvent) { eng.Handle(ev) })
+	require.NoError(t, err)
+	adapter.borrowEventSlices = true
+	analyzer, err := pcaputil.NewPacketAnalyzer(adapter.Options()...)
+	require.NoError(t, err)
+
+	base := time.Unix(1700060000, 0)
+	handshake := func(cPort, sPort uint16, tOff time.Duration) (uint32, uint32) {
+		cSeq, sSeq := uint32(101), uint32(201)
+		feedTCP(t, analyzer, base.Add(tOff), cPort, sPort, 100, 0, "syn", nil)
+		feedTCP(t, analyzer, base.Add(tOff+time.Millisecond), sPort, cPort, 200, 101, "syn,ack", nil)
+		feedTCP(t, analyzer, base.Add(tOff+2*time.Millisecond), cPort, sPort, cSeq, sSeq, "ack", nil)
+		return cSeq, sSeq
+	}
+
+	// 1. Multi-MB TLS ApplicationData must stop re-parsing once ChangeCipherSpec closes the handshake.
+	sniHost := []byte("tls-closure.example.test")
+	sniExt := make([]byte, 9+len(sniHost))
+	binary.BigEndian.PutUint16(sniExt[2:4], uint16(5+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[4:6], uint16(3+len(sniHost)))
+	binary.BigEndian.PutUint16(sniExt[7:9], uint16(len(sniHost)))
+	copy(sniExt[9:], sniHost)
+	chBody := make([]byte, 45+len(sniExt))
+	binary.BigEndian.PutUint16(chBody[0:2], 0x0303)
+	binary.BigEndian.PutUint16(chBody[35:37], 2)
+	binary.BigEndian.PutUint16(chBody[37:39], 0x1301)
+	chBody[39] = 1
+	binary.BigEndian.PutUint16(chBody[41:43], uint16(len(sniExt)))
+	copy(chBody[43:], sniExt)
+	hs := append([]byte{1, byte(len(chBody) >> 16), byte(len(chBody) >> 8), byte(len(chBody))}, chBody...)
+	tlsCH := append([]byte{22, 0x03, 0x01, byte(len(hs) >> 8), byte(len(hs))}, hs...)
+
+	shBody := make([]byte, 38)
+	binary.BigEndian.PutUint16(shBody[0:2], 0x0303)
+	shBody[2] = 0x42
+	binary.BigEndian.PutUint16(shBody[35:37], 0x1301)
+	shHS := append([]byte{2, 0, 0, byte(len(shBody))}, shBody...)
+	tlsSH := append([]byte{22, 0x03, 0x03, byte(len(shHS) >> 8), byte(len(shHS))}, shHS...)
+	tlsCCS := []byte{20, 0x03, 0x03, 0x00, 0x01, 0x01}
+
+	cSeq, sSeq := handshake(48001, 443, 0)
+	feedTCP(t, analyzer, base.Add(3*time.Millisecond), 48001, 443, cSeq, sSeq, "ack,psh", tlsCH)
+	cSeq += uint32(len(tlsCH))
+	feedTCP(t, analyzer, base.Add(4*time.Millisecond), 443, 48001, sSeq, cSeq, "ack,psh", append(tlsSH, tlsCCS...))
+	sSeq += uint32(len(tlsSH) + len(tlsCCS))
+
+	appChunk := make([]byte, 16384)
+	appChunk[0], appChunk[1], appChunk[2] = 23, 0x03, 0x03
+	binary.BigEndian.PutUint16(appChunk[3:5], uint16(len(appChunk)-5))
+	runtime.GC()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	for i := 0; i < 256; i++ {
+		feedTCP(t, analyzer, base.Add(time.Duration(5+i)*time.Millisecond), 443, 48001, sSeq, cSeq, "ack,psh", appChunk)
+		sSeq += uint32(len(appChunk))
+	}
+	runtime.ReadMemStats(&m1)
+	require.Less(t, m1.TotalAlloc-m0.TotalAlloc, uint64(128<<20), "encrypted TLS ApplicationData should not trigger multi-hundred-MB handshake cloning")
+
+	// 2. Relative distance/within clamping + negated relative on port 8091.
+	cSeq, sSeq = handshake(48002, 8091, time.Second)
+	feedTCP(t, analyzer, base.Add(time.Second+3*time.Millisecond), 48002, 8091, cSeq, sSeq, "ack,psh", []byte("HEAD--TAIL"))
+
+	// 3. HTTP NTLM Authorization triggers request_auth_unrecognized while Bearer stays silent.
+	cSeq, sSeq = handshake(48003, 80, 2*time.Second)
+	feedTCP(t, analyzer, base.Add(2*time.Second+3*time.Millisecond), 48003, 80, cSeq, sSeq, "ack,psh",
+		[]byte("PROPFIND /webdav HTTP/1.1\r\nHost: ex.test\r\nAuthorization: NTLM TlRMTVNT\r\n\r\n"))
+	cSeq, sSeq = handshake(48004, 80, 3*time.Second)
+	feedTCP(t, analyzer, base.Add(3*time.Second+3*time.Millisecond), 48004, 80, cSeq, sSeq, "ack,psh",
+		[]byte("GET /ok HTTP/1.1\r\nHost: ex.test\r\nAuthorization: Bearer tok\r\n\r\n"))
+
+	// 4. IPv6 chained HopByHop + DestinationOptions + Routing extension headers.
+	extPay := make([]byte, 24+8)
+	copy(extPay[0:8], []byte{60, 0, 1, 4, 0, 0, 0, 0})
+	copy(extPay[8:16], []byte{43, 0, 1, 4, 0, 0, 0, 0})
+	copy(extPay[16:24], []byte{17, 0, 0, 0, 0, 0, 0, 0})
+	binary.BigEndian.PutUint16(extPay[24:26], 5353)
+	binary.BigEndian.PutUint16(extPay[26:28], 5354)
+	binary.BigEndian.PutUint16(extPay[28:30], 8)
+	rawIP6 := &layers.Ethernet{SrcMAC: []byte{0, 1, 2, 3, 4, 5}, DstMAC: []byte{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv6}
+	ip6Hdr := &layers.IPv6{
+		Version:    6,
+		NextHeader: layers.IPProtocolIPv6HopByHop,
+		HopLimit:   64,
+		Length:     uint16(len(extPay)),
+		SrcIP:      net.ParseIP("2001:db8::1"),
+		DstIP:      net.ParseIP("2001:db8::2"),
+	}
+	sbuf := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(sbuf, gopacket.SerializeOptions{}, rawIP6, ip6Hdr, gopacket.Payload(extPay)))
+	ip6Bytes := append([]byte(nil), sbuf.Bytes()...)
+	require.NoError(t, analyzer.Feed(ip6Bytes, gopacket.CaptureInfo{Timestamp: base.Add(4 * time.Second), CaptureLength: len(ip6Bytes), Length: len(ip6Bytes)}, layers.LinkTypeEthernet))
+
+	// 5. SMTP multipart with inline body followed by base64 attachment.
+	zipHdr := append([]byte{0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00}, []byte("Instructions.pdf.exe")...)
+	b64Attach := base64.StdEncoding.EncodeToString(zipHdr)
+	smtpPayload := "EHLO mail.test\r\nMAIL FROM:<a@test>\r\nRCPT TO:<b@test>\r\nDATA\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"bnd9\"\r\n\r\n" +
+		"--bnd9\r\nContent-Type: text/plain\r\nContent-Disposition: inline\r\n\r\n" +
+		strings.Repeat("Inline text before attachment. ", 10) + "\r\n" +
+		"--bnd9\r\nContent-Disposition: attachment; filename=\"Instructions.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		b64Attach + "\r\n--bnd9--\r\n.\r\n"
+	cSeq, sSeq = handshake(48005, 25, 5*time.Second)
+	feedTCP(t, analyzer, base.Add(5*time.Second+3*time.Millisecond), 48005, 25, cSeq, sSeq, "ack,psh", []byte(smtpPayload))
+
+	// 6. DoH2 (DNS over HTTP/2) matches dns and http2 once per flow while suppressing !dns across SETTINGS + HEADERS.
+	var encBuf bytes.Buffer
+	enc := hpack.NewEncoder(&encBuf)
+	_ = enc.WriteField(hpack.HeaderField{Name: ":method", Value: "GET"})
+	_ = enc.WriteField(hpack.HeaderField{Name: ":path", Value: "/dns-query?dns=AAABAAABAAAAAAABA3d3dw"})
+	_ = enc.WriteField(hpack.HeaderField{Name: ":scheme", Value: "http"})
+	_ = enc.WriteField(hpack.HeaderField{Name: ":authority", Value: "dns.google"})
+	_ = enc.WriteField(hpack.HeaderField{Name: "accept", Value: "application/dns-message"})
+	hb := append([]byte(nil), encBuf.Bytes()...)
+	h2HdrFrame := make([]byte, 9+len(hb))
+	h2HdrFrame[0], h2HdrFrame[1], h2HdrFrame[2] = byte(len(hb)>>16), byte(len(hb)>>8), byte(len(hb))
+	h2HdrFrame[3] = 1
+	h2HdrFrame[4] = 0x05
+	h2HdrFrame[8] = 1
+	copy(h2HdrFrame[9:], hb)
+	settings := make([]byte, 9)
+	settings[3] = 4
+
+	cSeq, sSeq = handshake(48006, 8092, 6*time.Second)
+	preface := append([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), settings...)
+	feedTCP(t, analyzer, base.Add(6*time.Second+3*time.Millisecond), 48006, 8092, cSeq, sSeq, "ack,psh", preface)
+	cSeq += uint32(len(preface))
+	feedTCP(t, analyzer, base.Add(6*time.Second+4*time.Millisecond), 48006, 8092, cSeq, sSeq, "ack,psh", h2HdrFrame)
+	feedTCP(t, analyzer, base.Add(6*time.Second+5*time.Millisecond), 8092, 48006, sSeq, cSeq+uint32(len(h2HdrFrame)), "ack,psh", settings)
+
+	require.NoError(t, analyzer.Close())
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, map[int]int{
+		9915801: 1,
+		9915803: 1,
+		9915804: 1,
+		9915805: 1,
+		9915806: 1,
+		9915807: 1,
+		9915808: 1,
+		9915809: 1,
+		9915810: 1,
 	}, counts)
 }

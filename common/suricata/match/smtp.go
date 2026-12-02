@@ -74,15 +74,27 @@ func decodeSMTPMIMEBody(data []byte) ([]byte, bool) {
 		return nil, false
 	}
 	var out bytes.Buffer
-	if !collectMIMEPart(header, msg.Body, &out, 0) || out.Len() == 0 {
+	if ok, _ := collectMIMEPart(header, msg.Body, &out, 0); !ok || out.Len() == 0 {
 		return nil, false
 	}
 	return out.Bytes(), true
 }
 
-func collectMIMEPart(header textproto.MIMEHeader, body io.Reader, out *bytes.Buffer, depth int) bool {
+func isMIMEAttachment(header textproto.MIMEHeader, part *multipart.Part) bool {
+	if part != nil && part.FileName() != "" {
+		return true
+	}
+	disp := strings.ToLower(strings.TrimSpace(header.Get("Content-Disposition")))
+	if strings.HasPrefix(disp, "attachment") {
+		return true
+	}
+	ct := strings.ToLower(strings.TrimSpace(header.Get("Content-Type")))
+	return strings.Contains(ct, "name=")
+}
+
+func collectMIMEPart(header textproto.MIMEHeader, body io.Reader, out *bytes.Buffer, depth int) (bool, bool) {
 	if depth > 4 || out.Len() >= maxHTTPDecompressBytes {
-		return false
+		return false, false
 	}
 	ct := strings.TrimSpace(header.Get("Content-Type"))
 	if ct != "" {
@@ -91,62 +103,78 @@ func collectMIMEPart(header textproto.MIMEHeader, body io.Reader, out *bytes.Buf
 			boundary := params["boundary"]
 			if boundary != "" {
 				mr := multipart.NewReader(body, boundary)
-				anyDecoded := false
-				for parts := 0; parts < 64 && out.Len() < maxHTTPDecompressBytes; parts++ {
+				var attachBuf, inlineBuf bytes.Buffer
+				for parts := 0; parts < 64 && (attachBuf.Len()+inlineBuf.Len()) < maxHTTPDecompressBytes; parts++ {
 					part, err := mr.NextPart()
 					if err != nil {
 						break
 					}
-					if collectMIMEPart(part.Header, part, out, depth+1) {
-						anyDecoded = true
-					}
+					var partBuf bytes.Buffer
+					ok, childAttach := collectMIMEPart(part.Header, part, &partBuf, depth+1)
+					isAttach := childAttach || isMIMEAttachment(part.Header, part)
 					_ = part.Close()
+					if !ok || partBuf.Len() == 0 {
+						continue
+					}
+					if isAttach {
+						attachBuf.Write(partBuf.Bytes())
+					} else {
+						inlineBuf.Write(partBuf.Bytes())
+					}
 				}
-				return anyDecoded
+				if attachBuf.Len() > 0 {
+					out.Write(attachBuf.Bytes())
+					return true, true
+				}
+				if inlineBuf.Len() > 0 {
+					out.Write(inlineBuf.Bytes())
+					return true, false
+				}
+				return false, false
 			}
 		}
 	}
 	cte := strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding")))
 	remaining := int64(maxHTTPDecompressBytes - out.Len())
 	if remaining <= 0 {
-		return false
+		return false, false
 	}
 	switch cte {
 	case "base64":
 		rawBytes, err := io.ReadAll(io.LimitReader(body, remaining*2+1024))
 		if err != nil && len(rawBytes) == 0 {
-			return false
+			return false, false
 		}
 		dec := base64.NewDecoder(base64.StdEncoding, &asciiSpaceStripReader{data: rawBytes})
 		decoded, _ := io.ReadAll(io.LimitReader(dec, remaining))
 		if len(decoded) == 0 {
-			return false
+			return false, false
 		}
 		out.Write(decoded)
-		return true
+		return true, false
 	case "quoted-printable":
 		qp := quotedprintable.NewReader(io.LimitReader(body, remaining*3+1024))
 		decoded, err := io.ReadAll(io.LimitReader(qp, remaining))
 		if err != nil && len(decoded) == 0 {
-			return false
+			return false, false
 		}
 		if len(decoded) == 0 {
-			return false
+			return false, false
 		}
 		out.Write(decoded)
-		return true
+		return true, false
 	default:
 		if depth == 0 {
 			// Single-part without encoded Content-Transfer-Encoding: let raw fallback handle if needed,
 			// unless Content-Type/MIME headers cleanly frame a body.
-			return false
+			return false, false
 		}
 		plain, _ := io.ReadAll(io.LimitReader(body, remaining))
 		if len(plain) == 0 {
-			return false
+			return false, false
 		}
 		out.Write(plain)
-		return true
+		return true, false
 	}
 }
 

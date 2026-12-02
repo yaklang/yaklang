@@ -79,7 +79,11 @@ func appLayerProtocolMatcher(c *matchContext) error {
 			switch check.Protocol {
 			case "http", "http1":
 				detected = proto == "http" || proto == "http1"
-			case "http2", "tls", "ssh", "dns", "telnet", "rdp", "smtp", "ftp", "snmp", "dcerpc":
+			case "http2":
+				detected = proto == "http2" || proto == "doh2"
+			case "dns":
+				detected = proto == "dns" || proto == "doh2"
+			case "tls", "ssh", "telnet", "rdp", "smtp", "ftp", "snmp", "dcerpc", "doh2":
 				detected = proto == check.Protocol
 			default:
 				c.Reject()
@@ -228,6 +232,9 @@ func appLayerEventMatcher(c *matchContext) error {
 		return nil
 	}
 	raw := c.GetBuffer(modifier.Default)
+	if len(raw) == 0 {
+		raw = c.GetBuffer(modifier.HTTPStart)
+	}
 	for _, event := range config.AppLayerEvents {
 		var present bool
 		switch event.Name {
@@ -317,9 +324,7 @@ func httpRequestAuthUnrecognized(raw []byte) bool {
 			return true
 		}
 		switch strings.ToLower(strings.TrimSpace(scheme)) {
-		case "basic", "digest", "bearer", "negotiate", "ntlm", "oauth",
-			"hoba", "mutual", "scram-sha-1", "scram-sha-256", "vapid",
-			"aws4-hmac-sha256", "dpop":
+		case "basic", "digest", "bearer":
 			continue
 		default:
 			return true

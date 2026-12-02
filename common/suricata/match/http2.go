@@ -73,6 +73,35 @@ func LooksLikeHTTP2(payload []byte) bool {
 	return true
 }
 
+// HasHTTP2HeadersFrame reports whether payload contains at least one HTTP/2
+// HEADERS or PUSH_PROMISE frame after any optional client connection preface.
+func HasHTTP2HeadersFrame(payload []byte) bool {
+	if len(payload) < 9 {
+		return false
+	}
+	off := 0
+	if bytes.HasPrefix(payload, http2ClientPreface) {
+		off = len(http2ClientPreface)
+	}
+	for steps := 0; steps < 64 && off+9 <= len(payload); steps++ {
+		length := uint32(payload[off])<<16 | uint32(payload[off+1])<<8 | uint32(payload[off+2])
+		frameType := payload[off+3]
+		streamID := binary.BigEndian.Uint32(payload[off+5:off+9]) & 0x7fffffff
+		if !validHTTP2FrameHeader(frameType, length, streamID) {
+			return false
+		}
+		if frameType == http2FrameHeaders || frameType == http2FramePushPromise {
+			return true
+		}
+		next := off + 9 + int(length)
+		if next < off+9 || next > len(payload) {
+			return false
+		}
+		off = next
+	}
+	return false
+}
+
 func validHTTP2FrameHeader(frameType uint8, length uint32, streamID uint32) bool {
 	switch frameType {
 	case http2FramePriority:

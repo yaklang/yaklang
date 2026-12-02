@@ -20,7 +20,9 @@ type tlsProvider struct {
 	PK gopacket.Packet
 
 	// raw is the reassembled TLS record stream for one direction.
-	raw []byte
+	raw             []byte
+	handshakeClosed bool
+	plaintextEnd    int
 
 	// Certificate data from the leaf certificate.
 	certSubject     []byte
@@ -51,9 +53,11 @@ type tlsProvider struct {
 // newTLSProviderFromBytes parses TLS records without relying on gopacket's
 // handshake decoder, which only understands ClientHello/ClientKeyExchange and
 // rejects Certificate messages. Returns nil when raw does not begin with a
-// plausible TLS record stream.
+// plausible TLS record stream. The provider borrows raw for synchronous
+// matching without cloning multi-megabyte streams; extracted fields copy their
+// own small slices.
 func newTLSProviderFromBytes(pk gopacket.Packet, raw []byte) *tlsProvider {
-	provider := &tlsProvider{PK: pk, raw: append([]byte(nil), raw...)}
+	provider := &tlsProvider{PK: pk, raw: raw}
 	if !provider.parseTLSRecords() {
 		return nil
 	}
@@ -65,25 +69,39 @@ func (t *tlsProvider) parseTLSRecords() bool {
 	data := t.raw
 	valid := false
 	handshakeClosed := false
+	plaintextEnd := 0
+	consumed := 0
 	for len(data) >= 5 {
 		contentType := data[0]
 		length := int(binary.BigEndian.Uint16(data[3:5]))
 		if contentType < 20 || contentType > 23 || length == 0 || 5+length > len(data) {
+			if valid && (contentType == 20 || contentType == 23) && data[1] == 0x03 && data[2] <= 0x04 {
+				handshakeClosed = true
+			}
 			break
 		}
 		valid = true
 		switch contentType {
-		case 20:
-			// Handshake messages after ChangeCipherSpec are encrypted and
-			// must not be interpreted as certificate/handshake plaintext.
+		case 20, 23:
+			// Handshake messages after ChangeCipherSpec or ApplicationData are
+			// encrypted and must not be interpreted as certificate/handshake plaintext.
 			handshakeClosed = true
 		case 22:
 			if !handshakeClosed {
 				handshake = append(handshake, data[5:5+length]...)
 			}
 		}
+		consumed += 5 + length
+		if !handshakeClosed {
+			plaintextEnd = consumed
+		}
 		data = data[5+length:]
 	}
+	if valid && !handshakeClosed {
+		plaintextEnd = len(t.raw)
+	}
+	t.handshakeClosed = handshakeClosed
+	t.plaintextEnd = plaintextEnd
 	t.parseHandshakeMessages(handshake)
 	return valid
 }
@@ -264,6 +282,22 @@ func (p *TLSBufferProvider) GetCerts() [][]byte {
 		return nil
 	}
 	return p.inner.certs
+}
+
+// HandshakeClosed reports whether the TLS stream has reached encrypted
+// ChangeCipherSpec or ApplicationData records so plaintext handshake metadata
+// cannot change on later segments.
+func (p *TLSBufferProvider) HandshakeClosed() bool {
+	return p != nil && p.inner != nil && p.inner.handshakeClosed
+}
+
+// PlaintextEnd returns the byte offset where plaintext TLS handshake records
+// ended prior to handshake closure.
+func (p *TLSBufferProvider) PlaintextEnd() int {
+	if p == nil || p.inner == nil {
+		return 0
+	}
+	return p.inner.plaintextEnd
 }
 
 func (t *tlsProvider) parseServerHello(body []byte) {
