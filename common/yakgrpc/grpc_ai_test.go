@@ -2,7 +2,6 @@ package yakgrpc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,30 +21,6 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
-
-func TestGRPC_Ai_List_Model(t *testing.T) {
-	if utils.InGithubActions() {
-		t.Skip("skip in github actions")
-	}
-	client, err := NewLocalClient()
-	require.NoError(t, err)
-	config := make(map[string]string)
-	config["api_key"] = "${api_key}"
-
-	//TODO:  Should use baseurl mock
-	config["proxy"] = "http://127.0.0.1:7890"
-	config["Type"] = "openai"
-	raw, err := json.Marshal(config)
-	require.NoError(t, err)
-	rsp, err := client.ListAiModel(context.Background(), &ypb.ListAiModelRequest{
-		Config: string(raw),
-	})
-	require.NoError(t, err)
-	require.NotNil(t, rsp)
-	for _, name := range rsp.ModelName {
-		t.Log(name)
-	}
-}
 
 type testAIModelClient struct {
 	config        *aispec.AIConfig
@@ -161,8 +136,7 @@ func TestGRPC_Ai_Config_Health_Check(t *testing.T) {
 		}
 	})
 
-	client, err := NewLocalClientWithTempDatabase(t)
-	require.NoError(t, err)
+	client := newTestRPCClient(t, &Server{})
 
 	rsp, err := client.AIConfigHealthCheck(context.Background(), &ypb.AIConfigHealthCheckRequest{
 		Config: &ypb.ThirdPartyApplicationConfig{
@@ -199,8 +173,7 @@ func TestGRPC_Ai_Config_Health_Check_EscapesInvalidUTF8(t *testing.T) {
 		}
 	})
 
-	client, err := NewLocalClientWithTempDatabase(t)
-	require.NoError(t, err)
+	client := newTestRPCClient(t, &Server{})
 
 	rsp, err := client.AIConfigHealthCheck(context.Background(), &ypb.AIConfigHealthCheckRequest{
 		Config: &ypb.ThirdPartyApplicationConfig{
@@ -230,8 +203,7 @@ func TestGRPC_Ai_Config_Health_Check_RequiresParsableCallToolAction(t *testing.T
 		}
 	})
 
-	client, err := NewLocalClientWithTempDatabase(t)
-	require.NoError(t, err)
+	client := newTestRPCClient(t, &Server{})
 
 	rsp, err := client.AIConfigHealthCheck(context.Background(), &ypb.AIConfigHealthCheckRequest{
 		Config: &ypb.ThirdPartyApplicationConfig{

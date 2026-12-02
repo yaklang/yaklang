@@ -1,11 +1,9 @@
 package aicommon
 
 import (
-	"encoding/json"
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/schema"
 )
@@ -59,20 +57,20 @@ func TestAIStatefulTaskBase_TaskSemanticAccessors(t *testing.T) {
 }
 
 func TestAIStatefulTaskBase_TaskCannotUpdateFinishStatus(t *testing.T) {
-	task := NewStatefulTaskBase("task-1", "input", nil, NewEmitter(uuid.NewString(), func(e *schema.AiOutputEvent) (*schema.AiOutputEvent, error) {
-		if e.Type == schema.EVENT_TYPE_STRUCTURED && e.NodeId == "react_task_status_changed" {
-			var data map[string]interface{}
-			if err := json.Unmarshal(e.Content, data); err != nil {
-				return nil, err
-			}
-			require.NotEqual(t, AITaskState_Completed, data["react_task_now_status"].(string))
+	var changes []*schema.AiOutputEvent
+	emitter := NewEmitter(t.Name(), func(e *schema.AiOutputEvent) (*schema.AiOutputEvent, error) {
+		if e.NodeId == "react_task_status_changed" {
+			changes = append(changes, e)
 		}
-		return nil, nil
-	}), false)
+		return e, nil
+	})
+	task := NewStatefulTaskBase("task-1", "input", nil, emitter)
 	task.SetStatus(AITaskState_Aborted)
 	require.Equal(t, AITaskState_Aborted, task.GetStatus())
 	task.SetStatus(AITaskState_Completed)
 	require.Equal(t, AITaskState_Aborted, task.GetStatus(), "status should not change to Finished after being Aborted")
+	require.Len(t, changes, 1)
+	require.Equal(t, string(AITaskState_Aborted), requireStructuredPayload(t, changes[0])["react_task_now_status"])
 }
 
 func TestAIStatefulTaskBase_ForceSetStatusAllowsRecoveryFromFinishedState(t *testing.T) {

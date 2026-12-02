@@ -3,7 +3,8 @@ package knowledgegraph
 import (
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/yaklang/yaklang/common/ai/rag/vectorstore"
 	"github.com/yaklang/yaklang/common/utils"
@@ -145,82 +146,31 @@ func TestEntityCollection(t *testing.T) {
 		}
 	})
 
-	// 创建测试实体
 	testEntities := []*Entity{
 		NewEntity("test_import_1", "Docker容器技术", EntityTypeTechnology, "开源的容器化平台，用于应用打包和部署"),
 		NewEntity("test_import_2", "SQL注入漏洞", EntityTypeVulnerability, "Web应用中常见的安全漏洞类型"),
 		NewEntity("test_import_3", "机器学习概念", EntityTypeConcept, "人工智能的重要分支领域"),
 	}
 
-	// 测试导入实体
-	t.Log("Testing entity import...")
-	err = entityCollection.AddEntities(testEntities...)
-	if err != nil {
-		t.Fatalf("Failed to import entities: %v", err)
+	require.NoError(t, entityCollection.AddEntities(testEntities...))
+	results, err := entityCollection.SearchEntities("容器技术", 5)
+	require.NoError(t, err)
+	var ids []string
+	for _, entity := range results {
+		ids = append(ids, entity.ID)
 	}
-
-	// 等待向量索引构建
-	time.Sleep(2 * time.Second)
-
-	// 测试搜索实体
-	t.Log("Testing entity search...")
-	searchResults, err := entityCollection.SearchEntities("容器技术", 5)
-	if err != nil {
-		t.Errorf("Failed to search entities: %v", err)
-		return
-	}
-
-	t.Logf("Search results for '容器技术': %d entities found", len(searchResults))
-	for i, entity := range searchResults {
-		t.Logf("Result %d: ID=%s, Name=%s, Type=%s", i+1, entity.ID, entity.Name, entity.Type)
-	}
-	foundDocker := false
-	for _, entity := range searchResults {
-		if entity.ID == "test_import_1" && entity.Name == "Docker容器技术" {
-			foundDocker = true
-		}
-	}
-	if !foundDocker {
-		t.Error("entity search did not return the imported Docker entity")
-	}
-
-	// 测试按类型搜索
-	t.Log("Testing search by type...")
-	techResults, err := entityCollection.SearchEntitiesByType(EntityTypeTechnology, "容器", 5)
-	if err != nil {
-		t.Errorf("Failed to search entities by type: %v", err)
-		return
-	}
-
-	t.Logf("Technology entities containing '容器': %d found", len(techResults))
-	if len(techResults) != 1 || techResults[0].ID != "test_import_1" || techResults[0].Type != EntityTypeTechnology {
-		t.Errorf("type search should return only the Docker technology entity, got %v", techResults)
-	}
-
-	// 测试获取特定实体
-	t.Log("Testing get specific entity...")
+	require.ElementsMatch(t, []string{"test_import_1", "test_import_2", "test_import_3"}, ids)
+	tech, err := entityCollection.SearchEntitiesByType(EntityTypeTechnology, "容器", 5)
+	require.NoError(t, err)
+	require.Len(t, tech, 1)
+	require.Equal(t, "test_import_1", tech[0].ID)
+	require.Equal(t, EntityTypeTechnology, tech[0].Type)
 	entity, err := entityCollection.GetEntity("test_import_1")
-	if err != nil {
-		t.Errorf("Failed to get entity: %v", err)
-		return
-	}
-
-	if entity.Name != "Docker容器技术" {
-		t.Errorf("Expected entity name 'Docker容器技术', got '%s'", entity.Name)
-	}
-
-	// 测试统计实体数量
+	require.NoError(t, err)
+	require.Equal(t, "Docker容器技术", entity.Name)
 	count, err := entityCollection.CountEntities()
-	if err != nil {
-		t.Errorf("Failed to count entities: %v", err)
-		return
-	}
-
-	t.Logf("Total entities in collection: %d", count)
-
-	if count < len(testEntities) {
-		t.Errorf("Expected at least %d entities, got %d", len(testEntities), count)
-	}
+	require.NoError(t, err)
+	require.EqualValues(t, len(testEntities), count)
 }
 
 // 辅助函数：检查字符串是否包含所有指定的子串

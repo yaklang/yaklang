@@ -1,75 +1,61 @@
 package ai
 
 import (
-	"fmt"
-	"github.com/davecgh/go-spew/spew"
-	"github.com/yaklang/yaklang/common/utils"
 	"io"
-	"os"
-	"path/filepath"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
-	"github.com/yaklang/yaklang/common/consts"
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/ai/aispec"
 )
 
 func TestBatchChatter(t *testing.T) {
-	if utils.InGithubActions() {
-		t.Skip()
-		return
+	const response = `data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}
+
+data: {"choices":[{"delta":{"content":"hello"}}]}
+
+data: [DONE]
+
+`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, response)
+	}))
+	defer server.Close()
+
+	batch := NewBatchChatter()
+	err := batch.AddChatClientWithManyAPIKeys("openai", []string{"first", "second"}, "test-model",
+		aispec.WithBaseURL(server.URL+"/v1/chat/completions"), aispec.WithTimeout(3))
+	require.NoError(t, err)
+	require.Equal(t, 2, batch.Size())
+
+	type chunk struct {
+		provider, model, text string
+		reason                bool
+		err                   error
 	}
-	bc := NewBatchChatter()
-	apikey, err := os.ReadFile(filepath.Join(consts.GetDefaultYakitBaseDir(), "siliconflow.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fmt.Println(string(apikey))
-	bc.SetDebug(true)
-	apiKeys := utils.ParseStringToLines(string(apikey))
-	bc.SetCallback(func(typeName string, modelName string, isReason bool, reader io.Reader) {
-		fmt.Println(typeName, modelName, isReason)
-		io.Copy(io.Discard, reader)
+	stream := make(chan chunk, 2)
+	batch.SetCallback(func(provider, model string, reason bool, r io.Reader) {
+		data, err := io.ReadAll(r)
+		stream <- chunk{provider, model, string(data), reason, err}
 	})
-	bc.AddChatClientWithManyAPIKeys(
-		"siliconflow",
-		apiKeys,
-		"Qwen/QwQ-32B",
-		//"deepseek-ai/DeepSeek-V3",
-	)
-	result, err := bc.Chat(`
-siliconflow Qwen/QwQ-32B true
-[INFO] 2025-04-01 16:52:42 [batch:75] [AI Reason] siliconflow - Qwen/QwQ-32B
-Okay, the user said "Hello, world!" that's the classic first program. I should respond politely. Maybe say hello back and ask how I can help. Keep it friendly and open-ended.
-
-Hmm, I should make sure not to overcomplicate it. Just a simple greeting and offer assistance. Yeah, that should work.
-[INFO] 2025-04-01 16:52:43 [batch:77] --- End of AI Reason ---
-siliconflow Qwen/QwQ-32B false
-[INFO] 2025-04-01 16:52:43 [batch:75] [AI Response] siliconflow - Qwen/QwQ-32B
-
-
-Hello! It's great to see you. How can I assist you today? Feel free to ask me any questions or let me know if you need help with anything specific! 😊[INFO] 2025-04-01 16:52:44 [batch:77] --- End of AI Response ---
-[INFO] 2025-04-01 16:52:44 [exec:819] close reader and writer
-`)
-	if err != nil {
-		t.Fatal(err)
+	result, err := batch.Chat("hello")
+	require.NoError(t, err)
+	require.Equal(t, &BatchChatResult{Result: "hello", TypeName: "openai", ModelName: "test-model"}, result)
+	var chunks []chunk
+	deadline := time.After(3 * time.Second)
+	for len(chunks) < 2 {
+		select {
+		case got := <-stream:
+			chunks = append(chunks, got)
+		case <-deadline:
+			t.Fatalf("missing stream callback, received %v", chunks)
+		}
 	}
-	spew.Dump(result)
-
-	result, err = bc.Chat(`
-siliconflow Qwen/QwQ-32B true
-[INFO] 2025-04-01 16:52:42 [batch:75] [AI Reason] siliconflow - Qwen/QwQ-32B
-Okay, the user said "Hello, world!" that's the classic first program. I should respond politely. Maybe say hello back and ask how I can help. Keep it friendly and open-ended.
-
-Hmm, I should make sure not to overcomplicate it. Just a simple greeting and offer assistance. Yeah, that should work.
-[INFO] 2025-04-01 16:52:43 [batch:77] --- End of AI Reason ---
-siliconflow Qwen/QwQ-32B false
-[INFO] 2025-04-01 16:52:43 [batch:75] [AI Response] siliconflow - Qwen/QwQ-32B
-
-
-Hello! It's great to see you. How can I assist you today? Feel free to ask me any questions or let me know if you need help with anything specific! 😊[INFO] 2025-04-01 16:52:44 [batch:77] --- End of AI Response ---
-[INFO] 2025-04-01 16:52:44 [exec:819] close reader and writer
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spew.Dump(result)
+	require.ElementsMatch(t, []chunk{
+		{provider: "openai", model: "test-model", text: "hello"},
+		{provider: "openai", model: "test-model", text: "thinking", reason: true},
+	}, chunks)
 }

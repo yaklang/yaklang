@@ -1,11 +1,12 @@
 package aimem
 
 import (
-	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/schema"
 )
 
@@ -13,12 +14,11 @@ func TestAIMemoryHNSWBackend_BasicOperations(t *testing.T) {
 	sessionID := "test-hnsw-" + uuid.New().String()
 
 	// 创建HNSW后端
-	backend := NewTestAIMemoryHNSWBackend(t, sessionID)
-	defer backend.Close()
-	db := backend.db
-
-	// 启用自动保存测试
-	backend.autoSave = true
+	db, err := getTestDatabase(t)
+	require.NoError(t, err)
+	backend, err := NewAIMemoryHNSWBackend(WithHNSWSessionID(sessionID), WithHNSWDatabase(db), WithHNSWAutoSave(true))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, backend.Close()) })
 
 	// 测试数据
 	entities := []*aicommon.MemoryEntity{
@@ -199,12 +199,11 @@ func TestAIMemoryHNSWBackend_BasicOperations(t *testing.T) {
 			t.Fatalf("search after delete failed: %v", err)
 		}
 
-		// 确保删除的实体不在结果中
+		var remaining []string
 		for _, result := range results {
-			if result.Entity.Id == entityToDelete.Id {
-				t.Fatal("deleted entity still found in search results")
-			}
+			remaining = append(remaining, result.Entity.Id)
 		}
+		require.ElementsMatch(t, []string{entities[1].Id, entities[2].Id}, remaining)
 	})
 
 	// 测试重建索引
@@ -240,9 +239,6 @@ func TestAIMemoryHNSWBackend_BasicOperations(t *testing.T) {
 		t.Logf("Stats: %+v", stats)
 	})
 
-	// 清理测试数据
-	db.Where("session_id = ?", sessionID).Delete(&schema.AIMemoryEntity{})
-	db.Where("session_id = ?", sessionID).Delete(&schema.AIMemoryCollection{})
 }
 
 func TestAIMemoryHNSWBackend_Persistence(t *testing.T) {
@@ -252,8 +248,6 @@ func TestAIMemoryHNSWBackend_Persistence(t *testing.T) {
 	if db == nil || err != nil {
 		t.Fatal("getTestDatabase failed")
 	}
-
-	db.AutoMigrate(&schema.AIMemoryEntity{}, &schema.AIMemoryCollection{})
 
 	backend, err := NewAIMemoryHNSWBackend(WithHNSWSessionID(sessionID), WithHNSWDatabase(db))
 	if err != nil {
@@ -312,7 +306,7 @@ func TestAIMemoryHNSWBackend_Persistence(t *testing.T) {
 			t.Fatalf("save graph failed: %v", err)
 		}
 
-		backend.Close()
+		require.NoError(t, backend.Close())
 	})
 
 	// 第二阶段：重新加载并验证
@@ -321,7 +315,7 @@ func TestAIMemoryHNSWBackend_Persistence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load HNSW backend failed: %v", err)
 		}
-		defer loadBackEnd.Close()
+		t.Cleanup(func() { require.NoError(t, loadBackEnd.Close()) })
 
 		// 验证数据是否正确加载
 		queryVector := []float32{0.8, 0.7, 0.9, 0.6, 0.5, 0.8, 0.7}
@@ -341,7 +335,4 @@ func TestAIMemoryHNSWBackend_Persistence(t *testing.T) {
 		t.Logf("Successfully loaded and verified persisted HNSW graph")
 	})
 
-	// 清理
-	db.Where("session_id = ?", sessionID).Delete(&schema.AIMemoryEntity{})
-	db.Where("session_id = ?", sessionID).Delete(&schema.AIMemoryCollection{})
 }

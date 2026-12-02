@@ -671,13 +671,15 @@ func (r *EntityRepository) extractSubPaths(pathSlice []*HopBlock, k int, resultC
 	}
 }
 
-// hopBlockToSlice 将HopBlock链表转换为切片
+// hopBlockToSlice indexes the vertices of the path. The last edge stores
+// its destination in Dst, without a subsequent block whose Src names it.
 func (r *EntityRepository) hopBlockToSlice(hop *HopBlock) []*HopBlock {
 	var result []*HopBlock
-	current := hop
-	for current != nil {
+	for current := hop; current != nil; current = current.Next {
 		result = append(result, current)
-		current = current.Next
+		if current.Next == nil && current.Dst != nil {
+			result = append(result, &HopBlock{Src: current.Dst})
+		}
 	}
 	return result
 }

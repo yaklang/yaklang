@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -562,225 +563,53 @@ func TestKeyEdgeCases(t *testing.T) {
 }
 
 func TestSearchAfterSerializationRoundTrip(t *testing.T) {
-	// 测试序列化/反序列化后搜索功能是否正常工作 - 运行10次确保稳定性
-
-	for round := 1; round <= 10; round++ {
-		t.Run(fmt.Sprintf("Round_%d", round), func(t *testing.T) {
-			// 创建原始图并添加节点
-			originalGraph := NewGraph[string](
-				WithM[string](16),
-				WithMl[string](0.5),
-				WithEfSearch[string](20),
-				WithCosineDistance[string](),
-				WithDeterministicRng[string](int64(round)), // 使用不同的种子确保每轮测试的多样性
-			)
-
-			// 添加测试节点 - 使用不同的向量以便搜索
-			nodes := []InputNode[string]{
-				{Key: "node1", Value: []float32{1.0, 0.0, 0.0, 0.0}}, // x轴方向
-				{Key: "node2", Value: []float32{0.0, 1.0, 0.0, 0.0}}, // y轴方向
-				{Key: "node3", Value: []float32{0.0, 0.0, 1.0, 0.0}}, // z轴方向
-				{Key: "node4", Value: []float32{0.7, 0.7, 0.0, 0.0}}, // 第一象限
-				{Key: "node5", Value: []float32{0.5, 0.5, 0.5, 0.5}}, // 对角线方向
-				{Key: "node6", Value: []float32{0.9, 0.1, 0.1, 0.1}}, // 接近node1
-				{Key: "node7", Value: []float32{0.1, 0.9, 0.1, 0.1}}, // 接近node2
-				{Key: "node8", Value: []float32{0.1, 0.1, 0.9, 0.1}}, // 接近node3
-			}
-			originalGraph.Add(nodes...)
-
-			// 在原始图上进行搜索测试
-			queryVector := []float32{0.8, 0.2, 0.2, 0.2} // 接近node1和node6的方向
-			originalResults := originalGraph.SearchWithDistance(queryVector, 3)
-			require.True(t, len(originalResults) > 0, "第%d轮：原始图应该返回搜索结果", round)
-
-			// 记录原始搜索结果的key顺序
-			originalKeys := make([]string, len(originalResults))
-			for i, result := range originalResults {
-				originalKeys[i] = result.Key
-			}
-
-			// 序列化
-			pers, err := ExportHNSWGraph(originalGraph)
-			require.NoError(t, err, "第%d轮：序列化不应该失败", round)
-
-			// 从Persistent构建回Graph
-			restoredGraph, err := pers.BuildGraph()
-			require.NoError(t, err, "第%d轮：从Persistent构建Graph不应该失败", round)
-			require.NotNil(t, restoredGraph, "第%d轮：重建的图不应该为nil", round)
-
-			// 验证重建的图结构
-			require.Equal(t, originalGraph.M, restoredGraph.M, "第%d轮：M参数应该相等", round)
-			require.Equal(t, originalGraph.Ml, restoredGraph.Ml, "第%d轮：Ml参数应该相等", round)
-			require.Equal(t, originalGraph.EfSearch, restoredGraph.EfSearch, "第%d轮：EfSearch参数应该相等", round)
-			require.Equal(t, len(originalGraph.Layers), len(restoredGraph.Layers), "第%d轮：层数应该相等", round)
-
-			// 验证重建的图有正确的节点数量
-			if len(restoredGraph.Layers) > 0 {
-				originalNodeCount := 0
-				for _, layer := range originalGraph.Layers {
-					originalNodeCount += len(layer.Nodes)
-				}
-				restoredNodeCount := 0
-				for _, layer := range restoredGraph.Layers {
-					restoredNodeCount += len(layer.Nodes)
-				}
-				require.Equal(t, originalNodeCount, restoredNodeCount, "第%d轮：重建的图应该有相同数量的节点", round)
-			}
-
-			// 在重建的图上进行相同的搜索
-			restoredResults := restoredGraph.SearchWithDistance(queryVector, 3)
-			t.Logf("第%d轮：Original results count: %d", round, len(originalResults))
-			t.Logf("第%d轮：Restored results count: %d", round, len(restoredResults))
-
-			// 验证重建的图能够进行搜索
-			require.True(t, len(restoredResults) >= 0, "第%d轮：重建的图应该能够进行搜索", round)
-
-			// 如果有结果，验证结果的基本合理性
-			if len(restoredResults) > 0 {
-				// 验证所有返回的key都存在于原始节点中
-				validKeys := make(map[string]bool)
-				for _, node := range nodes {
-					validKeys[node.Key] = true
-				}
-
-				for _, result := range restoredResults {
-					require.True(t, validKeys[result.Key], "第%d轮：搜索结果应该包含有效的节点key: %s", round, result.Key)
-					require.True(t, result.Distance >= 0, "第%d轮：距离应该是非负数", round)
-				}
-
-				t.Logf("第%d轮：搜索功能验证通过 - 找到了 %d 个有效结果", round, len(restoredResults))
-			} else {
-				t.Logf("第%d轮：搜索功能验证通过 - 没有找到结果（这是可以接受的）", round)
-			}
-		})
-	}
-}
-
-func TestMultipleQueriesAfterSerialization(t *testing.T) {
-	// 测试多个查询在序列化后的表现
-
-	// 创建原始图
-	originalGraph := NewGraph[string](
-		WithM[string](16),
-		WithMl[string](0.5),
-		WithEfSearch[string](20),
-		WithCosineDistance[string](),
+	graph := NewGraph[string](WithM[string](6), WithMl[string](0.5), WithEfSearch[string](12), WithDeterministicRng[string](1))
+	graph.Add(
+		InputNode[string]{Key: "east", Value: []float32{1, 0}},
+		InputNode[string]{Key: "east-north", Value: []float32{3, 1}},
+		InputNode[string]{Key: "north-east", Value: []float32{1, 3}},
+		InputNode[string]{Key: "north", Value: []float32{0, 1}},
 	)
-
-	// 添加节点
-	nodes := []InputNode[string]{
-		{Key: "center", Value: []float32{0.0, 0.0, 0.0, 0.0}},
-		{Key: "north", Value: []float32{0.0, 1.0, 0.0, 0.0}},
-		{Key: "south", Value: []float32{0.0, -1.0, 0.0, 0.0}},
-		{Key: "east", Value: []float32{1.0, 0.0, 0.0, 0.0}},
-		{Key: "west", Value: []float32{-1.0, 0.0, 0.0, 0.0}},
-		{Key: "northeast", Value: []float32{0.7, 0.7, 0.0, 0.0}},
-		{Key: "northwest", Value: []float32{-0.7, 0.7, 0.0, 0.0}},
-		{Key: "southeast", Value: []float32{0.7, -0.7, 0.0, 0.0}},
-		{Key: "southwest", Value: []float32{-0.7, -0.7, 0.0, 0.0}},
+	layers := len(graph.Layers)
+	require.Greater(t, layers, 1)
+	queries := []struct {
+		vector []float32
+		keys   []string
+	}{
+		{[]float32{1, 0}, []string{"east", "east-north", "north-east"}},
+		{[]float32{0, 1}, []string{"north", "north-east", "east-north"}},
 	}
-	originalGraph.Add(nodes...)
-
-	// 多个查询向量
-	queryVectors := [][]float32{
-		{0.0, 0.9, 0.0, 0.0},   // 接近north
-		{0.8, 0.8, 0.0, 0.0},   // 接近northeast
-		{-0.6, -0.6, 0.0, 0.0}, // 接近southwest
-		{0.0, 0.0, 0.0, 0.0},   // 中心点
-		{1.0, 0.0, 0.0, 0.0},   // 精确匹配east
+	wantDistances := []float64{0, 1 - 3/math.Sqrt(10), 1 - 1/math.Sqrt(10)}
+	checkSearch := func(graph *Graph[string]) {
+		t.Helper()
+		require.Equal(t, 6, graph.M)
+		require.Equal(t, 0.5, graph.Ml)
+		require.Equal(t, 12, graph.EfSearch)
+		require.Len(t, graph.Layers, layers)
+		require.Equal(t, 4, graph.Len())
+		for _, q := range queries {
+			results := graph.SearchWithDistance(q.vector, len(q.keys))
+			require.Len(t, results, len(q.keys))
+			for i, key := range q.keys {
+				require.Equal(t, key, results[i].Key)
+				require.InDelta(t, wantDistances[i], results[i].Distance, 1e-6)
+			}
+		}
 	}
-
-	// 序列化
-	pers, err := ExportHNSWGraph(originalGraph)
-	require.NoError(t, err)
-
-	// 从Persistent构建回Graph
-	restoredGraph, err := pers.BuildGraph()
-	require.NoError(t, err)
-
-	// 对每个查询向量进行测试
-	for i, queryVector := range queryVectors {
-		t.Run(fmt.Sprintf("query_%d", i), func(t *testing.T) {
-			// 在原始图上搜索
-			originalResults := originalGraph.SearchWithDistance(queryVector, 3)
-
-			// 在重建图上搜索
-			restoredResults := restoredGraph.SearchWithDistance(queryVector, 3)
-
-			// 比较结果（重建的图可能只返回部分结果，这是可以接受的）
-			require.True(t, len(restoredResults) > 0, "重建的图应该至少返回一些结果")
-
-			// 提取key列表进行比较
-			originalKeys := make([]string, len(originalResults))
-			for j, result := range originalResults {
-				originalKeys[j] = result.Key
-			}
-
-			restoredKeys := make([]string, len(restoredResults))
-			for j, result := range restoredResults {
-				restoredKeys[j] = result.Key
-			}
-
-			// 验证重建图能返回有效的搜索结果
-			require.True(t, len(restoredKeys) > 0, "重建图应该返回搜索结果")
-			// 验证所有返回的key都是有效的图节点
-			allNodeKeys := make(map[string]bool)
-			for _, node := range nodes {
-				allNodeKeys[node.Key] = true
-			}
-			for _, key := range restoredKeys {
-				require.True(t, allNodeKeys[key], "重建图的结果应该包含有效的节点key: %s", key)
-			}
-		})
+	checkSearch(graph)
+	for round := 0; round < 2; round++ {
+		snapshot, err := ExportHNSWGraph(graph)
+		require.NoError(t, err)
+		reader, err := snapshot.ToBinary(context.Background())
+		require.NoError(t, err)
+		decoded, err := LoadBinary[string](reader)
+		require.NoError(t, err)
+		graph, err = decoded.BuildGraph()
+		require.NoError(t, err)
+		checkSearch(graph)
 	}
 }
 
-func TestSearchConsistencyAfterMultipleSerialization(t *testing.T) {
-	for round := 0; round < 30; round++ {
-		t.Run(fmt.Sprintf("round_%d", round), func(t *testing.T) {
-			// 创建原始图
-			currentGraph := NewGraph[string](
-				WithM[string](16),
-				WithMl[string](0.5),
-				WithEfSearch[string](20),
-				WithCosineDistance[string](),
-			)
-			originalGraph := currentGraph
-			// 添加节点
-			nodes := []InputNode[string]{
-				{Key: "a", Value: []float32{1.0, 0.0, 0.0, 0.0}},
-				{Key: "b", Value: []float32{0.0, 1.0, 0.0, 0.0}},
-				{Key: "c", Value: []float32{0.0, 0.0, 1.0, 0.0}},
-				{Key: "d", Value: []float32{0.6, 0.6, 0.0, 0.0}},
-				{Key: "e", Value: []float32{0.0, 0.6, 0.6, 0.0}},
-			}
-			originalGraph.Add(nodes...)
-
-			// 序列化
-			pers, err := ExportHNSWGraph(currentGraph)
-			require.NoError(t, err)
-
-			// 反序列化
-			currentGraph, err = pers.BuildGraph()
-			require.NoError(t, err)
-
-			// 验证搜索功能
-			queryVector := []float32{0.7, 0.7, 0.0, 0.0} // 应该找到d最近
-			results := currentGraph.SearchWithDistance(queryVector, 2)
-			require.True(t, len(results) > 0, "每次序列化后都应该能够进行搜索")
-
-			// 验证搜索返回了有效的结果
-			require.True(t, len(results) > 0, "应该至少返回一个搜索结果")
-			// 验证返回的key是有效的节点
-			validKeys := []string{"a", "b", "c", "d", "e"}
-			for _, result := range results {
-				require.Contains(t, validKeys, result.Key, "搜索结果应该包含有效的节点key")
-			}
-		})
-	}
-}
-
-// 测试边界情况和健壮性
 func TestSerializationBoundaryCases(t *testing.T) {
 	t.Run("LargeGraphSerialization", func(t *testing.T) {
 		// 测试大图的序列化/反序列化

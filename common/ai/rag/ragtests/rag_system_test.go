@@ -1,10 +1,10 @@
 package ragtests
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/rag"
 	"github.com/yaklang/yaklang/common/ai/rag/vectorstore"
 	"github.com/yaklang/yaklang/common/schema"
@@ -168,116 +168,43 @@ func TestMUSTPASS_TestRAGSystem_QueryKnowledge(t *testing.T) {
 }
 
 func TestMUSTPASS_TestRAGSystem_QueryWithFilter(t *testing.T) {
-	// TODO: 需要修复 Filter 功能
-	t.Skip("需要修复 Filter 功能")
 	db, err := rag.NewTemporaryRAGDB()
-	assert.NoError(t, err)
-
-	collectionName := "test_query_filter_" + utils.RandStringBytes(8)
-	mockEmbedding := vectorstore.NewDefaultMockEmbedding()
-
-	ragSystem, err := rag.NewRAGSystem(
-		rag.WithDB(db),
-		rag.WithName(collectionName),
-		rag.WithEmbeddingClient(mockEmbedding),
-	)
-	assert.NoError(t, err)
-	defer rag.DeleteRAG(db, collectionName)
-
-	// 准备 1000 条数据
-	// 0-299: Knowledge, Category A
-	// 300-599: Entity, Category B
-	// 600-999: Unclassified, Category C, RandomID i
-	totalDocs := 1000
-	for i := 0; i < totalDocs; i++ {
-		var docType string
-		var category string
-		if i < 300 {
-			docType = string(schema.RAGDocumentType_Knowledge)
-			category = "A"
-		} else if i < 600 {
-			docType = string(schema.RAGDocumentType_Entity)
-			category = "B"
-		} else {
-			docType = "unclassified"
-			category = "C"
-		}
-
-		err := ragSystem.Add(fmt.Sprintf("doc_%d", i), mockEmbedding.GenerateRandomText(100),
-			rag.WithDocumentType(docType),
-			rag.WithDocumentMetadataKeyValue("category", category),
-			rag.WithDocumentMetadataKeyValue("random_id", i),
-		)
-		assert.NoError(t, err)
-	}
-
-	// 验证数据是否全部插入
-	count, err := ragSystem.CountDocuments()
-	assert.NoError(t, err)
-	assert.Equal(t, totalDocs, count)
-
-	// 先直接从数据库查询数据，验证数据正确
-	var knowledgeCountDB int64
-	db.Model(&schema.VectorStoreDocument{}).
-		Where("collection_id = ? AND document_type = ?", ragSystem.VectorStore.GetCollectionInfo().ID, schema.RAGDocumentType_Knowledge).
-		Count(&knowledgeCountDB)
-	assert.Equal(t, int64(300), knowledgeCountDB, "Database should have 300 knowledge documents")
-
-	var entityCountDB int64
-	db.Model(&schema.VectorStoreDocument{}).
-		Where("collection_id = ? AND document_type = ?", ragSystem.VectorStore.GetCollectionInfo().ID, schema.RAGDocumentType_Entity).
-		Count(&entityCountDB)
-	assert.Equal(t, int64(300), entityCountDB, "Database should have 300 entity documents")
-
-	var categoryCCountDB int64
-	// unclassified type documents
-	db.Model(&schema.VectorStoreDocument{}).
-		Where("collection_id = ? AND document_type = ?", ragSystem.VectorStore.GetCollectionInfo().ID, "unclassified").
-		Count(&categoryCCountDB)
-	assert.Equal(t, int64(400), categoryCCountDB, "Database should have 400 unclassified documents")
-
-	// Case 1: Filter by DocumentType = Knowledge
-	// 期望找到所有 300 个 Knowledge
-	filterCallCount := 0
-	// limit = 1000 应该足够返回所有匹配项
-	results, err := ragSystem.QueryWithFilter(mockEmbedding.GenerateRandomText(100), 1, 1000, func(key string, getDoc func() *vectorstore.Document) bool {
-		filterCallCount++
-		doc := getDoc()
-		return doc.Type == schema.RAGDocumentType_Knowledge
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	name := "query-filter-" + utils.RandStringBytes(8)
+	embed := vectorstore.NewMockEmbedder(func(string) ([]float32, error) {
+		vector := make([]float32, 1024)
+		vector[0] = 1
+		return vector, nil
 	})
-	assert.NoError(t, err)
-
-	// 验证 filter 调用次数 > 0
-	assert.True(t, filterCallCount > 0, "Filter should be called")
-
-	// 验证结果内容
-	knowledgeCount := 0
-	for _, res := range results {
-		assert.Equal(t, schema.RAGDocumentType_Knowledge, res.Document.Type)
-		knowledgeCount++
+	store, err := rag.NewRAGSystem(rag.WithDB(db), rag.WithName(name), rag.WithEmbeddingClient(embed))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rag.DeleteRAG(db, name)) })
+	for _, doc := range []struct {
+		id, kind, group string
+		number          int
+	}{
+		{"knowledge", string(schema.RAGDocumentType_Knowledge), "A", 2},
+		{"entity", string(schema.RAGDocumentType_Entity), "B", 2},
+		{"odd", "unclassified", "C", 1}, {"even", "unclassified", "C", 2},
+	} {
+		require.NoError(t, store.Add(doc.id, doc.id, rag.WithDocumentType(doc.kind),
+			rag.WithDocumentMetadataKeyValue("group", doc.group), rag.WithDocumentMetadataKeyValue("number", doc.number)))
 	}
-	assert.Equal(t, 300, knowledgeCount, "Should return all 300 knowledge documents")
-
-	// Case 2: Filter by Category "C" and random_id even
-	// 600-999 (400 items), even numbers are 600, 602, ..., 998 (200 items)
-	results, err = ragSystem.QueryWithFilter(mockEmbedding.GenerateRandomText(100), 1, 1000, func(key string, getDoc func() *vectorstore.Document) bool {
-		doc := getDoc()
-		cat, ok := doc.Metadata["category"].(string)
-		if !ok || cat != "C" {
-			return false
-		}
-		rid := utils.InterfaceToInt(doc.Metadata["random_id"])
-		return rid%2 == 0
-	})
-	assert.NoError(t, err)
-
-	cEvenCount := 0
-	for _, res := range results {
-		cat, _ := res.Document.Metadata["category"].(string)
-		assert.Equal(t, "C", cat)
-		rid := utils.InterfaceToInt(res.Document.Metadata["random_id"])
-		assert.True(t, rid%2 == 0)
-		cEvenCount++
+	for _, tc := range []struct {
+		name, want string
+		match      func(*vectorstore.Document) bool
+	}{
+		{"document type", "knowledge", func(d *vectorstore.Document) bool { return d.Type == schema.RAGDocumentType_Knowledge }},
+		{"category and parity", "even", func(d *vectorstore.Document) bool {
+			return d.Metadata["group"] == "C" && utils.InterfaceToInt(d.Metadata["number"])%2 == 0
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found, err := store.QueryWithFilter("sample", 1, 4, func(_ string, doc func() *vectorstore.Document) bool { return tc.match(doc()) })
+			require.NoError(t, err)
+			require.Len(t, found, 1)
+			require.Equal(t, tc.want, found[0].Document.ID)
+		})
 	}
-	assert.Equal(t, 200, cEvenCount, "Should return 200 items matching criteria")
 }
