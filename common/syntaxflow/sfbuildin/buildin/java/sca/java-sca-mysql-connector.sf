@@ -60,12 +60,18 @@ SOLUTION
 	'file://pom.xml': <<<POS
 <project><dependencies><dependency><groupId>mysql</groupId><artifactId>mysql-connector-java</artifactId><version>8.0.25</version></dependency></dependencies></project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-mysql-connector-java</artifactId><version>8.0.27</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <project><dependencies><dependency><groupId>mysql</groupId><artifactId>mysql-connector-java</artifactId><version>8.0.28</version></dependency></dependencies></project>
 NEG
 )
 
-__dependency__.*mysql*connector*java.version as $ver;
+__dependency__./^mysql:mysql-connector-java$/.version as $ver;
 $ver in [8.0.17,8.0.27] as $vuln_mysql_connector_java;
 alert $vuln_mysql_connector_java for {
 	title: "SCA: Check Java Mysql Connector Vulnerability",
