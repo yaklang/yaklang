@@ -22,7 +22,7 @@ certificate-validation
 篡改加密流量。
 
 ### 检测方式
-源码正则匹配 `set_verify_callback(... |...| true)`。回调返回
+源码正则匹配 set_verify_callback(... |...| true)。回调返回
 `preverify_ok` 或根据校验结果分支的实现不会命中。
 DESC
 	solution: <<<SOLUTION

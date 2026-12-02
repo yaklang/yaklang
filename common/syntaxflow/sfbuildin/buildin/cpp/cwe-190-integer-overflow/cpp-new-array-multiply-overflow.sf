@@ -19,7 +19,7 @@ integer-overflow
 实际分配的数组比后续写入的范围小，循环按原始乘积访问时会越界写堆内存。与 `malloc` 版本一样，破坏堆块头和相邻对象后可能被利用执行代码。
 
 ### 检测方式
-源码模式正则匹配 `new T[...]` 中两个标识符相乘的长度。`new int[count]` 和 `std::vector<int>(count * width)` 不会命中。规则不检查长度来源，需结合输入校验判断可利用性。
+源码模式正则匹配 `new T[...]` 中两个标识符相乘的长度。`new int[count]` 和 std::vector<int>(count * width) 不会命中。规则不检查长度来源，需结合输入校验判断可利用性。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议

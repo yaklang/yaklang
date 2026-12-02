@@ -24,8 +24,8 @@ path-traversal
 
 ### 检测方式
 源码模式正则要求同一行内出现 `zip_get_name(...)`/`zip_file_get_name(...)` 调用和 `+` 拼接，
-覆盖 `out_dir + "/" + zip_get_name(...)` 与 `zip_get_name(...) + "/name"` 两种顺序。先把条目名
-存进变量、校验后再拼接的写法不会命中；`zip_name_locate(archive, "manifest.json", 0)` 这类
+覆盖 out_dir + "/" + zip_get_name(...) 与 `zip_get_name(...) + "/name"` 两种顺序。先把条目名
+存进变量、校验后再拼接的写法不会命中；zip_name_locate(archive, "manifest.json", 0) 这类
 固定条目名也不会命中。跨行拼接和 `zip_stat` 结构体字段需要人工审计，因此命中只说明条目名
 未经处理就进入了路径表达式。
 DESC

@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-918"
 	desc: <<<DESC
 ### 规则说明
-检测到 `curl_easy_setopt(curl, CURLOPT_URL, ...)` 的 URL 参数不是字符串字面量。libcurl 会按
+检测到 curl_easy_setopt(curl, CURLOPT_URL, ...) 的 URL 参数不是字符串字面量。libcurl 会按
 传入的 URL 发起请求，协议、主机和端口都由该字符串决定；如果它来自请求参数或配置，攻击者
 可以让服务访问回环地址、内网网段、云元数据接口或任意外部主机。
 
@@ -23,8 +23,8 @@ ssrf
 
 ### 检测方式
 源码模式正则按参数位置匹配 `curl_easy_setopt` 的 `CURLOPT_URL`，URL 参数以引号开头时不命中。
-`curl_easy_setopt(curl, CURLOPT_URL, "https://api.example.com/health")` 不会告警；
-`curl_easy_setopt(curl, CURLOPT_URL, user_url.c_str())` 会告警。URL 来自常量变量时同样是告警，
+curl_easy_setopt(curl, CURLOPT_URL, "https://api.example.com/health") 不会告警；
+curl_easy_setopt(curl, CURLOPT_URL, user_url.c_str()) 会告警。URL 来自常量变量时同样是告警，
 需要人工确认其来源。
 DESC
 	solution: <<<SOLUTION
@@ -44,7 +44,7 @@ std::string checked_url(const std::string& user_url) {
 }
 ```
 
-仅校验字符串前缀不够：`http://allowed.example@169.254.169.254/`、重定向和 DNS 重绑定都能绕过。
+仅校验字符串前缀不够：http://allowed.example@169.254.169.254/、重定向和 DNS 重绑定都能绕过。
 应禁止跟随重定向，或对每一跳重新校验，并在网络层限制服务可访问的地址范围。
 SOLUTION
 	reference: <<<REFERENCE

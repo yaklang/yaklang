@@ -11,7 +11,7 @@ desc(
 	desc: <<<DESC
 ### 规则说明
 检测到 `ServerCertVerifier` 实现中的 `verify_server_cert` 直接返回
-`Ok(ServerCertVerified::assertion())`。这等于告诉 rustls 任意服务端证书
+Ok(ServerCertVerified::assertion())。这等于告诉 rustls 任意服务端证书
 都有效，证书链、主机名和有效期校验全部失效。
 
 ### 风险类型
@@ -22,8 +22,8 @@ certificate-validation
 无法区分真实服务端和攻击者。
 
 ### 检测方式
-源码正则要求 `impl ServerCertVerifier for ...` 中出现
-`fn verify_server_cert`，并在其后返回 `ServerCertVerified::assertion()`。
+源码正则要求 impl ServerCertVerifier for ... 中出现
+`fn verify_server_cert`，并在其后返回 ServerCertVerified::assertion()。
 校验失败返回 `Err(...)` 或调用 `WebPkiServerVerifier` 的实现不会命中。
 DESC
 	solution: <<<SOLUTION

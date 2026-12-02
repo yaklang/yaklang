@@ -22,7 +22,7 @@ command-injection
 
 ### 检测方式
 源码模式正则要求 `-c` 紧跟在 shell 名之后，且下一层 `.arg(...)` 的参数不是
-字符串字面量。这样 `sh script.sh -c args` 与 `Command::new("sh").arg("deploy.sh")`
+字符串字面量。这样 `sh script.sh -c args` 与 Command::new("sh").arg("deploy.sh")
 都不会命中。
 DESC
 	solution: <<<SOLUTION

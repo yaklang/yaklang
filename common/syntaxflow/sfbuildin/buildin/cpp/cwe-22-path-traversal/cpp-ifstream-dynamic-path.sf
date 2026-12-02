@@ -19,14 +19,15 @@ path-traversal
 攻击者可以读取配置文件、私钥、`/etc/passwd` 等敏感文件；写入场景可以覆盖程序文件或计划任务，进一步执行代码。
 
 ### 检测方式
-源码模式正则匹配 `std::ifstream`/`ofstream`/`fstream` 的构造参数以标识符开头的写法。`std::ifstream input("/etc/app/config.ini")` 这类字面量路径不会命中。命中只说明路径在运行时决定，仍需确认它是否来自外部输入，以及是否经过规范化与白名单校验。
+源码模式正则匹配 `std::ifstream`/`ofstream`/`fstream` 的构造参数以标识符开头的写法。std::ifstream input("/etc/app/config.ini") 这类字面量路径不会命中。命中只说明路径在运行时决定，仍需确认它是否来自外部输入，以及是否经过规范化与白名单校验。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
 不要把外部输入直接传给文件流。先把路径规范化，再校验它位于允许的根目录内：
 
 ```cpp
-std::filesystem::path safe_path = std::filesystem::weakly_canonical(base_dir / user_path);
+std::filesystem::path safe_path =
+    std::filesystem::weakly_canonical(base_dir / user_path);
 if (safe_path.string().rfind(base_dir.string(), 0) != 0) {
     throw std::invalid_argument("path escapes base directory");
 }

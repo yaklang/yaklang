@@ -23,7 +23,7 @@ DES/RC4 加密的数据可以在可接受时间内被暴力破解或区分攻击
 ### 检测方式
 源码模式正则按符号名匹配：`DES_ecb_encrypt`、`DES_set_key_unchecked`、`DES_cbc_encrypt`、
 `RC4(...)`、`RC4_set_key(...)`、`MD5_Init/Update/Final` 会命中；`DES_key_schedule` 这类类型名
-不会命中。`EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), ...)` 等现代 EVP 接口也不会命中。
+不会命中。EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), ...) 等现代 EVP 接口也不会命中。
 命中说明使用了遗留算法，仍需确认该数据是否属于需要长期保护的敏感数据。
 DESC
 	solution: <<<SOLUTION

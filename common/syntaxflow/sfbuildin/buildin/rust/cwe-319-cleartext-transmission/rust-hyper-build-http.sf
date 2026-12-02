@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-319"
 	desc: <<<DESC
 ### 规则说明
-检测到 `hyper::Client::builder().build_http()` 构造明文 HTTP 客户端。
+检测到 hyper::Client::builder().build_http() 构造明文 HTTP 客户端。
 `build_http` 不使用 TLS 连接器，所有请求和响应都以明文经过网络。
 
 ### 风险类型

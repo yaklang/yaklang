@@ -22,7 +22,7 @@ hardcoded-key
 令牌校验。如果该密钥同时用于多个服务，影响会扩散到所有共享方。
 
 ### 检测方式
-源码正则匹配 `Hmac::<...>::new_from_slice(...)` 或 `Hmac<...>::new_from_slice(...)`
+源码正则匹配 Hmac::<...>::new_from_slice(...) 或 `Hmac<...>::new_from_slice(...)`
 且参数为字面量字符串或字节串。参数来自变量、配置或环境变量时不会命中。
 DESC
 	solution: <<<SOLUTION

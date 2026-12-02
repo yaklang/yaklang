@@ -54,7 +54,9 @@ void safe_list_dir(const char *path) {
    对用户输入进行白名单校验（仅允许字母、数字和指定符号）：
 ```c
 int is_valid_input(const char *input) {
-    const char *allowed_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/";
+    const char *allowed_chars =
+        "abcdefghijklmnopqrstuvwxyz"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/";
     for (int i = 0; input[i]; i++) {
         if (!strchr(allowed_chars, input[i])) {
             return 0;

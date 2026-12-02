@@ -11,8 +11,8 @@ desc(
 	desc: <<<DESC
 ### 规则说明
 检测到把 TLS 1.0 或 TLS 1.1 显式设置为最低协议版本，常见于
-`set_min_proto_version(Some(SslVersion::TLS1))` 或
-`min_protocol_version = Some(ProtocolVersion::TLSv1_0)`。这两个版本已被
+set_min_proto_version(Some(SslVersion::TLS1)) 或
+min_protocol_version = Some(ProtocolVersion::TLSv1_0)。这两个版本已被
 RFC 8996 弃用，存在已知的协议弱点和降级风险。
 
 ### 风险类型

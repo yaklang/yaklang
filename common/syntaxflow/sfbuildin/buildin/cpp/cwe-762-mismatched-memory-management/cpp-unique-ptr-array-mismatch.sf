@@ -19,7 +19,7 @@ unsafe-implementation
 数组元素的析构函数不会逐个执行，元素持有的资源泄漏；堆分配器可能因释放大小不匹配而破坏元数据，导致崩溃。
 
 ### 检测方式
-源码模式正则匹配 `unique_ptr<非数组类型> 变量(new T[...])`。使用 `std::unique_ptr<T[]>`、`std::vector<T>` 或 `std::make_unique<T[]>` 的写法不会命中。
+源码模式正则匹配 unique_ptr<非数组类型> 变量(new T[...])。使用 `std::unique_ptr<T[]>`、`std::vector<T>` 或 `std::make_unique<T[]>` 的写法不会命中。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议

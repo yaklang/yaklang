@@ -11,7 +11,7 @@ desc(
 	desc: <<<DESC
 ### 规则说明
 检测到 Qt `QProcess::start`/`startDetached`/`execute` 或 POSIX `exec*` 系列的第一个参数不是
-字符串字面量，以及 `execl("/bin/sh", "sh", "-c", ...)` 中 `-c` 后面的命令不是字符串字面量。
+字符串字面量，以及 execl("/bin/sh", "sh", "-c", ...) 中 `-c` 后面的命令不是字符串字面量。
 这些接口不经过 shell 时仍会执行调用者指定的程序：程序路径来自外部输入，攻击者就能换成任意
 可执行文件；`sh -c` 形式还会重新解释 `;`、`|`、`&&`、反引号和 `$()`。
 
@@ -23,9 +23,9 @@ command-injection
 其他主机。
 
 ### 检测方式
-源码模式正则按调用形态匹配：`QProcess::startDetached(userProgram)`、`execl(userProgram, ...)`
-这类第一个参数不是引号的调用会命中；`QProcess::startDetached("/usr/bin/backup")`、
-`execl("/bin/ls", "ls", "-la", nullptr)`、`execl("/bin/sh", "sh", "-c", "id")` 不会命中。
+源码模式正则按调用形态匹配：QProcess::startDetached(userProgram)、`execl(userProgram, ...)`
+这类第一个参数不是引号的调用会命中；QProcess::startDetached("/usr/bin/backup")、
+execl("/bin/ls", "ls", "-la", nullptr)、execl("/bin/sh", "sh", "-c", "id") 不会命中。
 通过变量调用实例方法（`proc.start(userProgram)`）不在正则覆盖范围内，需要人工审计。命中只
 说明程序名或命令来自变量，仍需确认变量是否可被外部输入控制。
 DESC

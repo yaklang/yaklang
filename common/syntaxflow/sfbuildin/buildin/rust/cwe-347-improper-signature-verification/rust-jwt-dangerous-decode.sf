@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-347"
 	desc: <<<DESC
 ### 规则说明
-检测到 `jsonwebtoken::dangerous::insecure_decode`。该 API 明确不验证 JWT
+检测到 jsonwebtoken::dangerous::insecure_decode。该 API 明确不验证 JWT
 签名，只把 Base64URL 部分反序列化为声明，因此任何持有令牌字符串的人都
 可以修改内容。
 

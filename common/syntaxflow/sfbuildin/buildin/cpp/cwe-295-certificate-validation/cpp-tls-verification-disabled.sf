@@ -11,7 +11,7 @@ desc(
 	desc: <<<DESC
 ### 规则说明
 检测到 libcurl 把 `CURLOPT_SSL_VERIFYPEER` 或 `CURLOPT_SSL_VERIFYHOST` 设为 `0`/`false`，以及
-OpenSSL 调用 `SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, ...)`。这些设置会让客户端接受任意证书
+OpenSSL 调用 SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, ...)。这些设置会让客户端接受任意证书
 和任意主机名，TLS 只剩加密，不再提供身份认证。
 
 ### 风险类型
@@ -40,7 +40,7 @@ curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
 curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/private/company-ca.pem");
 ```
 
-OpenSSL 侧使用 `SSL_VERIFY_PEER`，并通过 `SSL_CTX_set_default_verify_paths` 或
+OpenSSL 侧使用 `SSL_VERIFY_PEER`，并通过 SSL_CTX_set_default_verify_paths 或
 `SSL_CTX_load_verify_locations` 加载可信 CA。测试环境也不要提交关闭校验的代码，应使用专用
 测试 CA。
 SOLUTION

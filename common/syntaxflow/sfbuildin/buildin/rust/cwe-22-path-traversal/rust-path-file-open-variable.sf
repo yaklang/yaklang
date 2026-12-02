@@ -22,7 +22,7 @@ path-traversal
 
 ### 检测方式
 源码模式正则匹配 `File::open` 后直接跟小写标识符的写法。常量路径
-（`File::open("/etc/app/config.toml")`）和全大写常量不会命中。命中只说明
+（File::open("/etc/app/config.toml")）和全大写常量不会命中。命中只说明
 路径在运行时决定，仍需确认它是否来自外部输入，以及是否经过规范化和根目录
 校验。
 DESC

@@ -38,7 +38,7 @@ if (user_input.size() + 1 <= sizeof(buffer)) {
 }
 ```
 
-或使用 `snprintf(buffer, sizeof(buffer), "%s", user_input.c_str())`，并检查返回值是否被截断。
+或使用 snprintf(buffer, sizeof(buffer), "%s", user_input.c_str())，并检查返回值是否被截断。
 SOLUTION
 	reference: <<<REFERENCE
 [CWE-120](https://cwe.mitre.org/data/definitions/120.html)

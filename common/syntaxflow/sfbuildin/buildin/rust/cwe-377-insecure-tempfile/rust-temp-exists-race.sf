@@ -22,14 +22,14 @@ symlink-toctou
 或权限提升。是否可利用取决于路径来源和进程权限。
 
 ### 检测方式
-源码正则匹配 `if ...exists() { ... remove_file/File::create/OpenOptions... }`
+源码正则匹配 if ...exists() { ... remove_file/File::create/OpenOptions... }
 的结构。直接调用 `remove_file` 并处理 `NotFound`，或使用
 `create_new(true)` 的代码不会命中；这是一条审计规则。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
 不要先检查再操作。删除时直接调用 `remove_file` 并忽略 `NotFound`；创建
-时使用 `OpenOptions::new().create_new(true)`；需要目录时使用
+时使用 OpenOptions::new().create_new(true)；需要目录时使用
 `tempfile::tempdir()`，由库保证原子性和权限。
 SOLUTION
 	reference: <<<REFERENCE
