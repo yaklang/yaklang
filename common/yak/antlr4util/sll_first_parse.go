@@ -121,7 +121,10 @@ func ParseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 	diagnosticEnabled := antlrDiagnosticEnabledNow()
 	shouldLogFallback := statsEnabled || diagnosticEnabled
 
-	lexer := newLexer(antlr.NewInputStream(src))
+	lexer := newLexer(antlr.NewZeroCopyInputStream(src))
+	if tfSetter, ok := any(lexer).(interface{ SetTokenFactory(antlr.TokenFactory) }); ok {
+		tfSetter.SetTokenFactory(antlr.NewArenaTokenFactory(256))
+	}
 	tokenStream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
 	if decorateTokenSource != nil {
 		tokenStream.SetTokenSource(decorateTokenSource(lexer))

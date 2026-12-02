@@ -399,32 +399,35 @@ func (v *RuleSyntaxVisitor) VisitAddress(i *parser.AddressContext) (addr *Addres
 		}
 	}
 	addr = &AddressRule{Config: v.Config}
-	if i.Any() != nil {
+	switch {
+	case i.GetAnyTok() != nil:
 		addr.Any = true
-	} else if i.Negative() != nil {
+	case i.GetNeg() != nil:
 		addr.Negative = true
-		addr.SubRules = append(addr.SubRules, v.VisitAddress(i.Address(0).(*parser.AddressContext)))
-	} else {
-		switch true {
-		case i.Ipv4() != nil:
-			addr.IPv4CIDR = strings.Clone(trim(v.ctxTextNoWS(i.Ipv4())))
-		case i.Ipv6() != nil:
-			addr.IPv6CIDR = strings.Clone(trim(v.ctxTextNoWS(i.Ipv6())))
-		case i.Dollar() != nil && i.ID() != nil:
-			addr.Env = strings.Clone(trim(v.tokText(i.ID())))
-		case len(i.AllAddress()) > 0:
-			var subs []*AddressRule
-			for _, r := range i.AllAddress() {
-				if r == nil {
-					continue
-				}
-				subs = append(subs, v.VisitAddress(r.(*parser.AddressContext)))
-			}
-			addr.SubRules = subs
-		default:
-			log.Debugf("unhandled unit: %v", i.GetText())
-			addr.Any = true
+		if sub, _ := i.GetSub().(*parser.AddressContext); sub != nil {
+			addr.SubRules = append(addr.SubRules, v.VisitAddress(sub))
 		}
+	case i.GetV4() != nil:
+		addr.IPv4CIDR = strings.Clone(trim(v.ctxTextNoWS(i.GetV4())))
+	case i.GetV6() != nil:
+		addr.IPv6CIDR = strings.Clone(trim(v.ctxTextNoWS(i.GetV6())))
+	case i.GetDollar() != nil && i.GetEnv() != nil:
+		addr.Env = strings.Clone(trim(v.tokenSpan(i.GetEnv())))
+	case len(i.GetItems()) > 0:
+		items := i.GetItems()
+		subs := make([]*AddressRule, 0, len(items))
+		for _, r := range items {
+			if r == nil {
+				continue
+			}
+			subs = append(subs, v.VisitAddress(r.(*parser.AddressContext)))
+		}
+		addr.SubRules = subs
+	default:
+		if v != nil && v.CharStream != nil && i.GetStart() != nil && i.GetStop() != nil {
+			log.Debugf("unhandled unit: %v", v.CharStream.GetText(i.GetStart().GetStart(), i.GetStop().GetStop()))
+		}
+		addr.Any = true
 	}
 	addr.Prepare()
 	if v != nil && cacheKey != "" {

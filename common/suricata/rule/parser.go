@@ -3,9 +3,10 @@ package rule
 import (
 	"errors"
 	"fmt"
-	"reflect"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/antlr/v4"
 	config2 "github.com/yaklang/yaklang/common/suricata/config"
@@ -18,6 +19,8 @@ const parseBatchMaxBytes = 128 << 10
 var emptyANTLRInputStream = antlr.NewInputStream("")
 
 type suricataParserRunner struct {
+	asciiInput  *antlr.ASCIIInputStream
+	tokenArena  *antlr.ArenaTokenFactory
 	lexer       *rule.SuricataRuleLexer
 	tokenStream *antlr.CommonTokenStream
 	parser      *rule.SuricataRuleParser
@@ -27,10 +30,15 @@ type suricataParserRunner struct {
 
 var suricataParserRunnerPool = sync.Pool{
 	New: func() any {
+		arena := antlr.NewArenaTokenFactory(2048)
 		lexer := rule.NewSuricataRuleLexer(emptyANTLRInputStream)
+		lexer.SetTokenFactory(arena)
 		ts := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
 		p := rule.NewSuricataRuleParser(ts)
+		p.BuildParseTrees = false
 		return &suricataParserRunner{
+			asciiInput:  antlr.NewASCIIInputStream(""),
+			tokenArena:  arena,
 			lexer:       lexer,
 			tokenStream: ts,
 			parser:      p,
@@ -51,8 +59,11 @@ func releaseSuricataParserRunner(r *suricataParserRunner) {
 	r.lexer.RemoveErrorListeners()
 	r.parser.RemoveErrorListeners()
 	r.lexer.SetInputStream(emptyANTLRInputStream)
+	r.asciiInput.ResetString("")
 	r.tokenStream.SetTokenSource(r.lexer)
 	r.parser.SetInputStream(r.tokenStream)
+	r.parser.BuildParseTrees = false
+	r.tokenArena.Reset()
 	suricataParserRunnerPool.Put(r)
 }
 
@@ -88,6 +99,99 @@ func ParseWithDiagnostics(data string, envs ...string) (rules []*Rule, diagnosti
 	return parseRules(data, false, envs...)
 }
 
+type ruleBatchSpec struct {
+	chunk        string
+	startLine    int
+	activeLines  int
+	ascii        bool
+	needsRewrite bool
+}
+
+type ruleBatchResult struct {
+	rules       []*Rule
+	malformed   []error
+	visitorErrs []error
+	syntaxErr   error
+	fatalErr    error
+}
+
+type lexErrorFlagListener struct {
+	*antlr.DefaultErrorListener
+	sawError bool
+}
+
+func (l *lexErrorFlagListener) SyntaxError(_ antlr.Recognizer, _ interface{}, _, _ int, _ string, _ antlr.RecognitionException) {
+	l.sawError = true
+}
+
+func parseBatchChunk(
+	runner *suricataParserRunner,
+	visitor *RuleSyntaxVisitor,
+	spec ruleBatchSpec,
+	strict bool,
+) ruleBatchResult {
+	chunk := spec.chunk
+	var origLines map[int]string
+	var malformed []error
+	chunkActive := true
+	if spec.needsRewrite {
+		chunk, origLines, chunkActive, malformed = rewriteRuleBatch(
+			chunk, spec.startLine, nil,
+		)
+	}
+	if !chunkActive {
+		return ruleBatchResult{malformed: malformed}
+	}
+
+	ctx, charStream, errListener := parseChunkWithSLLFirst(runner, chunk, spec.ascii)
+	defer runner.tokenArena.Reset()
+	if ctx == nil {
+		return ruleBatchResult{
+			malformed: malformed,
+			fatalErr:  errors.New("suricata parser returned no rule context"),
+		}
+	}
+	if strict && len(errListener.GetErrors()) > 0 {
+		return ruleBatchResult{
+			malformed: malformed,
+			fatalErr:  errListener.Error(),
+		}
+	}
+	syntaxErr := errListener.Error()
+
+	est := spec.activeLines
+	if est < 1 {
+		est = 1
+	}
+	visitor.CompileRaw = chunk
+	visitor.ChunkASCII = spec.ascii
+	visitor.CharStream = charStream
+	visitor.Tokens = runner.tokenStream.GetAllTokens()
+	visitor.OrigLines = origLines
+	visitor.Rules = make([]*Rule, 0, est)
+	visitor.Errors = nil
+	visitor.VisitRules(ctx)
+
+	rulesOut := visitor.Rules
+	for _, parsed := range rulesOut {
+		ParseRuleMetadata(parsed)
+	}
+	visitorErrs := visitor.Errors
+	visitor.CompileRaw = ""
+	visitor.CharStream = nil
+	visitor.Tokens = nil
+	visitor.OrigLines = nil
+	visitor.Rules = nil
+	visitor.Errors = nil
+
+	return ruleBatchResult{
+		rules:       rulesOut,
+		malformed:   malformed,
+		visitorErrs: visitorErrs,
+		syntaxErr:   syntaxErr,
+	}
+}
+
 func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, error) {
 	config := config2.DefaultConfig
 	var envErrors []error
@@ -110,17 +214,10 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 		}
 	}
 
-	visitor := &RuleSyntaxVisitor{Config: config}
+	var batches []ruleBatchSpec
 	if len(data) > 4096 {
-		est := min(65536, max(16, len(data)/512))
-		visitor.Rules = make([]*Rule, 0, est)
+		batches = make([]ruleBatchSpec, 0, max(2, len(data)/parseBatchMaxBytes+1))
 	}
-
-	runner := acquireSuricataParserRunner()
-	defer releaseSuricataParserRunner(runner)
-
-	var malformedRules []error
-	var syntaxErrors []error
 	hasActiveContent := false
 
 	cursor := 0
@@ -132,6 +229,7 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 		batchASCII := true
 		needsRewrite := false
 		batchLines := 0
+		activeLines := 0
 
 		for cursor < len(data) {
 			nl := strings.IndexByte(data[cursor:], '\n')
@@ -157,6 +255,7 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 			cursor = nextCursor
 			lineNum++
 			batchLines++
+			activeLines++
 			batchActive = true
 			hasActiveContent = true
 
@@ -177,62 +276,116 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 		if !batchActive {
 			continue
 		}
+		batches = append(batches, ruleBatchSpec{
+			chunk:        data[batchStart:cursor],
+			startLine:    batchStartLine,
+			activeLines:  activeLines,
+			ascii:        batchASCII,
+			needsRewrite: needsRewrite,
+		})
+	}
 
-		chunk := data[batchStart:cursor]
-		var origLines map[int]string
-		chunkActive := true
-		if needsRewrite {
-			chunk, origLines, chunkActive, malformedRules = rewriteRuleBatch(
-				chunk, batchStartLine, malformedRules,
-			)
-		}
-		if !chunkActive {
-			continue
-		}
+	var allRules []*Rule
+	var malformedRules []error
+	var visitorErrors []error
+	var syntaxErrors []error
 
-		ctx, input, errListener := parseChunkWithSLLFirst(runner, chunk)
-		if ctx == nil {
-			return nil, nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
+	maxProcs := runtime.GOMAXPROCS(0)
+	if len(batches) <= 1 || maxProcs <= 1 {
+		runner := acquireSuricataParserRunner()
+		defer releaseSuricataParserRunner(runner)
+		visitor := &RuleSyntaxVisitor{Config: config}
+		if len(batches) == 1 {
+			res := parseBatchChunk(runner, visitor, batches[0], strict)
+			if res.fatalErr != nil {
+				return nil, nil, errors.Join(append(envErrors, res.fatalErr)...)
+			}
+			allRules = res.rules
+			malformedRules = res.malformed
+			visitorErrors = res.visitorErrs
+			if res.syntaxErr != nil {
+				syntaxErrors = append(syntaxErrors, res.syntaxErr)
+			}
+		} else {
+			totalActive := 0
+			for _, b := range batches {
+				totalActive += b.activeLines
+			}
+			allRules = make([]*Rule, 0, totalActive)
+			for _, b := range batches {
+				res := parseBatchChunk(runner, visitor, b, strict)
+				if res.fatalErr != nil {
+					return nil, nil, errors.Join(append(envErrors, res.fatalErr)...)
+				}
+				allRules = append(allRules, res.rules...)
+				malformedRules = append(malformedRules, res.malformed...)
+				visitorErrors = append(visitorErrors, res.visitorErrs...)
+				if res.syntaxErr != nil {
+					syntaxErrors = append(syntaxErrors, res.syntaxErr)
+				}
+			}
 		}
-		if strict && len(errListener.GetErrors()) > 0 {
-			return nil, nil, errors.Join(append(envErrors, errListener.Error())...)
+	} else {
+		workers := maxProcs
+		if workers > len(batches) {
+			workers = len(batches)
 		}
-		if syntaxErr := errListener.Error(); syntaxErr != nil {
-			syntaxErrors = append(syntaxErrors, syntaxErr)
+		results := make([]ruleBatchResult, len(batches))
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				runner := acquireSuricataParserRunner()
+				defer releaseSuricataParserRunner(runner)
+				visitor := &RuleSyntaxVisitor{Config: config}
+				for {
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(batches) {
+						return
+					}
+					results[idx] = parseBatchChunk(runner, visitor, batches[idx], strict)
+				}
+			}()
 		}
+		wg.Wait()
 
-		prevLen := len(visitor.Rules)
-		visitor.CompileRaw = chunk
-		visitor.ChunkASCII = batchASCII
-		visitor.Input = input
-		visitor.OrigLines = origLines
-		visitor.VisitRules(ctx)
-		for _, parsed := range visitor.Rules[prevLen:] {
-			ParseRuleMetadata(parsed)
+		totalRules := 0
+		for i := range results {
+			if results[i].fatalErr != nil {
+				return nil, nil, errors.Join(append(envErrors, results[i].fatalErr)...)
+			}
+			totalRules += len(results[i].rules)
+		}
+		allRules = make([]*Rule, 0, totalRules)
+		for i := range results {
+			allRules = append(allRules, results[i].rules...)
+			malformedRules = append(malformedRules, results[i].malformed...)
+			visitorErrors = append(visitorErrors, results[i].visitorErrs...)
+			if results[i].syntaxErr != nil {
+				syntaxErrors = append(syntaxErrors, results[i].syntaxErr)
+			}
 		}
 	}
 
-	visitor.CompileRaw = ""
-	visitor.Input = nil
-	visitor.OrigLines = nil
-
-	diagnostics := make([]error, 0, len(malformedRules)+len(visitor.Errors)+len(syntaxErrors))
+	diagnostics := make([]error, 0, len(malformedRules)+len(visitorErrors)+len(syntaxErrors))
 	diagnostics = append(diagnostics, malformedRules...)
-	diagnostics = append(diagnostics, visitor.Errors...)
+	diagnostics = append(diagnostics, visitorErrors...)
 	diagnostics = append(diagnostics, syntaxErrors...)
 
 	parseErrors := envErrors
-	if strict || len(visitor.Rules) == 0 {
+	if strict || len(allRules) == 0 {
 		parseErrors = append(parseErrors, diagnostics...)
 	}
-	if len(visitor.Rules) == 0 && len(parseErrors) == 0 {
+	if len(allRules) == 0 && len(parseErrors) == 0 {
 		if !hasActiveContent {
 			// Comment-only or whitespace-only inputs are valid empty rule sets.
 			return nil, nil, nil
 		}
 		parseErrors = append(parseErrors, errors.New("no valid suricata rules found"))
 	}
-	return visitor.Rules, diagnostics, errors.Join(parseErrors...)
+	return allRules, diagnostics, errors.Join(parseErrors...)
 }
 
 func rewriteRuleBatch(rawBatch string, startLine int, malformed []error) (string, map[int]string, bool, []error) {
@@ -283,25 +436,23 @@ func rewriteRuleBatch(rawBatch string, startLine int, malformed []error) (string
 	return buf.String(), origLines, active, malformed
 }
 
-func parseChunkWithSLLFirst(runner *suricataParserRunner, chunk string) (*rule.RulesContext, *antlr.InputStream, *antlr4util.ErrorListener) {
-	input := antlr.NewInputStream(chunk)
+func parseChunkWithSLLFirst(runner *suricataParserRunner, chunk string, ascii bool) (*rule.RulesContext, antlr.CharStream, *antlr4util.ErrorListener) {
+	var charStream antlr.CharStream
+	if ascii {
+		runner.asciiInput.ResetString(chunk)
+		charStream = runner.asciiInput
+	} else {
+		charStream = antlr.NewInputStream(chunk)
+	}
 
-	runMode := func(mode int, errHandler antlr.ErrorStrategy) (*rule.RulesContext, *antlr4util.ErrorListener, bool) {
-		errListener := antlr4util.NewErrorListener()
-		runner.lexer.RemoveErrorListeners()
-		runner.lexer.AddErrorListener(errListener)
-		runner.lexer.SetInputStream(input)
-		runner.tokenStream.SetTokenSource(runner.lexer)
+	execParser := func(mode int, errHandler antlr.ErrorStrategy) (*rule.RulesContext, bool) {
+		runner.parser.BuildParseTrees = false
 		runner.parser.SetErrorHandler(errHandler)
 		runner.parser.SetError(nil)
 		runner.parser.SetInputStream(runner.tokenStream)
-		runner.parser.RemoveErrorListeners()
-		runner.parser.AddErrorListener(errListener)
-
 		if interp := runner.parser.GetInterpreter(); interp != nil {
 			interp.SetPredictionMode(mode)
 		}
-
 		var ctx *rule.RulesContext
 		cancelled := false
 		func() {
@@ -318,22 +469,51 @@ func parseChunkWithSLLFirst(runner *suricataParserRunner, chunk string) (*rule.R
 					panic(r)
 				}
 			}()
-			parsed, ok := runner.parser.Rules().(*rule.RulesContext)
-			if ok {
+			if parsed, ok := runner.parser.Rules().(*rule.RulesContext); ok {
 				ctx = parsed
 			}
 		}()
-		return ctx, errListener, cancelled
+		return ctx, cancelled
 	}
 
-	ctx, errListener, cancelled := runMode(antlr.PredictionModeSLL, runner.bail)
-	if !cancelled && len(errListener.GetErrors()) == 0 {
-		return ctx, input, errListener
+	// Stage 1: SLL + BailErrorStrategy with reusable token arena & ASCII stream.
+	lexFlag := lexErrorFlagListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	parseErrListener := antlr4util.NewErrorListener()
+	runner.lexer.RemoveErrorListeners()
+	runner.lexer.AddErrorListener(&lexFlag)
+	runner.lexer.SetInputStream(charStream)
+	runner.tokenStream.SetTokenSource(runner.lexer)
+	runner.parser.RemoveErrorListeners()
+	runner.parser.AddErrorListener(parseErrListener)
+
+	ctx, cancelled := execParser(antlr.PredictionModeSLL, runner.bail)
+	if !cancelled && !lexFlag.sawError && len(parseErrListener.GetErrors()) == 0 {
+		return ctx, charStream, parseErrListener
 	}
 
-	input.Seek(0)
-	ctx, errListener, _ = runMode(antlr.PredictionModeLL, runner.defErr)
-	return ctx, input, errListener
+	// Stage 2: LL + DefaultErrorStrategy recovery.
+	errListener := antlr4util.NewErrorListener()
+	runner.lexer.RemoveErrorListeners()
+	runner.lexer.AddErrorListener(errListener)
+	runner.parser.RemoveErrorListeners()
+	runner.parser.AddErrorListener(errListener)
+
+	if !lexFlag.sawError {
+		// All tokens lexed so far had no lexer errors; finish lexing the rest
+		// of the chunk and rewind the token stream without re-lexing the prefix.
+		runner.tokenStream.Fill()
+		runner.tokenStream.Seek(0)
+	} else {
+		// Lexer saw an invalid token in SLL; rewind char stream and re-lex so
+		// errListener collects both lexer and parser errors in order.
+		runner.tokenArena.Reset()
+		charStream.Seek(0)
+		runner.lexer.SetInputStream(charStream)
+		runner.tokenStream.SetTokenSource(runner.lexer)
+	}
+
+	ctx, _ = execParser(antlr.PredictionModeLL, runner.defErr)
+	return ctx, charStream, errListener
 }
 
 func trimLineSpace(s string) string {
@@ -531,60 +711,119 @@ func hasBalancedRuleQuotes(line string) bool {
 	return quotes%2 == 0
 }
 
-var (
-	ruleJSONFieldOnce  sync.Once
-	ruleJSONFieldIndex map[string]int
-)
-
-func getRuleJSONFieldIndex() map[string]int {
-	ruleJSONFieldOnce.Do(func() {
-		t := reflect.TypeOf(Rule{})
-		idxMap := make(map[string]int, t.NumField())
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			if f.Type.Kind() != reflect.String {
-				continue
-			}
-			if tag := f.Tag.Get("json"); tag != "" {
-				idxMap[tag] = i
-			}
-		}
-		ruleJSONFieldIndex = idxMap
-	})
-	return ruleJSONFieldIndex
+var commonMetadataValues = map[string]string{
+	"Perimeter":                  "Perimeter",
+	"Client_Endpoint":            "Client_Endpoint",
+	"Server_Endpoint":            "Server_Endpoint",
+	"Web_Client":                 "Web_Client",
+	"Web_Server":                 "Web_Server",
+	"Web_Browsers":               "Web_Browsers",
+	"Major":                      "Major",
+	"Minor":                      "Minor",
+	"Informational":              "Informational",
+	"Critical":                   "Critical",
+	"Low":                        "Low",
+	"Medium":                     "Medium",
+	"High":                       "High",
+	"Standard":                   "Standard",
+	"Command_and_Control":        "Command_and_Control",
+	"Command_And_Control":        "Command_And_Control",
+	"Initial_Access":             "Initial_Access",
+	"Execution":                  "Execution",
+	"CURRENT_EVENTS":             "CURRENT_EVENTS",
+	"MALWARE":                    "MALWARE",
+	"PHISHING":                   "PHISHING",
+	"HUNTING":                    "HUNTING",
+	"INFO":                       "INFO",
+	"EXPLOIT":                    "EXPLOIT",
+	"ADWARE_PUP":                 "ADWARE_PUP",
+	"COINMINER":                  "COINMINER",
+	"USER_AGENTS":                "USER_AGENTS",
+	"Windows":                    "Windows",
+	"Windows_XP_Vista_7_8_10_Server_32_64_Bit": "Windows_XP_Vista_7_8_10_Server_32_64_Bit",
+	"All": "All",
 }
 
-func ParseRuleMetadata(rule *Rule) {
-	defer func() {
-		if recover() != nil {
-			return
-		}
-	}()
-	if rule == nil || len(rule.Metadata) == 0 {
+func internMetadataValue(v string) string {
+	if s, ok := commonMetadataValues[v]; ok {
+		return s
+	}
+	return strings.Clone(v)
+}
+
+func ParseRuleMetadata(r *Rule) {
+	if r == nil || len(r.Metadata) == 0 {
 		return
 	}
-	fieldMap := getRuleJSONFieldIndex()
-	var rv reflect.Value
-	for _, meta := range rule.Metadata {
-		for _, item := range strings.Split(meta, ",") {
-			trimmed := strings.TrimSpace(item)
+	for _, meta := range r.Metadata {
+		rem := meta
+		for {
+			item, next, hasComma := strings.Cut(rem, ",")
+			trimmed := trimLineSpace(item)
 			sp := strings.IndexByte(trimmed, ' ')
-			if sp <= 0 || sp == len(trimmed)-1 || strings.IndexByte(trimmed[sp+1:], ' ') >= 0 {
-				continue
+			if sp > 0 && sp < len(trimmed)-1 && strings.IndexByte(trimmed[sp+1:], ' ') < 0 {
+				key, val := trimmed[:sp], trimmed[sp+1:]
+				switch key {
+				case "raw":
+					r.Raw = strings.Clone(val)
+				case "message":
+					r.Message = strings.Clone(val)
+				case "message_chinese":
+					r.MessageChinese = strings.Clone(val)
+				case "action":
+					r.Action = internRuleAction(val)
+				case "protocol":
+					r.Protocol = internRuleProtocol(val)
+				case "direction":
+					r.Direction = strings.Clone(val)
+				case "update_at":
+					r.RuleUpdatedAt = strings.Clone(val)
+				case "created_at":
+					if strings.IndexByte(val, '_') >= 0 {
+						r.RuleCreatedAt = strings.ReplaceAll(val, "_", "-")
+					} else {
+						r.RuleCreatedAt = strings.Clone(val)
+					}
+				case "deployment":
+					r.Deployment = internMetadataValue(val)
+				case "signature_severity":
+					r.SignatureSeverity = internMetadataValue(val)
+				case "attack_target":
+					r.AttackTarget = internMetadataValue(val)
+				case "former_category":
+					r.FormerCategory = internMetadataValue(val)
+				case "affected_product":
+					r.AffectedProduct = internMetadataValue(val)
+				case "tag":
+					r.Tag = internMetadataValue(val)
+				case "performance_impact":
+					r.PerformanceImpact = internMetadataValue(val)
+				case "malware_family":
+					r.MalwareFamily = internMetadataValue(val)
+				case "mitre_technique_id":
+					r.MitreTechniqueID = internMetadataValue(val)
+				case "mitre_tactic_id":
+					r.MitreTacticID = internMetadataValue(val)
+				case "mitre_technique_name":
+					r.MitreTechniqueName = internMetadataValue(val)
+				case "mitre_tactic_name":
+					r.MitreTacticName = internMetadataValue(val)
+				case "confidence":
+					r.Confidence = internMetadataValue(val)
+				case "reviewed_at":
+					if strings.IndexByte(val, '_') >= 0 {
+						r.ReviewedAt = strings.ReplaceAll(val, "_", "-")
+					} else {
+						r.ReviewedAt = strings.Clone(val)
+					}
+				case "cve":
+					r.CVE = strings.Clone(val)
+				}
 			}
-			key, val := trimmed[:sp], trimmed[sp+1:]
-			fieldIdx, ok := fieldMap[key]
-			if !ok {
-				continue
+			if !hasComma {
+				break
 			}
-			switch key {
-			case "CVE", "updated_at", "created_at", "reviewed_at":
-				val = strings.ReplaceAll(val, "_", "-")
-			}
-			if !rv.IsValid() {
-				rv = reflect.ValueOf(rule).Elem()
-			}
-			rv.Field(fieldIdx).SetString(strings.Clone(val))
+			rem = next
 		}
 	}
 }

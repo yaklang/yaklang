@@ -335,26 +335,32 @@ func (v *RuleSyntaxVisitor) VisitPortRule(i *parser.PortContext) *PortRule {
 	}
 	r := &PortRule{Config: v.Config}
 	switch {
-	case i.Any() != nil:
+	case i.GetAnyTok() != nil:
 		r.Any = true
-	case i.Dollar() != nil && i.ID() != nil:
-		r.Env = strings.Clone(trim(v.tokText(i.ID())))
-	case i.Negative() != nil:
+	case i.GetDollar() != nil && i.GetEnv() != nil:
+		r.Env = strings.Clone(trim(v.tokenSpan(i.GetEnv())))
+	case i.GetNeg() != nil:
 		r.Negative = true
-		r.Rules = append(r.Rules, v.VisitPortRule(i.Port(0).(*parser.PortContext)))
-	case i.Colon() == nil && len(i.AllINT()) == 1 && i.INT(0) != nil:
-		port := atoi(strings.TrimSpace(v.tokText(i.INT(0))))
+		if sub, _ := i.GetSub().(*parser.PortContext); sub != nil {
+			r.Rules = append(r.Rules, v.VisitPortRule(sub))
+		}
+	case i.GetColon() == nil && i.GetP1() != nil && i.GetP2() == nil:
+		port := atoi(trim(v.tokenSpan(i.GetP1())))
 		if port >= 0 && port <= 65535 {
 			u := uint16(port)
 			r.portRanges = []portRange{{min: u, max: u}}
 		}
-	case i.Colon() != nil:
+	case i.GetColon() != nil:
 		if pr, ok := parsePortRangeExpr(v.ctxTextNoWS(i)); ok {
 			r.portRanges = []portRange{pr}
 		}
 	default:
-		var rules []*PortRule
-		for _, subRule := range i.AllPort() {
+		items := i.GetItems()
+		rules := make([]*PortRule, 0, len(items))
+		for _, subRule := range items {
+			if subRule == nil {
+				continue
+			}
 			rules = append(rules, v.VisitPortRule(subRule.(*parser.PortContext)))
 		}
 		r.Rules = rules

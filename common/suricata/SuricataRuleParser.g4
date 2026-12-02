@@ -4,17 +4,17 @@ options {
     tokenVocab=SuricataRuleLexer;
 }
 
-rules : rule* EOF;
-rule : act=ID proto=ID srcAddr=address srcPort=port ('->' | '<>' | '=>') dstAddr=address dstPort=port params;
+rules : r+=rule* EOF;
+rule : act=ID proto=ID srcAddr=address srcPort=port dir=('->' | '<>' | '=>') dstAddr=address dstPort=port prm=params;
 
 /* parse address */
 address
-    : 'any'
-    | Dollar ID
-    | ipv4
-    | ipv6
-    | '[' address (Comma address)* ']'
-    | Negative address
+    : anyTok='any'
+    | dollar=Dollar env=ID
+    | v4=ipv4
+    | v6=ipv6
+    | '[' items+=address (Comma items+=address)* ']'
+    | neg=Negative sub=address
     ;
 ipv4: INT '.' INT '.' INT '.' INT ('/' INT)? ;
 
@@ -38,20 +38,18 @@ ipv6block
 
 /* ports */
 port
-    : 'any'
-    | Dollar ID
-    | INT (Colon INT?)?
-    | Colon INT
-    | '[' port (Comma port)* ']'
-    | Negative port
+    : anyTok='any'
+    | dollar=Dollar env=ID
+    | p1=INT (colon=Colon p2=INT?)?
+    | colon=Colon p2=INT
+    | '[' items+=port (Comma items+=port)* ']'
+    | neg=Negative sub=port
     ;
 
 /* rules configuration */
-params: ParamStart param ( ParamSep param? )* ParamEnd;
-param
-    : ParamCommonString ( ParamColon setting )?
-    ;
-setting
-    : QuotedString
-    | NonQuotedString QuotedString?
+params
+    : ParamStart
+      ParamCommonString ( ParamColon ( QuotedString | NonQuotedString QuotedString? ) )?
+      ( ParamSep ( ParamCommonString ( ParamColon ( QuotedString | NonQuotedString QuotedString? ) )? )? )*
+      ParamEnd
     ;
