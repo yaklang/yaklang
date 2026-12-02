@@ -44,7 +44,7 @@ DESC
 error_reporting(0); // 完全关闭错误报告显示
 ini_set('display_errors', 0);
 // 或者只记录错误到日志文件
-ini_reporting(E_ALL);
+error_reporting(E_ALL);
 ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 ini_set('error_log', '/path/to/your/error.log');
@@ -105,7 +105,7 @@ alert $sink for {
 error_reporting(0); // 完全关闭错误报告显示
 ini_set('display_errors', 0);
 // 或者只记录错误到日志文件
-ini_reporting(E_ALL);
+error_reporting(E_ALL);
 ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 ini_set('error_log', '/path/to/your/error.log');

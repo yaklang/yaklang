@@ -220,6 +220,9 @@ int verify_file_magic(const char *filename, const unsigned char *content, size_t
 #### 3. 安全的文件名处理
 生成安全的文件名并防止路径遍历。
 ```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <sys/stat.h>
 

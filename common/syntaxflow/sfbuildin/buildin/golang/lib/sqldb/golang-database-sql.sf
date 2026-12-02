@@ -57,6 +57,7 @@ DESC
 ```go
 package main
 import (
+"fmt"
 "database/sql"
 "log"
 _ "github.com/mattn/go-sqlite3" // SQLite 驱动
@@ -130,6 +131,7 @@ alert $output for {
 ```go
 package main
 import (
+"fmt"
 "database/sql"
 "log"
 _ "github.com/mattn/go-sqlite3" // SQLite 驱动

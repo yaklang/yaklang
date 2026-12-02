@@ -143,6 +143,7 @@ int main() {
 #### 2. 输入长度限制
 对用户输入实施严格的长度限制，确保不会超过目标缓冲区大小。
 ```c
+#include <string.h>
 #include <stdio.h>
 #define MAX_INPUT 64
 void safe_input() {
