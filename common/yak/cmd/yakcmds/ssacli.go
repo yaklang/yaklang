@@ -1440,6 +1440,66 @@ Use --severity and --rule to filter output.`,
 	},
 }
 
+// NormalizeAllLanguageFlag fills in the default kind when --all-language is
+// used without a value.
+//
+// The flag takes an optional value, and flag parsing rejects a bare string flag
+// with "flag needs an argument". Rewriting the bare form to
+// --all-language=source keeps both "--all-language" and "--all-language all"
+// valid, and keeps the flags after a bare form parseable: flag parsing stops at
+// the first bare word, so a value left in place would swallow them.
+func NormalizeAllLanguageFlag(args []string) []string {
+	if !isCodeScanInvocation(args) {
+		return args
+	}
+	out := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg != "--all-language" && arg != "-all-language" {
+			out = append(out, arg)
+			continue
+		}
+		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			out = append(out, arg) // the value follows
+			continue
+		}
+		out = append(out, arg+"=source")
+	}
+	return out
+}
+
+// isCodeScanInvocation reports whether the command line runs code-scan (or one
+// of its aliases). Only that command defines --all-language, so every other
+// invocation (including a script and its own arguments) is left untouched.
+func isCodeScanInvocation(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "code-scan", "codescan", "sfscan":
+			return true
+		}
+	}
+	return false
+}
+
+// parseLanguageKind reads the optional value of --all-language: an omitted flag
+// keeps the historical single-language run, "source" compiles every source
+// language, "all" adds the binary frontends, and "binary" compiles only those.
+func parseLanguageKind(c *cli.Context) (ssaapi.LanguageKind, error) {
+	if !c.IsSet("all-language") {
+		return "", nil
+	}
+	switch strings.ToLower(strings.TrimSpace(c.String("all-language"))) {
+	case "", "source":
+		return ssaapi.LanguageKindSource, nil
+	case "all":
+		return ssaapi.LanguageKindAll, nil
+	case "binary":
+		return ssaapi.LanguageKindBinary, nil
+	default:
+		return "", utils.Errorf("unknown --all-language value %q (use all or binary)", c.String("all-language"))
+	}
+}
+
 var ssaCodeScan = &cli.Command{
 	Name:      "code-scan",
 	Aliases:   []string{"codescan,sfscan"},
@@ -1449,7 +1509,8 @@ var ssaCodeScan = &cli.Command{
 code-scan is scan-only: both --target and --program run source, struct, and ssa.
 --target inspects live local files, compiles (struct at compile time), reloads IR, then SSA.
 --program does not compile: source from IrSource, struct inside one application/library, then SSA.
-Exports structured report (sarif/irify).`,
+Exports structured report (sarif/irify).
+Frontends default to source languages only. --all-language all also compiles binaries (native executables via reify, jar/war/ear via Java decompile); --all-language binary compiles only binaries.`,
 	Flags: []cli.Flag{
 		// Input {{{
 		// config file (when specified, use config-scan mode)
@@ -1472,9 +1533,10 @@ Exports structured report (sarif/irify).`,
 			Name:  "language,l",
 			Usage: "source language (auto-detect when omitted)",
 		},
-		cli.BoolFlag{
+		cli.StringFlag{
 			Name:  "all-language",
-			Usage: "compile every supported language once and scan each program; mutually exclusive with --language/-l",
+			Value: "",
+			Usage: "compile every supported language once and scan each program; optional value: all (source languages and binaries: native executables, jar/war/ear) or binary (binaries only); omitted means source; mutually exclusive with --language/-l",
 		},
 
 		cli.BoolFlag{
@@ -1577,8 +1639,12 @@ Exports structured report (sarif/irify).`,
 		},
 	},
 	Action: func(c *cli.Context) (e error) {
-		if c.Bool("all-language") && c.IsSet("language") {
+		if c.IsSet("all-language") && c.IsSet("language") {
 			return utils.Error("--all-language and --language/-l are mutually exclusive")
+		}
+		languageKind, err := parseLanguageKind(c)
+		if err != nil {
+			return err
 		}
 		defer func() {
 			log.Infof("code scan done")
@@ -1632,7 +1698,6 @@ Exports structured report (sarif/irify).`,
 		}
 		// Parse configuration
 		var config *ssaCliConfig
-		var err error
 		if useConfigMode {
 			config, err = parseConfigFileWithCliFlagOverride(c)
 		} else {
@@ -1646,8 +1711,8 @@ Exports structured report (sarif/irify).`,
 		// Ensure the file is closed after we're done
 		defer config.DeferFunc()
 		logCompileStageMessage("code-scan", config)
-		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q",
-			useConfigMode, config.Format, config.GetOutputFile(),
+		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q all-language=%v language-kind=%q",
+			useConfigMode, config.Format, config.GetOutputFile(), c.IsSet("all-language"), languageKind,
 		)
 
 		log.Infof("================= get or parse rule ================")
@@ -1701,11 +1766,7 @@ Exports structured report (sarif/irify).`,
 			modes = []string{syntaxflow_scan.SourceMode, syntaxflow_scan.StructMode, syntaxflow_scan.SSAMode}
 		}
 		scanOpt = append(scanOpt, syntaxflow_scan.WithMode(modes...))
-		allLanguageKind := ssaapi.LanguageKind("")
-		if c.Bool("all-language") {
-			allLanguageKind = ssaapi.LanguageKindSource
-		}
-		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(allLanguageKind))
+		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(languageKind))
 
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
