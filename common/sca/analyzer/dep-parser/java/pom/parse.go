@@ -699,5 +699,40 @@ func parsePom(r io.Reader) (*pomXML, error) {
 	if err := xmlrecord.Decode(types.ContextOf(r), r, parsed); err != nil {
 		return nil, fmt.Errorf("xml decode error: %w", err)
 	}
+	// Apply default-profile version overrides to direct dependencies before
+	// dependency management and property interpolation consume the model.
+	var index map[[4]string]int
+	for _, profile := range parsed.Profiles {
+		if !profile.ActiveByDefault || len(profile.Dependencies.Dependency) == 0 {
+			continue
+		}
+		if index == nil {
+			index = make(map[[4]string]int, len(parsed.Dependencies.Dependency))
+			for i, dep := range parsed.Dependencies.Dependency {
+				index[dependencyKey(dep)] = i
+			}
+		}
+		for _, override := range profile.Dependencies.Dependency {
+			key := dependencyKey(override)
+			if i, ok := index[key]; ok {
+				if override.Version != "" {
+					current := &parsed.Dependencies.Dependency[i]
+					current.Version = override.Version
+					current.StartLine, current.EndLine = override.StartLine, override.EndLine
+				}
+			} else {
+				index[key] = len(parsed.Dependencies.Dependency)
+				parsed.Dependencies.Dependency = append(parsed.Dependencies.Dependency, override)
+			}
+		}
+	}
 	return parsed, nil
+}
+
+func dependencyKey(d pomDependency) [4]string {
+	typ := d.Type
+	if typ == "" {
+		typ = "jar"
+	}
+	return [4]string{d.GroupID, d.ArtifactID, typ, d.Classifier}
 }
