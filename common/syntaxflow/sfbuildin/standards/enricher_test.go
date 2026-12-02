@@ -80,7 +80,7 @@ func TestEnrichGroupNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			groups := enricher.EnrichGroupNames(tt.ruleName, tt.filePath, tt.cwes)
-			
+
 			// 检查预期的分组是否都存在
 			for _, expected := range tt.expectGroups {
 				assert.Contains(t, groups, expected, "Expected group %s not found", expected)
@@ -145,6 +145,7 @@ func TestFormatCWENumber(t *testing.T) {
 	}{
 		{"CWE-89", "CWE-89"},
 		{"cwe-89", "CWE-89"},
+		{"CWE-079", "CWE-79"},
 		{"89", "CWE-89"},
 		{"  CWE-89  ", "CWE-89"},
 		{"", ""},
@@ -164,6 +165,9 @@ func TestMatchPathPattern(t *testing.T) {
 		pattern  string
 		expected bool
 	}{
+		{"buildin/csharp/cwe-327-risky-algorithm/rule.sf", "**/go/**", false},
+		{"go/example.sf", "**/go/**", true},
+		{"buildin/example-code-style/check.sf", "**/*-code-style/**", true},
 		{
 			path:     "buildin/java/cwe-89-sql/rule.sf",
 			pattern:  "**/java/**",
