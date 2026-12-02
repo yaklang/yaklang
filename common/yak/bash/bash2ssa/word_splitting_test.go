@@ -30,6 +30,12 @@ func TestBashWordSplitting(t *testing.T) {
 		require.Equal(t, 1, countSplitMarks(t, "exec --prefix=$dir\n", "param-fields"))
 	})
 
+	t.Run("constant parameters", func(t *testing.T) {
+		require.Equal(t, 1, countSplitMarks(t, "name='two words'\nprintf '%s' $name\n", "param-fields"))
+		require.Zero(t, countSplitMarks(t, "name='two words'\nprintf '%s' \"$name\"\n", "param-fields"))
+		require.Zero(t, countSplitMarks(t, "name=word\nprintf '%s' $name\n", "param-fields"))
+	})
+
 	t.Run("quoted parameter", func(t *testing.T) {
 		require.Zero(t, countSplitMarks(t, "exec \"$foo\"\n", "param-fields"))
 		require.Zero(t, countSplitMarks(t, "exec \"$foo/bar\"\n", "param-fields"))
