@@ -55,12 +55,18 @@ REFERENCE
 	'file://pom.xml': <<<POS
 <project><dependencies><dependency><groupId>com.vaadin</groupId><artifactId>vaadin-server</artifactId><version>7.7.13</version></dependency></dependencies></project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-vaadin-server</artifactId><version>7.7.14</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <project><dependencies><dependency><groupId>com.vaadin</groupId><artifactId>vaadin-server</artifactId><version>7.7.15</version></dependency></dependencies></project>
 NEG
 )
 
-__dependency__.*vaadin*server.version as $ver;
+__dependency__./^com\.vaadin:vaadin-server$/.version as $ver;
 $ver in (,7.7.14] as $vuln_vaadin_server;
 alert $vuln_vaadin_server for {
 	desc: <<<DESC

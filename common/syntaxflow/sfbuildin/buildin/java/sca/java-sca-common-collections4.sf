@@ -60,7 +60,7 @@ SOLUTION
 REFERENCE
 )
 
-__dependency__.*commons*collections4.version as $ver;
+__dependency__./^org\.apache\.commons:commons-collections4$/.version as $ver;
 $ver in [4.0,4.1) as $vuln_commons_collections4;
 alert $vuln_commons_collections4 for {
 	level: "middle",
@@ -143,6 +143,12 @@ desc(
     </dependencies>
 </project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-commons-collections4</artifactId><version>4.0</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"

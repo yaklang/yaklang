@@ -44,7 +44,7 @@ SOLUTION
 REFERENCE
 )
 
-__dependency__.*c3p0.version as $ver;
+__dependency__./^com\.mchange:c3p0$/.version as $ver;
 $ver in [0.9.5.2,0.9.5.7] as $vuln_c3p0;
 alert $vuln_c3p0 for {
 	level: "middle",
@@ -111,6 +111,12 @@ desc(
     </dependencies>
 </project>
 POS
+
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-c3p0</artifactId><version>0.9.5.7</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
