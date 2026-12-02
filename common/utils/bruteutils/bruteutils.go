@@ -49,12 +49,11 @@ func (b *BruteItem) String() string {
 }
 
 type targetProcessing struct {
-	Target    string
-	Swg       *utils.SizedWaitGroup
-	count     int32
-	Items     []*BruteItem
-	Finished  bool
-	completed atomic.Bool
+	Target   string
+	Swg      *utils.SizedWaitGroup
+	count    int32
+	Items    []*BruteItem
+	Finished bool
 }
 
 func (t *targetProcessing) GetCurrentCount() int {
@@ -228,10 +227,7 @@ func (b *BruteUtil) run(ctx context.Context) error {
 		return err
 	}
 	ctx = withOracleServiceCache(ctx)
-	defer func() {
-		b.targetsSwg.Wait()
-		b.releaseCompletedInputs()
-	}()
+	defer b.targetsSwg.Wait()
 
 	for {
 		target, queued, err := b.popFirstTarget()
@@ -276,33 +272,11 @@ func (b *BruteUtil) run(ctx context.Context) error {
 	return nil
 }
 
-// Keep completion status available after Run returns and release input references.
-func (b *BruteUtil) releaseCompletedInputs() {
-	b.processes.Range(func(target, raw any) bool {
-		record := raw.(*targetProcessing)
-		if record.completed.Load() {
-			status := &targetProcessing{
-				Target:   record.Target,
-				Swg:      record.Swg,
-				count:    atomic.LoadInt32(&record.count),
-				Finished: true,
-			}
-			b.processes.CompareAndSwap(target, record, status)
-		}
-		return true
-	})
-}
-
-// The wait group identifies the same target entry across a status replacement.
+// Match the original target entry before retiring it from the progress map.
 func (b *BruteUtil) expireCompletedTarget(target string, waiter *utils.SizedWaitGroup) {
-	for {
-		record, err := b.GetProcessingByTarget(target)
-		if err != nil || record.Swg != waiter {
-			return
-		}
-		if b.processes.CompareAndDelete(target, record) {
-			return
-		}
+	record, err := b.GetProcessingByTarget(target)
+	if err == nil && record.Swg == waiter {
+		b.processes.CompareAndDelete(target, record)
 	}
 }
 
@@ -317,7 +291,6 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 	defer func() {
 		process.Swg.Wait()
 		process.Finish()
-		process.completed.Store(true)
 		waiter := process.Swg
 		go func() {
 			<-time.NewTimer(5 * time.Second).C

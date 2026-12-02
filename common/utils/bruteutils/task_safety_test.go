@@ -210,7 +210,7 @@ func TestLegacyCancellationRetiresUndispatchedRecord(t *testing.T) {
 	})
 }
 
-func TestLegacyCompletedRunReleasesInputReferences(t *testing.T) {
+func TestLegacyCompletedRunKeepsProgressItems(t *testing.T) {
 	type fixtureKey struct{}
 	const target = "finished-fixture.invalid"
 	for _, scenario := range []struct {
@@ -247,13 +247,13 @@ func TestLegacyCompletedRunReleasesInputReferences(t *testing.T) {
 
 			completed, err := util.GetProcessingByTarget(target)
 			require.NoError(t, err)
-			require.Empty(t, completed.Items, "completion status still holds the input and its task context")
+			require.Same(t, original, completed)
 			require.True(t, completed.Finished)
 			require.Equal(t, 1, completed.GetCurrentCount())
 			require.Equal(t, target, completed.Target)
-			require.Same(t, original.Swg, completed.Swg)
-			require.Len(t, original.Items, 1)
-			require.Same(t, item, original.Items[0])
+			require.Len(t, completed.Items, 1)
+			require.Same(t, item, completed.Items[0])
+			require.Len(t, completed.Items[0].Context.Value(fixtureKey{}), 1<<20)
 		})
 	}
 }
@@ -271,7 +271,7 @@ func TestLegacyCompletionExpiryPreservesReplacement(t *testing.T) {
 
 	util.expireCompletedTarget(target, original.Swg)
 	_, err = util.GetProcessingByTarget(target)
-	require.Error(t, err, "the completion snapshot must expire with its original entry")
+	require.Error(t, err, "the completed progress record must expire with its original entry")
 
 	util.Feed(&BruteItem{Target: target})
 	replacement, err := util.GetProcessingByTarget(target)
