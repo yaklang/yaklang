@@ -103,8 +103,9 @@ SOLUTION
 
 <include('golang-user-input')> as $input;
 
-http?{*?{<fullTypeName('net/http')>}} as $http
-$http.Get(*<slice(index=0)>#{until: "* & $input" }->) as $mid
+http?{<fullTypeName>?{have: "net/http"}} as $http
+$http.Get() as $call
+$call?{<self><getActualParams><slice(index=0)> #{until: `* & $input`}->} as $mid
 
 alert $mid for {
 	title: "Golang HTTP SSRF Vulnerability Detected",
@@ -201,6 +202,7 @@ DESC
 desc(
 	lang: golang
 	alert_mid: 1
+	alert_exact: 1
 	'file://main.go': <<<UNSAFE
 package main
 
@@ -216,6 +218,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	url := r.URL.Query().Get("url")
 
 	// 发送请求
+	http.Get("https://example.com")
 	resp, err := http.Get(url)
 	if err != nil {
 		http.Error(w, "Error fetching URL", http.StatusBadRequest)
@@ -252,7 +255,8 @@ CODE
 	"safefile://HardcodedSafeURL.go": <<<CODE
 package main
 
-func main() {
-}
+import "net/http"
+
+func fetch() { http.Get("https://example.com") }
 CODE
 )

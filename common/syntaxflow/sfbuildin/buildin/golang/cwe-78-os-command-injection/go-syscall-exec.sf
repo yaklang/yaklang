@@ -1,8 +1,8 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "golang"
-	title: "结构匹配：Go syscall.Exec"
-	title_zh: "结构匹配：Go syscall.Exec"
+	title: "数据流：Go syscall.Exec"
+	title_zh: "数据流：Go syscall.Exec"
 	type: vuln
 	level: "high"
 	rule_id: "struct-go-syscall-exec"
@@ -18,7 +18,7 @@ command-injection
 该用法属于已知危险 API 或弱密码学配置，可能被用于绕过校验、执行代码或泄露机密。
 
 ### 检测方式
-结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
+从调用的第一个实参回溯到请求输入。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -27,22 +27,41 @@ SOLUTION
 	alert_min: 1
 	"file://e.go": <<<POS
 package main
-import "syscall"
-func r(p string) { syscall.Exec(p, nil, nil) }
 
+import (
+	"net/http"
+	"syscall"
+)
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	syscall.Exec(r.FormValue("path"), nil, nil)
+}
+
+func main() { http.HandleFunc("/", handler) }
 POS
 	"safefile://s.go": <<<NEG
 package main
-func r(p string) {}
 
+import (
+	"net/http"
+	"syscall"
+)
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	syscall.Exec("/bin/ls", nil, nil)
+}
+
+func main() { http.HandleFunc("/", handler) }
 NEG
 )
 
-syscall.Exec(* as $p) as $call
+<include('golang-user-input')> as $input
+syscall?{<fullTypeName>?{have: "syscall"}}.Exec() as $candidate
+$candidate?{<self><getActualParams><slice(index=0)> #{until: `* & $input`}->} as $call
 alert $call for {
 	level: "high",
-	title: "Struct scan: Go syscall.Exec",
-	title_zh: "结构扫描：Go syscall.Exec",
-	message: "结构扫描：Go syscall.Exec",
+	title: "Go syscall.Exec",
+	title_zh: "用户输入流入 Go syscall.Exec",
+	message: "用户输入流入 Go syscall.Exec",
 	risk: "command-injection",
 }
