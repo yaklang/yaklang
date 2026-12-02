@@ -15,17 +15,19 @@
 package main
 
 import (
-	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
+
+//go:embed cacheid.go
+var cacheIDSource string
 
 func main() {
 	if len(os.Args) < 2 {
@@ -136,11 +138,19 @@ func runPrepare(args []string) error {
 		return err
 	}
 
+	// Only the prepared cmd/link gets the direct version hook. The wrapper
+	// uses the same code for -toolexec without changing the host toolchain.
+	cacheFile := filepath.Join(tmpDir, "yak_prune_cacheid.go")
+	const directHook = "\nfunc init() { reportDirectLinkVersion() }\n"
+	if err := os.WriteFile(cacheFile, []byte(cacheIDSource+directHook), 0o600); err != nil {
+		return err
+	}
 	overlay := struct {
 		Replace map[string]string `json:"Replace"`
 	}{
 		Replace: map[string]string{
 			deadcodePath: patchedFile,
+			filepath.Join(goroot, "src", "cmd", "link", "yak_prune_cacheid.go"): cacheFile,
 		},
 	}
 	overlayBytes, err := json.Marshal(overlay)
@@ -248,28 +258,7 @@ func printPrunedLinkVersion(tool string, args []string, linker, patterns, filter
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(linker)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
-		return err
-	}
-	var contents []byte
-	if filterFile != "" {
-		contents, err = os.ReadFile(filterFile)
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	fmt.Fprintf(hash, "\npatterns=%q\nfile=%q", patterns, contents)
-	// Release Go hashes the whole line. Development Go uses the content
-	// portion of the final buildID field.
-	prefix, _, _ := strings.Cut(strings.TrimSpace(string(version)), " buildID=")
-	fmt.Printf("%s buildID=yak-reflect-prune/%x\n", prefix, hash.Sum(nil))
-	return nil
+	return printLinkFilterVersion(string(version), linker, patterns, filterFile)
 }
 
 func isVersionProbe(args []string) bool {
