@@ -20,20 +20,16 @@ import (
 // this counter. It protects the same-builder recursion path.
 const pythonModuleBuildDepthLimit = 32
 
-// pyBusyImportBuilds tracks module files currently being compiled by the
-// need-driven import fallback. It is keyed on the application program so
-// recursive import cycles (A imports B imports A) terminate: a file already
-// busy is skipped instead of recursing, and the caller falls back to its
-// placeholder path. The zero value is usable.
-var pyBusyImportBuilds sync.Map // *ssa.Program (application) -> *sync.Map (fileHash -> struct{})
+type pyBusyImportKey struct{}
 
 // pyBeginImportBuild marks a module file as being compiled on demand. It
 // returns false when the file is already busy (import cycle in progress).
+// Busy state is scoped to app.AnalysisCache so completed programs are reclaimed by GC.
 func pyBeginImportBuild(app *ssa.Program, fileHash string) bool {
 	if app == nil || fileHash == "" {
 		return false
 	}
-	set, _ := pyBusyImportBuilds.LoadOrStore(app, &sync.Map{})
+	set, _ := app.AnalysisCache.LoadOrStore(pyBusyImportKey{}, &sync.Map{})
 	busy := set.(*sync.Map)
 	if _, busy := busy.LoadOrStore(fileHash, struct{}{}); busy {
 		return false
@@ -46,7 +42,7 @@ func pyEndImportBuild(app *ssa.Program, fileHash string) {
 	if app == nil || fileHash == "" {
 		return
 	}
-	if set, ok := pyBusyImportBuilds.Load(app); ok {
+	if set, ok := app.AnalysisCache.Load(pyBusyImportKey{}); ok {
 		set.(*sync.Map).Delete(fileHash)
 	}
 }

@@ -31,6 +31,9 @@ func CreateBuilder() ssa.Builder {
 }
 
 func initHandler(fb *ssa.FunctionBuilder) {
+	if fb != nil {
+		fb.SupportClosure = true
+	}
 	container := fb.EmitEmptyContainer()
 
 	prog := fb.GetProgram()
@@ -131,7 +134,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) erro
 	if !ok {
 		return utils.Errorf("invalid AST type: expected *ast.SourceFile, got %T", raw)
 	}
-	b.SupportClosure = true
+	if !b.SupportClosure {
+		b.SupportClosure = true
+	}
 	build := &builder{
 		FunctionBuilder:   b,
 		sourceFile:        jsAST,

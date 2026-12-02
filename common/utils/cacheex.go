@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"time"
 
@@ -31,12 +32,13 @@ type itemCallback[U comparable, T any] func(key U, value T)
 // instantiations and promoted ttlcache method wrappers from being retained by
 // dynamic reflection (reflect.MethodByName).
 type cacheExCore struct {
-	items                 *ttlcache.Cache[any, any]
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	config                *cacheExConfig
-	evictionCallbackClear func()
-	stopOnce              *sync.Once
+	items                  *ttlcache.Cache[any, any]
+	ctx                    context.Context
+	cancel                 context.CancelFunc
+	config                 *cacheExConfig
+	evictionCallbackClear  func()
+	insertionCallbackClear func()
+	stopOnce               *sync.Once
 
 	// configMu protects the mutable configuration fields below. These fields
 	// are read by the background insertion/eviction callback goroutines (started
@@ -93,7 +95,12 @@ func (c *cacheExCore) close() {
 		c.cancel()
 		c.items.DeleteAll()
 		c.items.Stop()
-		c.evictionCallbackClear()
+		if c.evictionCallbackClear != nil {
+			c.evictionCallbackClear()
+		}
+		if c.insertionCallbackClear != nil {
+			c.insertionCallbackClear()
+		}
 
 		c.flightMu.Lock()
 		c.flightEntries = make(map[any]*cacheFlightEntry)
@@ -262,7 +269,7 @@ func (c *cacheExCore) reset() {
 		delete(c.flightEntries, i.Key())
 		c.flightMu.Unlock()
 	})
-	c.items.OnInsertion(func(ctx context.Context, i *ttlcache.Item[any, any]) {
+	c.insertionCallbackClear = c.items.OnInsertion(func(ctx context.Context, i *ttlcache.Item[any, any]) {
 		c.configMu.RLock()
 		newItemCallback := c.newItemCallback
 		c.configMu.RUnlock()
@@ -311,7 +318,13 @@ type CacheEx[T any] struct {
 	core *cacheExCore
 }
 
-func (cache *CacheEx[T]) Close()                                    { cache.core.close() }
+func (cache *CacheEx[T]) Close() {
+	if cache == nil {
+		return
+	}
+	runtime.SetFinalizer(cache, nil)
+	cache.core.close()
+}
 func (cache *CacheEx[T]) Set(key string, value T)                   { cache.core.set(key, value) }
 func (cache *CacheEx[T]) SetWithTTL(k string, v T, d time.Duration) { cache.core.setWithTTL(k, v, d) }
 func (cache *CacheEx[T]) Remove(key string) bool                    { return cache.core.remove(key) }
@@ -384,6 +397,10 @@ type CacheExWithKey[U comparable, T any] struct {
 // reach this from both an explicit close and the owning parent's eviction
 // callback, so idempotency is required, not optional.
 func (cache *CacheExWithKey[U, T]) Close() {
+	if cache == nil {
+		return
+	}
+	runtime.SetFinalizer(cache, nil)
 	cache.core.close()
 }
 
@@ -526,13 +543,17 @@ func WithCacheTTL(ttl ...time.Duration) cacheExOption {
 }
 
 func NewCacheEx[T any](opt ...cacheExOption) *CacheEx[T] {
-	return &CacheEx[T]{
+	c := &CacheEx[T]{
 		core: newCacheExCore(opt...),
 	}
+	runtime.SetFinalizer(c, (*CacheEx[T]).Close)
+	return c
 }
 
 func NewCacheExWithKey[U comparable, T any](opt ...cacheExOption) *CacheExWithKey[U, T] {
-	return &CacheExWithKey[U, T]{
+	c := &CacheExWithKey[U, T]{
 		core: newCacheExCore(opt...),
 	}
+	runtime.SetFinalizer(c, (*CacheExWithKey[U, T]).Close)
+	return c
 }

@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"runtime"
 	"testing"
 	"time"
 )
@@ -56,4 +57,29 @@ func TestCacheExCoreNilValuesAndExplicitDelete(t *testing.T) {
 	if v, ok := anyCache.Get("empty"); !ok || v != nil {
 		t.Fatalf("expected (nil, true) for any cache, got (%v, %v)", v, ok)
 	}
+}
+
+func TestDroppedCacheHandleStopsBackgroundWorkers(t *testing.T) {
+	runtime.GC()
+	runtime.GC()
+	baseG := runtime.NumGoroutine()
+
+	func() {
+		for i := 0; i < 64; i++ {
+			c1 := NewTTLCacheWithKey[string, int](time.Minute)
+			c1.Set("k", i)
+			c2 := NewCacheExWithKey[string, int](WithCacheTTL(time.Minute))
+			c2.Set("k", i)
+		}
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= baseG+8 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("background cache workers leaked: base goroutines=%d, current=%d", baseG, runtime.NumGoroutine())
 }

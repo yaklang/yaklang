@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/jellydator/ttlcache/v3"
@@ -24,7 +25,13 @@ type Cache[T any] struct {
 // ExpireCallback is used as a callback on item expiration or when notifying of an item new to the cache
 type expireCallbackWithoutReason[U comparable, T any] func(key U, value T)
 
-func (cache *CacheWithKey[U, T]) Close()                               { cache.core.close() }
+func (cache *CacheWithKey[U, T]) Close() {
+	if cache == nil {
+		return
+	}
+	runtime.SetFinalizer(cache, nil)
+	cache.core.close()
+}
 func (cache *CacheWithKey[U, T]) Set(key U, value T)                   { cache.core.set(key, value) }
 func (cache *CacheWithKey[U, T]) SetWithTTL(k U, v T, d time.Duration) { cache.core.setWithTTL(k, v, d) }
 func (cache *CacheWithKey[U, T]) Remove(key U) bool                    { return cache.core.remove(key) }
@@ -96,7 +103,13 @@ func (cache *CacheWithKey[U, T]) GetOrLoad(key U, dataLoader func() (T, error)) 
 	return castCacheValue[T](raw), err
 }
 
-func (cache *Cache[T]) Close()                                    { cache.core.close() }
+func (cache *Cache[T]) Close() {
+	if cache == nil {
+		return
+	}
+	runtime.SetFinalizer(cache, nil)
+	cache.core.close()
+}
 func (cache *Cache[T]) Set(key string, value T)                   { cache.core.set(key, value) }
 func (cache *Cache[T]) SetWithTTL(k string, v T, d time.Duration) { cache.core.setWithTTL(k, v, d) }
 func (cache *Cache[T]) Remove(key string) bool                    { return cache.core.remove(key) }
@@ -164,30 +177,38 @@ func (cache *Cache[T]) GetOrLoad(key string, dataLoader func() (T, error)) (T, e
 
 // NewTTLCache is a helper to create instance of the Cache struct
 func NewTTLCache[T any](ttls ...time.Duration) *Cache[T] {
-	return &Cache[T]{
+	c := &Cache[T]{
 		core:        newCacheExCore(WithCacheTTL(ttls...)),
 		evictReason: EvictionReasonExpired,
 	}
+	runtime.SetFinalizer(c, (*Cache[T]).Close)
+	return c
 }
 
 // NewTTLCacheWithKey is a helper to create instance of the CacheWithKey struct, allow set Key and Value
 func NewTTLCacheWithKey[U comparable, T any](ttls ...time.Duration) *CacheWithKey[U, T] {
-	return &CacheWithKey[U, T]{
+	c := &CacheWithKey[U, T]{
 		core:        newCacheExCore(WithCacheTTL(ttls...)),
 		evictReason: EvictionReasonExpired,
 	}
+	runtime.SetFinalizer(c, (*CacheWithKey[U, T]).Close)
+	return c
 }
 
 func NewLRUCache[T any](capacity uint64) *Cache[T] {
-	return &Cache[T]{
+	c := &Cache[T]{
 		core:        newCacheExCore(WithCacheCapacity(capacity)),
 		evictReason: EvictionReasonCapacityReached,
 	}
+	runtime.SetFinalizer(c, (*Cache[T]).Close)
+	return c
 }
 
 func NewLRUCacheWithKey[U comparable, T any](capacity uint64) *CacheWithKey[U, T] {
-	return &CacheWithKey[U, T]{
+	c := &CacheWithKey[U, T]{
 		core:        newCacheExCore(WithCacheCapacity(capacity)),
 		evictReason: EvictionReasonCapacityReached,
 	}
+	runtime.SetFinalizer(c, (*CacheWithKey[U, T]).Close)
+	return c
 }

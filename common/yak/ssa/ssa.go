@@ -281,6 +281,11 @@ type Program struct {
 	// diagnostics recorder
 	diagnosticsRecorder *diagnostics.Recorder
 
+	// AnalysisCache stores per-Program analysis state (lifetime, dominator,
+	// import-cycle guards, include ATN pools) so all caches are reclaimed
+	// when the Program is garbage collected.
+	AnalysisCache sync.Map
+
 	// TODO: this four map should need????!
 	editorStackMu sync.RWMutex
 	editorStack   *omap.OrderedMap[string, *memedit.MemEditor]
