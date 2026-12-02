@@ -43,6 +43,7 @@ func TestAIWorkSpaceTimelineInitialDeltaAndFreezeCompaction(t *testing.T) {
 	blocks := RenderTimelineFrozenOpen(tl)
 	require.Contains(t, blocks.Open, "workspace_initial")
 	require.Contains(t, blocks.Open, "workspace-a")
+	require.Contains(t, blocks.Open, "primary directory: /a")
 	require.Contains(t, blocks.Open, "/a")
 	require.Empty(t, blocks.AIWorkSpaceContext, "clean state is only materialized at freeze")
 
@@ -62,6 +63,7 @@ func TestAIWorkSpaceTimelineInitialDeltaAndFreezeCompaction(t *testing.T) {
 	blocks = RenderTimelineFrozenOpen(tl)
 	require.Empty(t, blocks.Open, "freeze seals all pending workspace deltas")
 	require.Contains(t, blocks.AIWorkSpaceContext, "Frozen AI Workspace State")
+	require.Contains(t, blocks.AIWorkSpaceContext, "primary directory: /b")
 	require.Contains(t, blocks.AIWorkSpaceContext, "/b")
 	require.Contains(t, blocks.AIWorkSpaceContext, "/c")
 	require.NotContains(t, blocks.AIWorkSpaceContext, "/a")
@@ -133,6 +135,8 @@ func TestHighStaticContainsAIWorkspaceReadWritePolicy(t *testing.T) {
 		text := MainloopHighStaticTemplate(functionCall)
 		require.Contains(t, text, "工作区边界")
 		require.Contains(t, text, "默认的读取和写入目的地")
+		require.Contains(t, text, "primary directory")
+		require.Contains(t, text, "产物垃圾桶")
 		require.Contains(t, text, "workspace_delta")
 		require.NotContains(t, text, strings.Repeat("x", 32), "high-static must not embed workspace-specific data")
 	}
@@ -160,6 +164,8 @@ func TestAIWorkSpaceFlowsThroughSharedPromptMaterials(t *testing.T) {
 	highStatic, err := RenderPromptTemplate("test-ai-workspace-high-static", MainloopHighStaticTemplate(false), nil)
 	require.NoError(t, err)
 	require.Contains(t, highStatic, "默认的读取和写入目的地")
+	require.Contains(t, highStatic, "primary directory")
+	require.Contains(t, highStatic, "产物垃圾桶")
 	require.NotContains(t, highStatic, "prompt-workspace")
 	require.NotContains(t, highStatic, "/prompt/a")
 }

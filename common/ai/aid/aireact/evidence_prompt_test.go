@@ -51,19 +51,16 @@ func TestPromptManager_AssembleLoopPrompt_TodoBlockAfterTimelineEvidenceDelta(t 
 	sessionEvidenceIdx := strings.Index(prompt, "[id: todo-evidence]")
 	todoListIdx := strings.Index(prompt, "<|TODO_LIST_ntodo|>")
 	timelineOpenSectionIdx := strings.Index(prompt, "<|PROMPT_SECTION_timeline-open_")
-	workspaceIdx := strings.Index(prompt, "# Workspace Context")
+	require.NotContains(t, prompt, "# Workspace Context")
 
 	require.NotEqual(t, -1, sessionEvidenceIdx, "loop prompt must expose evidence deltas in ordinary history")
 	require.NotEqual(t, -1, todoListIdx, "loop prompt must expose TODO_LIST block when todo list is non-empty")
 	require.NotEqual(t, -1, timelineOpenSectionIdx)
-	require.NotEqual(t, -1, workspaceIdx)
 
 	require.Less(t, timelineOpenSectionIdx, sessionEvidenceIdx,
 		"evidence delta must live inside the timeline-open section")
 	require.Less(t, sessionEvidenceIdx, todoListIdx,
 		"TODO_LIST must follow the ordinary Open Timeline")
-	require.Less(t, workspaceIdx, timelineOpenSectionIdx,
-		"stable workspace must precede Open Timeline")
 
 	require.Contains(t, prompt, "- [ ]: [id: verify_target]: 复现目标错误码")
 	require.Contains(t, prompt, "- [ ]: [id: collect_signal]: 采集响应特征")

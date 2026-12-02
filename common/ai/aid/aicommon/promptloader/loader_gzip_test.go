@@ -11,7 +11,7 @@ import (
 )
 
 func TestCompressedPromptArchiveHasNoDeletedSources(t *testing.T) {
-	if _, err := ReadFile("mainloop/workspace.txt"); err != nil {
+	if _, err := ReadFile("mainloop/environment.txt"); err != nil {
 		t.Fatal(err)
 	}
 	err := fs.WalkDir(archive, ".", func(name string, entry fs.DirEntry, walkErr error) error {

@@ -276,6 +276,9 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 		buf.WriteString("[workspace_delta]\n")
 	}
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
+	if len(payload.Directories) > 0 {
+		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
+	}
 	if payload.RenamedFrom != "" {
 		fmt.Fprintf(&buf, "renamed_from: %s\n", payload.RenamedFrom)
 	}
@@ -322,6 +325,7 @@ func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, non
 	buf.WriteString("== Frozen AI Workspace State (from Timeline) ==\n")
 	buf.WriteString("If Timeline Open contains a newer workspace_delta, apply it to this base state.\n")
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
+	fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
 	buf.WriteString("directories:\n")
 	for _, directory := range payload.Directories {
 		fmt.Fprintf(&buf, "- %s\n", directory)
