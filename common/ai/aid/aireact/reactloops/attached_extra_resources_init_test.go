@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -249,4 +250,65 @@ func TestAttachedEmptyFileContentIsStillPersisted(t *testing.T) {
 	})
 	require.Contains(t, view.Open, "User pinned attached file content (`file_content`, 0 bytes)")
 	require.Contains(t, view.Open, savedPath)
+}
+
+// Session snapshot emission can read the attached resources from the debounce
+// timer or the perception goroutine while ExecuteWithExistedTask prepares the
+// next task on the execution goroutine. Run this test with -race: the getter
+// must not observe a torn slice header and the returned slice must be a copy.
+func TestReActLoop_AttachedResourcesConcurrentAccess(t *testing.T) {
+	ctx := context.Background()
+	cfg := aicommon.NewConfig(
+		ctx,
+		aicommon.WithDisableAutoSkills(true),
+		aicommon.WithDisableCreateDBRuntime(true),
+		aicommon.WithNoOpMemoryTriage(),
+		aicommon.WithWorkdir(t.TempDir()),
+	)
+	invoker := &timelineWritingInvoker{MockInvoker: mock.NewMockInvoker(ctx)}
+	invoker.SetConfig(cfg)
+	loop := NewMinimalReActLoop(cfg, invoker)
+
+	filePath := t.TempDir() + "/pinned.txt"
+	require.NoError(t, os.WriteFile(filePath, []byte("PINNED"), 0600))
+
+	withAttachment := aicommon.NewStatefulTaskBase("attached-race", "inspect", ctx, cfg.GetEmitter())
+	withAttachment.SetAttachedDatas([]*aicommon.AttachedResource{
+		aicommon.NewAttachedResource(aicommon.AttachedResourceTypeFile, aicommon.CONTEXT_PROVIDER_KEY_FILE_PATH, filePath),
+	})
+	withoutAttachment := aicommon.NewStatefulTaskBase("attached-race-empty", "inspect", ctx, cfg.GetEmitter())
+
+	// Seed a real slice so the race window covers a non-nil header.
+	loop.prepareTaskAttachedResources(withAttachment)
+	require.Len(t, loop.GetAttachedResources(), 1)
+
+	const iterations = 200
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iterations; i++ {
+			if i%2 == 0 {
+				loop.prepareTaskAttachedResources(withoutAttachment)
+				continue
+			}
+			loop.prepareTaskAttachedResources(withAttachment)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iterations; i++ {
+			if got := len(loop.GetAttachedResources()); got > 1 {
+				t.Errorf("attached resources read torn slice: got %d entries", got)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+
+	loop.prepareTaskAttachedResources(withAttachment)
+	first := loop.GetAttachedResources()
+	require.Len(t, first, 1)
+	first[0] = nil
+	require.Len(t, loop.GetAttachedResources(), 1, "the getter must hand out a copy")
 }
