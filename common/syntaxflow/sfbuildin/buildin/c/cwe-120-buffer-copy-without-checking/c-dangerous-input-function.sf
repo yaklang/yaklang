@@ -5,6 +5,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "buffer-overflow"
+	cwe: "CWE-120"
 	desc: <<<DESC
 ### 漏洞描述
 

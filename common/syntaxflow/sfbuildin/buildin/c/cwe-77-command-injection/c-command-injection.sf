@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "command-injection"
+	cwe: "CWE-77"
 	desc: <<<DESC
 ### 漏洞描述
 

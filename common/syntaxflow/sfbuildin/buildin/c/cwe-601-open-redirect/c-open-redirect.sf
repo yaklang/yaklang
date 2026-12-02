@@ -2,8 +2,9 @@ desc(
 	mode: "ssa"
 	title: "数据流：Check C Open Redirect Vulnerability"
 	type: audit
-	level: ""
+	level: "low"
 	risk: "open-redirect"
+	cwe: "CWE-601"
 	desc: <<<DESC
 ### 漏洞描述
 

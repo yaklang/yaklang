@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "sql-injection"
+	cwe: "CWE-89"
 	desc: <<<DESC
 ### 漏洞描述
 

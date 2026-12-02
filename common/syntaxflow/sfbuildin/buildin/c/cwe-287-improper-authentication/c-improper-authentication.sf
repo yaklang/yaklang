@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "authentication-bypass"
+	cwe: "CWE-287"
 	desc: <<<DESC
 ### 漏洞描述
 

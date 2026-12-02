@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "path-traversal"
+	cwe: "CWE-22"
 	desc: <<<DESC
 ### 漏洞描述
 

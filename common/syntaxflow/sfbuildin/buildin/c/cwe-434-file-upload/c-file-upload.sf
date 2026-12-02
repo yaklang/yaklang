@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "file-upload"
+	cwe: "CWE-434"
 	desc: <<<DESC
 ### 漏洞描述
 

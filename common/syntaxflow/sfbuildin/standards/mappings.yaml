@@ -160,6 +160,7 @@ cwe_to_owasp_2021:
   "CWE-13":  ["OWASP 2021 A05:Security Misconfiguration"]  # ASP.NET Misconfiguration: Password in Configuration File
   "CWE-15":  ["OWASP 2021 A05:Security Misconfiguration"]  # External Control of System or Configuration Setting
   "CWE-16":  ["OWASP 2021 A05:Security Misconfiguration"]  # Configuration
+  "CWE-489": ["OWASP 2021 A05:Security Misconfiguration"]  # Leftover Debug Code
   "CWE-260": ["OWASP 2021 A05:Security Misconfiguration"]  # Password in Configuration File
   "CWE-315": ["OWASP 2021 A05:Security Misconfiguration"]  # Cleartext Storage of Sensitive Information in a Cookie
   "CWE-520": ["OWASP 2021 A05:Security Misconfiguration"]  # .NET Misconfiguration: Use of Impersonation

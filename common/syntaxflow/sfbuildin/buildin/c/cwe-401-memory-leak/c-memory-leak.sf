@@ -2,8 +2,9 @@ desc(
 	mode: "ssa"
 	title: "数据流：Check C Memory Leak Vulnerability"
 	type: audit
-	level: ""
+	level: "low"
 	risk: "memory-leak"
+	cwe: "CWE-401"
 	desc: <<<DESC
 ### 漏洞描述
 
