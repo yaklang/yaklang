@@ -76,6 +76,40 @@ func TestDeterministicRuleSkip(t *testing.T) {
 	require.False(t, skip)
 }
 
+// TestDeterministicRuleSkipWithSelectedLanguages covers the configuration-driven
+// language selection: the language named by the rule filter runs even when it
+// differs from the compiled program's language.
+func TestDeterministicRuleSkipWithSelectedLanguages(t *testing.T) {
+	prog, err := ssaapi.Parse("a = 1")
+	require.NoError(t, err)
+	require.False(t, ssaconfig.SameLanguage(prog.GetLanguage(), ssaconfig.JAVA))
+
+	javaRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.JAVA, RuleName: "java"}
+
+	reason, skip := deterministicRuleSkipWithLanguages(false, nil, javaRule, prog)
+	require.True(t, skip)
+	require.Equal(t, "skipped: language mismatch", reason)
+
+	reason, skip = deterministicRuleSkipWithLanguages(false,
+		map[ssaconfig.Language]struct{}{ssaconfig.CPP: {}}, javaRule, prog)
+	require.True(t, skip, "an unrelated selected language does not admit the rule")
+	require.Equal(t, "skipped: language mismatch", reason)
+
+	_, skip = deterministicRuleSkipWithLanguages(false,
+		map[ssaconfig.Language]struct{}{ssaconfig.JAVA: {}}, javaRule, prog)
+	require.False(t, skip, "an explicitly selected language admits its rules")
+}
+
+func TestScanManagerSelectedRuleLanguages(t *testing.T) {
+	cfg, err := NewConfig(ssaconfig.WithRuleFilter(&ypb.SyntaxFlowRuleFilter{
+		GroupNames: []string{"c", "cpp", "general"},
+	}))
+	require.NoError(t, err)
+	m := &scanManager{Config: cfg}
+	require.Equal(t, map[ssaconfig.Language]struct{}{ssaconfig.C: {}, ssaconfig.CPP: {}},
+		m.selectedRuleLanguages())
+}
+
 func TestRuleFilterModesInfersFromTargets(t *testing.T) {
 	cfg, err := NewConfig(WithSourceFiles("src", map[string]string{"a.txt": "x"}))
 	require.NoError(t, err)
