@@ -23,15 +23,34 @@ func TestBuiltinRuleUpgradeMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, hash, consts.ExistedSyntaxFlowEmbedFSHash, "installed clients use this hash to detect updates")
 
-	path := filepath.Join("buildin", "general", "insecure-api", "detect-insecure-websocket.sf")
-	source, err := os.ReadFile(path)
-	require.NoError(t, err)
-	expected, err := buildRuleInfoFromLocalFile("buildin", path, string(source))
-	require.NoError(t, err)
-	packaged, err := sfdb.GetRuleInfo(expected.RuleID)
-	require.NoError(t, err)
-	require.Equal(t, expected.Hash, packaged.Hash)
-	require.True(t, sfdb.CheckNewerVersion(packaged.Version, "20261109.0001"), "existing installations must see the corrected rule as an upgrade")
+	// The C and Java rules already had this version before their descriptions changed.
+	const previousDescriptionVersion = "20261202.0001"
+	for _, tc := range []struct{ path, previousVersion string }{
+		{"general/insecure-api/detect-insecure-websocket.sf", "20261109.0001"},
+		{"c/cwe-77-command-injection/c-command-injection.sf", previousDescriptionVersion},
+		{"c/cwe-89-sql-injection/c-sql-injection.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-sax-transformer-factory-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-saxbuilder-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-saxparser-factory-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-saxreader-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-transformer-factory-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-xml-input-factory-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-xmlreader-factory-unsafe.sf", previousDescriptionVersion},
+		{"java/cwe-611-xxe/java-xstream-unsafe.sf", previousDescriptionVersion},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			path := filepath.Join("buildin", tc.path)
+			source, err := os.ReadFile(path)
+			require.NoError(t, err)
+			expected, err := buildRuleInfoFromLocalFile("buildin", path, string(source))
+			require.NoError(t, err)
+			packaged, err := sfdb.GetRuleInfo(expected.RuleID)
+			require.NoError(t, err)
+			require.Equal(t, expected.Hash, packaged.Hash)
+			require.True(t, sfdb.CheckNewerVersion(packaged.Version, tc.previousVersion),
+				"clients with version %s must see the corrected rule as an upgrade", tc.previousVersion)
+		})
+	}
 }
 
 // A readable but partial/stale gzip archive must not pass by validating only
