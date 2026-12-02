@@ -40,9 +40,16 @@ func (c *UnlimitedChan[T]) FeedBlock(item T) {
 // and a writer keeps waiting for a free slot that never comes. Callers that own
 // a cancellation context must use this method so shutdown unblocks them.
 func (c *UnlimitedChan[T]) FeedWithDone(item T, done <-chan struct{}) (ok bool) {
-	if done == nil {
-		c.innerIn <- item
-		return true
+	// Close may close the input while a producer is waiting for a slot.
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	select {
+	case <-done:
+		return false
+	default:
 	}
 	select {
 	case c.innerIn <- item:

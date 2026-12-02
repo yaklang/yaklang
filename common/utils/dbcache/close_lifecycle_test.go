@@ -12,6 +12,16 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 )
 
+func TestSaveRejectedItemBalancesQueue(t *testing.T) {
+	saver := NewSave(func([]int) error { return nil })
+	t.Cleanup(saver.cancel)
+	// Close() closes the input before it cancels the saver context.
+	saver.buffer.Close()
+	saver.wg.Wait()
+	saver.Save(1)
+	require.Zero(t, saver.queued.Load())
+}
+
 type closeLifecycleItem struct{ id int64 }
 
 func (item *closeLifecycleItem) GetId() int64   { return item.id }

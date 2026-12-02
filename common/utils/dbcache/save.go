@@ -316,30 +316,12 @@ func (s *Save[T]) processBuffer() {
 // It will be processed by the background goroutine.
 func (s *Save[T]) Save(item T) {
 	if !utils.IsNil(item) {
-		queued := false
 		start := time.Now()
 		s.queued.Add(1)
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					s.queued.Add(-1)
-					utils.Errorf("Save item panic: %v", r)
-					utils.PrintCurrentGoroutineRuntimeStack()
-				}
-			}()
-			// FeedWithDone keeps backpressure while the saver runs, but it stops
-			// waiting once the saver context is cancelled. FeedBlock alone hangs
-			// forever in that case: the buffer reader exits on cancellation and
-			// nothing ever frees a slot. A rule that exceeds its budget cancels
-			// the context and then still walks its result graph, so that hang was
-			// reachable from any timed-out scan rule.
-			queued = s.buffer.FeedWithDone(item, s.ctx.Done())
-		}()
-		if !queued {
+		if !s.buffer.FeedWithDone(item, s.ctx.Done()) {
 			s.queued.Add(-1)
-			// The saver context ended while a writer still had items. Report it:
-			// silently losing rows hides a producer that outlives its saver.
-			log.Errorf("dbcache save dropped item (%s): saver context done, buf=%d queued=%d",
+			// A producer outlived its saver. Report the dropped row.
+			log.Errorf("dbcache save dropped item (%s): saver closed or canceled, buf=%d queued=%d",
 				s.config.name, s.buffer.BufLen(), s.queued.Load())
 			return
 		}
