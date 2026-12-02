@@ -76,11 +76,6 @@
 其他语言和 SyntaxFlow 由构建标签排除。新增语言只修改完整注册表；`irify_exclude`
 版本保持仅 Yak，新增语言包不能经公共文件被无标签构建强制导入。
 
-语言之上还有前端 kind，只有 `source` 与 `binary` 两类。`source` 走上面的语言注册表，
-`binary` 由 `ssa_compile` 注册子类型（`native` 走 reify，`java-archive` 反编译成
-Java 源码后交回 Java 前端）。注册项声明识别条件与预处理步骤，`code-scan --all-binary`
-按 kind 迭代。详见 `docs/design/code-scan-frontend-kinds.md`。
-
 ## 4. 各语言前端
 
 ### 4.1 Yak
@@ -111,7 +106,6 @@ Java 源码后交回 Java 前端）。注册项声明识别条件与预处理步
 - 子语法：`jsp/`、`freemarker/`、`spel/`。
 - 前端：`common/yak/java/java2ssa`。
 - 归档：`OpenArchiveCodeSource` 让 Java 前端打开 jar；这是 `ArchiveCodeSourceOpener` 的唯一实现。
-- 二进制 kind 的 `java-archive` 子类型不复用这条内部路径：它在 `ssa_compile` 里先反编译到临时目录，再把纯 `.java` 树交给 Java 前端。默认 `code-scan` 仍走 `OpenArchiveCodeSource`。
 
 ### 4.5 Go
 
