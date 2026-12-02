@@ -247,7 +247,8 @@ func (r *Report) refreshFileStatsLocked() {
 }
 
 func (r *Report) FirstOrCreateRule(rule *schema.SyntaxFlowRule) *Rule {
-	if ret := r.GetRule(rule.RuleName); ret != nil {
+	name := ruleReportName(rule)
+	if ret := r.GetRule(name); ret != nil {
 		return ret
 	}
 	ret := NewRule(rule)

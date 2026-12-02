@@ -289,8 +289,10 @@ func (r *Report) recordSchemaRiskLocked(ssarisk *schema.SSARisk, risk *Risk, rul
 		ruleSchema = &schema.SyntaxFlowRule{
 			RuleName:    riskRuleName(ssarisk),
 			Title:       ssarisk.Title,
+			TitleZh:     ssarisk.TitleVerbose,
 			Severity:    ssarisk.Severity,
 			Description: ssarisk.Description,
+			Solution:    ssarisk.Solution,
 			Language:    ssaconfig.Language(ssarisk.Language),
 		}
 	}

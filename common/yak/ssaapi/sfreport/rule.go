@@ -2,6 +2,7 @@ package sfreport
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -24,7 +25,7 @@ type Rule struct {
 
 func NewRule(rule *schema.SyntaxFlowRule) *Rule {
 	return &Rule{
-		RuleName:    rule.RuleName,
+		RuleName:    ruleReportName(rule),
 		Language:    rule.Language,
 		Title:       rule.Title,
 		TitleZh:     rule.TitleZh,
@@ -33,6 +34,23 @@ func NewRule(rule *schema.SyntaxFlowRule) *Rule {
 		Solution:    rule.Solution,
 		Content:     rule.Content,
 	}
+}
+
+// ruleReportName is the stable identity the report groups findings by.
+// rule_name is the schema's unique name, but rules loaded from a .sf file may
+// declare only rule_id; falling back to it keeps two such rules apart even
+// when they reuse an alert title.
+func ruleReportName(rule *schema.SyntaxFlowRule) string {
+	if rule == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(rule.RuleName); name != "" {
+		return name
+	}
+	if id := strings.TrimSpace(rule.RuleId); id != "" {
+		return id
+	}
+	return strings.TrimSpace(rule.Title)
 }
 
 func (r *Rule) AddRisk(risk *Risk) {
