@@ -65,6 +65,73 @@ func PathInFileSet(filePath string, set map[string]struct{}, programName string)
 	return false
 }
 
+// FilePathMatcher answers include/exclude file questions and memoizes one
+// decision per distinct path. Callers walk instructions in file order, so an
+// unchanged path set paired with thousands of instructions from the same file
+// paid NormalizeFilePath and StripProgramNamePrefix two times per instruction.
+// The matcher computes both checks once per path instead.
+type FilePathMatcher struct {
+	mode        FileFilterMode
+	programName string
+	set         map[string]struct{}
+	decisions   map[string]bool
+	evaluated   int
+}
+
+// NewFilePathMatcher builds a matcher for one include/exclude list.
+// An empty list or a disabled mode yields an inactive matcher that accepts
+// every path, so callers never need to branch on the filter being unused.
+func NewFilePathMatcher(files []string, mode FileFilterMode, programName string) *FilePathMatcher {
+	set := BuildFilePathSet(files, programName)
+	if mode == FileFilterNone || len(set) == 0 {
+		return &FilePathMatcher{}
+	}
+	return &FilePathMatcher{
+		mode:        mode,
+		programName: programName,
+		set:         set,
+		decisions:   make(map[string]bool, 64),
+	}
+}
+
+// Allow reports whether filePath passes the filter. Repeated paths reuse the
+// first decision; a nil matcher accepts everything.
+func (m *FilePathMatcher) Allow(filePath string) bool {
+	if m == nil {
+		return true
+	}
+	if m.mode == FileFilterNone || len(m.set) == 0 {
+		return true
+	}
+	if filePath == "" {
+		return true
+	}
+	if decision, ok := m.decisions[filePath]; ok {
+		return decision
+	}
+	decision := PathPassesFileFilter(filePath, m.set, m.mode, m.programName)
+	m.decisions[filePath] = decision
+	m.evaluated++
+	return decision
+}
+
+// Evaluated reports how many distinct paths went through the full filter.
+// It is the number of cache misses; production code ignores it.
+func (m *FilePathMatcher) Evaluated() int {
+	if m == nil {
+		return 0
+	}
+	return m.evaluated
+}
+
+// Active reports whether this matcher can reject any path.
+func (m *FilePathMatcher) Active() bool {
+	if m == nil {
+		return false
+	}
+	return m.mode != FileFilterNone && len(m.set) > 0
+}
+
 // PathPassesFileFilter keeps empty paths (extern/lib) under both include and exclude.
 // Empty include set → reject; empty exclude set → keep.
 func PathPassesFileFilter(filePath string, pathSet map[string]struct{}, mode FileFilterMode, programName string) bool {

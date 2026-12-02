@@ -116,8 +116,12 @@ func filterInstructionsByFiles(prog *Program, insts []Instruction, includeFiles,
 	if prog != nil {
 		progName = prog.Name
 	}
-	includeSet := ssadb.BuildFilePathSet(includeFiles, progName)
-	excludeSet := ssadb.BuildFilePathSet(excludeFiles, progName)
+	include := ssadb.NewFilePathMatcher(includeFiles, ssadb.FileFilterInclude, progName)
+	exclude := ssadb.NewFilePathMatcher(excludeFiles, ssadb.FileFilterExclude, progName)
+	// A lazy instruction carries its source hash and path in the IR row, so the
+	// filter resolves the path without materializing the instruction. One
+	// lookup per hash serves every instruction of that file; an unresolved hash
+	// falls back to the range editor.
 	type sourcePath struct {
 		path     string
 		resolved bool
@@ -126,6 +130,7 @@ func filterInstructionsByFiles(prog *Program, insts []Instruction, includeFiles,
 	out := make([]Instruction, 0, len(insts))
 	for _, inst := range insts {
 		filePath := ""
+		resolved := false
 		if lazy, ok := inst.(interface {
 			GetSourceFileHash() string
 			GetSourceFilePath() (string, bool)
@@ -137,21 +142,16 @@ func filterInstructionsByFiles(prog *Program, insts []Instruction, includeFiles,
 					cached.path, cached.resolved = lazy.GetSourceFilePath()
 					pathCache[hash] = cached
 				}
-				if cached.resolved {
-					filePath = cached.path
-				} else {
-					filePath = getInstructionFilePath(inst)
-				}
-			} else {
-				filePath = getInstructionFilePath(inst)
+				filePath, resolved = cached.path, cached.resolved
 			}
-		} else {
+		}
+		if !resolved {
 			filePath = getInstructionFilePath(inst)
 		}
-		if len(includeSet) > 0 && !ssadb.PathPassesFileFilter(filePath, includeSet, ssadb.FileFilterInclude, progName) {
+		if !include.Allow(filePath) {
 			continue
 		}
-		if !ssadb.PathPassesFileFilter(filePath, excludeSet, ssadb.FileFilterExclude, progName) {
+		if !exclude.Allow(filePath) {
 			continue
 		}
 		out = append(out, inst)
