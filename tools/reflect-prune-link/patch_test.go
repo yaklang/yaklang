@@ -204,4 +204,16 @@ func main() {
 	if !strings.Contains(syms, "ReflectExported") {
 		t.Fatalf("expected ReflectExported to survive (keptpkg)")
 	}
+
+	// Reuse the output path, wrapper, and Go cache with a different filter.
+	restore := exec.Command("go", "build", "-toolexec="+toolexec, "-o", sampleBin, ".")
+	restore.Dir = modDir
+	restore.Env = append(os.Environ(), "YAK_REFLECT_PRUNE_EXCLUDE=example.com/unused.")
+	if out, err := restore.CombinedOutput(); err != nil {
+		t.Fatalf("rebuild with a different filter: %v\n%s", err, out)
+	}
+	nmOut, err = exec.Command("go", "tool", "nm", sampleBin).CombinedOutput()
+	if err != nil || !strings.Contains(string(nmOut), "UnusedExported") {
+		t.Fatalf("the rebuilt binary still uses the previous pruning filter: %v", err)
+	}
 }
