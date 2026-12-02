@@ -20,35 +20,36 @@ import (
 // this counter. It protects the same-builder recursion path.
 const pythonModuleBuildDepthLimit = 32
 
-// pyBusyImportBuilds tracks module files currently being compiled by the
-// need-driven import fallback. It is keyed on the application program so
-// recursive import cycles (A imports B imports A) terminate: a file already
-// busy is skipped instead of recursing, and the caller falls back to its
-// placeholder path. The zero value is usable.
-var pyBusyImportBuilds sync.Map // *ssa.Program (application) -> *sync.Map (fileHash -> struct{})
+// A build may recurse through imports. Keep only currently active module
+// builds, so the guard releases the application as soon as its last build ends.
+type pyImportBuildKey struct {
+	app      *ssa.Program
+	fileHash string
+}
 
-// pyBeginImportBuild marks a module file as being compiled on demand. It
-// returns false when the file is already busy (import cycle in progress).
+var pyBusyImportBuilds = struct {
+	sync.Mutex
+	active map[pyImportBuildKey]struct{}
+}{active: make(map[pyImportBuildKey]struct{})}
+
 func pyBeginImportBuild(app *ssa.Program, fileHash string) bool {
 	if app == nil || fileHash == "" {
 		return false
 	}
-	set, _ := pyBusyImportBuilds.LoadOrStore(app, &sync.Map{})
-	busy := set.(*sync.Map)
-	if _, busy := busy.LoadOrStore(fileHash, struct{}{}); busy {
+	key := pyImportBuildKey{app: app, fileHash: fileHash}
+	pyBusyImportBuilds.Lock()
+	defer pyBusyImportBuilds.Unlock()
+	if _, busy := pyBusyImportBuilds.active[key]; busy {
 		return false
 	}
+	pyBusyImportBuilds.active[key] = struct{}{}
 	return true
 }
 
-// pyEndImportBuild clears the busy mark after the on-demand compile finished.
 func pyEndImportBuild(app *ssa.Program, fileHash string) {
-	if app == nil || fileHash == "" {
-		return
-	}
-	if set, ok := pyBusyImportBuilds.Load(app); ok {
-		set.(*sync.Map).Delete(fileHash)
-	}
+	pyBusyImportBuilds.Lock()
+	defer pyBusyImportBuilds.Unlock()
+	delete(pyBusyImportBuilds.active, pyImportBuildKey{app: app, fileHash: fileHash})
 }
 
 // pythonImportFallbackEnabled gates the need-driven fallback; it is disabled
