@@ -15,10 +15,12 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,15 +194,16 @@ func runExec(args []string) int {
 
 	base := strings.ToLower(filepath.Base(tool))
 	isLinker := base == "link" || base == "link.exe"
-	if isLinker && *linkPath != "" && !isVersionProbe(toolArgs) {
+	if isLinker && *linkPath != "" {
 		// Respect explicit caller override in YAK_REFLECT_PRUNE_EXCLUDE / FILE;
 		// otherwise resolve from --profile.
-		hasExplicit := strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE")) != "" ||
-			strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE")) != ""
-		if hasExplicit {
+		patterns := strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE"))
+		filterFile := strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE"))
+		if patterns != "" || filterFile != "" {
 			targetTool = *linkPath
 		} else {
-			patterns, err := ResolveProfilePatterns(*profile)
+			var err error
+			patterns, err = ResolveProfilePatterns(*profile)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "reflect-prune-link exec: %v\n", err)
 				return 2
@@ -209,6 +212,13 @@ func runExec(args []string) int {
 				targetTool = *linkPath
 				env = append(env, "YAK_REFLECT_PRUNE_EXCLUDE="+patterns)
 			}
+		}
+		if targetTool == *linkPath && isVersionProbe(toolArgs) {
+			if err := printPrunedLinkVersion(tool, toolArgs, *linkPath, patterns, filterFile); err != nil {
+				fmt.Fprintf(os.Stderr, "reflect-prune-link version: %v\n", err)
+				return 1
+			}
+			return 0
 		}
 		if *verbose {
 			env = append(env, "YAK_REFLECT_PRUNE_VERBOSE=1")
@@ -229,6 +239,37 @@ func runExec(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// Go uses the linker's -V=full output to decide whether to reuse a binary.
+// Both the patched executable and its filter affect the resulting method set.
+func printPrunedLinkVersion(tool string, args []string, linker, patterns, filterFile string) error {
+	version, err := exec.Command(tool, args...).Output()
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(linker)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return err
+	}
+	var contents []byte
+	if filterFile != "" {
+		contents, err = os.ReadFile(filterFile)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	fmt.Fprintf(hash, "\npatterns=%q\nfile=%q", patterns, contents)
+	// Release Go hashes the whole line. Development Go uses the content
+	// portion of the final buildID field.
+	prefix, _, _ := strings.Cut(strings.TrimSpace(string(version)), " buildID=")
+	fmt.Printf("%s buildID=yak-reflect-prune/%x\n", prefix, hash.Sum(nil))
+	return nil
 }
 
 func isVersionProbe(args []string) bool {
