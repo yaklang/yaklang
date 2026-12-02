@@ -22,7 +22,7 @@ hardcoded-credentials
 或内部服务。凭据还可能被复用到其他系统。
 
 ### 检测方式
-源码正则匹配 `Authorization` 头或 `HeaderValue::from_static("Basic ...")`
+源码正则匹配 `Authorization` 头或 HeaderValue::from_static("Basic ...")
 后跟至少 8 个 Base64 字符的字面量。使用 `format!("Basic {}", encoded)`
 或在运行时从密钥管理服务构造认证头时不会命中。
 DESC

@@ -83,7 +83,8 @@ xstream.addPermission(com.thoughtworks.xstream.security.NoTypePermission.NONE);
 // 允许反序列化特定的安全类型，例如只允许 String 和 Integer
 xstream.addPermission(com.thoughtworks.xstream.security.AnyTypePermission.ANY);
 // 或者更严格地允许一个类型列表
-xstream.allowTypes(new Class[]{String.class, Integer.class, YourExpectedObject.class});
+xstream.allowTypes(new Class[]{
+    String.class, Integer.class, YourExpectedObject.class});
 // 如果需要反序列化某个包下的所有类
 xstream.allowTypesByWildcard(new String[]{"com.yourcompany.**"});
 // 或者直接配置默认安全设置（XStream 1.4.10+）
@@ -184,7 +185,8 @@ xstream.addPermission(com.thoughtworks.xstream.security.AnyTypePermission.ANY);
 // 允许反序列化特定的安全类型，例如，只允许反序列化 MySafeClass 类及其子类
 xstream.allowTypes(new Class[]{MySafeClass.class});
 // 或者更严格地允许一个类型列表
-xstream.allowTypes(new Class[]{String.class, Integer.class, YourExpectedObject.class});
+xstream.allowTypes(new Class[]{
+    String.class, Integer.class, YourExpectedObject.class});
 // 如果需要反序列化某个包下的所有类
 xstream.allowTypesByWildcard(new String[]{"com.yourcompany.**"});
 // 或者直接配置默认安全设置（XStream 1.4.10+）

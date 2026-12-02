@@ -21,7 +21,7 @@ insufficient-key-size
 使用短密钥的证书和令牌也无法满足合规要求。
 
 ### 检测方式
-源码正则匹配 `RsaPrivateKey::new(..., 512|1024)`。生成 2048 位或更高
+源码正则匹配 RsaPrivateKey::new(..., 512|1024)。生成 2048 位或更高
 密钥时不会命中；该规则只检查密钥生成调用，不解析外部密钥文件。
 DESC
 	solution: <<<SOLUTION

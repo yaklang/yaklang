@@ -16,8 +16,11 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 public class Example {
-    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
-        final XMLInputFactory factory = XMLInputFactory.newInstance(); // 未设置安全属性
+    public static void parseXml(
+            InputStream stream, String charEncoding)
+            throws XMLStreamException {
+        final XMLInputFactory factory =
+            XMLInputFactory.newInstance(); // 未设置安全属性
         final XMLStreamReader xmlReader;
         if (charEncoding != null) {
             xmlReader = factory.createXMLStreamReader(stream, charEncoding);
@@ -43,7 +46,7 @@ REFERENCE
 	solution: <<<SOLUTION
 ### 修复建议
 #### 1. 禁用外部实体和 DTD 支持
-最有效的防御措施是在创建 `XMLInputFactory` 实例后，立即通过 `setProperty()` 方法明确禁用可能导致 XXE 漏洞的特性。建议禁用外部实体支持 (`IS_SUPPORTING_EXTERNAL_ENTITIES`) 和 DTD 支持 (`SUPPORT_DTD`)。
+最有效的防御措施是在创建 `XMLInputFactory` 实例后，立即通过 `setProperty()` 方法明确禁用可能导致 XXE 漏洞的特性。建议禁用外部实体支持 (IS_SUPPORTING_EXTERNAL_ENTITIES) 和 DTD 支持 (`SUPPORT_DTD`)。
 ```java
 // 修复代码示例
 import javax.xml.stream.XMLInputFactory;
@@ -51,10 +54,14 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import java.io.InputStream;
 public class Example {
-    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
+    public static void parseXml(
+            InputStream stream, String charEncoding)
+            throws XMLStreamException {
         final XMLInputFactory factory = XMLInputFactory.newInstance();
         // 明确禁用外部实体支持
-        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        factory.setProperty(
+            XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES,
+            false);
         // 明确禁用 DTD 支持 (虽然通常禁用外部实体后DTD中外部引用已无效，但作为防御深度推荐禁用)
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         final XMLStreamReader xmlReader;
@@ -84,7 +91,7 @@ alert $vulnCall for {
 	solution: <<<SOLUTION
 ### 修复建议
 #### 1. 禁用外部实体和 DTD 支持
-最有效的防御措施是在创建 `XMLInputFactory` 实例后，立即通过 `setProperty()` 方法明确禁用可能导致 XXE 漏洞的特性。建议禁用外部实体支持 (`IS_SUPPORTING_EXTERNAL_ENTITIES`) 和 DTD 支持 (`SUPPORT_DTD`)。
+最有效的防御措施是在创建 `XMLInputFactory` 实例后，立即通过 `setProperty()` 方法明确禁用可能导致 XXE 漏洞的特性。建议禁用外部实体支持 (IS_SUPPORTING_EXTERNAL_ENTITIES) 和 DTD 支持 (`SUPPORT_DTD`)。
 ```java
 // 修复代码示例
 import javax.xml.stream.XMLInputFactory;
@@ -92,10 +99,14 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import java.io.InputStream;
 public class Example {
-    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
+    public static void parseXml(
+            InputStream stream, String charEncoding)
+            throws XMLStreamException {
         final XMLInputFactory factory = XMLInputFactory.newInstance();
         // 明确禁用外部实体支持
-        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        factory.setProperty(
+            XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES,
+            false);
         // 明确禁用 DTD 支持 (虽然通常禁用外部实体后DTD中外部引用已无效，但作为防御深度推荐禁用)
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         final XMLStreamReader xmlReader;
@@ -125,8 +136,11 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 public class Example {
-    public static void parseXml(InputStream stream, String charEncoding) throws XMLStreamException {
-        final XMLInputFactory factory = XMLInputFactory.newInstance(); // 未设置安全属性
+    public static void parseXml(
+            InputStream stream, String charEncoding)
+            throws XMLStreamException {
+        final XMLInputFactory factory =
+            XMLInputFactory.newInstance(); // 未设置安全属性
         final XMLStreamReader xmlReader;
         if (charEncoding != null) {
             xmlReader = factory.createXMLStreamReader(stream, charEncoding);

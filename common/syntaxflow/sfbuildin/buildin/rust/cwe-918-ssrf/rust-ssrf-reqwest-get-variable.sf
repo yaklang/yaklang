@@ -22,7 +22,7 @@ ssrf
 
 ### 检测方式
 源码模式正则匹配 `reqwest::get` 后直接跟小写标识符的写法。固定 URL
-（`reqwest::get("https://api.example.com/health")`）和全大写常量不会命中。
+（reqwest::get("https://api.example.com/health")）和全大写常量不会命中。
 命中只说明 URL 在运行时决定，仍需确认输入来源和出站白名单。
 DESC
 	solution: <<<SOLUTION

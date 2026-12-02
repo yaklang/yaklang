@@ -24,7 +24,7 @@ symlink-toctou
 
 ### 检测方式
 源码正则匹配文件 API 参数字面量以 `/tmp/` 开头且包含固定文件名。使用
-`tempfile` crate、`env::temp_dir().join(format!(...))` 或带随机后缀的
+`tempfile` crate、env::temp_dir().join(format!(...)) 或带随机后缀的
 `format!` 路径时不会命中。
 DESC
 	solution: <<<SOLUTION

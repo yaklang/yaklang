@@ -16,10 +16,13 @@ desc(
    #include <stdio.h>
    #include <string.h>
    #include <mysql/mysql.h>
-   void vulnerable_login(MYSQL *conn, const char *username, const char *password) {
+   void vulnerable_login(
+       MYSQL *conn, const char *username, const char *password) {
        char query[1024];
        // 不安全的 SQL 查询 - 直接拼接用户输入
-       sprintf(query, "SELECT * FROM users WHERE username='%s' AND password='%s'",
+       sprintf(query,
+           "SELECT * FROM users WHERE username='%s' "
+           "AND password='%s'",
                username, password);
        if (mysql_query(conn, query) != 0) {
            printf("Query failed: %s\n", mysql_error(conn));

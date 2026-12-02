@@ -65,11 +65,15 @@ public class SafeSAXBuilderExample {
         SAXBuilder saxBuilder = new SAXBuilder();
         try {
             // 禁用外部通用实体
-            saxBuilder.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            saxBuilder.setFeature("http://xml.org/sax/features/" +
+                "external-general-entities", false);
             // 禁用外部参数实体
-            saxBuilder.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            saxBuilder.setFeature("http://xml.org/sax/features/" +
+                "external-parameter-entities", false);
             // 如果需要，还可以进一步禁用其他安全风险相关的特性，例如DTP内部子集的外部引用
-            // saxBuilder.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            // saxBuilder.setFeature(
+            //     "http://apache.org/" +
+            //     "xml/features/nonvalidating/load-external-dtd", false);
             Document document = saxBuilder.build(new StringReader(xml));
             Element root = document.getRootElement();
             System.out.println(root.getName());
@@ -111,11 +115,15 @@ public class SafeSAXBuilderExample {
         SAXBuilder saxBuilder = new SAXBuilder();
         try {
             // 禁用外部通用实体
-            saxBuilder.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            saxBuilder.setFeature("http://xml.org/sax/features/" +
+                "external-general-entities", false);
             // 禁用外部参数实体
-            saxBuilder.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            saxBuilder.setFeature("http://xml.org/sax/features/" +
+                "external-parameter-entities", false);
             // 如果需要，还可以进一步禁用其他安全风险相关的特性，例如DTP内部子集的外部引用
-            // saxBuilder.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            // saxBuilder.setFeature(
+            //     "http://apache.org/" +
+            //     "xml/features/nonvalidating/load-external-dtd", false);
             Document document = saxBuilder.build(new StringReader(xml));
             Element root = document.getRootElement();
             System.out.println(root.getName());

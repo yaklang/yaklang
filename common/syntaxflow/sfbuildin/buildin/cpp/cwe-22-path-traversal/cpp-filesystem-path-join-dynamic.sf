@@ -22,9 +22,9 @@ path-traversal
 配置篡改，配合上传目录还能写入可执行脚本。
 
 ### 检测方式
-源码模式正则匹配两种写法：`std::filesystem::path("/srv/uploads") / file_name` 这样的表达式，
+源码模式正则匹配两种写法：std::filesystem::path("/srv/uploads") / file_name 这样的表达式，
 以及 `base_dir / file_name` 这样以 `_path`/`_dir`/`_base` 等结尾的变量名。右侧是字符串字面量
-（`std::filesystem::path("/etc") / "app.conf"`）不会命中。变量名启发式无法识别任意命名的
+（std::filesystem::path("/etc") / "app.conf"）不会命中。变量名启发式无法识别任意命名的
 `path` 对象，命中后仍需确认右侧是否来自外部输入、拼接结果是否经过 `weakly_canonical`
 与基目录前缀校验。
 DESC

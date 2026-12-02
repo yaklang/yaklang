@@ -10,8 +10,8 @@ desc(
 	desc: <<<DESC
 ### 规则说明
 检测到 `reqwest::Client` 的构建链调用
-`danger_accept_invalid_certs(true)` 或
-`danger_accept_invalid_hostnames(true)`。两者都会关闭 TLS 证书或主机名
+danger_accept_invalid_certs(true) 或
+danger_accept_invalid_hostnames(true)。两者都会关闭 TLS 证书或主机名
 校验，客户端无法确认对端身份。
 
 ### 风险类型
@@ -26,7 +26,7 @@ certificate-validation
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
-删除对 `danger_accept_invalid_certs` 和 `danger_accept_invalid_hostnames`
+删除对 `danger_accept_invalid_certs` 和 danger_accept_invalid_hostnames
 的调用，保持默认的证书与主机名校验。自签名证书应加入受信任的
 `Certificate`/根证书库，而不是关闭校验。
 SOLUTION

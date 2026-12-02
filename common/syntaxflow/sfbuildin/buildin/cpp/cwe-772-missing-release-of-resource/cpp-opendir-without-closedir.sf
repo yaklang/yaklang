@@ -19,7 +19,7 @@ resource-leak
 目录遍历代码通常在启动或请求处理时执行。泄漏会很快耗尽文件描述符，使后续目录扫描、文件打开和网络连接失败。
 
 ### 检测方式
-源码模式正则匹配 `opendir(...)` 语句，并检查其后 400 字符内是否出现 `closedir(`。使用 `std::filesystem::directory_iterator` 的写法不会命中。该规则是局部文本启发式，跨函数关闭不可见，因此是审计项。
+源码模式正则匹配 `opendir(...)` 语句，并检查其后 400 字符内是否出现 `closedir(`。使用 std::filesystem::directory_iterator 的写法不会命中。该规则是局部文本启发式，跨函数关闭不可见，因此是审计项。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议

@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-732"
 	desc: <<<DESC
 ### 规则说明
-检测到通过 `PermissionsExt::from_mode(0o777/0o666)`、`set_mode` 或
+检测到通过 PermissionsExt::from_mode(0o777/0o666)、`set_mode` 或
 `set_permissions` 把文件权限设为所有用户可写。包含口令、密钥、数据库或
 日志的文件一旦对所有本地用户可读写，隔离边界就被破坏。
 

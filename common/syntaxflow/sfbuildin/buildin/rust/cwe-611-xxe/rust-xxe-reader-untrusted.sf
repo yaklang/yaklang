@@ -21,7 +21,7 @@ xxe
 结果用于后续注入点。
 
 ### 检测方式
-源码模式正则匹配 `quick_xml::Reader::from_str/from_file`、
+源码模式正则匹配 quick_xml::Reader::from_str/from_file、
 `xml::reader::EventReader::new` 和 `xml::Reader::from_str`，且参数是运行时
 标识符。常量 XML 字面量不会命中。命中只说明解析了动态 XML，需要确认
 实体/DTD 配置和输入来源。

@@ -23,8 +23,8 @@ sql-injection
 
 ### 检测方式
 源码模式正则按参数位置匹配：`mysql_query(conn, sql.c_str())`、`sqlite3_exec(db, sql, ...)`、
-`PQexec(conn, query)`、`sqlite3_prepare_v2(db, sql, ...)` 会命中；SQL 参数以引号开头的调用
-（`mysql_query(conn, "SELECT 1")`、`sqlite3_exec(db, "PRAGMA foreign_keys = ON", ...)`）
+`PQexec(conn, query)`、sqlite3_prepare_v2(db, sql, ...) 会命中；SQL 参数以引号开头的调用
+（`mysql_query(conn, "SELECT 1")`、sqlite3_exec(db, "PRAGMA foreign_keys = ON", ...)）
 不会命中。正则只看 SQL 参数是不是字面量，不追踪 `sql` 变量的来源，命中后仍需确认它是否
 包含外部输入。
 DESC
@@ -34,7 +34,9 @@ DESC
 
 ```cpp
 sqlite3_stmt* stmt = nullptr;
-sqlite3_prepare_v2(db, "SELECT id FROM users WHERE name = ?", -1, &stmt, nullptr);
+sqlite3_prepare_v2(
+    db, "SELECT id FROM users WHERE name = ?",
+    -1, &stmt, nullptr);
 sqlite3_bind_text(stmt, 1, user_name.c_str(), -1, SQLITE_TRANSIENT);
 ```
 
