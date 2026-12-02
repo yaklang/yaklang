@@ -49,11 +49,12 @@ func (b *BruteItem) String() string {
 }
 
 type targetProcessing struct {
-	Target   string
-	Swg      *utils.SizedWaitGroup
-	count    int32
-	Items    []*BruteItem
-	Finished bool
+	Target    string
+	Swg       *utils.SizedWaitGroup
+	count     int32
+	Items     []*BruteItem
+	Finished  bool
+	completed atomic.Bool
 }
 
 func (t *targetProcessing) GetCurrentCount() int {
@@ -227,7 +228,10 @@ func (b *BruteUtil) run(ctx context.Context) error {
 		return err
 	}
 	ctx = withOracleServiceCache(ctx)
-	defer b.targetsSwg.Wait()
+	defer func() {
+		b.targetsSwg.Wait()
+		b.releaseCompletedInputs()
+	}()
 
 	for {
 		target, queued, err := b.popFirstTarget()
@@ -272,17 +276,39 @@ func (b *BruteUtil) run(ctx context.Context) error {
 	return nil
 }
 
+// Keep completion status available after Run returns and release input references.
+func (b *BruteUtil) releaseCompletedInputs() {
+	b.processes.Range(func(target, raw any) bool {
+		record := raw.(*targetProcessing)
+		if record.completed.Load() {
+			status := &targetProcessing{
+				Target:   record.Target,
+				Swg:      record.Swg,
+				count:    atomic.LoadInt32(&record.count),
+				Finished: true,
+			}
+			b.processes.CompareAndSwap(target, record, status)
+		}
+		return true
+	})
+}
+
+// The wait group identifies the same target entry across a status replacement.
+func (b *BruteUtil) expireCompletedTarget(target string, waiter *utils.SizedWaitGroup) {
+	for {
+		record, err := b.GetProcessingByTarget(target)
+		if err != nil || record.Swg != waiter {
+			return
+		}
+		if b.processes.CompareAndDelete(target, record) {
+			return
+		}
+	}
+}
+
 func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Context) error {
 	currCtx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
-	defer func() {
-		go func() {
-			select {
-			case <-time.NewTimer(5 * time.Second).C:
-				b.RemoteProcessingByTarget(target)
-			}
-		}()
-	}()
 
 	process, err := b.GetProcessingByTarget(target)
 	if err != nil {
@@ -291,6 +317,12 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 	defer func() {
 		process.Swg.Wait()
 		process.Finish()
+		process.completed.Store(true)
+		waiter := process.Swg
+		go func() {
+			<-time.NewTimer(5 * time.Second).C
+			b.expireCompletedTarget(target, waiter)
+		}()
 	}()
 
 	var (
@@ -343,8 +375,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 		i := i
 		go func(item *BruteItem) {
 			defer func() {
-				process.Swg.Done()
 				atomic.AddInt32(&process.count, 1)
+				process.Swg.Done()
 			}()
 
 			// 检查 context 是否已经被取消

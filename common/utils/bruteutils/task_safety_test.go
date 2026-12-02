@@ -209,3 +209,75 @@ func TestLegacyCancellationRetiresUndispatchedRecord(t *testing.T) {
 		require.Error(t, err, "cancelled record waiting for dispatch was retained")
 	})
 }
+
+func TestLegacyCompletedRunReleasesInputReferences(t *testing.T) {
+	type fixtureKey struct{}
+	const target = "finished-fixture.invalid"
+	for _, scenario := range []struct {
+		name      string
+		cancelRun bool
+	}{
+		{name: "completed"},
+		{name: "cancelled after result", cancelRun: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			parent := context.WithValue(context.Background(), fixtureKey{}, make([]byte, 1<<20))
+			ctx, cancel := context.WithCancel(parent)
+			defer cancel()
+
+			delivered := make(chan *BruteItemResult, 1)
+			util, err := NewMultiTargetBruteUtilEx(
+				WithBruteCallback(func(item *BruteItem) *BruteItemResult { return item.Result() }),
+				WithResultCallback(func(result *BruteItemResult) {
+					delivered <- result
+					if scenario.cancelRun {
+						cancel()
+					}
+				}),
+			)
+			require.NoError(t, err)
+			item := &BruteItem{Target: target}
+			util.Feed(item)
+			original, err := util.GetProcessingByTarget(target)
+			require.NoError(t, err)
+
+			require.NoError(t, util.RunWithContext(ctx))
+			require.Len(t, delivered, 1)
+			require.Equal(t, target, (<-delivered).Target)
+
+			completed, err := util.GetProcessingByTarget(target)
+			require.NoError(t, err)
+			require.Empty(t, completed.Items, "completion status still holds the input and its task context")
+			require.True(t, completed.Finished)
+			require.Equal(t, 1, completed.GetCurrentCount())
+			require.Equal(t, target, completed.Target)
+			require.Same(t, original.Swg, completed.Swg)
+			require.Len(t, original.Items, 1)
+			require.Same(t, item, original.Items[0])
+		})
+	}
+}
+
+func TestLegacyCompletionExpiryPreservesReplacement(t *testing.T) {
+	const target = "reused-fixture.invalid"
+	util, err := NewMultiTargetBruteUtilEx(WithBruteCallback(func(item *BruteItem) *BruteItemResult {
+		return item.Result()
+	}))
+	require.NoError(t, err)
+	util.Feed(&BruteItem{Target: target})
+	original, err := util.GetProcessingByTarget(target)
+	require.NoError(t, err)
+	require.NoError(t, util.RunWithContext(context.Background()))
+
+	util.expireCompletedTarget(target, original.Swg)
+	_, err = util.GetProcessingByTarget(target)
+	require.Error(t, err, "the completion snapshot must expire with its original entry")
+
+	util.Feed(&BruteItem{Target: target})
+	replacement, err := util.GetProcessingByTarget(target)
+	require.NoError(t, err)
+	util.expireCompletedTarget(target, original.Swg)
+	current, err := util.GetProcessingByTarget(target)
+	require.NoError(t, err)
+	require.Same(t, replacement, current, "a delayed cleanup must preserve a replacement entry")
+}
