@@ -7,6 +7,7 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
@@ -430,6 +431,20 @@ func TestGenerateBangPortTrafficBug(t *testing.T) {
 		})
 	}
 }
+
+// Keep the address-variable case independent of unrelated request-body constraints.
+const httpServerVariableRule = `alert http any any -> $HTTP_SERVERS any (msg:"HTTP server variable"; http.method; content:"GET"; sid:1;)`
+
+func TestHTTPServerAddressVariable(t *testing.T) {
+	rules, err := surirule.Parse(httpServerVariableRule)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	dst := rules[0].DestinationAddress
+	require.NotNil(t, dst)
+	require.True(t, dst.Match("10.0.0.12"))
+	require.False(t, dst.Match("192.0.2.12"))
+}
+
 func TestGenerateHttpTrafficBug(t *testing.T) {
 	for _, testcase := range []struct {
 		name    string
@@ -445,7 +460,7 @@ func TestGenerateHttpTrafficBug(t *testing.T) {
 		},
 		{
 			name:    "env var bug",
-			ruleStr: "alert http any any -> $HTTP_SERVERS any (msg:\"ET WEB_SPECIFIC_APPS OGNL Expression Injection (CVE-2017-9791)\"; flow:established,to_server; http.method; content:\"POST\"; nocase; http.request_body; content:\"multipart\"; content:\"form-data\"; distance:1; within:11; content:\"ognl.OgnlContext\"; distance:1; fast_pattern; content:\"DEFAULT_MEMBER_ACCESS\"; distance:1; within:23; content:\"java.lang.ProcessBuilder\"; distance:1; content:\".start\"; distance:1; reference:url,securityonline.info/tutorial-cve-2017-9791-apache-struts2-s2-048-remote-code-execution-vulnerability/; reference:cve,2017-9791; classtype:attempted-user; sid:2024468; rev:3; metadata:affected_product Apache_Struts2, attack_target Web_Server, created_at 2017_07_14, deployment Datacenter, former_category WEB_SPECIFIC_APPS, performance_impact Low, signature_severity Major, updated_at 2020_08_10;)\n",
+			ruleStr: httpServerVariableRule,
 		},
 		{
 			name:    "pcre bug",
