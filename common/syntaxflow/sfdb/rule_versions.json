@@ -1604,8 +1604,8 @@
   {
     "rule_id": "2e7fd1d6-962f-48ac-a8dd-369272833d06",
     "rule_name": "数据流：SCA: 检测Java Spring Boot Devtools使用",
-    "hash": "5f90d32170b6e1d791c2d8145b0969a166136deaef1b6f4fe9866724853849cb",
-    "version": "20261112.0001"
+    "hash": "32e444a7146d1a2b21eb8e873b7f6c3ad9b02abb11079150a5b748d5566e081c",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "3ffebcee-b93d-4a61-a78b-42ab110c0639",
