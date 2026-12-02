@@ -42,11 +42,13 @@ func outputSchema(raw, name string, native bool) (map[string]any, *jsonschema.Sc
 		// Native providers require an object parameter schema, even for {}.
 		schema["type"] = "object"
 	}
+	// Use an absolute synthetic URI so AddResource and $ref resolution do not depend on os.Getwd().
+	const schemaURI = "https://yaklang.local/liteforge-output.json"
 	compiler := jsonschema.NewCompiler()
-	if err := compiler.AddResource("liteforge-output.json", schema); err != nil {
+	if err := compiler.AddResource(schemaURI, schema); err != nil {
 		return nil, nil, err
 	}
-	validator, err := compiler.Compile("liteforge-output.json")
+	validator, err := compiler.Compile(schemaURI)
 	return schema, validator, err
 }
 

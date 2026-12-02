@@ -401,12 +401,15 @@ func (t *Tool) validate(iSchema any, params any) (valid bool, errs []string) {
 		}
 		return err
 	}
+	// Use an absolute synthetic URI so AddResource and internal $ref resolution
+	// never depend on os.Getwd() (which breaks when cwd contains spaces).
+	const schemaURI = "https://yaklang.local/schema.json"
 	compiler := jsonschema.NewCompiler()
-	err = compiler.AddResource("schema.json", plainSchema)
+	err = compiler.AddResource(schemaURI, plainSchema)
 	if err != nil {
 		return false, []string{fmt.Sprintf("JSON Schema AddResource failed: %v", trimErrorFirstLine(err.Error()))}
 	}
-	schema, err := compiler.Compile("schema.json")
+	schema, err := compiler.Compile(schemaURI)
 	if err != nil {
 		spew.Dump(err)
 		return false, []string{fmt.Sprintf("JSON Schema Compile: %v", trimErrorFirstLine(err.Error()))}

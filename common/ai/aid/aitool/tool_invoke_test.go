@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -704,4 +705,39 @@ func TestApplyDefault_NestedArrayWithNilPropertyTypesDoesNotPanic(t *testing.T) 
 	require.NotPanics(t, func() {
 		applyDefault(schema, params)
 	})
+}
+
+func TestValidateParams_WithRefInSpacedWorkingDir(t *testing.T) {
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	spacedDir := filepath.Join(t.TempDir(), "AI Senso")
+	require.NoError(t, os.MkdirAll(spacedDir, 0755))
+	require.NoError(t, os.Chdir(spacedDir))
+	t.Cleanup(func() {
+		_ = os.Chdir(origWD)
+	})
+
+	tool := NewWithoutCallback("spaced_ref_tool",
+		WithRawParam("items", map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"$ref": "#/properties/items/definitions/item",
+			},
+			"definitions": map[string]any{
+				"item": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"name": map[string]any{"type": "string"},
+					},
+					"required": []string{"name"},
+				},
+			},
+		}),
+	)
+
+	valid, errs := tool.ValidateParams(map[string]any{
+		"items": []any{map[string]any{"name": "ok"}},
+	})
+	require.True(t, valid, "expected validation to succeed in spaced cwd, errs=%v", errs)
+	require.Empty(t, errs)
 }

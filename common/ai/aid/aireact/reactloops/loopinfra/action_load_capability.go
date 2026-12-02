@@ -233,7 +233,7 @@ func handleLoadForge(
 		op.Fail(err)
 		return
 	}
-	op.Exit()
+	finishOrContinueAfterBlueprint(loop, invoker, task, identifier, op)
 }
 
 // handleLoadSkill loads a skill into the context window.

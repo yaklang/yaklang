@@ -74,6 +74,33 @@ var loopAction_RequireAIBlueprintForge = &reactloops.LoopAction{
 			operator.Fail(err)
 			return
 		}
-		operator.Exit()
+		finishOrContinueAfterBlueprint(loop, invoker, task, forgeName, operator)
 	},
+}
+
+// finishOrContinueAfterBlueprint keeps the ReAct loop alive when the current
+// task still owns active TODO items (e.g. multi-step workflows that chain
+// multiple blueprints or follow-up tool calls), while preserving immediate
+// exit for single-blueprint tasks with no open TODOs.
+func finishOrContinueAfterBlueprint(
+	loop *reactloops.ReActLoop,
+	invoker aicommon.AIInvokeRuntime,
+	task aicommon.AIStatefulTask,
+	forgeName string,
+	operator *reactloops.LoopActionHandlerOperator,
+) {
+	if items := aicommon.GetBlockingVerificationTodoItems(loop.GetConfig(), task); len(items) > 0 {
+		msg := fmt.Sprintf(
+			"AI Blueprint '%s' completed, and %d active TODO item(s) remain in the current task. "+
+				"Update completed TODO items and continue executing the remaining steps (such as the next blueprint or tool call) before finishing.",
+			forgeName, len(items),
+		)
+		if invoker != nil {
+			invoker.AddToTimeline("[BLUEPRINT_COMPLETED_CONTINUE]", msg)
+		}
+		operator.Feedback(msg)
+		operator.Continue()
+		return
+	}
+	operator.Exit()
 }

@@ -128,14 +128,16 @@ func compileSchema(s map[string]any, assertFormats bool) (*jsonschema.Schema, er
 	if err := CheckSchema(s, 0); err != nil {
 		return nil, err
 	}
+	// Use an absolute synthetic URI so AddResource and $ref resolution do not depend on os.Getwd().
+	const schemaURI = "https://yaklang.local/schema.json"
 	compiler := jsonschema.NewCompiler()
 	if assertFormats {
 		compiler.AssertFormat()
 	}
-	if err := compiler.AddResource("schema.json", s); err != nil {
+	if err := compiler.AddResource(schemaURI, s); err != nil {
 		return nil, err
 	}
-	return compiler.Compile("schema.json")
+	return compiler.Compile(schemaURI)
 }
 
 func (c Catalog) Definition(name string) *ComponentDefinition {

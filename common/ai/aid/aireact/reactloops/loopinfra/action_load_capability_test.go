@@ -968,3 +968,87 @@ func TestLoadCapability_VerifiedActionsKeepIndependentTargets(t *testing.T) {
 	require.Contains(t, secondOp.GetFeedback().String(), grep.Name)
 	require.False(t, invoker.toolCallCalled)
 }
+
+func TestBlueprintActions_ContinueWhenActiveTodosRemain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("require_ai_blueprint_exits_without_active_todos", func(t *testing.T) {
+		cfg := &aicommon.Config{}
+		invoker := newTestInvoker(ctx)
+		task := newTestTask(ctx)
+		invoker.currentTask = task
+		loop := reactloops.NewMinimalReActLoop(cfg, invoker)
+		loop.SetCurrentTask(task)
+
+		op := reactloops.NewActionHandlerOperator(task)
+		action := aicommon.NewSimpleAction(schema.AI_REACT_LOOP_ACTION_REQUIRE_AI_BLUEPRINT, aitool.InvokeParams{
+			"blueprint_payload": "XDR告警研判",
+		})
+		loopAction_RequireAIBlueprintForge.ActionHandler(loop, action, op)
+
+		terminated, err := op.IsTerminated()
+		require.NoError(t, err)
+		assert.True(t, terminated, "single-blueprint task without active TODOs should exit")
+		assert.False(t, op.IsContinued())
+		assert.True(t, invoker.forgeCalled)
+		assert.Equal(t, "XDR告警研判", invoker.forgeCallName)
+	})
+
+	t.Run("require_ai_blueprint_continues_with_active_todos", func(t *testing.T) {
+		cfg := &aicommon.Config{}
+		invoker := newTestInvoker(ctx)
+		task := newTestTask(ctx)
+		invoker.currentTask = task
+		scope := aicommon.BuildVerificationTodoScope(task)
+		cfg.ApplyTodoDelta(scope, &aicommon.TodoDelta{
+			Add: []aicommon.TodoAdd{
+				{ID: "t1", Text: "调用 XDR告警研判"},
+				{ID: "t2", Text: "调用 运营服务管家 生成 HTML 并推送飞书"},
+			},
+		})
+
+		loop := reactloops.NewMinimalReActLoop(cfg, invoker)
+		loop.SetCurrentTask(task)
+
+		op := reactloops.NewActionHandlerOperator(task)
+		action := aicommon.NewSimpleAction(schema.AI_REACT_LOOP_ACTION_REQUIRE_AI_BLUEPRINT, aitool.InvokeParams{
+			"blueprint_payload": "XDR告警研判",
+		})
+		loopAction_RequireAIBlueprintForge.ActionHandler(loop, action, op)
+
+		terminated, termErr := op.IsTerminated()
+		require.NoError(t, termErr)
+		assert.False(t, terminated, "task with active TODOs must not exit after first blueprint")
+		assert.True(t, op.IsContinued(), "task with active TODOs should continue to remaining steps")
+		assert.Contains(t, op.GetFeedback().String(), "2 active TODO item(s) remain")
+		assert.Contains(t, invoker.getTimelineString(), "BLUEPRINT_COMPLETED_CONTINUE")
+	})
+
+	t.Run("load_capability_forge_continues_with_active_todos", func(t *testing.T) {
+		cfg := &aicommon.Config{}
+		invoker := newTestInvoker(ctx)
+		task := newTestTask(ctx)
+		invoker.currentTask = task
+		scope := aicommon.BuildVerificationTodoScope(task)
+		cfg.ApplyTodoDelta(scope, &aicommon.TodoDelta{
+			Add: []aicommon.TodoAdd{
+				{ID: "t1", Text: "调用 XDR告警研判"},
+				{ID: "t2", Text: "发送飞书通知"},
+			},
+		})
+
+		loop := reactloops.NewMinimalReActLoop(cfg, invoker)
+		loop.SetCurrentTask(task)
+		loop.Set("_load_cap_identifier", "XDR告警研判")
+		loop.Set("_load_cap_resolved_type", string(aicommon.ResolvedAs_Forge))
+
+		op := reactloops.NewActionHandlerOperator(task)
+		loopAction_LoadCapability.ActionHandler(loop, buildAction("XDR告警研判"), op)
+
+		terminated, termErr := op.IsTerminated()
+		require.NoError(t, termErr)
+		assert.False(t, terminated, "load_capability forge with active TODOs must not exit")
+		assert.True(t, op.IsContinued(), "load_capability forge with active TODOs should continue")
+		assert.Contains(t, op.GetFeedback().String(), "2 active TODO item(s) remain")
+	})
+}
