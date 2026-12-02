@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
 
@@ -74,13 +76,18 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 		return nil, err
 	}
 	// The engine accounts for physical events by timestamp. Its rules use
-	// decoded packet and stream views.
+	// decoded packet and stream views, and Handle() consumes payload/reference
+	// slices synchronously without retaining them past the call.
 	adapter.physicalMetadataOnly = true
+	adapter.borrowEventSlices = true
+	adapter.skipNonTCPReDecode = func(packet gopacket.Packet) bool {
+		return packet != nil && (!e.hasDNSPlans.Load() || packet.Layer(layers.LayerTypeUDP) == nil)
+	}
 	adapter.fastSkipTransaction = func(ev *pcaputil.ProtocolEvent) bool {
 		if e.closed.Load() {
 			return true
 		}
-		if e.disablePrefilter || ev == nil || ev.Status != "decoded" || ev.Completeness == "incomplete" || ev.Error != "" || ev.Protocol == "dcerpc" {
+		if e.disablePrefilter || ev == nil || ev.Status != "decoded" || ev.Completeness == "incomplete" || ev.Error != "" || (ev.Protocol == "dcerpc" && e.hasDCERPCPlans.Load()) {
 			return false
 		}
 		ts := ev.Timestamp

@@ -65,6 +65,7 @@ type ruleSnapshot struct {
 	hasHTTPPlans     bool
 	hasTLSPlans      bool
 	hasDNSPlans      bool
+	hasDCERPCPlans   bool
 	hasAppLayerPlans bool
 }
 
@@ -97,6 +98,8 @@ type StatefulEngine struct {
 	captureMu      sync.Mutex
 	captureAdapter *PcapAdapter
 	captureOption  pcaputil.CaptureOption
+	hasDNSPlans    atomic.Bool
+	hasDCERPCPlans atomic.Bool
 
 	udpMu         sync.Mutex
 	udpIndex      map[udpTupleKey]*flowRuntime
@@ -124,7 +127,7 @@ type StatefulEngine struct {
 func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapshot, error) {
 	identities := make(map[[2]int]struct{}, len(rules))
 	plans := make([]*CompiledRulePlan, 0, len(rules))
-	var hasHTTPPlans, hasTLSPlans, hasDNSPlans, hasAppLayerPlans bool
+	var hasHTTPPlans, hasTLSPlans, hasDNSPlans, hasDCERPCPlans, hasAppLayerPlans bool
 	for index, current := range rules {
 		if current == nil || current.Sid <= 0 {
 			return nil, fmt.Errorf("stateful rule requires a positive sid")
@@ -148,6 +151,9 @@ func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapsh
 		if plan.isDNS {
 			hasDNSPlans = true
 		}
+		if plan.usesDCERPC {
+			hasDCERPCPlans = true
+		}
 		if plan.hasAppLayerCheck {
 			hasAppLayerPlans = true
 		}
@@ -163,6 +169,7 @@ func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapsh
 		hasHTTPPlans:     hasHTTPPlans,
 		hasTLSPlans:      hasTLSPlans,
 		hasDNSPlans:      hasDNSPlans,
+		hasDCERPCPlans:   hasDCERPCPlans,
 		hasAppLayerPlans: hasAppLayerPlans,
 	}, nil
 }
@@ -213,6 +220,8 @@ func NewStatefulEngine(rules []*rule.Rule, config Config) (*StatefulEngine, erro
 		engine.shards[i].flows = make(map[FlowKey]*flowRuntime)
 		engine.shards[i].tombstones = make(map[FlowKey]struct{})
 	}
+	engine.hasDNSPlans.Store(snapshot.hasDNSPlans)
+	engine.hasDCERPCPlans.Store(snapshot.hasDCERPCPlans)
 	// Keep UDP pseudo-flow generations disjoint from pcaputil TCP generation
 	// numbers so the engine's FlowKey map cannot collide across transports.
 	engine.udpGeneration.Store(uint64(1) << 63)
@@ -240,6 +249,8 @@ func (e *StatefulEngine) Reload(rules []*rule.Rule) error {
 	}
 	prev := e.snapshot
 	e.snapshot = next
+	e.hasDNSPlans.Store(next.hasDNSPlans)
+	e.hasDCERPCPlans.Store(next.hasDCERPCPlans)
 	e.snapshotMu.Unlock()
 
 	// All readers that held snapshotMu.RLock() for prev have exited before
@@ -515,6 +526,10 @@ func (e *StatefulEngine) releaseFlowStream(flow *flowRuntime, direction int) {
 	released := len(flow.stream[direction])
 	flow.stream[direction] = nil
 	flow.tcpLiterals[direction] = tcpLiteralCandidates{}
+	flow.tlsHandshakeDone[direction] = false
+	flow.tlsPlaintextEnd[direction] = 0
+	flow.tlsDoneReloads[direction] = 0
+	flow.tlsDoneStateVer[direction] = 0
 	flow.h2Decoders[direction] = nil
 	e.subStreamBytes(int64(released))
 }
@@ -772,7 +787,7 @@ func (e *StatefulEngine) evalHTTPPlan(plan *CompiledRulePlan, index int, event I
 	if !matched {
 		return
 	}
-	stateResult, err := e.applyState(plan, event)
+	stateResult, err := e.applyState(plan, event, flow)
 	if err != nil {
 		e.diagnostic(result, event, plan.Rule, "state-error", err.Error())
 		return
@@ -932,7 +947,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		} else {
 			httpHasTrailing = httpStart < len(fullStreamPayload)
 		}
-		if snap.hasHTTPPlans && flow.h2Confirmed {
+		if (snap.hasHTTPPlans || snap.hasAppLayerPlans) && flow.h2Confirmed {
 			h2Start := flow.httpNextOffset[event.Direction]
 			if tunnelOff := flow.httpTunnelOffset[event.Direction]; tunnelOff > h2Start && tunnelOff <= len(fullStreamPayload) && flow.httpTunneled {
 				h2Start = tunnelOff
@@ -946,6 +961,15 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			var h2Consumed int
 			h2Messages, h2Consumed = dec.Consume(event.Packet, h2Payload, false)
 			nextH2Offset = h2Start + h2Consumed
+			for _, msg := range h2Messages {
+				if msg != nil && msg.IsDoH() {
+					flow.appProto = "doh2"
+					break
+				}
+			}
+			if !snap.hasHTTPPlans {
+				h2Messages = nil
+			}
 		}
 		if snap.hasDNSPlans && flow.dnsNextOffset[event.Direction] >= 0 {
 			nextDNSOffset = flow.dnsNextOffset[event.Direction]
@@ -985,6 +1009,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 	var sharedHTTP *match.HTTPBufferProvider
 	var sharedTLS *match.TLSBufferProvider
 	var headerMeta packetHeaderMeta
+	currentReloads := e.reloads.Load()
 
 	evalPlan := func(index int) {
 		plan := plans[index]
@@ -1036,8 +1061,18 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			// SNI data and must not produce duplicate alerts or state effects.
 			return
 		}
+		if event.View == ViewStream && flow != nil && isTLS && flow.tlsHandshakeDone[event.Direction] &&
+			flow.tlsDoneReloads[event.Direction] == currentReloads &&
+			flow.tlsDoneStateVer[event.Direction] == flow.stateMutations {
+			return
+		}
 		streamOnce := event.View == ViewStream && !isHTTP && !isTLS && !isDNS && !plan.hasContentOrDCERPC
-		if streamOnce && flow != nil && flow.streamOnceMatched[streamKey] {
+		streamOnceKey := streamKey
+		if streamOnce && plan.hasAppLayerCheck && len(plan.StreamSize) == 0 && len(plan.FlowAge) == 0 && len(plan.FlowPkts) == 0 && len(plan.FlowBytes) == 0 &&
+			(plan.Flow == nil || (!plan.Flow.ToServer && !plan.Flow.ToClient)) {
+			streamOnceKey.direction = -1
+		}
+		if streamOnce && flow != nil && flow.streamOnceMatched[streamOnceKey] {
 			return
 		}
 		if event.View == ViewStream && flow != nil {
@@ -1124,7 +1159,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 				return
 			}
 		}
-		stateResult, err := e.applyState(plan, event)
+		stateResult, err := e.applyState(plan, event, flow)
 		if err != nil {
 			e.diagnostic(&result, event, plan.Rule, "state-error", err.Error())
 			return
@@ -1139,7 +1174,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			if flow.streamOnceMatched == nil {
 				flow.streamOnceMatched = make(map[ruleDirection]bool)
 			}
-			flow.streamOnceMatched[streamKey] = true
+			flow.streamOnceMatched[streamOnceKey] = true
 		}
 		if !stateResult.qualified {
 			return
@@ -1174,7 +1209,7 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 		collector := prefilter.acquireCollector()
 		if event.View == ViewStream {
 			var httpFastFailed, tlsFastFailed bool
-			sharedHTTP, sharedTLS, headerMeta, httpFastFailed, tlsFastFailed = prefilter.collectStreamCandidates(collector, event.Packet, flow, event.Direction, fullStreamPayload, tlsStreamPayload, httpPayload, httpHeadResponse, httpHasTrailing, httpLooksLike, sharedDNS)
+			sharedHTTP, sharedTLS, headerMeta, httpFastFailed, tlsFastFailed = prefilter.collectStreamCandidates(collector, event.Packet, flow, event.Direction, fullStreamPayload, tlsStreamPayload, httpPayload, httpHeadResponse, httpHasTrailing, httpLooksLike, sharedDNS, currentReloads)
 			if httpFastFailed {
 				e.streamFastFailHTTP.Add(1)
 			}
@@ -1201,11 +1236,29 @@ func (e *StatefulEngine) inspect(event InspectionEvent, flowCapacityExceeded boo
 			sharedHTTP = match.ParseHTTPStreamFramed(event.Packet, httpPayload, httpHeadResponse)
 		}
 		if event.View == ViewStream && len(tlsStreamPayload) > 0 && snap.hasTLSPlans && match.LooksLikeTLS(tlsStreamPayload) {
-			sharedTLS = match.ParseTLSStream(event.Packet, tlsStreamPayload)
+			if flow != nil && flow.tlsHandshakeDone[event.Direction] {
+				if flow.tlsDoneReloads[event.Direction] != currentReloads || flow.tlsDoneStateVer[event.Direction] != flow.stateMutations {
+					tlsInput := tlsStreamPayload[:min(len(tlsStreamPayload), max(flow.tlsPlaintextEnd[event.Direction], 5))]
+					sharedTLS = match.ParseTLSStream(event.Packet, tlsInput)
+				}
+			} else {
+				sharedTLS = match.ParseTLSStream(event.Packet, tlsStreamPayload)
+			}
 		}
 		e.candidatesEvaluated.Add(uint64(len(plans)))
 		for index := range plans {
 			evalPlan(index)
+		}
+	}
+	if event.View == ViewStream && flow != nil && event.Direction >= 0 && event.Direction <= 1 {
+		if flow.tlsHandshakeDone[event.Direction] {
+			flow.tlsDoneReloads[event.Direction] = currentReloads
+			flow.tlsDoneStateVer[event.Direction] = flow.stateMutations
+		} else if sharedTLS != nil && sharedTLS.HandshakeClosed() {
+			flow.tlsHandshakeDone[event.Direction] = true
+			flow.tlsPlaintextEnd[event.Direction] = sharedTLS.PlaintextEnd()
+			flow.tlsDoneReloads[event.Direction] = currentReloads
+			flow.tlsDoneStateVer[event.Direction] = flow.stateMutations
 		}
 	}
 
@@ -1439,6 +1492,9 @@ func observeStreamAppProto(flow *flowRuntime, fullPayload, tlsPayload []byte, ht
 			flow.appProto = "tls"
 			return
 		case match.LooksLikeHTTP2(tlsPayload):
+			if !match.HasHTTP2HeadersFrame(tlsPayload) && len(tlsPayload) < 4096 {
+				return
+			}
 			flow.appProto = "http2"
 			return
 		case match.LooksLikeSSH(tlsPayload):
@@ -1457,6 +1513,9 @@ func observeStreamAppProto(flow *flowRuntime, fullPayload, tlsPayload []byte, ht
 		flow.appProto = "http"
 		return
 	case match.LooksLikeHTTP2(fullPayload):
+		if !match.HasHTTP2HeadersFrame(fullPayload) && len(fullPayload) < 4096 {
+			return
+		}
 		flow.appProto = "http2"
 		return
 	case match.LooksLikeTLS(fullPayload):

@@ -41,9 +41,14 @@ type flowRuntime struct {
 	streamCursor    map[ruleDirection]int
 	streamOnceMatched map[ruleDirection]bool
 	tcpLiterals     [2]tcpLiteralCandidates
-	packetMatches   [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
-	tlsMatched      map[ruleDirection]bool
-	appProto        string
+	packetMatches    [2]map[*CompiledRulePlan]*gopacket.PacketMetadata
+	tlsMatched       map[ruleDirection]bool
+	tlsHandshakeDone [2]bool
+	tlsPlaintextEnd  [2]int
+	tlsDoneReloads   [2]uint64
+	tlsDoneStateVer  [2]uint64
+	stateMutations   uint64
+	appProto         string
 	httpNextOffset     [2]int
 	httpPendingHead    [2][]bool
 	httpPendingConnect bool

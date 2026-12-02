@@ -15,17 +15,26 @@ func negIf(flag bool, val bool) bool {
 
 // find all index of sub in s
 func bytesIndexAll(s []byte, sep []byte, nocase bool) []data.Matched {
+	return bytesIndexAllInto(nil, s, sep, nocase)
+}
+
+func bytesIndexAllInto(indexes []data.Matched, s []byte, sep []byte, nocase bool) []data.Matched {
+	indexes = indexes[:0]
 	if len(sep) == 0 {
-		indexes := make([]data.Matched, len(s)+1)
+		need := len(s) + 1
+		if cap(indexes) < need {
+			indexes = make([]data.Matched, need)
+		} else {
+			indexes = indexes[:need]
+		}
 		for i := range indexes {
 			indexes[i] = data.Matched{Pos: i, Len: 0}
 		}
 		return indexes
 	}
 	if len(sep) > len(s) {
-		return nil
+		return indexes
 	}
-	var indexes []data.Matched
 	limit := len(s) - len(sep)
 	if !nocase {
 		for offset := 0; offset <= limit; {

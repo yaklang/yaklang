@@ -71,7 +71,7 @@ func xbitTTL(option *rule.StateValueOption) time.Duration {
 	return time.Duration(*option.Expire) * time.Second
 }
 
-func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEvent) (stateResult, error) {
+func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEvent, flow *flowRuntime) (stateResult, error) {
 	var predicates []*rule.FlowBitsOption
 	var effects []*rule.FlowBitsOption
 	var xbitOptions []*rule.StateValueOption
@@ -274,6 +274,9 @@ func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEven
 	}, stateEffects...)
 	if err != nil || !matched {
 		return stateResult{}, err
+	}
+	if flow != nil && (len(stateEffects) > 0 || len(xbitEffects) > 0) {
+		flow.stateMutations++
 	}
 	for _, effect := range xbitEffects {
 		switch effect.operation {

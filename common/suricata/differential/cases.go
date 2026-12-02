@@ -142,6 +142,7 @@ alert tcp any any -> any any (msg:"checker"; flow:to_server,established,only_str
 		flowMetricsPktsBytesAgeCase(),
 		thresholdBackoffAndIPv46AndSMTPCase(),
 		auditSyntaxAndProtocolSemanticsCase(),
+		auditPrecisionRound2Case(),
 		byteOrientedRulesCase(),
 		backwardStreamWindowCase(),
 	}
@@ -745,6 +746,67 @@ alert http any any -> any any (msg:"base64 initial within"; flow:established,to_
 			),
 			NewTCPFlow(40128, 8085, []byte("xxxxxxxxxxxxxxxxxyYYYYYYYYYYYYYYYY")),
 			NewTCPFlow(40129, 8085, []byte("xxxxxxxxxxxxxxxxxXXXXXyYYYYYYYYYYYYYYYY")),
+		},
+	}
+}
+
+func auditPrecisionRound2Case() Case {
+	extPay := make([]byte, 32)
+	copy(extPay[0:8], []byte{60, 0, 1, 4, 0, 0, 0, 0})
+	copy(extPay[8:16], []byte{43, 0, 1, 4, 0, 0, 0, 0})
+	copy(extPay[16:24], []byte{17, 0, 0, 0, 0, 0, 0, 0})
+	binary.BigEndian.PutUint16(extPay[24:26], 5353)
+	binary.BigEndian.PutUint16(extPay[26:28], 5354)
+	binary.BigEndian.PutUint16(extPay[28:30], 8)
+	eth := &layers.Ethernet{
+		SrcMAC:       net.HardwareAddr{0x02, 0x00, 0x00, 0x00, 0x00, 0x01},
+		DstMAC:       net.HardwareAddr{0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
+		EthernetType: layers.EthernetTypeIPv6,
+	}
+	ip6 := &layers.IPv6{
+		Version:    6,
+		NextHeader: layers.IPProtocolIPv6HopByHop,
+		HopLimit:   64,
+		Length:     uint16(len(extPay)),
+		SrcIP:      net.ParseIP("2001:db8::10"),
+		DstIP:      net.ParseIP("2001:db8::20"),
+	}
+	sbuf := gopacket.NewSerializeBuffer()
+	_ = gopacket.SerializeLayers(sbuf, gopacket.SerializeOptions{}, eth, ip6, gopacket.Payload(extPay))
+	ip6Frame := append([]byte(nil), sbuf.Bytes()...)
+
+	zipHdr := append([]byte{0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00}, []byte("Instructions.pdf.exe")...)
+	b64Attach := base64.StdEncoding.EncodeToString(zipHdr)
+	mimeMsg := "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"bnd99\"\r\n\r\n" +
+		"--bnd99\r\nContent-Type: text/plain\r\nContent-Disposition: inline\r\n\r\nInline email body.\r\n\r\n" +
+		"--bnd99\r\nContent-Disposition: attachment; filename=\"Instructions.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		b64Attach + "\r\n--bnd99--\r\n.\r\n"
+	smtpFlow := bidirectionalTCPFlow(40135, 25,
+		tcpDirectionSegment{toServer: false, payload: []byte("220 mail.test ESMTP\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("EHLO client.test\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 mail.test\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("MAIL FROM:<a@test>\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 OK\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("RCPT TO:<b@test>\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 OK\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte("DATA\r\n")},
+		tcpDirectionSegment{toServer: false, payload: []byte("354 End data with <CR><LF>.<CR><LF>\r\n")},
+		tcpDirectionSegment{toServer: true, payload: []byte(mimeMsg)},
+		tcpDirectionSegment{toServer: false, payload: []byte("250 Queued\r\n")},
+	)
+
+	return Case{
+		Name:        "audit-precision-round2",
+		Description: "NTLM HTTP auth unrecognized, IPv6 extension header chain in ipv6.hdr, and SMTP multipart attachment file_data on alert tcp",
+		Rules: `alert http any any -> any any (msg:"ntlm auth unrecognized"; flow:established,to_server; app-layer-event:http.request_auth_unrecognized; sid:9907220; rev:1;)
+alert ip any any -> any any (msg:"ipv6 ext hdr"; ipv6.hdr; content:"|11 00 00 00 00 00 00 00|"; offset:40; endswith; sid:9907221; rev:1;)
+alert tcp any any -> any 25 (msg:"smtp tcp file_data"; flow:established,to_server; content:"Content-Disposition|3a| attachment|3b|"; nocase; content:".zip|22|"; nocase; within:128; file_data; content:".pdf.exe"; within:64; sid:9907222; rev:1;)`,
+		Engines: []Engine{EngineYaklang, EngineSuricata},
+		Traffic: multiTraffic{
+			NewTCPFlow(40133, 80, []byte("PROPFIND /webdav HTTP/1.1\r\nHost: ex.test\r\nAuthorization: NTLM TlRMTVNT\r\n\r\n")),
+			NewTCPFlow(40134, 80, []byte("GET /ok HTTP/1.1\r\nHost: ex.test\r\nAuthorization: Bearer tok\r\n\r\n")),
+			rawFramesTraffic{ip6Frame},
+			smtpFlow,
 		},
 	}
 }

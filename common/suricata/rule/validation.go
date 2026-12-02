@@ -398,7 +398,7 @@ func (v *ruleValidator) validateModel() {
 	if len(appChecks) > 0 {
 		for _, check := range appChecks {
 			switch check.Protocol {
-			case "http", "http1", "http2", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp", "snmp", "dcerpc":
+			case "http", "http1", "http2", "doh2", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp", "snmp", "dcerpc":
 			default:
 				v.add(ValidationStageModel, "app-layer-protocol", fmt.Sprintf("app-layer-protocol %q is not supported", check.Protocol), KeywordUnsupported)
 			}

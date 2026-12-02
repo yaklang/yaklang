@@ -50,21 +50,36 @@ type flowHeaderShard struct {
 	items map[FlowKey][2]packetSnapshot
 }
 
+type joinShard struct {
+	mu    sync.Mutex
+	items map[pcaputil.PacketReference]packetSnapshot
+	order []pcaputil.PacketReference
+}
+
 type PcapAdapter struct {
 	onEvent              func(InspectionEvent)
 	fastSkipTransaction  func(*pcaputil.ProtocolEvent) bool
+	skipNonTCPReDecode   func(gopacket.Packet) bool
 	maxJoin              int
+	joinShardCap         int
 	physicalMetadataOnly bool
+	borrowEventSlices    bool
 
-	joinMu      sync.Mutex
-	join        map[pcaputil.PacketReference]packetSnapshot
-	joinOrder   []pcaputil.PacketReference
+	joinShards  []joinShard
 	flowHeaders [numFlowHeaderShards]flowHeaderShard
 	counters    adapterCounters
 }
 
 func flowHeaderShardIndex(key FlowKey) int {
 	return int((key.Generation ^ uint64(key.Domain.Section) ^ uint64(key.Domain.Interface)) & (numFlowHeaderShards - 1))
+}
+
+func (a *PcapAdapter) joinShardFor(ref pcaputil.PacketReference) *joinShard {
+	if len(a.joinShards) == 1 {
+		return &a.joinShards[0]
+	}
+	h := ref.Number ^ (ref.Number >> 17)
+	return &a.joinShards[h&uint64(len(a.joinShards)-1)]
 }
 
 func NewPcapAdapter(maxPendingJoins int, onEvent func(InspectionEvent)) (*PcapAdapter, error) {
@@ -74,10 +89,19 @@ func NewPcapAdapter(maxPendingJoins int, onEvent func(InspectionEvent)) (*PcapAd
 	if maxPendingJoins <= 0 {
 		maxPendingJoins = 8192
 	}
+	shardCount := 1
+	if maxPendingJoins >= 256 {
+		shardCount = 64
+	}
+	shardCap := max(1, (maxPendingJoins+shardCount-1)/shardCount)
 	adapter := &PcapAdapter{
-		onEvent: onEvent,
-		maxJoin: maxPendingJoins,
-		join:    make(map[pcaputil.PacketReference]packetSnapshot),
+		onEvent:      onEvent,
+		maxJoin:      maxPendingJoins,
+		joinShardCap: shardCap,
+		joinShards:   make([]joinShard, shardCount),
+	}
+	for i := range adapter.joinShards {
+		adapter.joinShards[i].items = make(map[pcaputil.PacketReference]packetSnapshot)
 	}
 	for i := range adapter.flowHeaders {
 		adapter.flowHeaders[i].items = make(map[FlowKey][2]packetSnapshot)
@@ -156,10 +180,13 @@ func (a *PcapAdapter) onNormalizedPacket(packet gopacket.Packet) {
 		ts = meta.Timestamp
 	}
 	// Non-TCP normalized packets are dispatched synchronously and never
-	// retained in the adapter's join/flow tables, so decoding with NoCopy over
-	// packet.Data() avoids heap byte cloning while ensuring upper layers (DNS)
-	// are decoded.
-	owned := decodePacketNoCopy(packet, packet.Data())
+	// retained in the adapter's join/flow tables, so skipping clone (and
+	// skipping DNS re-decode when no DNS rules are loaded) avoids per-packet
+	// heap churn.
+	owned := packet
+	if a.skipNonTCPReDecode == nil || !a.skipNonTCPReDecode(packet) {
+		owned = decodePacketNoCopy(packet, packet.Data())
+	}
 	a.onEvent(InspectionEvent{
 		View:       ViewNormalizedPacket,
 		Timestamp:  ts,
@@ -215,12 +242,16 @@ func (a *PcapAdapter) onFlowCreated(flow *pcaputil.TrafficFlow) {
 
 func (a *PcapAdapter) onFlowPacket(flow *pcaputil.TrafficFlow, conn *pcaputil.TrafficConnection, refs []pcaputil.PacketReference, timestamp time.Time) {
 	a.counters.flowPackets.Add(1)
+	eventRefs := refs
+	if !a.borrowEventSlices {
+		eventRefs = append([]pcaputil.PacketReference(nil), refs...)
+	}
 	event := InspectionEvent{
 		View:       ViewNormalizedPacket,
 		Timestamp:  timestamp,
 		Flow:       snapshotFlow(flow),
 		Direction:  flowDirection(flow, conn),
-		References: append([]pcaputil.PacketReference(nil), refs...),
+		References: eventRefs,
 	}
 	for _, ref := range refs {
 		if snapshot, ok := a.take(ref); ok {
@@ -256,6 +287,10 @@ func (a *PcapAdapter) onStreamFrame(flow *pcaputil.TrafficFlow, conn *pcaputil.T
 	sh.mu.RLock()
 	header := sh.items[flowSnapshot.Key][direction]
 	sh.mu.RUnlock()
+	payload := frame.Payload
+	if !a.borrowEventSlices {
+		payload = append([]byte(nil), frame.Payload...)
+	}
 	a.onEvent(InspectionEvent{
 		View:       ViewStream,
 		Timestamp:  frame.Timestamp,
@@ -263,7 +298,7 @@ func (a *PcapAdapter) onStreamFrame(flow *pcaputil.TrafficFlow, conn *pcaputil.T
 		Direction:  direction,
 		Packet:     header.packet,
 		PacketData: header.data,
-		Payload:    append([]byte(nil), frame.Payload...),
+		Payload:    payload,
 		Sequence:   frame.Seq,
 		References: frame.PacketReferences(),
 	})
@@ -310,37 +345,39 @@ func (a *PcapAdapter) remember(ref pcaputil.PacketReference, snapshot packetSnap
 	if ref.Number == 0 {
 		return
 	}
-	a.joinMu.Lock()
-	defer a.joinMu.Unlock()
-	if _, exists := a.join[ref]; !exists {
-		a.joinOrder = append(a.joinOrder, ref)
+	shard := a.joinShardFor(ref)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	if _, exists := shard.items[ref]; !exists {
+		shard.order = append(shard.order, ref)
 	}
-	a.join[ref] = snapshot
-	for len(a.join) > a.maxJoin && len(a.joinOrder) > 0 {
-		oldest := a.joinOrder[0]
-		a.joinOrder = a.joinOrder[1:]
-		if _, exists := a.join[oldest]; exists {
-			delete(a.join, oldest)
+	shard.items[ref] = snapshot
+	for len(shard.items) > a.joinShardCap && len(shard.order) > 0 {
+		oldest := shard.order[0]
+		shard.order = shard.order[1:]
+		if _, exists := shard.items[oldest]; exists {
+			delete(shard.items, oldest)
 			a.counters.joinEvictions.Add(1)
 		}
 	}
 }
 
 func (a *PcapAdapter) take(ref pcaputil.PacketReference) (packetSnapshot, bool) {
-	a.joinMu.Lock()
-	defer a.joinMu.Unlock()
-	snapshot, ok := a.join[ref]
+	shard := a.joinShardFor(ref)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	snapshot, ok := shard.items[ref]
 	if ok {
-		delete(a.join, ref)
+		delete(shard.items, ref)
 	}
-	if len(a.joinOrder) > a.maxJoin*2 {
-		compacted := a.joinOrder[:0]
-		for _, candidate := range a.joinOrder {
-			if _, exists := a.join[candidate]; exists {
+	if len(shard.order) > a.joinShardCap*2 {
+		compacted := shard.order[:0]
+		for _, candidate := range shard.order {
+			if _, exists := shard.items[candidate]; exists {
 				compacted = append(compacted, candidate)
 			}
 		}
-		a.joinOrder = compacted
+		shard.order = compacted
 	}
 	return snapshot, ok
 }

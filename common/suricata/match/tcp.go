@@ -189,9 +189,14 @@ func newTCPProviderWithContext(c *matchContext, pk gopacket.Packet, override ...
 			if len(override) > 0 && override[0] != nil {
 				raw = override[0]
 			}
-			data, off := extractFileDataForTCPWithOffset(raw)
-			if c != nil && off > c.fileDataOffset {
-				c.fileDataOffset = off
+			data, off, endOff := extractFileDataForTCPWithSpan(raw)
+			if c != nil {
+				if off > c.fileDataOffset {
+					c.fileDataOffset = off
+				}
+				if endOff > c.protocolEvidenceEnd {
+					c.protocolEvidenceEnd = endOff
+				}
 			}
 			return data
 		case modifier.FileMagic:
@@ -199,9 +204,14 @@ func newTCPProviderWithContext(c *matchContext, pk gopacket.Packet, override ...
 			if len(override) > 0 && override[0] != nil {
 				raw = override[0]
 			}
-			data, off := extractFileDataForTCPWithOffset(raw)
-			if c != nil && off > c.fileDataOffset {
-				c.fileDataOffset = off
+			data, off, endOff := extractFileDataForTCPWithSpan(raw)
+			if c != nil {
+				if off > c.fileDataOffset {
+					c.fileDataOffset = off
+				}
+				if endOff > c.protocolEvidenceEnd {
+					c.protocolEvidenceEnd = endOff
+				}
 			}
 			return []byte(DetectFileMagic(data))
 		}

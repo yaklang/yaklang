@@ -205,12 +205,43 @@ func newPayloadMatcher(r *rule.ContentRule, mdf modifier.Modifier) (matchHandler
 		if !c.Must(left <= right) {
 			return nil
 		}
-		indexes := bytesIndexAll(buffer[left:right], r.Content, r.Nocase)
+		scanLeft, scanRight := left, right
+		if distance != nil || within != nil {
+			anchors, exists := c.GetPrevMatched(mdf)
+			if !exists || len(anchors) == 0 {
+				anchors = c.bufferStart[:]
+			}
+			var start int64
+			if distance != nil {
+				start = int64(*distance)
+			}
+			if lo := int64(anchors[0].End()) + start; lo > int64(scanLeft) {
+				if lo > int64(right) {
+					scanLeft = right + 1
+				} else {
+					scanLeft = int(lo)
+				}
+			}
+			if within != nil {
+				hi := int64(anchors[len(anchors)-1].End()) + start + int64(*within)
+				if hi < int64(left) {
+					scanRight = left - 1
+				} else if hi < int64(scanRight) {
+					scanRight = int(hi)
+				}
+			}
+		}
+		var indexes []data.Matched
+		if scanRight-scanLeft >= len(r.Content) && scanLeft >= left && scanRight <= right {
+			slot, scratch := c.acquireHitScratch()
+			indexes = bytesIndexAllInto(scratch, buffer[scanLeft:scanRight], r.Content, r.Nocase)
+			*slot = indexes
+		}
 		if !c.Must(len(indexes) > 0) {
 			return nil
 		}
 		for i := range indexes {
-			indexes[i].Pos += left
+			indexes[i].Pos += scanLeft
 		}
 
 		recordContentMatches(indexes)
@@ -1531,10 +1562,14 @@ func attachFastPattern(c *matchContext) error {
 		return rule != nil && rule.FastPattern && !rule.Negative
 	})
 	if idx == -1 && !cr0Bounded && cr0 != nil {
+		minCandLen := 4
+		if len(cr0.Content) <= 2 {
+			minCandLen = 3
+		}
 		bestLen := len(cr0.Content) + 1
 		for i := 1; i < len(rules); i++ {
 			cand := rules[i]
-			if cand == nil || cand.Negative || cand.RawBytes || cand.PCREParsed != nil || len(cand.Content) < 4 {
+			if cand == nil || cand.Negative || cand.RawBytes || cand.PCREParsed != nil || len(cand.Content) < minCandLen {
 				continue
 			}
 			if cand.Modifier == modifier.Base64Data || modifier.IsMultiBuffer(cand.Modifier) || cand.DotPrefix || !isCaseOnlyTransforms(cand.Transforms) {

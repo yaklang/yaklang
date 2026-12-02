@@ -80,9 +80,14 @@ func TestPacketReferenceJoinCapacityIsBounded(t *testing.T) {
 		adapter.remember(pcaputil.PacketReference{Number: number}, packetSnapshot{data: []byte{byte(number)}})
 	}
 	require.Equal(t, uint64(2), adapter.Stats().JoinEvictions)
-	adapter.joinMu.Lock()
-	require.Len(t, adapter.join, 2)
-	adapter.joinMu.Unlock()
+	totalJoin := 0
+	for i := range adapter.joinShards {
+		sh := &adapter.joinShards[i]
+		sh.mu.Lock()
+		totalJoin += len(sh.items)
+		sh.mu.Unlock()
+	}
+	require.Equal(t, 2, totalJoin)
 }
 
 func BenchmarkStatefulEngineStream(b *testing.B) {
