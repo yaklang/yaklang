@@ -85,6 +85,7 @@ func coveredRisk(hash, feature, mode string) *schema.SSARisk {
 		Severity:        schema.SFR_SEVERITY_HIGH,
 		ProgramName:     "cover-program",
 		CodeSourceUrl:   "file:///main.go",
+		Line:            1,
 		CodeRange:       "1:1-1:2",
 	}
 }

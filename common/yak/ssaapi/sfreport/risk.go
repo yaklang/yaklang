@@ -50,6 +50,14 @@ type Risk struct {
 	RiskFeatureHash string `json:"risk_feature_hash"`
 }
 
+// nonNilCWE keeps the schema's array type: a nil slice encodes as null.
+func nonNilCWE(cwe schema.StringArray) schema.StringArray {
+	if cwe == nil {
+		return schema.StringArray{}
+	}
+	return cwe
+}
+
 func newRiskFromMetadata(ssarisk *schema.SSARisk) *Risk {
 	return &Risk{
 		ID:   ssarisk.ID,
@@ -64,7 +72,7 @@ func newRiskFromMetadata(ssarisk *schema.SSARisk) *Risk {
 		RiskType:     ssarisk.RiskType,
 		Details:      ssarisk.Details,
 		CVE:          ssarisk.CVE,
-		CWE:          ssarisk.CWE,
+		CWE:          nonNilCWE(ssarisk.CWE),
 		Language:     ssarisk.Language,
 
 		CodeRange:     ssarisk.CodeRange,
@@ -82,7 +90,7 @@ func newRiskFromMetadata(ssarisk *schema.SSARisk) *Risk {
 
 func NewRisk(ssarisk *schema.SSARisk, r *Report, value ...*ssaapi.Value) (*Risk, []string) {
 	if ssarisk == nil {
-		return &Risk{}, nil
+		return &Risk{CWE: schema.StringArray{}}, nil
 	}
 	risk := newRiskFromMetadata(ssarisk)
 	var irSourceHashes []string
