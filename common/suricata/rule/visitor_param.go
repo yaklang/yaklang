@@ -66,6 +66,51 @@ func internRuleKeyword(key string) string {
 	return strings.Clone(key)
 }
 
+func normalizeAndInternKeyword(raw string) string {
+	start, end := 0, len(raw)
+	for start < end && (raw[start] == ' ' || raw[start] == '\t' || raw[start] == '\r' || raw[start] == '\n') {
+		start++
+	}
+	for end > start && (raw[end-1] == ' ' || raw[end-1] == '\t' || raw[end-1] == '\r' || raw[end-1] == '\n') {
+		end--
+	}
+	if start >= end {
+		return ""
+	}
+	trimmed := raw[start:end]
+	upperIdx := -1
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if c >= 'A' && c <= 'Z' {
+			upperIdx = i
+			break
+		}
+		if c >= 0x80 {
+			return internRuleKeyword(strings.ToLower(trimmed))
+		}
+	}
+	if upperIdx < 0 {
+		return internRuleKeyword(trimmed)
+	}
+	if len(trimmed) <= 64 {
+		var buf [64]byte
+		for i := 0; i < len(trimmed); i++ {
+			c := trimmed[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			} else if c >= 0x80 {
+				return internRuleKeyword(strings.ToLower(trimmed))
+			}
+			buf[i] = c
+		}
+		if s, ok := commonRuleKeywords[string(buf[:len(trimmed)])]; ok {
+			return s
+		}
+		return string(buf[:len(trimmed)])
+	}
+	return internRuleKeyword(strings.ToLower(trimmed))
+}
+
 func parseCommaParts(raw string) []string {
 	pieces := strings.Split(raw, ",")
 	parts := make([]string, 0, len(pieces))
@@ -365,23 +410,39 @@ func modifierMapping(str string) modifier.Modifier {
 	}
 	return modifier.Default
 }
-func mustSoloSingleSetting(ssts []parser.ISingleSettingContext) (bool, string) {
-	if len(ssts) != 1 {
+func (v *RuleSyntaxVisitor) settingText(st *parser.SettingContext) string {
+	if st == nil {
+		return ""
+	}
+	q := st.QuotedString()
+	nq := st.NonQuotedString()
+	switch {
+	case nq == nil && q != nil:
+		return strings.TrimSpace(v.tokText(q))
+	case q == nil && nq != nil:
+		return strings.TrimSpace(v.tokText(nq))
+	case nq != nil && q != nil:
+		if v != nil && v.ChunkASCII {
+			s1, e1 := nq.GetSymbol().GetStart(), nq.GetSymbol().GetStop()
+			s2, e2 := q.GetSymbol().GetStart(), q.GetSymbol().GetStop()
+			if s1 >= 0 && e1 == s2-1 && e2 >= s2 && e2 < len(v.CompileRaw) {
+				return strings.TrimSpace(v.CompileRaw[s1 : e2+1])
+			}
+		}
+		return strings.TrimSpace(v.tokText(nq) + v.tokText(q))
+	default:
+		return ""
+	}
+}
+
+func parseSoloSetting(st *parser.SettingContext, trimmed string) (bool, string) {
+	if st == nil {
 		return false, ""
 	}
-	ctx := ssts[0].(*parser.SingleSettingContext)
-	negative := ctx.Negative() != nil
-	data := strings.TrimSpace(ctx.GetText())
-	if negative {
-		data = strings.TrimSpace(strings.TrimPrefix(data, "!"))
-	} else if ctx.Settingcontent() == nil && strings.HasPrefix(data, "!") {
-		// The lexer keeps '!' (and preceding spaces on unquoted settings) so
-		// operators such as !& and != survive. A leading '!' outside a quoted
-		// string is still the Suricata negative prefix.
-		negative = true
-		data = strings.TrimSpace(strings.TrimPrefix(data, "!"))
+	if st.NonQuotedString() != nil && strings.HasPrefix(trimmed, "!") {
+		return true, strings.TrimSpace(strings.TrimPrefix(trimmed, "!"))
 	}
-	return negative, data
+	return false, trimmed
 }
 
 type MultipleBufferMatching struct {
@@ -502,23 +563,24 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			continue
 		}
 		paramctx := params[i].(*parser.ParamContext)
-		key := paramctx.Keyword().GetText()
+		kwNode := paramctx.ParamCommonString()
+		if kwNode == nil {
+			continue
+		}
 		// Suricata resolves rule keyword names case-insensitively. Normalizing
 		// here also keeps SettingMap/capability lookups consistent for rules
 		// such as "Content:".
-		key = internRuleKeyword(strings.ToLower(strings.TrimSpace(key)))
+		key := normalizeAndInternKeyword(v.tokText(kwNode))
 		if key == "" {
 			continue
 		}
 
 		var setting *parser.SettingContext
-		var ssts []parser.ISingleSettingContext
 		var vStr string
 
 		if st := paramctx.Setting(); st != nil {
-			setting = paramctx.Setting().(*parser.SettingContext)
-			vStr = strings.TrimSpace(setting.GetText())
-			ssts = setting.AllSingleSetting()
+			setting = st.(*parser.SettingContext)
+			vStr = v.settingText(setting)
 		}
 		if rule.SettingMap == nil {
 			rule.SettingMap = make(map[string]string)
@@ -634,9 +696,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if rule.Reference == nil {
 				rule.Reference = make(map[string]string, 1)
 			}
-			if len(ssts) == 2 {
-				rule.Reference[strings.Clone(ssts[0].GetText())] = strings.Clone(ssts[1].GetText())
-			} else {
+			if setting != nil {
 				rule.Reference[strings.Clone(vStr)] = ""
 			}
 		case "msg":
@@ -645,11 +705,11 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "priority":
 			rule.Priority, _ = strconv.Atoi(vStr)
 		case "metadata":
-			if len(ssts) > 0 && rule.Metadata == nil {
-				rule.Metadata = make([]string, 0, len(ssts))
-			}
-			for _, v := range ssts {
-				rule.Metadata = append(rule.Metadata, strings.Clone(v.GetText()))
+			if setting != nil {
+				if rule.Metadata == nil {
+					rule.Metadata = make([]string, 0, 1)
+				}
+				rule.Metadata = append(rule.Metadata, strings.Clone(vStr))
 			}
 		case "target":
 			// target only selects which endpoint an alert points at; it does
@@ -669,7 +729,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 			rule.ContentRuleConfig.Tag = tag
 		case "content":
-			neg, content := mustSoloSingleSetting(ssts)
+			neg, content := parseSoloSetting(setting, vStr)
 			contentRule.Content = []byte(unquoteAndParseHex(content))
 			contentRule.Negative = neg
 		case "tls.version", "tls_version":
@@ -717,7 +777,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			valid := true
 			rule.ContentRuleConfig.TLSConfig.CertValid = &valid
 		case "dns.opcode", "dns_opcode":
-			neg, content := mustSoloSingleSetting(ssts)
+			neg, content := parseSoloSetting(setting, vStr)
 			if rule.ContentRuleConfig.DNS == nil {
 				rule.ContentRuleConfig.DNS = &DNSRule{}
 			}
@@ -888,7 +948,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if rule.ContentRuleConfig.TcpConfig == nil {
 				rule.ContentRuleConfig.TcpConfig = &TCPLayerRule{}
 			}
-			neg, content := mustSoloSingleSetting(ssts)
+			neg, content := parseSoloSetting(setting, vStr)
 			window, err := strconv.Atoi(content)
 			if err != nil {
 				v.Errorf("parse window %q: %v", content, err)
@@ -1070,7 +1130,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "replace":
 			contentRule.Replace = []byte(unquoteAndParseHex(vStr))
 		case "pcre":
-			negative, pcreValue := mustSoloSingleSetting(ssts)
+			negative, pcreValue := parseSoloSetting(setting, vStr)
 			contentRule.Negative = negative
 			contentRule.PCRE = unquotePCREString(pcreValue)
 			parsed, err := pcre.ParsePCREStr(contentRule.PCRE)
@@ -1136,7 +1196,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			contentRule.XBits = vStr
 			rule.StateOptions = append(rule.StateOptions, StateOption{Keyword: key, Raw: vStr, XBits: xBits})
 		case "app-layer-protocol":
-			negative, value := mustSoloSingleSetting(ssts)
+			negative, value := parseSoloSetting(setting, vStr)
 			if value == "" {
 				value = vStr
 			}
@@ -1148,7 +1208,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				Negated:  negative,
 			})
 		case "app-layer-event":
-			negative, value := mustSoloSingleSetting(ssts)
+			negative, value := parseSoloSetting(setting, vStr)
 			if value == "" {
 				value = vStr
 			}

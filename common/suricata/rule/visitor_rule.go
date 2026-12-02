@@ -1,12 +1,14 @@
 package rule
 
 import (
+	"strings"
+	"unicode/utf8"
+
 	"github.com/davecgh/go-spew/spew"
 	"github.com/yaklang/yaklang/common/go-funk"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/suricata/parser"
 	"github.com/yaklang/yaklang/common/utils"
-	"strings"
 )
 
 func (v *RuleSyntaxVisitor) Errorf(msg string, items ...interface{}) {
@@ -70,30 +72,51 @@ func (v *RuleSyntaxVisitor) VisitRule(rule *parser.RuleContext) interface{} {
 			)
 		}
 	}()
-	end := rule.GetStop().GetStop()
-	if len(v.Raw) > end {
-		end += 1
+	startTok := rule.GetStart()
+	stopTok := rule.GetStop()
+	var data string
+	if startTok != nil && stopTok != nil {
+		if orig, ok := v.OrigLines[startTok.GetLine()]; ok {
+			data = orig
+		} else if s, e := startTok.GetStart(), stopTok.GetStop(); s >= 0 && e >= s {
+			if v.ChunkASCII && e < len(v.CompileRaw) {
+				data = v.CompileRaw[s : e+1]
+			} else if v.Input != nil && e < v.Input.Size() {
+				data = v.Input.GetText(s, e)
+			}
+		}
 	}
-	data := v.CompileRaw[rule.GetStart().GetStart():end]
+	rawStr := data
+	if !v.ChunkASCII && (!utf8.ValidString(data) || strings.ContainsRune(data, utf8.RuneError)) {
+		rawStr = utils.EscapeInvalidUTF8Byte([]byte(data))
+	} else {
+		rawStr = strings.Clone(data)
+	}
 	direction := "->"
 	if rule.BothDirect() != nil {
 		direction = "<>"
-	}
-	if orig, ok := v.TransactionalLines[rule.GetStart().GetLine()]; ok {
+	} else if rule.TransDirect() != nil {
 		direction = "=>"
-		data = orig
 	}
 	ruleIns := &Rule{
-		Raw:               utils.EscapeInvalidUTF8Byte([]byte(data)),
+		Raw:               rawStr,
 		ContentRuleConfig: &ContentRuleConfig{},
-		Action:            strings.Clone(trim(rule.Action_().GetText())),
-		Protocol:          strings.Clone(trim(rule.Protocol().GetText())),
+		Action:            strings.Clone(trim(v.tokenSpan(rule.GetAct()))),
+		Protocol:          strings.Clone(trim(v.tokenSpan(rule.GetProto()))),
 		Direction:         direction,
 	}
-	ruleIns.SourceAddress = v.VisitSrcAddress(rule.Src_address().(*parser.Src_addressContext))
-	ruleIns.DestinationAddress = v.VisitDstAddress(rule.Dest_address().(*parser.Dest_addressContext))
-	ruleIns.SourcePort = v.VisitSrcPort(rule.Src_port().(*parser.Src_portContext))
-	ruleIns.DestinationPort = v.VisitDstPort(rule.Dest_port().(*parser.Dest_portContext))
+	if sa, _ := rule.GetSrcAddr().(*parser.AddressContext); sa != nil {
+		ruleIns.SourceAddress = v.VisitAddress(sa)
+	}
+	if da, _ := rule.GetDstAddr().(*parser.AddressContext); da != nil {
+		ruleIns.DestinationAddress = v.VisitAddress(da)
+	}
+	if sp, _ := rule.GetSrcPort().(*parser.PortContext); sp != nil {
+		ruleIns.SourcePort = v.VisitPortRule(sp)
+	}
+	if dp, _ := rule.GetDstPort().(*parser.PortContext); dp != nil {
+		ruleIns.DestinationPort = v.VisitPortRule(dp)
+	}
 
 	valid := ruleIns.Action != "" && ruleIns.Protocol != "" &&
 		ruleIns.SourcePort != nil && ruleIns.DestinationPort != nil &&

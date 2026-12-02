@@ -259,16 +259,6 @@ func parsePortRangeExpr(raw string) (portRange, bool) {
 	return portRange{min: uint16(lo), max: uint16(hi)}, true
 }
 
-func (v *RuleSyntaxVisitor) VisitSrcPort(i *parser.Src_portContext) *PortRule {
-	p := v.VisitPortRule(i.Port().(*parser.PortContext))
-	return p
-}
-
-func (v *RuleSyntaxVisitor) VisitDstPort(i *parser.Dest_portContext) *PortRule {
-	p := v.VisitPortRule(i.Port().(*parser.PortContext))
-	return p
-}
-
 // ConcreteSupersetPorts expands small concrete positive port rules (and small
 // positive Config port-group variables such as $HTTP_PORTS) into uint16 values
 // up to maxCount for prefilter indexing. Returns ok=false for Any, negative
@@ -338,7 +328,7 @@ func (v *RuleSyntaxVisitor) VisitPortRule(i *parser.PortContext) *PortRule {
 	}
 	cacheKey := ""
 	if v != nil {
-		cacheKey = trim(i.GetText())
+		cacheKey = trim(v.ctxTextNoWS(i))
 		if cached, ok := v.portCache[cacheKey]; ok {
 			return cached
 		}
@@ -347,19 +337,19 @@ func (v *RuleSyntaxVisitor) VisitPortRule(i *parser.PortContext) *PortRule {
 	switch {
 	case i.Any() != nil:
 		r.Any = true
-	case i.Environment_var() != nil:
-		r.Env = strings.Clone(strings.Trim(trim(i.Environment_var().GetText()), "${}"))
+	case i.Dollar() != nil && i.ID() != nil:
+		r.Env = strings.Clone(trim(v.tokText(i.ID())))
 	case i.Negative() != nil:
 		r.Negative = true
 		r.Rules = append(r.Rules, v.VisitPortRule(i.Port(0).(*parser.PortContext)))
 	case i.Colon() == nil && len(i.AllINT()) == 1 && i.INT(0) != nil:
-		port := atoi(strings.TrimSpace(i.INT(0).GetText()))
+		port := atoi(strings.TrimSpace(v.tokText(i.INT(0))))
 		if port >= 0 && port <= 65535 {
 			u := uint16(port)
 			r.portRanges = []portRange{{min: u, max: u}}
 		}
 	case i.Colon() != nil:
-		if pr, ok := parsePortRangeExpr(i.GetText()); ok {
+		if pr, ok := parsePortRangeExpr(v.ctxTextNoWS(i)); ok {
 			r.portRanges = []portRange{pr}
 		}
 	default:

@@ -33,138 +33,98 @@ var SuricataRuleParserParserStaticData struct {
 func suricataruleparserParserInit() {
 	staticData := &SuricataRuleParserParserStaticData
 	staticData.LiteralNames = []string{
-		"", "'any'", "", "'$'", "'->'", "'<>'", "'*'", "'/'", "'%'", "'&'",
-		"'+'", "'-'", "'^'", "'<'", "'>'", "'<='", "'>='", "", "'::'", "'['",
-		"']'", "'('", "'{'", "'}'", "", "'='", "'~'", "'.'", "", "", "", "",
-		"", "", "", "", "", "", "')'",
+		"", "'any'", "", "'$'", "'->'", "'<>'", "'=>'", "'*'", "'/'", "'%'",
+		"'&'", "'+'", "'-'", "'^'", "'<'", "'>'", "'<='", "'>='", "", "'::'",
+		"'['", "']'", "'('", "'{'", "'}'", "", "'='", "'~'", "'.'", "", "",
+		"", "", "", "", "", "", "", "", "')'",
 	}
 	staticData.SymbolicNames = []string{
-		"", "Any", "Negative", "Dollar", "Arrow", "BothDirect", "Mul", "Div",
-		"Mod", "Amp", "Plus", "Sub", "Power", "Lt", "Gt", "LtEq", "GtEq", "Colon",
-		"DoubleColon", "LBracket", "RBracket", "ParamStart", "LBrace", "RBrace",
-		"Comma", "Eq", "NotSymbol", "Dot", "LINE_COMMENT", "NORMALSTRING", "INT",
-		"HEX", "ID", "HexDigit", "WS", "NonSemiColon", "SHEBANG", "ParamWS",
-		"ParamEnd", "ParamColon", "ParamNegative", "ParamComma", "ParamSep",
-		"ParamCommonStringChar", "ParamCommonString", "ModeStringStart", "UntilSepSettingEnd",
-		"UntilSEPParamWS", "NonQuotedString", "ModeString", "ModeStringEnd",
-		"ANY",
+		"", "Any", "Negative", "Dollar", "Arrow", "BothDirect", "TransDirect",
+		"Mul", "Div", "Mod", "Amp", "Plus", "Sub", "Power", "Lt", "Gt", "LtEq",
+		"GtEq", "Colon", "DoubleColon", "LBracket", "RBracket", "ParamStart",
+		"LBrace", "RBrace", "Comma", "Eq", "NotSymbol", "Dot", "LINE_COMMENT",
+		"NORMALSTRING", "INT", "HEX", "ID", "HexDigit", "WS", "NonSemiColon",
+		"SHEBANG", "ParamWS", "ParamEnd", "ParamColon", "ParamNegative", "ParamComma",
+		"ParamSep", "ParamCommonString", "QuotedString", "UntilSEPParamWS",
+		"NonQuotedString", "ANY",
 	}
 	staticData.RuleNames = []string{
-		"rules", "rule", "action", "protocol", "src_address", "dest_address",
-		"address", "ipv4", "ipv4block", "ipv4mask", "environment_var", "ipv6",
-		"ipv6full", "ipv6compact", "ipv6part", "ipv6block", "ipv6mask", "src_port",
-		"dest_port", "port", "params", "param", "keyword", "setting", "singleSetting",
-		"negative", "settingcontent", "sep",
+		"rules", "rule", "address", "ipv4", "ipv6", "ipv6full", "ipv6compact",
+		"ipv6part", "ipv6block", "port", "params", "param", "setting",
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 51, 252, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 1, 48, 167, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
 		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
-		10, 2, 11, 7, 11, 2, 12, 7, 12, 2, 13, 7, 13, 2, 14, 7, 14, 2, 15, 7, 15,
-		2, 16, 7, 16, 2, 17, 7, 17, 2, 18, 7, 18, 2, 19, 7, 19, 2, 20, 7, 20, 2,
-		21, 7, 21, 2, 22, 7, 22, 2, 23, 7, 23, 2, 24, 7, 24, 2, 25, 7, 25, 2, 26,
-		7, 26, 2, 27, 7, 27, 1, 0, 5, 0, 58, 8, 0, 10, 0, 12, 0, 61, 9, 0, 1, 0,
-		1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2,
-		1, 3, 1, 3, 1, 4, 1, 4, 1, 5, 1, 5, 1, 6, 1, 6, 1, 6, 1, 6, 1, 6, 1, 6,
-		1, 6, 1, 6, 5, 6, 90, 8, 6, 10, 6, 12, 6, 93, 9, 6, 1, 6, 1, 6, 1, 6, 1,
-		6, 3, 6, 99, 8, 6, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7,
-		3, 7, 110, 8, 7, 1, 8, 1, 8, 1, 9, 1, 9, 1, 10, 1, 10, 1, 10, 1, 11, 1,
-		11, 3, 11, 121, 8, 11, 1, 11, 1, 11, 3, 11, 125, 8, 11, 1, 12, 1, 12, 1,
-		12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12,
-		1, 12, 1, 12, 1, 12, 1, 13, 1, 13, 1, 13, 1, 13, 1, 14, 1, 14, 3, 14, 149,
-		8, 14, 1, 14, 1, 14, 1, 14, 5, 14, 154, 8, 14, 10, 14, 12, 14, 157, 9,
-		14, 1, 15, 1, 15, 1, 16, 1, 16, 1, 17, 1, 17, 1, 18, 1, 18, 1, 19, 1, 19,
-		1, 19, 1, 19, 1, 19, 1, 19, 3, 19, 173, 8, 19, 1, 19, 1, 19, 1, 19, 1,
-		19, 1, 19, 1, 19, 1, 19, 1, 19, 5, 19, 183, 8, 19, 10, 19, 12, 19, 186,
-		9, 19, 1, 19, 1, 19, 1, 19, 1, 19, 3, 19, 192, 8, 19, 1, 20, 1, 20, 1,
-		20, 1, 20, 1, 20, 5, 20, 199, 8, 20, 10, 20, 12, 20, 202, 9, 20, 1, 20,
-		3, 20, 205, 8, 20, 1, 20, 1, 20, 1, 21, 1, 21, 1, 21, 3, 21, 212, 8, 21,
-		1, 22, 1, 22, 1, 23, 1, 23, 1, 23, 5, 23, 219, 8, 23, 10, 23, 12, 23, 222,
-		9, 23, 1, 24, 3, 24, 225, 8, 24, 1, 24, 1, 24, 1, 24, 1, 24, 1, 24, 1,
-		24, 1, 24, 3, 24, 234, 8, 24, 1, 24, 1, 24, 3, 24, 238, 8, 24, 1, 25, 1,
-		25, 1, 26, 1, 26, 1, 26, 3, 26, 245, 8, 26, 1, 26, 3, 26, 248, 8, 26, 1,
-		27, 1, 27, 1, 27, 0, 1, 28, 28, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20,
-		22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 0,
-		3, 1, 0, 4, 5, 1, 0, 30, 31, 2, 0, 42, 42, 46, 46, 255, 0, 59, 1, 0, 0,
-		0, 2, 64, 1, 0, 0, 0, 4, 73, 1, 0, 0, 0, 6, 75, 1, 0, 0, 0, 8, 77, 1, 0,
-		0, 0, 10, 79, 1, 0, 0, 0, 12, 98, 1, 0, 0, 0, 14, 100, 1, 0, 0, 0, 16,
-		111, 1, 0, 0, 0, 18, 113, 1, 0, 0, 0, 20, 115, 1, 0, 0, 0, 22, 120, 1,
-		0, 0, 0, 24, 126, 1, 0, 0, 0, 26, 142, 1, 0, 0, 0, 28, 146, 1, 0, 0, 0,
-		30, 158, 1, 0, 0, 0, 32, 160, 1, 0, 0, 0, 34, 162, 1, 0, 0, 0, 36, 164,
-		1, 0, 0, 0, 38, 191, 1, 0, 0, 0, 40, 193, 1, 0, 0, 0, 42, 208, 1, 0, 0,
-		0, 44, 213, 1, 0, 0, 0, 46, 215, 1, 0, 0, 0, 48, 237, 1, 0, 0, 0, 50, 239,
-		1, 0, 0, 0, 52, 247, 1, 0, 0, 0, 54, 249, 1, 0, 0, 0, 56, 58, 3, 2, 1,
-		0, 57, 56, 1, 0, 0, 0, 58, 61, 1, 0, 0, 0, 59, 57, 1, 0, 0, 0, 59, 60,
-		1, 0, 0, 0, 60, 62, 1, 0, 0, 0, 61, 59, 1, 0, 0, 0, 62, 63, 5, 0, 0, 1,
-		63, 1, 1, 0, 0, 0, 64, 65, 3, 4, 2, 0, 65, 66, 3, 6, 3, 0, 66, 67, 3, 8,
-		4, 0, 67, 68, 3, 34, 17, 0, 68, 69, 7, 0, 0, 0, 69, 70, 3, 10, 5, 0, 70,
-		71, 3, 36, 18, 0, 71, 72, 3, 40, 20, 0, 72, 3, 1, 0, 0, 0, 73, 74, 5, 32,
-		0, 0, 74, 5, 1, 0, 0, 0, 75, 76, 5, 32, 0, 0, 76, 7, 1, 0, 0, 0, 77, 78,
-		3, 12, 6, 0, 78, 9, 1, 0, 0, 0, 79, 80, 3, 12, 6, 0, 80, 11, 1, 0, 0, 0,
-		81, 99, 5, 1, 0, 0, 82, 99, 3, 20, 10, 0, 83, 99, 3, 14, 7, 0, 84, 99,
-		3, 22, 11, 0, 85, 86, 5, 19, 0, 0, 86, 91, 3, 12, 6, 0, 87, 88, 5, 24,
-		0, 0, 88, 90, 3, 12, 6, 0, 89, 87, 1, 0, 0, 0, 90, 93, 1, 0, 0, 0, 91,
-		89, 1, 0, 0, 0, 91, 92, 1, 0, 0, 0, 92, 94, 1, 0, 0, 0, 93, 91, 1, 0, 0,
-		0, 94, 95, 5, 20, 0, 0, 95, 99, 1, 0, 0, 0, 96, 97, 5, 2, 0, 0, 97, 99,
-		3, 12, 6, 0, 98, 81, 1, 0, 0, 0, 98, 82, 1, 0, 0, 0, 98, 83, 1, 0, 0, 0,
-		98, 84, 1, 0, 0, 0, 98, 85, 1, 0, 0, 0, 98, 96, 1, 0, 0, 0, 99, 13, 1,
-		0, 0, 0, 100, 101, 3, 16, 8, 0, 101, 102, 5, 27, 0, 0, 102, 103, 3, 16,
-		8, 0, 103, 104, 5, 27, 0, 0, 104, 105, 3, 16, 8, 0, 105, 106, 5, 27, 0,
-		0, 106, 109, 3, 16, 8, 0, 107, 108, 5, 7, 0, 0, 108, 110, 3, 18, 9, 0,
-		109, 107, 1, 0, 0, 0, 109, 110, 1, 0, 0, 0, 110, 15, 1, 0, 0, 0, 111, 112,
-		5, 30, 0, 0, 112, 17, 1, 0, 0, 0, 113, 114, 5, 30, 0, 0, 114, 19, 1, 0,
-		0, 0, 115, 116, 5, 3, 0, 0, 116, 117, 5, 32, 0, 0, 117, 21, 1, 0, 0, 0,
-		118, 121, 3, 24, 12, 0, 119, 121, 3, 26, 13, 0, 120, 118, 1, 0, 0, 0, 120,
-		119, 1, 0, 0, 0, 121, 124, 1, 0, 0, 0, 122, 123, 5, 7, 0, 0, 123, 125,
-		3, 32, 16, 0, 124, 122, 1, 0, 0, 0, 124, 125, 1, 0, 0, 0, 125, 23, 1, 0,
-		0, 0, 126, 127, 3, 30, 15, 0, 127, 128, 5, 17, 0, 0, 128, 129, 3, 30, 15,
-		0, 129, 130, 5, 17, 0, 0, 130, 131, 3, 30, 15, 0, 131, 132, 5, 17, 0, 0,
-		132, 133, 3, 30, 15, 0, 133, 134, 5, 17, 0, 0, 134, 135, 3, 30, 15, 0,
-		135, 136, 5, 17, 0, 0, 136, 137, 3, 30, 15, 0, 137, 138, 5, 17, 0, 0, 138,
-		139, 3, 30, 15, 0, 139, 140, 5, 17, 0, 0, 140, 141, 3, 30, 15, 0, 141,
-		25, 1, 0, 0, 0, 142, 143, 3, 28, 14, 0, 143, 144, 5, 18, 0, 0, 144, 145,
-		3, 28, 14, 0, 145, 27, 1, 0, 0, 0, 146, 148, 6, 14, -1, 0, 147, 149, 3,
-		30, 15, 0, 148, 147, 1, 0, 0, 0, 148, 149, 1, 0, 0, 0, 149, 155, 1, 0,
-		0, 0, 150, 151, 10, 1, 0, 0, 151, 152, 5, 17, 0, 0, 152, 154, 3, 30, 15,
-		0, 153, 150, 1, 0, 0, 0, 154, 157, 1, 0, 0, 0, 155, 153, 1, 0, 0, 0, 155,
-		156, 1, 0, 0, 0, 156, 29, 1, 0, 0, 0, 157, 155, 1, 0, 0, 0, 158, 159, 7,
-		1, 0, 0, 159, 31, 1, 0, 0, 0, 160, 161, 5, 30, 0, 0, 161, 33, 1, 0, 0,
-		0, 162, 163, 3, 38, 19, 0, 163, 35, 1, 0, 0, 0, 164, 165, 3, 38, 19, 0,
-		165, 37, 1, 0, 0, 0, 166, 192, 5, 1, 0, 0, 167, 192, 3, 20, 10, 0, 168,
-		192, 5, 30, 0, 0, 169, 170, 5, 30, 0, 0, 170, 172, 5, 17, 0, 0, 171, 173,
-		5, 30, 0, 0, 172, 171, 1, 0, 0, 0, 172, 173, 1, 0, 0, 0, 173, 192, 1, 0,
-		0, 0, 174, 175, 5, 17, 0, 0, 175, 192, 5, 30, 0, 0, 176, 177, 5, 30, 0,
-		0, 177, 192, 5, 17, 0, 0, 178, 179, 5, 19, 0, 0, 179, 184, 3, 38, 19, 0,
-		180, 181, 5, 24, 0, 0, 181, 183, 3, 38, 19, 0, 182, 180, 1, 0, 0, 0, 183,
-		186, 1, 0, 0, 0, 184, 182, 1, 0, 0, 0, 184, 185, 1, 0, 0, 0, 185, 187,
-		1, 0, 0, 0, 186, 184, 1, 0, 0, 0, 187, 188, 5, 20, 0, 0, 188, 192, 1, 0,
-		0, 0, 189, 190, 5, 2, 0, 0, 190, 192, 3, 38, 19, 0, 191, 166, 1, 0, 0,
-		0, 191, 167, 1, 0, 0, 0, 191, 168, 1, 0, 0, 0, 191, 169, 1, 0, 0, 0, 191,
-		174, 1, 0, 0, 0, 191, 176, 1, 0, 0, 0, 191, 178, 1, 0, 0, 0, 191, 189,
-		1, 0, 0, 0, 192, 39, 1, 0, 0, 0, 193, 194, 5, 21, 0, 0, 194, 200, 3, 42,
-		21, 0, 195, 196, 3, 54, 27, 0, 196, 197, 3, 42, 21, 0, 197, 199, 1, 0,
-		0, 0, 198, 195, 1, 0, 0, 0, 199, 202, 1, 0, 0, 0, 200, 198, 1, 0, 0, 0,
-		200, 201, 1, 0, 0, 0, 201, 204, 1, 0, 0, 0, 202, 200, 1, 0, 0, 0, 203,
-		205, 3, 54, 27, 0, 204, 203, 1, 0, 0, 0, 204, 205, 1, 0, 0, 0, 205, 206,
-		1, 0, 0, 0, 206, 207, 5, 38, 0, 0, 207, 41, 1, 0, 0, 0, 208, 211, 3, 44,
-		22, 0, 209, 210, 5, 39, 0, 0, 210, 212, 3, 46, 23, 0, 211, 209, 1, 0, 0,
-		0, 211, 212, 1, 0, 0, 0, 212, 43, 1, 0, 0, 0, 213, 214, 5, 44, 0, 0, 214,
-		45, 1, 0, 0, 0, 215, 220, 3, 48, 24, 0, 216, 217, 5, 41, 0, 0, 217, 219,
-		3, 48, 24, 0, 218, 216, 1, 0, 0, 0, 219, 222, 1, 0, 0, 0, 220, 218, 1,
-		0, 0, 0, 220, 221, 1, 0, 0, 0, 221, 47, 1, 0, 0, 0, 222, 220, 1, 0, 0,
-		0, 223, 225, 3, 50, 25, 0, 224, 223, 1, 0, 0, 0, 224, 225, 1, 0, 0, 0,
-		225, 226, 1, 0, 0, 0, 226, 238, 3, 52, 26, 0, 227, 228, 3, 50, 25, 0, 228,
-		229, 5, 48, 0, 0, 229, 238, 1, 0, 0, 0, 230, 231, 5, 48, 0, 0, 231, 233,
-		5, 45, 0, 0, 232, 234, 5, 49, 0, 0, 233, 232, 1, 0, 0, 0, 233, 234, 1,
-		0, 0, 0, 234, 235, 1, 0, 0, 0, 235, 238, 5, 50, 0, 0, 236, 238, 5, 48,
-		0, 0, 237, 224, 1, 0, 0, 0, 237, 227, 1, 0, 0, 0, 237, 230, 1, 0, 0, 0,
-		237, 236, 1, 0, 0, 0, 238, 49, 1, 0, 0, 0, 239, 240, 5, 40, 0, 0, 240,
-		51, 1, 0, 0, 0, 241, 248, 5, 44, 0, 0, 242, 244, 5, 45, 0, 0, 243, 245,
-		5, 49, 0, 0, 244, 243, 1, 0, 0, 0, 244, 245, 1, 0, 0, 0, 245, 246, 1, 0,
-		0, 0, 246, 248, 5, 50, 0, 0, 247, 241, 1, 0, 0, 0, 247, 242, 1, 0, 0, 0,
-		248, 53, 1, 0, 0, 0, 249, 250, 7, 2, 0, 0, 250, 55, 1, 0, 0, 0, 20, 59,
-		91, 98, 109, 120, 124, 148, 155, 172, 184, 191, 200, 204, 211, 220, 224,
-		233, 237, 244, 247,
+		10, 2, 11, 7, 11, 2, 12, 7, 12, 1, 0, 5, 0, 28, 8, 0, 10, 0, 12, 0, 31,
+		9, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 5, 2, 53, 8, 2, 10,
+		2, 12, 2, 56, 9, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3, 2, 62, 8, 2, 1, 3, 1, 3,
+		1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 3, 3, 73, 8, 3, 1, 4, 1, 4, 3,
+		4, 77, 8, 4, 1, 4, 1, 4, 3, 4, 81, 8, 4, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5,
+		1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 1, 6,
+		1, 6, 1, 6, 1, 6, 1, 7, 1, 7, 1, 7, 5, 7, 106, 8, 7, 10, 7, 12, 7, 109,
+		9, 7, 3, 7, 111, 8, 7, 1, 8, 1, 8, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9,
+		3, 9, 121, 8, 9, 3, 9, 123, 8, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 5,
+		9, 131, 8, 9, 10, 9, 12, 9, 134, 9, 9, 1, 9, 1, 9, 1, 9, 1, 9, 3, 9, 140,
+		8, 9, 1, 10, 1, 10, 1, 10, 1, 10, 3, 10, 146, 8, 10, 5, 10, 148, 8, 10,
+		10, 10, 12, 10, 151, 9, 10, 1, 10, 1, 10, 1, 11, 1, 11, 1, 11, 3, 11, 158,
+		8, 11, 1, 12, 1, 12, 1, 12, 3, 12, 163, 8, 12, 3, 12, 165, 8, 12, 1, 12,
+		0, 0, 13, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 0, 2, 1, 0, 4,
+		6, 1, 0, 31, 32, 178, 0, 29, 1, 0, 0, 0, 2, 34, 1, 0, 0, 0, 4, 61, 1, 0,
+		0, 0, 6, 63, 1, 0, 0, 0, 8, 76, 1, 0, 0, 0, 10, 82, 1, 0, 0, 0, 12, 98,
+		1, 0, 0, 0, 14, 110, 1, 0, 0, 0, 16, 112, 1, 0, 0, 0, 18, 139, 1, 0, 0,
+		0, 20, 141, 1, 0, 0, 0, 22, 154, 1, 0, 0, 0, 24, 164, 1, 0, 0, 0, 26, 28,
+		3, 2, 1, 0, 27, 26, 1, 0, 0, 0, 28, 31, 1, 0, 0, 0, 29, 27, 1, 0, 0, 0,
+		29, 30, 1, 0, 0, 0, 30, 32, 1, 0, 0, 0, 31, 29, 1, 0, 0, 0, 32, 33, 5,
+		0, 0, 1, 33, 1, 1, 0, 0, 0, 34, 35, 5, 33, 0, 0, 35, 36, 5, 33, 0, 0, 36,
+		37, 3, 4, 2, 0, 37, 38, 3, 18, 9, 0, 38, 39, 7, 0, 0, 0, 39, 40, 3, 4,
+		2, 0, 40, 41, 3, 18, 9, 0, 41, 42, 3, 20, 10, 0, 42, 3, 1, 0, 0, 0, 43,
+		62, 5, 1, 0, 0, 44, 45, 5, 3, 0, 0, 45, 62, 5, 33, 0, 0, 46, 62, 3, 6,
+		3, 0, 47, 62, 3, 8, 4, 0, 48, 49, 5, 20, 0, 0, 49, 54, 3, 4, 2, 0, 50,
+		51, 5, 25, 0, 0, 51, 53, 3, 4, 2, 0, 52, 50, 1, 0, 0, 0, 53, 56, 1, 0,
+		0, 0, 54, 52, 1, 0, 0, 0, 54, 55, 1, 0, 0, 0, 55, 57, 1, 0, 0, 0, 56, 54,
+		1, 0, 0, 0, 57, 58, 5, 21, 0, 0, 58, 62, 1, 0, 0, 0, 59, 60, 5, 2, 0, 0,
+		60, 62, 3, 4, 2, 0, 61, 43, 1, 0, 0, 0, 61, 44, 1, 0, 0, 0, 61, 46, 1,
+		0, 0, 0, 61, 47, 1, 0, 0, 0, 61, 48, 1, 0, 0, 0, 61, 59, 1, 0, 0, 0, 62,
+		5, 1, 0, 0, 0, 63, 64, 5, 31, 0, 0, 64, 65, 5, 28, 0, 0, 65, 66, 5, 31,
+		0, 0, 66, 67, 5, 28, 0, 0, 67, 68, 5, 31, 0, 0, 68, 69, 5, 28, 0, 0, 69,
+		72, 5, 31, 0, 0, 70, 71, 5, 8, 0, 0, 71, 73, 5, 31, 0, 0, 72, 70, 1, 0,
+		0, 0, 72, 73, 1, 0, 0, 0, 73, 7, 1, 0, 0, 0, 74, 77, 3, 10, 5, 0, 75, 77,
+		3, 12, 6, 0, 76, 74, 1, 0, 0, 0, 76, 75, 1, 0, 0, 0, 77, 80, 1, 0, 0, 0,
+		78, 79, 5, 8, 0, 0, 79, 81, 5, 31, 0, 0, 80, 78, 1, 0, 0, 0, 80, 81, 1,
+		0, 0, 0, 81, 9, 1, 0, 0, 0, 82, 83, 3, 16, 8, 0, 83, 84, 5, 18, 0, 0, 84,
+		85, 3, 16, 8, 0, 85, 86, 5, 18, 0, 0, 86, 87, 3, 16, 8, 0, 87, 88, 5, 18,
+		0, 0, 88, 89, 3, 16, 8, 0, 89, 90, 5, 18, 0, 0, 90, 91, 3, 16, 8, 0, 91,
+		92, 5, 18, 0, 0, 92, 93, 3, 16, 8, 0, 93, 94, 5, 18, 0, 0, 94, 95, 3, 16,
+		8, 0, 95, 96, 5, 18, 0, 0, 96, 97, 3, 16, 8, 0, 97, 11, 1, 0, 0, 0, 98,
+		99, 3, 14, 7, 0, 99, 100, 5, 19, 0, 0, 100, 101, 3, 14, 7, 0, 101, 13,
+		1, 0, 0, 0, 102, 107, 3, 16, 8, 0, 103, 104, 5, 18, 0, 0, 104, 106, 3,
+		16, 8, 0, 105, 103, 1, 0, 0, 0, 106, 109, 1, 0, 0, 0, 107, 105, 1, 0, 0,
+		0, 107, 108, 1, 0, 0, 0, 108, 111, 1, 0, 0, 0, 109, 107, 1, 0, 0, 0, 110,
+		102, 1, 0, 0, 0, 110, 111, 1, 0, 0, 0, 111, 15, 1, 0, 0, 0, 112, 113, 7,
+		1, 0, 0, 113, 17, 1, 0, 0, 0, 114, 140, 5, 1, 0, 0, 115, 116, 5, 3, 0,
+		0, 116, 140, 5, 33, 0, 0, 117, 122, 5, 31, 0, 0, 118, 120, 5, 18, 0, 0,
+		119, 121, 5, 31, 0, 0, 120, 119, 1, 0, 0, 0, 120, 121, 1, 0, 0, 0, 121,
+		123, 1, 0, 0, 0, 122, 118, 1, 0, 0, 0, 122, 123, 1, 0, 0, 0, 123, 140,
+		1, 0, 0, 0, 124, 125, 5, 18, 0, 0, 125, 140, 5, 31, 0, 0, 126, 127, 5,
+		20, 0, 0, 127, 132, 3, 18, 9, 0, 128, 129, 5, 25, 0, 0, 129, 131, 3, 18,
+		9, 0, 130, 128, 1, 0, 0, 0, 131, 134, 1, 0, 0, 0, 132, 130, 1, 0, 0, 0,
+		132, 133, 1, 0, 0, 0, 133, 135, 1, 0, 0, 0, 134, 132, 1, 0, 0, 0, 135,
+		136, 5, 21, 0, 0, 136, 140, 1, 0, 0, 0, 137, 138, 5, 2, 0, 0, 138, 140,
+		3, 18, 9, 0, 139, 114, 1, 0, 0, 0, 139, 115, 1, 0, 0, 0, 139, 117, 1, 0,
+		0, 0, 139, 124, 1, 0, 0, 0, 139, 126, 1, 0, 0, 0, 139, 137, 1, 0, 0, 0,
+		140, 19, 1, 0, 0, 0, 141, 142, 5, 22, 0, 0, 142, 149, 3, 22, 11, 0, 143,
+		145, 5, 43, 0, 0, 144, 146, 3, 22, 11, 0, 145, 144, 1, 0, 0, 0, 145, 146,
+		1, 0, 0, 0, 146, 148, 1, 0, 0, 0, 147, 143, 1, 0, 0, 0, 148, 151, 1, 0,
+		0, 0, 149, 147, 1, 0, 0, 0, 149, 150, 1, 0, 0, 0, 150, 152, 1, 0, 0, 0,
+		151, 149, 1, 0, 0, 0, 152, 153, 5, 39, 0, 0, 153, 21, 1, 0, 0, 0, 154,
+		157, 5, 44, 0, 0, 155, 156, 5, 40, 0, 0, 156, 158, 3, 24, 12, 0, 157, 155,
+		1, 0, 0, 0, 157, 158, 1, 0, 0, 0, 158, 23, 1, 0, 0, 0, 159, 165, 5, 45,
+		0, 0, 160, 162, 5, 47, 0, 0, 161, 163, 5, 45, 0, 0, 162, 161, 1, 0, 0,
+		0, 162, 163, 1, 0, 0, 0, 163, 165, 1, 0, 0, 0, 164, 159, 1, 0, 0, 0, 164,
+		160, 1, 0, 0, 0, 165, 25, 1, 0, 0, 0, 17, 29, 54, 61, 72, 76, 80, 107,
+		110, 120, 122, 132, 139, 145, 149, 157, 162, 164,
 	}
 	deserializer := antlr.NewATNDeserializer(nil)
 	staticData.atn = deserializer.Deserialize(staticData.serializedATN)
@@ -202,90 +162,72 @@ func NewSuricataRuleParser(input antlr.TokenStream) *SuricataRuleParser {
 
 // SuricataRuleParser tokens.
 const (
-	SuricataRuleParserEOF                   = antlr.TokenEOF
-	SuricataRuleParserAny                   = 1
-	SuricataRuleParserNegative              = 2
-	SuricataRuleParserDollar                = 3
-	SuricataRuleParserArrow                 = 4
-	SuricataRuleParserBothDirect            = 5
-	SuricataRuleParserMul                   = 6
-	SuricataRuleParserDiv                   = 7
-	SuricataRuleParserMod                   = 8
-	SuricataRuleParserAmp                   = 9
-	SuricataRuleParserPlus                  = 10
-	SuricataRuleParserSub                   = 11
-	SuricataRuleParserPower                 = 12
-	SuricataRuleParserLt                    = 13
-	SuricataRuleParserGt                    = 14
-	SuricataRuleParserLtEq                  = 15
-	SuricataRuleParserGtEq                  = 16
-	SuricataRuleParserColon                 = 17
-	SuricataRuleParserDoubleColon           = 18
-	SuricataRuleParserLBracket              = 19
-	SuricataRuleParserRBracket              = 20
-	SuricataRuleParserParamStart            = 21
-	SuricataRuleParserLBrace                = 22
-	SuricataRuleParserRBrace                = 23
-	SuricataRuleParserComma                 = 24
-	SuricataRuleParserEq                    = 25
-	SuricataRuleParserNotSymbol             = 26
-	SuricataRuleParserDot                   = 27
-	SuricataRuleParserLINE_COMMENT          = 28
-	SuricataRuleParserNORMALSTRING          = 29
-	SuricataRuleParserINT                   = 30
-	SuricataRuleParserHEX                   = 31
-	SuricataRuleParserID                    = 32
-	SuricataRuleParserHexDigit              = 33
-	SuricataRuleParserWS                    = 34
-	SuricataRuleParserNonSemiColon          = 35
-	SuricataRuleParserSHEBANG               = 36
-	SuricataRuleParserParamWS               = 37
-	SuricataRuleParserParamEnd              = 38
-	SuricataRuleParserParamColon            = 39
-	SuricataRuleParserParamNegative         = 40
-	SuricataRuleParserParamComma            = 41
-	SuricataRuleParserParamSep              = 42
-	SuricataRuleParserParamCommonStringChar = 43
-	SuricataRuleParserParamCommonString     = 44
-	SuricataRuleParserModeStringStart       = 45
-	SuricataRuleParserUntilSepSettingEnd    = 46
-	SuricataRuleParserUntilSEPParamWS       = 47
-	SuricataRuleParserNonQuotedString       = 48
-	SuricataRuleParserModeString            = 49
-	SuricataRuleParserModeStringEnd         = 50
-	SuricataRuleParserANY                   = 51
+	SuricataRuleParserEOF               = antlr.TokenEOF
+	SuricataRuleParserAny               = 1
+	SuricataRuleParserNegative          = 2
+	SuricataRuleParserDollar            = 3
+	SuricataRuleParserArrow             = 4
+	SuricataRuleParserBothDirect        = 5
+	SuricataRuleParserTransDirect       = 6
+	SuricataRuleParserMul               = 7
+	SuricataRuleParserDiv               = 8
+	SuricataRuleParserMod               = 9
+	SuricataRuleParserAmp               = 10
+	SuricataRuleParserPlus              = 11
+	SuricataRuleParserSub               = 12
+	SuricataRuleParserPower             = 13
+	SuricataRuleParserLt                = 14
+	SuricataRuleParserGt                = 15
+	SuricataRuleParserLtEq              = 16
+	SuricataRuleParserGtEq              = 17
+	SuricataRuleParserColon             = 18
+	SuricataRuleParserDoubleColon       = 19
+	SuricataRuleParserLBracket          = 20
+	SuricataRuleParserRBracket          = 21
+	SuricataRuleParserParamStart        = 22
+	SuricataRuleParserLBrace            = 23
+	SuricataRuleParserRBrace            = 24
+	SuricataRuleParserComma             = 25
+	SuricataRuleParserEq                = 26
+	SuricataRuleParserNotSymbol         = 27
+	SuricataRuleParserDot               = 28
+	SuricataRuleParserLINE_COMMENT      = 29
+	SuricataRuleParserNORMALSTRING      = 30
+	SuricataRuleParserINT               = 31
+	SuricataRuleParserHEX               = 32
+	SuricataRuleParserID                = 33
+	SuricataRuleParserHexDigit          = 34
+	SuricataRuleParserWS                = 35
+	SuricataRuleParserNonSemiColon      = 36
+	SuricataRuleParserSHEBANG           = 37
+	SuricataRuleParserParamWS           = 38
+	SuricataRuleParserParamEnd          = 39
+	SuricataRuleParserParamColon        = 40
+	SuricataRuleParserParamNegative     = 41
+	SuricataRuleParserParamComma        = 42
+	SuricataRuleParserParamSep          = 43
+	SuricataRuleParserParamCommonString = 44
+	SuricataRuleParserQuotedString      = 45
+	SuricataRuleParserUntilSEPParamWS   = 46
+	SuricataRuleParserNonQuotedString   = 47
+	SuricataRuleParserANY               = 48
 )
 
 // SuricataRuleParser rules.
 const (
-	SuricataRuleParserRULE_rules           = 0
-	SuricataRuleParserRULE_rule            = 1
-	SuricataRuleParserRULE_action          = 2
-	SuricataRuleParserRULE_protocol        = 3
-	SuricataRuleParserRULE_src_address     = 4
-	SuricataRuleParserRULE_dest_address    = 5
-	SuricataRuleParserRULE_address         = 6
-	SuricataRuleParserRULE_ipv4            = 7
-	SuricataRuleParserRULE_ipv4block       = 8
-	SuricataRuleParserRULE_ipv4mask        = 9
-	SuricataRuleParserRULE_environment_var = 10
-	SuricataRuleParserRULE_ipv6            = 11
-	SuricataRuleParserRULE_ipv6full        = 12
-	SuricataRuleParserRULE_ipv6compact     = 13
-	SuricataRuleParserRULE_ipv6part        = 14
-	SuricataRuleParserRULE_ipv6block       = 15
-	SuricataRuleParserRULE_ipv6mask        = 16
-	SuricataRuleParserRULE_src_port        = 17
-	SuricataRuleParserRULE_dest_port       = 18
-	SuricataRuleParserRULE_port            = 19
-	SuricataRuleParserRULE_params          = 20
-	SuricataRuleParserRULE_param           = 21
-	SuricataRuleParserRULE_keyword         = 22
-	SuricataRuleParserRULE_setting         = 23
-	SuricataRuleParserRULE_singleSetting   = 24
-	SuricataRuleParserRULE_negative        = 25
-	SuricataRuleParserRULE_settingcontent  = 26
-	SuricataRuleParserRULE_sep             = 27
+	SuricataRuleParserRULE_rules       = 0
+	SuricataRuleParserRULE_rule        = 1
+	SuricataRuleParserRULE_address     = 2
+	SuricataRuleParserRULE_ipv4        = 3
+	SuricataRuleParserRULE_ipv6        = 4
+	SuricataRuleParserRULE_ipv6full    = 5
+	SuricataRuleParserRULE_ipv6compact = 6
+	SuricataRuleParserRULE_ipv6part    = 7
+	SuricataRuleParserRULE_ipv6block   = 8
+	SuricataRuleParserRULE_port        = 9
+	SuricataRuleParserRULE_params      = 10
+	SuricataRuleParserRULE_param       = 11
+	SuricataRuleParserRULE_setting     = 12
 )
 
 // IRulesContext is an interface to support dynamic dispatch.
@@ -398,7 +340,7 @@ func (p *SuricataRuleParser) Rules() (localctx IRulesContext) {
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(59)
+	p.SetState(29)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -407,11 +349,11 @@ func (p *SuricataRuleParser) Rules() (localctx IRulesContext) {
 
 	for _la == SuricataRuleParserID {
 		{
-			p.SetState(56)
+			p.SetState(26)
 			p.Rule_()
 		}
 
-		p.SetState(61)
+		p.SetState(31)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -419,7 +361,7 @@ func (p *SuricataRuleParser) Rules() (localctx IRulesContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 	{
-		p.SetState(62)
+		p.SetState(32)
 		p.Match(SuricataRuleParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -447,16 +389,53 @@ type IRuleContext interface {
 	// GetParser returns the parser.
 	GetParser() antlr.Parser
 
+	// GetAct returns the act token.
+	GetAct() antlr.Token
+
+	// GetProto returns the proto token.
+	GetProto() antlr.Token
+
+	// SetAct sets the act token.
+	SetAct(antlr.Token)
+
+	// SetProto sets the proto token.
+	SetProto(antlr.Token)
+
+	// GetSrcAddr returns the srcAddr rule contexts.
+	GetSrcAddr() IAddressContext
+
+	// GetSrcPort returns the srcPort rule contexts.
+	GetSrcPort() IPortContext
+
+	// GetDstAddr returns the dstAddr rule contexts.
+	GetDstAddr() IAddressContext
+
+	// GetDstPort returns the dstPort rule contexts.
+	GetDstPort() IPortContext
+
+	// SetSrcAddr sets the srcAddr rule contexts.
+	SetSrcAddr(IAddressContext)
+
+	// SetSrcPort sets the srcPort rule contexts.
+	SetSrcPort(IPortContext)
+
+	// SetDstAddr sets the dstAddr rule contexts.
+	SetDstAddr(IAddressContext)
+
+	// SetDstPort sets the dstPort rule contexts.
+	SetDstPort(IPortContext)
+
 	// Getter signatures
-	Action_() IActionContext
-	Protocol() IProtocolContext
-	Src_address() ISrc_addressContext
-	Src_port() ISrc_portContext
-	Dest_address() IDest_addressContext
-	Dest_port() IDest_portContext
 	Params() IParamsContext
+	AllID() []antlr.TerminalNode
+	ID(i int) antlr.TerminalNode
+	AllAddress() []IAddressContext
+	Address(i int) IAddressContext
+	AllPort() []IPortContext
+	Port(i int) IPortContext
 	Arrow() antlr.TerminalNode
 	BothDirect() antlr.TerminalNode
+	TransDirect() antlr.TerminalNode
 
 	// IsRuleContext differentiates from other interfaces.
 	IsRuleContext()
@@ -464,7 +443,13 @@ type IRuleContext interface {
 
 type RuleContext struct {
 	antlr.BaseParserRuleContext
-	parser antlr.Parser
+	parser  antlr.Parser
+	act     antlr.Token
+	proto   antlr.Token
+	srcAddr IAddressContext
+	srcPort IPortContext
+	dstAddr IAddressContext
+	dstPort IPortContext
 }
 
 func NewEmptyRuleContext() *RuleContext {
@@ -494,101 +479,29 @@ func NewRuleContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokin
 
 func (s *RuleContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *RuleContext) Action_() IActionContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IActionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
+func (s *RuleContext) GetAct() antlr.Token { return s.act }
 
-	if t == nil {
-		return nil
-	}
+func (s *RuleContext) GetProto() antlr.Token { return s.proto }
 
-	return t.(IActionContext)
-}
+func (s *RuleContext) SetAct(v antlr.Token) { s.act = v }
 
-func (s *RuleContext) Protocol() IProtocolContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IProtocolContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
+func (s *RuleContext) SetProto(v antlr.Token) { s.proto = v }
 
-	if t == nil {
-		return nil
-	}
+func (s *RuleContext) GetSrcAddr() IAddressContext { return s.srcAddr }
 
-	return t.(IProtocolContext)
-}
+func (s *RuleContext) GetSrcPort() IPortContext { return s.srcPort }
 
-func (s *RuleContext) Src_address() ISrc_addressContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISrc_addressContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
+func (s *RuleContext) GetDstAddr() IAddressContext { return s.dstAddr }
 
-	if t == nil {
-		return nil
-	}
+func (s *RuleContext) GetDstPort() IPortContext { return s.dstPort }
 
-	return t.(ISrc_addressContext)
-}
+func (s *RuleContext) SetSrcAddr(v IAddressContext) { s.srcAddr = v }
 
-func (s *RuleContext) Src_port() ISrc_portContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISrc_portContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
+func (s *RuleContext) SetSrcPort(v IPortContext) { s.srcPort = v }
 
-	if t == nil {
-		return nil
-	}
+func (s *RuleContext) SetDstAddr(v IAddressContext) { s.dstAddr = v }
 
-	return t.(ISrc_portContext)
-}
-
-func (s *RuleContext) Dest_address() IDest_addressContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDest_addressContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDest_addressContext)
-}
-
-func (s *RuleContext) Dest_port() IDest_portContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDest_portContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDest_portContext)
-}
+func (s *RuleContext) SetDstPort(v IPortContext) { s.dstPort = v }
 
 func (s *RuleContext) Params() IParamsContext {
 	var t antlr.RuleContext
@@ -606,12 +519,106 @@ func (s *RuleContext) Params() IParamsContext {
 	return t.(IParamsContext)
 }
 
+func (s *RuleContext) AllID() []antlr.TerminalNode {
+	return s.GetTokens(SuricataRuleParserID)
+}
+
+func (s *RuleContext) ID(i int) antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserID, i)
+}
+
+func (s *RuleContext) AllAddress() []IAddressContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IAddressContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IAddressContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IAddressContext); ok {
+			tst[i] = t.(IAddressContext)
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *RuleContext) Address(i int) IAddressContext {
+	var t antlr.RuleContext
+	j := 0
+	for _, ctx := range s.GetChildren() {
+		if _, ok := ctx.(IAddressContext); ok {
+			if j == i {
+				t = ctx.(antlr.RuleContext)
+				break
+			}
+			j++
+		}
+	}
+
+	if t == nil {
+		return nil
+	}
+
+	return t.(IAddressContext)
+}
+
+func (s *RuleContext) AllPort() []IPortContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IPortContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IPortContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IPortContext); ok {
+			tst[i] = t.(IPortContext)
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *RuleContext) Port(i int) IPortContext {
+	var t antlr.RuleContext
+	j := 0
+	for _, ctx := range s.GetChildren() {
+		if _, ok := ctx.(IPortContext); ok {
+			if j == i {
+				t = ctx.(antlr.RuleContext)
+				break
+			}
+			j++
+		}
+	}
+
+	if t == nil {
+		return nil
+	}
+
+	return t.(IPortContext)
+}
+
 func (s *RuleContext) Arrow() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserArrow, 0)
 }
 
 func (s *RuleContext) BothDirect() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserBothDirect, 0)
+}
+
+func (s *RuleContext) TransDirect() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserTransDirect, 0)
 }
 
 func (s *RuleContext) GetRuleContext() antlr.RuleContext {
@@ -632,26 +639,46 @@ func (p *SuricataRuleParser) Rule_() (localctx IRuleContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(64)
-		p.Action_()
+		p.SetState(34)
+
+		var _m = p.Match(SuricataRuleParserID)
+
+		localctx.(*RuleContext).act = _m
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 	{
-		p.SetState(65)
-		p.Protocol()
+		p.SetState(35)
+
+		var _m = p.Match(SuricataRuleParserID)
+
+		localctx.(*RuleContext).proto = _m
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 	{
-		p.SetState(66)
-		p.Src_address()
+		p.SetState(36)
+
+		var _x = p.Address()
+
+		localctx.(*RuleContext).srcAddr = _x
 	}
 	{
-		p.SetState(67)
-		p.Src_port()
+		p.SetState(37)
+
+		var _x = p.Port()
+
+		localctx.(*RuleContext).srcPort = _x
 	}
 	{
-		p.SetState(68)
+		p.SetState(38)
 		_la = p.GetTokenStream().LA(1)
 
-		if !(_la == SuricataRuleParserArrow || _la == SuricataRuleParserBothDirect) {
+		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&112) != 0) {
 			p.GetErrorHandler().RecoverInline(p)
 		} else {
 			p.GetErrorHandler().ReportMatch(p)
@@ -659,380 +686,22 @@ func (p *SuricataRuleParser) Rule_() (localctx IRuleContext) {
 		}
 	}
 	{
-		p.SetState(69)
-		p.Dest_address()
+		p.SetState(39)
+
+		var _x = p.Address()
+
+		localctx.(*RuleContext).dstAddr = _x
 	}
 	{
-		p.SetState(70)
-		p.Dest_port()
+		p.SetState(40)
+
+		var _x = p.Port()
+
+		localctx.(*RuleContext).dstPort = _x
 	}
 	{
-		p.SetState(71)
+		p.SetState(41)
 		p.Params()
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IActionContext is an interface to support dynamic dispatch.
-type IActionContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	ID() antlr.TerminalNode
-
-	// IsActionContext differentiates from other interfaces.
-	IsActionContext()
-}
-
-type ActionContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyActionContext() *ActionContext {
-	var p = new(ActionContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_action
-	return p
-}
-
-func InitEmptyActionContext(p *ActionContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_action
-}
-
-func (*ActionContext) IsActionContext() {}
-
-func NewActionContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *ActionContext {
-	var p = new(ActionContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_action
-
-	return p
-}
-
-func (s *ActionContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *ActionContext) ID() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserID, 0)
-}
-
-func (s *ActionContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *ActionContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Action_() (localctx IActionContext) {
-	this := p
-	_ = this
-
-	localctx = NewActionContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 4, SuricataRuleParserRULE_action)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(73)
-		p.Match(SuricataRuleParserID)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IProtocolContext is an interface to support dynamic dispatch.
-type IProtocolContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	ID() antlr.TerminalNode
-
-	// IsProtocolContext differentiates from other interfaces.
-	IsProtocolContext()
-}
-
-type ProtocolContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyProtocolContext() *ProtocolContext {
-	var p = new(ProtocolContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_protocol
-	return p
-}
-
-func InitEmptyProtocolContext(p *ProtocolContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_protocol
-}
-
-func (*ProtocolContext) IsProtocolContext() {}
-
-func NewProtocolContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *ProtocolContext {
-	var p = new(ProtocolContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_protocol
-
-	return p
-}
-
-func (s *ProtocolContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *ProtocolContext) ID() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserID, 0)
-}
-
-func (s *ProtocolContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *ProtocolContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Protocol() (localctx IProtocolContext) {
-	this := p
-	_ = this
-
-	localctx = NewProtocolContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 6, SuricataRuleParserRULE_protocol)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(75)
-		p.Match(SuricataRuleParserID)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// ISrc_addressContext is an interface to support dynamic dispatch.
-type ISrc_addressContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Address() IAddressContext
-
-	// IsSrc_addressContext differentiates from other interfaces.
-	IsSrc_addressContext()
-}
-
-type Src_addressContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptySrc_addressContext() *Src_addressContext {
-	var p = new(Src_addressContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_src_address
-	return p
-}
-
-func InitEmptySrc_addressContext(p *Src_addressContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_src_address
-}
-
-func (*Src_addressContext) IsSrc_addressContext() {}
-
-func NewSrc_addressContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Src_addressContext {
-	var p = new(Src_addressContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_src_address
-
-	return p
-}
-
-func (s *Src_addressContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Src_addressContext) Address() IAddressContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAddressContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAddressContext)
-}
-
-func (s *Src_addressContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Src_addressContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Src_address() (localctx ISrc_addressContext) {
-	this := p
-	_ = this
-
-	localctx = NewSrc_addressContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 8, SuricataRuleParserRULE_src_address)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(77)
-		p.Address()
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IDest_addressContext is an interface to support dynamic dispatch.
-type IDest_addressContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Address() IAddressContext
-
-	// IsDest_addressContext differentiates from other interfaces.
-	IsDest_addressContext()
-}
-
-type Dest_addressContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyDest_addressContext() *Dest_addressContext {
-	var p = new(Dest_addressContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_dest_address
-	return p
-}
-
-func InitEmptyDest_addressContext(p *Dest_addressContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_dest_address
-}
-
-func (*Dest_addressContext) IsDest_addressContext() {}
-
-func NewDest_addressContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Dest_addressContext {
-	var p = new(Dest_addressContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_dest_address
-
-	return p
-}
-
-func (s *Dest_addressContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Dest_addressContext) Address() IAddressContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAddressContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAddressContext)
-}
-
-func (s *Dest_addressContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Dest_addressContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Dest_address() (localctx IDest_addressContext) {
-	this := p
-	_ = this
-
-	localctx = NewDest_addressContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 10, SuricataRuleParserRULE_dest_address)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(79)
-		p.Address()
 	}
 
 errorExit:
@@ -1057,7 +726,8 @@ type IAddressContext interface {
 
 	// Getter signatures
 	Any() antlr.TerminalNode
-	Environment_var() IEnvironment_varContext
+	Dollar() antlr.TerminalNode
+	ID() antlr.TerminalNode
 	Ipv4() IIpv4Context
 	Ipv6() IIpv6Context
 	LBracket() antlr.TerminalNode
@@ -1108,20 +778,12 @@ func (s *AddressContext) Any() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserAny, 0)
 }
 
-func (s *AddressContext) Environment_var() IEnvironment_varContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnvironment_varContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
+func (s *AddressContext) Dollar() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserDollar, 0)
+}
 
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnvironment_varContext)
+func (s *AddressContext) ID() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserID, 0)
 }
 
 func (s *AddressContext) Ipv4() IIpv4Context {
@@ -1230,10 +892,10 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 	_ = this
 
 	localctx = NewAddressContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 12, SuricataRuleParserRULE_address)
+	p.EnterRule(localctx, 4, SuricataRuleParserRULE_address)
 	var _la int
 
-	p.SetState(98)
+	p.SetState(61)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1243,7 +905,7 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(81)
+			p.SetState(43)
 			p.Match(SuricataRuleParserAny)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1254,28 +916,40 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(82)
-			p.Environment_var()
+			p.SetState(44)
+			p.Match(SuricataRuleParserDollar)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(45)
+			p.Match(SuricataRuleParserID)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
 		}
 
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(83)
+			p.SetState(46)
 			p.Ipv4()
 		}
 
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(84)
+			p.SetState(47)
 			p.Ipv6()
 		}
 
 	case 5:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(85)
+			p.SetState(48)
 			p.Match(SuricataRuleParserLBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1283,10 +957,10 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 			}
 		}
 		{
-			p.SetState(86)
+			p.SetState(49)
 			p.Address()
 		}
-		p.SetState(91)
+		p.SetState(54)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -1295,7 +969,7 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 
 		for _la == SuricataRuleParserComma {
 			{
-				p.SetState(87)
+				p.SetState(50)
 				p.Match(SuricataRuleParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1303,11 +977,11 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 				}
 			}
 			{
-				p.SetState(88)
+				p.SetState(51)
 				p.Address()
 			}
 
-			p.SetState(93)
+			p.SetState(56)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
 				goto errorExit
@@ -1315,7 +989,7 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 			_la = p.GetTokenStream().LA(1)
 		}
 		{
-			p.SetState(94)
+			p.SetState(57)
 			p.Match(SuricataRuleParserRBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1326,7 +1000,7 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 	case 6:
 		p.EnterOuterAlt(localctx, 6)
 		{
-			p.SetState(96)
+			p.SetState(59)
 			p.Match(SuricataRuleParserNegative)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1334,7 +1008,7 @@ func (p *SuricataRuleParser) Address() (localctx IAddressContext) {
 			}
 		}
 		{
-			p.SetState(97)
+			p.SetState(60)
 			p.Address()
 		}
 
@@ -1363,12 +1037,11 @@ type IIpv4Context interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	AllIpv4block() []IIpv4blockContext
-	Ipv4block(i int) IIpv4blockContext
+	AllINT() []antlr.TerminalNode
+	INT(i int) antlr.TerminalNode
 	AllDot() []antlr.TerminalNode
 	Dot(i int) antlr.TerminalNode
 	Div() antlr.TerminalNode
-	Ipv4mask() IIpv4maskContext
 
 	// IsIpv4Context differentiates from other interfaces.
 	IsIpv4Context()
@@ -1406,45 +1079,12 @@ func NewIpv4Context(parser antlr.Parser, parent antlr.ParserRuleContext, invokin
 
 func (s *Ipv4Context) GetParser() antlr.Parser { return s.parser }
 
-func (s *Ipv4Context) AllIpv4block() []IIpv4blockContext {
-	children := s.GetChildren()
-	len := 0
-	for _, ctx := range children {
-		if _, ok := ctx.(IIpv4blockContext); ok {
-			len++
-		}
-	}
-
-	tst := make([]IIpv4blockContext, len)
-	i := 0
-	for _, ctx := range children {
-		if t, ok := ctx.(IIpv4blockContext); ok {
-			tst[i] = t.(IIpv4blockContext)
-			i++
-		}
-	}
-
-	return tst
+func (s *Ipv4Context) AllINT() []antlr.TerminalNode {
+	return s.GetTokens(SuricataRuleParserINT)
 }
 
-func (s *Ipv4Context) Ipv4block(i int) IIpv4blockContext {
-	var t antlr.RuleContext
-	j := 0
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIpv4blockContext); ok {
-			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
-			}
-			j++
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIpv4blockContext)
+func (s *Ipv4Context) INT(i int) antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserINT, i)
 }
 
 func (s *Ipv4Context) AllDot() []antlr.TerminalNode {
@@ -1457,22 +1097,6 @@ func (s *Ipv4Context) Dot(i int) antlr.TerminalNode {
 
 func (s *Ipv4Context) Div() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserDiv, 0)
-}
-
-func (s *Ipv4Context) Ipv4mask() IIpv4maskContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIpv4maskContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIpv4maskContext)
 }
 
 func (s *Ipv4Context) GetRuleContext() antlr.RuleContext {
@@ -1488,16 +1112,20 @@ func (p *SuricataRuleParser) Ipv4() (localctx IIpv4Context) {
 	_ = this
 
 	localctx = NewIpv4Context(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 14, SuricataRuleParserRULE_ipv4)
+	p.EnterRule(localctx, 6, SuricataRuleParserRULE_ipv4)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(100)
-		p.Ipv4block()
+		p.SetState(63)
+		p.Match(SuricataRuleParserINT)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 	{
-		p.SetState(101)
+		p.SetState(64)
 		p.Match(SuricataRuleParserDot)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1505,11 +1133,15 @@ func (p *SuricataRuleParser) Ipv4() (localctx IIpv4Context) {
 		}
 	}
 	{
-		p.SetState(102)
-		p.Ipv4block()
+		p.SetState(65)
+		p.Match(SuricataRuleParserINT)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 	{
-		p.SetState(103)
+		p.SetState(66)
 		p.Match(SuricataRuleParserDot)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1517,11 +1149,15 @@ func (p *SuricataRuleParser) Ipv4() (localctx IIpv4Context) {
 		}
 	}
 	{
-		p.SetState(104)
-		p.Ipv4block()
+		p.SetState(67)
+		p.Match(SuricataRuleParserINT)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 	{
-		p.SetState(105)
+		p.SetState(68)
 		p.Match(SuricataRuleParserDot)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1529,10 +1165,14 @@ func (p *SuricataRuleParser) Ipv4() (localctx IIpv4Context) {
 		}
 	}
 	{
-		p.SetState(106)
-		p.Ipv4block()
+		p.SetState(69)
+		p.Match(SuricataRuleParserINT)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
-	p.SetState(109)
+	p.SetState(72)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1541,7 +1181,7 @@ func (p *SuricataRuleParser) Ipv4() (localctx IIpv4Context) {
 
 	if _la == SuricataRuleParserDiv {
 		{
-			p.SetState(107)
+			p.SetState(70)
 			p.Match(SuricataRuleParserDiv)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1549,284 +1189,14 @@ func (p *SuricataRuleParser) Ipv4() (localctx IIpv4Context) {
 			}
 		}
 		{
-			p.SetState(108)
-			p.Ipv4mask()
+			p.SetState(71)
+			p.Match(SuricataRuleParserINT)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
 		}
 
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IIpv4blockContext is an interface to support dynamic dispatch.
-type IIpv4blockContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	INT() antlr.TerminalNode
-
-	// IsIpv4blockContext differentiates from other interfaces.
-	IsIpv4blockContext()
-}
-
-type Ipv4blockContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyIpv4blockContext() *Ipv4blockContext {
-	var p = new(Ipv4blockContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_ipv4block
-	return p
-}
-
-func InitEmptyIpv4blockContext(p *Ipv4blockContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_ipv4block
-}
-
-func (*Ipv4blockContext) IsIpv4blockContext() {}
-
-func NewIpv4blockContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Ipv4blockContext {
-	var p = new(Ipv4blockContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_ipv4block
-
-	return p
-}
-
-func (s *Ipv4blockContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Ipv4blockContext) INT() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserINT, 0)
-}
-
-func (s *Ipv4blockContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Ipv4blockContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Ipv4block() (localctx IIpv4blockContext) {
-	this := p
-	_ = this
-
-	localctx = NewIpv4blockContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 16, SuricataRuleParserRULE_ipv4block)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(111)
-		p.Match(SuricataRuleParserINT)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IIpv4maskContext is an interface to support dynamic dispatch.
-type IIpv4maskContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	INT() antlr.TerminalNode
-
-	// IsIpv4maskContext differentiates from other interfaces.
-	IsIpv4maskContext()
-}
-
-type Ipv4maskContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyIpv4maskContext() *Ipv4maskContext {
-	var p = new(Ipv4maskContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_ipv4mask
-	return p
-}
-
-func InitEmptyIpv4maskContext(p *Ipv4maskContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_ipv4mask
-}
-
-func (*Ipv4maskContext) IsIpv4maskContext() {}
-
-func NewIpv4maskContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Ipv4maskContext {
-	var p = new(Ipv4maskContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_ipv4mask
-
-	return p
-}
-
-func (s *Ipv4maskContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Ipv4maskContext) INT() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserINT, 0)
-}
-
-func (s *Ipv4maskContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Ipv4maskContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Ipv4mask() (localctx IIpv4maskContext) {
-	this := p
-	_ = this
-
-	localctx = NewIpv4maskContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 18, SuricataRuleParserRULE_ipv4mask)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(113)
-		p.Match(SuricataRuleParserINT)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IEnvironment_varContext is an interface to support dynamic dispatch.
-type IEnvironment_varContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Dollar() antlr.TerminalNode
-	ID() antlr.TerminalNode
-
-	// IsEnvironment_varContext differentiates from other interfaces.
-	IsEnvironment_varContext()
-}
-
-type Environment_varContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyEnvironment_varContext() *Environment_varContext {
-	var p = new(Environment_varContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_environment_var
-	return p
-}
-
-func InitEmptyEnvironment_varContext(p *Environment_varContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_environment_var
-}
-
-func (*Environment_varContext) IsEnvironment_varContext() {}
-
-func NewEnvironment_varContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Environment_varContext {
-	var p = new(Environment_varContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_environment_var
-
-	return p
-}
-
-func (s *Environment_varContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Environment_varContext) Dollar() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserDollar, 0)
-}
-
-func (s *Environment_varContext) ID() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserID, 0)
-}
-
-func (s *Environment_varContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Environment_varContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Environment_var() (localctx IEnvironment_varContext) {
-	this := p
-	_ = this
-
-	localctx = NewEnvironment_varContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 20, SuricataRuleParserRULE_environment_var)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(115)
-		p.Match(SuricataRuleParserDollar)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-	{
-		p.SetState(116)
-		p.Match(SuricataRuleParserID)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
 	}
 
 errorExit:
@@ -1853,7 +1223,7 @@ type IIpv6Context interface {
 	Ipv6full() IIpv6fullContext
 	Ipv6compact() IIpv6compactContext
 	Div() antlr.TerminalNode
-	Ipv6mask() IIpv6maskContext
+	INT() antlr.TerminalNode
 
 	// IsIpv6Context differentiates from other interfaces.
 	IsIpv6Context()
@@ -1927,20 +1297,8 @@ func (s *Ipv6Context) Div() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserDiv, 0)
 }
 
-func (s *Ipv6Context) Ipv6mask() IIpv6maskContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIpv6maskContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIpv6maskContext)
+func (s *Ipv6Context) INT() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserINT, 0)
 }
 
 func (s *Ipv6Context) GetRuleContext() antlr.RuleContext {
@@ -1956,11 +1314,11 @@ func (p *SuricataRuleParser) Ipv6() (localctx IIpv6Context) {
 	_ = this
 
 	localctx = NewIpv6Context(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 22, SuricataRuleParserRULE_ipv6)
+	p.EnterRule(localctx, 8, SuricataRuleParserRULE_ipv6)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(120)
+	p.SetState(76)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1969,20 +1327,20 @@ func (p *SuricataRuleParser) Ipv6() (localctx IIpv6Context) {
 	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 4, p.GetParserRuleContext()) {
 	case 1:
 		{
-			p.SetState(118)
+			p.SetState(74)
 			p.Ipv6full()
 		}
 
 	case 2:
 		{
-			p.SetState(119)
+			p.SetState(75)
 			p.Ipv6compact()
 		}
 
 	case antlr.ATNInvalidAltNumber:
 		goto errorExit
 	}
-	p.SetState(124)
+	p.SetState(80)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1991,7 +1349,7 @@ func (p *SuricataRuleParser) Ipv6() (localctx IIpv6Context) {
 
 	if _la == SuricataRuleParserDiv {
 		{
-			p.SetState(122)
+			p.SetState(78)
 			p.Match(SuricataRuleParserDiv)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1999,8 +1357,12 @@ func (p *SuricataRuleParser) Ipv6() (localctx IIpv6Context) {
 			}
 		}
 		{
-			p.SetState(123)
-			p.Ipv6mask()
+			p.SetState(79)
+			p.Match(SuricataRuleParserINT)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
 		}
 
 	}
@@ -2129,14 +1491,14 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 	_ = this
 
 	localctx = NewIpv6fullContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 24, SuricataRuleParserRULE_ipv6full)
+	p.EnterRule(localctx, 10, SuricataRuleParserRULE_ipv6full)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(126)
+		p.SetState(82)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(127)
+		p.SetState(83)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2144,11 +1506,11 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(128)
+		p.SetState(84)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(129)
+		p.SetState(85)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2156,11 +1518,11 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(130)
+		p.SetState(86)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(131)
+		p.SetState(87)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2168,11 +1530,11 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(132)
+		p.SetState(88)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(133)
+		p.SetState(89)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2180,11 +1542,11 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(134)
+		p.SetState(90)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(135)
+		p.SetState(91)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2192,11 +1554,11 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(136)
+		p.SetState(92)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(137)
+		p.SetState(93)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2204,11 +1566,11 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(138)
+		p.SetState(94)
 		p.Ipv6block()
 	}
 	{
-		p.SetState(139)
+		p.SetState(95)
 		p.Match(SuricataRuleParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2216,7 +1578,7 @@ func (p *SuricataRuleParser) Ipv6full() (localctx IIpv6fullContext) {
 		}
 	}
 	{
-		p.SetState(140)
+		p.SetState(96)
 		p.Ipv6block()
 	}
 
@@ -2339,14 +1701,14 @@ func (p *SuricataRuleParser) Ipv6compact() (localctx IIpv6compactContext) {
 	_ = this
 
 	localctx = NewIpv6compactContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 26, SuricataRuleParserRULE_ipv6compact)
+	p.EnterRule(localctx, 12, SuricataRuleParserRULE_ipv6compact)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(142)
-		p.ipv6part(0)
+		p.SetState(98)
+		p.Ipv6part()
 	}
 	{
-		p.SetState(143)
+		p.SetState(99)
 		p.Match(SuricataRuleParserDoubleColon)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2354,8 +1716,8 @@ func (p *SuricataRuleParser) Ipv6compact() (localctx IIpv6compactContext) {
 		}
 	}
 	{
-		p.SetState(144)
-		p.ipv6part(0)
+		p.SetState(100)
+		p.Ipv6part()
 	}
 
 errorExit:
@@ -2379,9 +1741,10 @@ type IIpv6partContext interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	Ipv6block() IIpv6blockContext
-	Ipv6part() IIpv6partContext
-	Colon() antlr.TerminalNode
+	AllIpv6block() []IIpv6blockContext
+	Ipv6block(i int) IIpv6blockContext
+	AllColon() []antlr.TerminalNode
+	Colon(i int) antlr.TerminalNode
 
 	// IsIpv6partContext differentiates from other interfaces.
 	IsIpv6partContext()
@@ -2419,12 +1782,37 @@ func NewIpv6partContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 
 func (s *Ipv6partContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *Ipv6partContext) Ipv6block() IIpv6blockContext {
+func (s *Ipv6partContext) AllIpv6block() []IIpv6blockContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IIpv6blockContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IIpv6blockContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IIpv6blockContext); ok {
+			tst[i] = t.(IIpv6blockContext)
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *Ipv6partContext) Ipv6block(i int) IIpv6blockContext {
 	var t antlr.RuleContext
+	j := 0
 	for _, ctx := range s.GetChildren() {
 		if _, ok := ctx.(IIpv6blockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+			if j == i {
+				t = ctx.(antlr.RuleContext)
+				break
+			}
+			j++
 		}
 	}
 
@@ -2435,24 +1823,12 @@ func (s *Ipv6partContext) Ipv6block() IIpv6blockContext {
 	return t.(IIpv6blockContext)
 }
 
-func (s *Ipv6partContext) Ipv6part() IIpv6partContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIpv6partContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIpv6partContext)
+func (s *Ipv6partContext) AllColon() []antlr.TerminalNode {
+	return s.GetTokens(SuricataRuleParserColon)
 }
 
-func (s *Ipv6partContext) Colon() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserColon, 0)
+func (s *Ipv6partContext) Colon(i int) antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserColon, i)
 }
 
 func (s *Ipv6partContext) GetRuleContext() antlr.RuleContext {
@@ -2464,84 +1840,60 @@ func (s *Ipv6partContext) ToStringTree(ruleNames []string, recog antlr.Recognize
 }
 
 func (p *SuricataRuleParser) Ipv6part() (localctx IIpv6partContext) {
-	return p.ipv6part(0)
-}
-
-func (p *SuricataRuleParser) ipv6part(_p int) (localctx IIpv6partContext) {
 	this := p
 	_ = this
 
-	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
-
-	_parentState := p.GetState()
-	localctx = NewIpv6partContext(p, p.GetParserRuleContext(), _parentState)
-	var _prevctx IIpv6partContext = localctx
-	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
-	_startState := 28
-	p.EnterRecursionRule(localctx, 28, SuricataRuleParserRULE_ipv6part, _p)
+	localctx = NewIpv6partContext(p, p.GetParserRuleContext(), p.GetState())
+	p.EnterRule(localctx, 14, SuricataRuleParserRULE_ipv6part)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(148)
+	p.SetState(110)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext()) == 1 {
+	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 7, p.GetParserRuleContext()) == 1 {
 		{
-			p.SetState(147)
+			p.SetState(102)
 			p.Ipv6block()
 		}
-
-	} else if p.HasError() { // JIM
-		goto errorExit
-	}
-
-	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
-	p.SetState(155)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 7, p.GetParserRuleContext())
-	if p.HasError() {
-		goto errorExit
-	}
-	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-		if _alt == 1 {
-			if p.GetParseListeners() != nil {
-				p.TriggerExitRuleEvent()
-			}
-			_prevctx = localctx
-			localctx = NewIpv6partContext(p, _parentctx, _parentState)
-			p.PushNewRecursionContext(localctx, _startState, SuricataRuleParserRULE_ipv6part)
-			p.SetState(150)
-
-			if !(p.Precpred(p.GetParserRuleContext(), 1)) {
-				p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 1)", ""))
-				goto errorExit
-			}
-			{
-				p.SetState(151)
-				p.Match(SuricataRuleParserColon)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(152)
-				p.Ipv6block()
-			}
-
-		}
-		p.SetState(157)
+		p.SetState(107)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 7, p.GetParserRuleContext())
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
+		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+			if _alt == 1 {
+				{
+					p.SetState(103)
+					p.Match(SuricataRuleParserColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(104)
+					p.Ipv6block()
+				}
+
+			}
+			p.SetState(109)
+			p.GetErrorHandler().Sync(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext())
+			if p.HasError() {
+				goto errorExit
+			}
+		}
+
+	} else if p.HasError() { // JIM
+		goto errorExit
 	}
 
 errorExit:
@@ -2552,7 +1904,7 @@ errorExit:
 		p.GetErrorHandler().Recover(p, v)
 		p.SetError(nil)
 	}
-	p.UnrollRecursionContexts(_parentctx)
+	p.ExitRule()
 	return localctx
 	goto errorExit // Trick to prevent compiler error if the label is not used
 }
@@ -2625,12 +1977,12 @@ func (p *SuricataRuleParser) Ipv6block() (localctx IIpv6blockContext) {
 	_ = this
 
 	localctx = NewIpv6blockContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 30, SuricataRuleParserRULE_ipv6block)
+	p.EnterRule(localctx, 16, SuricataRuleParserRULE_ipv6block)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(158)
+		p.SetState(112)
 		_la = p.GetTokenStream().LA(1)
 
 		if !(_la == SuricataRuleParserINT || _la == SuricataRuleParserHEX) {
@@ -2639,283 +1991,6 @@ func (p *SuricataRuleParser) Ipv6block() (localctx IIpv6blockContext) {
 			p.GetErrorHandler().ReportMatch(p)
 			p.Consume()
 		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IIpv6maskContext is an interface to support dynamic dispatch.
-type IIpv6maskContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	INT() antlr.TerminalNode
-
-	// IsIpv6maskContext differentiates from other interfaces.
-	IsIpv6maskContext()
-}
-
-type Ipv6maskContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyIpv6maskContext() *Ipv6maskContext {
-	var p = new(Ipv6maskContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_ipv6mask
-	return p
-}
-
-func InitEmptyIpv6maskContext(p *Ipv6maskContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_ipv6mask
-}
-
-func (*Ipv6maskContext) IsIpv6maskContext() {}
-
-func NewIpv6maskContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Ipv6maskContext {
-	var p = new(Ipv6maskContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_ipv6mask
-
-	return p
-}
-
-func (s *Ipv6maskContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Ipv6maskContext) INT() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserINT, 0)
-}
-
-func (s *Ipv6maskContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Ipv6maskContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Ipv6mask() (localctx IIpv6maskContext) {
-	this := p
-	_ = this
-
-	localctx = NewIpv6maskContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 32, SuricataRuleParserRULE_ipv6mask)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(160)
-		p.Match(SuricataRuleParserINT)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// ISrc_portContext is an interface to support dynamic dispatch.
-type ISrc_portContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Port() IPortContext
-
-	// IsSrc_portContext differentiates from other interfaces.
-	IsSrc_portContext()
-}
-
-type Src_portContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptySrc_portContext() *Src_portContext {
-	var p = new(Src_portContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_src_port
-	return p
-}
-
-func InitEmptySrc_portContext(p *Src_portContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_src_port
-}
-
-func (*Src_portContext) IsSrc_portContext() {}
-
-func NewSrc_portContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Src_portContext {
-	var p = new(Src_portContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_src_port
-
-	return p
-}
-
-func (s *Src_portContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Src_portContext) Port() IPortContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPortContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPortContext)
-}
-
-func (s *Src_portContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Src_portContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Src_port() (localctx ISrc_portContext) {
-	this := p
-	_ = this
-
-	localctx = NewSrc_portContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 34, SuricataRuleParserRULE_src_port)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(162)
-		p.Port()
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IDest_portContext is an interface to support dynamic dispatch.
-type IDest_portContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Port() IPortContext
-
-	// IsDest_portContext differentiates from other interfaces.
-	IsDest_portContext()
-}
-
-type Dest_portContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyDest_portContext() *Dest_portContext {
-	var p = new(Dest_portContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_dest_port
-	return p
-}
-
-func InitEmptyDest_portContext(p *Dest_portContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_dest_port
-}
-
-func (*Dest_portContext) IsDest_portContext() {}
-
-func NewDest_portContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Dest_portContext {
-	var p = new(Dest_portContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_dest_port
-
-	return p
-}
-
-func (s *Dest_portContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Dest_portContext) Port() IPortContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPortContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPortContext)
-}
-
-func (s *Dest_portContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Dest_portContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Dest_port() (localctx IDest_portContext) {
-	this := p
-	_ = this
-
-	localctx = NewDest_portContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 36, SuricataRuleParserRULE_dest_port)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(164)
-		p.Port()
 	}
 
 errorExit:
@@ -2940,7 +2015,8 @@ type IPortContext interface {
 
 	// Getter signatures
 	Any() antlr.TerminalNode
-	Environment_var() IEnvironment_varContext
+	Dollar() antlr.TerminalNode
+	ID() antlr.TerminalNode
 	AllINT() []antlr.TerminalNode
 	INT(i int) antlr.TerminalNode
 	Colon() antlr.TerminalNode
@@ -2992,20 +2068,12 @@ func (s *PortContext) Any() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserAny, 0)
 }
 
-func (s *PortContext) Environment_var() IEnvironment_varContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnvironment_varContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
+func (s *PortContext) Dollar() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserDollar, 0)
+}
 
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnvironment_varContext)
+func (s *PortContext) ID() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserID, 0)
 }
 
 func (s *PortContext) AllINT() []antlr.TerminalNode {
@@ -3094,20 +2162,20 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 	_ = this
 
 	localctx = NewPortContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 38, SuricataRuleParserRULE_port)
+	p.EnterRule(localctx, 18, SuricataRuleParserRULE_port)
 	var _la int
 
-	p.SetState(191)
+	p.SetState(139)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 10, p.GetParserRuleContext()) {
-	case 1:
+	switch p.GetTokenStream().LA(1) {
+	case SuricataRuleParserAny:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(166)
+			p.SetState(114)
 			p.Match(SuricataRuleParserAny)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3115,103 +2183,95 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 			}
 		}
 
-	case 2:
+	case SuricataRuleParserDollar:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(167)
-			p.Environment_var()
+			p.SetState(115)
+			p.Match(SuricataRuleParserDollar)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(116)
+			p.Match(SuricataRuleParserID)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
 		}
 
-	case 3:
+	case SuricataRuleParserINT:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(168)
+			p.SetState(117)
 			p.Match(SuricataRuleParserINT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-
-	case 4:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(169)
-			p.Match(SuricataRuleParserINT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(170)
-			p.Match(SuricataRuleParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(172)
+		p.SetState(122)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
 		}
 		_la = p.GetTokenStream().LA(1)
 
-		if _la == SuricataRuleParserINT {
+		if _la == SuricataRuleParserColon {
 			{
-				p.SetState(171)
-				p.Match(SuricataRuleParserINT)
+				p.SetState(118)
+				p.Match(SuricataRuleParserColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
+			p.SetState(120)
+			p.GetErrorHandler().Sync(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_la = p.GetTokenStream().LA(1)
+
+			if _la == SuricataRuleParserINT {
+				{
+					p.SetState(119)
+					p.Match(SuricataRuleParserINT)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
 
 		}
 
-	case 5:
+	case SuricataRuleParserColon:
+		p.EnterOuterAlt(localctx, 4)
+		{
+			p.SetState(124)
+			p.Match(SuricataRuleParserColon)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(125)
+			p.Match(SuricataRuleParserINT)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+
+	case SuricataRuleParserLBracket:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(174)
-			p.Match(SuricataRuleParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(175)
-			p.Match(SuricataRuleParserINT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 6:
-		p.EnterOuterAlt(localctx, 6)
-		{
-			p.SetState(176)
-			p.Match(SuricataRuleParserINT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(177)
-			p.Match(SuricataRuleParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 7:
-		p.EnterOuterAlt(localctx, 7)
-		{
-			p.SetState(178)
+			p.SetState(126)
 			p.Match(SuricataRuleParserLBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3219,10 +2279,10 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 			}
 		}
 		{
-			p.SetState(179)
+			p.SetState(127)
 			p.Port()
 		}
-		p.SetState(184)
+		p.SetState(132)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -3231,7 +2291,7 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 
 		for _la == SuricataRuleParserComma {
 			{
-				p.SetState(180)
+				p.SetState(128)
 				p.Match(SuricataRuleParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -3239,11 +2299,11 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 				}
 			}
 			{
-				p.SetState(181)
+				p.SetState(129)
 				p.Port()
 			}
 
-			p.SetState(186)
+			p.SetState(134)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
 				goto errorExit
@@ -3251,7 +2311,7 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 			_la = p.GetTokenStream().LA(1)
 		}
 		{
-			p.SetState(187)
+			p.SetState(135)
 			p.Match(SuricataRuleParserRBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3259,10 +2319,10 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 			}
 		}
 
-	case 8:
-		p.EnterOuterAlt(localctx, 8)
+	case SuricataRuleParserNegative:
+		p.EnterOuterAlt(localctx, 6)
 		{
-			p.SetState(189)
+			p.SetState(137)
 			p.Match(SuricataRuleParserNegative)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3270,11 +2330,12 @@ func (p *SuricataRuleParser) Port() (localctx IPortContext) {
 			}
 		}
 		{
-			p.SetState(190)
+			p.SetState(138)
 			p.Port()
 		}
 
-	case antlr.ATNInvalidAltNumber:
+	default:
+		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 		goto errorExit
 	}
 
@@ -3303,8 +2364,8 @@ type IParamsContext interface {
 	AllParam() []IParamContext
 	Param(i int) IParamContext
 	ParamEnd() antlr.TerminalNode
-	AllSep() []ISepContext
-	Sep(i int) ISepContext
+	AllParamSep() []antlr.TerminalNode
+	ParamSep(i int) antlr.TerminalNode
 
 	// IsParamsContext differentiates from other interfaces.
 	IsParamsContext()
@@ -3391,45 +2452,12 @@ func (s *ParamsContext) ParamEnd() antlr.TerminalNode {
 	return s.GetToken(SuricataRuleParserParamEnd, 0)
 }
 
-func (s *ParamsContext) AllSep() []ISepContext {
-	children := s.GetChildren()
-	len := 0
-	for _, ctx := range children {
-		if _, ok := ctx.(ISepContext); ok {
-			len++
-		}
-	}
-
-	tst := make([]ISepContext, len)
-	i := 0
-	for _, ctx := range children {
-		if t, ok := ctx.(ISepContext); ok {
-			tst[i] = t.(ISepContext)
-			i++
-		}
-	}
-
-	return tst
+func (s *ParamsContext) AllParamSep() []antlr.TerminalNode {
+	return s.GetTokens(SuricataRuleParserParamSep)
 }
 
-func (s *ParamsContext) Sep(i int) ISepContext {
-	var t antlr.RuleContext
-	j := 0
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISepContext); ok {
-			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
-			}
-			j++
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISepContext)
+func (s *ParamsContext) ParamSep(i int) antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserParamSep, i)
 }
 
 func (s *ParamsContext) GetRuleContext() antlr.RuleContext {
@@ -3445,14 +2473,12 @@ func (p *SuricataRuleParser) Params() (localctx IParamsContext) {
 	_ = this
 
 	localctx = NewParamsContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 40, SuricataRuleParserRULE_params)
+	p.EnterRule(localctx, 20, SuricataRuleParserRULE_params)
 	var _la int
-
-	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(193)
+		p.SetState(141)
 		p.Match(SuricataRuleParserParamStart)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3460,56 +2486,49 @@ func (p *SuricataRuleParser) Params() (localctx IParamsContext) {
 		}
 	}
 	{
-		p.SetState(194)
+		p.SetState(142)
 		p.Param()
 	}
-	p.SetState(200)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 11, p.GetParserRuleContext())
-	if p.HasError() {
-		goto errorExit
-	}
-	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-		if _alt == 1 {
-			{
-				p.SetState(195)
-				p.Sep()
-			}
-			{
-				p.SetState(196)
-				p.Param()
-			}
-
-		}
-		p.SetState(202)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 11, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-	}
-	p.SetState(204)
+	p.SetState(149)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 	_la = p.GetTokenStream().LA(1)
 
-	if _la == SuricataRuleParserParamSep || _la == SuricataRuleParserUntilSepSettingEnd {
+	for _la == SuricataRuleParserParamSep {
 		{
-			p.SetState(203)
-			p.Sep()
+			p.SetState(143)
+			p.Match(SuricataRuleParserParamSep)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		p.SetState(145)
+		p.GetErrorHandler().Sync(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_la = p.GetTokenStream().LA(1)
+
+		if _la == SuricataRuleParserParamCommonString {
+			{
+				p.SetState(144)
+				p.Param()
+			}
+
 		}
 
+		p.SetState(151)
+		p.GetErrorHandler().Sync(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_la = p.GetTokenStream().LA(1)
 	}
 	{
-		p.SetState(206)
+		p.SetState(152)
 		p.Match(SuricataRuleParserParamEnd)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3538,7 +2557,7 @@ type IParamContext interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	Keyword() IKeywordContext
+	ParamCommonString() antlr.TerminalNode
 	ParamColon() antlr.TerminalNode
 	Setting() ISettingContext
 
@@ -3578,20 +2597,8 @@ func NewParamContext(parser antlr.Parser, parent antlr.ParserRuleContext, invoki
 
 func (s *ParamContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *ParamContext) Keyword() IKeywordContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeywordContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeywordContext)
+func (s *ParamContext) ParamCommonString() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserParamCommonString, 0)
 }
 
 func (s *ParamContext) ParamColon() antlr.TerminalNode {
@@ -3627,15 +2634,19 @@ func (p *SuricataRuleParser) Param() (localctx IParamContext) {
 	_ = this
 
 	localctx = NewParamContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 42, SuricataRuleParserRULE_param)
+	p.EnterRule(localctx, 22, SuricataRuleParserRULE_param)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(208)
-		p.Keyword()
+		p.SetState(154)
+		p.Match(SuricataRuleParserParamCommonString)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
-	p.SetState(211)
+	p.SetState(157)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -3644,7 +2655,7 @@ func (p *SuricataRuleParser) Param() (localctx IParamContext) {
 
 	if _la == SuricataRuleParserParamColon {
 		{
-			p.SetState(209)
+			p.SetState(155)
 			p.Match(SuricataRuleParserParamColon)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3652,97 +2663,10 @@ func (p *SuricataRuleParser) Param() (localctx IParamContext) {
 			}
 		}
 		{
-			p.SetState(210)
+			p.SetState(156)
 			p.Setting()
 		}
 
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IKeywordContext is an interface to support dynamic dispatch.
-type IKeywordContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	ParamCommonString() antlr.TerminalNode
-
-	// IsKeywordContext differentiates from other interfaces.
-	IsKeywordContext()
-}
-
-type KeywordContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyKeywordContext() *KeywordContext {
-	var p = new(KeywordContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_keyword
-	return p
-}
-
-func InitEmptyKeywordContext(p *KeywordContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_keyword
-}
-
-func (*KeywordContext) IsKeywordContext() {}
-
-func NewKeywordContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *KeywordContext {
-	var p = new(KeywordContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_keyword
-
-	return p
-}
-
-func (s *KeywordContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *KeywordContext) ParamCommonString() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserParamCommonString, 0)
-}
-
-func (s *KeywordContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *KeywordContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Keyword() (localctx IKeywordContext) {
-	this := p
-	_ = this
-
-	localctx = NewKeywordContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 44, SuricataRuleParserRULE_keyword)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(213)
-		p.Match(SuricataRuleParserParamCommonString)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
 	}
 
 errorExit:
@@ -3766,10 +2690,8 @@ type ISettingContext interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	AllSingleSetting() []ISingleSettingContext
-	SingleSetting(i int) ISingleSettingContext
-	AllParamComma() []antlr.TerminalNode
-	ParamComma(i int) antlr.TerminalNode
+	QuotedString() antlr.TerminalNode
+	NonQuotedString() antlr.TerminalNode
 
 	// IsSettingContext differentiates from other interfaces.
 	IsSettingContext()
@@ -3807,53 +2729,12 @@ func NewSettingContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 
 func (s *SettingContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *SettingContext) AllSingleSetting() []ISingleSettingContext {
-	children := s.GetChildren()
-	len := 0
-	for _, ctx := range children {
-		if _, ok := ctx.(ISingleSettingContext); ok {
-			len++
-		}
-	}
-
-	tst := make([]ISingleSettingContext, len)
-	i := 0
-	for _, ctx := range children {
-		if t, ok := ctx.(ISingleSettingContext); ok {
-			tst[i] = t.(ISingleSettingContext)
-			i++
-		}
-	}
-
-	return tst
+func (s *SettingContext) QuotedString() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserQuotedString, 0)
 }
 
-func (s *SettingContext) SingleSetting(i int) ISingleSettingContext {
-	var t antlr.RuleContext
-	j := 0
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISingleSettingContext); ok {
-			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
-			}
-			j++
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISingleSettingContext)
-}
-
-func (s *SettingContext) AllParamComma() []antlr.TerminalNode {
-	return s.GetTokens(SuricataRuleParserParamComma)
-}
-
-func (s *SettingContext) ParamComma(i int) antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserParamComma, i)
+func (s *SettingContext) NonQuotedString() antlr.TerminalNode {
+	return s.GetToken(SuricataRuleParserNonQuotedString, 0)
 }
 
 func (s *SettingContext) GetRuleContext() antlr.RuleContext {
@@ -3869,508 +2750,54 @@ func (p *SuricataRuleParser) Setting() (localctx ISettingContext) {
 	_ = this
 
 	localctx = NewSettingContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 46, SuricataRuleParserRULE_setting)
+	p.EnterRule(localctx, 24, SuricataRuleParserRULE_setting)
 	var _la int
 
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(215)
-		p.SingleSetting()
-	}
-	p.SetState(220)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-	_la = p.GetTokenStream().LA(1)
-
-	for _la == SuricataRuleParserParamComma {
-		{
-			p.SetState(216)
-			p.Match(SuricataRuleParserParamComma)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(217)
-			p.SingleSetting()
-		}
-
-		p.SetState(222)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// ISingleSettingContext is an interface to support dynamic dispatch.
-type ISingleSettingContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Settingcontent() ISettingcontentContext
-	Negative() INegativeContext
-	NonQuotedString() antlr.TerminalNode
-	ModeStringStart() antlr.TerminalNode
-	ModeStringEnd() antlr.TerminalNode
-	ModeString() antlr.TerminalNode
-
-	// IsSingleSettingContext differentiates from other interfaces.
-	IsSingleSettingContext()
-}
-
-type SingleSettingContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptySingleSettingContext() *SingleSettingContext {
-	var p = new(SingleSettingContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_singleSetting
-	return p
-}
-
-func InitEmptySingleSettingContext(p *SingleSettingContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_singleSetting
-}
-
-func (*SingleSettingContext) IsSingleSettingContext() {}
-
-func NewSingleSettingContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *SingleSettingContext {
-	var p = new(SingleSettingContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_singleSetting
-
-	return p
-}
-
-func (s *SingleSettingContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *SingleSettingContext) Settingcontent() ISettingcontentContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISettingcontentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISettingcontentContext)
-}
-
-func (s *SingleSettingContext) Negative() INegativeContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INegativeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INegativeContext)
-}
-
-func (s *SingleSettingContext) NonQuotedString() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserNonQuotedString, 0)
-}
-
-func (s *SingleSettingContext) ModeStringStart() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserModeStringStart, 0)
-}
-
-func (s *SingleSettingContext) ModeStringEnd() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserModeStringEnd, 0)
-}
-
-func (s *SingleSettingContext) ModeString() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserModeString, 0)
-}
-
-func (s *SingleSettingContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *SingleSettingContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) SingleSetting() (localctx ISingleSettingContext) {
-	this := p
-	_ = this
-
-	localctx = NewSingleSettingContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 48, SuricataRuleParserRULE_singleSetting)
-	var _la int
-
-	p.SetState(237)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext()) {
-	case 1:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(224)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == SuricataRuleParserParamNegative {
-			{
-				p.SetState(223)
-				p.Negative()
-			}
-
-		}
-		{
-			p.SetState(226)
-			p.Settingcontent()
-		}
-
-	case 2:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(227)
-			p.Negative()
-		}
-		{
-			p.SetState(228)
-			p.Match(SuricataRuleParserNonQuotedString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 3:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(230)
-			p.Match(SuricataRuleParserNonQuotedString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(231)
-			p.Match(SuricataRuleParserModeStringStart)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(233)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == SuricataRuleParserModeString {
-			{
-				p.SetState(232)
-				p.Match(SuricataRuleParserModeString)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		}
-		{
-			p.SetState(235)
-			p.Match(SuricataRuleParserModeStringEnd)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 4:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(236)
-			p.Match(SuricataRuleParserNonQuotedString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case antlr.ATNInvalidAltNumber:
-		goto errorExit
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// INegativeContext is an interface to support dynamic dispatch.
-type INegativeContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	ParamNegative() antlr.TerminalNode
-
-	// IsNegativeContext differentiates from other interfaces.
-	IsNegativeContext()
-}
-
-type NegativeContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyNegativeContext() *NegativeContext {
-	var p = new(NegativeContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_negative
-	return p
-}
-
-func InitEmptyNegativeContext(p *NegativeContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_negative
-}
-
-func (*NegativeContext) IsNegativeContext() {}
-
-func NewNegativeContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *NegativeContext {
-	var p = new(NegativeContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_negative
-
-	return p
-}
-
-func (s *NegativeContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *NegativeContext) ParamNegative() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserParamNegative, 0)
-}
-
-func (s *NegativeContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *NegativeContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Negative() (localctx INegativeContext) {
-	this := p
-	_ = this
-
-	localctx = NewNegativeContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 50, SuricataRuleParserRULE_negative)
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(239)
-		p.Match(SuricataRuleParserParamNegative)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// ISettingcontentContext is an interface to support dynamic dispatch.
-type ISettingcontentContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	ParamCommonString() antlr.TerminalNode
-	ModeStringStart() antlr.TerminalNode
-	ModeStringEnd() antlr.TerminalNode
-	ModeString() antlr.TerminalNode
-
-	// IsSettingcontentContext differentiates from other interfaces.
-	IsSettingcontentContext()
-}
-
-type SettingcontentContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptySettingcontentContext() *SettingcontentContext {
-	var p = new(SettingcontentContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_settingcontent
-	return p
-}
-
-func InitEmptySettingcontentContext(p *SettingcontentContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_settingcontent
-}
-
-func (*SettingcontentContext) IsSettingcontentContext() {}
-
-func NewSettingcontentContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *SettingcontentContext {
-	var p = new(SettingcontentContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_settingcontent
-
-	return p
-}
-
-func (s *SettingcontentContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *SettingcontentContext) ParamCommonString() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserParamCommonString, 0)
-}
-
-func (s *SettingcontentContext) ModeStringStart() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserModeStringStart, 0)
-}
-
-func (s *SettingcontentContext) ModeStringEnd() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserModeStringEnd, 0)
-}
-
-func (s *SettingcontentContext) ModeString() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserModeString, 0)
-}
-
-func (s *SettingcontentContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *SettingcontentContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Settingcontent() (localctx ISettingcontentContext) {
-	this := p
-	_ = this
-
-	localctx = NewSettingcontentContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 52, SuricataRuleParserRULE_settingcontent)
-	var _la int
-
-	p.SetState(247)
+	p.SetState(164)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
 	switch p.GetTokenStream().LA(1) {
-	case SuricataRuleParserParamCommonString:
+	case SuricataRuleParserQuotedString:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(241)
-			p.Match(SuricataRuleParserParamCommonString)
+			p.SetState(159)
+			p.Match(SuricataRuleParserQuotedString)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 
-	case SuricataRuleParserModeStringStart:
+	case SuricataRuleParserNonQuotedString:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(242)
-			p.Match(SuricataRuleParserModeStringStart)
+			p.SetState(160)
+			p.Match(SuricataRuleParserNonQuotedString)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		p.SetState(244)
+		p.SetState(162)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
 		}
 		_la = p.GetTokenStream().LA(1)
 
-		if _la == SuricataRuleParserModeString {
+		if _la == SuricataRuleParserQuotedString {
 			{
-				p.SetState(243)
-				p.Match(SuricataRuleParserModeString)
+				p.SetState(161)
+				p.Match(SuricataRuleParserQuotedString)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		}
-		{
-			p.SetState(246)
-			p.Match(SuricataRuleParserModeStringEnd)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
 		}
 
 	default:
@@ -4389,128 +2816,4 @@ errorExit:
 	p.ExitRule()
 	return localctx
 	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// ISepContext is an interface to support dynamic dispatch.
-type ISepContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	ParamSep() antlr.TerminalNode
-	UntilSepSettingEnd() antlr.TerminalNode
-
-	// IsSepContext differentiates from other interfaces.
-	IsSepContext()
-}
-
-type SepContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptySepContext() *SepContext {
-	var p = new(SepContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_sep
-	return p
-}
-
-func InitEmptySepContext(p *SepContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SuricataRuleParserRULE_sep
-}
-
-func (*SepContext) IsSepContext() {}
-
-func NewSepContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *SepContext {
-	var p = new(SepContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = SuricataRuleParserRULE_sep
-
-	return p
-}
-
-func (s *SepContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *SepContext) ParamSep() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserParamSep, 0)
-}
-
-func (s *SepContext) UntilSepSettingEnd() antlr.TerminalNode {
-	return s.GetToken(SuricataRuleParserUntilSepSettingEnd, 0)
-}
-
-func (s *SepContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *SepContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *SuricataRuleParser) Sep() (localctx ISepContext) {
-	this := p
-	_ = this
-
-	localctx = NewSepContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 54, SuricataRuleParserRULE_sep)
-	var _la int
-
-	p.EnterOuterAlt(localctx, 1)
-	{
-		p.SetState(249)
-		_la = p.GetTokenStream().LA(1)
-
-		if !(_la == SuricataRuleParserParamSep || _la == SuricataRuleParserUntilSepSettingEnd) {
-			p.GetErrorHandler().RecoverInline(p)
-		} else {
-			p.GetErrorHandler().ReportMatch(p)
-			p.Consume()
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-func (p *SuricataRuleParser) Sempred(localctx antlr.RuleContext, ruleIndex, predIndex int) bool {
-	switch ruleIndex {
-	case 14:
-		var t *Ipv6partContext = nil
-		if localctx != nil {
-			t = localctx.(*Ipv6partContext)
-		}
-		return p.Ipv6part_Sempred(t, predIndex)
-
-	default:
-		panic("No predicate with index: " + fmt.Sprint(ruleIndex))
-	}
-}
-
-func (p *SuricataRuleParser) Ipv6part_Sempred(localctx antlr.RuleContext, predIndex int) bool {
-	this := p
-	_ = this
-
-	switch predIndex {
-	case 0:
-		return p.Precpred(p.GetParserRuleContext(), 1)
-
-	default:
-		panic("No predicate with index: " + fmt.Sprint(predIndex))
-	}
 }
