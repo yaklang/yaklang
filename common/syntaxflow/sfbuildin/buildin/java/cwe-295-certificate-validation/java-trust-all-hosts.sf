@@ -33,12 +33,18 @@ class M {
 
 POS
 	"safefile://S.java": <<<NEG
-class S { void ok() { System.out.println("verify-host"); } }
+class S {
+  void setTrustAllHosts(boolean v) {}
+  void ok() {
+    setTrustAllHosts(false);
+    System.out.println("verify-host");
+  }
+}
 
 NEG
 )
 
-setTrustAllHosts(*?{have: true}) as $call
+setTrustAllHosts?(, *?{opcode: const && have: /^true$/},) as $call
 alert $call for {
 	level: "high",
 	title: "Struct scan: Java setTrustAllHosts true",

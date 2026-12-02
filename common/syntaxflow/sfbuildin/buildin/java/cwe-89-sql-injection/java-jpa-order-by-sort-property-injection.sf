@@ -25,7 +25,7 @@ REFERENCE
 )
 
 .getProperty?{<getObject><typeName>?{have:'org.springframework.data.domain.Sort.Order' || have:'Order'}}() as $sortProperty;
-String.format(*?{have:'%s.%s' || have:'%s %s'} as $formatArg) as $formatCall;
+String.format?(, *?{opcode: const && have: /^(%s\.%s|%s %s)$/},) as $formatCall;
 checkSortExpression(* as $guardArg) as $guardCall;
 
 $sortProperty<getFunc> as $sortFunc;
