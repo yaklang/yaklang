@@ -125,27 +125,3 @@ func TestAIWorkSpaceUpdateRequiresID(t *testing.T) {
 
 	require.Error(t, UpdateAIWorkSpace(db, newAIWorkSpace("no-id", t.TempDir())))
 }
-
-func TestAIWorkSpaceInternalLookupAndAffectedIDs(t *testing.T) {
-	db := newAIWorkSpaceTestDB(t)
-
-	first := newAIWorkSpace("lookup-a", t.TempDir())
-	require.NoError(t, CreateAIWorkSpace(db, first))
-	second := newAIWorkSpace("lookup-b", t.TempDir())
-	require.NoError(t, CreateAIWorkSpace(db, second))
-
-	byID, err := GetAIWorkSpaceByID(db, int64(first.ID))
-	require.NoError(t, err)
-	require.Equal(t, first.Name, byID.Name)
-	require.Equal(t, first.GetDirectories(), byID.GetDirectories())
-	_, err = GetAIWorkSpaceByID(db, 0)
-	require.Error(t, err)
-
-	ids, err := QueryAIWorkSpaceIDs(db, &ypb.AIWorkSpaceFilter{Name: []string{"lookup-a"}})
-	require.NoError(t, err)
-	require.Equal(t, []int64{int64(first.ID)}, ids)
-
-	ids, err = QueryAIWorkSpaceIDs(db, nil)
-	require.NoError(t, err)
-	require.ElementsMatch(t, []int64{int64(first.ID), int64(second.ID)}, ids)
-}

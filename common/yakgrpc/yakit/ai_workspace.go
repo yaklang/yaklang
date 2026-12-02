@@ -158,7 +158,7 @@ func QueryAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter, paging *ypb.Pa
 }
 
 // GetAIWorkSpaceByID returns one workspace without exposing a gRPC lookup RPC.
-// Callers that bind workspaces to sessions use this internal helper.
+// The session workspace monitor uses this internal helper.
 func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 	if db == nil {
 		return nil, utils.Error("database is nil")
@@ -171,17 +171,4 @@ func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 		return nil, utils.Errorf("get AI workspace failed: %w", err)
 	}
 	return &workspace, nil
-}
-
-// QueryAIWorkSpaceIDs returns the IDs matched by a filter. Update/delete
-// notification needs the affected IDs before the rows are removed.
-func QueryAIWorkSpaceIDs(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) ([]int64, error) {
-	if db == nil {
-		return nil, utils.Error("database is nil")
-	}
-	var ids []int64
-	if err := FilterAIWorkSpace(db, filter).Pluck("id", &ids).Error; err != nil {
-		return nil, utils.Errorf("query AI workspace ids failed: %s", err)
-	}
-	return ids, nil
 }
