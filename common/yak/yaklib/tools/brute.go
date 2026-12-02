@@ -384,20 +384,22 @@ func (y *yakBruter) Start(targets ...string) (chan *bruteutils.BruteItemResult, 
 			y.passList = []string{""}
 		}
 
-		err := bruter.StreamBruteContext(y.Ctx, y.bruteType, targets, y.userList, y.passList, func(b *bruteutils.BruteItemResult) {
+		err := bruter.StreamBruteContext(y.Ctx, y.bruteType, targets, y.userList, y.passList, func(result *bruteutils.BruteItemResult) {
 			defer func() {
 				if recover() != nil {
 					log.Error("brute result handling panicked")
 				}
 			}()
+			// The receiver owns the result after the channel send.
+			matched, username, password := result.Ok, result.Username, result.Password
 			select {
 			case <-y.Ctx.Done():
 				return
-			case ch <- b:
-				if !b.Ok {
+			case ch <- result:
+				if !matched {
 					return
 				}
-				if err := updateHitCount(b); err != nil {
+				if err := updateHitCount(username, password); err != nil {
 					log.Errorf("update hit count failed: %v", err)
 				}
 			}
@@ -411,16 +413,16 @@ func (y *yakBruter) Start(targets ...string) (chan *bruteutils.BruteItemResult, 
 	return ch, nil
 }
 
-func updateHitCount(b *bruteutils.BruteItemResult) error {
+func updateHitCount(username, password string) error {
 	db := consts.GetGormProfileDatabase()
 
 	// 更新用户名命中次数
-	if err := updatePayloadHitCount(db, b.Username); err != nil {
+	if err := updatePayloadHitCount(db, username); err != nil {
 		return err
 	}
 
 	// 更新密码命中次数
-	if err := updatePayloadHitCount(db, b.Password); err != nil {
+	if err := updatePayloadHitCount(db, password); err != nil {
 		return err
 	}
 

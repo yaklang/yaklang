@@ -150,3 +150,62 @@ func TestLegacyRunCancellationInterruptsDelay(t *testing.T) {
 		t.Fatal("legacy run kept waiting after caller cancellation")
 	}
 }
+
+func TestLegacyCancellationRetiresUndispatchedRecord(t *testing.T) {
+	t.Run("already cancelled", func(t *testing.T) {
+		util, err := NewMultiTargetBruteUtilEx(WithBruteCallback(func(*BruteItem) *BruteItemResult {
+			t.Error("cancelled fixture reached the handler")
+			return nil
+		}))
+		require.NoError(t, err)
+		util.Feed(&BruteItem{Target: "discarded.invalid", Password: "fixture"})
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.Error(t, util.RunWithContext(ctx))
+		_, err = util.GetProcessingByTarget("discarded.invalid")
+		require.Error(t, err, "cancelled record was retained")
+	})
+
+	t.Run("waiting to dispatch", func(t *testing.T) {
+		entered := make(chan struct{})
+		util, err := NewMultiTargetBruteUtilEx(
+			WithTargetsConcurrent(1),
+			WithBruteCallback(func(item *BruteItem) *BruteItemResult {
+				if item.Target != "started.invalid" {
+					t.Error("undispatched fixture reached the handler")
+					return nil
+				}
+				close(entered)
+				<-item.Context.Done()
+				return item.Result()
+			}),
+		)
+		require.NoError(t, err)
+		util.Feed(&BruteItem{Target: "started.invalid"})
+		util.Feed(&BruteItem{Target: "discarded.invalid", Password: "fixture"})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = util.RunWithContext(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("started fixture never reached its handler")
+		}
+		require.Eventually(t, func() bool {
+			util.targetListLock.Lock()
+			defer util.targetListLock.Unlock()
+			return util.targetList.Len() == 0
+		}, time.Second, time.Millisecond)
+		cancel()
+		<-done
+		_, err = util.GetProcessingByTarget("discarded.invalid")
+		require.Error(t, err, "cancelled record waiting for dispatch was retained")
+	})
+}

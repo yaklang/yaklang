@@ -230,7 +230,7 @@ func (b *BruteUtil) run(ctx context.Context) error {
 	defer b.targetsSwg.Wait()
 
 	for {
-		target, err := b.popFirstTarget()
+		target, queued, err := b.popFirstTarget()
 		if err != nil {
 			log.Info("finished popping target from target list")
 			break
@@ -242,12 +242,15 @@ func (b *BruteUtil) run(ctx context.Context) error {
 
 		// context cancel
 		if err := ctx.Err(); err != nil {
+			b.processes.CompareAndDelete(target, queued)
 			log.Info("context canceled")
 			return errors.New("user canceled")
 		}
 
 		err = b.targetsSwg.AddWithContext(ctx)
 		if err != nil {
+			// The dequeued entry has no worker to retire it.
+			b.processes.CompareAndDelete(target, queued)
 			break
 		}
 
@@ -413,20 +416,22 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 	return nil
 }
 
-func (b *BruteUtil) popFirstTarget() (string, error) {
+func (b *BruteUtil) popFirstTarget() (string, *targetProcessing, error) {
 	b.targetListLock.Lock()
 	defer b.targetListLock.Unlock()
 
 	e := b.targetList.Front()
 	if e == nil {
-		return "", errors.New("emtpy targets")
+		return "", nil, errors.New("emtpy targets")
 	}
 
 	defer func() {
 		_ = b.targetList.Remove(e)
 	}()
 
-	return e.Value.(string), nil
+	target := e.Value.(string)
+	processing, _ := b.GetProcessingByTarget(target)
+	return target, processing, nil
 }
 
 // 使用更合理的接口来构建 BruteUtil
