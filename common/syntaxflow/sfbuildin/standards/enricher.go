@@ -2,24 +2,25 @@ package standards
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/gobwas/glob"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"gopkg.in/yaml.v3"
 )
 
-
 // StandardMappings 标准映射配置
 type StandardMappings struct {
-	Version           string                       `yaml:"version"`
-	UpdatedAt         string                       `yaml:"updated_at"`
-	CWEToOWASP2021    map[string][]string          `yaml:"cwe_to_owasp_2021"`
-	CWEToOWASP2017    map[string][]string          `yaml:"cwe_to_owasp_2017"`
-	CWENames          map[string]string            `yaml:"cwe_names"`
-	FrameworkGroups   []FrameworkGroupDef          `yaml:"framework_groups"`
-	CWETop25_2023     []string                     `yaml:"cwe_top_25_2023"`
+	Version         string              `yaml:"version"`
+	UpdatedAt       string              `yaml:"updated_at"`
+	CWEToOWASP2021  map[string][]string `yaml:"cwe_to_owasp_2021"`
+	CWEToOWASP2017  map[string][]string `yaml:"cwe_to_owasp_2017"`
+	CWENames        map[string]string   `yaml:"cwe_names"`
+	FrameworkGroups []FrameworkGroupDef `yaml:"framework_groups"`
+	CWETop25_2023   []string            `yaml:"cwe_top_25_2023"`
 }
 
 // FrameworkGroupDef 框架分组定义
@@ -37,9 +38,9 @@ type RuleMetadataEnricher struct {
 }
 
 var (
-	globalEnricher     *RuleMetadataEnricher
-	enricherInitOnce   sync.Once
-	enricherInitError  error
+	globalEnricher    *RuleMetadataEnricher
+	enricherInitOnce  sync.Once
+	enricherInitError error
 )
 
 // GetGlobalEnricher 获取全局单例增强器
@@ -212,7 +213,9 @@ func formatCWENumber(cwe string) string {
 
 	// 移除可能的前缀
 	cwe = strings.TrimPrefix(strings.ToUpper(cwe), "CWE-")
-	cwe = strings.TrimPrefix(cwe, "cwe-")
+	if n, err := strconv.ParseUint(cwe, 10, 64); err == nil {
+		cwe = strconv.FormatUint(n, 10)
+	}
 
 	// 添加标准前缀
 	return "CWE-" + cwe
@@ -221,38 +224,12 @@ func formatCWENumber(cwe string) string {
 // matchPathPattern 简化的路径模式匹配
 // 支持 ** (任意层级目录) 和 * (单层目录或文件名)
 func matchPathPattern(path, pattern string) bool {
-	// 移除开头的 **/
-	pattern = strings.TrimPrefix(pattern, "**/")
-
-	// 如果模式包含 **，使用 Contains 匹配
-	if strings.Contains(pattern, "**") {
-		parts := strings.Split(pattern, "**")
-		for _, part := range parts {
-			part = strings.Trim(part, "/")
-			if part == "" {
-				continue
-			}
-			if !strings.Contains(path, part) {
-				return false
-			}
-		}
-		return true
+	matcher, err := glob.Compile(pattern, '/')
+	if err != nil {
+		return false
 	}
-
-	// 简单的 * 通配符匹配
-	if strings.Contains(pattern, "*") {
-		// 使用 filepath.Match（需要转换回系统路径）
-		matched, _ := filepath.Match(pattern, filepath.Base(path))
-		if matched {
-			return true
-		}
-		// 检查路径中是否包含模式（去除通配符后）
-		patternWithoutWildcard := strings.ReplaceAll(pattern, "*", "")
-		return strings.Contains(path, patternWithoutWildcard)
-	}
-
-	// 精确匹配或包含匹配
-	return strings.Contains(path, pattern)
+	// A leading **/ also includes rules directly below the root.
+	return matcher.Match(path) || (strings.HasPrefix(pattern, "**/") && matcher.Match("/"+path))
 }
 
 // ExtractCWEFromTags 从 tags 中提取 CWE 编号

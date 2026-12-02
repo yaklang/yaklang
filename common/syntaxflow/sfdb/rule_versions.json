@@ -2510,8 +2510,8 @@
   {
     "rule_id": "source-secrets-detected-hockeyapp",
     "rule_name": "检测到 HockeyApp",
-    "hash": "3a1c0a1ea17c8121e42e40471b4b20df3ae373fa423b542ca63d5882899eb563",
-    "version": "20261112.0001"
+    "hash": "f79a088a59d5755a584798c93aec48bfe55f10b05f4679417c86fc97eabad1a5",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secrets-detected-jwt-token",

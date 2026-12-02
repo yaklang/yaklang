@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/yaklang/gorm"
 	"github.com/samber/lo"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
@@ -113,7 +113,7 @@ func isBuildInGroup(groupName string) bool {
 	if ok {
 		return true
 	}
-	
+
 	// 使用 YAML 配置中定义的标准组名
 	return ssaconfig.IsStandardGroupName(groupName)
 }
@@ -198,6 +198,11 @@ func addGroupsForRule(db *gorm.DB, rule *schema.SyntaxFlowRule, needDefaultGroup
 	if needDefaultGroup {
 		groups = append(groups, string(rule.Language))
 		groups = append(groups, string(rule.Severity))
+		for _, alert := range rule.AlertDesc {
+			if alert != nil && alert.Severity != "" {
+				groups = append(groups, string(schema.ValidSeverityType(alert.Severity)))
+			}
+		}
 		groups = append(groups, string(rule.Purpose))
 	}
 	groups = lo.Filter(groups, func(item string, _ int) bool {
