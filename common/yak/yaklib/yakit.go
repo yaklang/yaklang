@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -894,13 +895,29 @@ func MarshalYakitOutput(t interface{}) (string, string) {
 		}
 		return "json-risk", string(raw)
 	}
+	// Existing messages and text already have the form used by the output.
+	switch value := t.(type) {
+	case *ypb.ExecResult:
+		if value.GetIsMessage() {
+			progress := float64(value.GetProgress())
+			if math.IsNaN(progress) || math.IsInf(progress, 0) {
+				return "", ""
+			}
+			content := gjson.ParseBytes(value.GetMessage()).Get("content")
+			return strings.Clone(content.Get("level").String()), content.Get("data").String()
+		}
+	case string:
+		return "info", utils.EscapeInvalidUTF8Byte([]byte(value))
+	case []byte:
+		return "info", utils.EscapeInvalidUTF8Byte(value)
+	}
 
 	raw, err := json.Marshal(t)
 	if err != nil {
 		return "", ""
 	}
 
-	switch ret := t.(type) {
+	switch t.(type) {
 	case *fp.MatchResult:
 		return "fingerprint", string(raw)
 	case *synscan.SynScanResult:
@@ -925,18 +942,6 @@ func MarshalYakitOutput(t interface{}) (string, string) {
 		return "feature-text-data", string(raw)
 	case *YakitStatusCard:
 		return "feature-status-card-data", string(raw)
-	case *ypb.ExecResult:
-		if ret.IsMessage {
-			contentResult := gjson.Parse(string(ret.Message)).Get("content")
-			level := contentResult.Get("level").String()
-			data := contentResult.Get("data").String()
-			return level, data
-		}
-		return "json", string(raw)
-	case string:
-		return "info", utils.EscapeInvalidUTF8Byte([]byte(ret))
-	case []byte:
-		return "info", utils.EscapeInvalidUTF8Byte(ret)
 	default:
 		return "json", string(raw)
 	}

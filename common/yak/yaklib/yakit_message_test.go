@@ -80,3 +80,39 @@ func TestYakitLogPreservesUnicodeDuringDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestMarshalYakitOutputReadsExistingMessages(t *testing.T) {
+	const data = "证据 <&> \u2028\n\"\\"
+	message := NewYakitLogExecResult("json-risk", data)
+	level, content := MarshalYakitOutput(message)
+	require.Equal(t, "json-risk", level)
+	require.Equal(t, data, content)
+	clear(message.Message)
+	require.Equal(t, "json-risk", level)
+	require.Equal(t, data, content)
+
+	raw := &ypb.ExecResult{Raw: []byte{0, 255}, Progress: 0.25}
+	expected, err := json.Marshal(raw)
+	require.NoError(t, err)
+	level, content = MarshalYakitOutput(raw)
+	require.Equal(t, "json", level)
+	require.Equal(t, string(expected), content)
+
+	level, content = MarshalYakitOutput((*ypb.ExecResult)(nil))
+	require.Equal(t, "json", level)
+	require.Equal(t, "null", content)
+
+	message = NewYakitLogExecResult("json-risk", data)
+	message.Progress = float32(math.NaN())
+	level, content = MarshalYakitOutput(message)
+	require.Empty(t, level)
+	require.Empty(t, content)
+}
+
+func TestMarshalYakitOutputPreservesPlainText(t *testing.T) {
+	for _, value := range []any{"正常\xff\n", []byte("正常\xff\n")} {
+		level, content := MarshalYakitOutput(value)
+		require.Equal(t, "info", level)
+		require.Equal(t, "正常\\xff\n", content)
+	}
+}
