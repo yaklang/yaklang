@@ -326,8 +326,8 @@
   {
     "rule_id": "bfb17df9-f448-49b8-9201-fe85843a86d8",
     "rule_name": "数据流：检测Golang HTTP服务器使用明文通信",
-    "hash": "3968cd52bbdc94276a9694fefe15f7554e9b51550bba4c750ee53e2f24ef5501",
-    "version": "20261112.0002"
+    "hash": "1249ab112a9bea884066bcbe90ff37050381f7503ffe987df8ad455842430282",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "c0a39d53-a8ab-4c1f-be60-ab20e0f19f34",

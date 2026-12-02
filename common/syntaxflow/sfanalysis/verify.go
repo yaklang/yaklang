@@ -480,17 +480,20 @@ func checkPositiveResult(verifyFs *sfvm.VerifyFileSystem, rule *schema.SyntaxFlo
 	}
 
 	var (
-		alertCount = 0
-		alertHigh  = 0
-		alertMid   = 0
-		alertInfo  = 0
+		alertCritical = 0
+		alertCount    = 0
+		alertHigh     = 0
+		alertMid      = 0
+		alertInfo     = 0
 	)
 	for _, name := range result.GetAlertVariables() {
 		alertCount += len(result.GetValues(name))
 		count := len(result.GetValues(name))
 		if info, ok := result.GetAlertInfo(name); ok {
 			switch info.Severity {
-			case "mid", "m", "middle":
+			case "critical", "c", "fatal", "essential", "e":
+				alertCritical += count
+			case "mid", "m", "middle", "medium", "warning", "warn", "w":
 				alertMid += count
 			case "high", "h":
 				alertHigh += count
@@ -523,11 +526,15 @@ func checkPositiveResult(verifyFs *sfvm.VerifyFileSystem, rule *schema.SyntaxFlo
 	if high > 0 && alertHigh != high && cfg.strictAlertHigh && high < alertHigh {
 		return utils.JoinErrors(errs, utils.Errorf("alert symbol table is less than alert_high config: %v, actual got: %v", high, alertHigh))
 	}
-	mid := verifyFs.GetExtraInfoInt("alert_mid", "alertMid", "vulnMid")
+	critical := verifyFs.GetExtraInfoInt("alert_critical", "alertCritical", "vulnCritical")
+	if alertCritical < critical {
+		return utils.JoinErrors(errs, utils.Errorf("fewer critical alerts than required: want at least %d, got %d", critical, alertCritical))
+	}
+	mid := verifyFs.GetExtraInfoInt("alert_mid", "alert_medium", "alertMid", "alertMedium", "vulnMid")
 	if mid > 0 && alertMid < mid {
 		return utils.JoinErrors(errs, utils.Errorf("alert symbol table is less than alert_mid config: %v, actual got: %v", mid, alertMid))
 	}
-	low := verifyFs.GetExtraInfoInt("alert_low", "alertMid", "vulnMid", "alert_info")
+	low := verifyFs.GetExtraInfoInt("alert_low", "alertLow", "vulnLow", "alert_info")
 	if low > 0 && alertInfo < low {
 		return utils.JoinErrors(errs, utils.Errorf("alert symbol table is less than alert_low config: %v, actual got: %v", low, alertInfo))
 	}
