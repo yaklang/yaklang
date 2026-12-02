@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -253,8 +254,8 @@ func (b *BruteUtil) run(ctx context.Context) error {
 		go func(t string) {
 			defer b.targetsSwg.Done()
 			defer func() {
-				if err := recover(); err != nil {
-					log.Errorf("bruete target[%s] failed: %v", t, err)
+				if recover() != nil {
+					log.Errorf("brute target handler panic\nstack:\n%s", debug.Stack())
 				}
 			}()
 			log.Infof("start processing for target: %s", t)
@@ -359,10 +360,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 
 			func() {
 				defer func() {
-					if err := recover(); err != nil {
-						result = item.Result()
-						result.Ok = false
-						result.ExtraInfo = []byte(fmt.Sprintf("brute item failed: %s\nstack:\n%v", err, utils.ErrorStack(err)))
+					if recover() != nil {
+						result = reportBruteItemPanic(item)
 					}
 				}()
 				retResult := b.callback(item)
@@ -377,8 +376,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 			if b.resultCallback != nil {
 				func() {
 					defer func() {
-						if err := recover(); err != nil {
-							log.Errorf("resultCallback panic: %v\nstack:\n%v", err, utils.ErrorStack(err))
+						if recover() != nil {
+							log.Errorf("brute result callback panic\nstack:\n%s", debug.Stack())
 						}
 					}()
 					b.resultCallback(result)
@@ -405,7 +404,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 			if result.UserEliminated {
 				eliminatedUsers.Store(item.Username, 1)
 			}
-			b.delayer.Wait()
+			// The caller can interrupt the post-result wait by cancelling the job.
+			b.delayer.WaitWithContext(parentCtx)
 		}(i)
 	}
 

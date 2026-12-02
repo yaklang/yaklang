@@ -386,8 +386,8 @@ func (y *yakBruter) Start(targets ...string) (chan *bruteutils.BruteItemResult, 
 
 		err := bruter.StreamBruteContext(y.Ctx, y.bruteType, targets, y.userList, y.passList, func(b *bruteutils.BruteItemResult) {
 			defer func() {
-				if err := recover(); err != nil {
-					log.Error(err)
+				if recover() != nil {
+					log.Error("brute result handling panicked")
 				}
 			}()
 			select {
