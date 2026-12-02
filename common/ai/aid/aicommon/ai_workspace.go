@@ -3,6 +3,7 @@ package aicommon
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
@@ -53,17 +54,31 @@ func (c *Config) GetAIWorkSpaceID() int64 {
 // Timeline mutations still flow through the same structured workspace delta
 // path as the initial bind.
 func (c *Config) StartAIWorkSpaceMonitor() bool {
-	if c == nil || c.AIWorkSpaceID <= 0 || c.Timeline == nil {
-		return false
-	}
-	c.aiWorkSpaceMonitorMu.Lock()
-	if c.aiWorkSpaceMonitorCancel != nil {
-		c.aiWorkSpaceMonitorMu.Unlock()
+	if c == nil || c.Timeline == nil {
 		return false
 	}
 	dbProvider := c.aiWorkSpaceMonitorDB
 	if dbProvider == nil {
 		dbProvider = consts.GetGormProfileDatabase
+	}
+	if c.AIWorkSpaceID <= 0 {
+		// Sessions with a durable identity or an explicitly injected profile DB
+		// receive the default workspace. Pure ephemeral helper runtimes without
+		// either do not create profile-DB rows.
+		if strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
+			return false
+		}
+		workspace, err := yakit.EnsureDefaultAIWorkSpace(dbProvider())
+		if err != nil {
+			log.Warnf("ensure default AI workspace failed: %v", err)
+			return false
+		}
+		c.AIWorkSpaceID = int64(workspace.ID)
+	}
+	c.aiWorkSpaceMonitorMu.Lock()
+	if c.aiWorkSpaceMonitorCancel != nil {
+		c.aiWorkSpaceMonitorMu.Unlock()
+		return false
 	}
 	changes, unsubscribe := schema.SubscribeAIWorkSpaceChanges()
 	ctx, cancel := context.WithCancel(c.GetContext())

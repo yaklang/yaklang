@@ -226,7 +226,9 @@ func TestEvidencePersistenceIdleRestartsPreserveFreezeAndDeletion(t *testing.T) 
 		require.Equal(t, expected.Frozen, actual.Frozen)
 		snapshot := react.config.GetTimeline().FreezeSnapshot()
 		require.Len(t, snapshot.Batches, 1)
-		require.Len(t, snapshot.Batches[0].IDs, 1)
+		// The default AI workspace is also journaled in Timeline and sealed by
+		// FreezeAll, so the batch may contain more than the evidence item.
+		require.NotEmpty(t, snapshot.Batches[0].IDs)
 	}
 	// Restart deliberately reassigns item IDs. Validate placement and contents,
 	// not the Open tag's ID-derived nonce.

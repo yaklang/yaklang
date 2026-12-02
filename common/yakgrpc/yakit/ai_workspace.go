@@ -1,8 +1,11 @@
 package yakit
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yaklang/yaklang/common/consts"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
@@ -171,4 +174,60 @@ func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 		return nil, utils.Errorf("get AI workspace failed: %w", err)
 	}
 	return &workspace, nil
+}
+
+const (
+	// DefaultAIWorkSpaceName is reserved for the session-wide fallback workspace.
+	DefaultAIWorkSpaceName = "default"
+	// DefaultAIWorkSpaceDirName is created below the Yak home directory.
+	DefaultAIWorkSpaceDirName = "memfit-work-space"
+)
+
+// EnsureDefaultAIWorkSpace creates the process default workspace on first use.
+// Existing rows are returned unchanged so user edits to the default workspace
+// survive future session starts.
+func EnsureDefaultAIWorkSpace(db *gorm.DB) (*schema.AIWorkSpace, error) {
+	directory := filepath.Join(consts.GetDefaultYakitBaseDir(), DefaultAIWorkSpaceDirName)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		// The workspace is still a valid prompt hint even if directory creation
+		// fails; tools can report the real filesystem error later.
+		_ = err
+	}
+	return EnsureAIWorkSpace(db, DefaultAIWorkSpaceName, []string{directory})
+}
+
+// EnsureAIWorkSpace returns the named workspace, creating it with the supplied
+// directories when absent. Name uniqueness is enforced by both the DB index and
+// the retry path, so concurrent session starts converge on one row.
+func EnsureAIWorkSpace(db *gorm.DB, name string, directories []string) (*schema.AIWorkSpace, error) {
+	if db == nil {
+		return nil, utils.Error("database is nil")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, utils.Error("AI workspace name is required")
+	}
+	workspace := &schema.AIWorkSpace{Name: name}
+	workspace.SetDirectories(directories)
+	if err := normalizeAIWorkSpaceInput(workspace); err != nil {
+		return nil, err
+	}
+
+	var existing schema.AIWorkSpace
+	err := db.Where("name = ?", workspace.Name).First(&existing).Error
+	if err == nil {
+		return &existing, nil
+	}
+	if !gorm.IsRecordNotFoundError(err) {
+		return nil, utils.Errorf("get AI workspace by name failed: %w", err)
+	}
+	if err := db.Create(workspace).Error; err != nil {
+		// A concurrent session may have won the unique-name race.
+		var raced schema.AIWorkSpace
+		if retryErr := db.Where("name = ?", workspace.Name).First(&raced).Error; retryErr == nil {
+			return &raced, nil
+		}
+		return nil, utils.Errorf("create default AI workspace failed: %w", err)
+	}
+	return workspace, nil
 }

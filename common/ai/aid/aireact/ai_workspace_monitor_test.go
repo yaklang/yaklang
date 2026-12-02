@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
 func TestNewReActStartsAIWorkSpaceMonitor(t *testing.T) {
@@ -64,4 +66,46 @@ func TestNewReActStartsAIWorkSpaceMonitor(t *testing.T) {
 	wait(func() bool {
 		return strings.Contains(aicommon.RenderTimelineFrozenOpen(cfg.Timeline).Open, "/workspace/b")
 	})
+}
+
+func TestNewReActBindsDefaultAIWorkSpace(t *testing.T) {
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "react-default-workspace.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}).Error)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	react, err := NewReAct(
+		aicommon.WithContext(ctx),
+		aicommon.WithPersistentSessionId("default-workspace-session"),
+		aicommon.WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
+		aicommon.WithDisableAutoSkills(true),
+		aicommon.WithDisableMemoryTriage(true),
+		aicommon.WithDisableToolUse(true),
+		aicommon.WithDisallowMCPServers(true),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if cfg, ok := react.GetConfig().(*aicommon.Config); ok {
+			cfg.StopAIWorkSpaceMonitor()
+		}
+	})
+
+	cfg := react.GetConfig().(*aicommon.Config)
+	require.Greater(t, cfg.GetAIWorkSpaceID(), int64(0))
+	workspace, err := yakit.GetAIWorkSpaceByID(db, cfg.GetAIWorkSpaceID())
+	require.NoError(t, err)
+	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
+	expectedDir := filepath.Join(consts.GetDefaultYakitBaseDir(), yakit.DefaultAIWorkSpaceDirName)
+	require.Equal(t, []string{expectedDir}, workspace.GetDirectories())
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(aicommon.RenderTimelineFrozenOpen(cfg.Timeline).Open, expectedDir) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("default workspace did not enter the session Timeline")
 }
