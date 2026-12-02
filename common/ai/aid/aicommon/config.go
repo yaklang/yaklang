@@ -179,8 +179,15 @@ type Config struct {
 	ImageInput         *ypb.AIImageInputConfig
 	// AIWorkSpaceID binds the session to one AI workspace for its lifetime.
 	// Directory updates are applied as Timeline deltas; identity is immutable.
-	AIWorkSpaceID       int64
-	aiWorkSpaceSnapshot *AIWorkSpaceSnapshot
+	AIWorkSpaceID int64
+
+	// Session-owned workspace monitor. It listens to committed GORM writes on the
+	// profile database and never depends on CRUD/gRPC or the ReAct session runtime.
+	aiWorkSpaceMonitorMu          sync.Mutex
+	aiWorkSpaceMonitorCancel      context.CancelFunc
+	aiWorkSpaceMonitorDone        chan struct{}
+	aiWorkSpaceMonitorUnsubscribe func()
+	aiWorkSpaceMonitorDB          func() *gorm.DB
 
 	// memory triage id
 	MemoryTriageId string
@@ -4548,9 +4555,7 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	// Disable tool use flag
 	opts = append(opts, WithDisableToolUse(i.DisableToolUse))
 	opts = append(opts, WithImageInput(i.GetImageInputConfig()))
-	if i.aiWorkSpaceSnapshot != nil {
-		opts = append(opts, WithAIWorkSpaceSnapshot(i.aiWorkSpaceSnapshot))
-	} else if i.AIWorkSpaceID > 0 {
+	if i.AIWorkSpaceID > 0 {
 		opts = append(opts, WithAIWorkSpaceID(i.AIWorkSpaceID))
 	}
 
