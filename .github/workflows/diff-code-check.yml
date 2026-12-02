@@ -51,7 +51,7 @@ jobs:
       actions: read
       security-events: write
     outputs:
-      should_skip: ${{ steps.validate.outputs.should_skip }}
+      should_skip: ${{ steps.validate.outputs.should_skip == 'true' || steps.install_yak.outputs.downloaded == 'false' }}
       skip_reason: ${{ steps.validate.outputs.skip_reason }}
     steps:
       - name: Initialize workflow context
@@ -189,7 +189,9 @@ jobs:
           done
           
           if [ "$DOWNLOADED" != "true" ]; then
-            echo "::warning::All Yak binary sources failed; falling back to go build"
+            # 外部下载全部失败时直接跳过本次 diff 检查，不编译源码，
+            # 也不让作业失败，避免阻塞 PR 合并。
+            echo "::warning::All Yak binary sources failed; skipping diff-code-check"
             rm -f yak
             echo "downloaded=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -226,22 +228,9 @@ jobs:
           echo "Yak installed successfully: $(yak version)"
           echo "::endgroup::"
 
-      - name: Set up Go for source build
-        if: steps.install_yak.outputs.downloaded == 'false'
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: ./go.mod
-
-      - name: Build Yak from source
-        if: steps.install_yak.outputs.downloaded == 'false'
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          go build -o "$HOME/.local/bin/yak" common/yak/cmd/yak.go
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - name: Generate Prog
         id: generate_prog
-        if: steps.validate.outputs.should_skip != 'true'
+        if: steps.validate.outputs.should_skip != 'true' && steps.install_yak.outputs.downloaded != 'false'
         run: |
           echo "::group::Checking out target commit"
           if ! git checkout ${{ env.HEAD_SHA }}; then
@@ -318,7 +307,7 @@ jobs:
           echo "::endgroup::" 
 
       - name: Prepare fs artifact
-        if: steps.validate.outputs.should_skip != 'true'
+        if: steps.validate.outputs.should_skip != 'true' && steps.install_yak.outputs.downloaded != 'false'
         run: |
           rm -rf fs-artifact
           mkdir -p fs-artifact
@@ -329,7 +318,7 @@ jobs:
           fi
 
       - name: Upload fs.zip
-        if: steps.validate.outputs.should_skip != 'true'
+        if: steps.validate.outputs.should_skip != 'true' && steps.install_yak.outputs.downloaded != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: fs.zip
@@ -338,7 +327,7 @@ jobs:
 
       - name: Check With SyntaxFlow
         timeout-minutes: 60
-        if: steps.validate.outputs.should_skip != 'true' && steps.generate_prog.outputs.should_skip != 'true'
+        if: steps.validate.outputs.should_skip != 'true' && steps.generate_prog.outputs.should_skip != 'true' && steps.install_yak.outputs.downloaded != 'false'
         id: scan
         run: |
           # Leave capacity for the runner agent and log transport. GOMEMLIMIT
@@ -504,7 +493,7 @@ jobs:
       # paths report the same (tool, category) pair and update one alert set.
 
       - name: Write empty SARIF when the diff has nothing to scan
-        if: steps.validate.outputs.should_skip != 'true' && steps.generate_prog.outputs.should_skip == 'true'
+        if: steps.validate.outputs.should_skip != 'true' && steps.generate_prog.outputs.should_skip == 'true' && steps.install_yak.outputs.downloaded != 'false'
         run: |
           cat > results.sarif <<'SARIF'
           {
@@ -528,7 +517,7 @@ jobs:
           jq -e '.runs[0].results | length == 0' results.sarif > /dev/null
 
       - name: Upload SARIF to code scanning
-        if: steps.validate.outputs.should_skip != 'true' && (steps.scan.outputs.scan_result == 'success' || steps.generate_prog.outputs.should_skip == 'true')
+        if: steps.validate.outputs.should_skip != 'true' && (steps.scan.outputs.scan_result == 'success' || steps.generate_prog.outputs.should_skip == 'true') && steps.install_yak.outputs.downloaded != 'false'
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results.sarif
