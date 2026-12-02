@@ -412,6 +412,7 @@ func hasBlockPrefix(names []string, prefix string) bool {
 	}
 	return false
 }
+
 // TestCppTryCatchBlocks asserts try/catch lowers to try and catch blocks and
 // the catch parameter is an SSA value.
 func TestCppTryCatchBlocks(t *testing.T) {
@@ -479,4 +480,19 @@ int sumAll() {
 	})
 	fn := funcBySymbol(t, progs[0], "sumAll")
 	require.NotNil(t, findPhi(t, fn, "total"))
+}
+
+func TestCppPragmaPreservesFollowingStatement(t *testing.T) {
+	test.CheckPrintlnValue(`
+void check(int repeat) {
+    _Pragma("STDC FP_CONTRACT OFF")
+    println(11);
+    if (repeat)
+        _Pragma ( "clang loop unroll(disable)" )
+        for (int i = 0; i < repeat; i++) {
+            println(22);
+        }
+    _Pragma("STDC FP_CONTRACT ON")
+}
+`, []string{"11", "22"}, t)
 }
