@@ -2,7 +2,9 @@ package sfreport
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"net/url"
 	"path"
 	"strings"
 
@@ -363,7 +365,7 @@ func locationFromRisk(risk *schema.SSARisk) *sarif.Location {
 	if risk == nil {
 		return nil
 	}
-	uri := strings.TrimSpace(risk.CodeSourceUrl)
+	uri := normalizeSarifURI(risk.CodeSourceUrl)
 	if uri == "" || risk.Line <= 0 {
 		return nil
 	}
@@ -371,11 +373,42 @@ func locationFromRisk(risk *schema.SSARisk) *sarif.Location {
 	if language := strings.TrimSpace(risk.Language); language != "" {
 		region.WithSourceLanguage(language)
 	}
+	applyRiskCodeRange(region, risk.CodeRange)
 	return sarif.NewLocation().WithPhysicalLocation(
 		sarif.NewPhysicalLocation().
 			WithArtifactLocation(sarif.NewArtifactLocation().WithUri(uri)).
 			WithRegion(region),
 	)
+}
+
+// applyRiskCodeRange restores the source columns a persisted risk already
+// carries. Without them every finding on one line gets an identical region,
+// so two statements cannot be told apart in a SARIF viewer.
+func applyRiskCodeRange(region *sarif.Region, raw string) {
+	if region == nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	var codeRange struct {
+		StartLine   int `json:"start_line"`
+		StartColumn int `json:"start_column"`
+		EndLine     int `json:"end_line"`
+		EndColumn   int `json:"end_column"`
+	}
+	if err := json.Unmarshal([]byte(raw), &codeRange); err != nil {
+		return
+	}
+	if codeRange.StartLine > 0 {
+		region.WithStartLine(codeRange.StartLine)
+	}
+	if codeRange.StartColumn > 0 {
+		region.WithStartColumn(codeRange.StartColumn)
+	}
+	if codeRange.EndLine > 0 {
+		region.WithEndLine(codeRange.EndLine)
+	}
+	if codeRange.EndColumn > 0 {
+		region.WithEndColumn(codeRange.EndColumn)
+	}
 }
 
 // removeSarifResult drops the alert of one covered finding. The key is the
@@ -823,7 +856,13 @@ func normalizeSarifURI(raw string) string {
 		uri = uri[idx+2:]
 	}
 	uri = strings.TrimPrefix(uri, "/")
-	return path.Clean(uri)
+	cleaned := path.Clean(uri)
+	if cleaned == "." {
+		return ""
+	}
+	// An artifact URI is a URI reference, not a filesystem path. A literal
+	// '#' starts a fragment and a space is invalid, so both must be escaped.
+	return (&url.URL{Path: cleaned}).EscapedPath()
 }
 
 // ConvertSyntaxFlowResultToSarifRun keeps the single-result helper for callers
