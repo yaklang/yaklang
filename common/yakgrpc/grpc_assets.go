@@ -92,11 +92,14 @@ func (s *Server) QueryPorts(ctx context.Context, req *ypb.QueryPortsRequest) (*y
 			return nil, err
 		}
 		db := yakit.FilterPort(s.GetProjectDatabase(), req)
+		db, err := yakit.OrderPortQuery(db, req.GetOrderBy(), req.GetOrder())
+		if err != nil {
+			return nil, err
+		}
 		var count int64
 		if err := db.Count(&count).Error; err != nil {
 			return nil, err
 		}
-		db = bizhelper.QueryOrder(db, req.GetOrderBy(), req.GetOrder())
 		pageSize := bizhelper.NewYieldModelConfig().Size
 		// Read through the last page even if assets are added after the initial count.
 		for offset := 0; ctx.Err() == nil; offset += pageSize {

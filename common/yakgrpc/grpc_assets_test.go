@@ -42,6 +42,52 @@ func TestStoredPortProjectionPreservesTextAndCPEs(t *testing.T) {
 	require.Equal(t, []string{""}, ToGrpcPort(&schema.Port{}).CPE)
 }
 
+func TestQueryPortsSortValidation(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.Port{}).Error)
+	for _, port := range []int{81, 83, 82} {
+		require.NoError(t, db.Create(&schema.Port{
+			Model: gorm.Model{UpdatedAt: time.Unix(int64(port), 0)}, Host: "inventory.example", Port: port, State: "open",
+		}).Error)
+	}
+	server := &Server{projectDatabase: db}
+	for _, all := range []bool{false, true} {
+		t.Run(fmt.Sprintf("all=%t", all), func(t *testing.T) {
+			query := func(by, order string) (*ypb.QueryPortsResponse, error) {
+				return server.QueryPorts(context.Background(), &ypb.QueryPortsRequest{
+					All: all, OrderBy: by, Order: order,
+					Pagination: &ypb.Paging{Page: 1, Limit: 10, OrderBy: by, Order: order},
+				})
+			}
+			for _, tc := range []struct {
+				by, order string
+				want      []int64
+			}{
+				{"", "", []int64{83, 82, 81}},
+				{"port", "", []int64{81, 82, 83}},
+				{"host asc, ports.port", "dEsC", []int64{83, 82, 81}},
+				{"ports.from ASC, port", "asc", []int64{81, 82, 83}},
+				{"port DESC", "", []int64{83, 82, 81}},
+			} {
+				res, err := query(tc.by, tc.order)
+				require.NoError(t, err)
+				var ports []int64
+				for _, entry := range res.Data {
+					ports = append(ports, entry.Port)
+				}
+				require.Equal(t, tc.want, ports)
+			}
+			for _, invalid := range [][2]string{{"missing_column", "asc"}, {"port", "sideways"}, {"port", "asc, host"}, {"host,,port", ""}, {"port asc", "desc"}} {
+				res, err := query(invalid[0], invalid[1])
+				require.Nil(t, res)
+				require.ErrorContains(t, err, "port sort")
+			}
+		})
+	}
+}
+
 func TestQueryAllPortsStopsOnCancellation(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
