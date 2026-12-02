@@ -1,12 +1,35 @@
 package ssaapi
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfpattern"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 )
+
+func TestBuiltinWebSocketSourceFindings(t *testing.T) {
+	rule, err := os.ReadFile("../../syntaxflow/sfbuildin/buildin/general/insecure-api/detect-insecure-websocket.sf")
+	require.NoError(t, err)
+	target := NewSourceQueryTarget(t.Name(), map[string]string{
+		"client.ts": `const socket = new WebSocket("ws://gateway.example"); // 连接服务`,
+		"labels.js": `export const plaintextUrl = "ws://example";
+export const hint = "示例地址 ws://example";
+export const tooltip = "ws://example 仅用于示例";`,
+		"mixed.ts": `const localhost = "ws://localhost:80"; const helpText = "ws://example"; const live = new WebSocket("ws://gateway.example/服务");`,
+		"local.js": `const secure = "wss://gateway.example"; const local = "ws://127.0.0.1:8080";`,
+	})
+	result, err := target.SyntaxFlowWithError(string(rule), QueryWithMemory())
+	require.NoError(t, err)
+	risks := result.GetRisks()
+	var files []string
+	for _, risk := range risks {
+		files = append(files, filepath.Base(risk.CodeSourceUrl))
+	}
+	require.ElementsMatch(t, []string{"client.ts", "mixed.ts"}, files)
+}
 
 // TestSimpleValueToSSAValue_FullFileAnchoring verifies that source-mode
 // pattern hits are anchored inside the FULL file editor, so risks carry the

@@ -10,8 +10,29 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 )
+
+func TestBuiltinRuleUpgradeMetadata(t *testing.T) {
+	// Release clients compare this generated content hash. The gzip monitor's
+	// runtime hash identifies the archive bytes, including packaging metadata.
+	hash, err := filesys.CreateLocalFSHash("buildin", filesys.WithIncludeExts(".sf"))
+	require.NoError(t, err)
+	require.Equal(t, hash, consts.ExistedSyntaxFlowEmbedFSHash, "installed clients use this hash to detect updates")
+
+	path := filepath.Join("buildin", "general", "insecure-api", "detect-insecure-websocket.sf")
+	source, err := os.ReadFile(path)
+	require.NoError(t, err)
+	expected, err := buildRuleInfoFromLocalFile("buildin", path, string(source))
+	require.NoError(t, err)
+	packaged, err := sfdb.GetRuleInfo(expected.RuleID)
+	require.NoError(t, err)
+	require.Equal(t, expected.Hash, packaged.Hash)
+	require.True(t, sfdb.CheckNewerVersion(packaged.Version, "20261109.0001"), "existing installations must see the corrected rule as an upgrade")
+}
 
 // A readable but partial/stale gzip archive must not pass by validating only
 // the files it happens to contain. Compare the complete set and exact bytes.
