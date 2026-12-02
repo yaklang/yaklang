@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfpattern"
@@ -19,6 +20,8 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 // CompileProject optionally overrides how a project scan compiles its source.
@@ -911,8 +914,39 @@ func structCompileOptions(cfg *Config) []ssaconfig.Option {
 	if len(rules) > 0 {
 		return opts
 	}
-	opts = append(opts, ssaapi.WithStructRule(true))
-	return opts
+	// No explicit rule input: builtin struct rules must obey the same
+	// RuleFilter the source and SSA stages use. They run inside compile, so
+	// without this step --rk/--rg never reached them and every builtin struct
+	// rule produced alerts. No filter keeps the old "run all builtin" behavior.
+	if cfg == nil || cfg.GetRuleFilter() == nil {
+		return append(opts, ssaapi.WithStructRule(true))
+	}
+	builtin, err := loadStructRulesByFilter(consts.GetGormProfileDatabase(), cfg.GetRuleFilter())
+	if err != nil {
+		log.Errorf("[struct_scan] load builtin struct rules by filter failed: %v", err)
+		return opts
+	}
+	if len(builtin) == 0 {
+		log.Infof("[struct_scan] rule filter selected no struct rules")
+		return opts
+	}
+	return append(opts, ssaapi.WithStructRules(builtin...))
+}
+
+// loadStructRulesByFilter resolves builtin struct rules through a
+// SyntaxFlowRuleFilter. The mode filter is fixed to struct because only those
+// rules can run in the compile-time struct stage.
+func loadStructRulesByFilter(db *gorm.DB, filter *ypb.SyntaxFlowRuleFilter) ([]*schema.SyntaxFlowRule, error) {
+	if db == nil {
+		return nil, utils.Error("profile database is not ready")
+	}
+	db = yakit.FilterSyntaxFlowRule(db, filter)
+	db = yakit.ApplySyntaxFlowRuleModeFilter(db, []string{string(schema.SFR_MODE_STRUCT)})
+	var rules []*schema.SyntaxFlowRule
+	if err := db.Find(&rules).Error; err != nil {
+		return nil, err
+	}
+	return rules, nil
 }
 
 func countSourceRules(cfg *Config) int64 {

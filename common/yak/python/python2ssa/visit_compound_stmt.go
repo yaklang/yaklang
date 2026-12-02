@@ -291,6 +291,9 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		}
 
 		restStart := prefix
+		if restStart > len(staticValues) {
+			restStart = len(staticValues)
+		}
 		restEnd := len(staticValues) - suffix
 		if restEnd < restStart {
 			restEnd = restStart
