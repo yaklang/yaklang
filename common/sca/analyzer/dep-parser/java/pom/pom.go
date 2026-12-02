@@ -87,12 +87,18 @@ func (p pom) repositories() []string {
 	return urls
 }
 
+type pomProfile struct {
+	ActiveByDefault bool            `xml:"activation>activeByDefault"`
+	Dependencies    pomDependencies `xml:"dependencies"`
+}
+
 type pomXML struct {
-	Parent     pomParent   `xml:"parent"`
-	GroupId    string      `xml:"groupId"`
-	ArtifactId string      `xml:"artifactId"`
-	Version    string      `xml:"version"`
-	Licenses   pomLicenses `xml:"licenses"`
+	Profiles   []pomProfile `xml:"profiles>profile"`
+	Parent     pomParent    `xml:"parent"`
+	GroupId    string       `xml:"groupId"`
+	ArtifactId string       `xml:"artifactId"`
+	Version    string       `xml:"version"`
+	Licenses   pomLicenses  `xml:"licenses"`
 	Modules    struct {
 		Text   string   `xml:",chardata"`
 		Module []string `xml:"module"`
