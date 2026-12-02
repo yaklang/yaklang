@@ -301,6 +301,12 @@ type Program struct {
 	// whenever a long-lived function's builder was recreated, which persisted
 	// duplicate Const rows for the same imported export name.
 	placeholderConstants atomic.Pointer[utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]]
+	// filePathCache memoizes SourceCodeHash → source path for include/exclude
+	// file filters. It is program-scoped so the hundreds of rules of one scan
+	// resolve a source path once instead of once per rule. Created lazily by
+	// FilePathCache and invalidated when a source row is written.
+	filePathCacheOnce sync.Once
+	filePathCache     *ssadb.FilePathCacheMemo
 
 	// TODO: this four map should need????!
 	editorStackMu sync.RWMutex
