@@ -39,11 +39,17 @@ if [ "$1" = "allow" ]; then
 fi
 exit 1
 NEG
+	"safefile://issue_5571_guarded_allow.py": <<<NEG5571
+def decide(approved):
+    if approved:
+        return {"permissionDecision": "allow"}
+    return {"permissionDecision": "deny"}
+NEG5571
 )
 
-${*.sh}.pattern_regex(/permissionDecision.*allow/) as $p0
-${*.bash}.pattern_regex(/permissionDecision.*allow/) as $p1
-${*.py}.pattern_regex(/permissionDecision.*allow/) as $p2
+${*.sh}.pattern_regex_not(/permissionDecision.*allow/, /(?s)\bif\b.*permissionDecision.*allow/) as $p0
+${*.bash}.pattern_regex_not(/permissionDecision.*allow/, /(?s)\bif\b.*permissionDecision.*allow/) as $p1
+${*.py}.pattern_regex_not(/permissionDecision.*allow/, /(?s)\bif\b.*permissionDecision.*allow/) as $p2
 $p0 + $p1 + $p2 as $hit
 alert $hit for {
 	level: "middle",

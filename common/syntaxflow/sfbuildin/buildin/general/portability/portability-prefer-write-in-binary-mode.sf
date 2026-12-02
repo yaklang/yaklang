@@ -31,10 +31,13 @@ POS
 	"safefile://pos.ml": <<<NEG
 Out_channel.with_open_bin
 NEG
+	"safefile://issue_5571_open_out_bin.ml": <<<NEG5571
+let write p = open_out_bin p
+NEG5571
 )
 
-${*.ml}.pattern_regex(/(?:open_out)/) as $p0
-${*.mli}.pattern_regex(/(?:open_out)/) as $p1
+${*.ml}.pattern_regex(/\bopen_out\b/) as $p0
+${*.mli}.pattern_regex(/\bopen_out\b/) as $p1
 $p0 + $p1 as $hit
 alert $hit for {
 	level: "middle",

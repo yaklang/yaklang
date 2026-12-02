@@ -31,10 +31,13 @@ POS
 	"safefile://pos.js": <<<NEG
 console.log
 NEG
+	"safefile://issue_5571_debugging_help.js": <<<NEG5571
+export const help = "Debugging help";
+NEG5571
 )
 
-${/\.(js|mjs|cjs|jsx)$/}.pattern_regex(/(?:debugger;)/) as $p0
-${/\.(ts|tsx|mts|cts)$/}.pattern_regex(/(?:debugger;)/) as $p1
+${/\.(js|mjs|cjs|jsx)$/}.pattern_regex(/(?m)^\s*debugger\s*;?\s*$/) as $p0
+${/\.(ts|tsx|mts|cts)$/}.pattern_regex(/(?m)^\s*debugger\s*;?\s*$/) as $p1
 $p0 + $p1 as $hit
 alert $hit for {
 	level: "middle",

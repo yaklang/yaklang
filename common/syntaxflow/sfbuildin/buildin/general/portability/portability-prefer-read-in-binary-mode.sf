@@ -31,10 +31,13 @@ POS
 	"safefile://pos.ml": <<<NEG
 In_channel.with_open_bin
 NEG
+	"safefile://issue_5571_open_in_bin.ml": <<<NEG5571
+let read p = open_in_bin p
+NEG5571
 )
 
-${*.ml}.pattern_regex(/(?:open_in)/) as $p0
-${*.mli}.pattern_regex(/(?:open_in)/) as $p1
+${*.ml}.pattern_regex(/\bopen_in\b/) as $p0
+${*.mli}.pattern_regex(/\bopen_in\b/) as $p1
 $p0 + $p1 as $hit
 alert $hit for {
 	level: "middle",
