@@ -2,6 +2,15 @@
 
 version: '3'
 
+# The bundled SQLite amalgamation (replace github.com/mattn/go-sqlite3 =>
+# github.com/yaklang/go-sqlite3) drops const qualifiers inside its C code, so
+# every cold cgo build prints -Wdiscarded-qualifiers warnings on GCC. The code
+# is third-party, so only that warning group is silenced here. CGO_CFLAGS
+# replaces the cgo defaults, so -O2 -g must stay. Clang (macOS) uses the default
+# flags because it does not know the GCC-only -Wno- option.
+env:
+  CGO_CFLAGS: '{{if eq OS "darwin"}}-O2 -g{{else}}-O2 -g -Wno-discarded-qualifiers{{end}}'
+
 includes:
   yak: 
     taskfile: ./yak_Taskfile.yml
