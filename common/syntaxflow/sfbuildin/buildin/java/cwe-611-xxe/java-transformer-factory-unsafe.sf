@@ -56,14 +56,12 @@ REFERENCE
 ```java
 import javax.xml.XMLConstants;
 import javax.xml.transform.Transformer;
-import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.sax.SAXTransformerFactory;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.File;
-import java.io.IOException;
 public class XXESecureExample {
     public static void main(String[] args) {
         try {
@@ -75,7 +73,7 @@ public class XXESecureExample {
             transformer.transform(
                 new StreamSource(new File("input.xml")),
                 new StreamResult(new File("output.xml")));
-        } catch (TransformerConfigurationException | TransformerException | IOException e) {
+        } catch (TransformerException e) {
             e.printStackTrace();
         }
     }
@@ -113,14 +111,12 @@ alert $vuln for {
 ```java
 import javax.xml.XMLConstants;
 import javax.xml.transform.Transformer;
-import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.sax.SAXTransformerFactory;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.File;
-import java.io.IOException;
 public class XXESecureExample {
 public static void main(String[] args) {
 try {
@@ -133,7 +129,7 @@ new StreamSource(new File("secure.xsl")));
 transformer.transform(
 new StreamSource(new File("input.xml")),
 new StreamResult(new File("output.xml")));
-} catch (TransformerConfigurationException | TransformerException | IOException e) {
+} catch (TransformerException e) {
 e.printStackTrace();
 }
 }

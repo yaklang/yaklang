@@ -36,6 +36,7 @@ DESC
 #### 1. 避免直接执行命令
    使用C标准库函数替代命令执行（如`readdir`代替`system("ls")`）：
    ```c
+#include <stdio.h>
    // 安全示例：使用目录操作API
    #include <dirent.h>
    void safe_list_dir(const char *path) {
@@ -138,6 +139,7 @@ DESC
 #### 1. 避免直接执行系统命令
 使用语言内置的文件操作函数代替命令执行。
 ```c
+#include <stdio.h>
 #include <dirent.h>
 #include <sys/stat.h>
 

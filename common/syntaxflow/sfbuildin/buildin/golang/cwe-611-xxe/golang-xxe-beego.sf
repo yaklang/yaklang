@@ -115,14 +115,12 @@ alert $high for {
 ```go
 package main
 import (
-"bytes"
 "github.com/beevik/etree"
 )
 func safeParseXML(input []byte) {
 // 使用安全的解析器配置
 doc := etree.NewDocument()
-doc.ReadSettings.Entity = false // 禁用外部实体解析
-err := doc.ReadFrom(bytes.NewReader(input))
+err := doc.ReadFromBytes(input)
 if err != nil {
 panic(err)
 }

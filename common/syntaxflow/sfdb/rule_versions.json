@@ -14,8 +14,8 @@
   {
     "rule_id": "49b36a64-d6d1-4a78-a5a7-c97fbb9c8bfa",
     "rule_name": "结构匹配：审计C语言中的危险输入函数",
-    "hash": "80d6a61cda89b6e25fae2f457e2d5f4b47dad73e4fca389e5ffad8796148292f",
-    "version": "20261109.0002"
+    "hash": "dcc4f5b6980881c557f4032efb6354712a433b17ee454657d993bb885f85a1a3",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "254bbfe6-c356-421e-a3e1-a6662e0abb7e",
@@ -38,8 +38,8 @@
   {
     "rule_id": "f8b2d4c9-1e5a-4f7b-8c3d-9a6e2b4f8d1c",
     "rule_name": "数据流：检测C语言硬编码密码漏洞",
-    "hash": "42e48b04c1230f3c8839d05aefe28b45d72c591c1efddd77555dde58f7b84b5a",
-    "version": "20261112.0003"
+    "hash": "05aeda9adb3c180e6cfd7571f74d1265eeeb4e377692aa2af049fed9e17fa165",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "d3f8c1e7-4b9a-4d2e-8f1c-6a7b5e9d2c4f",
@@ -62,8 +62,8 @@
   {
     "rule_id": "f1e8d3b7-4c9a-4f2e-8b1d-6a5c9e2f7b4d",
     "rule_name": "数据流：检测C语言文件上传漏洞",
-    "hash": "45e7f2b2dacd429601d0b4cef369f4681b0a89db58e57b3ace52563c20be74ee",
-    "version": "20261112.0001"
+    "hash": "24f5d2e14958b894089905b5421c40f93203613bd615b03bf1dde383d846dd25",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "c5d0e3f6-7a8b-4c9d-0e1f-2a3b4c5d6e7f",
@@ -80,8 +80,8 @@
   {
     "rule_id": "e02361da-8cd0-4c3d-bcce-db14caabe70e",
     "rule_name": "数据流：检测C语言命令注入漏洞",
-    "hash": "b2fe32a85e296b1e34c7528d85b61a0142c2c54c5b980032ed3a64399af1d9a7",
-    "version": "20261112.0001"
+    "hash": "110ac1adb74eddf0d7e3c954e52b1306d204781a8aeacd7c30d931c9238be8b6",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "c8e1f4b2-9d3a-4c7e-8f2b-1a6d9e4c7b8f",
@@ -98,8 +98,8 @@
   {
     "rule_id": "b9f7e3a1-2c8d-4e6f-9b1a-7d5c8e2f4a9b",
     "rule_name": "数据流：检测C语言SSRF漏洞",
-    "hash": "4095c3c07cc01cd9ef2c834b5d446c52a758c0f040865341a732d8c92d5734b1",
-    "version": "20261112.0003"
+    "hash": "895d66481f667d45fc95d64f67b1f0b38f673b8af5224067b4ed8e1423e02183",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "a9784e29-29cd-44eb-992b-fe914e58476e",
@@ -218,8 +218,8 @@
   {
     "rule_id": "48c2c107-024f-4abc-a940-ed637847f22c",
     "rule_name": "源码匹配：检测通用硬编码凭据",
-    "hash": "6aa719a84ca241e459e023eb1ef7789cb5fa89d33716611a2a100c5b39ea1f12",
-    "version": "20261109.0001"
+    "hash": "acb385f6effb8b681b17fc59bc5e61fdfc26942831870b9d209c1a36a11ef681",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "5b485362-1df1-40df-afc4-a3252bee0150",
@@ -386,8 +386,8 @@
   {
     "rule_id": "0bf612c9-cfcc-4f26-b41d-6d0dffb525e8",
     "rule_name": "结构匹配：检测Golang Beego框架中的XML外部实体(XXE)漏洞",
-    "hash": "46bf9040c207afad565be7eed525a35f605fab8f226b55f53972daf4e10d8142",
-    "version": "20261109.0001"
+    "hash": "899162a44a10b9baea3f7458538829d3f5d42651b8793b15505138e5ab3b1ca4",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "4a6e5ac2-d5d8-4f27-9844-35b5153f5944",
@@ -662,8 +662,8 @@
   {
     "rule_id": "a41bacfd-ec4d-4cbc-94cc-f189e2630d06",
     "rule_name": "审计Golang文件路径读取功能",
-    "hash": "d96e534fd123003b97fb431fd85c6c4d0b950df475ebe563d656251f012ea3c1",
-    "version": "20261112.0001"
+    "hash": "bb10ccf8caf414b040d804a60c1f82ce69826a6cfd44e16bc48104db8d2f3a38",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "d2580919-8b45-444e-9f93-55633c0311e4",
@@ -704,8 +704,8 @@
   {
     "rule_id": "db7e72fa-79c2-42a8-bcd3-8418ad3136af",
     "rule_name": "审计Golang Database/SQL使用",
-    "hash": "cb384cf88239596af1eea667fc0e212580de25f4337cc06367e6838b85a01cb6",
-    "version": "20261112.0001"
+    "hash": "fb74ddabe37071c74f648b9df25a2ca24de9bae32304e06d5334e39f4345da1d",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "b7b4503b-03ff-4c54-a942-155d18621e75",
@@ -962,8 +962,8 @@
   {
     "rule_id": "1220e13b-8030-4ee5-8886-32ecbff51dbc",
     "rule_name": "结构匹配：审计Java SQL不当的密码配置",
-    "hash": "34f8eb7f3fa049908dc913e70b373c5834a5b6b88adae1e7bfa555691f81876d",
-    "version": "20261109.0001"
+    "hash": "e8e2ef001115ad726521fbc119466820e1f9a60f948bf50ca84d0dce6f312381",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "6bb49996-bb3b-4bd5-bb33-8c9ca0e912ce",
@@ -986,8 +986,8 @@
   {
     "rule_id": "99bd33d2-7b63-4980-b70f-33ea3b69f553",
     "rule_name": "数据流：检测Java javax.crypto.KEM.Encapsulator使用不安全的加密算法",
-    "hash": "2244982e952dc88e30916cf23c8966ab20bdf10d0eedcc8e617a77d4b0909849",
-    "version": "20261112.0001"
+    "hash": "4a52484f3266542387d64c4509a39db4cb4a6d86cfc36c3e3fb470a9745a3794",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "195c4be8-ab65-4755-9369-67df5911d6b3",
@@ -1130,8 +1130,8 @@
   {
     "rule_id": "b139c1f5-00ba-415d-ad4f-0f6c4df9b344",
     "rule_name": "结构匹配：检测 Java TransformerFactory 不安全使用",
-    "hash": "5e9535e421200679cf6f92a89378da904c0f4404934bfd6b66202ee9e03b4028",
-    "version": "20261109.0001"
+    "hash": "df1e189b372bfa550c54891b0c35fbb0c47d2a56692b629be22109c4da7428b4",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "4b416d51-56a5-4424-a7e3-79514d453483",
@@ -1664,8 +1664,8 @@
   {
     "rule_id": "8bf5c4b5-51c2-49b5-b30c-c7552a7be29b",
     "rule_name": "数据流：检测PHP信息泄漏漏洞",
-    "hash": "b9dea20c5ca64d45b8f63341582d82a5e4d1cdce34ecfa609444969d382f23f1",
-    "version": "20261112.0001"
+    "hash": "6f8b56f628b663f96fb8bb6d1b90ccd3088a0fd87ec54dc433646588fd576b3d",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "082ac5f8-c196-4312-8c0f-0244f7ffa8d1",
@@ -1736,14 +1736,14 @@
   {
     "rule_id": "7962164f-28ca-4570-9660-07a2a274a0c7",
     "rule_name": "数据流：审计PHP文件解压安全风险",
-    "hash": "6bd32b6de5a65c2aca516ac702a4f61594e25c0295768c53e002d7f0ae9f2791",
-    "version": "20261112.0001"
+    "hash": "cc2a5ce815c38b7aaf4a6e8b4528584843056fd9515693857d9362ea8b25f109",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "b9d4a55d-8805-4955-a4d2-d58439fc6ead",
     "rule_name": "数据流：检测PHP文件解压漏洞",
-    "hash": "2f1a222710f283252ff010fa9f32d8f85cd549a74a490ac96ae1aaf4debd18f1",
-    "version": "20261112.0001"
+    "hash": "4431a61a1f9170fba650d381962e6d4decea5618a305eac42cdea90f965791e6",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "43694a01-6ffc-4839-bd32-69d612484ddc",

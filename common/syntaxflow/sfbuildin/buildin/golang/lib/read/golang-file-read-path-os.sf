@@ -65,6 +65,7 @@ DESC
 ```go
 package main
 import (
+    "os"
     "fmt"
     "net/http"
     "path/filepath"
@@ -96,7 +97,7 @@ func readValidatedFile(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    data, err := ioutil.ReadFile(cleanedPath)
+    data, err := os.ReadFile(cleanedPath)
     if err != nil {
         fmt.Fprintf(w, "Error reading requested file: %v", err)
         return
