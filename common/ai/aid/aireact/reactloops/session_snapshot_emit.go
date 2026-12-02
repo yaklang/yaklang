@@ -20,9 +20,42 @@ func BuildSessionSnapshot(cfg *aicommon.Config, loop *ReActLoop, task aicommon.A
 		Perception:          buildSessionSnapshotPerception(loop, cfg),
 		Execution:           execution,
 		BackgroundProcesses: cfg.BuildSessionSnapshotBackgroundProcesses(),
+		AttachedResources: aicommon.BuildSessionSnapshotAttachedResources(
+			loopAttachedResources(loop), loopBrowserAttachments(loop),
+		),
 	}
 	aicommon.NormalizeSessionSnapshot(snapshot)
 	return cfg.MaterializeSessionSnapshot(task, snapshot)
+}
+
+// loopAttachedResources returns the resources parsed for the loop's current
+// task. They are the same records that already rendered into the attached_*
+// timeline entries, so the snapshot never advertises an attachment that was
+// not actually consumed.
+func loopAttachedResources(loop *ReActLoop) []aicommon.AttachedResourceData {
+	if loop == nil {
+		return nil
+	}
+	return loop.GetAttachedResources()
+}
+
+// loopBrowserAttachments returns the session-scoped browser bindings owned by
+// the runtime (aireact browserAttachments). This is the only browser source for
+// the snapshot: parsed AttachedBrowserResourceData feeds this state, so reading
+// it directly would duplicate entries or report bindings that failed to bind.
+func loopBrowserAttachments(loop *ReActLoop) []aicommon.AttachedBrowserBinding {
+	if loop == nil {
+		return nil
+	}
+	invoker := loop.GetInvoker()
+	if invoker == nil {
+		return nil
+	}
+	provider, ok := invoker.(aicommon.BrowserAttachmentProvider)
+	if !ok || provider == nil {
+		return nil
+	}
+	return provider.GetBrowserAttachments()
 }
 
 func sessionSnapshotExecutionRounds(loop *ReActLoop, task aicommon.AIStatefulTask) int {

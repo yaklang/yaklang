@@ -390,6 +390,29 @@ func (s *sessionSnapshotDocumentStore) backgroundProcessesLocked() []SessionSnap
 	return result
 }
 
+// attachedResourcesLocked merges the attachment inventory of every task
+// projection (including retried attempts) so a resource attached in an earlier
+// round remains visible for the whole session. The latest emit contributes
+// bindings that have no owning task, such as a browser linked before any task.
+func (s *sessionSnapshotDocumentStore) attachedResourcesLocked(
+	latest *SessionSnapshotAttachedResources,
+) *SessionSnapshotAttachedResources {
+	result := NormalizeSessionSnapshotAttachedResources(latest)
+	for _, task := range s.document.Tasks {
+		if task == nil || task.Snapshot == nil {
+			continue
+		}
+		result = MergeSessionSnapshotAttachedResources(result, task.Snapshot.AttachedResources)
+		for _, attempt := range task.PreviousAttempts {
+			if attempt.Snapshot == nil {
+				continue
+			}
+			result = MergeSessionSnapshotAttachedResources(result, attempt.Snapshot.AttachedResources)
+		}
+	}
+	return result
+}
+
 func cloneSessionSnapshot(snapshot *SessionSnapshot) *SessionSnapshot {
 	if snapshot == nil {
 		return nil
@@ -433,6 +456,7 @@ func cloneSessionSnapshotForTask(snapshot *SessionSnapshot) *SessionSnapshotTask
 		Perception:          snapshot.Perception,
 		Capabilities:        snapshot.Capabilities,
 		BackgroundProcesses: snapshot.BackgroundProcesses,
+		AttachedResources:   snapshot.AttachedResources,
 		Tasks:               snapshot.Tasks,
 		Todo:                snapshot.Todo,
 	})
@@ -756,6 +780,7 @@ func (c *Config) MaterializeSessionSnapshot(task AIStatefulTask, latest *Session
 		session.CurrentRoundStartAt = store.currentRoundStartAtLocked(taskID)
 	}
 	session.BackgroundProcesses = store.backgroundProcessesLocked()
+	session.AttachedResources = store.attachedResourcesLocked(session.AttachedResources)
 	session.Todo = store.todoSummaryLocked()
 	NormalizeSessionSnapshot(session)
 	store.document.Session = cloneSessionSnapshot(session)
