@@ -48,7 +48,7 @@ if ($zip->open('uploaded.zip') === TRUE) {
 // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
 for ($i = 0; $i < $zip->numFiles; $i++) {
 $filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\') !== false) {
+if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
 die('Malicious path detected in zip file');
 }
 }
@@ -108,7 +108,7 @@ if ($zip->open('uploaded.zip') === TRUE) {
 // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
 for ($i = 0; $i < $zip->numFiles; $i++) {
 $filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\') !== false) {
+if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
 die('Malicious path detected in zip file');
 }
 }
@@ -182,7 +182,7 @@ if ($zip->open('uploaded.zip') === TRUE) {
 // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
 for ($i = 0; $i < $zip->numFiles; $i++) {
 $filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\') !== false) {
+if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
 die('Malicious path detected in zip file');
 }
 }
@@ -228,7 +228,7 @@ if ($zip->open('uploaded.zip') === TRUE) {
 // 在解压前，进一步校验压缩包内文件名是否包含父目录穿越字符（更安全的方法）
 for ($i = 0; $i < $zip->numFiles; $i++) {
 $filename = $zip->getNameIndex($i);
-if (strpos($filename, '../') !== false || strpos($filename, '..\') !== false) {
+if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
 die('Malicious path detected in zip file');
 }
 }
