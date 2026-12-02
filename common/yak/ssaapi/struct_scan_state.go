@@ -571,10 +571,12 @@ func (p *Program) StructScanResults() []*SyntaxFlowResult {
 }
 
 // StructScanCounts is the number of struct-mode rules this compile actually
-// loaded or ran, plus how many results they produced. ScanProject uses this
-// for the 语义检测 stage's rule_count when the syntaxflow process monitor
-// never saw those rules (they run inside compile, not StartScan).
-func (p *Program) StructScanCounts() (rules int, results int) {
+// loaded or ran, plus how many risks those rules produced. ScanProject uses
+// this for the 语义检测 stage's rule_count/risk_count when the syntaxflow
+// process monitor never saw those rules (they run inside compile, not
+// StartScan). The second value must count alerts, not result objects: one rule
+// execution always yields a result object, even when it matches nothing.
+func (p *Program) StructScanCounts() (rules int, risks int) {
 	if p == nil || p.config == nil || p.config.structScan == nil {
 		return 0, 0
 	}
@@ -585,7 +587,13 @@ func (p *Program) StructScanCounts() (rules int, results int) {
 	if rules == 0 {
 		rules = len(s.ranHashes)
 	}
-	return rules, len(s.results)
+	for _, res := range s.results {
+		if res == nil {
+			continue
+		}
+		risks += res.RiskCount()
+	}
+	return rules, risks
 }
 
 func (s *structScanState) noteRule(rule *schema.SyntaxFlowRule, programName string, start, end int64, riskCount int64, err error) {
