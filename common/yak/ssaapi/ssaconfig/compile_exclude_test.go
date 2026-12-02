@@ -1,8 +1,11 @@
 package ssaconfig
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/gobwas/glob"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,6 +34,12 @@ func TestDefaultCompileExcludePatterns(t *testing.T) {
 	require.Contains(t, patterns, "**/tests/**")
 	require.Contains(t, patterns, "**/fixtures/**")
 	require.Contains(t, patterns, "yakit-projects/**")
+
+	// macOS archive metadata: the "__MACOSX" tree and its "._name" sidecars.
+	require.Contains(t, patterns, "__MACOSX/**")
+	require.Contains(t, patterns, "**/__MACOSX/**")
+	require.Contains(t, patterns, "._*")
+	require.Contains(t, patterns, "**/._*")
 
 	// Aggregated language-specific defaults: file globs.
 	require.Contains(t, patterns, "**/*_test.go")
@@ -219,6 +228,11 @@ func TestBuildCompileExcludeFunc(t *testing.T) {
 		require.True(t, exclude("yakit-projects/default/1.yak"))
 		// OS metadata
 		require.True(t, exclude(".DS_Store"))
+		// macOS archive metadata: binary sidecars inherit the original suffix.
+		require.True(t, exclude("__MACOSX"))
+		require.True(t, exclude("__MACOSX/src/main/java/._App.java"))
+		require.True(t, exclude("src/main/java/._App.java"))
+		require.False(t, exclude("src/main/java/App.java"))
 	})
 
 	t.Run("default vendor", func(t *testing.T) {
@@ -270,4 +284,68 @@ func TestIsDefaultCompileExcludeDirName(t *testing.T) {
 	require.True(t, IsDefaultCompileExcludeDirName("__pycache__"))
 	require.True(t, IsDefaultCompileExcludeDirName("testing"))
 	require.False(t, IsDefaultCompileExcludeDirName("contest"))
+}
+
+// A local scan rooted at its target reports paths as "/sapi/a.c"; a user who
+// writes "sapi/**" means paths relative to that root. Both spellings must
+// match, otherwise `yak ssa-compile --exclude-file 'sapi/**'` silently
+// compiles the whole tree.
+func TestBuildCompileExcludeFuncMatchesRootRelativePaths(t *testing.T) {
+	f := BuildCompileExcludeFunc([]string{"sapi/**"}, "", true)
+
+	require.True(t, f("/sapi/apache2handler/sapi_apache2.c"), "root-relative path")
+	require.True(t, f("sapi/apache2handler/sapi_apache2.c"), "already relative")
+	require.True(t, f("/sapi"), "directory itself")
+	require.False(t, f("/Zend/zend.c"))
+	require.False(t, f("/ext/sapi/thing.c"), "another sapi segment is not the root one")
+}
+
+// BenchmarkMatchCompiled records why the matcher keeps a loop over one compiled
+// glob per pattern instead of joining them into a single alternation
+// `{a,b,c}`: gobwas/glob tries every alternative without short-circuiting, and
+// the loop stops at the first match.
+//
+// Measured here (5 patterns, 2000 paths, 30% matching): the two forms land
+// within noise of each other (48-56 us vs 46-66 us per full pass), so the loop
+// stays. It also short-circuits on the first match, which a single alternation
+// cannot do.
+func BenchmarkMatchCompiled(b *testing.B) {
+	raw := []string{"vendor/**", "**/testdata/**", "sapi/**", "docs/**", "*.min.js"}
+
+	compiled := make([]glob.Glob, 0, len(raw))
+	quoted := make([]string, 0, len(raw))
+	for _, p := range raw {
+		compiled = append(compiled, glob.MustCompile(p))
+		quoted = append(quoted, p)
+	}
+	combined := glob.MustCompile("{" + strings.Join(quoted, ",") + "}")
+
+	paths := make([]string, 0, 2000)
+	for i := 0; i < 2000; i++ {
+		switch i % 10 {
+		case 0:
+			paths = append(paths, "sapi/mod"+strconv.Itoa(i)+"/x.c")
+		case 1:
+			paths = append(paths, "docs/manual/"+strconv.Itoa(i)+".md")
+		case 2:
+			paths = append(paths, "vendor/dep"+strconv.Itoa(i)+"/z.go")
+		default:
+			paths = append(paths, "src/pkg"+strconv.Itoa(i)+"/file"+strconv.Itoa(i)+".go")
+		}
+	}
+
+	b.Run("per-pattern loop", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			for _, p := range paths {
+				matchCompiled(compiled, p)
+			}
+		}
+	})
+	b.Run("single alternation", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			for _, p := range paths {
+				combined.Match(p)
+			}
+		}
+	})
 }

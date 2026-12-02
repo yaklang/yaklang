@@ -151,9 +151,16 @@ type ContentRuleConfig struct {
 	/* TLS */
 	TLSConfig *TLSRule
 
+	/* HTTP/2, SNMP, DCE/RPC, File */
+	HTTP2Config  *HTTP2Rule
+	SNMPConfig   *SNMPRule
+	DCERPCConfig *DCERPCRule
+	FileSize     *numrange.NumRange
+
 	/* Application-layer protocol/event predicates */
 	AppLayerProtocol        string
 	AppLayerProtocolNegated bool
+	AppLayerProtocols       []AppLayerProtocolCheck
 	AppLayerEvents          []AppLayerEvent
 	FTPBounce               bool
 	ASN1                    *ASN1Rule
@@ -187,6 +194,11 @@ type StateOption struct {
 	Threshold *ThresholdingConfig `json:"threshold,omitempty"`
 	Metric    *StateMetricRule    `json:"metric,omitempty"`
 	NoAlert   bool                `json:"noalert,omitempty"`
+}
+
+type AppLayerProtocolCheck struct {
+	Protocol string `json:"protocol"`
+	Negated  bool   `json:"negated,omitempty"`
 }
 
 type FlowBitsOperation string
@@ -249,6 +261,10 @@ type ContentRule struct {
 	// DotPrefix applies the Suricata dotprefix transform to the selected
 	// sticky buffer before this content match.
 	DotPrefix bool
+	// Transforms preserves ordered Suricata buffer transforms (such as
+	// dotprefix, to_lowercase, header_lowercase, url_decode, strip_whitespace,
+	// strip_pseudo_headers, to_sha1, to_sha256, to_md5) applied before matching.
+	Transforms []string
 	// no effect
 	RawBytes bool
 	IsDataAt string
@@ -286,4 +302,7 @@ type ContentRule struct {
 	ExtraFlags []string
 
 	Modifier modifier.Modifier
+	// BufferInstance identifies the sticky buffer selection that owns this
+	// condition. Explicitly selecting a multi-buffer again starts a new group.
+	BufferInstance uint32
 }

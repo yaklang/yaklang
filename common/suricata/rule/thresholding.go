@@ -13,7 +13,8 @@ type ThresholdingConfig struct {
 	ThresholdMode bool   `json:"threshold_mode,omitempty"`
 	LimitMode     bool   `json:"limit_mode,omitempty"`
 	Count         int    `json:"count"`
-	Seconds       int    `json:"seconds"`
+	Seconds       int    `json:"seconds,omitempty"`
+	Multiplier    int    `json:"multiplier,omitempty"`
 	Track         string `json:"track"`
 }
 
@@ -44,12 +45,14 @@ func parseThresholding(keyword, raw string, parts []string) (*ThresholdingConfig
 				config.ThresholdMode = true
 			case "limit":
 				config.LimitMode = true
+			case "backoff":
+				config.ThresholdMode = true
 			default:
 				return nil, fmt.Errorf("invalid threshold type %q", value)
 			}
 		case "track":
 			switch value {
-			case "by_src", "by_dst", "by_rule", "by_both":
+			case "by_src", "by_dst", "by_rule", "by_both", "by_flow":
 				config.Track = value
 			default:
 				return nil, fmt.Errorf("invalid %s track %q", keyword, value)
@@ -66,12 +69,35 @@ func parseThresholding(keyword, raw string, parts []string) (*ThresholdingConfig
 				return nil, fmt.Errorf("invalid %s seconds %q", keyword, value)
 			}
 			config.Seconds = seconds
+		case "multiplier":
+			multiplier, err := strconv.Atoi(value)
+			if err != nil || multiplier <= 1 {
+				return nil, fmt.Errorf("invalid %s multiplier %q", keyword, value)
+			}
+			config.Multiplier = multiplier
 		default:
 			return nil, fmt.Errorf("unknown %s field %q", keyword, name)
 		}
 	}
 	if keyword == "threshold" && !seen["type"] {
 		return nil, fmt.Errorf("threshold requires type")
+	}
+	if config.Type == "backoff" {
+		if config.Track != "by_flow" {
+			return nil, fmt.Errorf("threshold type backoff requires track by_flow")
+		}
+		if seen["seconds"] {
+			return nil, fmt.Errorf("threshold type backoff does not accept seconds")
+		}
+		for _, required := range []string{"track", "count", "multiplier"} {
+			if !seen[required] {
+				return nil, fmt.Errorf("%s requires %s", keyword, required)
+			}
+		}
+		return config, nil
+	}
+	if seen["multiplier"] {
+		return nil, fmt.Errorf("%s multiplier requires type backoff", keyword)
 	}
 	for _, required := range []string{"track", "count", "seconds"} {
 		if !seen[required] {

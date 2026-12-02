@@ -31,6 +31,8 @@ var DefaultCompileExcludeDirNames = []string{
 	".idea",
 	".svn",
 	".vscode",
+	// macOS archive metadata tree: binary AppleDouble sidecars only
+	"__MACOSX",
 	// JS/TS build tooling
 	".next",
 	".nuxt",
@@ -177,6 +179,12 @@ var DefaultCompileExcludeGlobs = []string{
 	"**/.DS_Store",
 	"Thumbs.db",
 	"**/Thumbs.db",
+	// macOS AppleDouble resource-fork sidecars ("._name") are binary and inherit
+	// the original extension, so a .java/.go project would otherwise parse them
+	// as source and record binary bytes as syntax diagnostics. The "__MACOSX"
+	// tree itself is pruned by directory name in DefaultCompileExcludeDirNames.
+	"._*",
+	"**/._*",
 	// Documentation entry files are excluded by name in
 	// IsDocumentationFilePath (README, CHANGELOG, LICENSE, ...), applied by
 	// BuildCompileExcludeFunc together with these globs. Only those names are
@@ -460,6 +468,14 @@ func BuildCompileExcludeFunc(userPatterns []string, basePath string, includeDefa
 			base := strings.TrimSuffix(pattern, "/")
 			return []string{base, base + "/**"}
 		}
+		// "dir/**" means the directory and its contents. glob requires the
+		// slash (`"a/**"` does not match `"a"`), and the directory walk asks
+		// about "a" itself to prune it (SkipDir), so the bare prefix must be a
+		// pattern of its own. No deeper variant is added: "a/**" already
+		// matches every descendant, so "a/**/**" would be the same set.
+		if strings.HasSuffix(pattern, "/**") {
+			return []string{pattern, strings.TrimSuffix(pattern, "/**")}
+		}
 		return []string{pattern}
 	}
 
@@ -486,13 +502,26 @@ func BuildCompileExcludeFunc(userPatterns []string, basePath string, includeDefa
 		if hasExcludedDirSegment(path, defaultDirNames) {
 			return true
 		}
-		for _, g := range compiled {
-			if g.Match(path) {
-				return true
-			}
+		if matchCompiled(compiled, path) {
+			return true
+		}
+		// A local scan rooted at its target presents paths as "/sapi/a.c",
+		// while users write patterns relative to that root ("sapi/**").
+		// Match the root-relative form too, or the pattern never applies.
+		if trimmed := strings.TrimPrefix(path, "/"); trimmed != path {
+			return matchCompiled(compiled, trimmed)
 		}
 		return false
 	}
+}
+
+func matchCompiled(patterns []glob.Glob, path string) bool {
+	for _, g := range patterns {
+		if g.Match(path) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasExcludedDirSegment reports whether any directory segment of path is one

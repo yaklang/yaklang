@@ -25,7 +25,10 @@ func TestKeywordCapabilityRegistry(t *testing.T) {
 		{keyword: "tls.sni", status: KeywordSupported},
 		{keyword: "tls.version", status: KeywordSupported},
 		{keyword: "ja3s.hash", status: KeywordSupported},
-		{keyword: "tls.cert_expired", status: KeywordUnsupported},
+		{keyword: "tls.cert_expired", status: KeywordSupported},
+		{keyword: "tls.cert_valid", status: KeywordSupported},
+		{keyword: "tls.cert_chain_len", status: KeywordSupported},
+		{keyword: "ssh.protoversion", status: KeywordUnsupported},
 		{keyword: "dns.query.name", status: KeywordSupported},
 	}
 	for _, test := range tests {

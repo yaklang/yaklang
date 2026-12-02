@@ -5,7 +5,7 @@ desc(
 	title_zh: "检测到 Hooks 配置访问敏感文件",
 	type: vuln
 	level: "middle"
-	rule_id: "source-config-hooks-sensitive-file-access-bash"
+	rule_id: "source-config-hooks-sensitive-file-access-bash-regexp"
 	risk: "information-exposure"
 	desc: <<<DESC
 ### 规则说明

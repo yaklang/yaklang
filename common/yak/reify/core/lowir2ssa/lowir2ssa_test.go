@@ -53,6 +53,31 @@ func loadLowIRCases(t *testing.T) []lowIRCase {
 	return cases
 }
 
+func TestConvertRejectsFunctionWithoutBlocks(t *testing.T) {
+	ir := &core.LowIR{Functions: []core.Function{{Name: "empty", Address: 0x1000}}}
+	_, err := Convert(context.Background(), ir)
+	if err == nil || err.Error() != "lowir2ssa: function empty at 0x1000 has no basic blocks" {
+		t.Fatalf("expected a missing basic blocks error, got %v", err)
+	}
+}
+
+func TestConvertSkipsCopyWithoutResult(t *testing.T) {
+	ir := &core.LowIR{Functions: []core.Function{{
+		Name: "copy_result",
+		Blocks: []core.Block{{ID: 1, Instructions: []core.Instruction{
+			{Kind: core.OpCopy, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: []byte{1}}}},
+			{Kind: core.OpReturn},
+		}}},
+	}}}
+	result, err := Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Text(result.Program); !strings.HasSuffix(strings.TrimSpace(got), "\n\tret") {
+		t.Fatalf("return missing from SSAIR: %s", got)
+	}
+}
+
 func TestLowIRToSSAIRFixtures(t *testing.T) {
 	cases := loadLowIRCases(t)
 	if len(cases) == 0 {
@@ -84,6 +109,34 @@ func TestLowIRToSSAIRFixtures(t *testing.T) {
 	}
 	if count == 0 {
 		t.Fatal("no testcases")
+	}
+}
+
+// TestConvertIsDeterministic guards the order values are created in. Phis of a
+// join are keyed by register or memory slot, and creating them from map iteration
+// order would make their identifiers differ between runs of the same input.
+func TestConvertIsDeterministic(t *testing.T) {
+	const rounds = 25
+	for _, tc := range loadLowIRCases(t) {
+		ir, err := lowirtext.Parse(strings.Join(tc.LowIR, "\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.Name, err)
+		}
+		first := ""
+		for round := 0; round < rounds; round++ {
+			result, err := Convert(context.Background(), ir)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.Name, err)
+			}
+			text := Text(result.Program)
+			if round == 0 {
+				first = text
+				continue
+			}
+			if text != first {
+				t.Fatalf("%s: conversion differs on round %d:\n--- first ---\n%s\n--- round %d ---\n%s", tc.Name, round, first, round, text)
+			}
+		}
 	}
 }
 
@@ -155,7 +208,7 @@ func TestRegisterViewNames(t *testing.T) {
 func normalizeIndent(text string) string {
 	lines := strings.Split(text, "\n")
 	for index, line := range lines {
-		lines[index] = strings.TrimLeft(line, "\t")
+		lines[index] = strings.TrimLeft(line, " \t")
 	}
 	return strings.Join(lines, "\n")
 }

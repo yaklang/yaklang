@@ -20,8 +20,9 @@ import (
 )
 
 type tierAwareConsumptionCaller struct {
-	*Config
-	tier consts.ModelTier
+	AICallerConfigIf
+	Config *Config
+	tier   consts.ModelTier
 }
 
 type tierUsageMetrics struct {
@@ -44,8 +45,9 @@ func (c *tierAwareConsumptionCaller) CallAIResponseConsumptionCallback(current i
 
 func wrapCallerWithTierConsumption(owner *Config, tier consts.ModelTier) AICallerConfigIf {
 	return &tierAwareConsumptionCaller{
-		Config: owner,
-		tier:   tier,
+		AICallerConfigIf: owner,
+		Config:           owner,
+		tier:             tier,
 	}
 }
 
@@ -153,6 +155,9 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 		}
 		if c.DebugPrompt {
 			log.Infof(strings.Repeat("=", 20)+"AIRequest"+strings.Repeat("=", 20)+"\n%v\n", aiprojection.RedactNonce(request.GetPrompt()))
+		}
+		if err := request.CheckImageBudget(); err != nil {
+			return nil, err
 		}
 		tokenSize := ytoken.CalcTokenCount(request.GetPrompt())
 

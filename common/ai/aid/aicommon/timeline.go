@@ -74,11 +74,11 @@ type Timeline struct {
 }
 
 func (m *Timeline) OrderInsertId(id int64, item *TimelineItem) {
-	m.idToTimelineItem.OrderInsert(id, item, cmp.Less[int64])
+	omap.OrderInsert(m.idToTimelineItem, id, item, cmp.Less[int64])
 }
 
 func (m *Timeline) OrderInsertTs(ts int64, item *TimelineItem) {
-	m.tsToTimelineItem.OrderInsert(ts, item, cmp.Less[int64])
+	omap.OrderInsert(m.tsToTimelineItem, ts, item, cmp.Less[int64])
 }
 
 // TimelineDumpDefaultBucketByteSize 是 Dump / GroupByMinutes 默认的字节子桶上限（64KB）。
@@ -618,7 +618,18 @@ func (m *Timeline) DumpRecentOrdinaryForPrompt(tokenLimit int, includeLatestMode
 	return m.dumpRecentForPrompt(tokenLimit, includeLatestModelReplay, true)
 }
 
-func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay bool, excludeUserInput bool) string {
+type TimelineRecentPrompt struct {
+	Text   string
+	Images []PromptImage
+}
+
+func (m *Timeline) DumpRecentOrdinaryWithImages(tokenLimit int, includeLatestModelReplay bool) TimelineRecentPrompt {
+	var result TimelineRecentPrompt
+	result.Text = m.dumpRecentForPrompt(tokenLimit, includeLatestModelReplay, true, &result.Images)
+	return result
+}
+
+func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay bool, excludeUserInput bool, imageOutput ...*[]PromptImage) string {
 	if m == nil || tokenLimit <= 0 {
 		return ""
 	}
@@ -637,11 +648,16 @@ func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay 
 
 	remaining := tokenLimit - baseTokens
 	selected := make([]string, 0)
+	type imageEntry struct {
+		text   string
+		images []PromptImage
+	}
+	var imageEntries []imageEntry
 	omitted := false
 	var latestReplayID int64
 	if includeLatestModelReplay {
 		for i := m.tsToTimelineItem.Len() - 1; i >= 0; i-- {
-			item, ok := m.tsToTimelineItem.GetByIndex(i)
+			item, ok := omap.GetByIndex(m.tsToTimelineItem, i)
 			if !ok || item == nil || item.deleted {
 				continue
 			}
@@ -653,7 +669,7 @@ func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay 
 		}
 	}
 	for i := m.tsToTimelineItem.Len() - 1; i >= 0; i-- {
-		item, ok := m.tsToTimelineItem.GetByIndex(i)
+		item, ok := omap.GetByIndex(m.tsToTimelineItem, i)
 		if !ok || item == nil || item.deleted || isPromotableTimelineItem(item) {
 			continue
 		}
@@ -690,6 +706,9 @@ func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay 
 		}
 		remaining -= cost
 		selected = append([]string{content}, selected...)
+		if images := timelineItemImages(projected); len(images) > 0 {
+			imageEntries = append([]imageEntry{{content, images}}, imageEntries...)
+		}
 	}
 	if len(selected) == 0 {
 		return ""
@@ -722,6 +741,15 @@ func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay 
 	}
 	if ytoken.TokenCountExceeds(result, tokenLimit) {
 		return ""
+	}
+	if len(imageOutput) > 0 && imageOutput[0] != nil {
+		for _, entry := range imageEntries {
+			// A clipped entry is text-only; never attach an image whose owning
+			// item did not survive the actual lightweight prompt window.
+			if strings.Contains(result, entry.text) {
+				*imageOutput[0] = append(*imageOutput[0], entry.images...)
+			}
+		}
 	}
 	return result
 }
@@ -864,6 +892,10 @@ func (m *Timeline) PushTextWithPromptProjection(id int64, text, promptText strin
 }
 
 func (m *Timeline) pushTextWithPromptProjection(id int64, text, promptText string) {
+	m.pushTextItem(&TextTimelineItem{ID: id, Text: text, PromptText: promptText})
+}
+
+func (m *Timeline) pushTextItem(text *TextTimelineItem) {
 	m.mu.Lock()
 	var notifications []func()
 	defer m.unlockAndNotifyTimeline(&notifications)
@@ -872,18 +904,14 @@ func (m *Timeline) pushTextWithPromptProjection(id int64, text, promptText strin
 	for m.tsToTimelineItem.Have(ts) {
 		ts++
 	}
-	m.idToTs.Set(id, ts)
+	m.idToTs.Set(text.ID, ts)
 
 	item := &TimelineItem{
 		createdAt: now,
-		value: &TextTimelineItem{
-			ID:         id,
-			Text:       text,
-			PromptText: promptText,
-		},
+		value:     text,
 	}
 
-	m.pushTimelineItem(ts, id, item, &notifications)
+	m.pushTimelineItem(ts, text.ID, item, &notifications)
 }
 
 // TimelineEntry 时间线条目
@@ -913,7 +941,7 @@ func (m *Timeline) ToTimelineItemOutputLastN(n int) []*TimelineItemOutput {
 
 	result := make([]*TimelineItemOutput, 0, n)
 	for i := l - 1; i >= 0 && len(result) < n; i-- {
-		item, ok := m.tsToTimelineItem.GetByIndex(i)
+		item, ok := omap.GetByIndex(m.tsToTimelineItem, i)
 		_, evidence := timelineEvidenceDisplay(item)
 		if !ok || item == nil || item.deleted || (isPromotableTimelineItem(item) && !evidence) {
 			continue

@@ -119,17 +119,13 @@ func Parse(ctx context.Context, artifact *core.Artifact, options ...Option) (*Re
 		if err != nil {
 			return nil, err
 		}
-		target := artifact.Target
-		if boundary.Mode != "" {
-			// The mode is per function: one ARM image mixes ARM and Thumb code.
-			target.Mode = boundary.Mode
-		}
-		parsed, err := artifact.Parser.Parse(ctx, core.ParseRequest{
-			Target:       target,
+		parsed, err := parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
+			Target:       targetForBoundary(artifact.Target, boundary),
 			Address:      region.Address,
 			Reader:       reader,
 			Syntax:       config.Syntax,
 			WithAssembly: config.WithAssembly,
+			Relocations:  regionRelocations(artifact, region),
 		})
 		if err != nil {
 			// One undecodable function must not discard the whole image. Real
@@ -193,6 +189,28 @@ func Parse(ctx context.Context, artifact *core.Artifact, options ...Option) (*Re
 	return result, nil
 }
 
+// regionRelocations returns the relocations that rewrite bytes inside one
+// region. A relocatable object leaves a PC-relative displacement zero, so a
+// parser needs these to recover the real branch target.
+func regionRelocations(artifact *core.Artifact, region core.Region) []core.Relocation {
+	if artifact == nil || artifact.Image == nil || len(artifact.Image.Relocations) == 0 {
+		return nil
+	}
+	end := region.Address + region.Size
+	var result []core.Relocation
+	for _, relocation := range artifact.Image.Relocations {
+		if relocation.Address < region.Address || relocation.Address >= end {
+			continue
+		}
+		if relocation.Value == 0 {
+			// An undefined symbol has no address yet; the call keeps its name.
+			continue
+		}
+		result = append(result, relocation)
+	}
+	return result
+}
+
 // languageFacts returns the per-function override a compiler layer supplies.
 // The override applies only to a function the layer recovered and did not mark
 // as platform convention: one address space holds cgo, assembly and ABI0
@@ -230,9 +248,11 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		hints = *artifact.Hints
 	}
 	if config.Function != "" {
+		explicitSize := uint64(0)
 		if artifact.Image != nil {
 			if entry, ok := artifact.Image.SymbolByName(config.Function); ok {
 				config.Function = entry.Name
+				explicitSize = entry.Size
 			}
 		}
 		// Prefer the boundary the parser discovered. It carries the aligned
@@ -248,6 +268,19 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		boundary, err := functionBoundary(artifact, config.Function)
 		if err != nil {
 			return nil, core.BoundaryStats{}, err
+		}
+		// An alias shares an address with a boundary the parser already
+		// classified, so inherit its mode and range instead of dropping them.
+		for _, existing := range boundaries {
+			if existing.Address == boundary.Address {
+				if existing.Mode != "" {
+					boundary.Mode = existing.Mode
+				}
+				if existing.Size > 0 && (boundary.Size == 0 || explicitSize == 0) {
+					boundary.Size = existing.Size
+				}
+				return []core.FunctionBoundary{boundary}, stats, nil
+			}
 		}
 		return []core.FunctionBoundary{boundary}, core.BoundaryStats{Symbol: 1}, nil
 	}
@@ -284,6 +317,19 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 	return nil, core.BoundaryStats{}, fmt.Errorf("asm2lowir: no region, section or function selected")
 }
 
+// parseFunctionSafely decodes one function. A malformed instruction stream can
+// index outside its operands before the parser reports an error; the recovery
+// turns that into a diagnostic for this function instead of aborting the image.
+func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.ParseRequest) (result *core.ParseResult, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("parser %s panicked: %v", parser.Name(), recovered)
+		}
+	}()
+	return parser.Parse(ctx, request)
+}
+
 func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats) {
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {
@@ -302,13 +348,21 @@ func symbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 		return result
 	}
 	for _, symbol := range artifact.Image.Symbols {
-		if symbol.Kind != sym.SymbolFunction || symbol.Imported || symbol.Address == 0 {
+		if symbol.Kind != sym.SymbolFunction || symbol.Imported {
 			continue
 		}
-		// A function starts on at least a two-byte boundary on every supported
-		// target. ARM stores the Thumb marker in the low bit of the value.
-		address := symbol.Address &^ 1
-		result = append(result, core.FunctionBoundary{Address: address, Size: symbol.Size, Name: symbol.Name, Source: core.BoundarySymbol})
+		address := codeAddress(artifact.Target.Architecture, symbol.Address)
+		size := symbol.Size
+		if size == 0 {
+			size = inferredFunctionSize(artifact, symbol, address)
+		}
+		result = append(result, core.FunctionBoundary{
+			Address: address,
+			Size:    size,
+			Name:    symbol.Name,
+			Source:  core.BoundarySymbol,
+			Mode:    symbolMode(artifact.Target.Architecture, symbol.Address),
+		})
 	}
 	return result
 }
@@ -388,10 +442,24 @@ func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBounda
 		if symbol.Kind != sym.SymbolFunction {
 			return core.FunctionBoundary{}, fmt.Errorf("symbol %q is not a function", name)
 		}
-		if symbol.Imported || symbol.Address == 0 {
+		if symbol.Imported {
 			return core.FunctionBoundary{}, fmt.Errorf("function %q has no local body", name)
 		}
-		return core.FunctionBoundary{Address: codeAddress(symbol.Address), Size: symbol.Size, Name: symbol.Name, Source: core.BoundarySymbol}, nil
+		// A relocatable object places its first section at address zero, so a
+		// function value of zero is a real body. RegionAt rejects an address the
+		// image does not map.
+		address := codeAddress(artifact.Target.Architecture, symbol.Address)
+		size := symbol.Size
+		if size == 0 && artifact.Image != nil {
+			size = inferredFunctionSize(artifact, symbol, address)
+		}
+		return core.FunctionBoundary{
+			Address: address,
+			Size:    size,
+			Name:    symbol.Name,
+			Source:  core.BoundarySymbol,
+			Mode:    symbolMode(artifact.Target.Architecture, symbol.Address),
+		}, nil
 	}
 	return core.FunctionBoundary{}, fmt.Errorf("symbol %q does not exist", name)
 }
@@ -471,7 +539,7 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 			return nil, err
 		}
 		result, err := disassembler.Disassemble(ctx, core.ParseRequest{
-			Target:  artifact.Target,
+			Target:  targetForBoundary(artifact.Target, boundary),
 			Address: region.Address,
 			Reader:  reader,
 			Syntax:  config.Syntax,
@@ -495,9 +563,66 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 	return &core.Disassembly{Text: text, Instructions: total, Diagnostics: diagnostics}, nil
 }
 
+// A single ARM image can contain functions in both ARM and Thumb mode.
+func targetForBoundary(target core.Target, boundary core.FunctionBoundary) core.Target {
+	if boundary.Mode != "" {
+		target.Mode = boundary.Mode
+	}
+	return target
+}
+
 // codeAddress clears the Thumb selector. An ARM symbol that names a Thumb
 // function stores its address with the low bit set, and the instruction stream
 // starts at the aligned address.
-func codeAddress(address uint64) uint64 {
-	return address &^ 1
+func codeAddress(architecture core.Architecture, address uint64) uint64 {
+	if architecture == core.ArchARM {
+		return address &^ 1
+	}
+	return address
+}
+
+// symbolMode derives the per-function execution mode from a raw symbol value.
+// On 32-bit ARM, an odd function symbol address marks Thumb encoding.
+func symbolMode(architecture core.Architecture, address uint64) string {
+	if architecture == core.ArchARM && address&1 == 1 {
+		return "thumb"
+	}
+	return ""
+}
+
+func inferredFunctionSize(artifact *core.Artifact, symbol sym.Symbol, address uint64) uint64 {
+	if artifact == nil || artifact.Image == nil {
+		return 0
+	}
+	if address == symbol.Address {
+		return artifact.Image.InferredSymbolSize(symbol)
+	}
+	section, ok := artifact.Image.SectionAt(address)
+	if !ok {
+		return 0
+	}
+	limit := section.VirtualAddress + section.FileSize
+	if limit <= address {
+		limit = section.VirtualAddress + section.MemorySize
+	}
+	next := limit
+	for _, other := range artifact.Image.Symbols {
+		if other.Imported {
+			continue
+		}
+		otherAddr := other.Address
+		if other.Kind == sym.SymbolFunction {
+			otherAddr = codeAddress(artifact.Target.Architecture, other.Address)
+		}
+		if otherAddr <= address || otherAddr-section.VirtualAddress >= section.MemorySize {
+			continue
+		}
+		if otherAddr < next {
+			next = otherAddr
+		}
+	}
+	if next <= address {
+		return 0
+	}
+	return next - address
 }

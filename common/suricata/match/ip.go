@@ -7,6 +7,7 @@ import (
 
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/yaklang/common/suricata/data/protocol"
 )
 
 func ipParser(c *matchContext) error {
@@ -14,13 +15,36 @@ func ipParser(c *matchContext) error {
 		c.Reject()
 		return nil
 	}
+	if c.Rule != nil {
+		switch c.Rule.Protocol {
+		case protocol.IPv4:
+			if c.PK.Layer(layers.LayerTypeIPv4) == nil {
+				c.Reject()
+				return nil
+			}
+		case protocol.IPv6:
+			if c.PK.Layer(layers.LayerTypeIPv6) == nil {
+				c.Reject()
+				return nil
+			}
+		}
+	}
 	network := c.PK.NetworkLayer()
 	if !c.Must(network != nil) {
 		return nil
 	}
 	c.SetBufferProvider(func(mdf modifier.Modifier) []byte {
-		if mdf == modifier.Default {
+		switch mdf {
+		case modifier.Default:
 			return network.LayerPayload()
+		case modifier.ICMPV4HDR:
+			if icmp4 := c.PK.Layer(layers.LayerTypeICMPv4); icmp4 != nil {
+				return icmp4.LayerContents()
+			}
+		case modifier.ICMPV6HDR:
+			if icmp6 := c.PK.Layer(layers.LayerTypeICMPv6); icmp6 != nil {
+				return icmp6.LayerContents()
+			}
 		}
 		return nil
 	})

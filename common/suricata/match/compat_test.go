@@ -152,9 +152,9 @@ func TestPCREQuotesBackslashesAndOptions(t *testing.T) {
 }
 
 func TestPCREHTTPBufferOptions(t *testing.T) {
-	rawHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^Z-Test: 1/D"; sid:1;)`)
-	normalizedHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^A-Other: 2/H"; sid:2;)`)
-	payload := []byte("GET / HTTP/1.1\r\nZ-Test: 1\r\nA-Other: 2\r\n\r\n")
+	rawHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^Z-Test: 1\r\nA-Other:   2  /D"; sid:1;)`)
+	normalizedHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^Z-Test: 1\r\nA-Other: 2\r\n$/H"; sid:2;)`)
+	payload := []byte("GET / HTTP/1.1\r\nZ-Test: 1\r\nA-Other:   2  \r\n\r\n")
 	require.True(t, rawHeader.MatchPackage(buildTCPPacket(t, payload)), "/D must select the raw header buffer")
 	require.True(t, normalizedHeader.MatchPackage(buildTCPPacket(t, payload)), "/H must select the normalized header buffer")
 }

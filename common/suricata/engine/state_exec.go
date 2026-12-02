@@ -71,7 +71,7 @@ func xbitTTL(option *rule.StateValueOption) time.Duration {
 	return time.Duration(*option.Expire) * time.Second
 }
 
-func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEvent) (stateResult, error) {
+func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEvent, flow *flowRuntime) (stateResult, error) {
 	var predicates []*rule.FlowBitsOption
 	var effects []*rule.FlowBitsOption
 	var xbitOptions []*rule.StateValueOption
@@ -98,10 +98,19 @@ func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEven
 	}
 	flowDependent := len(predicates) > 0 || len(effects) > 0 || len(xbitOptions) > 0 || len(flowIntOptions) > 0
 	if !flowDependent && plan.Threshold != nil {
-		// Threshold-only rules do not need a flow state entry. This also lets
-		// IP/ICMP rules use by_src/by_dst/by_both counters without a transport
-		// flow generation.
-		flowKey := state.FlowKey{Epoch: e.epoch, Domain: stateCaptureDomain(event.Flow.Key.Domain)}
+		// Threshold-only rules do not need a flow state entry unless they track
+		// by_flow. Host/pair/global thresholds let IP/ICMP rules count without
+		// a transport flow generation.
+		var flowKey state.FlowKey
+		var err error
+		if strings.EqualFold(plan.Threshold.Track, "by_flow") {
+			flowKey, err = stateFlowKey(e.epoch, event.Flow)
+			if err != nil {
+				return stateResult{}, err
+			}
+		} else {
+			flowKey = state.FlowKey{Epoch: e.epoch, Domain: stateCaptureDomain(event.Flow.Key.Domain)}
+		}
 		thresholdKey, err := e.thresholdKey(plan, flowKey, event)
 		if err != nil {
 			return stateResult{}, err
@@ -223,11 +232,22 @@ func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEven
 	}
 	matched, err := e.store.EvaluateAt(key, now, func(view state.FlowView) (bool, error) {
 		for _, option := range predicates {
-			set, err := view.TestBit(option.Name)
-			if err != nil {
-				return false, err
+			satisfied := false
+			for _, candidate := range strings.Split(option.Name, "|") {
+				name := strings.TrimSpace(candidate)
+				if name == "" {
+					continue
+				}
+				set, err := view.TestBit(name)
+				if err != nil {
+					return false, err
+				}
+				if (option.Operation == rule.FlowBitsIsSet && set) || (option.Operation == rule.FlowBitsIsNotSet && !set) {
+					satisfied = true
+					break
+				}
 			}
-			if option.Operation == rule.FlowBitsIsSet && !set || option.Operation == rule.FlowBitsIsNotSet && set {
+			if !satisfied {
 				return false, nil
 			}
 		}
@@ -254,6 +274,9 @@ func (e *StatefulEngine) applyState(plan *CompiledRulePlan, event InspectionEven
 	}, stateEffects...)
 	if err != nil || !matched {
 		return stateResult{}, err
+	}
+	if flow != nil && (len(stateEffects) > 0 || len(xbitEffects) > 0) {
+		flow.stateMutations++
 	}
 	for _, effect := range xbitEffects {
 		switch effect.operation {
@@ -297,6 +320,12 @@ func thresholdSpec(config *rule.ThresholdingConfig) state.ThresholdSpec {
 			mode = state.ThresholdEvery
 		case "both":
 			mode = state.ThresholdBoth
+		case "backoff":
+			return state.ThresholdSpec{
+				Mode:       state.ThresholdBackoff,
+				Count:      uint64(config.Count),
+				Multiplier: uint64(config.Multiplier),
+			}
 		}
 	}
 	return state.ThresholdSpec{Mode: mode, Count: uint64(config.Count), Window: time.Duration(config.Seconds) * time.Second}
@@ -309,6 +338,8 @@ func (e *StatefulEngine) thresholdKey(plan *CompiledRulePlan, flow state.FlowKey
 	switch strings.ToLower(plan.Threshold.Track) {
 	case "by_rule":
 		return state.GlobalThresholdKey(e.epoch, flow.Domain, ruleID), nil
+	case "by_flow":
+		return state.FlowThresholdKey(ruleID, flow), nil
 	case "by_src":
 		if !source.IsValid() {
 			return state.ThresholdKey{}, fmt.Errorf("threshold source is unavailable")

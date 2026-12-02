@@ -5,7 +5,7 @@ desc(
 	title_zh: "检测到 Hook 使用相对脚本路径",
 	type: vuln
 	level: "middle"
-	rule_id: "source-config-hooks-relative-script-path"
+	rule_id: "source-config-hooks-relative-script-path-regexp"
 	risk: "security-misconfiguration"
 	desc: <<<DESC
 ### 规则说明

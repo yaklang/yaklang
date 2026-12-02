@@ -61,8 +61,6 @@ func newFlowState(key FlowKey, now time.Time, cfg Config) *FlowState {
 		key:          key,
 		createdAt:    now,
 		updatedAt:    now,
-		bits:         make(map[string]bool),
-		ints:         make(map[string]int64),
 		maxBits:      cfg.MaxFlowBitsPerFlow,
 		maxInts:      cfg.MaxFlowIntsPerFlow,
 		maxNameBytes: cfg.MaxNameLength,
@@ -71,13 +69,21 @@ func newFlowState(key FlowKey, now time.Time, cfg Config) *FlowState {
 
 func (f *FlowState) clone() *FlowState {
 	clone := *f
-	clone.bits = make(map[string]bool, len(f.bits))
-	for name, value := range f.bits {
-		clone.bits[name] = value
+	if len(f.bits) > 0 {
+		clone.bits = make(map[string]bool, len(f.bits))
+		for name, value := range f.bits {
+			clone.bits[name] = value
+		}
+	} else {
+		clone.bits = nil
 	}
-	clone.ints = make(map[string]int64, len(f.ints))
-	for name, value := range f.ints {
-		clone.ints[name] = value
+	if len(f.ints) > 0 {
+		clone.ints = make(map[string]int64, len(f.ints))
+		for name, value := range f.ints {
+			clone.ints[name] = value
+		}
+	} else {
+		clone.ints = nil
 	}
 	return &clone
 }
@@ -115,6 +121,9 @@ func (f *FlowState) SetBit(name string) error {
 	if !f.bits[name] && len(f.bits) >= f.maxBits {
 		return ErrPerFlowLimit
 	}
+	if f.bits == nil {
+		f.bits = make(map[string]bool, 2)
+	}
 	f.bits[name] = true
 	return nil
 }
@@ -137,6 +146,9 @@ func (f *FlowState) ToggleBit(name string) (bool, error) {
 	}
 	if len(f.bits) >= f.maxBits {
 		return false, ErrPerFlowLimit
+	}
+	if f.bits == nil {
+		f.bits = make(map[string]bool, 2)
 	}
 	f.bits[name] = true
 	return true, nil
@@ -164,6 +176,9 @@ func (f *FlowState) SetInt(name string, value int64) error {
 	if _, exists := f.ints[name]; !exists && len(f.ints) >= f.maxInts {
 		return ErrPerFlowLimit
 	}
+	if f.ints == nil {
+		f.ints = make(map[string]int64, 2)
+	}
 	f.ints[name] = value
 	return nil
 }
@@ -180,6 +195,9 @@ func (f *FlowState) AddInt(name string, delta int64) (int64, error) {
 		return current, ErrOverflow
 	}
 	current += delta
+	if f.ints == nil {
+		f.ints = make(map[string]int64, 2)
+	}
 	f.ints[name] = current
 	return current, nil
 }
@@ -261,6 +279,23 @@ func (s *Store) EvaluateAt(key FlowKey, now time.Time, predicate func(FlowView) 
 		return false, err
 	}
 	defer s.end()
+	if len(effects) == 0 {
+		entry, _ := s.flowEntry(key, false, now)
+		if entry == nil {
+			empty := FlowState{key: key, maxNameBytes: s.cfg.MaxNameLength}
+			return predicate(FlowView{state: &empty})
+		}
+		entry.mu.Lock()
+		defer entry.mu.Unlock()
+		matched, err := predicate(FlowView{state: entry.state})
+		if err != nil || !matched {
+			return matched, err
+		}
+		if now.After(entry.state.updatedAt) {
+			entry.state.updatedAt = now
+		}
+		return true, nil
+	}
 	entry, err := s.flowEntry(key, true, now)
 	if err != nil {
 		return false, err
@@ -270,6 +305,20 @@ func (s *Store) EvaluateAt(key FlowKey, now time.Time, predicate func(FlowView) 
 	matched, err := predicate(FlowView{state: entry.state})
 	if err != nil || !matched {
 		return matched, err
+	}
+	if len(effects) == 1 {
+		if effects[0] == nil {
+			return false, ErrInvalidArgument
+		}
+		// Copy-on-write backup only if the single effect fails mid-way (standard
+		// bit/int mutations validate name & limits before mutating).
+		if err := effects[0](entry.state); err != nil {
+			return false, err
+		}
+		if now.After(entry.state.updatedAt) {
+			entry.state.updatedAt = now
+		}
+		return true, nil
 	}
 	working := entry.state.clone()
 	for _, effect := range effects {
@@ -363,26 +412,37 @@ func (s *Store) ToggleFlowBit(key FlowKey, name string) (bool, error) {
 }
 
 func (s *Store) TestFlowBit(key FlowKey, name string) (bool, error) {
-	snapshot, ok, err := s.SnapshotFlow(key)
-	if err != nil || !ok {
+	if !validFlowKey(key) {
+		return false, ErrInvalidKey
+	}
+	if err := s.begin(); err != nil {
 		return false, err
 	}
-	if err := s.validName(name); err != nil {
-		return false, err
+	defer s.end()
+	entry, _ := s.flowEntry(key, false, time.Time{})
+	if entry == nil {
+		return false, nil
 	}
-	return snapshot.Bits[name], nil
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	return entry.state.TestBit(name)
 }
 
 func (s *Store) GetFlowInt(key FlowKey, name string) (int64, bool, error) {
-	snapshot, ok, err := s.SnapshotFlow(key)
-	if err != nil || !ok {
+	if !validFlowKey(key) {
+		return 0, false, ErrInvalidKey
+	}
+	if err := s.begin(); err != nil {
 		return 0, false, err
 	}
-	if err := s.validName(name); err != nil {
-		return 0, false, err
+	defer s.end()
+	entry, _ := s.flowEntry(key, false, time.Time{})
+	if entry == nil {
+		return 0, false, nil
 	}
-	value, exists := snapshot.Ints[name]
-	return value, exists, nil
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	return entry.state.GetInt(name)
 }
 
 func (s *Store) SetFlowInt(key FlowKey, name string, value int64) error {
@@ -400,10 +460,18 @@ func (s *Store) AddFlowInt(key FlowKey, name string, delta int64) (int64, error)
 }
 
 func (s *Store) CompareFlowInt(key FlowKey, name string, op IntCompare, rhs int64) (bool, error) {
-	snapshot, ok, err := s.SnapshotFlow(key)
-	if err != nil || !ok {
+	if !validFlowKey(key) {
+		return false, ErrInvalidKey
+	}
+	if err := s.begin(); err != nil {
 		return false, err
 	}
-	flow := &FlowState{ints: snapshot.Ints, bits: snapshot.Bits, maxNameBytes: s.cfg.MaxNameLength}
-	return flow.CompareInt(name, op, rhs)
+	defer s.end()
+	entry, _ := s.flowEntry(key, false, time.Time{})
+	if entry == nil {
+		return false, nil
+	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	return entry.state.CompareInt(name, op, rhs)
 }

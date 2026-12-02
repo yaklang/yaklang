@@ -5,7 +5,7 @@ desc(
 	title_zh: "检测到 Hooks 配置使用 wget 管道执行",
 	type: vuln
 	level: "high"
-	rule_id: "source-config-hooks-wget-pipe-bash-generic"
+	rule_id: "source-config-hooks-wget-pipe-bash-generic-regexp"
 	risk: "security-misconfiguration"
 	desc: <<<DESC
 ### 规则说明

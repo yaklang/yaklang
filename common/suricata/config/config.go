@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/big"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -82,6 +84,83 @@ func (c *Config) RandIpVar(varName string) string {
 	n := val.randInt()
 	return fmt.Sprintf("%d.%d.%d.%d", n>>24, n>>16&0xff, n>>8&0xff, n&0xff)
 }
+
+// VarMatcher provides direct zero-map-lookup matching against a resolved
+// Suricata address or port variable scope.
+type VarMatcher struct {
+	s *scope
+}
+
+// MatchAddr matches a pre-parsed netip.Addr without map lookup or big.Int
+// allocation on IPv4 addresses.
+func (m *VarMatcher) MatchAddr(addr netip.Addr) bool {
+	if m == nil || m.s == nil || !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		b := addr.As4()
+		return m.s.hasNumber(binary.BigEndian.Uint32(b[:]))
+	}
+	return m.s.hasNumberBigInt(new(big.Int).SetBytes(addr.AsSlice()))
+}
+
+// MatchPort matches a TCP/UDP port integer without map lookup or allocation.
+func (m *VarMatcher) MatchPort(port int) bool {
+	if m == nil || m.s == nil || port < 0 {
+		return false
+	}
+	return m.s.hasNumber(uint32(port))
+}
+
+// EnumerateUint16 expands positive 16-bit port ranges held by m when their
+// combined cardinality does not exceed maxCount. Returns ok=false for empty,
+// inverted, non-uint16, or overly wide port groups.
+func (m *VarMatcher) EnumerateUint16(maxCount int) ([]uint16, bool) {
+	if m == nil || m.s == nil || len(m.s.subScopes) == 0 || maxCount <= 0 {
+		return nil, false
+	}
+	total := 0
+	for _, atom := range m.s.subScopes {
+		if atom == nil || atom.start == nil || atom.end == nil ||
+			atom.start.Sign() < 0 || !atom.start.IsUint64() || !atom.end.IsUint64() {
+			return nil, false
+		}
+		lo, hi := atom.start.Uint64(), atom.end.Uint64()
+		if lo > hi || hi > 65535 {
+			return nil, false
+		}
+		total += int(hi - lo + 1)
+		if total > maxCount {
+			return nil, false
+		}
+	}
+	if total == 0 {
+		return nil, false
+	}
+	ports := make([]uint16, 0, total)
+	for _, atom := range m.s.subScopes {
+		lo, hi := int(atom.start.Uint64()), int(atom.end.Uint64())
+		for p := lo; p <= hi; p++ {
+			ports = append(ports, uint16(p))
+		}
+	}
+	return ports, true
+}
+
+// LookupVar resolves varName once so hot-path AddressRule/PortRule matching
+// avoids repeated string map hashing.
+func (c *Config) LookupVar(varName string) *VarMatcher {
+	if c == nil || c.Vars == nil || varName == "" {
+		return nil
+	}
+	val, ok := c.Vars[varName]
+	if !ok || val == nil {
+		return nil
+	}
+	return &VarMatcher{s: val}
+}
+
 func (c *Config) HasVar(varName string) bool {
 	_, ok := c.Vars[varName]
 	return ok
@@ -109,6 +188,24 @@ func (c *Config) MatchVar(varName string, s any) bool {
 		return val.hasNumber(uint32(ret))
 	}
 	return false
+}
+
+// MatchAddr matches a pre-parsed netip.Addr against an address-group variable
+// without string parsing or big.Int allocation on IPv4 addresses.
+func (c *Config) MatchAddr(varName string, addr netip.Addr) bool {
+	if c == nil || c.Vars == nil || !addr.IsValid() {
+		return false
+	}
+	val, ok := c.Vars[varName]
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		b := addr.As4()
+		return val.hasNumber(binary.BigEndian.Uint32(b[:]))
+	}
+	return val.hasNumberBigInt(new(big.Int).SetBytes(addr.AsSlice()))
 }
 
 func NewConfig() *Config {

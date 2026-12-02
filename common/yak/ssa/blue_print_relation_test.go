@@ -9,6 +9,20 @@ import (
 	"github.com/yaklang/yaklang/common/utils/memedit"
 )
 
+func TestBlueprintWalksSharedAndCyclicParents(t *testing.T) {
+	child, first, second, root := &Blueprint{}, &Blueprint{}, &Blueprint{}, &Blueprint{}
+	child.ParentBlueprints = []*Blueprint{nil, first, second}
+	first.ParentBlueprints = []*Blueprint{root}
+	second.ParentBlueprints = []*Blueprint{root}
+	root.ParentBlueprints = []*Blueprint{child}
+
+	require.Equal(t, []*Blueprint{first, second, root}, child.GetAllParentsBlueprint())
+	require.True(t, child.CheckExtendedBy(root))
+	require.False(t, child.CheckExtendedBy(child))
+	require.False(t, child.CheckExtendedBy(&Blueprint{}))
+	require.False(t, child.CheckExtendedBy(nil))
+}
+
 func TestBlueprintRelationsDoNotReportMissingInternalMembers(t *testing.T) {
 	prog, builder := newTestBuilder(t)
 	builder.SetLanguageConfig(

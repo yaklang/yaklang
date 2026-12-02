@@ -18,6 +18,7 @@ const (
 	HTTPAcceptLang
 	HTTPAcceptEnc
 	HTTPReferer
+	HTTPRequestHeader
 
 	// http resp
 	HTTPStatMsg
@@ -26,6 +27,7 @@ const (
 	HTTPResponseBody
 	HTTPServer
 	HTTPLocation
+	HTTPResponseHeader
 
 	// http common
 	HTTPHeader
@@ -78,6 +80,16 @@ const (
 
 	// SSH
 	SSHProto
+	SSHSoftware
+
+	// File inspection
+	FileMagic
+
+	// DCE/RPC
+	DCERPCStubData
+
+	// DNS question names in requests and responses
+	DNSQuestionName
 )
 
 var HTTP_REQ_ONLY = []Modifier{
@@ -93,6 +105,7 @@ var HTTP_REQ_ONLY = []Modifier{
 	HTTPAcceptLang,
 	HTTPAcceptEnc,
 	HTTPReferer,
+	HTTPRequestHeader,
 }
 
 var HTTP_RESP_ONLY = []Modifier{
@@ -102,8 +115,19 @@ var HTTP_RESP_ONLY = []Modifier{
 	HTTPResponseBody,
 	HTTPServer,
 	HTTPLocation,
+	HTTPResponseHeader,
 }
 
 func IsHTTPModifier(mdf Modifier) bool {
 	return mdf >= HTTPUri && mdf <= HTTPHeaderNames && mdf != FileData
+}
+
+// IsMultiBuffer reports whether a selection inspects individual values.
+func IsMultiBuffer(mdf Modifier) bool {
+	switch mdf {
+	case DNSQuery, DNSQuestionName, HTTPRequestHeader, HTTPResponseHeader, TLSCerts:
+		return true
+	default:
+		return false
+	}
 }

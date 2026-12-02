@@ -17,6 +17,55 @@ var flowTokens = map[string]struct{}{
 	"established": {}, "not_established": {}, "stateless": {}, "only_stream": {}, "no_stream": {},
 }
 
+var commonRuleKeywords = map[string]string{
+	"msg": "msg", "sid": "sid", "rev": "rev", "gid": "gid",
+	"classtype": "classtype", "reference": "reference", "priority": "priority", "metadata": "metadata",
+	"target": "target", "tag": "tag", "content": "content", "nocase": "nocase",
+	"depth": "depth", "offset": "offset", "distance": "distance", "within": "within",
+	"startswith": "startswith", "endswith": "endswith", "fast_pattern": "fast_pattern",
+	"pcre": "pcre", "rawbytes": "rawbytes", "isdataat": "isdataat", "bsize": "bsize", "dsize": "dsize",
+	"byte_test": "byte_test", "byte_jump": "byte_jump", "byte_math": "byte_math", "byte_extract": "byte_extract",
+	"flow": "flow", "flowbits": "flowbits", "flowint": "flowint", "xbits": "xbits", "noalert": "noalert",
+	"threshold": "threshold", "detection_filter": "detection_filter", "stream_size": "stream_size",
+	"flow.age": "flow.age", "flow.pkts": "flow.pkts", "flow.bytes": "flow.bytes",
+	"flags": "flags", "seq": "seq", "ack": "ack", "window": "window", "ttl": "ttl", "id": "id",
+	"tos": "tos", "sameip": "sameip", "ip_proto": "ip_proto", "fragbits": "fragbits", "fragoffset": "fragoffset",
+	"itype": "itype", "icode": "icode", "icmp_id": "icmp_id", "icmp_seq": "icmp_seq",
+	"http.method": "http.method", "http_method": "http_method", "http.uri": "http.uri", "http_uri": "http_uri",
+	"http.uri.raw": "http.uri.raw", "http_raw_uri": "http_raw_uri", "http.header": "http.header", "http_header": "http_header",
+	"http.header.raw": "http.header.raw", "http_raw_header": "http_raw_header", "http.header_names": "http.header_names",
+	"http.user_agent": "http.user_agent", "http_user_agent": "http_user_agent", "http.host": "http.host", "http_host": "http_host",
+	"http.cookie": "http.cookie", "http_cookie": "http_cookie", "http.request_body": "http.request_body",
+	"http_client_body": "http_client_body", "http.response_body": "http.response_body", "http_server_body": "http_server_body",
+	"http.stat_code": "http.stat_code", "http_stat_code": "http_stat_code", "http.stat_msg": "http.stat_msg", "http_stat_msg": "http_stat_msg",
+	"http.request_line": "http.request_line", "http.response_line": "http.response_line", "http.start": "http.start",
+	"http.content_type": "http.content_type", "http.content_len": "http.content_len", "http.protocol": "http.protocol",
+	"http.referer": "http.referer", "http.accept": "http.accept", "http.accept_enc": "http.accept_enc",
+	"http.accept_lang": "http.accept_lang", "http.connection": "http.connection", "http.server": "http.server", "http.location": "http.location",
+	"http.request_header": "http.request_header", "http.response_header": "http.response_header",
+	"tls.sni": "tls.sni", "tls_sni": "tls_sni", "tls.cert_subject": "tls.cert_subject", "tls.cert_issuer": "tls.cert_issuer",
+	"tls.cert_serial": "tls.cert_serial", "tls.cert_fingerprint": "tls.cert_fingerprint", "tls.certs": "tls.certs",
+	"tls.cert_chain_len": "tls.cert_chain_len", "tls_cert_expired": "tls_cert_expired", "tls.cert_expired": "tls.cert_expired",
+	"tls_cert_valid": "tls_cert_valid", "tls.cert_valid": "tls.cert_valid", "tls.version": "tls.version",
+	"ja3.hash": "ja3.hash", "ja3.string": "ja3.string", "ja3s.hash": "ja3s.hash", "ja3s.string": "ja3s.string",
+	"dns.query": "dns.query", "dns_query": "dns_query", "dns.queries.rrname": "dns.queries.rrname",
+	"dns.opcode": "dns.opcode", "dns.rcode": "dns.rcode", "dns.rrtype": "dns.rrtype",
+	"file.data": "file.data", "file_data": "file_data", "file.magic": "file.magic", "filesize": "filesize",
+	"app-layer-protocol": "app-layer-protocol", "app-layer-event": "app-layer-event",
+	"dcerpc.iface": "dcerpc.iface", "dcerpc.opnum": "dcerpc.opnum", "dcerpc.stub_data": "dcerpc.stub_data",
+	"dotprefix": "dotprefix", "to_lowercase": "to_lowercase", "header_lowercase": "header_lowercase",
+	"url_decode": "url_decode", "strip_whitespace": "strip_whitespace", "strip_pseudo_headers": "strip_pseudo_headers",
+	"to_sha1": "to_sha1", "to_sha256": "to_sha256", "to_md5": "to_md5", "base64_decode": "base64_decode", "base64_data": "base64_data",
+	"ssh.proto": "ssh.proto", "ssh.software": "ssh.software", "pkt_data": "pkt_data",
+}
+
+func internRuleKeyword(key string) string {
+	if s, ok := commonRuleKeywords[key]; ok {
+		return s
+	}
+	return strings.Clone(key)
+}
+
 func parseCommaParts(raw string) []string {
 	pieces := strings.Split(raw, ",")
 	parts := make([]string, 0, len(pieces))
@@ -203,6 +252,10 @@ func modifierMapping(str string) modifier.Modifier {
 	switch str {
 	case "file_data", "file.data":
 		return modifier.FileData
+	case "file.magic":
+		return modifier.FileMagic
+	case "dcerpc.stub_data", "dcerpc_stub_data":
+		return modifier.DCERPCStubData
 	case "http_content_type", "http.content_type":
 		return modifier.HTTPContentType
 	case "http_content_len", "http.content_len":
@@ -227,12 +280,18 @@ func modifierMapping(str string) modifier.Modifier {
 		return modifier.HTTPConnection
 	case "http_response_line", "http.response_line":
 		return modifier.HTTPResponseLine
-	case "dns_query", "dns.query", "dns.query.name":
+	case "dns_query", "dns.query":
 		return modifier.DNSQuery
+	case "dns.queries.rrname", "dns.query.name":
+		return modifier.DNSQuestionName
 	case "http_header", "http.header":
 		return modifier.HTTPHeader
 	case "http_raw_header", "http.raw_header", "http.header.raw":
 		return modifier.HTTPHeaderRaw
+	case "http_request_header", "http.request_header":
+		return modifier.HTTPRequestHeader
+	case "http_response_header", "http.response_header":
+		return modifier.HTTPResponseHeader
 	case "http_cookie", "http.cookie":
 		return modifier.HTTPCookie
 	case "http_uri", "http.uri":
@@ -291,10 +350,18 @@ func modifierMapping(str string) modifier.Modifier {
 		return modifier.TLSCerts
 	case "tls.sni", "tls_sni":
 		return modifier.TLSSNI
+	case "tls.random", "tls_random":
+		return modifier.TLSRandom
+	case "tls.random_time", "tls_random_time":
+		return modifier.TLSRandomTime
+	case "tls.random_bytes", "tls_random_bytes":
+		return modifier.TLSRandomBytes
 	case "base64_data", "base64.data":
 		return modifier.Base64Data
 	case "ssh.proto", "ssh_proto":
 		return modifier.SSHProto
+	case "ssh.software", "ssh_software":
+		return modifier.SSHSoftware
 	}
 	return modifier.Default
 }
@@ -304,50 +371,87 @@ func mustSoloSingleSetting(ssts []parser.ISingleSettingContext) (bool, string) {
 	}
 	ctx := ssts[0].(*parser.SingleSettingContext)
 	negative := ctx.Negative() != nil
-	data := ctx.GetText()
+	data := strings.TrimSpace(ctx.GetText())
 	if negative {
-		data = strings.TrimPrefix(data, "!")
+		data = strings.TrimSpace(strings.TrimPrefix(data, "!"))
 	} else if ctx.Settingcontent() == nil && strings.HasPrefix(data, "!") {
-		// The lexer keeps '!' inside unquoted settings so byte_test operators
-		// such as !& and != survive. A leading '!' on a non-quoted setting is
-		// still the Suricata negative prefix.
+		// The lexer keeps '!' (and preceding spaces on unquoted settings) so
+		// operators such as !& and != survive. A leading '!' outside a quoted
+		// string is still the Suricata negative prefix.
 		negative = true
-		data = strings.TrimPrefix(data, "!")
+		data = strings.TrimSpace(strings.TrimPrefix(data, "!"))
 	}
 	return negative, data
 }
 
 type MultipleBufferMatching struct {
-	last      modifier.Modifier
-	dotPrefix bool
+	last       modifier.Modifier
+	instance   uint32
+	sticky     bool
+	dotPrefix  bool
+	transforms []string
+}
+
+func isAlwaysStickyModifier(mdf modifier.Modifier) bool {
+	switch mdf {
+	case modifier.DNSQuery, modifier.DNSQuestionName, modifier.FileData, modifier.HTTPHeader,
+		modifier.HTTPHeaderRaw, modifier.HTTPRequestHeader, modifier.HTTPResponseHeader,
+		modifier.HTTPHeaderNames, modifier.HTTPHost, modifier.HTTPHostRaw,
+		modifier.TLSSNI, modifier.TLSCertSubject, modifier.TLSCertIssuer,
+		modifier.TLSCertSerial, modifier.TLSCertFingerprint, modifier.TLSCerts,
+		modifier.TLSRandom, modifier.TLSRandomTime, modifier.TLSRandomBytes,
+		modifier.Base64Data, modifier.SSHProto, modifier.SSHSoftware,
+		modifier.FileMagic, modifier.DCERPCStubData:
+		return true
+	default:
+		return false
+	}
 }
 
 // start records a newly selected sticky buffer. Transforms only apply to the
-// buffer that follows them, so a new buffer clears the pending dotprefix.
-func (m *MultipleBufferMatching) start(mdf modifier.Modifier) {
+// buffer that follows them, so a new buffer clears pending transforms.
+func (m *MultipleBufferMatching) start(mdf modifier.Modifier, sticky bool) {
 	m.last = mdf
+	m.instance++
+	m.sticky = sticky || isAlwaysStickyModifier(mdf)
 	m.dotPrefix = false
+	m.transforms = nil
 }
 
-func (m *MultipleBufferMatching) setDotPrefix() {
-	m.dotPrefix = true
+// reset returns the active sticky buffer to the default packet/stream payload
+// (used by pkt_data).
+func (m *MultipleBufferMatching) reset() {
+	m.last = modifier.Default
+	m.sticky = false
+	m.dotPrefix = false
+	m.transforms = nil
+}
+
+func (m *MultipleBufferMatching) addTransform(name string) {
+	if name == "dotprefix" {
+		m.dotPrefix = true
+	}
+	m.transforms = append(m.transforms, name)
 }
 
 func (m *MultipleBufferMatching) transfer(contentRule *ContentRule) {
-	switch contentRule.Modifier {
-	case modifier.DNSQuery, modifier.FileData, modifier.HTTPHeader,
-		modifier.HTTPHost, modifier.HTTPHostRaw,
-		modifier.TLSSNI, modifier.TLSCertSubject, modifier.TLSCertIssuer,
-		modifier.TLSCertSerial, modifier.TLSCertFingerprint, modifier.TLSCerts,
-		modifier.Base64Data, modifier.SSHProto:
-		m.last = contentRule.Modifier
-	case modifier.Default:
+	if contentRule.Modifier == modifier.Default {
 		contentRule.Modifier = m.last
-	default:
+	} else if !m.sticky && !isAlwaysStickyModifier(contentRule.Modifier) {
 		m.last = modifier.Default
+	}
+	if contentRule.Modifier == m.last && modifier.IsMultiBuffer(m.last) {
+		contentRule.BufferInstance = m.instance
 	}
 	if m.dotPrefix {
 		contentRule.DotPrefix = true
+	}
+	if len(m.transforms) > 0 {
+		contentRule.Transforms = append([]string(nil), m.transforms...)
+	}
+	if !m.sticky && !isAlwaysStickyModifier(contentRule.Modifier) {
+		m.dotPrefix = false
+		m.transforms = nil
 	}
 }
 
@@ -366,6 +470,9 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 	contentRule := new(ContentRule)
 
 	params := i.AllParam()
+	if rule.SettingMap == nil && len(params) > 0 {
+		rule.SettingMap = make(map[string]string, len(params))
+	}
 	for i := 0; i < len(params); i++ {
 		if params[i] == nil {
 			continue
@@ -375,7 +482,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		// Suricata resolves rule keyword names case-insensitively. Normalizing
 		// here also keeps SettingMap/capability lookups consistent for rules
 		// such as "Content:".
-		key = strings.ToLower(strings.TrimSpace(key))
+		key = internRuleKeyword(strings.ToLower(strings.TrimSpace(key)))
 		if key == "" {
 			continue
 		}
@@ -392,7 +499,24 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		if rule.SettingMap == nil {
 			rule.SettingMap = make(map[string]string)
 		}
-		rule.SettingMap[key] = vStr
+		// Preserve option values in SettingMap for keys whose values are queried
+		// (bsize/dsize) or short; large option values already live in typed Rule
+		// fields (Message, PCRE, Metadata, Content, Reference).
+		if key == "bsize" || key == "dsize" || len(vStr) <= 32 {
+			rule.SettingMap[key] = strings.Clone(vStr)
+		} else {
+			rule.SettingMap[key] = ""
+		}
+		if key == "pkt_data" {
+			if STATUS != HasNone {
+				multipleBufferMatching.transfer(contentRule)
+				contents = append(contents, contentRule)
+				contentRule = new(ContentRule)
+				STATUS = HasNone
+			}
+			multipleBufferMatching.reset()
+			continue
+		}
 		switch STATUS {
 		case HasNone:
 			if modifierMapping(key) != modifier.Default {
@@ -405,15 +529,14 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				STATUS = HasNone
 			}
 		case HasContent:
-			if modifierMapping(key) != modifier.Default {
-				if key == "base64_data" {
-					// base64_data always opens a new sticky buffer. Do not
-					// attach it backwards to the content that produced the
-					// base64 input.
+			if mdf := modifierMapping(key); mdf != modifier.Default {
+				if key == "base64_data" || multipleBufferMatching.sticky || modifier.IsMultiBuffer(mdf) || mdf == modifier.FileData || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData {
+					// Active sticky buffers and base64_data open a new buffer
+					// rather than attaching backwards to the preceding content.
 					multipleBufferMatching.transfer(contentRule)
 					contents = append(contents, contentRule)
 					contentRule = new(ContentRule)
-					STATUS = HasNone
+					STATUS = HasModif
 				} else {
 					STATUS = ContentModif
 				}
@@ -431,10 +554,11 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				STATUS = HasContent
 			}
 		case SavingPCRE:
+			multipleBufferMatching.transfer(contentRule)
 			contents = append(contents, contentRule)
 			contentRule = new(ContentRule)
 			if modifierMapping(key) != modifier.Default {
-				STATUS = ContentModif
+				STATUS = HasModif
 			} else if key == "content" {
 				STATUS = HasContent
 			} else if key == "pcre" {
@@ -472,8 +596,6 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 		}
 
-		log.Debugf("key: %#v value: %#v", key, vStr)
-
 		switch key {
 		// meta keywords
 		case "sid":
@@ -483,23 +605,27 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "gid":
 			rule.Gid, _ = strconv.Atoi(vStr)
 		case "classtype":
-			rule.ClassType = vStr
+			rule.ClassType = strings.Clone(vStr)
 		case "reference":
 			if rule.Reference == nil {
-				rule.Reference = map[string]string{}
+				rule.Reference = make(map[string]string, 1)
 			}
 			if len(ssts) == 2 {
-				rule.Reference[ssts[0].GetText()] = ssts[1].GetText()
+				rule.Reference[strings.Clone(ssts[0].GetText())] = strings.Clone(ssts[1].GetText())
 			} else {
-				rule.Reference[vStr] = ""
+				rule.Reference[strings.Clone(vStr)] = ""
 			}
 		case "msg":
-			rule.Message, _ = strconv.Unquote(vStr)
+			msg, _ := strconv.Unquote(vStr)
+			rule.Message = strings.Clone(msg)
 		case "priority":
 			rule.Priority, _ = strconv.Atoi(vStr)
 		case "metadata":
+			if len(ssts) > 0 && rule.Metadata == nil {
+				rule.Metadata = make([]string, 0, len(ssts))
+			}
 			for _, v := range ssts {
-				rule.Metadata = append(rule.Metadata, v.GetText())
+				rule.Metadata = append(rule.Metadata, strings.Clone(v.GetText()))
 			}
 		case "target":
 			// target only selects which endpoint an alert points at; it does
@@ -527,6 +653,45 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
 			}
 			rule.ContentRuleConfig.TLSConfig.Version = strings.ToLower(strings.TrimSpace(vStr))
+		case "tls.cert_chain_len", "tls_cert_chain_len":
+			trimmed := strings.TrimSpace(vStr)
+			if trimmed == "" {
+				v.Errorf("parse %s: missing numeric range", key)
+				parseError = fmt.Errorf("parse %s: missing numeric range", key)
+				return
+			}
+			nr, err := numrange.ParseNumRange(trimmed)
+			if err != nil {
+				v.Errorf("parse %s %q: %v", key, vStr, err)
+				parseError = fmt.Errorf("parse %s %q: %w", key, vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.TLSConfig == nil {
+				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
+			}
+			rule.ContentRuleConfig.TLSConfig.CertChainLen = nr
+		case "tls_cert_expired", "tls.cert_expired":
+			if strings.TrimSpace(vStr) != "" {
+				v.Errorf("parse %s %q: unexpected argument", key, vStr)
+				parseError = fmt.Errorf("parse %s %q: unexpected argument", key, vStr)
+				return
+			}
+			if rule.ContentRuleConfig.TLSConfig == nil {
+				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
+			}
+			expired := true
+			rule.ContentRuleConfig.TLSConfig.CertExpired = &expired
+		case "tls_cert_valid", "tls.cert_valid":
+			if strings.TrimSpace(vStr) != "" {
+				v.Errorf("parse %s %q: unexpected argument", key, vStr)
+				parseError = fmt.Errorf("parse %s %q: unexpected argument", key, vStr)
+				return
+			}
+			if rule.ContentRuleConfig.TLSConfig == nil {
+				rule.ContentRuleConfig.TLSConfig = &TLSRule{}
+			}
+			valid := true
+			rule.ContentRuleConfig.TLSConfig.CertValid = &valid
 		case "dns.opcode", "dns_opcode":
 			neg, content := mustSoloSingleSetting(ssts)
 			if rule.ContentRuleConfig.DNS == nil {
@@ -819,9 +984,10 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			contentRule.StartsWith = true
 		case "endswith":
 			contentRule.EndsWith = true
-		case "dotprefix":
-			contentRule.DotPrefix = true
-			multipleBufferMatching.setDotPrefix()
+		case "dotprefix", "to_lowercase", "to_uppercase", "header_lowercase",
+			"url_decode", "strip_whitespace", "strip_pseudo_headers",
+			"to_sha1", "to_sha256", "to_md5":
+			multipleBufferMatching.addTransform(key)
 		case "distance":
 			value, variable, err := parseOptionalIntOrVar(vStr)
 			if err != nil {
@@ -858,6 +1024,10 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 		case "byte_math":
 			contentRule.ByteMath = vStr
+			contentRule.ByteOps = append(contentRule.ByteOps, ByteOp{Kind: "math", Raw: vStr})
+			if STATUS == HasNone {
+				STATUS = HasContent
+			}
 		case "byte_extract":
 			contentRule.ByteExtract = vStr
 			contentRule.ByteOps = append(contentRule.ByteOps, ByteOp{Kind: "extract", Raw: vStr})
@@ -922,7 +1092,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 		case "base64_data":
 			contentRule.Base64Data = true
 			contentRule.Modifier = modifier.Base64Data
-			multipleBufferMatching.start(modifier.Base64Data)
+			multipleBufferMatching.start(modifier.Base64Data, true)
 		case "flowint":
 			flowInt, err := parseStateValueOption(key, vStr, parseCommaParts(vStr))
 			if err != nil {
@@ -946,8 +1116,13 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			if value == "" {
 				value = vStr
 			}
-			rule.ContentRuleConfig.AppLayerProtocol = strings.ToLower(strings.TrimSpace(value))
+			protoName := strings.ToLower(strings.TrimSpace(value))
+			rule.ContentRuleConfig.AppLayerProtocol = protoName
 			rule.ContentRuleConfig.AppLayerProtocolNegated = negative
+			rule.ContentRuleConfig.AppLayerProtocols = append(rule.ContentRuleConfig.AppLayerProtocols, AppLayerProtocolCheck{
+				Protocol: protoName,
+				Negated:  negative,
+			})
 		case "app-layer-event":
 			negative, value := mustSoloSingleSetting(ssts)
 			if value == "" {
@@ -967,10 +1142,104 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				return
 			}
 			rule.ContentRuleConfig.ASN1 = config
+		case "filemagic":
+			if vStr == "" {
+				if STATUS != HasNone {
+					multipleBufferMatching.transfer(contentRule)
+					contents = append(contents, contentRule)
+					contentRule = new(ContentRule)
+				}
+				contentRule.Modifier = modifier.FileMagic
+				multipleBufferMatching.start(modifier.FileMagic, true)
+				STATUS = HasModif
+			} else {
+				pattern := vStr
+				if unquoted, err := strconv.Unquote(vStr); err == nil {
+					pattern = unquoted
+				}
+				if STATUS != HasNone {
+					multipleBufferMatching.transfer(contentRule)
+					contents = append(contents, contentRule)
+					contentRule = new(ContentRule)
+					STATUS = HasNone
+				}
+				contents = append(contents, &ContentRule{
+					Content:  []byte(pattern),
+					Modifier: modifier.FileMagic,
+				})
+			}
+		case "filesize":
+			nr, err := numrange.ParseNumRange(vStr)
+			if err != nil {
+				v.Errorf("parse filesize %q: %v", vStr, err)
+				parseError = fmt.Errorf("parse filesize %q: %w", vStr, err)
+				return
+			}
+			rule.ContentRuleConfig.FileSize = nr
+		case "http2.frametype", "http2_frametype":
+			ft, neg, err := parseHTTP2FrameType(vStr)
+			if err != nil {
+				v.Errorf("parse http2.frametype %q: %v", vStr, err)
+				parseError = fmt.Errorf("parse http2.frametype %q: %w", vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.HTTP2Config == nil {
+				rule.ContentRuleConfig.HTTP2Config = &HTTP2Rule{}
+			}
+			rule.ContentRuleConfig.HTTP2Config.FrameType = ft
+			rule.ContentRuleConfig.HTTP2Config.FrameTypeSet = true
+			rule.ContentRuleConfig.HTTP2Config.FrameTypeNegated = neg
+		case "http2.window", "http2_window":
+			nr, err := numrange.ParseNumRange(vStr)
+			if err != nil {
+				v.Errorf("parse http2.window %q: %v", vStr, err)
+				parseError = fmt.Errorf("parse http2.window %q: %w", vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.HTTP2Config == nil {
+				rule.ContentRuleConfig.HTTP2Config = &HTTP2Rule{}
+			}
+			rule.ContentRuleConfig.HTTP2Config.Window = nr
+		case "snmp.version", "snmp_version":
+			nr, err := numrange.ParseNumRange(vStr)
+			if err != nil {
+				v.Errorf("parse snmp.version %q: %v", vStr, err)
+				parseError = fmt.Errorf("parse snmp.version %q: %w", vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.SNMPConfig == nil {
+				rule.ContentRuleConfig.SNMPConfig = &SNMPRule{}
+			}
+			rule.ContentRuleConfig.SNMPConfig.Version = nr
+		case "dcerpc.iface", "dcerpc_iface":
+			uuid, ver, anyFrag, err := parseDCERPCIface(vStr)
+			if err != nil {
+				v.Errorf("parse dcerpc.iface %q: %v", vStr, err)
+				parseError = fmt.Errorf("parse dcerpc.iface %q: %w", vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.DCERPCConfig == nil {
+				rule.ContentRuleConfig.DCERPCConfig = &DCERPCRule{}
+			}
+			rule.ContentRuleConfig.DCERPCConfig.IfaceUUID = uuid
+			rule.ContentRuleConfig.DCERPCConfig.IfaceVersion = ver
+			rule.ContentRuleConfig.DCERPCConfig.IfaceAnyFrag = anyFrag
+		case "dcerpc.opnum", "dcerpc_opnum":
+			ranges, neg, err := parseDCERPCOpnum(vStr)
+			if err != nil {
+				v.Errorf("parse dcerpc.opnum %q: %v", vStr, err)
+				parseError = fmt.Errorf("parse dcerpc.opnum %q: %w", vStr, err)
+				return
+			}
+			if rule.ContentRuleConfig.DCERPCConfig == nil {
+				rule.ContentRuleConfig.DCERPCConfig = &DCERPCRule{}
+			}
+			rule.ContentRuleConfig.DCERPCConfig.Opnum = ranges
+			rule.ContentRuleConfig.DCERPCConfig.OpnumNegated = neg
 		default:
 			if mdf := modifierMapping(key); mdf != modifier.Default {
 				contentRule.Modifier = mdf
-				multipleBufferMatching.start(mdf)
+				multipleBufferMatching.start(mdf, STATUS == HasModif)
 				break
 			}
 			// fallback
@@ -990,4 +1259,120 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 
 	rule.ContentRuleConfig.ContentRules = append(rule.ContentRuleConfig.ContentRules, contents...)
 	return
+}
+
+func parseHTTP2FrameType(raw string) (uint8, bool, error) {
+	s := strings.TrimSpace(raw)
+	neg := false
+	if strings.HasPrefix(s, "!") {
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	}
+	if s == "" {
+		return 0, false, fmt.Errorf("empty http2.frametype")
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		if n < 0 || n > 255 {
+			return 0, false, fmt.Errorf("http2.frametype %d out of range", n)
+		}
+		return uint8(n), neg, nil
+	}
+	switch strings.ToUpper(s) {
+	case "DATA":
+		return 0, neg, nil
+	case "HEADERS":
+		return 1, neg, nil
+	case "PRIORITY":
+		return 2, neg, nil
+	case "RST_STREAM", "RSTSTREAM":
+		return 3, neg, nil
+	case "SETTINGS":
+		return 4, neg, nil
+	case "PUSH_PROMISE", "PUSHPROMISE":
+		return 5, neg, nil
+	case "PING":
+		return 6, neg, nil
+	case "GOAWAY":
+		return 7, neg, nil
+	case "WINDOW_UPDATE", "WINDOWUPDATE":
+		return 8, neg, nil
+	case "CONTINUATION":
+		return 9, neg, nil
+	default:
+		return 0, false, fmt.Errorf("unknown http2.frametype %q", raw)
+	}
+}
+
+func normalizeDCERPCUUID(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.Trim(s, "{}")
+	hexOnly := strings.ReplaceAll(s, "-", "")
+	if len(hexOnly) != 32 {
+		return "", fmt.Errorf("invalid dcerpc.iface uuid %q", raw)
+	}
+	for i := 0; i < len(hexOnly); i++ {
+		c := hexOnly[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", fmt.Errorf("invalid dcerpc.iface uuid %q", raw)
+		}
+	}
+	return hexOnly[0:8] + "-" + hexOnly[8:12] + "-" + hexOnly[12:16] + "-" + hexOnly[16:20] + "-" + hexOnly[20:32], nil
+}
+
+func parseDCERPCIface(raw string) (string, *numrange.NumRange, bool, error) {
+	parts := parseCommaParts(raw)
+	if len(parts) == 0 {
+		return "", nil, false, fmt.Errorf("empty dcerpc.iface")
+	}
+	uuid, err := normalizeDCERPCUUID(parts[0])
+	if err != nil {
+		return "", nil, false, err
+	}
+	var ver *numrange.NumRange
+	var anyFrag bool
+	for _, p := range parts[1:] {
+		tok := strings.ToLower(strings.TrimSpace(p))
+		if tok == "" {
+			continue
+		}
+		if tok == "any_frag" {
+			anyFrag = true
+			continue
+		}
+		nr, err := numrange.ParseNumRange(tok)
+		if err != nil {
+			return "", nil, false, fmt.Errorf("invalid dcerpc.iface option %q: %w", p, err)
+		}
+		ver = nr
+	}
+	return uuid, ver, anyFrag, nil
+}
+
+func parseDCERPCOpnum(raw string) ([]*numrange.NumRange, bool, error) {
+	s := strings.TrimSpace(raw)
+	neg := false
+	if strings.HasPrefix(s, "!") {
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	}
+	parts := parseCommaParts(s)
+	if len(parts) == 0 {
+		return nil, false, fmt.Errorf("empty dcerpc.opnum")
+	}
+	ranges := make([]*numrange.NumRange, 0, len(parts))
+	for _, p := range parts {
+		tok := strings.TrimSpace(p)
+		if tok == "" {
+			continue
+		}
+		nr, err := numrange.ParseNumRange(tok)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid dcerpc.opnum %q: %w", p, err)
+		}
+		ranges = append(ranges, nr)
+	}
+	if len(ranges) == 0 {
+		return nil, false, fmt.Errorf("empty dcerpc.opnum")
+	}
+	return ranges, neg, nil
 }

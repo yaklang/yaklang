@@ -8,7 +8,35 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 )
+
+func TestCodingStartParamsWireCompatibility(t *testing.T) {
+	// A client can set these options without asking the engine to open a workspace.
+	var wire []byte
+	wire = protowire.AppendBytes(protowire.AppendTag(wire, 54, protowire.BytesType), nil)
+	wire = protowire.AppendString(protowire.AppendTag(wire, 55, protowire.BytesType), "model")
+	wire = protowire.AppendVarint(protowire.AppendTag(wire, 56, protowire.VarintType), 1)
+	wire = protowire.AppendVarint(protowire.AppendTag(wire, 57, protowire.VarintType), 1)
+	var params ypb.AIStartParams
+	require.NoError(t, proto.Unmarshal(wire, &params))
+	require.NotNil(t, params.GetImageInput())
+	require.Equal(t, "model", params.GetModelContextKey())
+	require.True(t, params.GetDisableContextAutoAdjust())
+	require.Empty(t, params.GetCodingWorkspaceID())
+	require.Empty(t, params.GetCodingWorkingDirectory())
+	require.False(t, params.GetCodingCreateWorktree())
+
+	wire = protowire.AppendString(protowire.AppendTag(wire, 63, protowire.BytesType), "workspace")
+	wire = protowire.AppendString(protowire.AppendTag(wire, 64, protowire.BytesType), "/checkout")
+	wire = protowire.AppendVarint(protowire.AppendTag(wire, 65, protowire.VarintType), 1)
+	require.NoError(t, proto.Unmarshal(wire, &params))
+	require.Equal(t, "workspace", params.GetCodingWorkspaceID())
+	require.Equal(t, "/checkout", params.GetCodingWorkingDirectory())
+	require.True(t, params.GetCodingCreateWorktree())
+	require.Equal(t, "model", params.GetModelContextKey())
+}
 
 func TestCodingConfigTransportRoundTrip(t *testing.T) {
 	primary, err := filepath.EvalSymlinks(t.TempDir())

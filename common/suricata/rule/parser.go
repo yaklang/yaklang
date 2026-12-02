@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/antlr/v4"
 	config2 "github.com/yaklang/yaklang/common/suricata/config"
@@ -31,29 +32,40 @@ import (
 // rules, err = suricata.ParseSuricata(ruleContent, "HOME_NET=192.168.1.0/24", "EXTERNAL_NET=any")
 // ```
 func Parse(data string, envs ...string) ([]*Rule, error) {
-	return parseRules(data, false, envs...)
+	rules, _, err := parseRules(data, false, envs...)
+	return rules, err
 }
 
 func ParseStrictRule(data string, envs ...string) ([]*Rule, error) {
-	return parseRules(data, true, envs...)
+	rules, _, err := parseRules(data, true, envs...)
+	return rules, err
 }
 
-func parseRules(data string, strict bool, envs ...string) ([]*Rule, error) {
-	config := config2.DefaultConfig.Clone()
+// ParseWithDiagnostics behaves like Parse and also reports the parse errors
+// encountered while recovering rules from mixed valid and invalid input.
+func ParseWithDiagnostics(data string, envs ...string) (rules []*Rule, diagnostics []error, err error) {
+	return parseRules(data, false, envs...)
+}
+
+func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, error) {
+	config := config2.DefaultConfig
 	var envErrors []error
-	for _, env := range envs {
-		name, value, ok := strings.Cut(env, "=")
-		if !ok {
-			envErrors = append(envErrors, fmt.Errorf("suricata env %q must use key=value format", env))
-			continue
-		}
-		name = strings.Trim(strings.TrimSpace(name), "${}")
-		if name == "" {
-			envErrors = append(envErrors, fmt.Errorf("suricata env %q has an empty name", env))
-			continue
-		}
-		if err := config.AddVar(name, strings.TrimSpace(value)); err != nil {
-			envErrors = append(envErrors, fmt.Errorf("add suricata env %s: %w", name, err))
+	if len(envs) > 0 {
+		config = config2.DefaultConfig.Clone()
+		for _, env := range envs {
+			name, value, ok := strings.Cut(env, "=")
+			if !ok {
+				envErrors = append(envErrors, fmt.Errorf("suricata env %q must use key=value format", env))
+				continue
+			}
+			name = strings.Trim(strings.TrimSpace(name), "${}")
+			if name == "" {
+				envErrors = append(envErrors, fmt.Errorf("suricata env %q has an empty name", env))
+				continue
+			}
+			if err := config.AddVar(name, strings.TrimSpace(value)); err != nil {
+				envErrors = append(envErrors, fmt.Errorf("add suricata env %s: %w", name, err))
+			}
 		}
 	}
 
@@ -70,10 +82,10 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, error) {
 
 	ctx, ok := parser.Rules().(*rule.RulesContext)
 	if !ok || ctx == nil {
-		return nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
+		return nil, nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
 	}
 	if strict && len(errListener.GetErrors()) > 0 {
-		return nil, errors.Join(append(envErrors, errListener.Error())...)
+		return nil, nil, errors.Join(append(envErrors, errListener.Error())...)
 	}
 
 	visitor := &RuleSyntaxVisitor{Raw: []byte(data), CompileRaw: compileRaw, Config: config}
@@ -82,27 +94,24 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, error) {
 		ParseRuleMetadata(parsed)
 	}
 
-	parseErrors := append([]error(nil), envErrors...)
+	diagnostics := append(malformedRules, visitor.Errors...)
+	if syntaxErr := errListener.Error(); syntaxErr != nil {
+		diagnostics = append(diagnostics, syntaxErr)
+	}
+	parseErrors := envErrors
 	if strict || len(visitor.Rules) == 0 {
-		parseErrors = append(parseErrors, malformedRules...)
-		parseErrors = append(parseErrors, visitor.Errors...)
-		if syntaxErr := errListener.Error(); syntaxErr != nil {
-			parseErrors = append(parseErrors, syntaxErr)
-		}
+		parseErrors = append(parseErrors, diagnostics...)
 	}
 	if len(visitor.Rules) == 0 && len(parseErrors) == 0 {
 		if strings.TrimSpace(compileRaw) == "" {
 			// Comment-only rule files are valid empty rule sets. Suricata
 			// distributions ship several of them (license text or deleted
 			// rule history), and directory loading must not fail on them.
-			return nil, nil
+			return nil, nil, nil
 		}
 		parseErrors = append(parseErrors, errors.New("no valid suricata rules found"))
 	}
-	if len(parseErrors) > 0 {
-		return visitor.Rules, errors.Join(parseErrors...)
-	}
-	return visitor.Rules, nil
+	return visitor.Rules, diagnostics, errors.Join(parseErrors...)
 }
 
 func preprocessRules(data string) (string, []error) {
@@ -255,41 +264,60 @@ func hasBalancedRuleQuotes(line string) bool {
 	return quotes%2 == 0
 }
 
+var (
+	ruleJSONFieldOnce  sync.Once
+	ruleJSONFieldIndex map[string]int
+)
+
+func getRuleJSONFieldIndex() map[string]int {
+	ruleJSONFieldOnce.Do(func() {
+		t := reflect.TypeOf(Rule{})
+		idxMap := make(map[string]int, t.NumField())
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if f.Type.Kind() != reflect.String {
+				continue
+			}
+			if tag := f.Tag.Get("json"); tag != "" {
+				idxMap[tag] = i
+			}
+		}
+		ruleJSONFieldIndex = idxMap
+	})
+	return ruleJSONFieldIndex
+}
+
 func ParseRuleMetadata(rule *Rule) {
 	defer func() {
 		if recover() != nil {
 			return
 		}
 	}()
-	if rule == nil {
+	if rule == nil || len(rule.Metadata) == 0 {
 		return
 	}
+	fieldMap := getRuleJSONFieldIndex()
+	var rv reflect.Value
 	for _, meta := range rule.Metadata {
 		for _, item := range strings.Split(meta, ",") {
-			info := strings.Split(strings.TrimSpace(item), " ")
-			if len(info) != 2 {
+			trimmed := strings.TrimSpace(item)
+			sp := strings.IndexByte(trimmed, ' ')
+			if sp <= 0 || sp == len(trimmed)-1 || strings.IndexByte(trimmed[sp+1:], ' ') >= 0 {
 				continue
 			}
-			t := reflect.TypeOf(rule).Elem()
-			for i := 0; i < t.NumField(); i++ {
-				field := t.Field(i)
-				tag := field.Tag.Get("json")
-				if tag == info[0] {
-					if info[0] == "CVE" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					if info[0] == "updated_at" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					if info[0] == "created_at" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					if info[0] == "reviewed_at" {
-						info[1] = strings.Replace(info[1], "_", "-", -1)
-					}
-					reflect.ValueOf(rule).Elem().Field(i).SetString(info[1])
-				}
+			key, val := trimmed[:sp], trimmed[sp+1:]
+			fieldIdx, ok := fieldMap[key]
+			if !ok {
+				continue
 			}
+			switch key {
+			case "CVE", "updated_at", "created_at", "reviewed_at":
+				val = strings.ReplaceAll(val, "_", "-")
+			}
+			if !rv.IsValid() {
+				rv = reflect.ValueOf(rule).Elem()
+			}
+			rv.Field(fieldIdx).SetString(strings.Clone(val))
 		}
 	}
 }

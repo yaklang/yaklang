@@ -70,24 +70,18 @@ func (v *RuleSyntaxVisitor) VisitRule(rule *parser.RuleContext) interface{} {
 			)
 		}
 	}()
-	ruleIns := &Rule{
-		Raw: strings.TrimSpace(rule.GetText()),
-	}
 	end := rule.GetStop().GetStop()
 	if len(v.Raw) > end {
 		end += 1
 	}
 	data := v.CompileRaw[rule.GetStart().GetStart():end]
-	ruleIns.Raw = utils.EscapeInvalidUTF8Byte([]byte(data))
-	ruleIns.ContentRuleConfig = &ContentRuleConfig{}
-
-	/*
-		fill rules protocol src dst info
-	*/
-	action := rule.Action_()
-	ruleIns.Action = trim(action.GetText())
-	ruleIns.Protocol = trim(rule.Protocol().GetText())
-	ruleIns.Direction = "->"
+	ruleIns := &Rule{
+		Raw:               utils.EscapeInvalidUTF8Byte([]byte(data)),
+		ContentRuleConfig: &ContentRuleConfig{},
+		Action:            strings.Clone(trim(rule.Action_().GetText())),
+		Protocol:          strings.Clone(trim(rule.Protocol().GetText())),
+		Direction:         "->",
+	}
 	if rule.BothDirect() != nil {
 		ruleIns.Direction = "<>"
 	}

@@ -35,7 +35,8 @@ type ListToolsResult struct {
 // should be reported as an MCP error response.
 type CallToolResult struct {
 	Result
-	Content []any `json:"content"` // Can be TextContent, ImageContent, or      EmbeddedResource
+	Content           []any           `json:"content"` // Can be TextContent, ImageContent, or EmbeddedResource.
+	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
 	// Whether the tool call ended in an error.
 	//
 	// If not set, this is assumed to be false (the call was successful).
@@ -592,7 +593,7 @@ func (s *ToolInputSchema) FromMap(m map[string]any) error {
 			return fmt.Errorf("properties is not a map[string]any")
 		}
 		for k, v := range properties {
-			s.Properties.OrderInsert(k, v, func(a, b string) bool {
+			omap.OrderInsert(s.Properties, k, v, func(a, b string) bool {
 				return a > b // Insert in reverse order to maintain the original order
 			})
 		}

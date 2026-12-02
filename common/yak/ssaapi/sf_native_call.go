@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils/memedit"
-	"github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/java/templateconst"
 
 	"github.com/gobwas/glob"
@@ -411,7 +410,11 @@ func init() {
 		v.Recursive(func(operator sfvm.ValueOperator) error {
 			switch ret := operator.(type) {
 			case *Value:
-				_, isBlueprint := ssa.ToClassBluePrintType(ret.getValue().GetType())
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				_, isBlueprint := ssa.ToClassBluePrintType(node.GetType())
 				if isBlueprint {
 					result = append(result, ret)
 				}
@@ -428,7 +431,7 @@ func init() {
 		 */
 		var result []sfvm.ValueOperator
 		var extends []*ssa.Blueprint
-		name := params.GetString(0)
+		name := strings.TrimPrefix(params.GetString(0), "$")
 		val, ok := frame.GetSymbolByName(name)
 		if !ok {
 			return false, nil, utils.Errorf("can't find symbol %s", name)
@@ -436,7 +439,11 @@ func init() {
 		val.Recursive(func(operator sfvm.ValueOperator) error {
 			switch ret := operator.(type) {
 			case *Value:
-				typ, isBlueprint := ssa.ToClassBluePrintType(ret.getValue().GetType())
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				typ, isBlueprint := ssa.ToClassBluePrintType(node.GetType())
 				if isBlueprint {
 					extends = append(extends, typ)
 				}
@@ -447,7 +454,7 @@ func init() {
 		})
 		check := func(p ssa.Type) bool {
 			typ, isBlueprint := ssa.ToClassBluePrintType(p)
-			if isBlueprint {
+			if !isBlueprint {
 				return false
 			}
 			for _, extend := range extends {
@@ -461,6 +468,9 @@ func init() {
 			switch ret := operator.(type) {
 			case *Value:
 				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
 				if check(node.GetType()) {
 					result = append(result, ret)
 				}
@@ -656,7 +666,11 @@ func init() {
 			case *Program:
 				return nil
 			case *Value:
-				vr := ret.getValue().GetRange()
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				vr := node.GetRange()
 				if vr == nil {
 					log.Errorf("node range is nil")
 					return nil
@@ -664,6 +678,7 @@ func init() {
 				editor := vr.GetEditor()
 				if editor == nil {
 					log.Errorf("node editor is nil")
+					return nil
 				}
 				_, exist := prog.FileList[editor.GetUrl()]
 				if exist {
@@ -747,8 +762,8 @@ func init() {
 			// the template service without forcing the body to load. The marker
 			// test also covers the exact name, which is the generated method
 			// itself when the body is materialized.
-			if strings.Contains(fn.GetName(), template2java.JAVA_TEMPLATE_SERVER_NAME) ||
-				strings.Contains(fn.GetVerboseName(), template2java.JAVA_TEMPLATE_SERVER_NAME) {
+			if strings.Contains(fn.GetName(), templateconst.JAVA_TEMPLATE_SERVER_NAME) ||
+				strings.Contains(fn.GetVerboseName(), templateconst.JAVA_TEMPLATE_SERVER_NAME) {
 				return true
 			}
 			for _, paramID := range fn.Params {
