@@ -93,6 +93,32 @@ func TestEndToEndReflectPrune(t *testing.T) {
 		t.Fatalf("prepare patched linker: %v\n%s", err, out)
 	}
 
+	// Windows installs the prepared executable as link.exe without -toolexec.
+	t.Run("direct linker cache identity", func(t *testing.T) {
+		filterFile := filepath.Join(tmp, "direct-link-filter")
+		version := func(patterns, fileContents string) string {
+			t.Helper()
+			if err := os.WriteFile(filterFile, []byte(fileContents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(patchedLink, "-V=full")
+			cmd.Args[0] = "link" + exeSuffix
+			cmd.Env = append(os.Environ(), "YAK_REFLECT_PRUNE_EXCLUDE="+patterns, "YAK_REFLECT_PRUNE_EXCLUDE_FILE="+filterFile)
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.HasPrefix(string(out), "link version ") {
+				t.Fatalf("direct linker version: %v, %q", err, out)
+			}
+			return string(out)
+		}
+		base := version("example.com/first.", "")
+		if base != version("example.com/first.", "") {
+			t.Fatal("identical direct linker settings returned different versions")
+		}
+		if base == version("example.com/second.", "") || base == version("example.com/first.", "example.com/third.") {
+			t.Fatal("the direct linker cache identity did not change with the effective filter")
+		}
+	})
+
 	// 3. Create a tiny standalone module with:
 	//    - prunedpkg.PrunedType: UnusedExported() (must be pruned) + IfaceMethod() (must survive)
 	//    - keptpkg.KeptType: ReflectExported() (must survive and be callable via reflect)
