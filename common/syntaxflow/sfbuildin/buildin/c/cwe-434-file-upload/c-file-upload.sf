@@ -548,27 +548,6 @@ SOLUTION
 	name: "mid",
 }
 
-alert $medium for {
-	level: "middle",
-	type: "vuln",
-	title: "C File Operation with User Input Was Detected",
-	title_zh: "检测到C语言文件操作使用用户输入",
-	desc: <<<DESC
-### 漏洞描述
-检测到用户输入被用于文件操作，可能存在路径遍历或文件上传相关的安全风险。
-DESC
-	message: "检测到用户输入被用于文件操作，建议进行输入验证和路径安全检查",
-	solution: <<<SOLUTION
-### 修复建议
-1. 验证文件路径，防止路径遍历攻击
-2. 限制文件操作的目录范围
-3. 对文件名进行安全过滤
-4. 实施适当的访问控制
-SOLUTION
-	risk: "file-upload",
-	name: "medium",
-}
-
 desc(
 	lang: c
 	alert_mid: 1
@@ -737,6 +716,22 @@ int main(int argc, char **argv) {
     return 0;
 }
 UNSAFE
+	'file://unsafe_upload_min.c': <<<UNSAFE_MIN
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// 不安全的文件上传处理：用户输入直接写入上传文件
+int main(int argc, char **argv) {
+    FILE *file = fopen("/tmp/upload.bin", "wb");
+    if (!file) {
+        return 1;
+    }
+    fwrite(argv[1], 1, strlen(argv[1]), file);
+    fclose(file);
+    return 0;
+}
+UNSAFE_MIN
 	'safefile://safe_upload.c': <<<SAFE
 #include <stdio.h>
 #include <stdlib.h>

@@ -10,7 +10,7 @@ desc(
 DESC
 	solution: <<<SOLUTION
 1. 优先使用`defusedxml`等安全库替代Python标准库的XML解析器，该库已默认禁用危险特性。
-2. 若必须使用标准库，需显式禁用DTD和外部实体：对`xml.etree.ElementTree`设置`parser = ET.XMLParser(resolve_entities=False)`；对`xml.dom.minidom`在解析前移除或过滤DOCTYPE声明；对`xml.sax`设置`parser.setFeature(xml.sax.handler.feature_external_ges, False)`。
+2. 若必须使用标准库，需按解析器分别处理：`xml.etree.ElementTree` 的 `XMLParser` 不接受 `resolve_entities` 参数，标准库也不会展开外部实体；应在解析前拒绝 `<!DOCTYPE` 声明，或改用 `defusedxml` 限制实体扩展。`xml.dom.minidom` 同样应在解析前移除或过滤 DOCTYPE 声明；`xml.sax` 需设置 `parser.setFeature(xml.sax.handler.feature_external_ges, False)`。
 3. 对输入XML数据实施严格的格式校验和大小限制，防止实体扩展攻击导致的内存耗尽。
 4. 在应用架构层面，将XML解析操作置于最小权限环境中，避免解析器直接访问敏感文件系统资源。
 5. 定期审计依赖库版本，关注Python官方安全公告中关于XML模块的补丁更新。
@@ -41,7 +41,7 @@ alert $sink for {
 1. 优先使用 defusedxml 等安全库替代标准库 XML 解析器；2. 若必须使用标准库，应显式禁用 DTD 和外部实体解析（各库具体配置方式参考官方文档）；3. 对 XML 输入进行大小限制和格式校验；4. 避免直接解析来自不可信来源的 XML 数据。
 SOLUTION
 	desc: <<<DESC
-检测到使用了 Python 标准库中的 XML 解析器（如 xml.etree.ElementTree、xml.dom.minidom、xml.sax 等）处理用户可控输入。这些标准库解析器默认未禁用外部实体（DTD/Entities）和实体扩展，攻击者可构造恶意 XML 文档触发 XML 外部实体注入（XXE）或实体扩展攻击（如 Billion Laughs），导致服务器端请求伪造（SSRF）、敏感文件读取、拒绝服务（DoS）等安全风险。
+检测到使用了 Python 标准库中的 XML 解析器（如 xml.etree.ElementTree、xml.dom.minidom、xml.sax 等）处理用户可控输入。标准库默认不展开外部实体，但实体扩展（如 Billion Laughs）仍可导致内存耗尽；部分解析器或版本在显式配置后仍可能解析外部实体。应限制输入大小、拒绝 DOCTYPE，或改用 defusedxml。
 DESC
 }
 

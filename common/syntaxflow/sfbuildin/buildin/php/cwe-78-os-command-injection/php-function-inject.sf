@@ -458,7 +458,7 @@ $source #{
     exclude: `*?{opcode: call}`,
 }-> as $high
 
-alert $high_risk for {
+alert $high for {
 	title: "Unvalidated parameter injection",
 	title_zh: "未验证参数注入风险",
 	level: "middle",
@@ -469,7 +469,7 @@ $source #{
     exclude: `*?{opcode: call && <self><getCallee> & $filter}`,
 }-> as $mid
 
-alert $mid_risk for {
+alert $mid for {
 	title: "Insufficient parameter filtering",
 	title_zh: "参数过滤不充分，可能存在代码执行风险",
 	level: "middle",
@@ -477,7 +477,7 @@ alert $mid_risk for {
 
 $allRisk - $high - $mid as $low
 
-alert $low_risk for {
+alert $low for {
 	level: "low",
 	title: "Potential code execution risk",
 	title_zh: "潜在代码执行风险",
