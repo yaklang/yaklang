@@ -8,6 +8,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -124,4 +125,24 @@ func TestAIWorkSpaceUpdateRequiresID(t *testing.T) {
 	db := newAIWorkSpaceTestDB(t)
 
 	require.Error(t, UpdateAIWorkSpace(db, newAIWorkSpace("no-id", t.TempDir())))
+}
+
+func TestEnsureDefaultAIWorkSpace(t *testing.T) {
+	db := newAIWorkSpaceTestDB(t)
+
+	first, err := EnsureDefaultAIWorkSpace(db)
+	require.NoError(t, err)
+	require.NotZero(t, first.ID)
+	require.Equal(t, DefaultAIWorkSpaceName, first.Name)
+	expectedDir := filepath.Join(consts.GetDefaultYakitBaseDir(), DefaultAIWorkSpaceDirName)
+	require.Equal(t, []string{expectedDir}, first.GetDirectories())
+	_, err = os.Stat(expectedDir)
+	require.NoError(t, err)
+
+	second, err := EnsureDefaultAIWorkSpace(db)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, second.ID)
+	var count int64
+	require.NoError(t, db.Model(&schema.AIWorkSpace{}).Where("name = ?", DefaultAIWorkSpaceName).Count(&count).Error)
+	require.EqualValues(t, 1, count)
 }
