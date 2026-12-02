@@ -323,3 +323,40 @@ func TestTLSJA3EmptyExtensionsAndServerGrease(t *testing.T) {
 		require.Equal(t, "771,4865,43", string(parsed.Get(modifier.JA3SString)))
 	})
 }
+
+func TestTerminateTruncatedHTTPHeaders(t *testing.T) {
+	t.Run("crlf-terminated-header-line", func(t *testing.T) {
+		raw := []byte("HTTP/1.0 200 OK\r\nServer:ng1nx\r\n")
+		out, ok := TerminateTruncatedHTTPHeaders(raw)
+		require.True(t, ok)
+		require.Equal(t, []byte("HTTP/1.0 200 OK\r\nServer:ng1nx\r\n\r\n"), out)
+	})
+
+	t.Run("bare-lf-terminated-header-line", func(t *testing.T) {
+		raw := []byte("HTTP/1.0 200 OK\nServer:ng1nx\n")
+		out, ok := TerminateTruncatedHTTPHeaders(raw)
+		require.True(t, ok)
+		require.Equal(t, []byte("HTTP/1.0 200 OK\nServer:ng1nx\n\n"), out)
+	})
+
+	t.Run("partial-last-header-line", func(t *testing.T) {
+		raw := []byte("HTTP/1.0 200 OK\r\nServer:ng1nx")
+		out, ok := TerminateTruncatedHTTPHeaders(raw)
+		require.True(t, ok)
+		require.Equal(t, []byte("HTTP/1.0 200 OK\r\nServer:ng1nx\r\n\r\n"), out)
+	})
+
+	t.Run("already-complete-or-no-start-line", func(t *testing.T) {
+		complete := []byte("HTTP/1.0 200 OK\r\nServer:ng1nx\r\n\r\n")
+		_, ok := TerminateTruncatedHTTPHeaders(complete)
+		require.False(t, ok)
+
+		incompleteStart := []byte("HTTP/1.0 200 OK")
+		_, ok = TerminateTruncatedHTTPHeaders(incompleteStart)
+		require.False(t, ok)
+
+		notHTTP := []byte("NOT_HTTP\r\nHeader: val\r\n")
+		_, ok = TerminateTruncatedHTTPHeaders(notHTTP)
+		require.False(t, ok)
+	})
+}

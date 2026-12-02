@@ -1023,6 +1023,7 @@ func (s byteExtractSpec) extract(c *matchContext, mdf modifier.Modifier, buffer 
 		c.variables = make(map[string]int64, 4)
 	}
 	c.variables[s.name] = int64(value)
+	c.SetPrevMatched(mdf, []data.Matched{{Pos: position, Len: s.bytes}})
 	return true
 }
 

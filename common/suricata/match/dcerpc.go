@@ -118,7 +118,7 @@ func dcerpcMatcher(c *matchContext) error {
 	}
 
 	payload := c.GetBuffer(modifier.Default)
-	pdus := parseDCERPCPDUsWithOpnums(payload, c.dcerpcBindings, c.dcerpcCallOpnums)
+	pdus := parseDCERPCPDUsWithLayout(payload, c.dcerpcBindings, c.dcerpcCallOpnums, c.flowAppProto != "smb")
 	if !c.Must(len(pdus) > 0) {
 		return nil
 	}
@@ -224,6 +224,10 @@ func parseDCERPCPDUs(raw []byte, initialBindings map[uint16]DCERPCBinding) []par
 }
 
 func parseDCERPCPDUsWithOpnums(raw []byte, initialBindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) []parsedDCERPCPDU {
+	return parseDCERPCPDUsWithLayout(raw, initialBindings, initialOpnums, false)
+}
+
+func parseDCERPCPDUsWithLayout(raw []byte, initialBindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16, suricataTCPStubLayout bool) []parsedDCERPCPDU {
 	if len(raw) < 16 {
 		return nil
 	}
@@ -238,7 +242,7 @@ func parseDCERPCPDUsWithOpnums(raw []byte, initialBindings map[uint16]DCERPCBind
 	}
 
 	// Fast path 2: raw DCE/RPC v5 stream starting at offset 0.
-	if pdus, consumed := parseDCERPCv5Stream(raw, bindings, initialOpnums); len(pdus) > 0 && consumed > 0 {
+	if pdus, consumed := parseDCERPCv5Stream(raw, bindings, initialOpnums, suricataTCPStubLayout); len(pdus) > 0 && consumed > 0 {
 		return pdus
 	}
 
@@ -293,7 +297,7 @@ func parseDCERPCv4(raw []byte) (parsedDCERPCPDU, bool) {
 	}, true
 }
 
-func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) ([]parsedDCERPCPDU, int) {
+func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16, suricataTCPStubLayout bool) ([]parsedDCERPCPDU, int) {
 	var out []parsedDCERPCPDU
 	callOpnums := make(map[uint32]uint16, len(initialOpnums)+4)
 	for k, v := range initialOpnums {
@@ -301,7 +305,7 @@ func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding, initialO
 	}
 	off := 0
 	for off+16 <= len(raw) {
-		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings, callOpnums)
+		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings, callOpnums, suricataTCPStubLayout)
 		if !ok || fragLen < 16 {
 			break
 		}
@@ -355,7 +359,7 @@ func coalesceDCERPCv5Fragments(pdus []parsedDCERPCPDU) []parsedDCERPCPDU {
 	return out
 }
 
-func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums map[uint32]uint16) (parsedDCERPCPDU, int, bool) {
+func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums map[uint32]uint16, suricataTCPStubLayout bool) (parsedDCERPCPDU, int, bool) {
 	if len(raw) < 16 || raw[0] != 5 || (raw[1] != 0 && raw[1] != 1) {
 		return parsedDCERPCPDU{}, 0, false
 	}
@@ -475,7 +479,11 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums 
 			pdu.ifaceVer = b.VersionMajor
 			pdu.hasIface = true
 		}
-		if stubStart <= bodyEnd {
+		if suricataTCPStubLayout {
+			// Suricata's raw-TCP DCE/RPC stub starts after the 24-byte request
+			// header and extends through frag_len (keeping object UUID + auth trailer).
+			pdu.stubData = pduBytes[24:fragLen]
+		} else if stubStart <= bodyEnd {
 			pdu.stubData = pduBytes[stubStart:bodyEnd]
 		}
 	case dcerpcPTypeResponse:
@@ -500,7 +508,11 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums 
 			pdu.ifaceVer = b.VersionMajor
 			pdu.hasIface = true
 		}
-		if 24 <= bodyEnd {
+		if suricataTCPStubLayout {
+			// Suricata's raw-TCP DCE/RPC response stub starts at byte 16 and
+			// extends through frag_len (keeping the 8-byte response header + auth trailer).
+			pdu.stubData = pduBytes[16:fragLen]
+		} else if 24 <= bodyEnd {
 			pdu.stubData = pduBytes[24:bodyEnd]
 		}
 	}
@@ -532,7 +544,7 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, initial
 			i += 1 + next
 			continue
 		}
-		pdu, fragLen, ok := parseOneDCERPCv5(raw[i:], bindings, callOpnums)
+		pdu, fragLen, ok := parseOneDCERPCv5(raw[i:], bindings, callOpnums, false)
 		if !ok {
 			i++
 			continue
@@ -583,7 +595,7 @@ func (s *DCERPCFlowState) FeedPipeBytes(dir int, chunk []byte) [][]byte {
 	var pdus [][]byte
 	off := 0
 	for off+16 <= len(buf) {
-		pdu, fragLen, ok := parseOneDCERPCv5(buf[off:], s.Bindings, s.CallOpnums)
+		pdu, fragLen, ok := parseOneDCERPCv5(buf[off:], s.Bindings, s.CallOpnums, false)
 		if !ok || fragLen < 16 {
 			// Check whether enough bytes haven't arrived yet vs invalid header.
 			if buf[off] == 5 && (buf[off+1] == 0 || buf[off+1] == 1) && buf[off+2] <= 20 && (buf[off+4]&0x0f) <= 1 && buf[off+5] <= 3 && buf[off+6] == 0 && buf[off+7] == 0 {

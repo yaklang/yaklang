@@ -752,6 +752,31 @@ func HTTPMessageFraming(payload []byte, headResponse bool, eof bool) (length int
 	return 0, false, true, false, false
 }
 
+// TerminateTruncatedHTTPHeaders mirrors libhtp finalizing a header block when the
+// connection closes mid-headers. It returns a terminated copy of payload, or
+// ok=false if payload already has a header terminator or lacks a complete start line.
+func TerminateTruncatedHTTPHeaders(payload []byte) ([]byte, bool) {
+	if _, _, ok := findHTTPHeaderEnd(payload); ok {
+		return nil, false
+	}
+	if !LooksLikeHTTP(payload) || bytes.IndexByte(payload, '\n') < 0 {
+		return nil, false
+	}
+	var suffix string
+	switch {
+	case bytes.HasSuffix(payload, []byte("\r\n")):
+		suffix = "\r\n"
+	case bytes.HasSuffix(payload, []byte("\n")):
+		suffix = "\n"
+	default:
+		suffix = "\r\n\r\n"
+	}
+	out := make([]byte, len(payload)+len(suffix))
+	copy(out, payload)
+	copy(out[len(payload):], suffix)
+	return out, true
+}
+
 func hasChunkedEncoding(values []string) bool {
 	for _, value := range values {
 		if strings.Contains(strings.ToLower(value), "chunked") {
