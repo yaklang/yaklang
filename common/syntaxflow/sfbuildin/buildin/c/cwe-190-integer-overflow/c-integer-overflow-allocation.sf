@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "源码匹配：C 整数溢出导致分配不足"
+	title_zh: "源码匹配：C 整数溢出导致分配不足"
+	type: vuln
+	level: "high"
+	rule_id: "source-c-integer-overflow-allocation"
+	risk: "integer-overflow"
+	cwe: "CWE-190"
+	desc: <<<DESC
+### 规则说明
+`malloc`、`calloc`、`realloc` 的大小参数由乘法或加法计算时，如果乘数或加数来自外部输入，结果可能发生整数回绕。分配到的缓冲区比预期小，后续写入就会越界。
+
+### 风险类型
+integer-overflow
+
+### 影响
+攻击者可通过超大计数触发回绕，造成堆溢出、任意写或程序崩溃。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明分配大小参数里出现了乘法或加法，仍需确认操作数是否来自外部输入、是否做了上界检查。
+正则匹配 `malloc(`、`calloc(`、`realloc(` 的参数中出现 `*` 或 `+`。
+
+### 参考
+- [CWE-190：Integer Overflow or Wraparound](https://cwe.mitre.org/data/definitions/190.html)
+
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 相乘前用 `__builtin_mul_overflow` 或手工检查 `a != 0 && b > SIZE_MAX / a`。
+- 相加前检查 `a > SIZE_MAX - b`。
+- 优先使用 `calloc(n, size)` 并检查返回值，或使用带溢出检查的分配封装。
+
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-190: Integer Overflow or Wraparound](https://cwe.mitre.org/data/definitions/190.html)
+REFERENCE
+	alert_min: 1
+	"file://bad.c": <<<POS
+#include <stdlib.h>
+
+void bad(size_t n) {
+    char *p = malloc(n * 2);
+    char *q = realloc(p, n + 1);
+}
+POS
+	"safefile://ok.c": <<<NEG
+#include <stdlib.h>
+
+void ok(size_t n) {
+    char *p = malloc(n);
+    char *q = calloc(n, 1);
+}
+NEG
+)
+
+${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(malloc|calloc|realloc)\s*\([^;]{0,400}(\*|\+)[^;]{0,400}\)/) as $hit
+
+alert $hit for {
+	level: "high",
+	title: "源码扫描：C 整数溢出导致分配不足",
+	title_zh: "源码扫描：C 整数溢出导致分配不足",
+	message: "源码扫描：C 整数溢出导致分配不足",
+	risk: "integer-overflow",
+}

@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "buffer-overflow"
+	cwe: "CWE-119"
 	desc: <<<DESC
 ### 漏洞描述
 
@@ -64,12 +65,24 @@ REFERENCE
 strcpy(*<slice(index=1)> #-> as $unsafe_str);
 strcat(*<slice(index=1)> #-> as $unsafe_str);
 sprintf(*<slice(index=2)> #-> as $unsafe_str);
+vsprintf(*<slice(index=1)> #-> as $unsafe_str);
+vsnprintf(*<slice(index=2)> #-> as $unsafe_str);
+asprintf(*<slice(index=1)> #-> as $unsafe_str);
+wcscpy(*<slice(index=1)> #-> as $unsafe_str);
+wcscat(*<slice(index=1)> #-> as $unsafe_str);
+
+memcpy(*, *, *<slice(index=2)> #-> as $unsafe_len);
+memmove(*, *, *<slice(index=2)> #-> as $unsafe_len);
+read(*<slice(index=2)> #-> as $unsafe_len);
+recv(*<slice(index=2)> #-> as $unsafe_len);
+recvfrom(*<slice(index=2)> #-> as $unsafe_len);
 
 <include('c-user-input')> as $user_input;
 
 $user_input & $unsafe_str as $high;
 $user_input & $unsafe_str as $high;
 $user_input & $unsafe_str as $high;
+$user_input & $unsafe_len as $high;
 
 alert $high for {
 	level: "middle",

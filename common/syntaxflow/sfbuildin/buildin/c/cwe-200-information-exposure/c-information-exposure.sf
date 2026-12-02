@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "information-exposure"
+	cwe: "CWE-200"
 	desc: <<<DESC
 ### 漏洞描述
 
