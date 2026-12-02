@@ -117,7 +117,7 @@ func (p *rulePreparation) selectStageRules(c *Config) {
 	}
 	var absent func([]*sfvm.SFI) bool
 	language := c.GetLanguage()
-	if project.allLanguages {
+	if project.allLanguages == ssaapi.LanguageKindSource || project.allLanguages == ssaapi.LanguageKindAll {
 		language = ""
 	}
 	switch modes[0] {

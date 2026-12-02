@@ -46,8 +46,6 @@ IRify格式有两种类型：
   "engine_version": "x.y.z",                  // 引擎版本
   "report_time": "ISO8601时间戳",           
   "program_name": "被分析程序标识",  
-  "program_lang": "被分析程序主要语言",
-  "frontend_kind": "source/binary/mixed",     // 产出 SSA 的前端大类（可选）
   "Rules": [],                                // 当前扫描相关规则
   "Risks": {},                                // 风险指纹字典（哈希索引）
   "File": []                                  // 当前扫描相关文件
