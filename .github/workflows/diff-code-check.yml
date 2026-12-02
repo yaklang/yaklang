@@ -170,11 +170,26 @@ jobs:
             BINARY_NAME="${BINARY_NAME}.exe"
           fi
           
-          DOWNLOAD_URL="https://aliyun-oss.yaklang.com/yak/${SELECTED_VERSION}/${BINARY_NAME}"
-          echo "Downloading from: $DOWNLOAD_URL"
+          # 下载源优先级：阿里云 OSS -> GitHub 同版本 -> GitHub 最新版本
+          # 注意 GitHub 只发布 beta 版本，alpha / dev 版本在 GitHub 上不存在，
+          # 因此同版本下载失败后再尝试 release/latest，最后才回退到源码编译。
+          OSS_URL="https://aliyun-oss.yaklang.com/yak/${SELECTED_VERSION}/${BINARY_NAME}"
+          GITHUB_RELEASE_URL="https://github.com/yaklang/yaklang/releases/download/${SELECTED_VERSION}/${BINARY_NAME}"
+          GITHUB_LATEST_URL="https://github.com/yaklang/yaklang/releases/latest/download/${BINARY_NAME}"
           
-          if ! curl -fsSL "$DOWNLOAD_URL" -o yak; then
-            echo "::warning::Failed to download Yak binary; falling back to go build"
+          DOWNLOADED=false
+          for DOWNLOAD_URL in "$OSS_URL" "$GITHUB_RELEASE_URL" "$GITHUB_LATEST_URL"; do
+            echo "Downloading from: $DOWNLOAD_URL"
+            rm -f yak
+            if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 "$DOWNLOAD_URL" -o yak; then
+              DOWNLOADED=true
+              break
+            fi
+            echo "::warning::Failed to download Yak binary from $DOWNLOAD_URL"
+          done
+          
+          if [ "$DOWNLOADED" != "true" ]; then
+            echo "::warning::All Yak binary sources failed; falling back to go build"
             rm -f yak
             echo "downloaded=false" >> "$GITHUB_OUTPUT"
             exit 0
