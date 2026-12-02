@@ -33,6 +33,13 @@ type Config struct {
 	// every rule linearly. Primarily intended for differential equivalence
 	// verification and benchmarking.
 	DisablePrefilter bool
+	// RetainFullRuleAST keeps the caller's full parsed *rule.Rule (including
+	// Raw, Metadata, Reference, SettingMap and ContentRules) referenced from
+	// compiled plans and emitted Alerts. By default (false), StatefulEngine
+	// detaches parse-only AST bloat into a compact runtime rule slab after
+	// compilation so long-lived matching engines minimize heap usage without
+	// mutating the caller's input rules.
+	RetainFullRuleAST bool
 }
 
 type PrefilterStats struct {
@@ -86,14 +93,15 @@ type flowShard struct {
 }
 
 type StatefulEngine struct {
-	epoch            uint64
-	maxStreamBytes   int
-	disablePrefilter bool
-	snapshotMu       sync.RWMutex
-	snapshot         *ruleSnapshot
-	store            *state.Store
-	onAlert          func(Alert)
-	onDiagnostic     func(Diagnostic)
+	epoch             uint64
+	maxStreamBytes    int
+	disablePrefilter  bool
+	retainFullRuleAST bool
+	snapshotMu        sync.RWMutex
+	snapshot          *ruleSnapshot
+	store             *state.Store
+	onAlert           func(Alert)
+	onDiagnostic      func(Diagnostic)
 
 	shards              [numFlowShards]flowShard
 	activeFlows         atomic.Int64
@@ -131,8 +139,102 @@ type StatefulEngine struct {
 	reloads                atomic.Uint64
 }
 
-func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapshot, error) {
+var emptyRuntimeContentRuleConfig rule.ContentRuleConfig
+
+func hasRuntimeContentConfig(cfg *rule.ContentRuleConfig) bool {
+	return cfg.DNS != nil ||
+		cfg.HTTPConfig != nil ||
+		cfg.IPConfig != nil ||
+		cfg.TcpConfig != nil ||
+		cfg.IcmpConfig != nil ||
+		cfg.TLSConfig != nil ||
+		cfg.HTTP2Config != nil ||
+		cfg.SNMPConfig != nil ||
+		cfg.DCERPCConfig != nil ||
+		cfg.FileSize != nil ||
+		cfg.FileSizeDir != 0 ||
+		cfg.AppLayerProtocol != "" ||
+		cfg.AppLayerProtocolNegated ||
+		len(cfg.AppLayerProtocols) > 0 ||
+		len(cfg.AppLayerEvents) > 0 ||
+		cfg.FTPBounce ||
+		cfg.ASN1 != nil
+}
+
+func slimRuntimeRuleASTs(plans []*CompiledRulePlan) {
+	if len(plans) == 0 {
+		return
+	}
+	nonEmptyCfgCount := 0
+	for _, plan := range plans {
+		if plan != nil && plan.Rule != nil && plan.Rule.ContentRuleConfig != nil && hasRuntimeContentConfig(plan.Rule.ContentRuleConfig) {
+			nonEmptyCfgCount++
+		}
+	}
+	ruleSlab := make([]rule.Rule, len(plans))
+	var cfgSlab []rule.ContentRuleConfig
+	if nonEmptyCfgCount > 0 {
+		cfgSlab = make([]rule.ContentRuleConfig, nonEmptyCfgCount)
+	}
+	cfgIdx := 0
+	for i, plan := range plans {
+		if plan == nil || plan.Rule == nil {
+			continue
+		}
+		orig := plan.Rule
+		dst := &ruleSlab[i]
+		*dst = rule.Rule{
+			Sid:                orig.Sid,
+			Gid:                orig.Gid,
+			Rev:                orig.Rev,
+			Action:             orig.Action,
+			Protocol:           orig.Protocol,
+			Direction:          orig.Direction,
+			Message:            orig.Message,
+			ClassType:          orig.ClassType,
+			Priority:           orig.Priority,
+			Target:             orig.Target,
+			SourceAddress:      orig.SourceAddress,
+			DestinationAddress: orig.DestinationAddress,
+			SourcePort:         orig.SourcePort,
+			DestinationPort:    orig.DestinationPort,
+		}
+		if srcCfg := orig.ContentRuleConfig; srcCfg != nil {
+			if hasRuntimeContentConfig(srcCfg) {
+				c := &cfgSlab[cfgIdx]
+				cfgIdx++
+				*c = rule.ContentRuleConfig{
+					DNS:                     srcCfg.DNS,
+					HTTPConfig:              srcCfg.HTTPConfig,
+					IPConfig:                srcCfg.IPConfig,
+					TcpConfig:               srcCfg.TcpConfig,
+					IcmpConfig:              srcCfg.IcmpConfig,
+					TLSConfig:               srcCfg.TLSConfig,
+					HTTP2Config:             srcCfg.HTTP2Config,
+					SNMPConfig:              srcCfg.SNMPConfig,
+					DCERPCConfig:            srcCfg.DCERPCConfig,
+					FileSize:                srcCfg.FileSize,
+					FileSizeDir:             srcCfg.FileSizeDir,
+					AppLayerProtocol:        srcCfg.AppLayerProtocol,
+					AppLayerProtocolNegated: srcCfg.AppLayerProtocolNegated,
+					AppLayerProtocols:       srcCfg.AppLayerProtocols,
+					AppLayerEvents:          srcCfg.AppLayerEvents,
+					FTPBounce:               srcCfg.FTPBounce,
+					ASN1:                    srcCfg.ASN1,
+				}
+				dst.ContentRuleConfig = c
+			} else {
+				dst.ContentRuleConfig = &emptyRuntimeContentRuleConfig
+			}
+		}
+		plan.Rule = dst
+		plan.Matcher.RebindRule(dst)
+	}
+}
+
+func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter, retainFullRuleAST bool) (*ruleSnapshot, error) {
 	identities := make(map[[2]int]struct{}, len(rules))
+	planSlab := make([]CompiledRulePlan, len(rules))
 	plans := make([]*CompiledRulePlan, 0, len(rules))
 	var txHTTPPlans, txTLSPlans, smbDCERPCPlans, smbFilePlans, tcpFileSizePlans []int
 	var hasHTTPPlans, hasTLSPlans, hasDNSPlans, hasDCERPCPlans, hasSMBPlans, hasAppLayerPlans bool
@@ -145,8 +247,8 @@ func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapsh
 			return nil, fmt.Errorf("duplicate stateful rule identity gid=%d sid=%d", current.Gid, current.Sid)
 		}
 		identities[identity] = struct{}{}
-		plan, err := CompileStatefulRule(current)
-		if err != nil {
+		plan := &planSlab[index]
+		if err := compileStatefulRuleInto(current, plan); err != nil {
 			return nil, fmt.Errorf("compile stateful rule sid=%d: %w", current.Sid, err)
 		}
 		plan.Index = uint64(index + 1)
@@ -187,6 +289,9 @@ func compileRuleSnapshot(rules []*rule.Rule, disablePrefilter bool) (*ruleSnapsh
 	var pf *enginePrefilter
 	if !disablePrefilter && len(plans) > 0 {
 		pf = buildEnginePrefilter(plans)
+	}
+	if !retainFullRuleAST && len(plans) > 0 {
+		slimRuntimeRuleASTs(plans)
 	}
 	return &ruleSnapshot{
 		plans:            plans,
@@ -229,7 +334,7 @@ func NewStatefulEngine(rules []*rule.Rule, config Config) (*StatefulEngine, erro
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := compileRuleSnapshot(rules, config.DisablePrefilter)
+	snapshot, err := compileRuleSnapshot(rules, config.DisablePrefilter, config.RetainFullRuleAST)
 	if err != nil {
 		_ = store.Close()
 		return nil, err
@@ -240,6 +345,7 @@ func NewStatefulEngine(rules []*rule.Rule, config Config) (*StatefulEngine, erro
 		maxTotalStreamBytes: config.MaxTotalStreamBytes,
 		maxFlows:            config.MaxFlows,
 		disablePrefilter:    config.DisablePrefilter,
+		retainFullRuleAST:   config.RetainFullRuleAST,
 		snapshot:            snapshot,
 		store:               store,
 		onAlert:             config.OnAlert,
@@ -266,7 +372,7 @@ func (e *StatefulEngine) Reload(rules []*rule.Rule) error {
 	if e == nil || e.closed.Load() {
 		return fmt.Errorf("suricata engine is closed")
 	}
-	next, err := compileRuleSnapshot(rules, e.disablePrefilter)
+	next, err := compileRuleSnapshot(rules, e.disablePrefilter, e.retainFullRuleAST)
 	if err != nil {
 		return err
 	}

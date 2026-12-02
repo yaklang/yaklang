@@ -6,56 +6,95 @@ import (
 	"slices"
 
 	"github.com/yaklang/yaklang/common/suricata/data"
+	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/pcre"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
-func newPCREMatch(r *rule.ContentRule) (matchHandler, error) {
+type pcreStepSpec struct {
+	matcher    *pcre.Matcher
+	pattern    string
+	transforms []string
+	modifier   modifier.Modifier
+	rawBytes   bool
+	relative   bool
+	anchored   bool
+	negative   bool
+	dotPrefix  bool
+}
+
+func compilePCREStep(r *rule.ContentRule) (*pcreStepSpec, error) {
 	matcher, err := r.PCREParsed.Matcher()
 	if err != nil {
 		return nil, fmt.Errorf("compile pcre %q: %w", r.PCRE, err)
 	}
-	return func(c *matchContext) error {
-		buffer := c.GetBuffer(r.Modifier)
-		if (r.PCREParsed.RawBytes() || r.RawBytes) && c.PK != nil {
-			buffer = c.PK.Data()
-		}
-		buffer = applyBufferTransforms(buffer, r.Transforms, r.DotPrefix)
-		jumpPosition, hasJump := c.takeJumpCursor(r.Modifier)
-
-		if anchors, exists := c.GetPrevMatched(r.Modifier); r.PCREParsed.Relative() && exists {
-			if err := matchRelativePCRE(c, r, matcher, buffer, anchors); err != nil {
-				c.Reject()
-				return fmt.Errorf("match pcre %q: %w", r.PCRE, err)
-			}
-			return nil
-		}
-
-		var hits []data.Matched
-		var err error
-		if hasJump && r.PCREParsed.Anchored() {
-			hits, err = matcher.MatchAt(buffer, jumpPosition)
-		} else {
-			hits, err = matcher.Match(buffer)
-			if hasJump {
-				hits = slices.DeleteFunc(hits, func(hit data.Matched) bool { return hit.Pos < jumpPosition })
-			}
-		}
-		if err != nil {
-			c.Reject()
-			return fmt.Errorf("match pcre %q: %w", r.PCRE, err)
-		}
-		if c.Must(negIf(r.Negative, len(hits) > 0)) && !r.Negative {
-			c.SetPrevMatched(r.Modifier, hits)
-		}
-		return nil
+	var transforms []string
+	if len(r.Transforms) > 0 {
+		transforms = slices.Clone(r.Transforms)
+	}
+	return &pcreStepSpec{
+		matcher:    matcher,
+		pattern:    r.PCRE,
+		transforms: transforms,
+		modifier:   r.Modifier,
+		rawBytes:   r.PCREParsed.RawBytes() || r.RawBytes,
+		relative:   r.PCREParsed.Relative(),
+		anchored:   r.PCREParsed.Anchored(),
+		negative:   r.Negative,
+		dotPrefix:  r.DotPrefix,
 	}, nil
 }
 
-func matchRelativePCRE(c *matchContext, r *rule.ContentRule, matcher *pcre.Matcher, buffer []byte, anchors []data.Matched) error {
+func evalPCREMatch(c *matchContext, s *pcreStepSpec) error {
+	buffer := c.GetBuffer(s.modifier)
+	if s.rawBytes && c.PK != nil {
+		buffer = c.PK.Data()
+	}
+	buffer = applyBufferTransforms(buffer, s.transforms, s.dotPrefix)
+	jumpPosition, hasJump := c.takeJumpCursor(s.modifier)
+
+	if anchors, exists := c.GetPrevMatched(s.modifier); s.relative && exists {
+		if err := matchRelativePCRE(c, s.modifier, s.negative, s.matcher, buffer, anchors); err != nil {
+			c.Reject()
+			return fmt.Errorf("match pcre %q: %w", s.pattern, err)
+		}
+		return nil
+	}
+
+	var hits []data.Matched
+	var err error
+	if hasJump && s.anchored {
+		hits, err = s.matcher.MatchAt(buffer, jumpPosition)
+	} else {
+		hits, err = s.matcher.Match(buffer)
+		if hasJump {
+			hits = slices.DeleteFunc(hits, func(hit data.Matched) bool { return hit.Pos < jumpPosition })
+		}
+	}
+	if err != nil {
+		c.Reject()
+		return fmt.Errorf("match pcre %q: %w", s.pattern, err)
+	}
+	if c.Must(negIf(s.negative, len(hits) > 0)) && !s.negative {
+		c.SetPrevMatched(s.modifier, hits)
+	}
+	return nil
+}
+
+func newPCREMatch(r *rule.ContentRule) (matchHandler, error) {
+	spec, err := compilePCREStep(r)
+	if err != nil {
+		return nil, err
+	}
+	return func(c *matchContext) error {
+		return evalPCREMatch(c, spec)
+	}, nil
+}
+
+func matchRelativePCRE(c *matchContext, mdf modifier.Modifier, negative bool, matcher *pcre.Matcher, buffer []byte, anchors []data.Matched) error {
 	var hits, current []data.Matched
 	var evidence map[data.Matched]int
-	if r.Negative {
+	if negative {
 		hits, evidence = anchors[:0], c.prevEvidence
 	}
 	previousOffset := -1
@@ -82,7 +121,7 @@ func matchRelativePCRE(c *matchContext, r *rule.ContentRule, matcher *pcre.Match
 				return pcre.ErrResultLimit
 			}
 			previousOffset = offset
-			if !r.Negative {
+			if !negative {
 				for i := range current {
 					current[i].Pos += offset
 				}
@@ -93,7 +132,7 @@ func matchRelativePCRE(c *matchContext, r *rule.ContentRule, matcher *pcre.Match
 				}
 			}
 		}
-		if r.Negative {
+		if negative {
 			if len(current) == 0 {
 				hits = append(hits, anchor)
 			}
@@ -107,7 +146,7 @@ func matchRelativePCRE(c *matchContext, r *rule.ContentRule, matcher *pcre.Match
 	if !c.Must(len(hits) > 0) {
 		return nil
 	}
-	if !r.Negative && len(anchors) > 1 {
+	if !negative && len(anchors) > 1 {
 		slices.SortFunc(hits, func(a, b data.Matched) int {
 			if byEnd := cmp.Compare(a.End(), b.End()); byEnd != 0 {
 				return byEnd
@@ -116,6 +155,6 @@ func matchRelativePCRE(c *matchContext, r *rule.ContentRule, matcher *pcre.Match
 		})
 		hits = slices.Compact(hits)
 	}
-	c.setPrevMatchedWithEvidence(r.Modifier, hits, evidence)
+	c.setPrevMatchedWithEvidence(mdf, hits, evidence)
 	return nil
 }

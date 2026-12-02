@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/match"
@@ -24,18 +23,23 @@ type streamReqLit struct {
 }
 
 type CompiledRulePlan struct {
-	Index      uint64
-	Rule       *rule.Rule
-	Matcher    *match.Matcher
-	Flow       *rule.FlowRule
-	Tag        *rule.TagRule
-	Options    []rule.StateOption
-	Threshold  *rule.ThresholdingConfig
-	StreamSize []*rule.StateMetricRule
-	FlowAge    []*rule.StateMetricRule
-	FlowPkts   []*rule.StateMetricRule
-	FlowBytes  []*rule.StateMetricRule
-	NoAlert    bool
+	Index             uint64
+	Rule              *rule.Rule
+	Matcher           *match.Matcher
+	Flow              *rule.FlowRule
+	Tag               *rule.TagRule
+	Options           []rule.StateOption
+	Threshold         *rule.ThresholdingConfig
+	StreamSize        []*rule.StateMetricRule
+	FlowAge           []*rule.StateMetricRule
+	FlowPkts          []*rule.StateMetricRule
+	FlowBytes         []*rule.StateMetricRule
+	anchoredPrefix    *streamPrefixGuard
+	reqStreamLits     []streamReqLit
+	extraEvidenceLits []streamReqLit
+
+	streamOverlapBytes int32
+	NoAlert            bool
 
 	// Cached protocol/view classifications computed once at compile time so the
 	// hot inspection path does not repeatedly walk ContentRules.
@@ -51,109 +55,111 @@ type CompiledRulePlan struct {
 	hasAppLayerCheck   bool
 	hasContentOrDCERPC bool
 	pureLiteralStream  bool
-	anchoredPrefix     *streamPrefixGuard
-	reqStreamLits      []streamReqLit
 	acceptsPacket      bool
 	acceptsStream      bool
-
-	// matcherPool provides independent matchContexts. A Matcher serializes
-	// calls through its own mutex; pooling clones lets different flows evaluate
-	// the same rule concurrently.
-	matcherPool sync.Pool
 }
 
 func (p *CompiledRulePlan) streamOverlap() int {
-	maxLength := 0
-	if p.Rule == nil || p.Rule.ContentRuleConfig == nil {
-		return 0
-	}
-	for _, content := range p.Rule.ContentRuleConfig.ContentRules {
-		if len(content.Content) > maxLength {
-			maxLength = len(content.Content)
-		}
-	}
-	if maxLength > 0 {
-		return maxLength - 1
-	}
-	return 0
+	return int(p.streamOverlapBytes)
 }
 
 // CompileStatefulRule compiles a rule for the unified engine. It accepts every
 // stateless rule the matcher supports, stateful HTTP over TCP, and stateful
 // UDP/DNS over the UDP pseudo-flow.
 func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
-	matcher, err := match.CompileStatefulRule(r)
-	if err != nil {
+	plan := new(CompiledRulePlan)
+	if err := compileStatefulRuleInto(r, plan); err != nil {
 		return nil, err
 	}
-	plan := &CompiledRulePlan{Rule: r, Matcher: matcher}
-	if r.ContentRuleConfig != nil {
+	return plan, nil
+}
+
+func compileStatefulRuleInto(r *rule.Rule, plan *CompiledRulePlan) error {
+	matcher, err := match.CompileStatefulRule(r)
+	if err != nil {
+		return err
+	}
+	*plan = CompiledRulePlan{Rule: r, Matcher: matcher}
+	if r != nil && r.ContentRuleConfig != nil {
 		plan.Flow = r.ContentRuleConfig.Flow
 		plan.Tag = r.ContentRuleConfig.Tag
 		plan.Threshold = r.ContentRuleConfig.Thresholding
-	}
-	plan.Options = append([]rule.StateOption(nil), r.StateOptions...)
-	for _, option := range plan.Options {
-		if option.NoAlert || option.FlowBits != nil && option.FlowBits.Operation == rule.FlowBitsNoAlert {
-			plan.NoAlert = true
-		}
-		if option.Metric != nil {
-			switch option.Keyword {
-			case "stream_size":
-				plan.StreamSize = append(plan.StreamSize, option.Metric)
-			case "flow.age":
-				if strings.TrimSpace(option.Metric.Direction) != "" {
-					return nil, fmt.Errorf("flow.age does not accept a direction %q", option.Metric.Direction)
-				}
-				plan.FlowAge = append(plan.FlowAge, option.Metric)
-			case "flow.pkts":
-				if err := validateFlowMetricDirection(option.Keyword, option.Metric.Direction); err != nil {
-					return nil, err
-				}
-				plan.FlowPkts = append(plan.FlowPkts, option.Metric)
-			case "flow.bytes":
-				if err := validateFlowMetricDirection(option.Keyword, option.Metric.Direction); err != nil {
-					return nil, err
-				}
-				plan.FlowBytes = append(plan.FlowBytes, option.Metric)
-			default:
-				return nil, fmt.Errorf("state option %s is not executable", option.Keyword)
+		maxLen := 0
+		for _, content := range r.ContentRuleConfig.ContentRules {
+			if content != nil && len(content.Content) > maxLen {
+				maxLen = len(content.Content)
 			}
 		}
-		if option.XBits != nil {
-			if err := validateXBitsOption(option.XBits); err != nil {
-				return nil, err
-			}
-		}
-		if option.FlowInt != nil {
-			if err := validateFlowIntOption(option.FlowInt); err != nil {
-				return nil, err
-			}
+		if maxLen > 0 {
+			plan.streamOverlapBytes = int32(maxLen - 1)
 		}
 	}
-	if len(plan.StreamSize) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.StreamSize != nil {
+	if r != nil {
+		for _, option := range r.StateOptions {
+			if option.NoAlert || (option.FlowBits != nil && option.FlowBits.Operation == rule.FlowBitsNoAlert) {
+				plan.NoAlert = true
+			}
+			if option.Metric != nil {
+				switch option.Keyword {
+				case "stream_size":
+					plan.StreamSize = append(plan.StreamSize, option.Metric)
+				case "flow.age":
+					if strings.TrimSpace(option.Metric.Direction) != "" {
+						return fmt.Errorf("flow.age does not accept a direction %q", option.Metric.Direction)
+					}
+					plan.FlowAge = append(plan.FlowAge, option.Metric)
+				case "flow.pkts":
+					if err := validateFlowMetricDirection(option.Keyword, option.Metric.Direction); err != nil {
+						return err
+					}
+					plan.FlowPkts = append(plan.FlowPkts, option.Metric)
+				case "flow.bytes":
+					if err := validateFlowMetricDirection(option.Keyword, option.Metric.Direction); err != nil {
+						return err
+					}
+					plan.FlowBytes = append(plan.FlowBytes, option.Metric)
+				default:
+					return fmt.Errorf("state option %s is not executable", option.Keyword)
+				}
+			}
+			if option.XBits != nil {
+				if err := validateXBitsOption(option.XBits); err != nil {
+					return err
+				}
+			}
+			if option.FlowInt != nil {
+				if err := validateFlowIntOption(option.FlowInt); err != nil {
+					return err
+				}
+			}
+			if option.FlowBits != nil || option.FlowInt != nil || option.XBits != nil {
+				plan.Options = append(plan.Options, option)
+			}
+		}
+	}
+	if len(plan.StreamSize) == 0 && r != nil && r.ContentRuleConfig != nil && r.ContentRuleConfig.StreamSize != nil {
 		plan.StreamSize = append(plan.StreamSize, r.ContentRuleConfig.StreamSize)
 	}
-	if len(plan.FlowAge) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowAge != nil {
+	if len(plan.FlowAge) == 0 && r != nil && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowAge != nil {
 		if strings.TrimSpace(r.ContentRuleConfig.FlowAge.Direction) != "" {
-			return nil, fmt.Errorf("flow.age does not accept a direction %q", r.ContentRuleConfig.FlowAge.Direction)
+			return fmt.Errorf("flow.age does not accept a direction %q", r.ContentRuleConfig.FlowAge.Direction)
 		}
 		plan.FlowAge = append(plan.FlowAge, r.ContentRuleConfig.FlowAge)
 	}
-	if len(plan.FlowPkts) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowPkts != nil {
+	if len(plan.FlowPkts) == 0 && r != nil && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowPkts != nil {
 		if err := validateFlowMetricDirection("flow.pkts", r.ContentRuleConfig.FlowPkts.Direction); err != nil {
-			return nil, err
+			return err
 		}
 		plan.FlowPkts = append(plan.FlowPkts, r.ContentRuleConfig.FlowPkts)
 	}
-	if len(plan.FlowBytes) == 0 && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowBytes != nil {
+	if len(plan.FlowBytes) == 0 && r != nil && r.ContentRuleConfig != nil && r.ContentRuleConfig.FlowBytes != nil {
 		if err := validateFlowMetricDirection("flow.bytes", r.ContentRuleConfig.FlowBytes.Direction); err != nil {
-			return nil, err
+			return err
 		}
 		plan.FlowBytes = append(plan.FlowBytes, r.ContentRuleConfig.FlowBytes)
 	}
 	if err := plan.validateProtocolState(); err != nil {
-		return nil, err
+		return err
 	}
 	if r != nil {
 		isTCPProto := r.Protocol == "tcp" || r.Protocol == "tcp-pkt"
@@ -176,10 +182,7 @@ func CompileStatefulRule(r *rule.Rule) (*CompiledRulePlan, error) {
 	plan.acceptsPacket = plan.acceptsView(ViewNormalizedPacket)
 	plan.acceptsStream = plan.acceptsView(ViewStream)
 	classifyStreamGuards(r, plan)
-	plan.matcherPool.New = func() any {
-		return matcher.Clone()
-	}
-	return plan, nil
+	return nil
 }
 
 func isCaseOnlyPlanTransforms(transforms []string) bool {
@@ -267,6 +270,15 @@ func classifyStreamGuards(r *rule.Rule, plan *CompiledRulePlan) {
 		}
 	}
 	plan.pureLiteralStream = true
+	for _, cr := range rules {
+		if cr != nil && len(cr.Content) == 1 {
+			caseless := cr.Nocase || len(cr.Transforms) > 0
+			plan.extraEvidenceLits = append(plan.extraEvidenceLits, streamReqLit{
+				literal:  cr.Content,
+				caseless: caseless,
+			})
+		}
+	}
 }
 
 func validateFlowMetricDirection(keyword, dir string) error {
@@ -426,6 +438,9 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 		if p.Threshold != nil {
 			return fmt.Errorf("threshold for %s rules requires non-TCP flow state", protocol)
 		}
+		if p.NoAlert {
+			return fmt.Errorf("state option noalert for %s rules requires non-TCP flow state", protocol)
+		}
 		for _, option := range p.Options {
 			if option.FlowBits != nil || option.FlowInt != nil || option.XBits != nil || option.NoAlert {
 				return fmt.Errorf("state option %s for %s rules requires non-TCP flow state", option.Keyword, protocol)
@@ -438,7 +453,7 @@ func (p *CompiledRulePlan) validateProtocolState() error {
 // stateless reports whether the plan can run without a flowRuntime. Direct
 // MatchPacket/MatchStream calls and packet-view inspection use this gate.
 func (p *CompiledRulePlan) stateless() bool {
-	if p.Threshold != nil || len(p.StreamSize) > 0 || len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 || p.Tag != nil {
+	if p.NoAlert || p.Threshold != nil || len(p.StreamSize) > 0 || len(p.FlowAge) > 0 || len(p.FlowPkts) > 0 || len(p.FlowBytes) > 0 || p.Tag != nil {
 		return false
 	}
 	if p.Flow != nil {
@@ -452,19 +467,4 @@ func (p *CompiledRulePlan) stateless() bool {
 		}
 	}
 	return true
-}
-
-func (p *CompiledRulePlan) acquireMatcher() *match.Matcher {
-	if pooled, ok := p.matcherPool.Get().(*match.Matcher); ok && pooled != nil {
-		return pooled
-	}
-	return p.Matcher.Clone()
-}
-
-func (p *CompiledRulePlan) releaseMatcher(matcher *match.Matcher) {
-	if matcher == nil {
-		return
-	}
-	matcher.Reset()
-	p.matcherPool.Put(matcher)
 }

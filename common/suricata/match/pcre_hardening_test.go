@@ -80,3 +80,24 @@ func TestNewPCREMatchPreservesLimitError(t *testing.T) {
 		t.Fatal("PCRE execution error must reject the match context")
 	}
 }
+
+func TestSharedMatcherConcurrentEvaluation(t *testing.T) {
+	matcher := compileTestRule(t, `alert tcp-pkt any any -> any any (content:"alpha"; offset:0; depth:12; content:"omega"; distance:1; within:16; pcre:"/alpha.*omega/"; sid:2;)`)
+	hitPkt := buildTCPPacket(t, []byte("alpha-mid-omega"))
+	missPkt := buildTCPPacket(t, []byte("alpha-mid-wrong"))
+	for worker := 0; worker < 8; worker++ {
+		t.Run(strconv.Itoa(worker), func(t *testing.T) {
+			t.Parallel()
+			for i := 0; i < 64; i++ {
+				matched, err := matcher.MatchPackageWithError(hitPkt)
+				if err != nil || !matched {
+					t.Fatalf("shared hit match=(%v, %v), want (true, nil)", matched, err)
+				}
+				matched, err = matcher.MatchPackageWithError(missPkt)
+				if err != nil || matched {
+					t.Fatalf("shared miss match=(%v, %v), want (false, nil)", matched, err)
+				}
+			}
+		})
+	}
+}

@@ -100,12 +100,18 @@ func dcerpcMatcher(c *matchContext) error {
 		return nil
 	}
 	cfg := c.Rule.ContentRuleConfig.DCERPCConfig
-	usesStub := false
-	for _, cr := range c.Rule.ContentRuleConfig.ContentRules {
-		if cr != nil && cr.Modifier == modifier.DCERPCStubData {
-			usesStub = true
-			break
+	var usesStub, skipBindOnly bool
+	if c.prog != nil {
+		usesStub = c.prog.dcerpcUsesStub
+		skipBindOnly = c.prog.dcerpcSkipBindOnly
+	} else {
+		for _, cr := range c.Rule.ContentRuleConfig.ContentRules {
+			if cr != nil && cr.Modifier == modifier.DCERPCStubData {
+				usesStub = true
+				break
+			}
 		}
+		skipBindOnly = (c.Rule.Protocol == "smb" || c.Rule.Protocol == "dcerpc") && len(c.Rule.ContentRuleConfig.ContentRules) == 0
 	}
 	if cfg == nil && !usesStub {
 		return nil
@@ -119,7 +125,6 @@ func dcerpcMatcher(c *matchContext) error {
 
 	wantsOpnum := cfg != nil && len(cfg.Opnum) > 0
 	wantsIface := cfg != nil && cfg.IfaceUUID != ""
-	skipBindOnly := (c.Rule.Protocol == "smb" || c.Rule.Protocol == "dcerpc") && len(c.Rule.ContentRuleConfig.ContentRules) == 0
 
 	var matchedStubs [][]byte
 	matchedAny := false
