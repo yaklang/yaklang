@@ -1,6 +1,7 @@
 package sfanalysis
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -150,4 +151,34 @@ alert $call for { title: "Runtime.exec" }
 
 func TestBuiltinStructRules_VerifyFilesystem(t *testing.T) {
 	RunBuiltinRuleVerify(t, BuiltinVerifyFilter{Struct: true})
+}
+
+func TestVerifySeverityMinimums(t *testing.T) {
+	for _, tc := range []struct{ key, level string }{
+		{"alert_critical", "critical"},
+		{"alert_medium", "middle"},
+		{"alertMid", "middle"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, n := range []int{1, 2} {
+				rule := &schema.SyntaxFlowRule{Content: fmt.Sprintf(`desc(
+language: yaklang, %s: %d,
+'file://test.yak': <<<POS
+a=1
+POS
+'safefile://safe.yak': <<<NEG
+b=1
+NEG
+)
+a as $hit; alert $hit for { level: "%s" }
+`, tc.key, n, tc.level)}
+				err := EvaluateVerifyFilesystemWithRule(rule, WithStrictEmbeddedVerify())
+				if n == 1 {
+					require.NoError(t, err)
+				} else {
+					require.Error(t, err)
+				}
+			}
+		})
+	}
 }
