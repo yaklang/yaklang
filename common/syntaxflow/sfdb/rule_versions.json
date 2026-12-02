@@ -3440,8 +3440,8 @@
   {
     "rule_id": "30bb70aa-8f37-4fff-a979-db2a84bf63af",
     "rule_name": "结构匹配：检测JPA LIKE参数未转义",
-    "hash": "0f60e54eec145e58071c2baf33df95b96319f8e0ecb365e936c199d515dd16aa",
-    "version": "20261109.0001"
+    "hash": "e15bb5f5c455c81c782fd49f8db0ff59be72e54dc6c7243738f108e2e1999b66",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "3a4639ca-bf48-4e16-a6a3-8ca3d0d1c4cf",
@@ -3482,8 +3482,8 @@
   {
     "rule_id": "53917c3a-c468-4090-ac9d-dcf87a706769",
     "rule_name": "结构匹配：检测JPA动态ORDER BY排序属性注入",
-    "hash": "8afee3a441d40693684d5fe8dd25f651049b1bc08a6a8c62a492f88f5a2a87e0",
-    "version": "20261109.0001"
+    "hash": "c45559e3301c8e9c2f66ffffe392b40496860fd3f6f6cee628ab0200f22f29fd",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "5866ab9f-d92f-43a3-af8c-9b775514f0f1",
@@ -3812,8 +3812,8 @@
   {
     "rule_id": "struct-java-md5",
     "rule_name": "结构匹配：Java MD5 MessageDigest",
-    "hash": "8d0c0cf41c40cc4c26fff12ae237c1e7ac306daced99417da735c2bcf016a043",
-    "version": "20261109.0001"
+    "hash": "e773b6231e9849e183e5ae8b1ec6f3a65feb4e3a846471c46a883c42bb099770",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-runtime-exec",
@@ -4586,20 +4586,20 @@
   {
     "rule_id": "struct-java-aes-cbc-pkcs5",
     "rule_name": "结构匹配：Java AES CBC PKCS5Padding",
-    "hash": "338738671b451bd0975644052741c8794ab509b6245e88e4d0e794c2d91dc60c",
-    "version": "20261109.0001"
+    "hash": "d24920e842ca0ad9f821ff5b6fd0998c21b2a7a4a7247872496ed2c2fe596640",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-aes-ecb",
     "rule_name": "结构匹配：Java AES/ECB 模式",
-    "hash": "f9f7b04e9ee696e8b33212c7c51148aa3352b211bbda5d36671e3ff2edb5d000",
-    "version": "20261109.0001"
+    "hash": "5d6d4a25d3c1b0ccf41f53a755f55b79aa0b272e56fd508b5053170fad931dab",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-blowfish-cipher",
     "rule_name": "结构匹配：Java Blowfish 加密",
-    "hash": "c5d52b7f7dcf610d0a0c18b22808535cace852ac08119e2951cc9d1279879e41",
-    "version": "20261109.0001"
+    "hash": "c2919569bfdbd4b4ddaeb1a7c38a0d000c15be9dc5f3c28c39191c2eb66a1d71",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-defaulthttpclient",
@@ -4610,14 +4610,14 @@
   {
     "rule_id": "struct-java-des-cipher",
     "rule_name": "结构匹配：Java DES 加密算法",
-    "hash": "524fc10d80b2cb25f61643664d78d956846aaa16638a3dbba3ad4a693d6af0e0",
-    "version": "20261109.0001"
+    "hash": "44bdd282e5450154c3f8157195421d9021d6040b111b33e63bc3ce727f1d16e7",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-desede-cipher",
     "rule_name": "结构匹配：Java 3DES 加密",
-    "hash": "3713ec08e7916b410f26ac58d82606363902e0d4bb1c86662b5da2807f94559d",
-    "version": "20261109.0001"
+    "hash": "63c0a7ccd6d25e411771936ac2a366353f3b4b9b4066bb5ab12a882a1492db8a",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-digestutils-md5",
@@ -4694,20 +4694,20 @@
   {
     "rule_id": "struct-java-rc2-cipher",
     "rule_name": "结构匹配：Java RC2 加密",
-    "hash": "ac256910002256e816daca5dc6aec4bc0bacdd4fd49b29ca847dd8b0c3549a00",
-    "version": "20261109.0001"
+    "hash": "07e8f2fe04fcb8263a39848af5ed59a4937a7182c797e6a8c86866c12eb22d02",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-rc4-cipher",
     "rule_name": "结构匹配：Java RC4/ARCFOUR 加密",
-    "hash": "7f2281fe2ec3c0aa9040280ed5167c7f63691785ceb5a36656d67ea9663d9e16",
-    "version": "20261109.0001"
+    "hash": "eb9e865e4d599570cec0edec28abec9d8f4b10616bb9733db878484cbaf4d460",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-rsa-pkcs1",
     "rule_name": "结构匹配：Java RSA PKCS1Padding",
-    "hash": "82818e20cf74d764ef67c24d7d566d8a51f9e9de96c8002ce0919f78c0be4940",
-    "version": "20261109.0001"
+    "hash": "ccfa19699bf2677689208f6fc946cd5803725b476af00df0fb65b2f16bcb1568",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-script-engine-eval",
@@ -4724,8 +4724,8 @@
   {
     "rule_id": "struct-java-sha1",
     "rule_name": "结构匹配：Java SHA-1 消息摘要",
-    "hash": "a76dcc2e62c12e60d3e207cedde5e19115bb3fe7a28c9df82be39902406e398c",
-    "version": "20261109.0001"
+    "hash": "9882c5bcdc6c5c0b31838409c05a5d2b92c4571c1c9ad363b4fdd2144b4c45b1",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-snakeyaml-load",
@@ -4748,8 +4748,8 @@
   {
     "rule_id": "struct-java-trust-all-hosts",
     "rule_name": "结构匹配：Java setTrustAllHosts true",
-    "hash": "d91ddd751146f4209983bad54f58a6cc16cbbd8084a6c0c5e7a8e5e7a6606c3b",
-    "version": "20261109.0001"
+    "hash": "f62e0f3b3120f10271ce090839827a4b3908656f054af1b153c52a21c3dd8551",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "struct-java-util-random",
