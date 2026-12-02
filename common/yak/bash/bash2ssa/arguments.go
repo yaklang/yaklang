@@ -179,7 +179,7 @@ func (ab *astBuilder) words(words []*syntax.Word) ([]ssa.Value, bool) {
 				if v == nil {
 					v = ab.EmitUndefined("word")
 				}
-				if ab.appendKnownFields(v, &fields) {
+				if ab.appendKnownFields(part, v, &fields) {
 					continue
 				}
 				switch p := part.(type) {
@@ -228,7 +228,7 @@ func bareExpansion(w *syntax.Word) (syntax.WordPart, bool) {
 
 // appendKnownFields statically splits an expansion whose value is already a
 // constant. It reports whether the value was consumed.
-func (ab *astBuilder) appendKnownFields(v ssa.Value, fields *[]ssa.Value) bool {
+func (ab *astBuilder) appendKnownFields(part syntax.WordPart, v ssa.Value, fields *[]ssa.Value) bool {
 	c, ok := ssa.ToConstInst(v)
 	if !ok || !c.IsString() {
 		return false
@@ -238,7 +238,14 @@ func (ab *astBuilder) appendKnownFields(v ssa.Value, fields *[]ssa.Value) bool {
 	if !ok || sep.String() != " \t\n" || strings.ContainsAny(c.String(), "*?[") {
 		return false
 	}
-	for _, s := range strings.FieldsFunc(c.String(), func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }) {
+	words := strings.FieldsFunc(c.String(), func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' })
+	if len(words) != 1 || words[0] != c.String() {
+		// Keep the split at the expansion site for rule queries while passing
+		// the concrete field values to the command.
+		defer ab.setRange(part)()
+		ab.markUnquotedSplit(part, v)
+	}
+	for _, s := range words {
 		*fields = append(*fields, ab.EmitConstInst(s))
 	}
 	return true
