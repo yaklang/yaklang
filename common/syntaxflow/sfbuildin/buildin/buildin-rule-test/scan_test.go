@@ -19,9 +19,16 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
+
+func TestBuiltinRulePackageHash(t *testing.T) {
+	digest, err := filesys.CreateLocalFSHash("..", filesys.WithIncludeExts(".sf"))
+	require.NoError(t, err)
+	require.Equal(t, consts.ExistedSyntaxFlowEmbedFSHash, digest)
+}
 
 func TestTomcatFalsePositiveRuleFixes(t *testing.T) {
 	files := []string{
