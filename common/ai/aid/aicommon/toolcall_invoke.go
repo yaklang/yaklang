@@ -537,7 +537,7 @@ func (a *ToolCaller) invoke(
 		if memory := config.MemoryTriage; memory != nil && memory.GetSessionID() != "noop" {
 			runtimeCfg.MemoryNamespace = memory.GetSessionID()
 		}
-		runtimeCfg.DisableBuiltinSyntaxFlowRules = config.DisableBuiltinSyntaxFlowRules
+		runtimeCfg.DisableBuiltinSyntaxFlowRules = config.GetDisableBuiltinSyntaxFlowRules()
 	}
 	setRiskSelectionScope := func(task AIStatefulTask) {
 		if required, ids := AttachedRiskSelectionScope(task); required {
