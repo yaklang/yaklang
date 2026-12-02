@@ -1,19 +1,18 @@
 package syntaxflow_scan
 
 import (
-	"sort"
-
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// WithAllLanguages compiles every supported language once over the same source
-// tree. Source rules still inspect the tree once; struct/SSA rules then run on
-// the program of their own language.
-var WithAllLanguages = ssaconfig.SetOption("syntaxflow-scan/allLanguages", func(c *Config, enabled bool) {
-	c.allLanguages = enabled
+// WithAllLanguages compiles every registered frontend of a kind once over the
+// same source tree. Source rules still inspect the tree once; struct/SSA rules
+// then run on the program of their own language. An empty kind keeps the
+// historical single-language run.
+var WithAllLanguages = ssaconfig.SetOption("syntaxflow-scan/allLanguages", func(c *Config, kind ssaapi.LanguageKind) {
+	c.allLanguages = kind
 })
 
 // projectLanguageConfigs returns one compile config per registered SSA
@@ -24,19 +23,14 @@ func projectLanguageConfigs(cfg *ssaconfig.Config) ([]*ssaconfig.Config, error) 
 	if err != nil {
 		return nil, err
 	}
-	languages := make([]ssaconfig.Language, 0, len(ssaapi.LanguageBuilderCreater))
-	for language := range ssaapi.LanguageBuilderCreater {
-		languages = append(languages, language)
-	}
-	sort.Slice(languages, func(i, j int) bool { return languages[i] < languages[j] })
-
-	configs := make([]*ssaconfig.Config, 0, len(languages))
-	for _, language := range languages {
+	frontends := ssaapi.LanguageFrontends(ssaapi.LanguageKindSource)
+	configs := make([]*ssaconfig.Config, 0, len(frontends))
+	for _, frontend := range frontends {
+		language := frontend.Language
 		child, err := ssaconfig.NewCLIScanConfig(
 			ssaconfig.WithJsonRawConfig(raw),
 			copyExtraInfoOption(cfg),
 			ssaconfig.WithProjectLanguage(language),
-			ssaconfig.WithFrontendKind(ssaconfig.FrontendKindSource),
 			ssaconfig.WithSetProgramName(cfg.GetProgramName()+"-"+string(language)),
 			// A broken file must not abort its siblings, even when the input
 			// JSON requested strict compilation for a single-language run.

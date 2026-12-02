@@ -24,28 +24,35 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
-	ssaconfig.Yak:    yak2ssa.CreateBuilder,
-	ssaconfig.PHP:    php2ssa.CreateBuilder,
-	ssaconfig.JAVA:   java2ssa.CreateBuilder,
-	ssaconfig.GO:     go2ssa.CreateBuilder,
-	ssaconfig.C:      c2ssa.CreateBuilder,
-	ssaconfig.CPP:    cpp2ssa.CreateBuilder,
-	ssaconfig.TS:     ts2ssa.CreateBuilder,
-	ssaconfig.PYTHON: python2ssa.CreateBuilder,
-	ssaconfig.CSHARP: csharp2ssa.CreateBuilder,
-	ssaconfig.BASH:   bash2ssa.CreateBuilder,
-	ssaconfig.LUA:    lua2ssa.CreateBuilder,
-	ssaconfig.RUST:   rust2ssa.CreateBuilder,
-	ssaconfig.KOTLIN: kotlin2ssa.CreateBuilder,
-	ssaconfig.SCALA:  scala2ssa.CreateBuilder,
+// LanguageBuilderCreater lists the frontends of every language. Each language
+// has one source entry here; ssa_compile appends the binary form of the
+// languages it can lift or decompile.
+var LanguageBuilderCreater = map[ssaconfig.Language][]LanguageBuilder{
+	ssaconfig.Yak:    {{Kind: LanguageKindSource, Builder: yak2ssa.CreateBuilder}},
+	ssaconfig.PHP:    {{Kind: LanguageKindSource, Builder: php2ssa.CreateBuilder}},
+	ssaconfig.JAVA:   {{Kind: LanguageKindSource, Builder: java2ssa.CreateBuilder}},
+	ssaconfig.GO:     {{Kind: LanguageKindSource, Builder: go2ssa.CreateBuilder}},
+	ssaconfig.C:      {{Kind: LanguageKindSource, Builder: c2ssa.CreateBuilder}},
+	ssaconfig.CPP:    {{Kind: LanguageKindSource, Builder: cpp2ssa.CreateBuilder}},
+	ssaconfig.TS:     {{Kind: LanguageKindSource, Builder: ts2ssa.CreateBuilder}},
+	ssaconfig.PYTHON: {{Kind: LanguageKindSource, Builder: python2ssa.CreateBuilder}},
+	ssaconfig.CSHARP: {{Kind: LanguageKindSource, Builder: csharp2ssa.CreateBuilder}},
+	ssaconfig.BASH:   {{Kind: LanguageKindSource, Builder: bash2ssa.CreateBuilder}},
+	ssaconfig.LUA:    {{Kind: LanguageKindSource, Builder: lua2ssa.CreateBuilder}},
+	ssaconfig.RUST:   {{Kind: LanguageKindSource, Builder: rust2ssa.CreateBuilder}},
+	ssaconfig.KOTLIN: {{Kind: LanguageKindSource, Builder: kotlin2ssa.CreateBuilder}},
+	ssaconfig.SCALA:  {{Kind: LanguageKindSource, Builder: scala2ssa.CreateBuilder}},
 }
 
-// BuilderCreatorFor returns the frontend factory for a language. Aliases are
-// resolved first, so js and ts both select the typescript builder.
+// BuilderCreatorFor returns the source frontend factory for a language. Aliases
+// are resolved first, so js and ts both select the typescript builder.
 func BuilderCreatorFor(language ssaconfig.Language) (ssa.CreateBuilder, bool) {
-	create, ok := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
-	return create, ok
+	for _, frontend := range LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)] {
+		if frontend.Kind == LanguageKindSource && frontend.Builder != nil {
+			return frontend.Builder, true
+		}
+	}
+	return nil, false
 }
 
 // ArchiveCodeSourceOpener opens a code source that is itself an archive.

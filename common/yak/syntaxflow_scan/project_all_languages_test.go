@@ -67,7 +67,7 @@ func TestScanProjectAllLanguagesCompilesEachLanguage(t *testing.T) {
 		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
 		ssaconfig.WithCodeSourceLocalFile(materializeMixedFS(t)),
 		ssaconfig.WithSetProgramName(name),
-		syntaxflow_scan.WithAllLanguages(true),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindSource),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
 	)
 	require.NoError(t, err)
@@ -127,7 +127,7 @@ alert $hit`
 		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
 		ssaconfig.WithCodeSourceLocalFile(materializeMixedFS(t)),
 		ssaconfig.WithSetProgramName("report-"+uuid.NewString()),
-		syntaxflow_scan.WithAllLanguages(true),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindSource),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SourceMode, syntaxflow_scan.SSAMode),
 		ssaconfig.WithRuleInput(&ypb.SyntaxFlowRuleInput{Content: fmt.Sprintf("desc(mode: \"ssa\", language: golang, title: \"go const\")\n%s", body)}),
 		ssaconfig.WithRuleInput(&ypb.SyntaxFlowRuleInput{Content: fmt.Sprintf("desc(mode: \"ssa\", language: java, title: \"java const\")\n%s", body)}),
@@ -209,7 +209,7 @@ func TestScanProjectAllLanguagesKeepsGoodFilesAfterParseError(t *testing.T) {
 		ssaconfig.WithCodeSourceLocalFile(dir),
 		ssaconfig.WithSetProgramName("broken-"+uuid.NewString()),
 		ssaconfig.WithCompileStrictMode(true),
-		syntaxflow_scan.WithAllLanguages(true),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindSource),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
 		ssaconfig.WithRuleInputRaw(`desc(mode: "ssa", language: golang, title: "broken sibling")
 * as $value
@@ -258,7 +258,7 @@ func TestScanProjectAllLanguagesContinuesAfterLanguageFailure(t *testing.T) {
 		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
 		ssaconfig.WithCodeSourceLocalFile(materializeMixedFS(t)),
 		ssaconfig.WithSetProgramName("failure-"+uuid.NewString()),
-		syntaxflow_scan.WithAllLanguages(true),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindSource),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
 		ssaconfig.WithRuleInputRaw(`desc(mode: "ssa", language: python, title: "python survives")
 * as $value
@@ -295,9 +295,9 @@ func TestScanProjectExplicitLanguageWinsOverDetection(t *testing.T) {
 }
 
 func TestAllLanguagesRejectsExplicitLanguageAndExistingProgram(t *testing.T) {
-	_, err := syntaxflow_scan.ScanProject(context.Background(), syntaxflow_scan.WithAllLanguages(true), ssaconfig.WithProjectLanguage(ssaconfig.JAVA))
+	_, err := syntaxflow_scan.ScanProject(context.Background(), syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindSource), ssaconfig.WithProjectLanguage(ssaconfig.JAVA))
 	require.ErrorContains(t, err, "mutually exclusive")
-	_, err = syntaxflow_scan.ScanProject(context.Background(), syntaxflow_scan.WithAllLanguages(true), ssaconfig.WithSetProgramName("existing"))
+	_, err = syntaxflow_scan.ScanProject(context.Background(), syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindSource), ssaconfig.WithSetProgramName("existing"))
 	require.ErrorContains(t, err, "source target")
 }
 
@@ -307,8 +307,8 @@ func TestAllLanguagesRejectsExplicitLanguageAndExistingProgram(t *testing.T) {
 func TestAllLanguagesIsExportedToYak(t *testing.T) {
 	exported, ok := syntaxflow_scan.Exports["withAllLanguages"]
 	require.True(t, ok, "syntaxflow.withAllLanguages must be exported to yak scripts")
-	option, ok := exported.(func(bool) ssaconfig.Option)
-	require.True(t, ok, "export must accept one bool and return a scan option")
+	option, ok := exported.(func(ssaapi.LanguageKind) ssaconfig.Option)
+	require.True(t, ok, "export must accept one language kind and return a scan option")
 	require.NotNil(t, option)
 }
 

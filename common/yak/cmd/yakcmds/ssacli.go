@@ -1449,8 +1449,7 @@ var ssaCodeScan = &cli.Command{
 code-scan is scan-only: both --target and --program run source, struct, and ssa.
 --target inspects live local files, compiles (struct at compile time), reloads IR, then SSA.
 --program does not compile: source from IrSource, struct inside one application/library, then SSA.
-Exports structured report (sarif/irify).
-Frontends default to source languages only; --all-binary adds native executables and jar/war/ear archives.`,
+Exports structured report (sarif/irify).`,
 	Flags: []cli.Flag{
 		// Input {{{
 		// config file (when specified, use config-scan mode)
@@ -1475,12 +1474,7 @@ Frontends default to source languages only; --all-binary adds native executables
 		},
 		cli.BoolFlag{
 			Name:  "all-language",
-			Usage: "compile every supported source language once and scan each program; mutually exclusive with --language/-l",
-		},
-		cli.BoolFlag{
-			Name: "all-binary",
-			Usage: "compile every binary input once and scan each program: native executables via reify and jar/war/ear " +
-				"archives via Java decompile; adds the binary frontend to the source run and can be combined with --all-language",
+			Usage: "compile every supported language once and scan each program; mutually exclusive with --language/-l",
 		},
 
 		cli.BoolFlag{
@@ -1586,18 +1580,6 @@ Frontends default to source languages only; --all-binary adds native executables
 		if c.Bool("all-language") && c.IsSet("language") {
 			return utils.Error("--all-language and --language/-l are mutually exclusive")
 		}
-		if c.Bool("all-binary") {
-			// A binary program is built from an input file or a tree; an existing
-			// program name has nothing to lift or decompile.
-			if c.String("target") == "" && c.String("config") == "" {
-				return utils.Error("--all-binary requires --target or --config with a code source")
-			}
-			if c.String("target") != "" {
-				if !utils.IsFile(c.String("target")) && !utils.IsDir(c.String("target")) {
-					return utils.Errorf("--all-binary target not found: %v", c.String("target"))
-				}
-			}
-		}
 		defer func() {
 			log.Infof("code scan done")
 			if err := recover(); err != nil {
@@ -1663,12 +1645,9 @@ Frontends default to source languages only; --all-binary adds native executables
 		}
 		// Ensure the file is closed after we're done
 		defer config.DeferFunc()
-		if c.Bool("all-binary") && strings.TrimSpace(config.GetCodeSourceLocalFileOrURL()) == "" {
-			return utils.Error("--all-binary requires --target or --config with a code source")
-		}
 		logCompileStageMessage("code-scan", config)
-		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q all-language=%v all-binary=%v",
-			useConfigMode, config.Format, config.GetOutputFile(), c.Bool("all-language"), c.Bool("all-binary"),
+		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q",
+			useConfigMode, config.Format, config.GetOutputFile(),
 		)
 
 		log.Infof("================= get or parse rule ================")
@@ -1722,8 +1701,11 @@ Frontends default to source languages only; --all-binary adds native executables
 			modes = []string{syntaxflow_scan.SourceMode, syntaxflow_scan.StructMode, syntaxflow_scan.SSAMode}
 		}
 		scanOpt = append(scanOpt, syntaxflow_scan.WithMode(modes...))
-		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(c.Bool("all-language")))
-		scanOpt = append(scanOpt, syntaxflow_scan.WithAllBinary(c.Bool("all-binary")))
+		allLanguageKind := ssaapi.LanguageKind("")
+		if c.Bool("all-language") {
+			allLanguageKind = ssaapi.LanguageKindSource
+		}
+		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(allLanguageKind))
 
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
@@ -1851,11 +1833,6 @@ Frontends default to source languages only; --all-binary adds native executables
 			log.Infof("[code-scan] stage %s (%s) status=%s duration_ms=%d rules=%d risks=%d",
 				outcome.Stage.DisplayName(), outcome.Stage, outcome.Status,
 				outcome.DurationMs, outcome.RuleCount, outcome.RiskCount)
-		}
-		// FrontendPrograms reports which program came from which kind, so a
-		// mixed source/binary run stays traceable without reading the database.
-		for kind, names := range projectResult.FrontendPrograms {
-			log.Infof("[code-scan] frontend kind=%s programs=%v", kind, names)
 		}
 		return nil
 	},
