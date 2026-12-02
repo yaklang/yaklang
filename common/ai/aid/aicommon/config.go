@@ -387,6 +387,7 @@ type Config struct {
 	DisableIntervalReview             bool          // Disable interval review during tool execution (default: false, meaning enabled)
 	IntervalReviewDuration            time.Duration // Duration between reviews (default 60s)
 	ToolCallIntervalReviewExtraPrompt string        // Extra prompt injected into tool-call interval review
+	syntaxFlowRulesMu                 sync.RWMutex
 	// DisableBuiltinSyntaxFlowRules is the master command-security switch.
 	// When true, neither built-in nor custom rules run. When false, all built-in
 	// rules run and custom rows participate only when individually enabled.
@@ -1969,16 +1970,23 @@ func (c *Config) IsToolUseDisabled() bool {
 	return c.DisableToolUse
 }
 
+// GetDisableBuiltinSyntaxFlowRules reads the current switch while a session hotpatch may update it.
+func (c *Config) GetDisableBuiltinSyntaxFlowRules() bool {
+	if c == nil {
+		return true
+	}
+	c.syntaxFlowRulesMu.RLock()
+	defer c.syntaxFlowRulesMu.RUnlock()
+	return c.DisableBuiltinSyntaxFlowRules
+}
+
 // WithDisableBuiltinSyntaxFlowRules is the master command-security switch.
 // Disabling it skips built-in and custom Bash rules for this session.
 func WithDisableBuiltinSyntaxFlowRules(disable bool) ConfigOption {
 	return func(c *Config) error {
-		if c.m == nil {
-			c.m = &sync.Mutex{}
-		}
-		c.m.Lock()
+		c.syntaxFlowRulesMu.Lock()
 		c.DisableBuiltinSyntaxFlowRules = disable
-		c.m.Unlock()
+		c.syntaxFlowRulesMu.Unlock()
 		return nil
 	}
 }
@@ -4591,7 +4599,7 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	if i.AIWorkSpaceID > 0 {
 		opts = append(opts, WithAIWorkSpaceID(i.AIWorkSpaceID))
 	}
-	opts = append(opts, WithDisableBuiltinSyntaxFlowRules(i.DisableBuiltinSyntaxFlowRules))
+	opts = append(opts, WithDisableBuiltinSyntaxFlowRules(i.GetDisableBuiltinSyntaxFlowRules()))
 
 	// Keep the policy with the shared manager: NewConfig applies this flag
 	// to the manager, so a child default must not reopen parent MCP access.

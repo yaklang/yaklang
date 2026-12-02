@@ -49,3 +49,25 @@ func TestSecurityRuleGate(t *testing.T) {
 		require.Nil(t, decision)
 	})
 }
+
+func TestToolRuleGateConcurrentHotpatch(t *testing.T) {
+	cfg := &aicommon.Config{}
+	start := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for i := 0; i < 256; i++ {
+			gate := toolCallRuleGate(cfg)
+			if gate != nil && gate(context.Background(), "unrelated", nil) != nil {
+				t.Error("rule gate returned a decision for an unrelated tool")
+			}
+		}
+	}()
+	close(start)
+	for i := 0; i < 256; i++ {
+		require.NoError(t, aicommon.WithDisableBuiltinSyntaxFlowRules(i%2 == 0)(cfg))
+	}
+	<-done
+	require.NotNil(t, toolCallRuleGate(cfg))
+}
