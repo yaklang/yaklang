@@ -128,11 +128,13 @@ func subForgeSchema(name, description, cli string) (*mcp.Tool, error) {
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		return nil, err
 	}
+	// Use an absolute synthetic URI so AddResource and $ref resolution do not depend on os.Getwd().
+	const schemaURI = "https://yaklang.local/sub-forge.json"
 	compiler := jsonschema.NewCompiler()
-	if err := compiler.AddResource("sub-forge.json", schema); err != nil {
+	if err := compiler.AddResource(schemaURI, schema); err != nil {
 		return nil, err
 	}
-	compiled, err := compiler.Compile("sub-forge.json")
+	compiled, err := compiler.Compile(schemaURI)
 	if err != nil {
 		return nil, fmt.Errorf("invalid tool schema: %w", err)
 	}

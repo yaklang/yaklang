@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,4 +77,36 @@ func TestCoordinatorEditActionsIgnoreExtraFields(t *testing.T) {
 		f.invoke("modify_report", map[string]any{"document": "覆盖", "document_patch": "patch", "extra": true}, true)
 		require.Equal(t, before, f.c.Snapshot(), "extras must not bypass mutually exclusive edits")
 	})
+}
+
+func TestCoordinatorPlanActionsValidateInSpacedWorkingDir(t *testing.T) {
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	spacedDir := filepath.Join(t.TempDir(), "AI Senso")
+	require.NoError(t, os.MkdirAll(spacedDir, 0755))
+	require.NoError(t, os.Chdir(spacedDir))
+	t.Cleanup(func() {
+		_ = os.Chdir(origWD)
+	})
+
+	f := newActionFixture(t, false)
+	for name, params := range map[string]map[string]any{
+		"create_plan": {
+			"plan": map[string]any{
+				"name":  "检查",
+				"goal":  "验收",
+				"tasks": []any{map[string]any{"name": "核对", "goal": "保存证据", "identifier": "check"}},
+			},
+			"plan_document": "文档",
+		},
+		"modify_plan": {
+			"document": "修订文档",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, err := f.loop.GetActionHandler(name)
+			require.NoError(t, err)
+			require.NoError(t, h.ActionVerifier(f.loop, actionForTest(t, name, params)))
+		})
+	}
 }
