@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // ToolCallRuleGate inspects an explicit tool call before review and execution.
@@ -26,7 +27,10 @@ func (t *ToolCaller) applyToolCallRuleGate(tool *aitool.Tool, params aitool.Invo
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			log.Warnf("tool rule gate panicked for tool[%v]: %v", tool.Name, recovered)
-			decision = nil
+			decision = &BashRuleVerdict{
+				Action:          schema.SFR_ACTION_DENY,
+				RuleDescription: "security rule evaluation failed",
+			}
 		}
 	}()
 	return t.ruleGate(t.ctx, tool.Name, params)
