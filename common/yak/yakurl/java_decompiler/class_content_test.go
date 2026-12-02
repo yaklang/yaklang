@@ -154,6 +154,30 @@ func randomJavaDecSample(paths []string, n int) []string {
 	return out
 }
 
+func TestExportsWithTheSameBasenameRemainIndependent(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	action := NewJavaDecompilerAction()
+	export := func(label string) *ypb.YakURLResource {
+		t.Helper()
+		root := filepath.Join(t.TempDir(), "app")
+		require.NoError(t, os.Mkdir(root, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "label.txt"), []byte(label), 0600))
+		response, err := action.Get(newJavaDecTestURL(t, "/export", &ypb.KVPair{Key: "jar", Value: root}))
+		require.NoError(t, err)
+		require.Len(t, response.Resources, 1)
+		return response.Resources[0]
+	}
+	first := export("first")
+	before, err := os.ReadFile(first.Path)
+	require.NoError(t, err)
+	second := export("second")
+	require.Equal(t, first.ResourceName, second.ResourceName)
+	require.NotEqual(t, first.Path, second.Path)
+	after, err := os.ReadFile(first.Path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func exportJavaDecZip(t *testing.T, action *Action, jarPath string) (map[string][]byte, []string) {
 	t.Helper()
 	exportResp, err := action.Get(newJavaDecTestURL(t, "/export",

@@ -28,12 +28,28 @@ func (a *Action) exportDecompiledCodeSource(rootPath string) (*ypb.RequestYakURL
 	if err := os.MkdirAll(exportDir, 0o755); err != nil {
 		return nil, utils.Wrapf(err, "failed to create export dir: %s", exportDir)
 	}
-	zipFilePath := filepath.Join(exportDir, exportedFileName)
+	// Keep the download name stable while isolating each export, including
+	// simultaneous requests for archives with the same basename.
+	requestDir, err := os.MkdirTemp(exportDir, "export-")
+	if err != nil {
+		return nil, utils.Wrapf(err, "failed to create export directory")
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.RemoveAll(requestDir)
+		}
+	}()
+	zipFilePath := filepath.Join(requestDir, exportedFileName)
 	zipFile, err := os.Create(zipFilePath)
 	if err != nil {
 		return nil, utils.Wrapf(err, "failed to create zip file: %s", zipFilePath)
 	}
-	defer zipFile.Close()
+	defer func() {
+		if !complete {
+			_ = zipFile.Close()
+		}
+	}()
 
 	zipWriter := zip.NewWriter(zipFile)
 	written := make(map[string]bool)
@@ -49,6 +65,10 @@ func (a *Action) exportDecompiledCodeSource(rootPath string) (*ypb.RequestYakURL
 	if fi, err := zipFile.Stat(); err == nil {
 		zipSize = fi.Size()
 	}
+	if err := zipFile.Close(); err != nil {
+		return nil, utils.Wrapf(err, "failed to close exported archive")
+	}
+	complete = true
 
 	resourceURL := &ypb.YakURL{
 		Schema: "javaDec",
