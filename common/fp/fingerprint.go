@@ -293,7 +293,10 @@ func (m *MatchResult) GetHtmlTitle() string {
 
 	var titles []string
 	for _, f := range m.Fingerprint.HttpFlows {
-		res := utils2.ExtractTitleFromHTMLTitle(string(f.ResponseBody), "")
+		if f == nil {
+			continue
+		}
+		res := utils2.ExtractTitleFromHTMLTitleBytes(f.ResponseBody, "")
 		if res != "" {
 			titles = append(titles, res)
 		}

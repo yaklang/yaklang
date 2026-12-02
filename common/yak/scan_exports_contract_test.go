@@ -3,6 +3,7 @@ package yak
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,30 @@ import (
 	"github.com/yaklang/yaklang/common/yak/antlr4yak"
 	"github.com/yaklang/yaklang/common/yak/yaklib/tools"
 )
+
+func TestYakPortAssetTitleFromStoredFlows(t *testing.T) {
+	longTitle := strings.Repeat("页", 129)
+	result := &fp.MatchResult{
+		Target: "inventory.example", Port: 443, State: fp.OPEN,
+		Fingerprint: &fp.FingerprintInfo{
+			Proto: fp.TCP, ServiceName: "https",
+			HttpFlows: []*fp.HTTPFlow{
+				{ResponseBody: []byte("<TITLE>设备</TITLE>")},
+				nil,
+				{ResponseBody: []byte("no title")},
+				{ResponseBody: []byte("<title>" + longTitle + "</title>")},
+				{ResponseBody: []byte("<title>设备</title>")},
+			},
+		},
+	}
+	_, err := Execute(`
+assert result.GetHtmlTitle() == expected
+port = yakit.ObjToPort(result)~
+assert port.HtmlTitle == expected
+assert port.Host == result.Target && port.Port == result.Port
+`, map[string]any{"result": result, "expected": "设备|" + strings.Repeat("页", 128) + "...|设备"})
+	require.NoError(t, err)
+}
 
 func TestYakScanExportsKeepCallShapeAndContextPrecedence(t *testing.T) {
 	runtimeCtx, cancelRuntime := context.WithCancel(context.Background())
