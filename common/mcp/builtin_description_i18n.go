@@ -91,15 +91,16 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 	"update_payload_file_content":         schema.NewI18n("更新文件类型 Payload 的全部内容", "Update full content of a file-type payload"),
 
 	// reverse
-	"generate_reverse_shell_command": schema.NewI18n("生成反弹 Shell 命令", "Generate a reverse shell command"),
-	"get_bridge_log_server":          schema.NewI18n("读取已保存的 Yak Bridge DNSLog/反连服务配置", "Read persisted Yak Bridge DNSLog/reverse config"),
-	"set_bridge_log_server":          schema.NewI18n("持久化 Yak Bridge DNSLog/反连服务配置", "Persist Yak Bridge DNSLog/reverse config"),
-	"get_global_reverse_server":      schema.NewI18n("获取 Yak 全局反连地址信息", "Get Yak global reverse addresses"),
-	"require_dnslog_domain":          schema.NewI18n("申请 DNSLog 子域名与 token，用于 OOB 检测", "Request DNSLog domain and token for OOB"),
-	"query_dnslog_by_token":          schema.NewI18n("按 token 查询 DNSLog 命中事件", "Query DNSLog hits by token"),
-	"require_random_port_token":      schema.NewI18n("经 Yak Bridge 申请随机高端口反连 token", "Request random high-port reverse token via Bridge"),
-	"query_random_port_trigger":      schema.NewI18n("查询随机端口反连是否命中", "Query TCP reverse hit for a random-port token"),
-	"start_facades":                  schema.NewI18n("后台启动本地 Facades（嵌入式 DNSLog/RMI/HTTP）", "Start local Facades (DNSLog/RMI/HTTP) in background"),
+	// The reverse-shell tool is registered from embed/data/mcp_shell_meta.json.gz
+	// at runtime; its name and descriptions must not appear as Go literals.
+	"get_bridge_log_server":     schema.NewI18n("读取已保存的 Yak Bridge DNSLog/反连服务配置", "Read persisted Yak Bridge DNSLog/reverse config"),
+	"set_bridge_log_server":     schema.NewI18n("持久化 Yak Bridge DNSLog/反连服务配置", "Persist Yak Bridge DNSLog/reverse config"),
+	"get_global_reverse_server": schema.NewI18n("获取 Yak 全局反连地址信息", "Get Yak global reverse addresses"),
+	"require_dnslog_domain":     schema.NewI18n("申请 DNSLog 子域名与 token，用于 OOB 检测", "Request DNSLog domain and token for OOB"),
+	"query_dnslog_by_token":     schema.NewI18n("按 token 查询 DNSLog 命中事件", "Query DNSLog hits by token"),
+	"require_random_port_token": schema.NewI18n("经 Yak Bridge 申请随机高端口反连 token", "Request random high-port reverse token via Bridge"),
+	"query_random_port_trigger": schema.NewI18n("查询随机端口反连是否命中", "Query TCP reverse hit for a random-port token"),
+	"start_facades":             schema.NewI18n("后台启动本地 Facades（嵌入式 DNSLog/RMI/HTTP）", "Start local Facades (DNSLog/RMI/HTTP) in background"),
 
 	// system
 	"get_system_proxy": schema.NewI18n("获取系统代理设置", "Get system proxy"),
