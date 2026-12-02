@@ -159,7 +159,7 @@ func Test_Function_Parameter(t *testing.T) {
 		ssatest.CheckSyntaxFlow(t, code,
 			`f(* --> * as $i, )`,
 			map[string][]string{
-				"i": {"FreeValue-print(Parameter-i)"},
+				"i": {"Function-print(Parameter-i)"},
 			},
 		)
 	})

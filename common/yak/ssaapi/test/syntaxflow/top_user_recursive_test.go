@@ -76,7 +76,7 @@ func TestObject_Recursive(t *testing.T) {
 			`a --> * as $target`,
 			map[string][]string{
 				"target": {
-					"FreeValue-println(Parameter-i)",
+					"Function-println(Parameter-i)",
 				},
 			},
 		)
