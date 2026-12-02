@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"google.golang.org/protobuf/proto"
 	"io"
 	"net/http"
 	"os"
@@ -917,9 +918,9 @@ func TestCallPluginTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			config := *original
+			config := proto.Clone(original).(*ypb.GlobalNetworkConfig)
 			config.CallPluginTimeout = tc.timeout
-			_, err := client.SetGlobalNetworkConfig(ctx, &config)
+			_, err := client.SetGlobalNetworkConfig(ctx, config)
 			require.NoError(t, err)
 			token := utils.RandStringBytes(20)
 			stream, err := client.DebugPlugin(ctx, &ypb.DebugPluginRequest{
@@ -978,8 +979,8 @@ func TestInitNetworkConfig(t *testing.T) {
 	var notNeedCheckValue = []string{"ClientCertificates", "CustomDNSServers", "CustomDoHServers", "AuthInfos", "AiApiPriority",
 		"EnableTieredAIModelConfig", "TieredAIModelConfig", "IntelligentAIModelConfig", "LightweightAIModelConfig", "VisionAIModelConfig"}
 
-	defaultReflect := reflect.ValueOf(*defaultConfig)
-	emptyReflect := reflect.ValueOf(*emptyConfig)
+	defaultReflect := reflect.ValueOf(defaultConfig).Elem()
+	emptyReflect := reflect.ValueOf(emptyConfig).Elem()
 	for i := 0; i < defaultReflect.Type().NumField(); i++ {
 		//get field name
 		if defaultReflect.Type().Field(i).IsExported() {

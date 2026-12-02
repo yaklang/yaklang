@@ -13,7 +13,6 @@ import (
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/mcp"
 	mcpclient "github.com/yaklang/yaklang/common/mcp/mcp-go/client"
 	rawmcp "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/schema"
@@ -21,21 +20,6 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
-
-// 测试前设置
-func init() {
-	mcp.RegisterNewLocalClient(func(locals ...bool) (mcp.YakClientInterface, error) {
-		client, err := NewLocalClient(locals...)
-		if err != nil {
-			return nil, err
-		}
-		v, ok := client.(mcp.YakClientInterface)
-		if !ok {
-			return nil, utils.Error("failed to cast client to yakgrpc.Client")
-		}
-		return v, nil
-	})
-}
 
 func TestGRPC_StartMcpServer_BasicFlow(t *testing.T) {
 	client, err := NewLocalClient()

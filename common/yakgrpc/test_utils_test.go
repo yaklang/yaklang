@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/configtest"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -16,6 +18,23 @@ var initializeTestDatabaseOnce sync.Once
 // once, even when several test files request package-level initialization.
 func initializeTestDatabase() {
 	initializeTestDatabaseOnce.Do(yakit.InitialDatabase)
+}
+
+func newTestRPCClient(t *testing.T, server *Server) *Client {
+	t.Helper()
+	client, err := newInMemoryClient(server)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	return client
+}
+
+func newProjectTestClient(t *testing.T, models ...any) *Client {
+	t.Helper()
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.AutoMigrate(models...).Error)
+	return newTestRPCClient(t, &Server{projectDatabase: db})
 }
 
 func NewLocalClientAndServerWithTempDatabase(t *testing.T) (ypb.YakClient, *Server, error) {

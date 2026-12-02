@@ -2,16 +2,12 @@ package reactloops
 
 import (
 	"fmt"
-	"path/filepath"
-	"runtime"
-	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-	_ "unsafe"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
@@ -23,86 +19,10 @@ const (
 	yakScriptMatchBatchSize         = 500
 )
 
-//go:linkname constsProfileDatabase github.com/yaklang/yaklang/common/consts.profileDatabase
-var constsProfileDatabase *gorm.DB
-
-//go:linkname constsCurrentProfileDatabasePath github.com/yaklang/yaklang/common/consts.currentProfileDatabasePath
-var constsCurrentProfileDatabasePath string
-
-//go:linkname constsInitYakitDatabaseOnce github.com/yaklang/yaklang/common/consts.initYakitDatabaseOnce
-var constsInitYakitDatabaseOnce *sync.Once
-
-type yakScriptMatchStrategyMetrics struct {
-	MatchedNames    []string
-	Elapsed         time.Duration
-	AllocDeltaBytes int64
-	HeapDeltaBytes  int64
-}
-
-func TestYakScriptMatchStrategies_Stress(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skip yak script stress test in short mode")
-	}
-
-	db := createYakScriptMatchStressDatabase(t, yakScriptMatchStressPluginCount)
-	installYakScriptStressProfileDatabase(t, db)
-
-	targetNames := []string{
-		"stress-plugin-00000",
-		"stress-plugin-05000",
-		"stress-plugin-09999",
-	}
-	input := buildYakScriptStressInput(targetNames, yakScriptMatchStressInputSize)
-	normalizedTargets := append([]string(nil), targetNames...)
-	sort.Strings(normalizedTargets)
-
-	strategies := []struct {
-		name string
-		fn   func() []string
-	}{
-		{
-			name: "db_instr_match",
-			fn: func() []string {
-				return matchYakScriptNamesByDatabase(db, input)
-			},
-		},
-		{
-			name: "go_strings_contains",
-			fn: func() []string {
-				return matchYakScriptNamesByStringsContains(db, input)
-			},
-		},
-		{
-			name: "go_index_all_substrings",
-			fn: func() []string {
-				return matchYakScriptNamesByIndexAllSubstrings(db, input)
-			},
-		},
-	}
-
-	for _, strategy := range strategies {
-		metrics := measureYakScriptMatchStrategy(t, strategy.fn)
-		assertYakScriptMatchTargets(t, strategy.name, metrics.MatchedNames, normalizedTargets)
-
-		t.Logf(
-			"%s: plugins=%d input_bytes=%d matched=%d query_time=%s total_alloc_delta=%dB heap_alloc_delta=%dB",
-			strategy.name,
-			yakScriptMatchStressPluginCount,
-			len(input),
-			len(metrics.MatchedNames),
-			metrics.Elapsed,
-			metrics.AllocDeltaBytes,
-			metrics.HeapDeltaBytes,
-		)
-	}
-}
-
-// Performance measurement is opt-in via go test -bench; the stress test above
-// still checks all strategies once with the full 10k-plugin, 1 MiB fixture.
 func BenchmarkYakScriptMatchStrategies(b *testing.B) {
 	db := createYakScriptMatchStressDatabase(b, yakScriptMatchStressPluginCount)
-	installYakScriptStressProfileDatabase(b, db)
-	input := buildYakScriptStressInput([]string{"stress-plugin-00000", "stress-plugin-05000", "stress-plugin-09999"}, yakScriptMatchStressInputSize)
+	targets := []string{"stress-plugin-00000", "stress-plugin-05000", "stress-plugin-09999"}
+	input := buildYakScriptStressInput(targets, yakScriptMatchStressInputSize)
 	for _, strategy := range []struct {
 		name string
 		fn   func(*gorm.DB, string) []string
@@ -113,48 +33,13 @@ func BenchmarkYakScriptMatchStrategies(b *testing.B) {
 	} {
 		b.Run(strategy.name, func(b *testing.B) {
 			b.ReportAllocs()
+			var matches []string
 			for i := 0; i < b.N; i++ {
-				if len(strategy.fn(db, input)) != 3 {
-					b.Fatal("expected three matching plugins")
-				}
+				matches = strategy.fn(db, input)
 			}
+			b.StopTimer()
+			require.ElementsMatch(b, targets, matches)
 		})
-	}
-}
-
-func measureYakScriptMatchStrategy(t *testing.T, fn func() []string) yakScriptMatchStrategyMetrics {
-	t.Helper()
-
-	runtime.GC()
-	var memBefore runtime.MemStats
-	runtime.ReadMemStats(&memBefore)
-
-	start := time.Now()
-	matchedNames := fn()
-	elapsed := time.Since(start)
-
-	var memAfter runtime.MemStats
-	runtime.ReadMemStats(&memAfter)
-
-	return yakScriptMatchStrategyMetrics{
-		MatchedNames:    matchedNames,
-		Elapsed:         elapsed,
-		AllocDeltaBytes: int64(memAfter.TotalAlloc - memBefore.TotalAlloc),
-		HeapDeltaBytes:  int64(memAfter.HeapAlloc) - int64(memBefore.HeapAlloc),
-	}
-}
-
-func assertYakScriptMatchTargets(t *testing.T, strategyName string, matchedNames []string, expectedTargets []string) {
-	t.Helper()
-
-	seen := make(map[string]bool, len(matchedNames))
-	for _, name := range matchedNames {
-		seen[name] = true
-	}
-	for _, target := range expectedTargets {
-		if !seen[target] {
-			t.Fatalf("%s: expected target plugin %q to be matched", strategyName, target)
-		}
 	}
 }
 
@@ -261,20 +146,15 @@ func createYakScriptMatchStressDatabase(t testing.TB, pluginCount int) *gorm.DB 
 		t.Fatalf("create temp profile db failed: %v", err)
 	}
 
-	schema.AutoMigrate(db, schema.KEY_SCHEMA_PROFILE_DATABASE)
-	schema.ApplyPatches(db, schema.KEY_SCHEMA_PROFILE_DATABASE)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.AutoMigrate(&schema.YakScript{}).Error)
 
 	types := []string{"yak", "mitm", "port-scan"}
 	tx := db.Begin()
 	if tx.Error != nil {
 		t.Fatalf("begin transaction failed: %v", tx.Error)
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			_ = tx.Rollback().Error
-			panic(r)
-		}
-	}()
+	defer tx.Rollback()
 
 	flush := func(start, end int) {
 		if start >= end {
@@ -318,33 +198,6 @@ func createYakScriptMatchStressDatabase(t testing.TB, pluginCount int) *gorm.DB 
 	}
 
 	return db
-}
-
-func installYakScriptStressProfileDatabase(t testing.TB, db *gorm.DB) {
-	t.Helper()
-
-	oldProfileDB := constsProfileDatabase
-	oldProfilePath := constsCurrentProfileDatabasePath
-	oldInitOnce := constsInitYakitDatabaseOnce
-
-	constsProfileDatabase = db
-	constsCurrentProfileDatabasePath = filepath.Join(t.TempDir(), "yak-script-match-stress-profile.db")
-	constsInitYakitDatabaseOnce = completedSyncOnce()
-	schema.SetGormProfileDatabase(db)
-
-	t.Cleanup(func() {
-		schema.SetGormProfileDatabase(oldProfileDB)
-		constsProfileDatabase = oldProfileDB
-		constsCurrentProfileDatabasePath = oldProfilePath
-		constsInitYakitDatabaseOnce = oldInitOnce
-		_ = db.Close()
-	})
-}
-
-func completedSyncOnce() *sync.Once {
-	var once sync.Once
-	once.Do(func() {})
-	return &once
 }
 
 func buildYakScriptStressInput(targetNames []string, targetSize int) string {

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/grpc/codes"
@@ -14,12 +16,15 @@ import (
 )
 
 func TestAIModelContextConfiguredIdentityAndBounds(t *testing.T) {
-	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.AutoMigrate(&schema.GeneralStorage{}).Error)
+	client := newTestRPCClient(t, &Server{profileDatabase: db})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	config := &ypb.AIModelConfig{ModelName: "same-name", Provider: &ypb.ThirdPartyApplicationConfig{Type: "openai", BaseURL: "https://a.example/v1", APIKey: "test-only"}}
-	_, err = yakit.SetAIGlobalConfig(server.GetProfileDatabase(), &ypb.AIGlobalConfig{IntelligentModels: []*ypb.AIModelConfig{config}})
+	_, err = yakit.SetAIGlobalConfig(db, &ypb.AIGlobalConfig{IntelligentModels: []*ypb.AIModelConfig{config}})
 	require.NoError(t, err)
 	initial, err := client.GetAIModelContext(ctx, &ypb.GetAIModelContextRequest{Config: config})
 	require.NoError(t, err)
@@ -68,7 +73,7 @@ func TestAIModelContextConfiguredIdentityAndBounds(t *testing.T) {
 		_, err := client.GetAIModelContext(ctx, request)
 		require.Equal(t, codes.InvalidArgument, grpcstatus.Code(err))
 	}
-	_, err = yakit.SetAIGlobalConfig(server.GetProfileDatabase(), &ypb.AIGlobalConfig{})
+	_, err = yakit.SetAIGlobalConfig(db, &ypb.AIGlobalConfig{})
 	require.NoError(t, err)
 	_, err = client.GetAIModelContext(ctx, identity)
 	require.Equal(t, codes.NotFound, grpcstatus.Code(err))

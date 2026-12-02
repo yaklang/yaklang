@@ -16,6 +16,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 )
 
 type cancelableAIReActServerStream struct {
@@ -65,7 +66,8 @@ func (s *cancelableAIReActServerStream) RecvMsg(message any) error {
 	if err != nil {
 		return err
 	}
-	*target = *event
+	proto.Reset(target)
+	proto.Merge(target, event)
 	return nil
 }
 

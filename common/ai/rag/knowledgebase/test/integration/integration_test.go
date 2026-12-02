@@ -1,26 +1,31 @@
 package integration
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/yaklang/gorm"
 	"github.com/stretchr/testify/assert"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai/rag/knowledgebase"
 	"github.com/yaklang/yaklang/common/ai/rag/vectorstore"
-	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
+	_ "github.com/yaklang/yaklang/common/yakgrpc"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 
-	_ "github.com/yaklang/yaklang/common/ai/rag/plugins_rag"
 	_ "github.com/yaklang/yaklang/common/ai/aiforge"
+	_ "github.com/yaklang/yaklang/common/ai/rag/plugins_rag"
 )
 
 // TestIntegrationWithRealEmbedding 完整的集成测试，使用真实的 embedding 接口
 func TestIntegrationWithRealEmbedding(t *testing.T) {
 	// 创建临时数据库
-	path := filepath.Join(consts.GetDefaultYakitBaseTempDir(), uuid.New().String()+".db")
+	if os.Getenv("YAK_RAG_REMOTE_EMBED") != "1" {
+		t.Skip("set YAK_RAG_REMOTE_EMBED=1 to run the live embedding integration")
+	}
+	yakit.LoadGlobalNetworkConfig()
+	path := filepath.Join(t.TempDir(), "knowledge.db")
 	db, err := vectorstore.NewVectorStoreDatabase(path)
 	assert.NoError(t, err)
 	defer db.Close()

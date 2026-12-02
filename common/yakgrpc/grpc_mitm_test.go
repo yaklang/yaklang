@@ -2566,10 +2566,6 @@ func TestGRPCMUSTPASS_MITM_MutProxy(t *testing.T) {
 		require.True(t, downStream1)
 	})
 }
-func TestGRPC_MITMPASS_HotPatchProxy(t *testing.T) {
-
-}
-
 func TestGRPCMUSTPASS_MITM_GM_Nil_Certs(t *testing.T) {
 	// 确保MITM证书已初始化
 	crep.InitMITMCert()

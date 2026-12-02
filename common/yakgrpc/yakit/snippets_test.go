@@ -1,16 +1,24 @@
 package yakit
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"github.com/yaklang/yaklang/common/utils"
 )
+
+func newSnippetTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.AutoMigrate(&schema.Snippets{}).Error)
+	return db
+}
 
 // Create test custom code signing data
 func createTestSnippets() *schema.Snippets {
@@ -24,13 +32,10 @@ func createTestSnippets() *schema.Snippets {
 }
 
 func TestCreateSnippets(t *testing.T) {
-	db := consts.GetGormProfileDatabase()
+	db := newSnippetTestDB(t)
 
 	t.Run("Successfully create custom code signing", func(t *testing.T) {
 		customCode := createTestSnippets()
-		defer DeleteSnippets(db, &ypb.SnippetsFilter{
-			Name: []string{customCode.SnippetName},
-		})
 
 		err := CreateSnippet(db, customCode)
 		require.NoError(t, err)
@@ -47,9 +52,6 @@ func TestCreateSnippets(t *testing.T) {
 			SnippetDesc:  "",
 			SnippetState: "none",
 		}
-		defer DeleteSnippets(db, &ypb.SnippetsFilter{
-			Name: []string{customCode1.SnippetName},
-		})
 
 		// Create the first one first
 		err := CreateSnippet(db, customCode1)
@@ -68,9 +70,6 @@ func TestCreateSnippets(t *testing.T) {
 			SnippetDesc:  "",
 			SnippetState: "none",
 		}
-		defer DeleteSnippets(db, &ypb.SnippetsFilter{
-			Name: []string{customCode.SnippetName},
-		})
 
 		err := CreateSnippet(db, customCode)
 		require.Error(t, err)
@@ -79,14 +78,11 @@ func TestCreateSnippets(t *testing.T) {
 }
 
 func TestGetSnippetsByName(t *testing.T) {
-	db := consts.GetGormProfileDatabase()
+	db := newSnippetTestDB(t)
 
 	t.Run("Successfully get custom code signing by name", func(t *testing.T) {
 		// Create one first
 		customCode := createTestSnippets()
-		defer DeleteSnippets(db, &ypb.SnippetsFilter{
-			Name: []string{customCode.SnippetName},
-		})
 
 		err := CreateSnippet(db, customCode)
 		require.NoError(t, err)
@@ -115,14 +111,11 @@ func TestGetSnippetsByName(t *testing.T) {
 }
 
 func TestUpdateSnippets(t *testing.T) {
-	db := consts.GetGormProfileDatabase()
+	db := newSnippetTestDB(t)
 
 	t.Run("Successfully update custom code signing", func(t *testing.T) {
 		// Create one first
 		customCode := createTestSnippets()
-		defer DeleteSnippets(db, &ypb.SnippetsFilter{
-			Name: []string{customCode.SnippetName},
-		})
 		err := CreateSnippet(db, customCode)
 		require.NoError(t, err)
 
@@ -145,93 +138,37 @@ func TestUpdateSnippets(t *testing.T) {
 	})
 }
 
-func TestGetAllSnippetss(t *testing.T) {
-	t.Skip()
-	db := consts.GetGormProfileDatabase()
-
-	t.Run("Get all custom code signings", func(t *testing.T) {
-		// Create a few first
-		customCode1 := createTestSnippets()
-		customCode2 := createTestSnippets()
-		defer DeleteSnippetsByName(db, customCode1.SnippetName)
-		defer DeleteSnippetsByName(db, customCode2.SnippetName)
-
-		err := CreateSnippet(db, customCode1)
-		require.NoError(t, err)
-		err = CreateSnippet(db, customCode2)
-		require.NoError(t, err)
-
-		// Get all
-		all, err := GetAllSnippetss(db)
-		require.NoError(t, err)
-		assert.Len(t, all, 2)
-
-		// Check if it contains the data we created
-		names := make(map[string]bool)
-		for _, code := range all {
-			names[code.SnippetName] = true
+func TestSnippetListingAndPagination(t *testing.T) {
+	db := newSnippetTestDB(t)
+	all, err := GetAllSnippetss(db)
+	require.NoError(t, err)
+	require.Empty(t, all)
+	names := []string{"first", "second", "third"}
+	for _, name := range names {
+		require.NoError(t, CreateSnippet(db, &schema.Snippets{SnippetName: name, SnippetBody: name}))
+	}
+	listNames := func(rows []schema.Snippets) []string {
+		var found []string
+		for _, row := range rows {
+			found = append(found, row.SnippetName)
 		}
-		assert.True(t, names[customCode1.SnippetName])
-		assert.True(t, names[customCode2.SnippetName])
-	})
-
-	t.Run("Should return empty slice when database is empty", func(t *testing.T) {
-		all, err := GetAllSnippetss(db)
+		return found
+	}
+	all, err = GetAllSnippetss(db)
+	require.NoError(t, err)
+	require.ElementsMatch(t, names, listNames(all))
+	var paged []string
+	for i, wantCount := range []int{2, 1, 0} {
+		rows, total, err := GetSnippetssWithPagination(db, i+1, 2)
 		require.NoError(t, err)
-		assert.Len(t, all, 0)
-	})
-}
-
-func TestGetSnippetssWithPagination(t *testing.T) {
-	t.Skip()
-	db := consts.GetGormProfileDatabase()
-
-	t.Run("Get custom code signings with pagination", func(t *testing.T) {
-		// Create multiple test data
-		for i := 1; i <= 25; i++ {
-			customCode := &schema.Snippets{
-				SnippetName:  fmt.Sprintf("test_code_%s", uuid.NewString()),
-				SnippetBody:  fmt.Sprintf("test_data_%s", uuid.NewString()),
-				SnippetDesc:  "",
-				SnippetState: "none",
-			}
-			err := CreateSnippet(db, customCode)
-			defer DeleteSnippetsByName(db, customCode.SnippetName)
-			require.NoError(t, err)
-		}
-
-		// Test first page
-		page1, total, err := GetSnippetssWithPagination(db, 1, 10)
-		require.NoError(t, err)
-		assert.Equal(t, int64(25), total)
-		assert.Len(t, page1, 10)
-
-		// Test second page
-		page2, total, err := GetSnippetssWithPagination(db, 2, 10)
-		require.NoError(t, err)
-		assert.Equal(t, int64(25), total)
-		assert.Len(t, page2, 10)
-
-		// Test last page
-		page3, total, err := GetSnippetssWithPagination(db, 3, 10)
-		require.NoError(t, err)
-		assert.Equal(t, int64(25), total)
-		assert.Len(t, page3, 5)
-	})
-
-	t.Run("Pagination parameter boundary cases", func(t *testing.T) {
-		// Test invalid page number
-		_, _, err := GetSnippetssWithPagination(db, 0, 10)
-		require.NoError(t, err) // Function will correct to 1 internally
-
-		// Test invalid page size
-		_, _, err = GetSnippetssWithPagination(db, 1, 0)
-		require.NoError(t, err) // Function will correct to 10 internally
-	})
-
-	t.Run("Passing nil database connection should fail", func(t *testing.T) {
-		_, _, err := GetSnippetssWithPagination(nil, 1, 10)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "database connection is nil")
-	})
+		require.EqualValues(t, 3, total)
+		require.Len(t, rows, wantCount)
+		paged = append(paged, listNames(rows)...)
+	}
+	require.ElementsMatch(t, names, paged)
+	defaults, _, err := GetSnippetssWithPagination(db, 0, 0)
+	require.NoError(t, err)
+	require.ElementsMatch(t, names, listNames(defaults))
+	_, _, err = GetSnippetssWithPagination(nil, 1, 2)
+	require.Error(t, err)
 }

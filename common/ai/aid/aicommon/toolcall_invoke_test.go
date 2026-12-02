@@ -431,6 +431,7 @@ func TestResilienceSubForgeCheckpointRetriesBusyAdmission(t *testing.T) {
 
 	originalCtx := tc.ctx
 	tc.ctx, cancelWhileBusy = context.WithCancel(originalCtx)
+	defer cancelWhileBusy()
 	_, err = run()
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, err, ErrSubForgeBusy)

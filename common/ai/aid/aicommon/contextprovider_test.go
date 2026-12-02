@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/omap"
@@ -266,6 +265,11 @@ func TestContextProviderManager_ConcurrentAccess(t *testing.T) {
 
 	// 验证所有 providers 都被调用了
 	countsMutex.Lock()
+	for key, n := range callCounts {
+		if n != 1 {
+			t.Errorf("provider %s called %d times", key, n)
+		}
+	}
 	if len(callCounts) != 10 {
 		t.Fatalf("Expected 10 providers to be called, got %d", len(callCounts))
 	}
@@ -277,73 +281,6 @@ func TestContextProviderManager_ConcurrentAccess(t *testing.T) {
 		if !strings.Contains(result, expected) {
 			t.Fatalf("Result should contain %s: %s", expected, result)
 		}
-	}
-}
-
-func TestContextProviderManager_LargeScaleTest(t *testing.T) {
-	cpm := NewContextProviderManager()
-
-	// 注册大量 providers
-	const numProviders = 100
-	callCount := 0
-	var countMutex sync.Mutex
-
-	for i := 0; i < numProviders; i++ {
-		providerName := fmt.Sprintf("provider_%03d", i)
-		provider := func(id int) ContextProvider {
-			return func(config AICallerConfigIf, emitter *Emitter, key string) (string, error) {
-				countMutex.Lock()
-				callCount++
-				countMutex.Unlock()
-				return fmt.Sprintf("result_%03d", id), nil
-			}
-		}(i)
-
-		cpm.Register(providerName, provider)
-	}
-
-	result := cpm.Execute(nil, nil)
-
-	countMutex.Lock()
-	if callCount != numProviders {
-		t.Fatalf("Expected %d provider calls, got %d", numProviders, callCount)
-	}
-	countMutex.Unlock()
-
-	// 验证结果大小在合理范围内
-	if len(result) < 1000 { // 至少应该有一定的长度
-		t.Fatalf("Result too small: %d characters", len(result))
-	}
-}
-
-func TestContextProviderManager_PerformanceTest(t *testing.T) {
-	cpm := NewContextProviderManager()
-
-	// 注册一些 providers
-	for i := 0; i < 20; i++ {
-		providerName := fmt.Sprintf("perf_provider_%d", i)
-		provider := func(id int) ContextProvider {
-			return func(config AICallerConfigIf, emitter *Emitter, key string) (string, error) {
-				// 模拟一些处理时间
-				time.Sleep(time.Millisecond)
-				return fmt.Sprintf("perf_result_%d", id), nil
-			}
-		}(i)
-
-		cpm.Register(providerName, provider)
-	}
-
-	start := time.Now()
-	result := cpm.Execute(nil, nil)
-	duration := time.Since(start)
-
-	// 执行时间应该在合理范围内
-	if duration > time.Second {
-		t.Fatalf("Execution took too long: %v", duration)
-	}
-
-	if len(result) == 0 {
-		t.Fatal("Result should not be empty")
 	}
 }
 

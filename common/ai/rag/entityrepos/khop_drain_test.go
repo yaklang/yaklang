@@ -13,7 +13,6 @@ func TestYieldKHopExDrainsResultsBeforeInternalCancellation(t *testing.T) {
 	previous := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(previous)
 	db := setupTestDB(t)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	repo := createMockData(t, db)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -38,5 +37,8 @@ func TestYieldKHopExDrainsResultsBeforeInternalCancellation(t *testing.T) {
 		"entity-a/entity-b/entity-c",
 		"entity-a/entity-b/entity-f",
 		"entity-a/entity-e/entity-c",
+		"entity-b/entity-c/entity-d",
+		"entity-b/entity-f/entity-d",
+		"entity-e/entity-c/entity-d",
 	}, got)
 }

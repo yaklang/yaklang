@@ -227,7 +227,6 @@ func Query(db *gorm.DB, query string, opts ...QueryOption) (chan *SearchKnowledg
 		}))
 	}
 
-	var allResults []*SearchKnowledgebaseResult
 	knowledgeBaseMsgCallback := func(kbResult *SearchKnowledgebaseResult) {
 		// 调用原始回调
 		if config.MsgCallBack != nil {
@@ -241,8 +240,7 @@ func Query(db *gorm.DB, query string, opts ...QueryOption) (chan *SearchKnowledg
 			return
 		}
 	}
-	// 设置RAG消息回调，转换为知识库结果格式
-	ragMsgCallback := func(ragResult *vectorstore.RAGSearchResult) {
+	toKnowledgeResult := func(ragResult *vectorstore.RAGSearchResult) *SearchKnowledgebaseResult {
 		kbResult := &SearchKnowledgebaseResult{
 			Message: ragResult.Message,
 			Type:    ragResult.Type,
@@ -266,12 +264,8 @@ func Query(db *gorm.DB, query string, opts ...QueryOption) (chan *SearchKnowledg
 			}
 		}
 
-		allResults = append(allResults, kbResult)
-
-		knowledgeBaseMsgCallback(kbResult)
+		return kbResult
 	}
-
-	ragOpts = append(ragOpts, vectorstore.WithRAGMsgCallBack(ragMsgCallback))
 
 	if config.CollectionName != "" {
 		ragOpts = append(ragOpts, vectorstore.WithRAGQueryCollectionNames(config.CollectionName))
@@ -293,18 +287,22 @@ func Query(db *gorm.DB, query string, opts ...QueryOption) (chan *SearchKnowledg
 	go func() {
 		defer close(resultCh)
 
-		for range ragResultCh {
-		}
-
-		if config.EnableAISummary {
-			var docStrs []string
-			for _, doc := range allResults {
-				if doc.Type == SearchResultTypeResult {
-					if v, ok := doc.Data.(*schema.KnowledgeBaseEntry); ok {
-						docStrs = append(docStrs, fmt.Sprintf("知识标题: %s\n知识详情：%s", v.KnowledgeTitle, v.KnowledgeDetails))
-					}
+		// Forward and close from the same goroutine, including on cancellation.
+		var docStrs []string
+		for result := range ragResultCh {
+			if config.Ctx.Err() != nil {
+				return
+			}
+			doc := toKnowledgeResult(result)
+			if config.EnableAISummary && doc.Type == SearchResultTypeResult {
+				if entry, ok := doc.Data.(*schema.KnowledgeBaseEntry); ok {
+					docStrs = append(docStrs, fmt.Sprintf("知识标题: %s\n知识详情：%s", entry.KnowledgeTitle, entry.KnowledgeDetails))
 				}
 			}
+			knowledgeBaseMsgCallback(doc)
+		}
+
+		if config.EnableAISummary && config.Ctx.Err() == nil {
 			docStr := strings.Join(docStrs, "\n\n")
 			prompt := promptloader.MustLoad("inline/ai/rag/knowledgebase/query/prompt.txt")
 			prompt = fmt.Sprintf(prompt, docStr, query)
