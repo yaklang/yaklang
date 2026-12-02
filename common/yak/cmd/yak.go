@@ -2181,7 +2181,7 @@ func main() {
 		return nil
 	}
 
-	err := app.Run(os.Args)
+	err := app.Run(yakcmds.NormalizeAllLanguageFlag(os.Args))
 	if err != nil {
 		log.Fatal(err)
 		os.Exit(1)
