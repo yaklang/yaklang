@@ -482,6 +482,81 @@ func TestStructRulesForUnitFiltersByUnitLanguage(t *testing.T) {
 	require.Len(t, s.rulesForUnit(javaUnit, "", true), 4, "ignore-language keeps every rule")
 }
 
+// TestStructScanCountsReportsRisksNotResultObjects guards the stage metrics:
+// StructScanCounts must return the alert count, not len(results). One rule
+// execution always produces a result object, so an empty target used to report
+// risks=1 while the report had no risks. Two calls in one unit must report 2,
+// which len(results)==1 would undercount.
+func TestStructScanCountsReportsRisksNotResultObjects(t *testing.T) {
+	const rule = `
+desc(
+    mode: "struct"
+    language: "java"
+    title: "count Runtime.exec"
+    level: medium
+)
+Runtime.getRuntime().exec(* as $cmd) as $call
+alert $call
+`
+	cases := []struct {
+		name  string
+		code  string
+		risks int
+	}{
+		{
+			name: "no alert",
+			code: "class Empty {}\n",
+		},
+		{
+			name: "two alerts",
+			code: `class Hit {
+  void a() throws Exception { Runtime.getRuntime().exec("a"); }
+  void b() throws Exception { Runtime.getRuntime().exec("b"); }
+}
+`,
+			risks: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vf := filesys.NewVirtualFs()
+			vf.AddFile("a/Target.java", tc.code)
+			progName := uuid.NewString()
+			defer ssadb.DeleteProgram(ssadb.GetDB(), progName)
+
+			callbackRisks := 0
+			progs, err := ParseProjectWithFS(vf,
+				WithLanguage(ssaconfig.JAVA),
+				WithProgramName(progName),
+				WithStructRuleRaw(rule),
+				WithStructRuleCallback(func(risk *schema.SSARisk) {
+					if risk != nil {
+						callbackRisks++
+					}
+				}),
+			)
+			require.NoError(t, err)
+			require.NotEmpty(t, progs)
+
+			rules, risks := progs[0].StructScanCounts()
+			require.Equal(t, 1, rules, "one struct rule was loaded")
+			require.Equal(t, tc.risks, callbackRisks)
+			require.Equal(t, callbackRisks, risks, "the stage must report alerts, not result objects")
+			require.Equal(t, tc.risks, risks)
+
+			results := progs[0].StructScanResults()
+			require.NotEmpty(t, results, "a rule execution produces a result even when it matches nothing")
+			total := 0
+			for _, res := range results {
+				if res != nil {
+					total += res.RiskCount()
+				}
+			}
+			require.Equal(t, risks, total, "the stage count must equal the sum of the result risk counts")
+		})
+	}
+}
+
 // TestStructScanLanguageFallsBackToBuilder covers an auto-detected project:
 // BaseInfo.Language stays empty and only the chosen frontend knows the language.
 func TestStructScanLanguageFallsBackToBuilder(t *testing.T) {
