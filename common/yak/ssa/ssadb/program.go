@@ -34,10 +34,6 @@ type IrProgram struct {
 	// e.g. "yak,java,php"
 	Language ssaconfig.Language `json:"language" gorm:"index"`
 
-	// FrontendKind records which broad frontend produced this program: source
-	// (a language frontend) or binary (native lift or Java archive decompile).
-	FrontendKind ssaconfig.FrontendKind `json:"frontend_kind" gorm:"type:varchar(32)"`
-
 	// application / library
 	ProgramKind ProgramKind `json:"program_kind" gorm:"index"`
 

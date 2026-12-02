@@ -66,8 +66,11 @@ type ScanTaskCallback struct {
 	CompiledSource bool `json:"-"`
 
 	// scanModes is the product-stage filter (source/struct/ssa). Empty means all.
-	scanModes    []string `json:"-"`
-	allLanguages bool     `json:"-"`
+	scanModes []string `json:"-"`
+	// allLanguages is the requested language kind of the fan-out: empty keeps
+	// the configured language, source compiles every source language, binary
+	// only the binaries, and all both.
+	allLanguages ssaapi.LanguageKind `json:"-"`
 
 	// scanRuntime is the control point of one scan. It owns the risk collect
 	// and the registered consumers (database saver, report writer). Every

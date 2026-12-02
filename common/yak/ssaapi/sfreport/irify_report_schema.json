@@ -38,15 +38,6 @@
             "type": "string",
             "description": "被分析程序的主要编程语言。"
         },
-        "frontend_kind": {
-            "type": "string",
-            "enum": [
-                "source",
-                "binary",
-                "mixed"
-            ],
-            "description": "产出该程序 SSA 的前端大类：source（源码语言）、binary（原生二进制或 Java 归档反编译）或 mixed（两者都有）。"
-        },
         "description": {
             "type": "string",
             "description": "关于本次扫描或程序的描述信息。"

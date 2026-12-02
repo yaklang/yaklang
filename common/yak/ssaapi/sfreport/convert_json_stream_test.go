@@ -24,7 +24,6 @@ func populatedReport(t *testing.T, risks int) *Report {
 	report := NewReport(IRifyFullReportType, WithDataflowPath(true), WithFileContent(true))
 	report.SetProgramName("demo")
 	report.SetProgramLang(ssaconfig.JAVA)
-	report.SetFrontendKind("binary")
 	report.SetDescription("desc")
 	report.SetRepositoryURL("https://example.invalid/repo")
 	report.SetFileCount(2)

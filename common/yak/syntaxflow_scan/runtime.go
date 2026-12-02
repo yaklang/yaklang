@@ -190,7 +190,9 @@ func ruleMatchesQueryTarget(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 
 func (m *scanManager) deterministicRuleSkip(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
 	var sourceLanguage ssaconfig.Language
-	if !m.Config.allLanguages {
+	// When the run fans out over every source language, each program carries
+	// its own language and the configured one must not narrow source rules.
+	if m.Config.allLanguages != ssaapi.LanguageKindSource && m.Config.allLanguages != ssaapi.LanguageKindAll {
 		sourceLanguage = m.Config.GetLanguage()
 	}
 	return deterministicRuleSkip(m.Config.GetScanIgnoreLanguage(), sourceLanguage, m.selectedRuleLanguages(), rule, target)
