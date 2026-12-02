@@ -77,6 +77,19 @@ func CoverCodeRange(r *memedit.Range) (*CodeRange, string) {
 	return ret, source
 }
 
+func stableRiskRuleName(rule *schema.SyntaxFlowRule) string {
+	if rule == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(rule.RuleName); name != "" {
+		return name
+	}
+	// Rules loaded from a .sf file often declare only rule_id. Without it the
+	// report falls back to the alert title, and two rules that reuse a title
+	// collapse into one identity.
+	return strings.TrimSpace(rule.RuleId)
+}
+
 func buildSSARisk(
 	result *SyntaxFlowResult,
 	variable string, index int, value *Value,
@@ -100,7 +113,7 @@ func buildSSARisk(
 		CVE:           rule.CVE,
 		CWE:           rule.CWE,
 
-		FromRule:    rule.RuleName,
+		FromRule:    stableRiskRuleName(rule),
 		IsPotential: false,
 		ProgramName: progName,
 		ScanMode:    string(schema.ValidRuleMode(rule.Mode)),
