@@ -143,3 +143,39 @@ the parent task returns.
 This handles bytes delivered to the engine. It does not change Scan Node's
 ordinary-session attachment download cap or the separate read-only workspace
 used for Professional Task log attachments.
+
+## Session snapshot attachment statistics
+
+`session_snapshot.attached_resources` reports the resources the user attached to
+the session. Files and knowledge bases are derived from the already parsed
+`AttachedResourceData` of the running task (the same records rendered into
+`attached_<type>` timeline entries); browsers come from the runtime browser
+attachment state. An attachment that failed to parse never appears in the
+statistics.
+
+```json
+{
+  "attached_resources": {
+    "browsers": [{"device_id": "...", "name": "Chrome", "browser_ref": "br_..."}],
+    "files": [{"path": "/tmp/a.txt", "kind": "text", "size": 128}],
+    "knowledge_bases": [{"name": "kb-a", "selection": "name"}]
+  }
+}
+```
+
+- `browsers` are browser-bridge devices linked by the user, read only from the
+  runtime attachment state (`aireact` `BrowserAttachmentProvider`). The parsed
+  `Type=browser` records feed that state, so they are not counted a second time.
+  Agent-started Rod browsers stay in `background_processes`.
+- `files` are `Type=file` path/directory references. Literal `file_content`
+  payloads and writable `Type=code` delivery slots are excluded because they are
+  not filesystem references.
+- `knowledge_bases` records the attached preference: `selection` is `name`
+  (`name` set), `all`, or `auto` (extra instructions kept in `note`).
+
+Each task projection stores the attachments consumed by that task. The session
+projection merges every task projection (including retried attempts) and drops
+duplicates, so a file pinned in an earlier round remains visible for the whole
+session even after its task is pruned. Mounting in `session_snapshot.go`
+(`SessionSnapshot`, `SessionSnapshotTaskProjection`) also means the payload is
+normalized to non-nil empty lists on every emit.

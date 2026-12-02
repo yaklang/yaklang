@@ -19,6 +19,7 @@ const (
 	SessionSnapshotSectionPerception          = "perception"
 	SessionSnapshotSectionCapabilities        = "capabilities"
 	SessionSnapshotSectionBackgroundProcesses = "background_processes"
+	SessionSnapshotSectionAttachedResources   = "attached_resources"
 
 	SessionSnapshotProcessTypeBrowser   = "browser"
 	SessionSnapshotProcessStatusRunning = "running"
@@ -46,8 +47,11 @@ type SessionSnapshot struct {
 	Perception          *SessionSnapshotPerception         `json:"perception"`
 	Capabilities        []CapabilityInventoryItem          `json:"capabilities"`
 	BackgroundProcesses []SessionSnapshotBackgroundProcess `json:"background_processes"`
-	Tasks               []SessionSnapshotTaskSummary       `json:"tasks"`
-	Todo                *SessionSnapshotTodoSummary        `json:"todo"`
+	// AttachedResources lists the resources the user attached to this session:
+	// linked browser devices, pinned files/directories and knowledge bases.
+	AttachedResources *SessionSnapshotAttachedResources `json:"attached_resources"`
+	Tasks             []SessionSnapshotTaskSummary      `json:"tasks"`
+	Todo              *SessionSnapshotTodoSummary       `json:"todo"`
 }
 
 // SessionSnapshotTaskProjection is the task-scoped portion of a session
@@ -61,8 +65,11 @@ type SessionSnapshotTaskProjection struct {
 	Perception          *SessionSnapshotPerception         `json:"perception"`
 	Capabilities        []CapabilityInventoryItem          `json:"capabilities"`
 	BackgroundProcesses []SessionSnapshotBackgroundProcess `json:"background_processes"`
-	Tasks               []SessionSnapshotTaskSummary       `json:"tasks"`
-	Todo                *SessionSnapshotTodoSummary        `json:"todo"`
+	// AttachedResources keeps the attachments consumed by this task. The session
+	// projection merges them so earlier rounds stay visible.
+	AttachedResources *SessionSnapshotAttachedResources `json:"attached_resources"`
+	Tasks             []SessionSnapshotTaskSummary      `json:"tasks"`
+	Todo              *SessionSnapshotTodoSummary       `json:"todo"`
 }
 
 // SessionSnapshotBackgroundProcess describes a long-lived background resource owned by the session.
@@ -560,6 +567,7 @@ func NormalizeSessionSnapshot(snapshot *SessionSnapshot) {
 	if snapshot.BackgroundProcesses == nil {
 		snapshot.BackgroundProcesses = []SessionSnapshotBackgroundProcess{}
 	}
+	snapshot.AttachedResources = NormalizeSessionSnapshotAttachedResources(snapshot.AttachedResources)
 	if snapshot.Tasks == nil {
 		snapshot.Tasks = []SessionSnapshotTaskSummary{}
 	}
@@ -591,6 +599,7 @@ func NormalizeSessionSnapshotTaskProjection(snapshot *SessionSnapshotTaskProject
 	if snapshot.BackgroundProcesses == nil {
 		snapshot.BackgroundProcesses = []SessionSnapshotBackgroundProcess{}
 	}
+	snapshot.AttachedResources = NormalizeSessionSnapshotAttachedResources(snapshot.AttachedResources)
 	if snapshot.Tasks == nil {
 		snapshot.Tasks = []SessionSnapshotTaskSummary{}
 	}
