@@ -4,11 +4,39 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+func TestCallbackSnapshotWaitsForHotPatch(t *testing.T) {
+	cfg := NewTestConfig(context.Background())
+	cfg.m.Lock()
+	cfg.setAICallbacksLocked(nil)
+	started := make(chan struct{})
+	snapshot := make(chan *AICallbacks, 1)
+	go func() {
+		close(started)
+		snapshot <- cfg.GetRawAICallbacks()
+	}()
+	<-started
+	select {
+	case <-snapshot:
+		cfg.m.Unlock()
+		t.Fatal("reader observed a partially installed callback set")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cfg.setQualityPriorityAICallbackFactoryLocked(func(*ypb.AIModelConfig) (AICallbackType, error) { return nil, nil })
+	cfg.m.Unlock()
+	select {
+	case result := <-snapshot:
+		require.NotNil(t, result.QualityPriorityRaw)
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader did not receive the installed callback set")
+	}
+}
 
 func TestAICallbacksStoreFactories(t *testing.T) {
 	cfg := NewTestConfig(context.Background())

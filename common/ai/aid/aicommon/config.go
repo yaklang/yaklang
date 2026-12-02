@@ -528,7 +528,14 @@ func (c *Config) ensureAICallbacks() *AICallbacks {
 // snapshotAICallbacks copies the factory set so a generation is not affected by
 // a concurrent option application that replaces one of the fields.
 func (c *Config) snapshotAICallbacks() AICallbacks {
-	if c == nil || c.AICallbacks == nil {
+	if c == nil {
+		return AICallbacks{}
+	}
+	if c.m != nil {
+		c.m.Lock()
+		defer c.m.Unlock()
+	}
+	if c.AICallbacks == nil {
 		return AICallbacks{}
 	}
 	return *c.AICallbacks
@@ -590,10 +597,8 @@ func (c *Config) setAICallbacksLocked(callbacks *AICallbacks) {
 }
 
 func (c *Config) GetRawAICallbacks() *AICallbacks {
-	if c == nil {
-		return &AICallbacks{}
-	}
-	return c.ensureAICallbacks().RawClone()
+	callbacks := c.snapshotAICallbacks()
+	return &callbacks
 }
 
 // generateAICallback resolves one factory. A nil factory means "not
@@ -1064,7 +1069,11 @@ func WithInheritTieredAICallback(parent *Config, force bool) ConfigOption {
 	var contextEnabled bool
 	var model *ypb.AIModelConfig
 	if parent != nil {
-		raw = parent.GetRawAICallbacks()
+		if parent.m != nil {
+			parent.m.Lock()
+			defer parent.m.Unlock()
+		}
+		raw = parent.AICallbacks.RawClone()
 		contextEnabled = parent.modelContextSettingsEnabled
 		if parent.primaryModelContextConfig != nil {
 			model = proto.Clone(parent.primaryModelContextConfig).(*ypb.AIModelConfig)
