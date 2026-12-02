@@ -387,21 +387,13 @@ retry:
 	return genip
 }
 
-func (v *RuleSyntaxVisitor) VisitSrcAddress(i *parser.Src_addressContext) *AddressRule {
-	return v.VisitAddress(i.Address().(*parser.AddressContext))
-}
-
-func (v *RuleSyntaxVisitor) VisitDstAddress(i *parser.Dest_addressContext) *AddressRule {
-	return v.VisitAddress(i.Address().(*parser.AddressContext))
-}
-
 func (v *RuleSyntaxVisitor) VisitAddress(i *parser.AddressContext) (addr *AddressRule) {
 	if i == nil {
 		return nil
 	}
 	cacheKey := ""
 	if v != nil {
-		cacheKey = trim(i.GetText())
+		cacheKey = trim(v.ctxTextNoWS(i))
 		if cached, ok := v.addrCache[cacheKey]; ok {
 			return cached
 		}
@@ -415,11 +407,11 @@ func (v *RuleSyntaxVisitor) VisitAddress(i *parser.AddressContext) (addr *Addres
 	} else {
 		switch true {
 		case i.Ipv4() != nil:
-			addr.IPv4CIDR = strings.Clone(trim(i.Ipv4().GetText()))
+			addr.IPv4CIDR = strings.Clone(trim(v.ctxTextNoWS(i.Ipv4())))
 		case i.Ipv6() != nil:
-			addr.IPv6CIDR = strings.Clone(trim(i.Ipv6().GetText()))
-		case i.Environment_var() != nil:
-			addr.Env = strings.Clone(strings.Trim(trim(i.Environment_var().GetText()), "${}"))
+			addr.IPv6CIDR = strings.Clone(trim(v.ctxTextNoWS(i.Ipv6())))
+		case i.Dollar() != nil && i.ID() != nil:
+			addr.Env = strings.Clone(trim(v.tokText(i.ID())))
 		case len(i.AllAddress()) > 0:
 			var subs []*AddressRule
 			for _, r := range i.AllAddress() {

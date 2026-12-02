@@ -1,7 +1,6 @@
 package rule
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"reflect"
@@ -11,9 +10,51 @@ import (
 	"github.com/yaklang/antlr/v4"
 	config2 "github.com/yaklang/yaklang/common/suricata/config"
 	rule "github.com/yaklang/yaklang/common/suricata/parser"
-	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
 )
+
+const parseBatchMaxBytes = 128 << 10
+
+var emptyANTLRInputStream = antlr.NewInputStream("")
+
+type suricataParserRunner struct {
+	lexer       *rule.SuricataRuleLexer
+	tokenStream *antlr.CommonTokenStream
+	parser      *rule.SuricataRuleParser
+	bail        antlr.ErrorStrategy
+	defErr      antlr.ErrorStrategy
+}
+
+var suricataParserRunnerPool = sync.Pool{
+	New: func() any {
+		lexer := rule.NewSuricataRuleLexer(emptyANTLRInputStream)
+		ts := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
+		p := rule.NewSuricataRuleParser(ts)
+		return &suricataParserRunner{
+			lexer:       lexer,
+			tokenStream: ts,
+			parser:      p,
+			bail:        antlr4util.NewBailErrorStrategy(),
+			defErr:      antlr.NewDefaultErrorStrategy(),
+		}
+	},
+}
+
+func acquireSuricataParserRunner() *suricataParserRunner {
+	return suricataParserRunnerPool.Get().(*suricataParserRunner)
+}
+
+func releaseSuricataParserRunner(r *suricataParserRunner) {
+	if r == nil {
+		return
+	}
+	r.lexer.RemoveErrorListeners()
+	r.parser.RemoveErrorListeners()
+	r.lexer.SetInputStream(emptyANTLRInputStream)
+	r.tokenStream.SetTokenSource(r.lexer)
+	r.parser.SetInputStream(r.tokenStream)
+	suricataParserRunnerPool.Put(r)
+}
 
 // ParseSuricata 解析 Suricata 规则字符串，返回解析后的规则对象列表。
 // 它接受一个包含一条或多条 Suricata 规则的字符串，以及可选的环境变量配置。
@@ -69,44 +110,124 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 		}
 	}
 
-	compileRaw, transactionalLines, malformedRules := preprocessRules(data)
-	input := antlr.NewInputStream(compileRaw)
-	errListener := antlr4util.NewErrorListener()
-	lexer := rule.NewSuricataRuleLexer(input)
-	lexer.RemoveErrorListeners()
-	lexer.AddErrorListener(errListener)
-	tokenStream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
-	parser := rule.NewSuricataRuleParser(tokenStream)
-	parser.RemoveErrorListeners()
-	parser.AddErrorListener(errListener)
-
-	ctx, ok := parser.Rules().(*rule.RulesContext)
-	if !ok || ctx == nil {
-		return nil, nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
-	}
-	if strict && len(errListener.GetErrors()) > 0 {
-		return nil, nil, errors.Join(append(envErrors, errListener.Error())...)
+	visitor := &RuleSyntaxVisitor{Config: config}
+	if len(data) > 4096 {
+		est := min(65536, max(16, len(data)/512))
+		visitor.Rules = make([]*Rule, 0, est)
 	}
 
-	visitor := &RuleSyntaxVisitor{Raw: []byte(data), CompileRaw: compileRaw, TransactionalLines: transactionalLines, Config: config}
-	visitor.VisitRules(ctx)
-	for _, parsed := range visitor.Rules {
-		ParseRuleMetadata(parsed)
+	runner := acquireSuricataParserRunner()
+	defer releaseSuricataParserRunner(runner)
+
+	var malformedRules []error
+	var syntaxErrors []error
+	hasActiveContent := false
+
+	cursor := 0
+	lineNum := 0
+	for cursor < len(data) {
+		batchStart := cursor
+		batchStartLine := lineNum
+		batchActive := false
+		batchASCII := true
+		needsRewrite := false
+		batchLines := 0
+
+		for cursor < len(data) {
+			nl := strings.IndexByte(data[cursor:], '\n')
+			var nextCursor int
+			var rawLine string
+			if nl < 0 {
+				rawLine = data[cursor:]
+				nextCursor = len(data)
+			} else {
+				rawLine = data[cursor : cursor+nl]
+				nextCursor = cursor + nl + 1
+			}
+			trimmed := trimLineSpace(rawLine)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
+				cursor = nextCursor
+				lineNum++
+				batchLines++
+				continue
+			}
+			if batchActive && (batchLines >= 400 || (cursor-batchStart) >= parseBatchMaxBytes) && isRuleActionLine(trimmed) {
+				break
+			}
+			cursor = nextCursor
+			lineNum++
+			batchLines++
+			batchActive = true
+			hasActiveContent = true
+
+			if batchASCII && !isASCIIString(rawLine) {
+				batchASCII = false
+			}
+			if !needsRewrite {
+				if isRuleActionLine(trimmed) && !hasBalancedRuleQuotes(trimmed) {
+					needsRewrite = true
+				} else if indexFoldASCII(trimmed, "pcre:") >= 0 {
+					if escaped := escapeInnerPCREQuotes(trimmed); escaped != trimmed {
+						needsRewrite = true
+					}
+				}
+			}
+		}
+
+		if !batchActive {
+			continue
+		}
+
+		chunk := data[batchStart:cursor]
+		var origLines map[int]string
+		chunkActive := true
+		if needsRewrite {
+			chunk, origLines, chunkActive, malformedRules = rewriteRuleBatch(
+				chunk, batchStartLine, malformedRules,
+			)
+		}
+		if !chunkActive {
+			continue
+		}
+
+		ctx, input, errListener := parseChunkWithSLLFirst(runner, chunk)
+		if ctx == nil {
+			return nil, nil, errors.Join(append(envErrors, errors.New("suricata parser returned no rule context"))...)
+		}
+		if strict && len(errListener.GetErrors()) > 0 {
+			return nil, nil, errors.Join(append(envErrors, errListener.Error())...)
+		}
+		if syntaxErr := errListener.Error(); syntaxErr != nil {
+			syntaxErrors = append(syntaxErrors, syntaxErr)
+		}
+
+		prevLen := len(visitor.Rules)
+		visitor.CompileRaw = chunk
+		visitor.ChunkASCII = batchASCII
+		visitor.Input = input
+		visitor.OrigLines = origLines
+		visitor.VisitRules(ctx)
+		for _, parsed := range visitor.Rules[prevLen:] {
+			ParseRuleMetadata(parsed)
+		}
 	}
 
-	diagnostics := append(malformedRules, visitor.Errors...)
-	if syntaxErr := errListener.Error(); syntaxErr != nil {
-		diagnostics = append(diagnostics, syntaxErr)
-	}
+	visitor.CompileRaw = ""
+	visitor.Input = nil
+	visitor.OrigLines = nil
+
+	diagnostics := make([]error, 0, len(malformedRules)+len(visitor.Errors)+len(syntaxErrors))
+	diagnostics = append(diagnostics, malformedRules...)
+	diagnostics = append(diagnostics, visitor.Errors...)
+	diagnostics = append(diagnostics, syntaxErrors...)
+
 	parseErrors := envErrors
 	if strict || len(visitor.Rules) == 0 {
 		parseErrors = append(parseErrors, diagnostics...)
 	}
 	if len(visitor.Rules) == 0 && len(parseErrors) == 0 {
-		if strings.TrimSpace(compileRaw) == "" {
-			// Comment-only rule files are valid empty rule sets. Suricata
-			// distributions ship several of them (license text or deleted
-			// rule history), and directory loading must not fail on them.
+		if !hasActiveContent {
+			// Comment-only or whitespace-only inputs are valid empty rule sets.
 			return nil, nil, nil
 		}
 		parseErrors = append(parseErrors, errors.New("no valid suricata rules found"))
@@ -114,76 +235,179 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 	return visitor.Rules, diagnostics, errors.Join(parseErrors...)
 }
 
-func preprocessRules(data string) (string, map[int]string, []error) {
+func rewriteRuleBatch(rawBatch string, startLine int, malformed []error) (string, map[int]string, bool, []error) {
 	var buf strings.Builder
-	var malformed []error
-	var transactionalLines map[int]string
-	reader := bufio.NewReader(strings.NewReader(data))
-	lineNumber := 0
-	for {
-		line, err := utils.BufioReadLineString(reader)
-		if err != nil {
-			break
+	buf.Grow(len(rawBatch))
+	var origLines map[int]string
+	active := false
+	lineNum := startLine
+	localLine := 0
+	pos := 0
+	for pos < len(rawBatch) {
+		nl := strings.IndexByte(rawBatch[pos:], '\n')
+		var line string
+		if nl < 0 {
+			line = rawBatch[pos:]
+			pos = len(rawBatch)
+		} else {
+			line = rawBatch[pos : pos+nl]
+			pos += nl + 1
 		}
-		lineNumber++
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") || line == "" {
+		lineNum++
+		localLine++
+		trimmed := trimLineSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
 			buf.WriteByte('\n')
 			continue
 		}
-		origLine := line
-		if rewritten, isTx := rewriteHeaderTransactionalOp(line); isTx {
-			if transactionalLines == nil {
-				transactionalLines = make(map[int]string)
-			}
-			transactionalLines[lineNumber] = origLine
-			line = rewritten
-		}
-		// Suricata's PCRE option parser does not treat quotes inside the regex
-		// as string delimiters. Escape them for the grammar so they stay inside
-		// MODE_STRING; unquotePCREString restores the original expression.
-		line = escapeInnerPCREQuotes(line)
+		orig := trimmed
+		escaped := escapeInnerPCREQuotes(trimmed)
 		// A rule with an unterminated quoted value leaves the ANTLR lexer in
-		// MODE_STRING and swallows every following line until the next quote.
-		// Drop only the malformed physical line so valid rules in the same file
-		// are still parsed.
-		if isRuleActionLine(line) && !hasBalancedRuleQuotes(line) {
-			malformed = append(malformed, fmt.Errorf("line %d: rule has unbalanced quotes", lineNumber))
+		// quoted mode and swallows following lines until the next quote.
+		// Drop only the malformed physical line so valid rules remain intact.
+		if isRuleActionLine(escaped) && !hasBalancedRuleQuotes(escaped) {
+			malformed = append(malformed, fmt.Errorf("line %d: rule has unbalanced quotes", lineNum))
 			buf.WriteByte('\n')
 			continue
 		}
-		buf.WriteString(line)
+		if escaped != orig {
+			if origLines == nil {
+				origLines = make(map[int]string, 4)
+			}
+			origLines[localLine] = orig
+		}
+		active = true
+		buf.WriteString(escaped)
 		buf.WriteByte('\n')
 	}
-	return buf.String(), transactionalLines, malformed
+	return buf.String(), origLines, active, malformed
 }
 
-// rewriteHeaderTransactionalOp converts Suricata 8's transactional "=>" header
-// direction operator into "<>" for ANTLR4 while preserving the original rule
-// line for Visitor attribution (without mutating anything inside options).
-func rewriteHeaderTransactionalOp(line string) (string, bool) {
-	if !isRuleActionLine(line) {
-		return line, false
+func parseChunkWithSLLFirst(runner *suricataParserRunner, chunk string) (*rule.RulesContext, *antlr.InputStream, *antlr4util.ErrorListener) {
+	input := antlr.NewInputStream(chunk)
+
+	runMode := func(mode int, errHandler antlr.ErrorStrategy) (*rule.RulesContext, *antlr4util.ErrorListener, bool) {
+		errListener := antlr4util.NewErrorListener()
+		runner.lexer.RemoveErrorListeners()
+		runner.lexer.AddErrorListener(errListener)
+		runner.lexer.SetInputStream(input)
+		runner.tokenStream.SetTokenSource(runner.lexer)
+		runner.parser.SetErrorHandler(errHandler)
+		runner.parser.SetError(nil)
+		runner.parser.SetInputStream(runner.tokenStream)
+		runner.parser.RemoveErrorListeners()
+		runner.parser.AddErrorListener(errListener)
+
+		if interp := runner.parser.GetInterpreter(); interp != nil {
+			interp.SetPredictionMode(mode)
+		}
+
+		var ctx *rule.RulesContext
+		cancelled := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(*antlr.ParseCancellationException); ok {
+						cancelled = true
+						return
+					}
+					if s, ok := r.(string); ok && s == "implement me" && mode == antlr.PredictionModeSLL {
+						cancelled = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			parsed, ok := runner.parser.Rules().(*rule.RulesContext)
+			if ok {
+				ctx = parsed
+			}
+		}()
+		return ctx, errListener, cancelled
 	}
-	parenIdx := strings.IndexByte(line, '(')
-	if parenIdx < 0 {
-		return line, false
+
+	ctx, errListener, cancelled := runMode(antlr.PredictionModeSLL, runner.bail)
+	if !cancelled && len(errListener.GetErrors()) == 0 {
+		return ctx, input, errListener
 	}
-	hdr := line[:parenIdx]
-	idx := strings.Index(hdr, "=>")
-	if idx <= 0 {
-		return line, false
+
+	input.Seek(0)
+	ctx, errListener, _ = runMode(antlr.PredictionModeLL, runner.defErr)
+	return ctx, input, errListener
+}
+
+func trimLineSpace(s string) string {
+	start := 0
+	for start < len(s) {
+		c := s[start]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f' {
+			start++
+			continue
+		}
+		if c >= 0x80 {
+			return strings.TrimSpace(s[start:])
+		}
+		break
 	}
-	prev := hdr[idx-1]
-	next := byte(' ')
-	if idx+2 < len(hdr) {
-		next = hdr[idx+2]
+	end := len(s)
+	for end > start {
+		c := s[end-1]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f' {
+			end--
+			continue
+		}
+		if c >= 0x80 {
+			return strings.TrimSpace(s[start:end])
+		}
+		break
 	}
-	isWS := func(b byte) bool { return b == ' ' || b == '\t' }
-	if !isWS(prev) || (!isWS(next) && idx+2 != len(hdr)) {
-		return line, false
+	return s[start:end]
+}
+
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
 	}
-	return hdr[:idx] + "<>" + hdr[idx+2:] + line[parenIdx:], true
+	return true
+}
+
+func indexFoldASCII(s, needleLower string) int {
+	n := len(needleLower)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+	limit := len(s) - n
+	firstLo := needleLower[0]
+	firstHi := firstLo
+	if firstLo >= 'a' && firstLo <= 'z' {
+		firstHi = firstLo - ('a' - 'A')
+	}
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c != firstLo && c != firstHi {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != needleLower[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+	return -1
 }
 
 // escapeInnerPCREQuotes protects quote characters embedded in a pcre value
@@ -193,7 +417,7 @@ func rewriteHeaderTransactionalOp(line string) (string, bool) {
 func escapeInnerPCREQuotes(line string) string {
 	search := 0
 	for search < len(line) {
-		relative := strings.Index(strings.ToLower(line[search:]), "pcre:")
+		relative := indexFoldASCII(line[search:], "pcre:")
 		if relative < 0 {
 			break
 		}
@@ -248,23 +472,29 @@ func optionEnd(line string, start int) int {
 
 func escapeUnescapedQuotes(value string) string {
 	var builder strings.Builder
-	builder.Grow(len(value))
 	backslashes := 0
 	for index := 0; index < len(value); index++ {
 		switch value[index] {
 		case '\\':
 			backslashes++
-			builder.WriteByte(value[index])
 		case '"':
 			if backslashes%2 == 0 {
+				if builder.Len() == 0 {
+					builder.Grow(len(value) + 4)
+					builder.WriteString(value[:index])
+				}
 				builder.WriteByte('\\')
 			}
-			builder.WriteByte(value[index])
 			backslashes = 0
 		default:
 			backslashes = 0
+		}
+		if builder.Len() > 0 {
 			builder.WriteByte(value[index])
 		}
+	}
+	if builder.Len() == 0 {
+		return value
 	}
 	return builder.String()
 }
