@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -92,4 +93,79 @@ func TestMatchInstructionsByVariableMemoryPathStillHonorsExcludeFiles(t *testing
 		[]string{editor.GetUrl()},
 	)
 	require.Empty(t, results)
+}
+
+// TestFilterInstructionsByFilesMatchesPerInstructionFilter keeps the cached
+// path-decision table equivalent to the previous per-instruction calls. Each
+// instruction used to run the include and the exclude filter separately.
+func TestFilterInstructionsByFilesMatchesPerInstructionFilter(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+
+	prog := newProgramWithTTL(programName, 0, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+
+	keepEditor := memedit.NewMemEditor("keep")
+	keepEditor.SetProgramName(programName)
+	keepEditor.SetFolderPath("/src/")
+	keepEditor.SetFileName("keep.go")
+
+	skipEditor := memedit.NewMemEditor("skip")
+	skipEditor.SetProgramName(programName)
+	skipEditor.SetFolderPath("/src/")
+	skipEditor.SetFileName("skip.go")
+
+	var keepInsts, skipInsts []Instruction
+	for i := 0; i < 50; i++ {
+		keep := builder.EmitUndefined(fmt.Sprintf("keep_%d", i))
+		keep.SetRange(keepEditor.GetFullRange())
+		keepInsts = append(keepInsts, keep)
+
+		skip := builder.EmitUndefined(fmt.Sprintf("skip_%d", i))
+		skip.SetRange(skipEditor.GetFullRange())
+		skipInsts = append(skipInsts, skip)
+	}
+	noRange := builder.EmitUndefined("no_range")
+
+	all := append(append([]Instruction{}, keepInsts...), skipInsts...)
+	all = append(all, noRange)
+
+	ids := func(insts []Instruction) map[int64]struct{} {
+		out := make(map[int64]struct{}, len(insts))
+		for _, inst := range insts {
+			out[inst.GetId()] = struct{}{}
+		}
+		return out
+	}
+	requireSame := func(includeFiles, excludeFiles []string) {
+		t.Helper()
+		got := filterInstructionsByFiles(prog, all, includeFiles, excludeFiles)
+		// Independent reference: the old per-instruction double filter.
+		includeSet := ssadb.BuildFilePathSet(includeFiles, programName)
+		excludeSet := ssadb.BuildFilePathSet(excludeFiles, programName)
+		var want []Instruction
+		for _, inst := range all {
+			filePath := getInstructionFilePath(inst)
+			if len(includeSet) > 0 && !ssadb.PathPassesFileFilter(filePath, includeSet, ssadb.FileFilterInclude, programName) {
+				continue
+			}
+			if !ssadb.PathPassesFileFilter(filePath, excludeSet, ssadb.FileFilterExclude, programName) {
+				continue
+			}
+			want = append(want, inst)
+		}
+		require.Equal(t, ids(want), ids(got))
+	}
+
+	requireSame([]string{"/src/keep.go"}, nil)
+	requireSame(nil, []string{"/src/skip.go"})
+	requireSame([]string{"/src/keep.go"}, []string{"/src/skip.go"})
+	requireSame(nil, []string{"/src/keep.go", "/src/skip.go"})
+	requireSame([]string{"/src/keep.go", "/src/skip.go"}, nil)
+	requireSame(nil, nil)
+
+	require.Len(t, filterInstructionsByFiles(prog, all, []string{"/src/keep.go"}, nil), len(keepInsts)+1,
+		"include keeps the file plus range-less instructions")
+	require.Equal(t, ids([]Instruction{noRange}), ids(filterInstructionsByFiles(prog, all, nil, []string{"/src/keep.go", "/src/skip.go"})),
+		"range-less instructions survive exclude")
 }
