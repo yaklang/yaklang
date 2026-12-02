@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
@@ -22,6 +24,69 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+func TestStoredPortProjectionPreservesTextAndCPEs(t *testing.T) {
+	port := &schema.Port{
+		Host: "资产.example", Port: 443, Proto: "tcp", ServiceType: "web", State: "open",
+		Fingerprint: "banner\x00\xff", Reason: "first\r\nsecond", HtmlTitle: "设备\uFFFD",
+		CPE: "|plain||设备|item\x01|", TaskName: "inventory",
+	}
+	got := ToGrpcPort(port)
+	require.Equal(t, port.Host, got.Host)
+	require.Equal(t, port.Reason, got.Reason)
+	require.Equal(t, `banner\x00\xff`, got.Fingerprint)
+	require.Equal(t, utils.EscapeInvalidUTF8Byte([]byte(port.HtmlTitle)), got.HtmlTitle)
+	require.Equal(t, []string{"", "plain", "", "设备", `item\x01`, ""}, got.CPE)
+	require.Equal(t, []string{""}, ToGrpcPort(&schema.Port{}).CPE)
+}
+
+func TestQueryAllPortsStopsOnCancellation(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.Port{}).Error)
+
+	const total = 2050 // spans multiple pages in the port iterator
+	require.NoError(t, db.Exec(`
+		WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < ?)
+		INSERT INTO ports (host, port, state) SELECT 'inventory.example', n, 'open' FROM numbers
+	`, total).Error)
+	server := &Server{projectDatabase: db}
+	req := &ypb.QueryPortsRequest{All: true, OrderBy: "port", Order: "desc", Pagination: &ypb.Paging{Limit: 3}}
+	complete, err := server.QueryPorts(context.Background(), req)
+	require.NoError(t, err)
+	require.EqualValues(t, total, complete.Total)
+	require.Len(t, complete.Data, total)
+	require.EqualValues(t, total, complete.Data[0].Port)
+	require.EqualValues(t, 1, complete.Data[total-1].Port)
+	require.Same(t, req.Pagination, complete.Pagination)
+
+	t.Run("already canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		reply, err := server.QueryPorts(ctx, req)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, reply)
+	})
+
+	t.Run("canceled while reading a page", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var pageRows atomic.Int64
+		db.Callback().Query().After("gorm:query").Register("test:cancel_port_page", func(scope *gorm.Scope) {
+			if rows, ok := scope.Value.(*[]*schema.Port); ok && len(*rows) > 1 {
+				pageRows.Add(int64(len(*rows)))
+				cancel()
+			}
+		})
+		reply, err := server.QueryPorts(ctx, req)
+		t.Logf("loaded %d of %d port rows in data pages", pageRows.Load(), total)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, reply)
+		require.Positive(t, pageRows.Load())
+		require.Less(t, pageRows.Load(), int64(total))
+	})
+}
 
 func TestGRPCMUSTPASS_HTTPFuzzer_DeleteHistory(t *testing.T) {
 	c, err := NewLocalClient()
