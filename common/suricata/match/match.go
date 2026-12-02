@@ -2,6 +2,7 @@ package match
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/gopacket/gopacket"
@@ -11,14 +12,15 @@ import (
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/data/protocol"
 	"github.com/yaklang/yaklang/common/suricata/rule"
-	"golang.org/x/exp/slices"
 )
 
-// Matcher is the low-level stateless rule evaluator. StatefulEngine embeds it
-// per rule and adds flow state, alerts, capture binding and pooling. New code
-// should prefer StatefulEngine; Matcher and Group remain for compatibility.
+// Matcher is the low-level rule evaluator. Its compiled program is immutable
+// so a single Matcher can evaluate packets and streams concurrently using pooled
+// per-call execution contexts. StatefulEngine embeds it per rule and adds flow
+// state, alerts and capture binding. New code should prefer StatefulEngine;
+// Matcher and Group remain for compatibility.
 type Matcher struct {
-	matcher *matchContext
+	matcher *matchProgram
 }
 
 func CompileRule(r *rule.Rule) (*Matcher, error) {
@@ -41,41 +43,44 @@ func compileValidatedRule(r *rule.Rule, allowStateful bool) (*Matcher, error) {
 	if len(diagnostics) > 0 {
 		return nil, &RuleCompileError{Diagnostics: diagnostics}
 	}
-	ctx, err := compile(r)
+	prog, err := compile(r)
 	if err != nil {
 		return nil, err
 	}
 	return &Matcher{
-		matcher: ctx,
+		matcher: prog,
 	}, nil
 }
 func New(r *rule.Rule) *Matcher {
-	ctx, err := compile(r)
+	prog, err := compile(r)
 	if err != nil {
 		log.Error(err)
 		return &Matcher{}
 	}
-	return &Matcher{matcher: ctx}
+	return &Matcher{matcher: prog}
 }
 
-// Clone returns an independent matcher sharing only the immutable rule and
-// workflow. Clones can run concurrently because match state lives in the
-// per-clone matchContext.
+// Clone returns a lightweight handle sharing the immutable compiled program.
+// Execution state uses pooled per-evaluation contexts so clones and shared
+// matchers can run concurrently without locks.
 func (m *Matcher) Clone() *Matcher {
 	if m == nil || m.matcher == nil {
 		return &Matcher{}
 	}
-	return &Matcher{matcher: m.matcher.Clone()}
+	return &Matcher{matcher: m.matcher}
 }
 
-// Reset releases per-match packet, payload and buffer references. Call it
-// before returning a matcher to a pool so pooled matchers do not retain the
-// previous capture's memory.
-func (m *Matcher) Reset() {
-	if m == nil || m.matcher == nil {
+// Reset is kept for caller compatibility; Matcher no longer retains per-match
+// mutable state between evaluations.
+func (m *Matcher) Reset() {}
+
+// RebindRule swaps the metadata/protocol Rule reference held by the compiled
+// matcher before publishing it in a StatefulEngine snapshot.
+func (m *Matcher) RebindRule(r *rule.Rule) {
+	if m == nil || m.matcher == nil || r == nil {
 		return
 	}
-	m.matcher.Tidy()
+	m.matcher.Rule = r
 }
 
 func (m *Matcher) Match(flow []byte) bool {
@@ -246,6 +251,7 @@ type matchContext struct {
 
 	PK                  gopacket.Packet
 	Rule                *rule.Rule
+	prog                *matchProgram
 	overridePayload     []byte
 	sharedHTTP          *httpProvider
 	sharedTLS           *tlsProvider
@@ -264,10 +270,78 @@ type matchContext struct {
 	workflow []matchHandler
 }
 
+type matchProgram struct {
+	Rule               *rule.Rule
+	workflow           []matchHandler
+	payloadSteps       []payloadStep
+	fastPattern        *fastPatternSpec
+	dcerpcUsesStub     bool
+	dcerpcSkipBindOnly bool
+}
+
+var matchContextPool = sync.Pool{
+	New: func() any {
+		c := &matchContext{pos: -1}
+		c.Tidy()
+		return c
+	},
+}
+
+func acquireMatchContext(p *matchProgram) *matchContext {
+	c := matchContextPool.Get().(*matchContext)
+	c.prog = p
+	c.Rule = p.Rule
+	c.workflow = p.workflow
+	c.pos = -1
+	c.rejected = false
+	return c
+}
+
+func releaseMatchContext(c *matchContext) {
+	c.Tidy()
+	c.prog = nil
+	c.Rule = nil
+	c.workflow = nil
+	matchContextPool.Put(c)
+}
+
+func (p *matchProgram) Clone() *matchProgram {
+	return p
+}
+
+func (p *matchProgram) Match(pk gopacket.Packet) (error, bool) {
+	c := acquireMatchContext(p)
+	defer releaseMatchContext(c)
+	return c.evalPacket(pk, nil)
+}
+
+func (p *matchProgram) MatchPayload(pk gopacket.Packet, payload []byte) (bool, error) {
+	matched, _, err := p.MatchPayloadEvidence(pk, payload)
+	return matched, err
+}
+
+func (p *matchProgram) MatchPayloadEvidence(pk gopacket.Packet, payload []byte) (bool, int, error) {
+	return p.matchPayloadEvidenceWithShared(pk, payload, nil, nil, nil, nil, "")
+}
+
+func (p *matchProgram) matchPayloadEvidenceWithShared(pk gopacket.Packet, payload []byte, sharedHTTP *httpProvider, sharedTLS *tlsProvider, sharedDNS *DNSBufferProvider, dcerpcBindings map[uint16]DCERPCBinding, flowAppProto string) (bool, int, error) {
+	return p.matchPayloadEvidenceWithOptions(pk, payload, StreamEvalOptions{
+		DCERPCBindings: dcerpcBindings,
+		FlowAppProto:   flowAppProto,
+	}, sharedHTTP, sharedTLS, sharedDNS)
+}
+
+func (p *matchProgram) matchPayloadEvidenceWithOptions(pk gopacket.Packet, payload []byte, opts StreamEvalOptions, rawProviders ...any) (bool, int, error) {
+	c := acquireMatchContext(p)
+	defer releaseMatchContext(c)
+	return c.evalPayloadEvidenceWithOptions(pk, payload, opts, rawProviders...)
+}
+
 func (c *matchContext) Clone() *matchContext {
 	return &matchContext{
 		pos:      -1,
 		Rule:     c.Rule,
+		prog:     c.prog,
 		workflow: c.workflow,
 	}
 }
@@ -289,6 +363,19 @@ func (c *matchContext) Attach(handler ...matchHandler) {
 }
 
 func (c *matchContext) Insert(handler ...matchHandler) {
+	if c.prog != nil && len(c.workflow) > 0 && len(c.prog.workflow) > 0 && &c.workflow[0] == &c.prog.workflow[0] {
+		cloned := make([]matchHandler, len(c.workflow)+len(handler))
+		if c.pos+1 < len(c.workflow) {
+			copy(cloned, c.workflow[:c.pos+1])
+			copy(cloned[c.pos+1:], handler)
+			copy(cloned[c.pos+1+len(handler):], c.workflow[c.pos+1:])
+		} else {
+			copy(cloned, c.workflow)
+			copy(cloned[len(c.workflow):], handler)
+		}
+		c.workflow = cloned
+		return
+	}
 	if c.pos+1 < len(c.workflow) {
 		c.workflow = append(c.workflow[:c.pos+1], append(handler, c.workflow[c.pos+1:]...)...)
 	} else {
@@ -402,17 +489,35 @@ func (c *matchContext) Tidy() {
 	}
 }
 
-func compile(r *rule.Rule) (*matchContext, error) {
-	c := &matchContext{
+func compile(r *rule.Rule) (*matchProgram, error) {
+	prog := &matchProgram{
 		Rule: r,
-		pos:  -1,
+	}
+	if r != nil && r.ContentRuleConfig != nil {
+		for _, cr := range r.ContentRuleConfig.ContentRules {
+			if cr != nil && cr.Modifier == modifier.DCERPCStubData {
+				prog.dcerpcUsesStub = true
+				break
+			}
+		}
+		prog.dcerpcSkipBindOnly = (r.Protocol == protocol.SMB || r.Protocol == protocol.DCERPC) && len(r.ContentRuleConfig.ContentRules) == 0
+	}
+	c := &matchContext{
+		Rule:     r,
+		prog:     prog,
+		pos:      -1,
+		workflow: make([]matchHandler, 0, 8),
 	}
 
 	if err := matchMutex(c); err != nil {
-		return c, fmt.Errorf("match mutex failed: %s", err.Error())
+		return prog, fmt.Errorf("match mutex failed: %s", err.Error())
+	}
+	if len(c.workflow) > 0 {
+		prog.workflow = make([]matchHandler, len(c.workflow))
+		copy(prog.workflow, c.workflow)
 	}
 
-	return c, nil
+	return prog, nil
 }
 
 func (c *matchContext) match() (err error) {
@@ -452,6 +557,10 @@ func (c *matchContext) matchPayloadEvidenceWithOptions(pk gopacket.Packet, paylo
 	c.Tidy()
 	defer c.lock.Unlock()
 	defer c.releaseScratch()
+	return c.evalPayloadEvidenceWithOptions(pk, payload, opts, rawProviders...)
+}
+
+func (c *matchContext) evalPayloadEvidenceWithOptions(pk gopacket.Packet, payload []byte, opts StreamEvalOptions, rawProviders ...any) (bool, int, error) {
 	c.PK = pk
 	c.overridePayload = payload
 	if len(rawProviders) == 3 {
@@ -496,6 +605,10 @@ func (c *matchContext) matchPacket(pk gopacket.Packet, overridePayload []byte) (
 	c.Tidy()
 	defer c.lock.Unlock()
 	defer c.releaseScratch()
+	return c.evalPacket(pk, overridePayload)
+}
+
+func (c *matchContext) evalPacket(pk gopacket.Packet, overridePayload []byte) (error, bool) {
 	c.PK = pk
 	c.overridePayload = overridePayload
 	err := c.match()

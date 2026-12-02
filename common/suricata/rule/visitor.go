@@ -25,7 +25,7 @@ type RuleSyntaxVisitor struct {
 }
 
 func (v *RuleSyntaxVisitor) ensureContentSlab(capHint int) {
-	if v == nil || cap(v.contentSlab)-len(v.contentSlab) >= capHint {
+	if v == nil || v.contentSlab != nil {
 		return
 	}
 	if capHint < 4 {
@@ -34,6 +34,16 @@ func (v *RuleSyntaxVisitor) ensureContentSlab(capHint int) {
 		capHint = 512
 	}
 	v.contentSlab = make([]ContentRule, 0, capHint)
+}
+
+func (v *RuleSyntaxVisitor) reclaimContentRule(cr *ContentRule) {
+	if v == nil || cr == nil || len(v.contentSlab) == 0 {
+		return
+	}
+	if &v.contentSlab[len(v.contentSlab)-1] == cr {
+		*cr = ContentRule{}
+		v.contentSlab = v.contentSlab[:len(v.contentSlab)-1]
+	}
 }
 
 func (v *RuleSyntaxVisitor) allocContentRule() *ContentRule {

@@ -217,8 +217,7 @@ func (p *CompiledRulePlan) matchWithShared(event InspectionEvent, flow *flowRunt
 }
 
 func (p *CompiledRulePlan) matchWithOptions(event InspectionEvent, flow *flowRuntime, streamPayload []byte, opts match.StreamEvalOptions) (bool, int, error) {
-	matcher := p.acquireMatcher()
-	defer p.releaseMatcher(matcher)
+	matcher := p.Matcher
 	opts.StatefulFileMode = true
 	if p.usesDCERPC && flow != nil {
 		if len(opts.DCERPCBindings) == 0 {
@@ -257,19 +256,21 @@ func (p *CompiledRulePlan) matchWithOptions(event InspectionEvent, flow *flowRun
 }
 
 func (p *CompiledRulePlan) hasNewStreamEvidence(stream []byte, cursor int) bool {
-	if p.Rule == nil || p.Rule.ContentRuleConfig == nil {
-		return false
-	}
-	for _, content := range p.Rule.ContentRuleConfig.ContentRules {
-		if content == nil || len(content.Content) == 0 || content.Negative || content.PCREParsed != nil {
-			continue
-		}
-		start := cursor - len(content.Content) + 1
+	for _, lit := range p.reqStreamLits {
+		start := cursor - len(lit.literal) + 1
 		if start < 0 {
 			start = 0
 		}
-		caseless := content.Nocase || len(content.Transforms) > 0
-		if match.ContainsLiteral(stream[start:], content.Content, caseless) {
+		if match.ContainsLiteral(stream[start:], lit.literal, lit.caseless) {
+			return true
+		}
+	}
+	for _, lit := range p.extraEvidenceLits {
+		start := cursor - len(lit.literal) + 1
+		if start < 0 {
+			start = 0
+		}
+		if match.ContainsLiteral(stream[start:], lit.literal, lit.caseless) {
 			return true
 		}
 	}

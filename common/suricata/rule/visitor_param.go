@@ -98,34 +98,34 @@ func internShortSettingValue(v string) string {
 }
 
 var commonClassTypes = map[string]string{
-	"trojan-activity":         "trojan-activity",
-	"attempted-admin":         "attempted-admin",
-	"attempted-user":          "attempted-user",
-	"web-application-attack":  "web-application-attack",
+	"trojan-activity":          "trojan-activity",
+	"attempted-admin":          "attempted-admin",
+	"attempted-user":           "attempted-user",
+	"web-application-attack":   "web-application-attack",
 	"web-application-activity": "web-application-activity",
-	"policy-violation":        "policy-violation",
-	"bad-unknown":             "bad-unknown",
-	"misc-activity":           "misc-activity",
-	"misc-attack":             "misc-attack",
-	"network-scan":            "network-scan",
-	"exploit-kit":             "exploit-kit",
-	"pup-activity":            "pup-activity",
-	"protocol-command-decode": "protocol-command-decode",
-	"not-suspicious":          "not-suspicious",
-	"unknown":                 "unknown",
-	"denial-of-service":       "denial-of-service",
-	"attempted-dos":           "attempted-dos",
-	"attempted-recon":         "attempted-recon",
-	"shellcode-detect":        "shellcode-detect",
-	"successful-admin":        "successful-admin",
-	"successful-user":         "successful-user",
-	"social-engineering":      "social-engineering",
-	"coin-mining":             "coin-mining",
-	"domain-c2":               "domain-c2",
-	"command-and-control":     "command-and-control",
-	"credential-theft":        "credential-theft",
-	"exploit":                 "exploit",
-	"targeted-activity":       "targeted-activity",
+	"policy-violation":         "policy-violation",
+	"bad-unknown":              "bad-unknown",
+	"misc-activity":            "misc-activity",
+	"misc-attack":              "misc-attack",
+	"network-scan":             "network-scan",
+	"exploit-kit":              "exploit-kit",
+	"pup-activity":             "pup-activity",
+	"protocol-command-decode":  "protocol-command-decode",
+	"not-suspicious":           "not-suspicious",
+	"unknown":                  "unknown",
+	"denial-of-service":        "denial-of-service",
+	"attempted-dos":            "attempted-dos",
+	"attempted-recon":          "attempted-recon",
+	"shellcode-detect":         "shellcode-detect",
+	"successful-admin":         "successful-admin",
+	"successful-user":          "successful-user",
+	"social-engineering":       "social-engineering",
+	"coin-mining":              "coin-mining",
+	"domain-c2":                "domain-c2",
+	"command-and-control":      "command-and-control",
+	"credential-theft":         "credential-theft",
+	"exploit":                  "exploit",
+	"targeted-activity":        "targeted-activity",
 }
 
 func internRuleClassType(v string) string {
@@ -819,8 +819,8 @@ func (v *RuleSyntaxVisitor) visitParamsTokens(prm *parser.ParamsContext, rule *R
 
 	if rule.SettingMap == nil && paramCount > 0 {
 		mapCap := paramCount
-		if mapCap > 12 {
-			mapCap = 12
+		if mapCap > 8 {
+			mapCap = 8
 		}
 		rule.SettingMap = make(map[string]string, mapCap)
 	}
@@ -881,8 +881,12 @@ func (v *RuleSyntaxVisitor) visitParamsTokens(prm *parser.ParamsContext, rule *R
 		}
 
 		var vStr string
+		largeTypedKey := key == "content" || key == "msg" || key == "metadata" || key == "reference" || key == "pcre"
 		if hasSetting {
 			vStr = v.settingTokensText(qTok, nqTok)
+			if v.ChunkASCII && vStr != "" && !largeTypedKey {
+				vStr = internShortSettingValue(vStr)
+			}
 		}
 		if rule.SettingMap == nil {
 			rule.SettingMap = make(map[string]string)
@@ -891,7 +895,11 @@ func (v *RuleSyntaxVisitor) visitParamsTokens(prm *parser.ParamsContext, rule *R
 		// (bsize/dsize) or short; large option values already live in typed Rule
 		// fields (Message, PCRE, Metadata, Content, Reference).
 		if key == "bsize" || key == "dsize" || len(vStr) <= 32 {
-			rule.SettingMap[key] = internShortSettingValue(vStr)
+			if largeTypedKey || !v.ChunkASCII {
+				rule.SettingMap[key] = internShortSettingValue(vStr)
+			} else {
+				rule.SettingMap[key] = vStr
+			}
 		} else {
 			rule.SettingMap[key] = ""
 		}
@@ -1438,7 +1446,7 @@ func (v *RuleSyntaxVisitor) visitParamsTokens(prm *parser.ParamsContext, rule *R
 		case "pcre":
 			negative, pcreValue := parseSoloSetting(hasSetting, nqTok != nil, vStr)
 			contentRule.Negative = negative
-			contentRule.PCRE = unquotePCREString(pcreValue)
+			contentRule.PCRE = strings.Clone(unquotePCREString(pcreValue))
 			parsed, err := pcre.ParsePCREStr(contentRule.PCRE)
 			if err != nil {
 				v.Errorf("parsePCREStr err:%v", err)
@@ -1670,6 +1678,8 @@ func (v *RuleSyntaxVisitor) visitParamsTokens(prm *parser.ParamsContext, rule *R
 	if STATUS != HasNone {
 		multipleBufferMatching.transfer(contentRule)
 		contents = append(contents, contentRule)
+	} else {
+		v.reclaimContentRule(contentRule)
 	}
 
 	rule.ContentRuleConfig.ContentRules = append(rule.ContentRuleConfig.ContentRules, contents...)
