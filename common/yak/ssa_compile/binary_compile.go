@@ -19,46 +19,37 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
-	"github.com/yaklang/yaklang/common/yak/syntaxflow_scan"
 )
 
-// This file registers the two frontend kinds this build can run.
+// The binary frontend covers inputs no language frontend reads. It is the
+// binary form of an existing language, not a new one:
 //
-// The source kind is the historical path: every registered language builder,
-// selected by language detection. The binary kind covers every non-source
-// input. It has two sub-types, and the sub-type never leaves this package:
+//   - C:     reify lifts the executable to LowIR, lowir2ssa builds SSA.
+//   - Java:  the archive is decompiled to a temporary Java source tree, and the
+//     Java language frontend compiles that tree. The decompiler is a
+//     preprocessing step here, not a branch inside java2ssa.
 //
-//   - native:        reify lifts the executable to LowIR, lowir2ssa builds SSA.
-//   - java-archive:  the archive is decompiled to a temporary Java source tree,
-//     and the Java language frontend compiles that tree. The decompiler is a
-//     preprocessing step of the registration, not a branch inside java2ssa.
-//
-// Both binary sub-types produce ordinary SSA programs, so the scan, risk and
-// persistence pipelines need no special case. Only ir_programs.frontend_kind
-// records that the program came from the binary kind.
-
-const (
-	binarySubtypeNative      = "native"
-	binarySubtypeJavaArchive = "java-archive"
-)
-
+// Both produce ordinary SSA programs, so the scan, risk and persistence
+// pipelines need no special case.
 func init() {
-	ssaapi.MustRegisterFrontendKind(ssaapi.FrontendKindRegistration{
-		Kind:     ssaconfig.FrontendKindBinary,
-		Subtype:  binarySubtypeJavaArchive,
-		Language: ssaconfig.JAVA,
-		Match:    matchJavaArchive,
-		Prepare:  prepareJavaArchive,
-		Describe: "Java archive decompiled to Java source and compiled by the Java frontend",
+	ssaapi.RegisterBinaryFrontend(ssaconfig.C, ssaapi.LanguageBuilder{
+		Compile: compileNativeBinaries,
+		Match:   matchNativeBinary,
 	})
-	ssaapi.MustRegisterFrontendKind(ssaapi.FrontendKindRegistration{
-		Kind:     ssaconfig.FrontendKindBinary,
-		Subtype:  binarySubtypeNative,
-		Language: ssaconfig.C,
-		Match:    matchNativeBinary,
-		Describe: "native executable lifted through reify (LowIR -> SSA)",
+	ssaapi.RegisterBinaryFrontend(ssaconfig.JAVA, ssaapi.LanguageBuilder{
+		Compile: compileJavaArchives,
+		Match:   matchJavaArchive,
 	})
-	syntaxflow_scan.CompileBinaryProject = compileBinaryProject
+}
+
+// compileNativeBinaries builds one program per native executable under target.
+func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, error) {
+	return compileBinaryInputs(ctx, cfg, target, matchNativeBinary, buildNativeBinaryProgram, extra...)
+}
+
+// compileJavaArchives builds one program per jar/war/ear archive under target.
+func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, error) {
+	return compileBinaryInputs(ctx, cfg, target, matchJavaArchive, buildJavaArchiveProgram, extra...)
 }
 
 // matchJavaArchive claims jar/war/ear inputs. The suffix decides cheaply and
@@ -112,7 +103,18 @@ func matchNativeBinary(ctx context.Context, path string) (bool, error) {
 // The Java frontend is not involved here: it receives the same plain source
 // tree it would receive for any Java project. The decompiler choice therefore
 // belongs to this registration, not to the language frontend.
-func prepareJavaArchive(ctx context.Context, path string) (*ssaapi.FrontendKindPrepared, error) {
+// preparedJavaArchive is the decompiled source tree of one archive.
+type preparedJavaArchive struct {
+	Dir     string
+	Cleanup func()
+}
+
+// prepareJavaArchive decompiles every class member into real .java files under
+// one temporary directory and returns that tree.
+//
+// The Java frontend is not involved here: it receives the same plain source
+// tree it would receive for any Java project.
+func prepareJavaArchive(ctx context.Context, path string) (*preparedJavaArchive, error) {
 	// A jar reader presents class entries as decompiled Java source. It is the
 	// same reader the Java frontend uses for an archive code source, but here it
 	// is only the preprocessing step: the result is written as real .java files
@@ -129,7 +131,7 @@ func prepareJavaArchive(ctx context.Context, path string) (*ssaapi.FrontendKindP
 	if parent == "" {
 		parent = os.TempDir()
 	}
-	dir, err := os.MkdirTemp(parent, "java-decompile-"+safeTempName(filepath.Base(path))+"-*")
+	dir, err := os.MkdirTemp(parent, "java-decompile-*")
 	if err != nil {
 		return nil, utils.Wrapf(err, "create Java decompile directory")
 	}
@@ -143,9 +145,8 @@ func prepareJavaArchive(ctx context.Context, path string) (*ssaapi.FrontendKindP
 		return nil, utils.Errorf("Java archive %s produced no Java source (skipped classes: %d)", path, skipped)
 	}
 	log.Infof("[binary-kind] decompiled Java archive %s: java=%d skipped=%d dir=%s", path, written, skipped, dir)
-	return &ssaapi.FrontendKindPrepared{
-		Language: ssaconfig.JAVA,
-		LocalDir: dir,
+	return &preparedJavaArchive{
+		Dir: dir,
 		Cleanup: func() {
 			if err := os.RemoveAll(dir); err != nil {
 				log.Warnf("[binary-kind] remove decompiled tree %s: %v", dir, err)
@@ -215,31 +216,18 @@ func safeJoin(root, rel string) (string, error) {
 	return filepath.Join(root, cleaned), nil
 }
 
-func safeTempName(name string) string {
-	var b strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := b.String()
-	if len(out) > 48 {
-		out = out[:48]
-	}
-	if out == "" {
-		out = "archive"
-	}
-	return out
-}
-
-// compileBinaryProject is the syntaxflow_scan hook: it builds one program per
-// binary input of the project. A failing input is reported but does not stop
-// the other inputs, and the successfully built programs are returned with the
-// joined error so the scan can still use them.
-func compileBinaryProject(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, error) {
+// compileBinaryInputs walks target, keeps the files match claims, and builds
+// one program per input. A failing input is reported but does not stop the
+// others, and the built programs are returned with the joined error so the scan
+// can still use them.
+func compileBinaryInputs(
+	ctx context.Context,
+	cfg *ssaconfig.Config,
+	target string,
+	match func(ctx context.Context, path string) (bool, error),
+	build func(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, error),
+	extra ...ssaconfig.Option,
+) ([]*ssaapi.Program, error) {
 	if cfg == nil {
 		return nil, utils.Error("binary frontend: config is nil")
 	}
@@ -247,14 +235,14 @@ func compileBinaryProject(ctx context.Context, cfg *ssaconfig.Config, target str
 	if target == "" {
 		return nil, utils.Error("binary frontend requires a local target")
 	}
-	inputs, err := discoverBinaryInputs(ctx, cfg, target)
+	inputs, err := discoverBinaryInputs(ctx, cfg, target, match)
 	if err != nil {
 		return nil, err
 	}
 	if len(inputs) == 0 {
 		return nil, ssaapi.ErrNoFoundCompiledFile
 	}
-	log.Infof("[binary-kind] %d input(s) under %s: %s", len(inputs), target, describeBinaryInputs(inputs))
+	log.Infof("[binary-kind] %d input(s) under %s", len(inputs), target)
 
 	baseName := strings.TrimSpace(cfg.GetProgramName())
 	if baseName == "" {
@@ -274,10 +262,10 @@ func compileBinaryProject(ctx context.Context, cfg *ssaconfig.Config, target str
 			errs = utils.JoinErrors(errs, ctxErr)
 			break
 		}
-		name := binaryProgramName(baseName, target, input.Path, usedNames)
-		prog, buildErr := buildBinaryProgram(ctx, cfg, input, name, extra...)
+		name := binaryProgramName(baseName, target, input, usedNames)
+		prog, buildErr := build(ctx, cfg, input, name, extra...)
 		if buildErr != nil {
-			wrapped := utils.Wrapf(buildErr, "compile binary input %s (subtype %s)", input.Path, input.Subtype)
+			wrapped := utils.Wrapf(buildErr, "compile binary input %s", input)
 			log.Errorf("[binary-kind] %v", wrapped)
 			errs = utils.JoinErrors(errs, wrapped)
 			continue
@@ -289,25 +277,17 @@ func compileBinaryProject(ctx context.Context, cfg *ssaconfig.Config, target str
 	return programs, errs
 }
 
-type binaryInput struct {
-	Path    string
-	Subtype string
-}
-
-func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target string) ([]binaryInput, error) {
+func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target string, match func(ctx context.Context, path string) (bool, error)) ([]string, error) {
 	info, err := os.Stat(target)
 	if err != nil {
 		return nil, utils.Wrapf(err, "inspect binary target %s", target)
 	}
 	if !info.IsDir() {
-		reg, err := ssaapi.MatchBinaryInput(ctx, target)
-		if err != nil {
-			return nil, err
+		matched, matchErr := match(ctx, target)
+		if matchErr != nil || !matched {
+			return nil, matchErr
 		}
-		if reg == nil {
-			return nil, nil
-		}
-		return []binaryInput{{Path: target, Subtype: reg.Subtype}}, nil
+		return []string{target}, nil
 	}
 
 	exclude := ssaconfig.BuildCompileExcludeFunc(
@@ -315,7 +295,7 @@ func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target str
 		target,
 		!cfg.GetCompileDisableDefaultExcludes(),
 	)
-	inputs := make([]binaryInput, 0)
+	inputs := make([]string, 0)
 	err = filesys.Recursive(".",
 		filesys.WithFileSystem(filesys.NewRelLocalFs(target)),
 		filesys.WithContext(ctx),
@@ -336,13 +316,13 @@ func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target str
 				return nil
 			}
 			full := filepath.Join(target, filepath.FromSlash(name))
-			reg, matchErr := ssaapi.MatchBinaryInput(ctx, full)
+			matched, matchErr := match(ctx, full)
 			if matchErr != nil {
 				log.Debugf("[binary-kind] match %s: %v", full, matchErr)
 				return nil
 			}
-			if reg != nil {
-				inputs = append(inputs, binaryInput{Path: full, Subtype: reg.Subtype})
+			if matched {
+				inputs = append(inputs, full)
 			}
 			return nil
 		}),
@@ -353,29 +333,13 @@ func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target str
 	return inputs, nil
 }
 
-func describeBinaryInputs(inputs []binaryInput) string {
-	parts := make([]string, 0, len(inputs))
-	for _, input := range inputs {
-		if len(parts) == 8 {
-			parts = append(parts, "...")
-			break
-		}
-		parts = append(parts, input.Subtype+":"+filepath.Base(input.Path))
-	}
-	return strings.Join(parts, ", ")
-}
-
 // binaryProgramName keeps the input name visible while guaranteeing a unique
 // program row: the target-relative path is sanitized, and a collision gets a
 // numeric suffix.
 func binaryProgramName(base, target, input string, used map[string]struct{}) string {
 	rel := input
-	if absTarget, err := filepath.Abs(target); err == nil {
-		if absInput, err := filepath.Abs(input); err == nil {
-			if r, err := filepath.Rel(absTarget, absInput); err == nil && !strings.HasPrefix(r, "..") {
-				rel = r
-			}
-		}
+	if trimmed, ok := strings.CutPrefix(input, target+string(filepath.Separator)); ok {
+		rel = trimmed
 	}
 	if info, err := os.Stat(target); err == nil && !info.IsDir() {
 		rel = filepath.Base(target)
@@ -410,20 +374,6 @@ func binaryProgramName(base, target, input string, used map[string]struct{}) str
 	}
 }
 
-// buildBinaryProgram dispatches one input to its sub-type builder.
-func buildBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, input binaryInput, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, error) {
-	switch input.Subtype {
-	case binarySubtypeJavaArchive:
-		return buildJavaArchiveProgram(ctx, cfg, input.Path, programName, extra...)
-	case binarySubtypeNative:
-		return buildNativeBinaryProgram(ctx, cfg, input.Path, programName)
-	default:
-		return nil, utils.Errorf("binary frontend has no builder for subtype %q", input.Subtype)
-	}
-}
-
-// buildJavaArchiveProgram decompiles the archive, compiles the resulting Java
-// tree with the Java language frontend, and returns a scan-ready program.
 func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, error) {
 	prepared, err := prepareJavaArchive(ctx, path)
 	if err != nil {
@@ -435,10 +385,9 @@ func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, p
 
 	sourceConfig, err := cloneConfigWithOptions(cfg,
 		ssaconfig.WithContext(ctx),
-		ssaconfig.WithFrontendKind(ssaconfig.FrontendKindBinary),
 		ssaconfig.WithProjectLanguage(ssaconfig.JAVA),
 		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
-		ssaconfig.WithCodeSourceLocalFile(prepared.LocalDir),
+		ssaconfig.WithCodeSourceLocalFile(prepared.Dir),
 		ssaconfig.WithSetProgramName(programName),
 	)
 	if err != nil {
@@ -457,7 +406,7 @@ func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, p
 // buildNativeBinaryProgram lifts the executable through reify and returns a
 // scan-ready program. The lift writes to the database cache unless the scan
 // asked for memory mode.
-func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string) (*ssaapi.Program, error) {
+func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, _ ...ssaconfig.Option) (*ssaapi.Program, error) {
 	memory := cfg.GetCompileMemory()
 	options := []reify.Option{
 		reify.WithMode(reify.ModeSSAIR),
@@ -476,7 +425,6 @@ func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, 
 	if result.Program == nil {
 		return nil, utils.Errorf("binary lift of %s produced no SSA program", path)
 	}
-	result.Program.FrontendKind = ssaconfig.FrontendKindBinary
 	log.Infof("[binary-kind] lifted %s: functions=%d blocks=%d values=%d program=%s",
 		path, result.Functions, result.Blocks, result.Values, programName)
 	if memory {

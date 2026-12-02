@@ -24,9 +24,6 @@ var Exports = map[string]interface{}{
 	"withCodeSourceAuthKeyContent": WithCodeSourceAuthKeyContent,
 	// Jar 递归解析配置选项
 	"withCodeSourceJarRecursiveParse": WithCodeSourceJarRecursiveParse,
-	// Frontend kind configuration options
-	"withFrontendKind":  WithFrontendKind,
-	"withFrontendKinds": WithFrontendKinds,
 	// Debug/pprof 配置选项
 	"withDebugDir": WithDebugDir,
 }

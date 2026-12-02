@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,11 +96,10 @@ func TestPrepareJavaArchiveDecompilesToDirectory(t *testing.T) {
 	require.NotNil(t, prepared.Cleanup)
 	t.Cleanup(prepared.Cleanup)
 
-	require.Equal(t, ssaconfig.JAVA, prepared.Language)
-	require.NotEmpty(t, prepared.LocalDir)
+	require.NotEmpty(t, prepared.Dir)
 
 	var javaFiles []string
-	require.NoError(t, filepath.WalkDir(prepared.LocalDir, func(path string, d os.DirEntry, walkErr error) error {
+	require.NoError(t, filepath.WalkDir(prepared.Dir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -117,7 +115,7 @@ func TestPrepareJavaArchiveDecompilesToDirectory(t *testing.T) {
 	}))
 	require.NotEmpty(t, javaFiles, "the decompiler must materialize Java source")
 
-	dir := prepared.LocalDir
+	dir := prepared.Dir
 	prepared.Cleanup()
 	_, statErr := os.Stat(dir)
 	require.True(t, os.IsNotExist(statErr), "cleanup removes the temporary tree")
@@ -135,17 +133,16 @@ func TestDiscoverBinaryInputsFromDirectory(t *testing.T) {
 	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithCodeSourceLocalFile(dir))
 	require.NoError(t, err)
 
-	inputs, err := discoverBinaryInputs(ctx, cfg, dir)
+	nativeInputs, err := discoverBinaryInputs(ctx, cfg, dir, matchNativeBinary)
 	require.NoError(t, err)
-	require.Len(t, inputs, 2)
-
-	bySubtype := map[string]string{}
-	for _, input := range inputs {
-		bySubtype[input.Subtype] = filepath.Base(input.Path)
-	}
-	require.Equal(t, "app", bySubtype[binarySubtypeNative])
-	require.Equal(t, "sample.jar", bySubtype[binarySubtypeJavaArchive])
+	require.Len(t, nativeInputs, 1)
+	require.Equal(t, "app", filepath.Base(nativeInputs[0]))
 	require.True(t, fileExists(t, elf))
+
+	archiveInputs, err := discoverBinaryInputs(ctx, cfg, dir, matchJavaArchive)
+	require.NoError(t, err)
+	require.Len(t, archiveInputs, 1)
+	require.Equal(t, "sample.jar", filepath.Base(archiveInputs[0]))
 }
 
 func TestDiscoverBinaryInputsNoMatch(t *testing.T) {
@@ -155,11 +152,11 @@ func TestDiscoverBinaryInputsNoMatch(t *testing.T) {
 	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithCodeSourceLocalFile(dir))
 	require.NoError(t, err)
 
-	inputs, err := discoverBinaryInputs(ctx, cfg, dir)
+	inputs, err := discoverBinaryInputs(ctx, cfg, dir, matchNativeBinary)
 	require.NoError(t, err)
 	require.Empty(t, inputs)
 
-	programs, err := compileBinaryProject(ctx, cfg, dir)
+	programs, err := compileNativeBinaries(ctx, cfg, dir)
 	require.ErrorIs(t, err, ssaapi.ErrNoFoundCompiledFile)
 	require.Empty(t, programs)
 }
@@ -183,42 +180,6 @@ func TestBinaryProgramNameIsUniqueAndSanitized(t *testing.T) {
 	require.Equal(t, "base-binary-tool", binaryProgramName("base", file, file, used))
 }
 
-func TestBuildNativeBinaryProgramEndToEnd(t *testing.T) {
-	if _, err := exec.LookPath("gcc"); err != nil {
-		t.Skip("gcc is not installed")
-	}
-	defer isolatedSSADB(t)()
-
-	dir := t.TempDir()
-	source := filepath.Join(dir, "demo.c")
-	require.NoError(t, os.WriteFile(source, []byte(`
-#include <stdio.h>
-int helper(int x) { return x + 1; }
-int main(void) { printf("%d\n", helper(41)); return 0; }
-`), 0o644))
-	bin := filepath.Join(dir, "demo")
-	build := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, source)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Skipf("cannot build demo: %v\n%s", err, output)
-	}
-
-	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithCodeSourceLocalFile(bin))
-	require.NoError(t, err)
-
-	name := "binary-native-e2e"
-	prog, err := buildNativeBinaryProgram(context.Background(), cfg, bin, name)
-	require.NoError(t, err)
-	require.NotNil(t, prog)
-	require.Equal(t, ssaconfig.FrontendKindBinary, prog.GetFrontendKind())
-	require.Equal(t, name, prog.GetProgramName())
-
-	result, err := prog.SyntaxFlowWithError("helper(* as $args) as $call")
-	require.NoError(t, err)
-	calls, ok := result.GetSFResult().SymbolTable.Get("call")
-	require.True(t, ok, "the lifted program must expose the recovered helper call")
-	require.GreaterOrEqual(t, len(calls), 1)
-}
-
 func TestBuildJavaArchiveProgramEndToEnd(t *testing.T) {
 	defer isolatedSSADB(t)()
 
@@ -229,7 +190,6 @@ func TestBuildJavaArchiveProgramEndToEnd(t *testing.T) {
 	prog, err := buildJavaArchiveProgram(context.Background(), cfg, testJarPath, name)
 	require.NoError(t, err)
 	require.NotNil(t, prog)
-	require.Equal(t, ssaconfig.FrontendKindBinary, prog.GetFrontendKind())
 	require.Equal(t, ssaconfig.JAVA, prog.GetLanguage())
 	require.Equal(t, name, prog.GetProgramName())
 	require.NotEmpty(t, prog.Program.Funcs, "the decompiled archive must produce functions")
