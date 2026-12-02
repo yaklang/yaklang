@@ -767,7 +767,10 @@ alert http any any -> any any (flow:established,to_client; http.stat_code; conte
 
 		mu.Lock()
 		defer mu.Unlock()
-		require.Equal(t, map[int]int{9915224: 1, 9915225: 1}, counts)
+		// libhtp finalizes a header block truncated by connection close
+		// (SV http-close-headers), so the truncated response exposes
+		// http.stat_code 200; its body rule must still not fire.
+		require.Equal(t, map[int]int{9915224: 1, 9915225: 2}, counts)
 	})
 
 	t.Run("keepalive-compaction-beyond-max-stream-bytes", func(t *testing.T) {

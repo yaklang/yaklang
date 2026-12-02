@@ -106,7 +106,10 @@ func TestIPProtocolMatcher(t *testing.T) {
 func TestByteExtractVariables(t *testing.T) {
 	within := compileTestRule(t, `alert tcp any any -> any any (content:"|00|"; byte_extract:1,0,len,relative; content:"ABC"; within:len; sid:1;)`)
 	require.True(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x04, 'A', 'B', 'C'})))
-	require.False(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x03, 'A', 'B', 'C'})))
+	// byte_extract moves the relative cursor past the extracted byte (Suricata
+	// buffer_offset, SV bug-7390), so within:3 covers ABC and within:2 rejects.
+	require.True(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x03, 'A', 'B', 'C'})))
+	require.False(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x02, 'A', 'B', 'C'})))
 
 	value := compileTestRule(t, `alert tcp any any -> any any (content:"|00|"; byte_extract:1,0,want,relative; content:"ABC"; byte_test:1,=,want,0,relative; sid:2;)`)
 	require.True(t, value.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x04, 'A', 'B', 'C', 0x04})))

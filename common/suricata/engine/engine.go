@@ -744,7 +744,24 @@ func extractHTTPMessages(flow *flowRuntime, direction int, fullStreamPayload []b
 		connectSuccessResp := flow.httpPendingConnect && direction != flow.httpConnectDir && lineOK && isLineResp && statusCode >= 200 && statusCode < 300
 		framingHead := headExpected || connectSuccessResp
 		length, complete, isResp, isHeadReq, isInterimResp := match.HTTPMessageFraming(remaining, framingHead, eof)
-		if !complete || length <= 0 || nextOffset+length > len(fullStreamPayload) {
+		var msgPayload []byte
+		var advance int
+		if complete && length > 0 && nextOffset+length <= len(fullStreamPayload) {
+			msgPayload = fullStreamPayload[nextOffset : nextOffset+length]
+			advance = length
+		} else if eof {
+			synth, ok := match.TerminateTruncatedHTTPHeaders(remaining)
+			if !ok {
+				break
+			}
+			sl, sc, sr, sh, si := match.HTTPMessageFraming(synth, framingHead, true)
+			if !sc || sl != len(synth) {
+				break
+			}
+			isResp, isHeadReq, isInterimResp = sr, sh, si
+			msgPayload = synth
+			advance = len(remaining)
+		} else {
 			break
 		}
 		if !isResp {
@@ -755,7 +772,7 @@ func extractHTTPMessages(flow *flowRuntime, direction int, fullStreamPayload []b
 			if lineOK && strings.EqualFold(method, "CONNECT") {
 				flow.httpPendingConnect = true
 				flow.httpConnectDir = direction
-				flow.httpTunnelOffset[direction] = nextOffset + length
+				flow.httpTunnelOffset[direction] = nextOffset + advance
 			}
 		} else {
 			if !isInterimResp && len(flow.httpPendingHead[direction]) > 0 {
@@ -764,15 +781,15 @@ func extractHTTPMessages(flow *flowRuntime, direction int, fullStreamPayload []b
 			if connectSuccessResp && !isInterimResp {
 				flow.httpPendingConnect = false
 				flow.httpTunneled = true
-				flow.httpTunnelOffset[direction] = nextOffset + length
+				flow.httpTunnelOffset[direction] = nextOffset + advance
 			}
 		}
 		messages = append(messages, httpStreamMessage{
 			offset:       nextOffset,
-			payload:      fullStreamPayload[nextOffset : nextOffset+length],
+			payload:      msgPayload,
 			headResponse: isResp && framingHead,
 		})
-		nextOffset += length
+		nextOffset += advance
 	}
 	return messages, nextOffset, hasTrailing, looksLike
 }
