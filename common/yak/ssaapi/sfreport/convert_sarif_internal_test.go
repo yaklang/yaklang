@@ -86,6 +86,13 @@ func TestNormalizeSarifURI_StripsVirtualScanRoot(t *testing.T) {
 	require.Equal(t, "a/b.go", normalizeSarifURI(`a\b.go`))
 }
 
+// A location is a URI reference: '#' starts a fragment and spaces are invalid,
+// so a file name that contains either must be escaped.
+func TestNormalizeSarifURI_EscapesURICharacters(t *testing.T) {
+	require.Equal(t, "web/demo%20%231.js", normalizeSarifURI("/scan-project(2026-12-02 01:23:07)/web/demo #1.js"))
+	require.Equal(t, "sub/a%20b%232.go", normalizeSarifURI(`sub\a b#2.go`))
+}
+
 // Zero findings still need a run: GitHub closes the alerts of a
 // (tool, category) upload whose results no longer contain them, so an empty
 // run is how a fixed repository stops being red forever.
