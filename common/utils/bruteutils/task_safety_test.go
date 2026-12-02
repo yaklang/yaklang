@@ -269,15 +269,24 @@ func TestLegacyCompletionExpiryPreservesReplacement(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, util.RunWithContext(context.Background()))
 
-	util.expireCompletedTarget(target, original.Swg)
+	expireCompletedTarget(util.processes.Load(), target, original.Swg)
 	_, err = util.GetProcessingByTarget(target)
 	require.Error(t, err, "the completed progress record must expire with its original entry")
 
 	util.Feed(&BruteItem{Target: target})
 	replacement, err := util.GetProcessingByTarget(target)
 	require.NoError(t, err)
-	util.expireCompletedTarget(target, original.Swg)
+	expireCompletedTarget(util.processes.Load(), target, original.Swg)
 	current, err := util.GetProcessingByTarget(target)
 	require.NoError(t, err)
 	require.Same(t, replacement, current, "a delayed cleanup must preserve a replacement entry")
+}
+
+func TestLegacyProgressQueriesAllowZeroValue(t *testing.T) {
+	var util BruteUtil
+	_, err := util.GetProcessingByTarget("fixture.invalid")
+	require.Error(t, err)
+	require.Nil(t, util.GetAllTargetsProcessing())
+	util.RemoteProcessingByTarget("fixture.invalid")
+	require.Nil(t, util.processes.Load())
 }

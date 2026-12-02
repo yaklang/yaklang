@@ -66,7 +66,7 @@ func (t *targetProcessing) Finish() {
 
 type BruteUtil struct {
 	oracleConfig         *OracleConfig
-	processes            sync.Map
+	processes            atomic.Pointer[sync.Map]
 	TargetTaskConcurrent int
 	// targetsConcurrent 记录 WithTargetsConcurrent / NewMultiTargetBruteUtil
 	// 设置的目标级并发上限（供流式调度器映射全局并发）。
@@ -185,24 +185,34 @@ func (b *BruteUtil) Feed(item *BruteItem) {
 			Target: item.Target,
 			Swg:    swg,
 		}
+		records := b.processes.Load()
+		if records == nil {
+			b.processes.CompareAndSwap(nil, new(sync.Map))
+			records = b.processes.Load()
+		}
 		b.targetList.PushBack(item.Target)
-		b.processes.Store(item.Target, process)
+		records.Store(item.Target, process)
 	}
 
 	process.Items = append(process.Items, item)
 }
 
 func (b *BruteUtil) GetProcessingByTarget(target string) (*targetProcessing, error) {
-	if raw, ok := b.processes.Load(target); ok {
-		return raw.(*targetProcessing), nil
-	} else {
-		return nil, errors.New("no such target")
+	if records := b.processes.Load(); records != nil {
+		if raw, ok := records.Load(target); ok {
+			return raw.(*targetProcessing), nil
+		}
 	}
+	return nil, errors.New("no such target")
 }
 
 func (b *BruteUtil) GetAllTargetsProcessing() []*targetProcessing {
+	records := b.processes.Load()
+	if records == nil {
+		return nil
+	}
 	var ct []*targetProcessing
-	b.processes.Range(func(key, value interface{}) bool {
+	records.Range(func(key, value interface{}) bool {
 		p := value.(*targetProcessing)
 		ct = append(ct, p)
 		return true
@@ -211,7 +221,9 @@ func (b *BruteUtil) GetAllTargetsProcessing() []*targetProcessing {
 }
 
 func (b *BruteUtil) RemoteProcessingByTarget(target string) {
-	b.processes.Delete(target)
+	if records := b.processes.Load(); records != nil {
+		records.Delete(target)
+	}
 }
 
 func (b *BruteUtil) Run() error {
@@ -242,7 +254,7 @@ func (b *BruteUtil) run(ctx context.Context) error {
 
 		// context cancel
 		if err := ctx.Err(); err != nil {
-			b.processes.CompareAndDelete(target, queued)
+			b.processes.Load().CompareAndDelete(target, queued)
 			log.Info("context canceled")
 			return errors.New("user canceled")
 		}
@@ -250,7 +262,7 @@ func (b *BruteUtil) run(ctx context.Context) error {
 		err = b.targetsSwg.AddWithContext(ctx)
 		if err != nil {
 			// The dequeued entry has no worker to retire it.
-			b.processes.CompareAndDelete(target, queued)
+			b.processes.Load().CompareAndDelete(target, queued)
 			break
 		}
 
@@ -273,10 +285,10 @@ func (b *BruteUtil) run(ctx context.Context) error {
 }
 
 // Match the original target entry before retiring it from the progress map.
-func (b *BruteUtil) expireCompletedTarget(target string, waiter *utils.SizedWaitGroup) {
-	record, err := b.GetProcessingByTarget(target)
-	if err == nil && record.Swg == waiter {
-		b.processes.CompareAndDelete(target, record)
+func expireCompletedTarget(records *sync.Map, target string, waiter *utils.SizedWaitGroup) {
+	record, ok := records.Load(target)
+	if ok && record.(*targetProcessing).Swg == waiter {
+		records.CompareAndDelete(target, record)
 	}
 }
 
@@ -291,11 +303,11 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 	defer func() {
 		process.Swg.Wait()
 		process.Finish()
-		waiter := process.Swg
-		go func() {
+		// The delayed cleanup needs only the progress records and their identity.
+		go func(records *sync.Map, target string, waiter *utils.SizedWaitGroup) {
 			<-time.NewTimer(5 * time.Second).C
-			b.expireCompletedTarget(target, waiter)
-		}()
+			expireCompletedTarget(records, target, waiter)
+		}(b.processes.Load(), target, process.Swg)
 	}()
 
 	var (
