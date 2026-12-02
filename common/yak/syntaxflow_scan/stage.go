@@ -325,15 +325,15 @@ func (r *stageOutcomeRecorder) observeStruct(prog interface{ StructScanCounts() 
 	if r == nil || prog == nil {
 		return
 	}
-	rules, results := prog.StructScanCounts()
+	rules, risks := prog.StructScanCounts()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	metrics := r.metrics[StageReview]
 	if int64(rules) > metrics.ruleCount {
 		metrics.ruleCount = int64(rules)
 	}
-	if int64(results) > metrics.riskCount {
-		metrics.riskCount = int64(results)
+	if int64(risks) > metrics.riskCount {
+		metrics.riskCount = int64(risks)
 	}
 	r.metrics[StageReview] = metrics
 }
