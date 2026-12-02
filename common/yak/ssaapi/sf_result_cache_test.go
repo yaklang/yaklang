@@ -63,3 +63,30 @@ func TestRiskCallbackCanResolveEvictedResult(t *testing.T) {
 	require.Equal(t, result.GetResultUUID(), riskUUID)
 	require.Nil(t, CreateResultFromUUID(riskUUID), "release the result when risk delivery ends")
 }
+
+func TestNestedRiskCallbackKeepsOuterResult(t *testing.T) {
+	target := NewSourceQueryTarget(t.Name(), map[string]string{"sample.txt": "marker\nmarker"})
+	var callbacks int
+	result, err := target.SyntaxFlowWithError(cacheTestSourceRule, QueryWithMemory(),
+		QueryWithOnRisk(func(risk *schema.SSARisk, _ ...func(*gorm.DB) error) {
+			callbacks++
+			if callbacks != 1 {
+				return
+			}
+			outer := CreateResultFromUUID(risk.ResultUUID)
+			require.NotNil(t, outer)
+			other, err := outer.GetValue(risk.Variable, 1)
+			require.NoError(t, err)
+			require.NotNil(t, other)
+			for i := 0; i < resultCacheCapacity; i++ {
+				registerLiveResult(createEmptyResult())
+			}
+			require.NotEmpty(t, outer.BuildRisk(risk.Variable, 1, other))
+			require.Equal(t, 2, callbacks)
+			require.Same(t, outer, CreateResultFromUUID(risk.ResultUUID))
+		}),
+	)
+	require.NoError(t, err)
+	require.Equal(t, 2, callbacks)
+	require.Nil(t, CreateResultFromUUID(result.GetResultUUID()))
+}

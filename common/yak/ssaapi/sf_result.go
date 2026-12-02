@@ -130,7 +130,36 @@ var liveResults = utils.NewCacheExWithTTLAndCapacity[string, *SyntaxFlowResult](
 
 // activeRiskResults pins each result during synchronous risk delivery. Report
 // handlers must be able to resolve its UUID even if other queries evict it.
-var activeRiskResults sync.Map // result UUID -> *SyntaxFlowResult
+var activeRiskResults = struct {
+	sync.RWMutex
+	byUUID map[string]*riskDelivery
+}{byUUID: make(map[string]*riskDelivery)}
+
+type riskDelivery struct {
+	result *SyntaxFlowResult
+	users  int
+}
+
+// A handler can synchronously build another risk from the same result. Keep
+// its UUID available until the last callback using that result returns.
+func pinRiskResult(id string, result *SyntaxFlowResult) func() {
+	activeRiskResults.Lock()
+	entry := activeRiskResults.byUUID[id]
+	if entry == nil {
+		entry = &riskDelivery{result: result}
+		activeRiskResults.byUUID[id] = entry
+	}
+	entry.users++
+	activeRiskResults.Unlock()
+	return func() {
+		activeRiskResults.Lock()
+		defer activeRiskResults.Unlock()
+		entry.users--
+		if entry.users == 0 {
+			delete(activeRiskResults.byUUID, id)
+		}
+	}
+}
 
 func registerLiveResult(res *SyntaxFlowResult) {
 	if res == nil || res.resultUUID == "" {
@@ -145,8 +174,11 @@ func CreateResultFromUUID(id string) *SyntaxFlowResult {
 	if id == "" {
 		return nil
 	}
-	if res, ok := activeRiskResults.Load(id); ok {
-		return res.(*SyntaxFlowResult)
+	activeRiskResults.RLock()
+	entry := activeRiskResults.byUUID[id]
+	activeRiskResults.RUnlock()
+	if entry != nil {
+		return entry.result
 	}
 	if res, ok := liveResults.Get(id); ok {
 		return res
