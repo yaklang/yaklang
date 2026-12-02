@@ -6,14 +6,14 @@ desc(
 	type: vuln
 	level: "middle"
 	rule_id: "source-c-toctou"
-	risk: "toctou"
+	risk: "symlink-toctou"
 	cwe: "CWE-367"
 	desc: <<<DESC
 ### 规则说明
 程序先检查文件状态（`access`、`stat`、`lstat`），再根据检查结果打开或操作文件。检查与使用之间文件可能被替换，攻击者可以用符号链接把操作重定向到另一个文件，形成 Time-of-Check to Time-of-Use（TOCTOU）竞态。
 
 ### 风险类型
-toctou
+symlink-toctou
 
 ### 影响
 攻击者可在检查通过后替换目标文件，绕过权限检查、读取或覆盖敏感文件。
@@ -63,5 +63,5 @@ alert $hit for {
 	title: "源码扫描：C TOCTOU 竞态",
 	title_zh: "源码扫描：C TOCTOU 竞态",
 	message: "源码扫描：C TOCTOU 竞态",
-	risk: "toctou",
+	risk: "symlink-toctou",
 }

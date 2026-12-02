@@ -72,7 +72,8 @@
         {"name":"file-upload","display_name":"文件上传风险","aliases":["任意文件上传","文件上传","文件上传漏洞"],"order":8},
         {"name":"file-include","display_name":"文件包含","aliases":["文件包含"],"order":9},
         {"name":"file-operation","display_name":"文件操作检查","aliases":["文件操作"],"order":10},
-        {"name":"symlink-toctou","display_name":"符号链接与检查使用竞态","aliases":["符号链接竞争 / 检查时与使用时竞态"],"order":11}
+        {"name":"symlink-toctou","display_name":"符号链接与检查使用竞态","aliases":["符号链接竞争 / 检查时与使用时竞态"],"order":11},
+        {"name":"insecure-temp-file","display_name":"不安全临时文件","aliases":["不安全临时文件"],"order":13}
       ]
     },
     {
