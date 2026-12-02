@@ -308,8 +308,11 @@ func (c *Config) EndGoalTimeForTask(task AIStatefulTask) {
 		c.m = new(sync.Mutex)
 	}
 	c.m.Lock()
-	defer c.m.Unlock()
-	c.goalTimeManagerLocked().Unregister(task.GetId())
+	changed := c.goalTimeManagerLocked().Unregister(task.GetId())
+	c.m.Unlock()
+	if changed {
+		c.notifyAgentPolicySnapshotEmit()
+	}
 }
 
 // EndGoalTimeForTaskIfSecondary removes a finished secondary task's window

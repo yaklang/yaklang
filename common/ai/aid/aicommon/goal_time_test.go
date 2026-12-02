@@ -72,10 +72,25 @@ func TestGoalTimeTaskEndClearsMainWindow(t *testing.T) {
 	require.False(t, c.GetGoalDeadline().IsZero())
 	require.True(t, c.GetGoalTimeState().Started)
 
+	previousRevision := c.GetGoalTimeState().Revision
+	var snapshots []GoalTimeState
+	c.SetAgentPolicySnapshotEmitHandler(func() {
+		snapshots = append(snapshots, c.GetGoalTimeState())
+	})
+	secondary := newGoalTimeTestTask("secondary-task")
+	require.False(t, c.BeginGoalTimeForTask(secondary, false))
+	c.EndGoalTimeForTask(secondary)
+	require.Empty(t, snapshots)
+
 	c.EndGoalTimeForTask(task)
 	require.True(t, c.GetGoalDeadline().IsZero())
-	require.False(t, c.GetGoalTimeState().Started)
-	require.False(t, c.GetGoalTimeState().Active)
+	finished := c.GetGoalTimeState()
+	require.False(t, finished.Started)
+	require.False(t, finished.Active)
+	require.Equal(t, previousRevision+1, finished.Revision)
+	require.Equal(t, []GoalTimeState{finished}, snapshots)
+	c.EndGoalTimeForTask(task)
+	require.Len(t, snapshots, 1)
 }
 
 // TestGoalTimeSnapshotIncludesMainTaskIdentity covers the additive fields that

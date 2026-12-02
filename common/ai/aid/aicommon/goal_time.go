@@ -343,18 +343,25 @@ func (m *GoalTimeManager) RegisterTask(taskID string, main bool, durationSeconds
 	return window, changed
 }
 
-// Unregister removes a finished task's window. The session-visible deadline is
-// gone with it: a goal time window only exists while its task can use it.
-func (m *GoalTimeManager) Unregister(taskID string) {
+// Unregister removes a finished task's window and reports whether it cleared
+// the session-visible deadline.
+func (m *GoalTimeManager) Unregister(taskID string) bool {
 	if m == nil {
-		return
+		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	window := m.windows[taskID]
 	delete(m.windows, taskID)
-	if m.mainTaskID == taskID {
-		m.mainTaskID = ""
+	if taskID != m.mainTaskID {
+		return false
 	}
+	m.mainTaskID = ""
+	if window == nil || window.Deadline().IsZero() {
+		return false
+	}
+	m.bumpRevisionLocked()
+	return true
 }
 
 // ApplyPatch routes an imperative goal-time command. An empty taskID targets the
@@ -504,11 +511,9 @@ func (m *GoalTimeManager) State(declaredDurationSeconds int64) GoalTimeState {
 		return GoalTimeState{DurationSeconds: declaredDurationSeconds, NeverEnding: declaredDurationSeconds == -1}
 	}
 	m.mu.Lock()
-	window := m.windows[m.mainTaskID]
-	revision := m.revision
-	m.mu.Unlock()
-	state := window.state(declaredDurationSeconds)
-	state.Revision = revision
+	defer m.mu.Unlock()
+	state := m.windows[m.mainTaskID].state(declaredDurationSeconds)
+	state.Revision = m.revision
 	return state
 }
 
