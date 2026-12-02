@@ -79,6 +79,10 @@ type SarifReport struct {
 	// the risk feature hash (the SARIF fingerprint). A later mode replaces that
 	// result instead of reporting the finding twice.
 	sarifResultByFeature map[string]int
+	// sarifResultByHash indexes the same results by the risk row hash. The
+	// cover decision names the exact row to drop; a feature hash is shared by
+	// findings in different files, so it cannot identify one.
+	sarifResultByHash map[string]int
 	// sinceFlush counts findings appended since the last snapshot, so a long
 	// scan publishes intermediate documents instead of only the final one.
 	sinceFlush int
@@ -280,14 +284,19 @@ func (r *SarifReport) rememberSarifResult(risk *schema.SSARisk) {
 	if r == nil || risk == nil || r.run == nil {
 		return
 	}
-	key := sarifFeatureKey(risk)
-	if key == "" {
-		return
+	index := len(r.run.Results)
+	if key := sarifFeatureKey(risk); key != "" {
+		if r.sarifResultByFeature == nil {
+			r.sarifResultByFeature = map[string]int{}
+		}
+		r.sarifResultByFeature[key] = index
 	}
-	if r.sarifResultByFeature == nil {
-		r.sarifResultByFeature = map[string]int{}
+	if hash := strings.TrimSpace(risk.Hash); hash != "" {
+		if r.sarifResultByHash == nil {
+			r.sarifResultByHash = map[string]int{}
+		}
+		r.sarifResultByHash[hash] = index
 	}
-	r.sarifResultByFeature[key] = len(r.run.Results)
 }
 
 func sarifFeatureKey(risk *schema.SSARisk) string {
@@ -312,11 +321,7 @@ func (r *SarifReport) ApplyRiskUpdate(item schema.RiskUpdateItem) error {
 		r.removeSarifResult(strings.TrimSpace(item.OldHash))
 	case schema.RiskUpdateCreate, schema.RiskUpdateUpdate:
 		if item.OldHash != "" {
-			feature := sarifFeatureKey(item.Risk)
-			if feature == "" {
-				feature = strings.TrimSpace(item.OldHash)
-			}
-			r.removeSarifResult(feature)
+			r.removeSarifResult(strings.TrimSpace(item.OldHash))
 		}
 		r.appendRisk(item.Risk)
 	}
@@ -373,24 +378,36 @@ func locationFromRisk(risk *schema.SSARisk) *sarif.Location {
 	)
 }
 
-// removeSarifResult drops the alert of a covered finding. The index is the
-// feature hash, which is also the SARIF fingerprint.
-func (r *SarifReport) removeSarifResult(feature string) {
-	feature = strings.TrimSpace(feature)
-	if feature == "" || r == nil || r.run == nil || r.sarifResultByFeature == nil {
+// removeSarifResult drops the alert of one covered finding. The key is the
+// row hash the cover decision names; a feature hash is only a fingerprint and
+// may describe findings in several files, so it is used as a fallback for
+// callers that predate row-hash updates.
+func (r *SarifReport) removeSarifResult(key string) {
+	key = strings.TrimSpace(key)
+	if key == "" || r == nil || r.run == nil {
 		return
 	}
-	idx, ok := r.sarifResultByFeature[feature]
-	delete(r.sarifResultByFeature, feature)
+	idx, ok := r.sarifResultByHash[key]
+	if !ok {
+		idx, ok = r.sarifResultByFeature[key]
+	}
+	delete(r.sarifResultByHash, key)
+	delete(r.sarifResultByFeature, key)
 	if !ok || idx < 0 || idx >= len(r.run.Results) {
 		return
 	}
 	last := len(r.run.Results) - 1
 	if idx != last {
-		moved := r.run.Results[last]
-		r.run.Results[idx] = moved
-		if key := sarifResultFeature(moved); key != "" {
-			r.sarifResultByFeature[key] = idx
+		r.run.Results[idx] = r.run.Results[last]
+		for hash, i := range r.sarifResultByHash {
+			if i == last {
+				r.sarifResultByHash[hash] = idx
+			}
+		}
+		for feature, i := range r.sarifResultByFeature {
+			if i == last {
+				r.sarifResultByFeature[feature] = idx
+			}
 		}
 	}
 	r.run.Results = r.run.Results[:last]
