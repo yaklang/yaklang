@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,23 +92,35 @@ func (s *Server) QueryPorts(ctx context.Context, req *ypb.QueryPortsRequest) (*y
 			return nil, err
 		}
 		db := yakit.FilterPort(s.GetProjectDatabase(), req)
-		count := bizhelper.QueryCount(db, &schema.Port{}, nil)
-		if err := ctx.Err(); err != nil {
+		var count int64
+		if err := db.Count(&count).Error; err != nil {
 			return nil, err
 		}
 		db = bizhelper.QueryOrder(db, req.GetOrderBy(), req.GetOrder())
-		for r := range yakit.YieldPorts(db, ctx) {
-			if ctx.Err() != nil {
+		pageSize := bizhelper.NewYieldModelConfig().Size
+		// Read through the last page even if assets are added after the initial count.
+		for offset := 0; ctx.Err() == nil; offset += pageSize {
+			var ports []*schema.Port
+			if err := db.Limit(pageSize).Offset(offset).Find(&ports).Error; err != nil {
+				return nil, err
+			}
+			results = slices.Grow(results, len(ports))
+			for _, port := range ports {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				results = append(results, ToGrpcPort(port))
+			}
+			if len(ports) < pageSize {
 				break
 			}
-			results = append(results, ToGrpcPort(r))
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return &ypb.QueryPortsResponse{
 			Pagination: req.Pagination,
-			Total:      int64(count),
+			Total:      count,
 			Data:       results,
 		}, nil
 	} else { // 全部
@@ -115,6 +128,7 @@ func (s *Server) QueryPorts(ctx context.Context, req *ypb.QueryPortsRequest) (*y
 		if err != nil {
 			return nil, err
 		}
+		results = slices.Grow(results, len(res))
 		for _, r := range res {
 			results = append(results, ToGrpcPort(r))
 		}
