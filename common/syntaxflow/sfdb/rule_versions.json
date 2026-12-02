@@ -2312,8 +2312,8 @@
   {
     "rule_id": "source-secret-github-pat",
     "rule_name": "检测到 GitHub 凭据",
-    "hash": "72bb078fbd490921685a91498fef2c183d9a50db4e943e3280119224993e4f5d",
-    "version": "20261112.0003"
+    "hash": "0ed135e2d71dd323263db6765bbde1f1b4795dd32c178e1466c2bd4982730714",
+    "version": "20261202.0001"
   },
   {
     "rule_id": "source-secret-gitlab-pat",
