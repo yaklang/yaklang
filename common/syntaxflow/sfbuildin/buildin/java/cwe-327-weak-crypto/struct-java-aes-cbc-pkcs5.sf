@@ -33,12 +33,26 @@ class C {
 
 POS
 	"safefile://S.java": <<<NEG
-class S { void ok() { System.out.println("gcm"); } }
-
+import javax.crypto.Cipher;
+class S {
+  void ok() throws Exception {
+    Cipher.getInstance("AES/ECB/PKCS5Padding");
+    Cipher.getInstance("DES/ECB/PKCS5Padding");
+    Cipher.getInstance("DESede/ECB/PKCS5Padding");
+    Cipher.getInstance("RC4");
+    Cipher.getInstance("ARCFOUR");
+    Cipher.getInstance("Blowfish/ECB/PKCS5Padding");
+    Cipher.getInstance("RC2");
+    Cipher.getInstance("AES/CBC/NoPadding");
+    Cipher.getInstance("RSA/ECB/PKCS1Padding");
+    Cipher.getInstance("AES/GCM/NoPadding");
+    Cipher.getInstance("AES/GCM/NoPadding", "RC4");
+  }
+}
 NEG
 )
 
-Cipher.getInstance(*?{have: "CBC"}) as $call
+Cipher.getInstance?(, *?{opcode: const && have: /^AES\/CBC\/PKCS5Padding$/},) as $call
 alert $call for {
 	level: "middle",
 	title: "Struct scan: Java AES CBC PKCS5Padding",

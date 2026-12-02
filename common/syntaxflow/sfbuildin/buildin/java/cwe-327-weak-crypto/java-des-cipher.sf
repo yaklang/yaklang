@@ -34,15 +34,26 @@ class Crypt {
 }
 POS
 	"safefile://CryptSafe.java": <<<NEG
+import javax.crypto.Cipher;
 class CryptSafe {
-  void ok() {
-    System.out.println("aes-gcm");
+  void ok() throws Exception {
+    Cipher.getInstance("AES/ECB/PKCS5Padding");
+    Cipher.getInstance("DESede/ECB/PKCS5Padding");
+    Cipher.getInstance("RC4");
+    Cipher.getInstance("ARCFOUR");
+    Cipher.getInstance("Blowfish/ECB/PKCS5Padding");
+    Cipher.getInstance("RC2");
+    Cipher.getInstance("AES/CBC/PKCS5Padding");
+    Cipher.getInstance("AES/CBC/NoPadding");
+    Cipher.getInstance("RSA/ECB/PKCS1Padding");
+    Cipher.getInstance("AES/GCM/NoPadding");
+    Cipher.getInstance("AES/GCM/NoPadding", "RC4");
   }
 }
 NEG
 )
 
-Cipher.getInstance(*?{have: "DES"}) as $call
+Cipher.getInstance?(, *?{opcode: const && have: /^DES($|\/)/},) as $call
 alert $call for {
 	level: "middle",
 	title: "Weak DES Cipher",

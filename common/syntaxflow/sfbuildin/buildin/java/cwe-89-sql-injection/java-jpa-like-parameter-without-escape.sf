@@ -27,9 +27,9 @@ SOLUTION
 REFERENCE
 )
 
-String.format("%s%%", *<slice(index=1)> as $startingArg) as $wildcardFormat;
-String.format("%%%s", *<slice(index=1)> as $endingArg) as $wildcardFormat;
-String.format("%%%s%%", *<slice(index=1)> as $containingArg) as $wildcardFormat;
+String.format?(, *?{opcode: const && have: /^%s%%$/},) as $wildcardFormat;
+String.format?(, *?{opcode: const && have: /^%%%s$/},) as $wildcardFormat;
+String.format?(, *?{opcode: const && have: /^%%%s%%$/},) as $wildcardFormat;
 escape(* as $escapeArg) as $escapeCall;
 
 $wildcardFormat<getFunc> as $formatFunc;

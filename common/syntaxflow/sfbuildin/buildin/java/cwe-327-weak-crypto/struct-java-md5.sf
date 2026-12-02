@@ -23,15 +23,17 @@ class Hash {
 }
 POS
 	"safefile://HashSafe.java": <<<NEG
+import java.security.MessageDigest;
 class HashSafe {
-  void ok() {
-    System.out.println("sha256");
+  void ok() throws Exception {
+    MessageDigest.getInstance("SHA-256");
+    MessageDigest.getInstance("SHA-1");
   }
 }
 NEG
 )
 
-MessageDigest.getInstance(*?{have: "MD5"}) as $call
+MessageDigest.getInstance?(, *?{opcode: const && have: /^MD5$/},) as $call
 alert $call for {
 	level: "middle",
 	title: "Weak MD5 Digest",
