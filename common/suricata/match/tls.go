@@ -14,6 +14,7 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/data/protocol"
+	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 type tlsProvider struct {
@@ -48,6 +49,10 @@ type tlsProvider struct {
 	ja3String  []byte
 	ja3sHash   []byte
 	ja3sString []byte
+
+	// Optional transactional ("=>") pair bridging client and server handshakes.
+	txClient *tlsProvider
+	txServer *tlsProvider
 }
 
 // newTLSProviderFromBytes parses TLS records without relying on gopacket's
@@ -268,12 +273,50 @@ func ParseTLSStream(pk gopacket.Packet, raw []byte) *TLSBufferProvider {
 	return &TLSBufferProvider{inner: inner}
 }
 
+// NewTransactionalTLSProvider pairs client and server TLS handshakes on one
+// flow for Suricata 8 transactional ("=>") TLS rule evaluation.
+func NewTransactionalTLSProvider(client, server *TLSBufferProvider) *TLSBufferProvider {
+	if client == nil && server == nil {
+		return nil
+	}
+	var cIn, sIn *tlsProvider
+	if client != nil {
+		cIn = client.inner
+	}
+	if server != nil {
+		sIn = server.inner
+	}
+	merged := &tlsProvider{txClient: cIn, txServer: sIn}
+	src := sIn
+	if src == nil {
+		src = cIn
+	}
+	if src != nil {
+		merged.version = src.version
+		merged.versionRaw = src.versionRaw
+		merged.certs = src.certs
+		merged.certChainLen = src.certChainLen
+		merged.certNotBefore = src.certNotBefore
+		merged.certNotAfter = src.certNotAfter
+		merged.hasCertValidity = src.hasCertValidity
+	}
+	return &TLSBufferProvider{inner: merged}
+}
+
 // Get returns the extracted TLS sticky buffer for the given modifier.
 func (p *TLSBufferProvider) Get(mdf modifier.Modifier) []byte {
 	if p == nil || p.inner == nil {
 		return nil
 	}
 	return p.inner.Get(mdf)
+}
+
+// GetDirected resolves mdf honoring an explicit directional disambiguator.
+func (p *TLSBufferProvider) GetDirected(mdf modifier.Modifier, subDir uint8) []byte {
+	if p == nil || p.inner == nil {
+		return nil
+	}
+	return p.inner.GetDirected(mdf, subDir)
 }
 
 // GetCerts returns every DER-encoded certificate in the handshake chain.
@@ -537,6 +580,47 @@ func tlsVersionString(version uint16) string {
 }
 
 func (t *tlsProvider) Get(mdf modifier.Modifier) []byte {
+	return t.GetDirected(mdf, rule.SubDirAny)
+}
+
+func (t *tlsProvider) GetDirected(mdf modifier.Modifier, subDir uint8) []byte {
+	if t == nil {
+		return nil
+	}
+	if t.txClient != nil || t.txServer != nil {
+		switch subDir {
+		case rule.SubDirToServer:
+			return t.txClient.getSingle(mdf)
+		case rule.SubDirToClient:
+			return t.txServer.getSingle(mdf)
+		}
+		switch mdf {
+		case modifier.JA3Hash, modifier.JA3String, modifier.TLSSNI:
+			return t.txClient.getSingle(mdf)
+		case modifier.JA3SHash, modifier.JA3SString, modifier.TLSCertSubject,
+			modifier.TLSCertIssuer, modifier.TLSCertSerial, modifier.TLSCertFingerprint,
+			modifier.TLSCerts:
+			return t.txServer.getSingle(mdf)
+		default:
+			if v := t.txServer.getSingle(mdf); len(v) > 0 {
+				return v
+			}
+			return t.txClient.getSingle(mdf)
+		}
+	}
+	if subDir == rule.SubDirToServer && len(t.ja3Hash) == 0 && len(t.sni) == 0 && len(t.ja3sHash) > 0 {
+		return nil
+	}
+	if subDir == rule.SubDirToClient && len(t.ja3sHash) == 0 && len(t.certs) == 0 && len(t.ja3Hash) > 0 {
+		return nil
+	}
+	return t.getSingle(mdf)
+}
+
+func (t *tlsProvider) getSingle(mdf modifier.Modifier) []byte {
+	if t == nil {
+		return nil
+	}
 	switch mdf {
 	case modifier.TLSCertSubject:
 		return t.certSubject
@@ -579,6 +663,7 @@ func tlsParser(c *matchContext) error {
 	}
 	if c.sharedTLS != nil {
 		c.SetBufferProvider(c.sharedTLS.Get)
+		c.SetDirectedBufferProvider(c.sharedTLS.GetDirected)
 		c.Value["tls"] = c.sharedTLS
 		return nil
 	}

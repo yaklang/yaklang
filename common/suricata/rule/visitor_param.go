@@ -386,10 +386,24 @@ func mustSoloSingleSetting(ssts []parser.ISingleSettingContext) (bool, string) {
 
 type MultipleBufferMatching struct {
 	last       modifier.Modifier
+	subDir     uint8
 	instance   uint32
 	sticky     bool
 	dotPrefix  bool
 	transforms []string
+}
+
+func parseSubDirection(raw string) (uint8, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return SubDirAny, nil
+	case "to_server", "toserver":
+		return SubDirToServer, nil
+	case "to_client", "toclient":
+		return SubDirToClient, nil
+	default:
+		return SubDirAny, fmt.Errorf("unknown sticky buffer direction %q", raw)
+	}
 }
 
 func isAlwaysStickyModifier(mdf modifier.Modifier) bool {
@@ -409,9 +423,11 @@ func isAlwaysStickyModifier(mdf modifier.Modifier) bool {
 }
 
 // start records a newly selected sticky buffer. Transforms only apply to the
-// buffer that follows them, so a new buffer clears pending transforms.
+// buffer that follows them, so a new buffer clears pending transforms and any
+// previous sticky sub-direction.
 func (m *MultipleBufferMatching) start(mdf modifier.Modifier, sticky bool) {
 	m.last = mdf
+	m.subDir = SubDirAny
 	m.instance++
 	m.sticky = sticky || isAlwaysStickyModifier(mdf)
 	m.dotPrefix = false
@@ -422,6 +438,7 @@ func (m *MultipleBufferMatching) start(mdf modifier.Modifier, sticky bool) {
 // (used by pkt_data).
 func (m *MultipleBufferMatching) reset() {
 	m.last = modifier.Default
+	m.subDir = SubDirAny
 	m.sticky = false
 	m.dotPrefix = false
 	m.transforms = nil
@@ -437,8 +454,15 @@ func (m *MultipleBufferMatching) addTransform(name string) {
 func (m *MultipleBufferMatching) transfer(contentRule *ContentRule) {
 	if contentRule.Modifier == modifier.Default {
 		contentRule.Modifier = m.last
+		if contentRule.SubDirection == SubDirAny {
+			contentRule.SubDirection = m.subDir
+		}
 	} else if !m.sticky && !isAlwaysStickyModifier(contentRule.Modifier) {
 		m.last = modifier.Default
+		m.subDir = SubDirAny
+	}
+	if contentRule.Modifier == m.last && contentRule.SubDirection == SubDirAny {
+		contentRule.SubDirection = m.subDir
 	}
 	if contentRule.Modifier == m.last && modifier.IsMultiBuffer(m.last) {
 		contentRule.BufferInstance = m.instance
@@ -530,7 +554,7 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			}
 		case HasContent:
 			if mdf := modifierMapping(key); mdf != modifier.Default {
-				if key == "base64_data" || multipleBufferMatching.sticky || modifier.IsMultiBuffer(mdf) || mdf == modifier.FileData || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData {
+				if key == "base64_data" || multipleBufferMatching.sticky || modifier.IsMultiBuffer(mdf) || mdf == modifier.FileData || mdf == modifier.FileMagic || mdf == modifier.DCERPCStubData || vStr != "" {
 					// Active sticky buffers and base64_data open a new buffer
 					// rather than attaching backwards to the preceding content.
 					multipleBufferMatching.transfer(contentRule)
@@ -1169,13 +1193,30 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 				})
 			}
 		case "filesize":
-			nr, err := numrange.ParseNumRange(vStr)
+			parts := parseCommaParts(vStr)
+			dir := SubDirAny
+			rangeSpec := vStr
+			if len(parts) > 1 {
+				var rem []string
+				for _, part := range parts {
+					if d, err := parseSubDirection(part); err == nil && d != SubDirAny {
+						dir = d
+						continue
+					}
+					if part != "" {
+						rem = append(rem, part)
+					}
+				}
+				rangeSpec = strings.Join(rem, ",")
+			}
+			nr, err := numrange.ParseNumRange(rangeSpec)
 			if err != nil {
 				v.Errorf("parse filesize %q: %v", vStr, err)
 				parseError = fmt.Errorf("parse filesize %q: %w", vStr, err)
 				return
 			}
 			rule.ContentRuleConfig.FileSize = nr
+			rule.ContentRuleConfig.FileSizeDir = dir
 		case "http2.frametype", "http2_frametype":
 			ft, neg, err := parseHTTP2FrameType(vStr)
 			if err != nil {
@@ -1238,8 +1279,16 @@ func (v *RuleSyntaxVisitor) VisitParams(i *parser.ParamsContext, rule *Rule) (pa
 			rule.ContentRuleConfig.DCERPCConfig.OpnumNegated = neg
 		default:
 			if mdf := modifierMapping(key); mdf != modifier.Default {
+				subDir, err := parseSubDirection(vStr)
+				if err != nil {
+					v.Errorf("parse %s %q: %v", key, vStr, err)
+					parseError = fmt.Errorf("parse %s %q: %w", key, vStr, err)
+					return
+				}
 				contentRule.Modifier = mdf
-				multipleBufferMatching.start(mdf, STATUS == HasModif)
+				multipleBufferMatching.start(mdf, STATUS == HasModif || subDir != SubDirAny)
+				multipleBufferMatching.subDir = subDir
+				contentRule.SubDirection = subDir
 				break
 			}
 			// fallback

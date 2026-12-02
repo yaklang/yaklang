@@ -112,19 +112,23 @@ func dcerpcMatcher(c *matchContext) error {
 	}
 
 	payload := c.GetBuffer(modifier.Default)
-	pdus := parseDCERPCPDUs(payload, c.dcerpcBindings)
+	pdus := parseDCERPCPDUsWithOpnums(payload, c.dcerpcBindings, c.dcerpcCallOpnums)
 	if !c.Must(len(pdus) > 0) {
 		return nil
 	}
 
 	wantsOpnum := cfg != nil && len(cfg.Opnum) > 0
 	wantsIface := cfg != nil && cfg.IfaceUUID != ""
+	skipBindOnly := (c.Rule.Protocol == "smb" || c.Rule.Protocol == "dcerpc") && len(c.Rule.ContentRuleConfig.ContentRules) == 0
 
 	var matchedStubs [][]byte
 	matchedAny := false
 	maxEnd := 0
 
 	for _, pdu := range pdus {
+		if skipBindOnly && (pdu.ptype == dcerpcPTypeBind || pdu.ptype == dcerpcPTypeAlterContext) {
+			continue
+		}
 		if wantsIface {
 			ifaceMatch := false
 			if pdu.hasIface && strings.EqualFold(pdu.ifaceUUID, cfg.IfaceUUID) {
@@ -211,6 +215,10 @@ func dcerpcMatcher(c *matchContext) error {
 // parseDCERPCPDUs extracts DCE/RPC v4 (UDP) and v5 (TCP / SMB1 / SMB2) PDUs
 // from raw, propagating presentation context bindings across PDUs in order.
 func parseDCERPCPDUs(raw []byte, initialBindings map[uint16]DCERPCBinding) []parsedDCERPCPDU {
+	return parseDCERPCPDUsWithOpnums(raw, initialBindings, nil)
+}
+
+func parseDCERPCPDUsWithOpnums(raw []byte, initialBindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) []parsedDCERPCPDU {
 	if len(raw) < 16 {
 		return nil
 	}
@@ -225,12 +233,12 @@ func parseDCERPCPDUs(raw []byte, initialBindings map[uint16]DCERPCBinding) []par
 	}
 
 	// Fast path 2: raw DCE/RPC v5 stream starting at offset 0.
-	if pdus, consumed := parseDCERPCv5Stream(raw, bindings); len(pdus) > 0 && consumed > 0 {
+	if pdus, consumed := parseDCERPCv5Stream(raw, bindings, initialOpnums); len(pdus) > 0 && consumed > 0 {
 		return pdus
 	}
 
 	// Path 3: SMB1 / SMB2 / NetBIOS-wrapped DCE/RPC v5 frames.
-	return scanEmbeddedDCERPCv5(raw, bindings)
+	return scanEmbeddedDCERPCv5(raw, bindings, initialOpnums)
 }
 
 func parseDCERPCv4(raw []byte) (parsedDCERPCPDU, bool) {
@@ -280,9 +288,12 @@ func parseDCERPCv4(raw []byte) (parsedDCERPCPDU, bool) {
 	}, true
 }
 
-func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding) ([]parsedDCERPCPDU, int) {
+func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) ([]parsedDCERPCPDU, int) {
 	var out []parsedDCERPCPDU
-	callOpnums := make(map[uint32]uint16, 4)
+	callOpnums := make(map[uint32]uint16, len(initialOpnums)+4)
+	for k, v := range initialOpnums {
+		callOpnums[k] = v
+	}
 	off := 0
 	for off+16 <= len(raw) {
 		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings, callOpnums)
@@ -494,7 +505,7 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums 
 
 // scanEmbeddedDCERPCv5 locates DCE/RPC v5 PDUs carried inside SMB1 (\xffSMB),
 // SMB2 (\xfeSMB), or NetBIOS Session Service frames across a TCP stream.
-func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parsedDCERPCPDU {
+func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) []parsedDCERPCPDU {
 	// Quick gate: only scan embedded offsets if SMB1, SMB2, or a DCE/RPC v5
 	// header signature is present in the buffer.
 	hasSMB := bytes.Contains(raw, []byte{0xff, 'S', 'M', 'B'}) || bytes.Contains(raw, []byte{0xfe, 'S', 'M', 'B'})
@@ -503,7 +514,10 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 	}
 
 	var out []parsedDCERPCPDU
-	callOpnums := make(map[uint32]uint16, 4)
+	callOpnums := make(map[uint32]uint16, len(initialOpnums)+4)
+	for k, v := range initialOpnums {
+		callOpnums[k] = v
+	}
 	for i := 0; i+16 <= len(raw); {
 		if raw[i] != 5 || (raw[i+1] != 0 && raw[i+1] != 1) {
 			next := bytes.IndexByte(raw[i+1:], 5)
@@ -531,4 +545,69 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 		i++
 	}
 	return coalesceDCERPCv5Fragments(out)
+}
+
+// DCERPCFlowState maintains per-flow DCE/RPC context bindings, CallID->Opnum
+// mappings, and incremental per-direction named-pipe PDU reassembly buffers.
+type DCERPCFlowState struct {
+	Bindings   map[uint16]DCERPCBinding
+	CallOpnums map[uint32]uint16
+	pipeBuf    [2][]byte
+}
+
+// FeedPipeBytes appends reassembled SMB named-pipe payload bytes for dir (0/1),
+// updates flow-wide Bindings and CallOpnums, and returns complete raw DCE/RPC
+// v5 PDUs ready for rule evaluation.
+func (s *DCERPCFlowState) FeedPipeBytes(dir int, chunk []byte) [][]byte {
+	if s == nil || len(chunk) == 0 || dir < 0 || dir > 1 {
+		return nil
+	}
+	const maxPipeBuf = 512 << 10
+	if len(s.pipeBuf[dir])+len(chunk) > maxPipeBuf {
+		s.pipeBuf[dir] = nil
+		return nil
+	}
+	if s.Bindings == nil {
+		s.Bindings = make(map[uint16]DCERPCBinding, 4)
+	}
+	if s.CallOpnums == nil {
+		s.CallOpnums = make(map[uint32]uint16, 8)
+	}
+	s.pipeBuf[dir] = append(s.pipeBuf[dir], chunk...)
+	buf := s.pipeBuf[dir]
+	var pdus [][]byte
+	off := 0
+	for off+16 <= len(buf) {
+		pdu, fragLen, ok := parseOneDCERPCv5(buf[off:], s.Bindings, s.CallOpnums)
+		if !ok || fragLen < 16 {
+			// Check whether enough bytes haven't arrived yet vs invalid header.
+			if buf[off] == 5 && (buf[off+1] == 0 || buf[off+1] == 1) && buf[off+2] <= 20 && (buf[off+4]&0x0f) <= 1 && buf[off+5] <= 3 && buf[off+6] == 0 && buf[off+7] == 0 {
+				var fl uint16
+				if buf[off+4]&0x10 != 0 {
+					fl = binary.LittleEndian.Uint16(buf[off+8 : off+10])
+				} else {
+					fl = binary.BigEndian.Uint16(buf[off+8 : off+10])
+				}
+				if int(fl) > len(buf)-off && int(fl) <= maxPipeBuf {
+					break // wait for remaining bytes of this DCE/RPC PDU
+				}
+			}
+			off++
+			continue
+		}
+		rawPDU := make([]byte, fragLen)
+		copy(rawPDU, buf[off:off+fragLen])
+		if pdu.ptype == dcerpcPTypeRequest || pdu.ptype == dcerpcPTypeResponse || pdu.ptype == dcerpcPTypeBind || pdu.ptype == dcerpcPTypeAlterContext {
+			pdus = append(pdus, rawPDU)
+		}
+		off += fragLen
+	}
+	if off > 0 {
+		rem := len(buf) - off
+		if rem > 0 {
+			copy(buf[:rem], buf[off:])
+		}
+		s.pipeBuf[dir] = buf[:rem]
+	}
+	return pdus
 }

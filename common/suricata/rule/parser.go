@@ -69,7 +69,7 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 		}
 	}
 
-	compileRaw, malformedRules := preprocessRules(data)
+	compileRaw, transactionalLines, malformedRules := preprocessRules(data)
 	input := antlr.NewInputStream(compileRaw)
 	errListener := antlr4util.NewErrorListener()
 	lexer := rule.NewSuricataRuleLexer(input)
@@ -88,7 +88,7 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 		return nil, nil, errors.Join(append(envErrors, errListener.Error())...)
 	}
 
-	visitor := &RuleSyntaxVisitor{Raw: []byte(data), CompileRaw: compileRaw, Config: config}
+	visitor := &RuleSyntaxVisitor{Raw: []byte(data), CompileRaw: compileRaw, TransactionalLines: transactionalLines, Config: config}
 	visitor.VisitRules(ctx)
 	for _, parsed := range visitor.Rules {
 		ParseRuleMetadata(parsed)
@@ -114,9 +114,10 @@ func parseRules(data string, strict bool, envs ...string) ([]*Rule, []error, err
 	return visitor.Rules, diagnostics, errors.Join(parseErrors...)
 }
 
-func preprocessRules(data string) (string, []error) {
+func preprocessRules(data string) (string, map[int]string, []error) {
 	var buf strings.Builder
 	var malformed []error
+	var transactionalLines map[int]string
 	reader := bufio.NewReader(strings.NewReader(data))
 	lineNumber := 0
 	for {
@@ -129,6 +130,14 @@ func preprocessRules(data string) (string, []error) {
 		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") || line == "" {
 			buf.WriteByte('\n')
 			continue
+		}
+		origLine := line
+		if rewritten, isTx := rewriteHeaderTransactionalOp(line); isTx {
+			if transactionalLines == nil {
+				transactionalLines = make(map[int]string)
+			}
+			transactionalLines[lineNumber] = origLine
+			line = rewritten
 		}
 		// Suricata's PCRE option parser does not treat quotes inside the regex
 		// as string delimiters. Escape them for the grammar so they stay inside
@@ -146,7 +155,35 @@ func preprocessRules(data string) (string, []error) {
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 	}
-	return buf.String(), malformed
+	return buf.String(), transactionalLines, malformed
+}
+
+// rewriteHeaderTransactionalOp converts Suricata 8's transactional "=>" header
+// direction operator into "<>" for ANTLR4 while preserving the original rule
+// line for Visitor attribution (without mutating anything inside options).
+func rewriteHeaderTransactionalOp(line string) (string, bool) {
+	if !isRuleActionLine(line) {
+		return line, false
+	}
+	parenIdx := strings.IndexByte(line, '(')
+	if parenIdx < 0 {
+		return line, false
+	}
+	hdr := line[:parenIdx]
+	idx := strings.Index(hdr, "=>")
+	if idx <= 0 {
+		return line, false
+	}
+	prev := hdr[idx-1]
+	next := byte(' ')
+	if idx+2 < len(hdr) {
+		next = hdr[idx+2]
+	}
+	isWS := func(b byte) bool { return b == ' ' || b == '\t' }
+	if !isWS(prev) || (!isWS(next) && idx+2 != len(hdr)) {
+		return line, false
+	}
+	return hdr[:idx] + "<>" + hdr[idx+2:] + line[parenIdx:], true
 }
 
 // escapeInnerPCREQuotes protects quote characters embedded in a pcre value

@@ -24,6 +24,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/pcapx"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"golang.org/x/net/http/httpguts"
 
@@ -153,6 +154,22 @@ func ParseHTTPStreamFramed(pk gopacket.Packet, payload []byte, headResponse bool
 	return &HTTPBufferProvider{inner: p}
 }
 
+// NewTransactionalHTTPProvider pairs a request and response HTTPBufferProvider
+// for Suricata 8 transactional ("=>") HTTP inspection.
+func NewTransactionalHTTPProvider(req, resp *HTTPBufferProvider) *HTTPBufferProvider {
+	if req == nil && resp == nil {
+		return nil
+	}
+	var reqInner, respInner *httpProvider
+	if req != nil {
+		reqInner = req.inner
+	}
+	if resp != nil {
+		respInner = resp.inner
+	}
+	return &HTTPBufferProvider{inner: &httpProvider{txReq: reqInner, txResp: respInner}}
+}
+
 // Get returns the extracted bytes for the given HTTP sticky buffer modifier.
 func (p *HTTPBufferProvider) Get(mdf modifier.Modifier) []byte {
 	if p == nil || p.inner == nil {
@@ -161,14 +178,30 @@ func (p *HTTPBufferProvider) Get(mdf modifier.Modifier) []byte {
 	return p.inner.Get(mdf)
 }
 
-// IsRequest reports whether the parsed HTTP message is a client request.
-func (p *HTTPBufferProvider) IsRequest() bool {
-	return p != nil && p.inner != nil && p.inner.GetRequest() != nil
+// GetDirected resolves mdf respecting an explicit directional disambiguator
+// (to_server / to_client) on transactional HTTP pairs.
+func (p *HTTPBufferProvider) GetDirected(mdf modifier.Modifier, subDir uint8) []byte {
+	if p == nil || p.inner == nil {
+		return nil
+	}
+	return p.inner.GetDirected(mdf, subDir)
 }
 
-// IsResponse reports whether the parsed HTTP message is a server response.
+// IsRequest reports whether the parsed HTTP message (or transactional pair)
+// includes a client request.
+func (p *HTTPBufferProvider) IsRequest() bool {
+	return p != nil && p.inner != nil && (p.inner.GetRequest() != nil || p.inner.txReq != nil)
+}
+
+// IsResponse reports whether the parsed HTTP message (or transactional pair)
+// includes a server response.
 func (p *HTTPBufferProvider) IsResponse() bool {
-	return p != nil && p.inner != nil && p.inner.GetResponse() != nil
+	return p != nil && p.inner != nil && (p.inner.GetResponse() != nil || p.inner.txResp != nil)
+}
+
+// IsTransactional reports whether the provider pairs both request and response.
+func (p *HTTPBufferProvider) IsTransactional() bool {
+	return p != nil && p.inner != nil && (p.inner.txReq != nil || p.inner.txResp != nil)
 }
 
 // GetHeaderLines returns individual "Name: Value" lines for multi-buffer
@@ -303,9 +336,10 @@ func httpParser(c *matchContext) error {
 
 	// register buffer provider
 	c.SetBufferProvider(provider.Get)
+	c.SetDirectedBufferProvider(provider.GetDirected)
 	c.Value["httpProvider"] = provider
 	c.Value["data"] = provider.Parsed()
-	c.Value["isReq"] = provider.GetRequest() != nil
+	c.Value["isReq"] = provider.GetRequest() != nil || provider.txReq != nil
 
 	return nil
 }
@@ -355,6 +389,8 @@ type httpProvider struct {
 	bufCache     map[modifier.Modifier][]byte
 	req          *http.Request
 	res          *http.Response
+	txReq        *httpProvider
+	txResp       *httpProvider
 }
 
 // if success, return value not nil
@@ -989,6 +1025,84 @@ func decompressSingleHTTPEncoding(body []byte, enc string) ([]byte, bool) {
 
 // Get part of http.
 func (h *httpProvider) Get(modi modifier.Modifier) []byte {
+	return h.GetDirected(modi, rule.SubDirAny)
+}
+
+func isHTTPRequestOnlyModifier(modi modifier.Modifier) bool {
+	switch modi {
+	case modifier.HTTPUri, modifier.HTTPUriRaw, modifier.HTTPMethod,
+		modifier.HTTPRequestLine, modifier.HTTPRequestBody,
+		modifier.HTTPHost, modifier.HTTPHostRaw, modifier.HTTPUserAgent,
+		modifier.HTTPReferer, modifier.HTTPAccept, modifier.HTTPAcceptEnc,
+		modifier.HTTPAcceptLang, modifier.HTTPRequestHeader:
+		return true
+	default:
+		return false
+	}
+}
+
+func isHTTPResponseOnlyModifier(modi modifier.Modifier) bool {
+	switch modi {
+	case modifier.HTTPStatCode, modifier.HTTPStatMsg,
+		modifier.HTTPResponseLine, modifier.HTTPResponseBody,
+		modifier.HTTPServer, modifier.HTTPLocation,
+		modifier.HTTPResponseHeader:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *httpProvider) GetDirected(modi modifier.Modifier, subDir uint8) []byte {
+	if h == nil {
+		return nil
+	}
+	if h.txReq != nil || h.txResp != nil {
+		switch subDir {
+		case rule.SubDirToServer:
+			if h.txReq != nil {
+				return h.txReq.Get(modi)
+			}
+			return nil
+		case rule.SubDirToClient:
+			if h.txResp != nil {
+				return h.txResp.Get(modi)
+			}
+			return nil
+		}
+		if isHTTPRequestOnlyModifier(modi) {
+			if h.txReq != nil {
+				return h.txReq.Get(modi)
+			}
+			return nil
+		}
+		if isHTTPResponseOnlyModifier(modi) || modi == modifier.FileData || modi == modifier.FileMagic {
+			if h.txResp != nil {
+				if out := h.txResp.Get(modi); len(out) > 0 || isHTTPResponseOnlyModifier(modi) {
+					return out
+				}
+			}
+			if h.txReq != nil {
+				return h.txReq.Get(modi)
+			}
+			return nil
+		}
+		if h.txResp != nil {
+			if out := h.txResp.Get(modi); len(out) > 0 {
+				return out
+			}
+		}
+		if h.txReq != nil {
+			return h.txReq.Get(modi)
+		}
+		return nil
+	}
+	if subDir == rule.SubDirToServer && h.req == nil {
+		return nil
+	}
+	if subDir == rule.SubDirToClient && h.res == nil {
+		return nil
+	}
 	if h.bufCache != nil {
 		if cached, ok := h.bufCache[modi]; ok {
 			return cached
@@ -1005,6 +1119,48 @@ func (h *httpProvider) Get(modi modifier.Modifier) []byte {
 	}
 	h.bufCache[modi] = out
 	return out
+}
+
+func (h *httpProvider) fileSizeForDir(dir uint8) (int, bool) {
+	if h == nil {
+		return 0, false
+	}
+	if h.txReq != nil || h.txResp != nil {
+		switch dir {
+		case rule.SubDirToServer:
+			if h.txReq == nil {
+				return 0, false
+			}
+			b := h.txReq.Get(modifier.FileData)
+			return len(b), len(b) > 0
+		case rule.SubDirToClient:
+			if h.txResp == nil {
+				return 0, false
+			}
+			b := h.txResp.Get(modifier.FileData)
+			return len(b), len(b) > 0
+		default:
+			if h.txResp != nil {
+				if b := h.txResp.Get(modifier.FileData); len(b) > 0 {
+					return len(b), true
+				}
+			}
+			if h.txReq != nil {
+				if b := h.txReq.Get(modifier.FileData); len(b) > 0 {
+					return len(b), true
+				}
+			}
+			return 0, false
+		}
+	}
+	if dir == rule.SubDirToServer && h.req == nil {
+		return 0, false
+	}
+	if dir == rule.SubDirToClient && h.res == nil {
+		return 0, false
+	}
+	b := h.Get(modifier.FileData)
+	return len(b), len(b) > 0
 }
 
 func rawHTTPHeaderValue(raw []byte, name string) []byte {
@@ -1239,6 +1395,15 @@ func (h *httpProvider) getRes(modi modifier.Modifier) []byte {
 // GetHeaderLines returns individual "Name: Value" header lines (without trailing
 // CRLF) for Suricata 7/8 multi-buffer http.request_header / http.response_header.
 func (h *httpProvider) GetHeaderLines(modi modifier.Modifier) [][]byte {
+	if h == nil {
+		return nil
+	}
+	if modi == modifier.HTTPRequestHeader && h.txReq != nil {
+		return h.txReq.GetHeaderLines(modi)
+	}
+	if modi == modifier.HTTPResponseHeader && h.txResp != nil {
+		return h.txResp.GetHeaderLines(modi)
+	}
 	if modi == modifier.HTTPRequestHeader && h.req == nil {
 		return nil
 	}

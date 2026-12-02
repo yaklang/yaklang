@@ -40,10 +40,11 @@ type CaptureConfig struct {
 	rtpsShapeWriters       map[uint16]RTPSShapeWriter
 	canISOTransports       map[int][]CANISOTransport
 	canDecodeAs            map[int]string
-	binParserConfig        *BinParserConfig
-	binParser              *binParser
-	transportNormalizer    *binParser
-	recorder               *captureWriter
+	binParserConfig             *BinParserConfig
+	binParser                   *binParser
+	transportNormalizer         *binParser
+	extendedTunnelDecapsulation bool
+	recorder                    *captureWriter
 	outputFile             string
 	captureBuffer          int
 	normalizePcapLength    bool
@@ -641,7 +642,9 @@ func (c *CaptureConfig) packetHandler(ctx context.Context, packet gopacket.Packe
 	if !isOk && packet.TransportLayer() != nil {
 		if c.binParser != nil {
 			if udp, ok := packet.TransportLayer().(*layers.UDP); ok {
-				c.trafficPool.synchronizeProtocolContext()
+				if !c.binParser.config.DisableCrossTransportSync {
+					c.trafficPool.synchronizeProtocolContext()
+				}
 				c.binParser.datagram(packet, udp)
 			}
 		}
@@ -699,6 +702,30 @@ func NewDefaultConfig() *CaptureConfig {
 	// Protocol analysis is built in. Preparing plans is deferred until a
 	// message or statistics consumer is attached, so raw capture stays cheap.
 	return &CaptureConfig{wg: new(sync.WaitGroup), binParserConfig: &BinParserConfig{}}
+}
+
+// WithProtocolCrossTransportSync controls whether UDP datagrams synchronize
+// TCP reassembly worker batches before protocol dissection (required only when
+// cross-transport control->media protocols such as RTSP/SIP->RTP are active).
+func WithProtocolCrossTransportSync(enabled bool) CaptureOption {
+	return func(c *CaptureConfig) error {
+		if c.binParserConfig == nil {
+			c.binParserConfig = &BinParserConfig{}
+		}
+		c.binParserConfig.DisableCrossTransportSync = !enabled
+		return nil
+	}
+}
+
+// WithExtendedTunnelDecapsulation opts into decapsulating option-bearing
+// version-0 Ethernet Geneve tunnels alongside VXLAN, GRE/ERSPAN, VLAN/QinQ,
+// IP-in-IP, and Cisco HDLC. Default pcaputil strict admission is preserved
+// when false.
+func WithExtendedTunnelDecapsulation(enabled bool) CaptureOption {
+	return func(c *CaptureConfig) error {
+		c.extendedTunnelDecapsulation = enabled
+		return nil
+	}
 }
 
 func WithCaptureStartedCallback(callback func()) CaptureOption {

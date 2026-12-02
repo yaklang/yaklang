@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"net/netip"
 	"regexp"
 	"runtime"
@@ -26,19 +25,12 @@ func (silentMinirehsLogger) Warnf(string, ...interface{})  {}
 func (silentMinirehsLogger) Errorf(string, ...interface{}) {}
 func (silentMinirehsLogger) Debugf(string, ...interface{}) {}
 
-// minirehsGroup wraps compiled minirehs Database(s) with deduplicated
-// pattern-to-plan mappings and bounded, drainable Scratch pools so worker
-// goroutines owned by Scratch are cleanly closed on engine shutdown.
-//
-// Plain literal patterns compile into litDB (BackendEngine: C99 Teddy SIMD
-// prefilter with minimal heap footprint), while PCRE patterns compile into
-// reDB (BackendMVS: bit-parallel Glushkov NFA existence scanning). Keeping
-// them separate prevents a handful of PCRE-only rules from forcing tens of
-// thousands of plain literals to build Glushkov NFAs.
+// minirehsGroup combines a pure-Go compact byte Aho-Corasick prefilter (litAC)
+// for all plain literals (both ASCII and raw binary 0x00..0xFF) with a
+// minirehs BackendMVS NFA database (reDB) used strictly for genuine PCRE-only
+// rules that lack any usable literal.
 type minirehsGroup struct {
-	litDB       minirehs.Database
-	litPlans    [][]int
-	litPool     chan minirehs.Scratch
+	litAC       *rawByteAC
 	litMaxWidth int
 
 	reDB    minirehs.Database
@@ -54,10 +46,7 @@ type patternKey struct {
 }
 
 type minirehsGroupBuilder struct {
-	litPatterns []minirehs.Pattern
-	litPlans    [][]int
-	litDedup    map[patternKey]minirehs.PatternID
-	litMaxWidth int
+	litBuilder *rawByteACBuilder
 
 	rePatterns []minirehs.Pattern
 	rePlans    [][]int
@@ -66,44 +55,32 @@ type minirehsGroupBuilder struct {
 
 func newMinirehsGroupBuilder() *minirehsGroupBuilder {
 	return &minirehsGroupBuilder{
-		litDedup: make(map[patternKey]minirehs.PatternID),
-		reDedup:  make(map[patternKey]minirehs.PatternID),
+		litBuilder: newRawByteACBuilder(),
+		reDedup:    make(map[patternKey]minirehs.PatternID),
 	}
 }
 
-func (b *minirehsGroupBuilder) add(expr string, flags minirehs.Flag, isRegex bool, planIdx int) {
+func (b *minirehsGroupBuilder) addLiteral(lit []byte, caseless bool, planIdx int) {
+	b.litBuilder.add(lit, caseless, planIdx)
+}
+
+func (b *minirehsGroupBuilder) addRegex(expr string, flags minirehs.Flag, planIdx int) {
 	key := patternKey{expr: expr, flags: flags}
-	if isRegex {
-		if id, exists := b.reDedup[key]; exists {
-			plans := b.rePlans[id]
-			if len(plans) == 0 || plans[len(plans)-1] != planIdx {
-				b.rePlans[id] = append(plans, planIdx)
-			}
-			return
-		}
-		id := minirehs.PatternID(len(b.rePatterns))
-		b.reDedup[key] = id
-		b.rePatterns = append(b.rePatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
-		b.rePlans = append(b.rePlans, []int{planIdx})
-		return
-	}
-	if id, exists := b.litDedup[key]; exists {
-		plans := b.litPlans[id]
+	if id, exists := b.reDedup[key]; exists {
+		plans := b.rePlans[id]
 		if len(plans) == 0 || plans[len(plans)-1] != planIdx {
-			b.litPlans[id] = append(plans, planIdx)
+			b.rePlans[id] = append(plans, planIdx)
 		}
 		return
 	}
-	id := minirehs.PatternID(len(b.litPatterns))
-	b.litDedup[key] = id
-	b.litPatterns = append(b.litPatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
-	b.litPlans = append(b.litPlans, []int{planIdx})
-	// An escaped literal's expression is at least as long as its ASCII bytes.
-	b.litMaxWidth = max(b.litMaxWidth, len(expr))
+	id := minirehs.PatternID(len(b.rePatterns))
+	b.reDedup[key] = id
+	b.rePatterns = append(b.rePatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
+	b.rePlans = append(b.rePlans, []int{planIdx})
 }
 
 func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
-	if b == nil || (len(b.litPatterns) == 0 && len(b.rePatterns) == 0) {
+	if b == nil || (!b.litBuilder.hasData && len(b.rePatterns) == 0) {
 		return nil, nil
 	}
 	poolSize := runtime.NumCPU()
@@ -117,23 +94,10 @@ func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
 	grp := &minirehsGroup{}
 	var fallback []int
 
-	if len(b.litPatterns) > 0 {
-		db, err := minirehs.Compile(
-			b.litPatterns,
-			minirehs.WithBackend(minirehs.BackendEngine),
-			minirehs.WithReportLocation(false),
-			minirehs.WithMinLiteralLen(2),
-			minirehs.WithLogger(silentMinirehsLogger{}),
-		)
-		if err != nil {
-			for _, plans := range b.litPlans {
-				fallback = append(fallback, plans...)
-			}
-		} else {
-			grp.litDB = db
-			grp.litPlans = b.litPlans
-			grp.litPool = make(chan minirehs.Scratch, poolSize)
-			grp.litMaxWidth = b.litMaxWidth
+	if b.litBuilder.hasData {
+		grp.litAC = b.litBuilder.build()
+		if grp.litAC != nil {
+			grp.litMaxWidth = grp.litAC.maxWidth
 		}
 	}
 
@@ -156,7 +120,7 @@ func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
 		}
 	}
 
-	if grp.litDB == nil && grp.reDB == nil {
+	if grp.litAC == nil && grp.reDB == nil {
 		return nil, fallback
 	}
 	return grp, fallback
@@ -217,8 +181,8 @@ func (g *minirehsGroup) scan(data []byte, collector *candidateCollector) {
 }
 
 func (g *minirehsGroup) scanLiterals(data []byte, collector *candidateCollector) {
-	if g != nil && g.litDB != nil && len(data) > 0 && !g.closed.Load() {
-		scanMinirehsSubDB(g.litDB, g.litPool, g.litPlans, &g.closed, data, collector)
+	if g != nil && g.litAC != nil && len(data) > 0 && !g.closed.Load() {
+		g.litAC.scan(data, collector)
 	}
 }
 
@@ -262,7 +226,6 @@ func (g *minirehsGroup) close() {
 	if g == nil || !g.closed.CompareAndSwap(false, true) {
 		return
 	}
-	closeMinirehsSubDB(g.litDB, g.litPool)
 	closeMinirehsSubDB(g.reDB, g.rePool)
 }
 
@@ -315,7 +278,6 @@ func (l *tlsStreamLane) close() {
 type singleBufferLane struct {
 	hasPlans   bool
 	group      *minirehsGroup
-	binaryAC   *rawByteAC
 	alwaysEval []int
 	alwaysIdx  ipFilteredSet
 	// Optional direction split for streamTCP fallback rules.
@@ -345,9 +307,11 @@ func (l *dnsPacketLane) close() {
 }
 
 type candidateCollector struct {
-	seen    []uint32
-	gen     uint32
-	indices []int
+	seen     []uint32
+	gen      uint32
+	indices  []int
+	termSeen []uint32
+	termGen  uint32
 }
 
 func (c *candidateCollector) reset(planCount int) {
@@ -362,6 +326,31 @@ func (c *candidateCollector) reset(planCount int) {
 		}
 	}
 	c.indices = c.indices[:0]
+}
+
+func (c *candidateCollector) beginTermScan(numTerms int) {
+	if cap(c.termSeen) < numTerms {
+		c.termSeen = make([]uint32, numTerms)
+		c.termGen = 1
+		return
+	}
+	c.termSeen = c.termSeen[:numTerms]
+	c.termGen++
+	if c.termGen == 0 {
+		clear(c.termSeen)
+		c.termGen = 1
+	}
+}
+
+func (c *candidateCollector) markTerm(tid int32) bool {
+	if int(tid) >= len(c.termSeen) {
+		return false
+	}
+	if c.termSeen[tid] == c.termGen {
+		return false
+	}
+	c.termSeen[tid] = c.termGen
+	return true
 }
 
 func (c *candidateCollector) add(idx int) {
@@ -527,20 +516,14 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	httpBuilders := make(map[modifier.Modifier]*minirehsGroupBuilder)
 	tlsBuilders := make(map[modifier.Modifier]*minirehsGroupBuilder)
 	tcpStreamBuilder := newMinirehsGroupBuilder()
-	tcpStreamBinBuilder := newRawByteACBuilder()
 	dnsQueryBuilder := newMinirehsGroupBuilder()
 	dnsQuestionBuilder := newMinirehsGroupBuilder()
 	dnsRawBuilder := newMinirehsGroupBuilder()
 	pktTCPBuilder := newMinirehsGroupBuilder()
-	pktTCPBinBuilder := newRawByteACBuilder()
 	pktUDPBuilder := newMinirehsGroupBuilder()
-	pktUDPBinBuilder := newRawByteACBuilder()
 	pktICMPBuilder := newMinirehsGroupBuilder()
-	pktICMPBinBuilder := newRawByteACBuilder()
 	pktICMPv6Builder := newMinirehsGroupBuilder()
-	pktICMPv6BinBuilder := newRawByteACBuilder()
 	pktIPBuilder := newMinirehsGroupBuilder()
-	pktIPBinBuilder := newRawByteACBuilder()
 
 	getBuilder := func(m map[modifier.Modifier]*minirehsGroupBuilder, mod modifier.Modifier) *minirehsGroupBuilder {
 		b := m[mod]
@@ -555,22 +538,22 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 		if plan == nil || plan.Rule == nil {
 			continue
 		}
+		if plan.isTransactional || plan.isSMBDCERPC || plan.usesSMBFileOrSize {
+			continue
+		}
 		if plan.acceptsStream {
 			pf.allStreamPlans = append(pf.allStreamPlans, idx)
 			switch {
 			case plan.isHTTP:
 				pf.streamHTTP.hasPlans = true
 				pf.streamHTTP.planCount++
-				if mod, expr, flags, isRegex, _, ok := extractPrefilterPattern(plan.Rule, httpAllowedBuffers, false); ok {
-					getBuilder(httpBuilders, mod).add(expr, flags, isRegex, idx)
-				} else {
+				if mod, ok := addRuleToPrefilterBuilder(func(m modifier.Modifier) *minirehsGroupBuilder { return getBuilder(httpBuilders, m) }, plan.Rule, httpAllowedBuffers, false, idx); !ok {
+					_ = mod
 					addHTTPAlwaysEval(&pf.streamHTTP, plan, idx)
 				}
 			case plan.isTLS:
 				pf.streamTLS.hasPlans = true
-				if mod, expr, flags, isRegex, _, ok := extractPrefilterPattern(plan.Rule, tlsAllowedBuffers, true); ok {
-					getBuilder(tlsBuilders, mod).add(expr, flags, isRegex, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(m modifier.Modifier) *minirehsGroupBuilder { return getBuilder(tlsBuilders, m) }, plan.Rule, tlsAllowedBuffers, true, idx); !ok {
 					pf.streamTLS.alwaysEval = append(pf.streamTLS.alwaysEval, idx)
 				}
 			case plan.isHTTP2:
@@ -588,7 +571,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				if rule.UsesFileData(plan.Rule) {
 					pf.tcpFileDataPlans = append(pf.tcpFileDataPlans, idx)
 				}
-				if !addDualPrefilterPattern(tcpStreamBuilder, tcpStreamBinBuilder, plan.Rule, allowed, idx) {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return tcpStreamBuilder }, plan.Rule, allowed, false, idx); !ok {
 					pf.streamTCP.alwaysEval = append(pf.streamTCP.alwaysEval, idx)
 				}
 			}
@@ -600,16 +583,16 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			case "dns":
 				pf.pktDNS.hasPlans = true
 				pf.pktDNS.planCount++
-				if mod, expr, flags, isRegex, _, ok := extractPrefilterPattern(plan.Rule, dnsAllowedBuffers, false); ok {
-					switch mod {
+				if _, ok := addRuleToPrefilterBuilder(func(m modifier.Modifier) *minirehsGroupBuilder {
+					switch m {
 					case modifier.DNSQuery:
-						dnsQueryBuilder.add(expr, flags, isRegex, idx)
+						return dnsQueryBuilder
 					case modifier.DNSQuestionName:
-						dnsQuestionBuilder.add(expr, flags, isRegex, idx)
+						return dnsQuestionBuilder
 					default:
-						dnsRawBuilder.add(expr, flags, isRegex, idx)
+						return dnsRawBuilder
 					}
-				} else {
+				}, plan.Rule, dnsAllowedBuffers, false, idx); !ok {
 					pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, idx)
 				}
 			case "tcp", "tcp-pkt", "tcp-stream", "http", "http1", "http2", "tls", "smtp", "ftp", "ftp-data", "smb", "ssh", "dcerpc", "rdp", "telnet":
@@ -618,27 +601,27 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				// buffers rather than raw TCP payload; keep them in alwaysEval.
 				if plan.isHTTP || plan.isHTTP2 || plan.isTLS || plan.Rule.Protocol == "smtp" || rule.UsesSSHBuffers(plan.Rule) {
 					pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, idx)
-				} else if !addDualPrefilterPattern(pktTCPBuilder, pktTCPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
+				} else if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktTCPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, idx)
 				}
 			case "udp", "ike", "bittorrent-dht", "snmp":
 				pf.pktUDP.hasPlans = true
-				if !addDualPrefilterPattern(pktUDPBuilder, pktUDPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktUDPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktUDP.alwaysEval = append(pf.pktUDP.alwaysEval, idx)
 				}
 			case "icmp":
 				pf.pktICMP.hasPlans = true
-				if !addDualPrefilterPattern(pktICMPBuilder, pktICMPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktICMPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktICMP.alwaysEval = append(pf.pktICMP.alwaysEval, idx)
 				}
 			case "icmpv6":
 				pf.pktICMPv6.hasPlans = true
-				if !addDualPrefilterPattern(pktICMPv6Builder, pktICMPv6BinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktICMPv6Builder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktICMPv6.alwaysEval = append(pf.pktICMPv6.alwaysEval, idx)
 				}
 			case "ip", "ipv4", "ipv6":
 				pf.pktIP.hasPlans = true
-				if !addDualPrefilterPattern(pktIPBuilder, pktIPBinBuilder, plan.Rule, defaultOnlyAllowedBuffers, idx) {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktIPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktIP.alwaysEval = append(pf.pktIP.alwaysEval, idx)
 				}
 			default:
@@ -695,12 +678,8 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 
 	var fallback []int
 	pf.streamTCP.group, fallback = tcpStreamBuilder.build()
-	pf.streamTCP.binaryAC = tcpStreamBinBuilder.build()
 	if group := pf.streamTCP.group; group != nil {
 		pf.streamLiteralSpan = group.litMaxWidth
-	}
-	if binary := pf.streamTCP.binaryAC; binary != nil {
-		pf.streamLiteralSpan = max(pf.streamLiteralSpan, binary.maxWidth)
 	}
 	pf.streamTCP.alwaysEval = append(pf.streamTCP.alwaysEval, fallback...)
 	var tcpToSrv, tcpToCli, tcpAnyDir []int
@@ -728,27 +707,22 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
 
 	pf.pktTCP.group, fallback = pktTCPBuilder.build()
-	pf.pktTCP.binaryAC = pktTCPBinBuilder.build()
 	pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, fallback...)
 	pf.pktTCP.alwaysIdx = buildIPFilteredSet(plans, pf.pktTCP.alwaysEval, true)
 
 	pf.pktUDP.group, fallback = pktUDPBuilder.build()
-	pf.pktUDP.binaryAC = pktUDPBinBuilder.build()
 	pf.pktUDP.alwaysEval = append(pf.pktUDP.alwaysEval, fallback...)
 	pf.pktUDP.alwaysIdx = buildIPFilteredSet(plans, pf.pktUDP.alwaysEval, false)
 
 	pf.pktICMP.group, fallback = pktICMPBuilder.build()
-	pf.pktICMP.binaryAC = pktICMPBinBuilder.build()
 	pf.pktICMP.alwaysEval = append(pf.pktICMP.alwaysEval, fallback...)
 	pf.pktICMP.alwaysIdx = buildIPFilteredSet(plans, pf.pktICMP.alwaysEval, false)
 
 	pf.pktICMPv6.group, fallback = pktICMPv6Builder.build()
-	pf.pktICMPv6.binaryAC = pktICMPv6BinBuilder.build()
 	pf.pktICMPv6.alwaysEval = append(pf.pktICMPv6.alwaysEval, fallback...)
 	pf.pktICMPv6.alwaysIdx = buildIPFilteredSet(plans, pf.pktICMPv6.alwaysEval, false)
 
 	pf.pktIP.group, fallback = pktIPBuilder.build()
-	pf.pktIP.binaryAC = pktIPBinBuilder.build()
 	pf.pktIP.alwaysEval = append(pf.pktIP.alwaysEval, fallback...)
 	pf.pktIP.alwaysIdx = buildIPFilteredSet(plans, pf.pktIP.alwaysEval, false)
 
@@ -948,7 +922,8 @@ func (pf *enginePrefilter) collectParsedHTTPStream(
 			}
 		}
 		pf.addFiltered(collector, pf.streamHTTP.alwaysReq, meta)
-	} else if sharedHTTP.IsResponse() {
+	}
+	if sharedHTTP.IsResponse() {
 		for _, bg := range pf.streamHTTP.respBuffers {
 			if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
 				bg.group.scan(buf, collector)
@@ -962,7 +937,14 @@ func (pf *enginePrefilter) collectParsedHTTPStream(
 		pf.addFiltered(collector, pf.streamHTTP.alwaysResp, meta)
 	}
 	for _, bg := range pf.streamHTTP.sharedBuffers {
-		if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+		if sharedHTTP.IsTransactional() {
+			if buf := sharedHTTP.GetDirected(bg.mod, rule.SubDirToServer); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+			if buf := sharedHTTP.GetDirected(bg.mod, rule.SubDirToClient); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+		} else if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
 			bg.group.scan(buf, collector)
 		}
 	}
@@ -1095,9 +1077,6 @@ func (pf *enginePrefilter) collectStreamCandidates(
 						if pf.streamTCP.group != nil {
 							pf.streamTCP.group.scan(decomp, collector)
 						}
-						if pf.streamTCP.binaryAC != nil {
-							pf.streamTCP.binaryAC.scan(decomp, collector)
-						}
 					} else {
 						pf.addFiltered(collector, pf.tcpFileDataPlans, meta)
 					}
@@ -1147,7 +1126,6 @@ func (pf *enginePrefilter) collectTCPLiteralCandidates(collector *candidateColle
 	const maxRetainedHits = 8192
 	if flow == nil || len(payload) < minRetainedBytes {
 		pf.streamTCP.group.scanLiterals(payload, collector)
-		pf.streamTCP.binaryAC.scan(payload, collector)
 		return
 	}
 	cache := &flow.tcpLiterals[direction]
@@ -1156,7 +1134,6 @@ func (pf *enginePrefilter) collectTCPLiteralCandidates(collector *candidateColle
 	}
 	if cache.fullScan {
 		pf.streamTCP.group.scanLiterals(payload, collector)
-		pf.streamTCP.binaryAC.scan(payload, collector)
 		return
 	}
 
@@ -1170,7 +1147,6 @@ func (pf *enginePrefilter) collectTCPLiteralCandidates(collector *candidateColle
 	}
 	start := max(0, cache.scanned-pf.streamLiteralSpan+1)
 	pf.streamTCP.group.scanLiterals(payload[start:], collector)
-	pf.streamTCP.binaryAC.scan(payload[start:], collector)
 	cache.scanned = len(payload)
 	hits := collector.indices[first:]
 	if len(hits) > maxRetainedHits {
@@ -1198,13 +1174,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktTCP.hasPlans {
 		if tcp, ok := pk.Layer(layers.LayerTypeTCP).(*layers.TCP); ok && tcp != nil {
-			if len(tcp.Payload) > 0 {
-				if pf.pktTCP.group != nil {
-					pf.pktTCP.group.scan(tcp.Payload, collector)
-				}
-				if pf.pktTCP.binaryAC != nil {
-					pf.pktTCP.binaryAC.scan(tcp.Payload, collector)
-				}
+			if len(tcp.Payload) > 0 && pf.pktTCP.group != nil {
+				pf.pktTCP.group.scan(tcp.Payload, collector)
 			}
 			pf.pktTCP.alwaysIdx.collect(pf.plans, collector, meta, true, tcpLayerFlagMask(tcp))
 		}
@@ -1212,13 +1183,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktUDP.hasPlans {
 		if udp, ok := pk.Layer(layers.LayerTypeUDP).(*layers.UDP); ok && udp != nil {
-			if len(udp.Payload) > 0 {
-				if pf.pktUDP.group != nil {
-					pf.pktUDP.group.scan(udp.Payload, collector)
-				}
-				if pf.pktUDP.binaryAC != nil {
-					pf.pktUDP.binaryAC.scan(udp.Payload, collector)
-				}
+			if len(udp.Payload) > 0 && pf.pktUDP.group != nil {
+				pf.pktUDP.group.scan(udp.Payload, collector)
 			}
 			pf.pktUDP.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1226,13 +1192,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktICMP.hasPlans {
 		if icmp, ok := pk.Layer(layers.LayerTypeICMPv4).(*layers.ICMPv4); ok && icmp != nil {
-			if len(icmp.Payload) > 0 {
-				if pf.pktICMP.group != nil {
-					pf.pktICMP.group.scan(icmp.Payload, collector)
-				}
-				if pf.pktICMP.binaryAC != nil {
-					pf.pktICMP.binaryAC.scan(icmp.Payload, collector)
-				}
+			if len(icmp.Payload) > 0 && pf.pktICMP.group != nil {
+				pf.pktICMP.group.scan(icmp.Payload, collector)
 			}
 			pf.pktICMP.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1240,13 +1201,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktICMPv6.hasPlans {
 		if icmp6, ok := pk.Layer(layers.LayerTypeICMPv6).(*layers.ICMPv6); ok && icmp6 != nil {
-			if len(icmp6.Payload) > 0 {
-				if pf.pktICMPv6.group != nil {
-					pf.pktICMPv6.group.scan(icmp6.Payload, collector)
-				}
-				if pf.pktICMPv6.binaryAC != nil {
-					pf.pktICMPv6.binaryAC.scan(icmp6.Payload, collector)
-				}
+			if len(icmp6.Payload) > 0 && pf.pktICMPv6.group != nil {
+				pf.pktICMPv6.group.scan(icmp6.Payload, collector)
 			}
 			pf.pktICMPv6.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1254,13 +1210,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktIP.hasPlans {
 		if netLayer := pk.NetworkLayer(); netLayer != nil {
-			if payload := netLayer.LayerPayload(); len(payload) > 0 {
-				if pf.pktIP.group != nil {
-					pf.pktIP.group.scan(payload, collector)
-				}
-				if pf.pktIP.binaryAC != nil {
-					pf.pktIP.binaryAC.scan(payload, collector)
-				}
+			if payload := netLayer.LayerPayload(); len(payload) > 0 && pf.pktIP.group != nil {
+				pf.pktIP.group.scan(payload, collector)
 			}
 			pf.pktIP.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1270,46 +1221,24 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 	return meta
 }
 
-// addDualPrefilterPattern registers a rule into either the minirehs database or
-// the rawByteAC database, preferring longer binary literals (or binary
-// literals over RE2 regexes / short ASCII fragments) to minimize false positives.
-func addDualPrefilterPattern(
-	reBuilder *minirehsGroupBuilder,
-	binBuilder *rawByteACBuilder,
-	r *rule.Rule,
-	allowed map[modifier.Modifier]bool,
-	idx int,
-) bool {
-	_, expr, flags, isRegex, asciiLen, reOK := extractPrefilterPattern(r, allowed, false)
-	rawLit, caseless, binOK := extractBinaryLiteral(r, allowed)
-	if binOK && (!reOK || isRegex || len(rawLit) > asciiLen) {
-		binBuilder.add(rawLit, caseless, idx)
-		return true
-	}
-	if reOK {
-		reBuilder.add(expr, flags, isRegex, idx)
-		return true
-	}
-	return false
-}
-
-// extractPrefilterPattern chooses a single sound necessary condition (literal
-// or RE2-safe PCRE) for the rule so any input matching the rule is guaranteed
-// to match the returned (modifier, expr, flags) pattern.
-func extractPrefilterPattern(
+// addRuleToPrefilterBuilder selects the single strongest sound necessary
+// condition (raw byte literal for compact AC, or RE2-safe PCRE as a fallback)
+// and registers it in the target buffer builder.
+func addRuleToPrefilterBuilder(
+	getBuilder func(modifier.Modifier) *minirehsGroupBuilder,
 	r *rule.Rule,
 	allowed map[modifier.Modifier]bool,
 	includeTLSConfig bool,
-) (modifier.Modifier, string, minirehs.Flag, bool, int, bool) {
+	idx int,
+) (modifier.Modifier, bool) {
 	if r == nil || r.ContentRuleConfig == nil {
-		return modifier.Default, "", 0, false, 0, false
+		return modifier.Default, false
 	}
 
 	bestScore := -1 << 30
 	var bestMod modifier.Modifier
-	var bestExpr string
-	var bestFlags minirehs.Flag
-	var bestRawLen int
+	var bestLit []byte
+	var bestCaseless bool
 	found := false
 
 	considerLiteral := func(mod modifier.Modifier, raw []byte, caseless bool, fastPattern bool) {
@@ -1324,27 +1253,20 @@ func extractPrefilterPattern(
 			score -= 500
 		}
 		if !found || score > bestScore {
-			var flags minirehs.Flag
-			exprBytes := raw
-			if caseless {
-				flags = minirehs.FlagCaseless
-				exprBytes = asciiLowerBytes(raw)
-			}
 			bestScore = score
 			bestMod = mod
-			bestExpr = escapeASCIILiteralForRE2(exprBytes)
-			bestFlags = flags
-			bestRawLen = len(raw)
+			bestLit = raw
+			bestCaseless = caseless
 			found = true
 		}
 	}
 
 	if includeTLSConfig && r.ContentRuleConfig.TLSConfig != nil {
 		cfg := r.ContentRuleConfig.TLSConfig
-		if len(cfg.JA3Hash) >= 2 && isSafeASCIISlice([]byte(cfg.JA3Hash), false) {
+		if len(cfg.JA3Hash) >= 2 {
 			considerLiteral(modifier.JA3Hash, []byte(cfg.JA3Hash), true, true)
 		}
-		if len(cfg.JA3SHash) >= 2 && isSafeASCIISlice([]byte(cfg.JA3SHash), false) {
+		if len(cfg.JA3SHash) >= 2 {
 			considerLiteral(modifier.JA3SHash, []byte(cfg.JA3SHash), true, true)
 		}
 	}
@@ -1364,14 +1286,17 @@ func extractPrefilterPattern(
 		if dotPrefix && len(lit) > 0 && lit[0] == '.' {
 			lit = lit[1:]
 		}
-		run := longestSafeASCIIRun(lit, stripPseudo)
-		if len(run) < 2 {
+		if stripPseudo {
+			lit = longestRawRunNoNewlines(lit)
+		}
+		if len(lit) < 2 {
 			continue
 		}
-		considerLiteral(content.Modifier, run, caseless, content.FastPattern)
+		considerLiteral(content.Modifier, lit, caseless, content.FastPattern)
 	}
 	if found {
-		return bestMod, bestExpr, bestFlags, false, bestRawLen, true
+		getBuilder(bestMod).addLiteral(bestLit, bestCaseless, idx)
+		return bestMod, true
 	}
 
 	// Secondary fallback: if the rule has no usable literal content, extract a
@@ -1391,47 +1316,32 @@ func extractPrefilterPattern(
 		if !ok {
 			continue
 		}
-		return content.Modifier, expr, flags, true, 0, true
+		getBuilder(content.Modifier).addRegex(expr, flags, idx)
+		return content.Modifier, true
 	}
 
-	return modifier.Default, "", 0, false, 0, false
+	return modifier.Default, false
 }
 
-// extractBinaryLiteral extracts the best sound raw-byte literal (>= 2 bytes)
-// for rules whose positive content contains NUL or non-ASCII bytes (>= 0x80)
-// and therefore could not be indexed in UTF-8 minirehs.
-func extractBinaryLiteral(r *rule.Rule, allowed map[modifier.Modifier]bool) ([]byte, bool, bool) {
-	if r == nil || r.ContentRuleConfig == nil {
-		return nil, false, false
-	}
+func longestRawRunNoNewlines(data []byte) []byte {
 	var best []byte
-	bestScore := -1
-	bestCaseless := false
-	for _, content := range r.ContentRuleConfig.ContentRules {
-		if content == nil || content.Negative || content.RawBytes || content.PCREParsed != nil || len(content.Content) < 2 {
-			continue
-		}
-		if !allowed[content.Modifier] {
-			continue
-		}
-		caseless, dotPrefix, stripPseudo, mutating := analyzeTransforms(content)
-		if mutating || dotPrefix || stripPseudo {
-			continue
-		}
-		score := len(content.Content) * 100
-		if content.FastPattern && len(content.Content) >= 4 {
-			score += 200
-		}
-		if score > bestScore {
-			bestScore = score
-			best = content.Content
-			bestCaseless = caseless
+	start := -1
+	for i, b := range data {
+		if b != '\r' && b != '\n' {
+			if start < 0 {
+				start = i
+			}
+		} else if start >= 0 {
+			if i-start > len(best) {
+				best = data[start:i]
+			}
+			start = -1
 		}
 	}
-	if len(best) < 2 {
-		return nil, false, false
+	if start >= 0 && len(data)-start > len(best) {
+		best = data[start:]
 	}
-	return best, bestCaseless, true
+	return best
 }
 
 func analyzeTransforms(content *rule.ContentRule) (caseless, dotPrefix, stripPseudo, mutating bool) {
@@ -1456,8 +1366,7 @@ func analyzeTransforms(content *rule.ContentRule) (caseless, dotPrefix, stripPse
 
 // longestSafeASCIIRun returns the longest contiguous sub-slice whose bytes are
 // in [0x01, 0x7F] (UTF-8 rune-identical to raw bytes). When forbidNewlines is
-// true (e.g. strip_pseudo_headers), CR and LF break runs so a literal cannot
-// span across a stripped header line.
+// true, CR and LF break runs.
 func longestSafeASCIIRun(data []byte, forbidNewlines bool) []byte {
 	var best []byte
 	start := -1
@@ -1484,37 +1393,6 @@ func longestSafeASCIIRun(data []byte, forbidNewlines bool) []byte {
 
 func isSafeASCIISlice(data []byte, forbidNewlines bool) bool {
 	return len(longestSafeASCIIRun(data, forbidNewlines)) == len(data)
-}
-
-func asciiLowerBytes(data []byte) []byte {
-	out := make([]byte, len(data))
-	for i, b := range data {
-		if b >= 'A' && b <= 'Z' {
-			out[i] = b + ('a' - 'A')
-		} else {
-			out[i] = b
-		}
-	}
-	return out
-}
-
-func escapeASCIILiteralForRE2(data []byte) string {
-	var sb strings.Builder
-	sb.Grow(len(data) * 2)
-	for _, b := range data {
-		switch b {
-		case '\\', '.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$':
-			sb.WriteByte('\\')
-			sb.WriteByte(b)
-		default:
-			if b >= 0x20 && b <= 0x7E {
-				sb.WriteByte(b)
-			} else {
-				fmt.Fprintf(&sb, "\\x%02x", b)
-			}
-		}
-	}
-	return sb.String()
 }
 
 func extractRE2CompatiblePCRE(p *pcre.PCRE, extraCaseless bool) (string, minirehs.Flag, bool) {

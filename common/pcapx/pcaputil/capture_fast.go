@@ -2,6 +2,7 @@ package pcaputil
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,8 @@ func captureLinkDecoder(link layers.LinkType) gopacket.Decoder {
 		return captureMPacketDecoder{}
 	case layers.LinkType(192): // LINKTYPE_PPI, selected version0 Ethernet profile
 		return capturePPIDecoder{}
+	case layers.LinkType(104): // LINKTYPE_C_HDLC
+		return captureCarrierDecoder{inner: captureCiscoHDLCDecoder{}}
 	case layers.LinkType(227): // LINKTYPE_CAN_SOCKETCAN
 		return socketCANDecoder{}
 	case layers.LinkTypeIPv4:
@@ -118,6 +121,11 @@ func (d *offlineDecoder) feedWithEvidence(ctx context.Context, raw []byte, ci go
 				next = layers.LayerTypeIPv6
 			}
 		}
+	case layers.LinkType(104):
+		if len(raw) >= ciscoHDLCHeaderLen {
+			ipBytes = raw[ciscoHDLCHeaderLen:]
+			next = layers.EthernetType(binary.BigEndian.Uint16(raw[2:4])).LayerType()
+		}
 	}
 	var transport layers.IPProtocol
 	switch next {
@@ -166,7 +174,9 @@ func (d *offlineDecoder) feedWithEvidence(ctx context.Context, raw []byte, ci go
 				return fallback()
 			}
 			feeding = true
-			d.conf.trafficPool.synchronizeProtocolContext()
+			if !d.conf.binParser.config.DisableCrossTransportSync {
+				d.conf.trafficPool.synchronizeProtocolContext()
+			}
 			d.conf.binParser.datagramFields(network.(gopacket.NetworkLayer), &d.udp, withEvidence(ci, evidence), d.truncated)
 			return false
 		}

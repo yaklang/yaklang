@@ -654,6 +654,9 @@ type BinParserConfig struct {
 	// observed TCP delivery boundaries. The default never scans inside an
 	// accepted protocol message or a UDP datagram.
 	DisableTCPProbeResync bool
+	// DisableCrossTransportSync disables synchronizing TCP workers before
+	// UDP protocol dispatch (for consumers that do not correlate RTSP/SIP media).
+	DisableCrossTransportSync bool
 	TFTPFileAuto          bool
 	FTPFileBytesLimit     int
 	// DecodeDNP3ReadPoints opts into bounded class READ/static point observations.
@@ -765,6 +768,7 @@ type binSpec struct {
 type binParser struct {
 	l2tp3Mu                                                                    sync.Mutex
 	l2tp3                                                                      *l2tp3Store
+	extendedTunnels                                                            bool
 	c37118Engineering                                                          bool
 	mavlinkSigning                                                             *mavlinkSigningState
 	ftpMu                                                                      sync.Mutex
@@ -855,7 +859,7 @@ func (c *CaptureConfig) prepareBinParser() error {
 			// required by TCP consumers independently of protocol subscriptions.
 			// Keep this instance out of TrafficFlow.onFrame: it creates no
 			// application plans, probes, sessions or readable TCP stream copies.
-			a := &binParser{config: BinParserConfig{MaxMessageBytes: 16 << 20, MaxBufferedBytes: 128 << 20, ProbeBytes: 64}, budget: DefaultParserBudget()}
+			a := &binParser{config: BinParserConfig{MaxMessageBytes: 16 << 20, MaxBufferedBytes: 128 << 20, ProbeBytes: 64}, budget: DefaultParserBudget(), extendedTunnels: c.extendedTunnelDecapsulation}
 			a.budget.MaxMessageBytes, a.budget.MaxFrameBytes = a.config.MaxMessageBytes, a.config.MaxMessageBytes
 			a.budget.MaxBufferedBytes, a.budget.ProbeBytes = a.config.MaxBufferedBytes, a.config.ProbeBytes
 			a.datagramDecodeAs = make(map[uint16]string, len(c.datagramDecodeAs))
@@ -900,7 +904,7 @@ func (c *CaptureConfig) prepareBinParser() error {
 	if config.MaxMessageBytes < 64 || config.MaxMessageBytes > 64<<20 || config.MaxBufferedBytes < config.MaxMessageBytes || config.ProbeBytes < 16 || config.ProbeBytes > config.MaxMessageBytes {
 		return fmt.Errorf("invalid protocol parser limits: message=%d (64..67108864), buffered=%d (must cover message), probe=%d (16..message)", config.MaxMessageBytes, config.MaxBufferedBytes, config.ProbeBytes)
 	}
-	a := &binParser{config: config, specs: make(map[string]*binSpec), budget: DefaultParserBudget(), rtspMedia: &rtspMediaRegistry{index: make(map[rtspMediaTuple][]rtspMediaBinding)}}
+	a := &binParser{config: config, extendedTunnels: c.extendedTunnelDecapsulation, specs: make(map[string]*binSpec), budget: DefaultParserBudget(), rtspMedia: &rtspMediaRegistry{index: make(map[rtspMediaTuple][]rtspMediaBinding)}}
 	a.budget.MaxMessageBytes, a.budget.MaxFrameBytes = config.MaxMessageBytes, config.MaxMessageBytes
 	a.budget.MaxBufferedBytes, a.budget.ProbeBytes = config.MaxBufferedBytes, config.ProbeBytes
 	a.bindings = make(map[uint16][]*BinParserBinding)

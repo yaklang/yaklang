@@ -152,21 +152,40 @@ func (m *Matcher) MatchStreamEvidenceWithAll(pk gopacket.Packet, payload []byte,
 	return m.MatchStreamEvidenceWithContext(pk, payload, sharedHTTP, sharedTLS, sharedDNS, dcerpcBindings, "")
 }
 
+// StreamEvalOptions supplies shared per-stream providers, cross-direction
+// DCE/RPC state, and completed-file context for stateful evaluation.
+type StreamEvalOptions struct {
+	SharedHTTP       *HTTPBufferProvider
+	SharedTLS        *TLSBufferProvider
+	SharedDNS        *DNSBufferProvider
+	DCERPCBindings   map[uint16]DCERPCBinding
+	DCERPCCallOpnums map[uint32]uint16
+	FlowAppProto     string
+	StatefulFileMode bool
+	HasExplicitFile  bool
+	ExplicitFileData []byte
+	ExplicitFileDir  uint8
+}
+
 // MatchStreamEvidenceWithContext evaluates a stream rule with pre-parsed
 // protocol providers, DCE/RPC bindings, and locked flow-level app-layer protocol.
 func (m *Matcher) MatchStreamEvidenceWithContext(pk gopacket.Packet, payload []byte, sharedHTTP *HTTPBufferProvider, sharedTLS *TLSBufferProvider, sharedDNS *DNSBufferProvider, dcerpcBindings map[uint16]DCERPCBinding, flowAppProto string) (bool, int, error) {
+	return m.MatchStreamEvidenceWithOptions(pk, payload, StreamEvalOptions{
+		SharedHTTP:     sharedHTTP,
+		SharedTLS:      sharedTLS,
+		SharedDNS:      sharedDNS,
+		DCERPCBindings: dcerpcBindings,
+		FlowAppProto:   flowAppProto,
+	})
+}
+
+// MatchStreamEvidenceWithOptions evaluates a stream rule with full shared
+// protocol providers, persistent DCE/RPC state, and explicit file metadata.
+func (m *Matcher) MatchStreamEvidenceWithOptions(pk gopacket.Packet, payload []byte, opts StreamEvalOptions) (bool, int, error) {
 	if m == nil || m.matcher == nil || pk == nil {
 		return false, 0, nil
 	}
-	var innerHTTP *httpProvider
-	if sharedHTTP != nil {
-		innerHTTP = sharedHTTP.inner
-	}
-	var innerTLS *tlsProvider
-	if sharedTLS != nil {
-		innerTLS = sharedTLS.inner
-	}
-	return m.matcher.matchPayloadEvidenceWithShared(pk, payload, innerHTTP, innerTLS, sharedDNS, dcerpcBindings, flowAppProto)
+	return m.matcher.matchPayloadEvidenceWithOptions(pk, payload, opts)
 }
 
 // MatchPackageWithDCERPC evaluates a packet rule with optional flow-level
@@ -178,16 +197,25 @@ func (m *Matcher) MatchPackageWithDCERPC(pk gopacket.Packet, dcerpcBindings map[
 // MatchPackageWithContext evaluates a packet rule with optional flow-level
 // DCE/RPC context bindings and locked flow-level app-layer protocol.
 func (m *Matcher) MatchPackageWithContext(pk gopacket.Packet, dcerpcBindings map[uint16]DCERPCBinding, flowAppProto string) (bool, error) {
+	return m.MatchPackageWithOptions(pk, StreamEvalOptions{
+		DCERPCBindings: dcerpcBindings,
+		FlowAppProto:   flowAppProto,
+	})
+}
+
+// MatchPackageWithOptions evaluates a packet rule with full StreamEvalOptions.
+func (m *Matcher) MatchPackageWithOptions(pk gopacket.Packet, opts StreamEvalOptions) (bool, error) {
 	if m == nil || m.matcher == nil || pk == nil {
 		return false, nil
 	}
-	matched, _, err := m.matcher.matchPayloadEvidenceWithShared(pk, nil, nil, nil, nil, dcerpcBindings, flowAppProto)
+	matched, _, err := m.matcher.matchPayloadEvidenceWithOptions(pk, nil, opts)
 	return matched, err
 }
 
 type matchHandler func(*matchContext) error
 
 type bufferProvider func(modifier modifier.Modifier) []byte
+type directedBufferProvider func(modifier modifier.Modifier, subDir uint8) []byte
 
 type jumpCursorState struct {
 	position int
@@ -202,8 +230,9 @@ type matchContext struct {
 	rejected bool
 	pos      int
 
-	provider bufferProvider
-	buffer   map[modifier.Modifier][]byte
+	provider    bufferProvider
+	dirProvider directedBufferProvider
+	buffer      map[modifier.Modifier][]byte
 
 	Value map[string]any
 
@@ -223,7 +252,12 @@ type matchContext struct {
 	sharedDNS           *DNSBufferProvider
 	dns                 *layers.DNS
 	dcerpcBindings      map[uint16]DCERPCBinding
+	dcerpcCallOpnums    map[uint32]uint16
 	flowAppProto        string
+	statefulFileMode    bool
+	hasExplicitFile     bool
+	explicitFileData    []byte
+	explicitFileDir     uint8
 	protocolEvidenceEnd int
 	fileDataOffset      int
 
@@ -340,10 +374,16 @@ func (c *matchContext) Tidy() {
 	c.sharedDNS = nil
 	c.dns = nil
 	c.dcerpcBindings = nil
+	c.dcerpcCallOpnums = nil
 	c.flowAppProto = ""
+	c.statefulFileMode = false
+	c.hasExplicitFile = false
+	c.explicitFileData = nil
+	c.explicitFileDir = 0
 	c.protocolEvidenceEnd = 0
 	c.fileDataOffset = 0
 	c.provider = nil
+	c.dirProvider = nil
 	if c.buffer == nil {
 		c.buffer = make(map[modifier.Modifier][]byte, 4)
 	} else {
@@ -401,17 +441,39 @@ func (c *matchContext) MatchPayloadEvidence(pk gopacket.Packet, payload []byte) 
 }
 
 func (c *matchContext) matchPayloadEvidenceWithShared(pk gopacket.Packet, payload []byte, sharedHTTP *httpProvider, sharedTLS *tlsProvider, sharedDNS *DNSBufferProvider, dcerpcBindings map[uint16]DCERPCBinding, flowAppProto string) (bool, int, error) {
+	return c.matchPayloadEvidenceWithOptions(pk, payload, StreamEvalOptions{
+		DCERPCBindings: dcerpcBindings,
+		FlowAppProto:   flowAppProto,
+	}, sharedHTTP, sharedTLS, sharedDNS)
+}
+
+func (c *matchContext) matchPayloadEvidenceWithOptions(pk gopacket.Packet, payload []byte, opts StreamEvalOptions, rawProviders ...any) (bool, int, error) {
 	c.lock.Lock()
 	c.Tidy()
 	defer c.lock.Unlock()
 	defer c.releaseScratch()
 	c.PK = pk
 	c.overridePayload = payload
-	c.sharedHTTP = sharedHTTP
-	c.sharedTLS = sharedTLS
-	c.sharedDNS = sharedDNS
-	c.dcerpcBindings = dcerpcBindings
-	c.flowAppProto = flowAppProto
+	if len(rawProviders) == 3 {
+		c.sharedHTTP, _ = rawProviders[0].(*httpProvider)
+		c.sharedTLS, _ = rawProviders[1].(*tlsProvider)
+		c.sharedDNS, _ = rawProviders[2].(*DNSBufferProvider)
+	} else {
+		if opts.SharedHTTP != nil {
+			c.sharedHTTP = opts.SharedHTTP.inner
+		}
+		if opts.SharedTLS != nil {
+			c.sharedTLS = opts.SharedTLS.inner
+		}
+		c.sharedDNS = opts.SharedDNS
+	}
+	c.dcerpcBindings = opts.DCERPCBindings
+	c.dcerpcCallOpnums = opts.DCERPCCallOpnums
+	c.flowAppProto = opts.FlowAppProto
+	c.statefulFileMode = opts.StatefulFileMode
+	c.hasExplicitFile = opts.HasExplicitFile
+	c.explicitFileData = opts.ExplicitFileData
+	c.explicitFileDir = opts.ExplicitFileDir
 	if err := c.match(); err != nil {
 		return false, 0, fmt.Errorf("match failed: %w", err)
 	}
@@ -607,6 +669,20 @@ func matchMutex(c *matchContext) error {
 
 func (c *matchContext) SetBufferProvider(p func(modifier modifier.Modifier) []byte) {
 	c.provider = p
+}
+
+func (c *matchContext) SetDirectedBufferProvider(p func(modifier modifier.Modifier, subDir uint8) []byte) {
+	c.dirProvider = p
+}
+
+func (c *matchContext) GetBufferDirected(mdf modifier.Modifier, subDir uint8) []byte {
+	if subDir != rule.SubDirAny && c.dirProvider != nil {
+		return c.dirProvider(mdf, subDir)
+	}
+	if mdf == modifier.FileData && c.hasExplicitFile {
+		return c.explicitFileData
+	}
+	return c.GetBuffer(mdf)
 }
 
 func (c *matchContext) GetBuffer(modifier modifier.Modifier) []byte {

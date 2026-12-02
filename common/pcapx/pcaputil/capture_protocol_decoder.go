@@ -29,6 +29,9 @@ func protocolAnalysisPacket(packet gopacket.Packet, selections map[uint16]string
 	if _, ok := decoded[0].(*captureMPacket); ok {
 		decoder = captureMPacketDecoder{}
 	}
+	if _, ok := decoded[0].(*captureCiscoHDLC); ok {
+		decoder = captureCiscoHDLCDecoder{}
+	}
 	ci := packet.Metadata().CaptureInfo
 	p := gopacket.NewPacket(packet.Data(), protocolPacketDecoder{decoder: decoder, captureTruncated: ci.CaptureLength < ci.Length, datagramDecodeAs: selections}, gopacket.DecodeOptions{Lazy: true, NoCopy: true, DecodeStreamsAsDatagrams: false})
 	p.Metadata().CaptureInfo = ci

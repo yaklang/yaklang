@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 // DetectFileMagic returns a libmagic-compatible file type description string
@@ -239,10 +240,31 @@ func fileSizeMatcher(c *matchContext) error {
 	if c.Rule == nil || c.Rule.ContentRuleConfig == nil || c.Rule.ContentRuleConfig.FileSize == nil {
 		return nil
 	}
+	cfg := c.Rule.ContentRuleConfig
+	if c.statefulFileMode {
+		if c.hasExplicitFile {
+			if cfg.FileSizeDir != rule.SubDirAny && c.explicitFileDir != rule.SubDirAny && cfg.FileSizeDir != c.explicitFileDir {
+				c.Reject()
+				return nil
+			}
+			c.Must(len(c.explicitFileData) > 0 && cfg.FileSize.Match(len(c.explicitFileData)))
+			return nil
+		}
+		if c.sharedHTTP != nil {
+			if size, ok := c.sharedHTTP.fileSizeForDir(cfg.FileSizeDir); ok {
+				c.Must(cfg.FileSize.Match(size))
+				return nil
+			}
+			c.Reject()
+			return nil
+		}
+		c.Reject()
+		return nil
+	}
 	data := c.GetBuffer(modifier.FileData)
 	if len(data) == 0 {
 		data = c.GetBuffer(modifier.Default)
 	}
-	c.Must(len(data) > 0 && c.Rule.ContentRuleConfig.FileSize.Match(len(data)))
+	c.Must(len(data) > 0 && cfg.FileSize.Match(len(data)))
 	return nil
 }

@@ -11,11 +11,12 @@ func fastPatternCopy(c *rule.ContentRule) *rule.ContentRule {
 		transforms = append([]string(nil), c.Transforms...)
 	}
 	return &rule.ContentRule{
-		Content:    utils.CopyBytes(c.Content),
-		Nocase:     c.Nocase,
-		Modifier:   c.Modifier,
-		DotPrefix:  c.DotPrefix,
-		Transforms: transforms,
-		RawBytes:   c.RawBytes,
+		Content:      utils.CopyBytes(c.Content),
+		Nocase:       c.Nocase,
+		Modifier:     c.Modifier,
+		SubDirection: c.SubDirection,
+		DotPrefix:    c.DotPrefix,
+		Transforms:   transforms,
+		RawBytes:     c.RawBytes,
 	}
 }
