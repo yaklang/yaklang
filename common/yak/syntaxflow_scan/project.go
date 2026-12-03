@@ -387,9 +387,22 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			}
 
 			var jobPrograms []*ssaapi.Program
+			var jobCoverage []ssaapi.BinaryCoverage
 			var jobErr error
 			if job.isBinary() {
-				jobPrograms, jobErr = job.Frontend.Compile(compileCtx, cfg.Config, job.Target, compileOpts...)
+				jobPrograms, jobCoverage, jobErr = job.Frontend.Compile(compileCtx, cfg.Config, job.Target, compileOpts...)
+				recorder.observeBinaryCoverage(jobCoverage)
+				for _, coverage := range jobCoverage {
+					if !coverage.Partial {
+						continue
+					}
+					// The scanned classes stay in the result; this warns that the
+					// input was only partially read and why.
+					log.Warnf(
+						"[code-scan] %s: partial input %s: scanned=%d excluded=%d failed=%d reasons=%v",
+						job.label(), coverage.Input, coverage.Scanned, coverage.Excluded, coverage.Failed, coverage.Reasons,
+					)
+				}
 			} else {
 				var prog *ssaapi.Program
 				prog, jobErr = compileProductProject(compileCtx, job.Config, compileOpts...)
@@ -557,6 +570,7 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 		result.TotalBytes = scale.TotalBytes
 		result.TotalLines = scale.TotalLines
 		result.SourceStatistics = recorder.SourceStatistics()
+		result.BinaryCoverage = recorder.BinaryCoverage()
 	}
 	if cfg.allLanguages == ssaapi.LanguageKindSource || cfg.allLanguages == ssaapi.LanguageKindAll {
 		result.LanguagePrograms = make(map[string]string)
