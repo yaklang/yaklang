@@ -58,7 +58,13 @@ func TestSubAgentContextMode_RealRuntimeAndGoalElaboration(t *testing.T) {
 			row := &schema.AIAgentRuntime{Uuid: sessionID, PersistentSession: sessionID, QuotedTimeline: strconv.Quote(serialized)}
 			_, err = yakit.CreateOrUpdateAIAgentRuntime(db, row)
 			require.NoError(t, err)
-			t.Cleanup(func() { db.Unscoped().Where("uuid = ?", sessionID).Delete(&schema.AIAgentRuntime{}) })
+			t.Cleanup(func() {
+				db.Unscoped().Where("uuid = ?", sessionID).Delete(&schema.AIAgentRuntime{})
+				profileDB := consts.GetGormProfileDatabase()
+				if profileDB != nil && profileDB.HasTable(&schema.AIUserDailyStats{}) {
+					profileDB.Unscoped().Where("user_key = ?", sessionID).Delete(&schema.AIUserDailyStats{})
+				}
+			})
 
 			var mu sync.Mutex
 			var elaborationPrompts, runtimePrompts []string
