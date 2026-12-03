@@ -16,7 +16,7 @@ func Test_JS_Variable(t *testing.T) {
 	check := func(code string, want []string, t *testing.T) {
 		test := assert.New(t)
 
-		prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.JS))
+		prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.TS))
 		test.Nil(err)
 		prog.Show()
 

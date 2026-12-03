@@ -46,7 +46,7 @@ func (*SSABuild) FilterFile(path string) bool {
 }
 
 func (*SSABuild) GetLanguage() ssaconfig.Language {
-	return ssaconfig.JS
+	return ssaconfig.TS
 }
 
 type astbuilder struct {

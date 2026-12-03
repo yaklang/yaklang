@@ -169,7 +169,7 @@ func TestJSCompileLocalProject(t *testing.T) {
 
 	progs, err := ssaapi.ParseProjectWithFS(
 		projectFS,
-		ssaapi.WithLanguage(ssaconfig.JS),
+		ssaapi.WithLanguage(ssaconfig.TS),
 		ssaapi.WithMemory(true),
 		ssaapi.WithFilePerformanceLog(os.Getenv("YAK_JS_PROJECT_FILE_PERF") != ""),
 	)
@@ -206,7 +206,7 @@ func TestJSCompileLocalProjectWithDatabase(t *testing.T) {
 
 	progs, err := ssaapi.ParseProjectWithFS(
 		projectFS,
-		ssaapi.WithLanguage(ssaconfig.JS),
+		ssaapi.WithLanguage(ssaconfig.TS),
 	)
 	require.NoError(t, err)
 	require.NotEmpty(t, progs)
