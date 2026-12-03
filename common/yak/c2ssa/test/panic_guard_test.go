@@ -121,8 +121,7 @@ func TestSideEffectReplaceValueMissingOperandDoesNotPanic(t *testing.T) {
 }
 
 func TestPostfixLvalueAssignDoesNotPanic(t *testing.T) {
-	// Nested `ptr->field.sub =` used to nil-deref in
-	// buildPostfixSuffixLvalueFromPostfixSuffix when PeekValue of the
+	// Nested `ptr->field.sub =` used to panic when lookup of the
 	// intermediate member returned nil (libevent-style code).
 	t.Run("nested-member-assign", func(t *testing.T) {
 		parseCRejectLazyPanic(t, `
