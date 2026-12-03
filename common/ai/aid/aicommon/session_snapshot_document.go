@@ -143,6 +143,16 @@ func normalizeSessionSnapshotDocument(doc *SessionSnapshotDocument) {
 				task.Todo = buildSessionTaskTodo(nil)
 			}
 		}
+		if task != nil {
+			if task.Snapshot != nil {
+				normalizeSessionSnapshotExecutionFileOperations(task.Snapshot.Execution)
+			}
+			for _, attempt := range task.PreviousAttempts {
+				if attempt.Snapshot != nil {
+					normalizeSessionSnapshotExecutionFileOperations(attempt.Snapshot.Execution)
+				}
+			}
+		}
 	}
 	normalizeSessionSnapshotDocumentRounds(doc)
 	if doc.Accounting.ToolCalls == nil {
@@ -509,6 +519,16 @@ func (s *sessionSnapshotDocumentStore) buildCumulativeExecutionLocked(c *Config,
 	if latest != nil && latest.Execution != nil {
 		result.TaskName = latest.Execution.TaskName
 	}
+	fileOperations := make([]SessionSnapshotFileOperation, 0)
+	fileOperationsTruncated := false
+	mergeFileOperations := func(execution *SessionSnapshotExecution) {
+		if execution == nil {
+			return
+		}
+		merged, _, truncated := MergeSessionSnapshotFileOperations(fileOperations, execution.FileOperations)
+		fileOperations = merged
+		fileOperationsTruncated = fileOperationsTruncated || execution.FileOperationsTruncated || truncated
+	}
 	terminalTasks := 0
 	for _, task := range s.document.Tasks {
 		if task == nil || task.Snapshot == nil || task.Snapshot.Execution == nil {
@@ -517,10 +537,12 @@ func (s *sessionSnapshotDocumentStore) buildCumulativeExecutionLocked(c *Config,
 		exec := task.Snapshot.Execution
 		result.ExecutionRounds += exec.ExecutionRounds
 		updateSessionSnapshotExecutionTimeRange(result, exec)
+		mergeFileOperations(exec)
 		for _, attempt := range task.PreviousAttempts {
 			if attempt.Snapshot != nil && attempt.Snapshot.Execution != nil {
 				result.ExecutionRounds += attempt.Snapshot.Execution.ExecutionRounds
 				updateSessionSnapshotExecutionTimeRange(result, attempt.Snapshot.Execution)
+				mergeFileOperations(attempt.Snapshot.Execution)
 			}
 		}
 		if !task.IsFinal {
@@ -544,6 +566,9 @@ func (s *sessionSnapshotDocumentStore) buildCumulativeExecutionLocked(c *Config,
 	}
 	result.ToolCallTotal = result.ToolCallSuccess + result.ToolCallFailed
 	result.ModifiedFileCount = len(s.document.Accounting.ModifiedFiles)
+	result.FileOperations = fileOperations
+	result.FileOperationCount = countSessionSnapshotFileOperationPaths(fileOperations)
+	result.FileOperationsTruncated = fileOperationsTruncated
 	if db := c.GetDB(); db != nil {
 		runtimeIDs := make([]string, 0, len(s.document.Accounting.RuntimeTasks))
 		for runtimeID := range s.document.Accounting.RuntimeTasks {
