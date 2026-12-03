@@ -426,6 +426,16 @@ func (prog *Program) SetPackageName(name string) {
 }
 
 func (prog *Program) EachFunction(handler func(*Function)) {
+	if prog.DatabaseKind == ProgramCacheDBRead {
+		// Funcs is a build-time index. Persisted function rows already
+		// include nested functions, so do not visit ChildFuncs a second time.
+		for _, inst := range MatchInstructionByOpcodes(prog.ctx, prog, SSAOpcodeFunction) {
+			if fn, ok := ToFunction(inst); ok {
+				handler(fn)
+			}
+		}
+		return
+	}
 	var handFunc func(*Function)
 	handFunc = func(f *Function) {
 		handler(f)
