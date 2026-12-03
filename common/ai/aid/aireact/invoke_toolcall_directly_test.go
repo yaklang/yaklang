@@ -17,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/jsonpath"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -530,6 +531,7 @@ LOOP:
 // Conversation 1: require_tool -> tool is cached and persisted to DB.
 // Conversation 2: new ReAct instance restores the cache, then uses directly_call_tool.
 func TestReAct_DirectlyCallTool_PersistentSession(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	pid := "test-persistent-session-" + utils.RandStringBytes(8)
 
 	var toolCallCount int32

@@ -148,3 +148,51 @@ func main() {
 		}
 	}
 }
+
+func TestIsolatedHomeDetection(t *testing.T) {
+	defaultHome := DefaultHome()
+	if defaultHome == "" {
+		t.Skip("user home directory is not configured")
+	}
+	if IsolatedHome("") {
+		t.Fatal("an unset YAKIT_HOME must not be treated as isolated")
+	}
+	if IsolatedHome(defaultHome) {
+		t.Fatalf("the production home %q must never be treated as isolated", defaultHome)
+	}
+	if IsolatedHome(filepath.Join(defaultHome, "")) {
+		t.Fatal("path-equivalent production home must not be treated as isolated")
+	}
+	if !IsolatedHome(t.TempDir()) {
+		t.Fatal("a temporary home must be treated as isolated")
+	}
+}
+
+func TestEnsureIsolatedHomeRedirectsProductionHome(t *testing.T) {
+	defaultHome := DefaultHome()
+	if defaultHome == "" {
+		t.Skip("user home directory is not configured")
+	}
+	t.Setenv("YAKIT_HOME", defaultHome)
+
+	home, relocated := EnsureIsolatedHome()
+	if !relocated {
+		t.Fatal("the production home must be relocated")
+	}
+	if SamePath(home, defaultHome) {
+		t.Fatalf("relocated home still points at production: %q", home)
+	}
+	if got := os.Getenv("YAKIT_HOME"); !SamePath(got, home) {
+		t.Fatalf("YAKIT_HOME = %q, want %q", got, home)
+	}
+	if info, err := os.Stat(home); err != nil || !info.IsDir() {
+		t.Fatalf("relocated home is not a directory: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(home)) })
+
+	// An already isolated home is reused, never reallocated.
+	again, relocatedAgain := EnsureIsolatedHome()
+	if relocatedAgain || !SamePath(again, home) {
+		t.Fatalf("isolated home should be reused: got %q relocated=%v", again, relocatedAgain)
+	}
+}

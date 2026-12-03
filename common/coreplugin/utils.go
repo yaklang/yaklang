@@ -7,8 +7,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/resources_monitor"
+	"github.com/yaklang/yaklang/common/utils/yakitenv"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -26,8 +28,16 @@ var LoadCorePluginHooks = []func(name string, source string) string{}
 
 // InitDBForTest initializes yakit database for tests.
 // It is safe to call multiple times; underlying init only runs once.
+//
+// Before touching any database it makes sure YAKIT_HOME does not point at the
+// developer's real "~/yakit-projects" directory, so a test process can never
+// persist fixtures into the production profile/project databases.
 func InitDBForTest() {
 	initDB.Do(func() {
+		if home, relocated := yakitenv.EnsureIsolatedHome(); relocated {
+			log.Warnf("InitDBForTest: redirected YAKIT_HOME to isolated test home %s", home)
+			consts.ResetYakitHomeOnce()
+		}
 		yakit.InitialDatabase()
 	})
 }

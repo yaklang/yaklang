@@ -44,6 +44,7 @@ func (m *contextModeMemory) SearchMemoryWithoutAI(origin any, limit int) (*aicom
 // Use the production child runtime and LiteForge path. A mocked child invoker
 // would miss LiteForge's independent persistent-session restoration entirely.
 func TestSubAgentContextMode_RealRuntimeAndGoalElaboration(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	for _, mode := range []string{reactloops.SubAgentContextTaskOnly, reactloops.SubAgentContextFork} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
