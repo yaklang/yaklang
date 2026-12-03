@@ -189,12 +189,12 @@ jobs:
           done
           
           if [ "$DOWNLOADED" != "true" ]; then
-            # 外部下载全部失败时直接跳过本次 diff 检查，不编译源码，
-            # 也不让作业失败，避免阻塞 PR 合并。
-            echo "::warning::All Yak binary sources failed; skipping diff-code-check"
+            # 外部下载全部失败时让检查明确失败：本次 diff 检查没有执行，
+            # 不能显示为成功；网络恢复后重跑即可。
+            echo "::error::All Yak binary sources failed; diff-code-check could not run"
             rm -f yak
             echo "downloaded=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           fi
           
           chmod +x yak
