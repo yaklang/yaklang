@@ -6,9 +6,8 @@ import (
 )
 
 // FindUninitializedReads reports reachable uses of declarations that the
-// frontend explicitly marks as UndefinedValueValid or with the ExplicitUninit
-// object flag. It does not infer missing initialization for frontends that
-// lower declarations to default constants.
+// frontend marks with the ExplicitUninit object flag. It does not infer
+// missing initialization for frontends that lower declarations to defaults.
 func FindUninitializedReads(prog *ssa.Program) []*Finding {
 	if prog == nil {
 		return nil
@@ -36,34 +35,6 @@ func FindUninitializedReads(prog *ssa.Program) []*Finding {
 			Kind:   KindUninitializedRead,
 		})
 	}
-
-	prog.EachFunction(func(fn *ssa.Function) {
-		if fn == nil || fn.EnterBlock <= 0 {
-			return
-		}
-		reachable := reachableInstructions(fn)
-		for instID := range reachable {
-			inst, ok := prog.GetInstructionById(instID)
-			if !ok || inst == nil {
-				continue
-			}
-			decl, ok := ssa.ToUndefined(inst)
-			if !ok || decl == nil || decl.Kind != ssa.UndefinedValueValid {
-				continue
-			}
-			for _, user := range decl.GetUsers() {
-				if user == nil {
-					continue
-				}
-				if _, ok := reachable[user.GetId()]; !ok {
-					continue
-				}
-				if use, ok := ssa.ToValue(user); ok && use != nil {
-					addUse(decl, use)
-				}
-			}
-		}
-	})
 
 	// Values marked ExplicitUninit (declaration placeholders, struct members)
 	// carry the same intent without a zero-valued Undefined instruction.
