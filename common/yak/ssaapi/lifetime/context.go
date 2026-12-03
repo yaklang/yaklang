@@ -12,9 +12,11 @@ import (
 type programState struct {
 	reg *registry
 
-	indexOnce sync.Once
-	byID      map[int64]*ssa.Function
-	byName    map[string][]*ssa.Function // exact name and basename keys
+	indexOnce       sync.Once
+	byID            map[int64]*ssa.Function
+	byName          map[string][]*ssa.Function // exact name and basename keys
+	callsOnce       sync.Once
+	callersByCallee map[int64][]int64 // callee id -> caller function ids
 
 	summaryOnce sync.Once
 	summaries   *calleeSummaries
@@ -59,6 +61,7 @@ func (st *programState) ensureIndex(prog *ssa.Program) {
 	st.indexOnce.Do(func() {
 		st.byID = make(map[int64]*ssa.Function)
 		st.byName = make(map[string][]*ssa.Function)
+		st.callersByCallee = make(map[int64][]int64)
 		prog.EachFunction(func(fn *ssa.Function) {
 			if fn == nil || fn.GetId() <= 0 {
 				return
@@ -78,6 +81,43 @@ func (st *programState) ensureIndex(prog *ssa.Program) {
 				st.byName[base] = append(st.byName[base], fn)
 			}
 		})
+	})
+}
+
+// ensureCallers builds the reverse call graph after ensureIndex completed.
+// resolveCalleeFuncIDs consults ensureIndex, so this pass must run outside the
+// index Once callback.
+func (st *programState) ensureCallers(prog *ssa.Program) {
+	if st == nil || prog == nil {
+		return
+	}
+	st.callsOnce.Do(func() {
+		st.ensureIndex(prog)
+		st.callersByCallee = make(map[int64][]int64)
+		for fid, fn := range st.byID {
+			if fn == nil {
+				continue
+			}
+			for _, bid := range fn.Blocks {
+				block, ok := fn.GetBasicBlockByID(bid)
+				if !ok || block == nil {
+					continue
+				}
+				for _, iid := range block.Insts {
+					inst, ok := block.GetInstructionById(iid)
+					if !ok || inst == nil {
+						continue
+					}
+					call, ok := ssa.ToCall(resolveInstruction(inst))
+					if !ok || call == nil {
+						continue
+					}
+					for _, callee := range resolveCalleeFuncIDs(call) {
+						st.callersByCallee[callee] = append(st.callersByCallee[callee], fid)
+					}
+				}
+			}
+		}
 	})
 }
 

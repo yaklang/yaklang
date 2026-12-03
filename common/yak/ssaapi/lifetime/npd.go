@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // NullState is the emptiness of a pointer-typed SSA value on a CFG path.
@@ -138,12 +139,28 @@ func FindNPDUses(prog *ssa.Program) []*Finding {
 			seen[f.Use.GetId()] = struct{}{}
 			findings = append(findings, f)
 		}
-		prog.EachFunction(func(fn *ssa.Function) {
-			defer func() { _ = recover() }()
-			for _, f := range analyzeFunctionNPD(fn, reg) {
-				add(f)
+		// Null dereferences need a load or a deref fact. Drive the per-function
+		// worklist from those anchors instead of scanning every function.
+		seenFuncs := make(map[int64]struct{})
+		for _, op := range reg.store.OpsByKinds(ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref) {
+			if op == nil || op.FuncID <= 0 {
+				continue
 			}
-		})
+			if _, ok := seenFuncs[op.FuncID]; ok {
+				continue
+			}
+			seenFuncs[op.FuncID] = struct{}{}
+			fn := st.funcByID(op.FuncID)
+			if fn == nil {
+				continue
+			}
+			func() {
+				defer func() { _ = recover() }()
+				for _, f := range analyzeFunctionNPD(fn, reg) {
+					add(f)
+				}
+			}()
+		}
 		st.npdFindings = findings
 	})
 	return st.npdFindings
