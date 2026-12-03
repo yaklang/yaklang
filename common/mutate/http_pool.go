@@ -40,7 +40,49 @@ const (
 	httpPoolExtraInfoSSEIndex     = "__yak_sse_index"
 	httpPoolExtraInfoSSEHasHeader = "__yak_sse_has_header"
 	httpPoolExtraInfoSSEFinal     = "__yak_sse_final"
+	// httpPoolExtraInfoSSESpoolError marks an oversized SSE response whose disk
+	// capture failed: the in-memory packet is a preview and no complete body file
+	// was published.
+	httpPoolExtraInfoSSESpoolError = "__yak_sse_spool_error"
 )
+
+// sseSpoolFile is the file handle used to spill an oversized SSE response to
+// disk. It is an interface so tests can inject short writes and disk-full
+// errors; production always writes through utils.OpenTempFile.
+type sseSpoolFile interface {
+	io.Writer
+	io.Closer
+	Name() string
+	Sync() error
+}
+
+// sseSpoolOpenFile creates one spool file. Tests replace it to simulate a disk
+// that fails after the capture already started.
+var sseSpoolOpenFile = func(name string) (sseSpoolFile, error) {
+	return utils.OpenTempFile(name)
+}
+
+// sseSpoolWriteAll writes data and reports a short write as an error: a spool
+// file that did not take every byte cannot be published as a complete capture.
+func sseSpoolWriteAll(f sseSpoolFile, data []byte) error {
+	n, err := f.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+// sseSpoolUnavailableReason turns the first spool failure into an explicit
+// marker that the captured body is a preview, not a complete response.
+func sseSpoolUnavailableReason(err error) string {
+	if err == nil {
+		return "complete capture unavailable: spool files were not written"
+	}
+	return "complete capture unavailable: " + err.Error()
+}
 
 func httpPoolIsSSERequest(reqRaw []byte) bool {
 	accept := lowhttp.GetHTTPPacketHeader(reqRaw, "Accept")
@@ -1374,10 +1416,32 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 							sseBody          bytes.Buffer
 							sseChunks        []*RandomChunkedInfo
 							sseTooLarge      bool
-							sseSpillBody     *os.File
+							sseSpillBody     sseSpoolFile
 							sseSpillHead     string
 							sseSpillBodyPath string
+							sseSpoolErr      error
+							sseSpoolSealed   bool
 						)
+
+						// sseFailSpoolLocked keeps the first disk-capture failure and removes every
+						// spool file created so far: a truncated file must never look like a
+						// complete capture. Callers must hold sseStateMu.
+						sseFailSpoolLocked := func(err error) {
+							if err == nil || sseSpoolErr != nil {
+								return
+							}
+							sseSpoolErr = err
+							if sseSpillBody != nil {
+								_ = sseSpillBody.Close()
+								sseSpillBody = nil
+							}
+							for _, path := range []string{sseSpillHead, sseSpillBodyPath} {
+								if path != "" {
+									_ = os.Remove(path)
+								}
+							}
+							sseSpillHead, sseSpillBodyPath = "", ""
+						}
 
 						// log.Infof("start to send to %v(%v) (packet mode)", urlStr, utils.HostPort(config.Host, config.Port))
 						var host string
@@ -1525,7 +1589,7 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 									}
 
 									remaining := maxTotalBody - int64(sseBody.Len())
-									if config.EnableMaxContentLength && maxTotalBody > 0 && int64(sseBody.Len())+int64(len(data)) > maxTotalBody {
+									if !sseSpoolSealed && config.EnableMaxContentLength && maxTotalBody > 0 && int64(sseBody.Len())+int64(len(data)) > maxTotalBody {
 										if !sseTooLarge {
 											sseTooLarge = true
 											// One spool per stream: the fuzzer runs requests concurrently and
@@ -1534,19 +1598,37 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 											if spoolToken == "" {
 												spoolToken = uuid.NewString()
 											}
-											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-header-" + spoolToken + ".txt"); ferr == nil {
-												_, _ = fp.Write(sseHeaderBytes)
+											if fp, ferr := sseSpoolOpenFile("fuzzer-sse-response-header-" + spoolToken + ".txt"); ferr != nil {
+												sseFailSpoolLocked(utils.Wrap(ferr, "create SSE response header spool"))
+											} else {
 												sseSpillHead = fp.Name()
-												_ = fp.Close()
+												headerErr := sseSpoolWriteAll(fp, sseHeaderBytes)
+												if headerErr == nil {
+													headerErr = fp.Sync()
+												}
+												if closeErr := fp.Close(); headerErr == nil {
+													headerErr = closeErr
+												}
+												if headerErr != nil {
+													sseFailSpoolLocked(utils.Wrap(headerErr, "write SSE response header spool"))
+												}
 											}
-											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-body-" + spoolToken + ".bin"); ferr == nil {
-												_, _ = fp.Write(sseBody.Bytes())
-												sseSpillBody = fp
-												sseSpillBodyPath = fp.Name()
+											if sseSpoolErr == nil {
+												if fp, ferr := sseSpoolOpenFile("fuzzer-sse-response-body-" + spoolToken + ".bin"); ferr != nil {
+													sseFailSpoolLocked(utils.Wrap(ferr, "create SSE response body spool"))
+												} else {
+													sseSpillBody = fp
+													sseSpillBodyPath = fp.Name()
+													if bodyErr := sseSpoolWriteAll(fp, sseBody.Bytes()); bodyErr != nil {
+														sseFailSpoolLocked(utils.Wrap(bodyErr, "write SSE response body spool"))
+													}
+												}
 											}
 										}
 										if sseSpillBody != nil {
-											_, _ = sseSpillBody.Write(data)
+											if werr := sseSpoolWriteAll(sseSpillBody, data); werr != nil {
+												sseFailSpoolLocked(utils.Wrap(werr, "write SSE response body spool"))
+											}
 										}
 									}
 									if remaining <= 0 {
@@ -1807,15 +1889,13 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 						// We'll treat it as success as long as we have captured some body bytes.
 						var sseCaptured bool
 						var sseTooLargeCaptured bool
-						var sseSpillHeadPath, sseSpillBodyPathCaptured string
+						var sseSpoolErrCaptured error
 						if needSSEStream && sseConfirmed.Load() {
 							sseStateMu.Lock()
 							bodyBytes := append([]byte(nil), sseBody.Bytes()...)
 							chunks := append([]*RandomChunkedInfo(nil), sseChunks...)
 							headerBytes := append([]byte(nil), sseHeaderBytes...)
 							sseTooLargeCaptured = sseTooLarge
-							sseSpillHeadPath = sseSpillHead
-							sseSpillBodyPathCaptured = sseSpillBodyPath
 							sseStateMu.Unlock()
 
 							if len(bodyBytes) > 0 && len(headerBytes) > 0 {
@@ -1848,22 +1928,46 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 								IsFixContentType: false,
 							}
 						}
-						// The stream handler finished, so the spooled files are complete; close the
-						// body file and mark the response after the synthetic response exists. A
-						// timeout ends SSE reads early and leaves rspInstance nil until above.
-						if sseTooLargeCaptured {
-							sseStateMu.Lock()
-							spillBody := sseSpillBody
+						// Seal the spool before publishing anything: no later flush may create
+						// or extend a spool file, and sync/close must succeed before a path
+						// counts as a complete capture. A timeout ends SSE reads early and can
+						// leave rspInstance nil until the synthetic response above exists.
+						sseStateMu.Lock()
+						sseSpoolSealed = true
+						if spillBody := sseSpillBody; spillBody != nil {
 							sseSpillBody = nil
-							sseStateMu.Unlock()
-							if spillBody != nil {
+							if syncErr := spillBody.Sync(); syncErr != nil {
 								_ = spillBody.Close()
+								sseFailSpoolLocked(utils.Wrap(syncErr, "sync SSE response body spool"))
+							} else if closeErr := spillBody.Close(); closeErr != nil {
+								sseFailSpoolLocked(utils.Wrap(closeErr, "close SSE response body spool"))
 							}
+						}
+						spoolHeadPath, spoolBodyPath := sseSpillHead, sseSpillBodyPath
+						if sseTooLargeCaptured && !(sseCaptured && rspInstance != nil) {
+							// Nothing references the capture, so drop it instead of leaving files behind.
+							sseFailSpoolLocked(errors.New("no SSE response assembled for the spool"))
+						}
+						spoolErr := sseSpoolErr
+						if sseSpoolErr != nil {
+							spoolHeadPath, spoolBodyPath = "", ""
+						}
+						sseStateMu.Unlock()
+						sseSpoolErrCaptured = spoolErr
+
+						if sseTooLargeCaptured {
 							if sseCaptured && rspInstance != nil {
 								rspInstance.TooLarge = true
-								if rspInstance.RequestInstance != nil {
-									httpctx.SetResponseTooLargeHeaderFile(rspInstance.RequestInstance, sseSpillHeadPath)
-									httpctx.SetResponseTooLargeBodyFile(rspInstance.RequestInstance, sseSpillBodyPathCaptured)
+								if reqIns := rspInstance.RequestInstance; reqIns != nil {
+									httpctx.SetResponseTooLarge(reqIns, true)
+									if spoolErr == nil && spoolHeadPath != "" && spoolBodyPath != "" {
+										httpctx.SetResponseTooLargeHeaderFile(reqIns, spoolHeadPath)
+										httpctx.SetResponseTooLargeBodyFile(reqIns, spoolBodyPath)
+									} else {
+										// The preview stays in ResponseRaw; no path is published because
+										// the files on disk cannot be trusted.
+										httpctx.SetResponseTooLargeSpoolError(reqIns, sseSpoolUnavailableReason(spoolErr))
+									}
 								}
 							}
 						}
@@ -1929,6 +2033,9 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 
 							extra[httpPoolExtraInfoSSEStreamID] = sseStreamID
 							extra[httpPoolExtraInfoSSEFinal] = "1"
+							if sseSpoolErrCaptured != nil {
+								extra[httpPoolExtraInfoSSESpoolError] = sseSpoolErrCaptured.Error()
+							}
 						}
 						if config.MirrorHTTPFlow != nil {
 							copiedParams := make(map[string]string)
