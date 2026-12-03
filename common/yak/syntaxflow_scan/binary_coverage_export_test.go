@@ -1,0 +1,216 @@
+package syntaxflow_scan_test
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	_ "github.com/yaklang/yaklang/common/yak/ssa_compile"
+	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/sfreport"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
+	"github.com/yaklang/yaklang/common/yak/syntaxflow_scan"
+)
+
+// buildPartiallyReadableJar copies the good class from the test fixture and
+// adds two members: one deliberately corrupt class entry, which the archive
+// filesystem can list but not read, and module-info.class, which the compiler
+// excludes on purpose. Scanning this jar must keep the good class and report
+// the failed and excluded members separately.
+func buildPartiallyReadableJar(t *testing.T) string {
+	t.Helper()
+	fixture, err := ssatest.GetJarFile()
+	require.NoError(t, err)
+	fixtureReader, err := zip.OpenReader(fixture)
+	require.NoError(t, err)
+	defer fixtureReader.Close()
+
+	var mainClass []byte
+	for _, file := range fixtureReader.File {
+		if file.Name != "com/java/main/Main.class" {
+			continue
+		}
+		reader, err := file.Open()
+		require.NoError(t, err)
+		mainClass, err = io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NoError(t, reader.Close())
+	}
+	require.NotEmpty(t, mainClass)
+
+	jarPath := filepath.Join(t.TempDir(), "partial.jar")
+	out, err := os.Create(jarPath)
+	require.NoError(t, err)
+	writer := zip.NewWriter(out)
+
+	good, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Main.class", Method: zip.Deflate})
+	require.NoError(t, err)
+	_, err = good.Write(mainClass)
+	require.NoError(t, err)
+
+	marker := []byte("YAK-BROKEN-CLASS")
+	broken, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Broken.class", Method: zip.Store})
+	require.NoError(t, err)
+	_, err = broken.Write(marker)
+	require.NoError(t, err)
+
+	moduleInfo, err := writer.CreateHeader(&zip.FileHeader{Name: "module-info.class", Method: zip.Store})
+	require.NoError(t, err)
+	_, err = moduleInfo.Write([]byte("module sample {}"))
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+	require.NoError(t, out.Close())
+
+	// Corrupt the stored payload so listing succeeds but reading checksum
+	// verification fails. A class payload starts with 0xCAFEBABE, so flipping
+	// the first stored byte also makes it structurally unreadable.
+	raw, err := os.ReadFile(jarPath)
+	require.NoError(t, err)
+	archive, err := zip.OpenReader(jarPath)
+	require.NoError(t, err)
+	var payloadOffset int64
+	for _, file := range archive.File {
+		if file.Name == "com/java/main/Broken.class" {
+			payloadOffset, err = file.DataOffset()
+			require.NoError(t, err)
+			break
+		}
+	}
+	require.NoError(t, archive.Close())
+	require.NotZero(t, payloadOffset)
+	raw[payloadOffset] ^= 0xff
+	require.NoError(t, os.WriteFile(jarPath, raw, 0o644))
+
+	// Prove the fixture matches the intended failure mode.
+	check, err := zip.OpenReader(jarPath)
+	require.NoError(t, err)
+	defer check.Close()
+	var brokenFile *zip.File
+	for _, file := range check.File {
+		if file.Name == "com/java/main/Broken.class" {
+			brokenFile = file
+			break
+		}
+	}
+	require.NotNil(t, brokenFile)
+	reader, err := brokenFile.Open()
+	require.NoError(t, err)
+	_, err = io.ReadAll(reader)
+	require.Error(t, err, "the corrupt member must fail while its payload is read")
+	require.NoError(t, reader.Close())
+	return jarPath
+}
+
+func partialJarRule() string {
+	return `desc(mode: "ssa", language: java, title: "binary coverage hit")
+System.out.println(,* as $hit)
+alert $hit`
+}
+
+func scanPartialJar(t *testing.T, jarPath string, reporter sfreport.IReport) syntaxflow_scan.ProjectResult {
+	t.Helper()
+	result, err := syntaxflow_scan.ScanProject(context.Background(),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+		ssaconfig.WithCodeSourceLocalFile(jarPath),
+		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
+		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithReporter(reporter),
+		ssaconfig.WithRuleInputRaw(partialJarRule()),
+	)
+	require.NoError(t, err)
+	require.True(t, result.Succeeded)
+	require.Len(t, result.BinaryCoverage, 1)
+	require.True(t, result.BinaryCoverage[0].Partial)
+	require.Equal(t, 1, result.BinaryCoverage[0].Scanned)
+	require.Equal(t, 1, result.BinaryCoverage[0].Excluded)
+	require.Equal(t, 1, result.BinaryCoverage[0].Failed)
+	return result
+}
+
+// TestScanProjectExportsPartialBinaryCoverageToSarif reads the real exported
+// file. It proves a consumer that only receives the artifact can see both the
+// successful class findings and the partial coverage.
+func TestScanProjectExportsPartialBinaryCoverageToSarif(t *testing.T) {
+	jarPath := buildPartiallyReadableJar(t)
+	reportPath := filepath.Join(t.TempDir(), "report.sarif")
+	file, err := os.Create(reportPath)
+	require.NoError(t, err)
+	reporter, err := sfreport.NewSarifReport()
+	require.NoError(t, err)
+	require.NoError(t, reporter.SetWriter(file))
+
+	scanPartialJar(t, jarPath, reporter)
+	require.NoError(t, file.Close())
+
+	exported, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var document struct {
+		Runs []struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+			Results    []json.RawMessage          `json:"results"`
+		} `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal(exported, &document))
+	require.Len(t, document.Runs, 1)
+	require.NotEmpty(t, document.Runs[0].Results, "the good class must still produce findings")
+
+	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
+	require.True(t, ok, "exported SARIF must carry binary_coverage")
+	var coverage []ssaapi.BinaryCoverage
+	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
+	require.Len(t, coverage, 1)
+	require.True(t, coverage[0].Partial)
+	require.Equal(t, 1, coverage[0].Scanned)
+	require.Equal(t, 1, coverage[0].Excluded)
+	require.Equal(t, 1, coverage[0].Failed)
+	require.Contains(t, strings.Join(coverage[0].Reasons, "\n"), "Broken")
+}
+
+// TestScanProjectExportsPartialBinaryCoverageToIRify reads the real IRify
+// artifact. The same failed member and the same successful class results must
+// be visible there.
+func TestScanProjectExportsPartialBinaryCoverageToIRify(t *testing.T) {
+	jarPath := buildPartiallyReadableJar(t)
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	file, err := os.Create(reportPath)
+	require.NoError(t, err)
+	reporter := sfreport.NewReport(sfreport.IRifyReportType)
+	require.NoError(t, reporter.SetWriter(file))
+
+	scanPartialJar(t, jarPath, reporter)
+	require.NoError(t, file.Close())
+
+	exported, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var document struct {
+		BinaryCoverage []ssaapi.BinaryCoverage    `json:"binary_coverage"`
+		Risks          map[string]json.RawMessage `json:"Risks"`
+		File           []struct{ Path string }    `json:"File"`
+	}
+	require.NoError(t, json.Unmarshal(exported, &document))
+	require.Len(t, document.BinaryCoverage, 1)
+	require.True(t, document.BinaryCoverage[0].Partial)
+	require.Equal(t, 1, document.BinaryCoverage[0].Scanned)
+	require.Equal(t, 1, document.BinaryCoverage[0].Excluded)
+	require.Equal(t, 1, document.BinaryCoverage[0].Failed)
+	require.Contains(t, strings.Join(document.BinaryCoverage[0].Reasons, "\n"), "Broken")
+	require.NotEmpty(t, document.Risks, "the good class must still produce findings")
+	var sawMain bool
+	for _, file := range document.File {
+		if strings.Contains(file.Path, "Main") {
+			sawMain = true
+		}
+	}
+	require.True(t, sawMain, "the successfully converted class must remain in File")
+}
