@@ -282,6 +282,54 @@ func (f *FunctionBuilder) EmitUndefined(name string) *Undefined {
 	return u
 }
 
+// EmitFieldAddr describes a field or element using its evaluated base and
+// key. A nonconstant index remains a runtime operand and an unknown projection.
+func (f *FunctionBuilder) EmitFieldAddr(base, key Value, typ Type) Value {
+	addr := f.EmitBinOp(OpFieldAddr, base, key)
+	if addr == nil {
+		return nil
+	}
+	if typ != nil {
+		addr.SetType(typ)
+	}
+	prog := f.GetProgram()
+	field := fieldForValue(prog, base, key)
+	_, known := ToConstInst(key)
+	if !known {
+		field.Name = ""
+	}
+	prog.Alias().Member(addr.GetId(), base.GetId(), field.Name, field.Offset, field.Size, known)
+	return addr
+}
+
+// EmitLoad emits one ordered read. A reaching definition, when known, is
+// a def-use edge, not an instruction to execute instead of the read.
+func (f *FunctionBuilder) EmitLoad(address, reaching Value) *UnOp {
+	if f.CurrentBlock.finish || utils.IsNil(address) {
+		return nil
+	}
+	u := NewUnOp(OpLoad, address)
+	if !utils.IsNil(reaching) {
+		u.Reaching = reaching.GetId()
+		u.SetType(reaching.GetType())
+	}
+	f.emit(u)
+	recordMemoryAccess(f.GetProgram(), memory.AccessLoad, u.GetId(), address)
+	if u.Reaching > 0 {
+		f.GetProgram().Alias().Assign(u.GetId(), u.Reaching)
+	}
+	return u
+}
+
+// EmitStore records the write at the instruction site, not at the RHS.
+func (f *FunctionBuilder) EmitStore(address, value Value) Value {
+	site := f.EmitBinOp(OpStore, address, value)
+	if site != nil {
+		recordMemoryAccess(f.GetProgram(), memory.AccessStore, site.GetId(), address)
+	}
+	return site
+}
+
 func (f *FunctionBuilder) EmitUnOp(op UnaryOpcode, v Value) Value {
 	if f.CurrentBlock.finish {
 		return nil

@@ -1111,8 +1111,12 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return results
 	case *ssa.UnOp:
-		// Unary operations: track the operand X
-		if x, ok := actx.getResolvedValue(inst, inst.X); ok && x != nil {
+		// A load's address identifies a place, not the value read from it.
+		id := inst.X
+		if inst.Op == ssa.OpLoad && inst.Reaching > 0 {
+			id = inst.Reaching
+		}
+		if x, ok := actx.getResolvedValue(inst, id); ok && x != nil {
 			if xVal := i.NewValue(x); xVal != nil {
 				return xVal.getTopDefs(actx, opt...)
 			}

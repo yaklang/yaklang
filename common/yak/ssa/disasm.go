@@ -668,6 +668,11 @@ func (u *UnOp) String() string {
 		xStr = getStr(x)
 	}
 
+	if u.Op == OpLoad && u.Reaching > 0 {
+		if reaching, ok := u.GetValueById(u.Reaching); ok {
+			return fmt.Sprintf("%s = %s %s reaching %s", getStr(u), u.Op, xStr, getStr(reaching))
+		}
+	}
 	return getStr(u) + " = " + string(u.Op) + " " + xStr
 }
 
