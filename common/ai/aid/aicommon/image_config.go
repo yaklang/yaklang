@@ -264,9 +264,6 @@ func (c *Config) RegisterToolImages(ctx context.Context, task AITask, result *ai
 			return err
 		}
 		result.Images[i] = o.Image
-		if e := c.GetEmitter(); e != nil {
-			_, _ = e.EmitJSON("structured", "image_context", map[string]any{"state": "registered", "observation": o, "scope": c.ImageScope()})
-		}
 	}
 	return nil
 }

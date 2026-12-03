@@ -113,7 +113,6 @@ func (r *ReActLoop) AddImageAttachment(ctx context.Context, path string, ordinal
 		return err
 	}
 	c.Timeline.PushTextWithImages(c.AcquireId(), fmt.Sprintf("[attached_image] [task:%s]:\nresource=%s name=%q", turn, resource.ID, resource.Image.Source.OriginalName), resource.Image)
-	r.imageEvent("registered", map[string]any{"observation": resource, "scope": c.ImageScope()})
 	native, _, err := r.imageRoute()
 	if err != nil || native {
 		return err
@@ -287,10 +286,8 @@ func (r *ReActLoop) recordImageUsage(resp *aicommon.AIResponse) {
 	if s == nil || len(s.inputs) == 0 || resp == nil {
 		return
 	}
-	r.imageEvent("read", map[string]any{
-		"route": "native", "model": resp.GetModelName(), "provider": resp.GetProviderName(),
-		"image_count": len(s.inputs),
-	})
+	// Image discovery is a Timeline event, emitted once when the image-bearing
+	// item is pushed. A model call must not re-emit the same images.
 	emitter := r.GetEmitter()
 	resp.OnUsage(func(u *aispec.ChatUsage) {
 		if emitter != nil {
