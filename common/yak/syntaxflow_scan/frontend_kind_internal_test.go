@@ -31,8 +31,8 @@ func registerStubBinaryFrontend(t *testing.T, language ssaconfig.Language, match
 	stub := ssaapi.LanguageBuilder{
 		Kind:  ssaapi.LanguageKindBinary,
 		Match: func(_ context.Context, path string) (bool, error) { return match(path), nil },
-		Compile: func(context.Context, *ssaconfig.Config, string, ...ssaconfig.Option) ([]*ssaapi.Program, error) {
-			return nil, nil
+		Compile: func(context.Context, *ssaconfig.Config, string, ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+			return nil, nil, nil
 		},
 	}
 	ssaapi.LanguageBuilderCreater[language] = append(append([]ssaapi.LanguageBuilder{}, original...), stub)
