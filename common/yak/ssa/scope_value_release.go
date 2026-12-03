@@ -227,11 +227,8 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 			// that some other function captured.
 			fn.builder = nil
 		}
-		// An exported function keeps its block ids for cross-unit lookup.
-		// EnterBlock/ExitBlock stay set either way.
-		if !shouldKeepFunctionForCrossUnitReference(fn) {
-			fn.Blocks = nil
-		}
+		// Drop block objects, not their IDs. Both the compiled program and
+		// the final function row need this ordered list to walk the CFG.
 	})
 	return released
 }
