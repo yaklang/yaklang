@@ -119,7 +119,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		"false":    false,
 	}
 
-	builder.SupportClosure = false
+	if builder.SupportClosure {
+		builder.SupportClosure = false
+	}
 	astBuilder := &astbuilder{
 		FunctionBuilder: builder,
 		cmap:            []map[string]struct{}{},

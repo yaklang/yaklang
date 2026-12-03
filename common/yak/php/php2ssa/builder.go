@@ -52,6 +52,9 @@ func CreateBuilder() ssa.Builder {
 }
 
 func initHandler(fb *ssa.FunctionBuilder) {
+	if fb != nil {
+		fb.InitDefaultExterns(phpBuildIn, nil, nil)
+	}
 	fb.SetEmptyRange()
 	container := fb.EmitEmptyContainer()
 	fb.AssignVariable(fb.CreateVariable("global-container"), container)
@@ -130,7 +133,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) erro
 		return utils.Errorf("invalid AST type: %T, expected phpparser.IHtmlDocumentContext", raw)
 	}
 	// log.Infof("parse AST FrontEnd success: %s", ast.ToStringTree(ast.GetParser().GetRuleNames(), ast.GetParser()))
-	b.WithExternValue(phpBuildIn)
+	b.EnsureDefaultExterns(phpBuildIn, nil, nil)
 	startParse := func(functionBuilder *ssa.FunctionBuilder) { startParsePHPDocument(functionBuilder, b, ast) }
 	mainApp := b.GetProgram().GetApplication()
 	if mainApp.CurrentIncludingStack == nil || mainApp.CurrentIncludingStack.Len() <= 0 {

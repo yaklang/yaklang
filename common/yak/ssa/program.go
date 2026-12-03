@@ -176,6 +176,7 @@ func (prog *Program) createSubProgram(name string, kind ssadb.ProgramKind, path 
 	subProg.externMethodBuilder = prog.externMethodBuilder
 	subProg.externBuildValueHandler = prog.externBuildValueHandler
 	subProg.ExternInstance = prog.ExternInstance
+	subProg.ExternSideEffect = prog.ExternSideEffect
 	subProg.ExternLib = prog.ExternLib
 	subProg.ExportType = utils.NewSafeMapWithKey[string, Type]()
 	subProg.ExportValue = utils.NewSafeMapWithKey[string, Value]()

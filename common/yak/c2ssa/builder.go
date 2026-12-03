@@ -37,6 +37,12 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func initHandler(fb *ssa.FunctionBuilder) {
+	if fb != nil {
+		if fb.SupportClosure {
+			fb.SupportClosure = false
+		}
+		fb.InitDefaultExterns(cBuildIn, cSideEffect, cSideEffectHandlers)
+	}
 	container := fb.EmitEmptyContainer()
 
 	prog := fb.GetProgram()
@@ -74,11 +80,10 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		return utils.Errorf("invalid AST type")
 	}
 
-	builder.SupportClosure = false
-	builder.WithExternValue(cBuildIn)
-	// Reuse prebuilt handlers; avoid WithExternSideEffect rebuilding ~100 entries per file.
-	builder.GetProgram().ExternSideEffect = cSideEffect
-	builder.WithExternBuildValueHandler(cSideEffectHandlers)
+	if builder.SupportClosure {
+		builder.SupportClosure = false
+	}
+	builder.EnsureDefaultExterns(cBuildIn, cSideEffect, cSideEffectHandlers)
 
 	astBuilder := &astbuilder{
 		FunctionBuilder: builder,

@@ -42,7 +42,11 @@ var headerExtensions = map[string]bool{
 }
 
 func CreateBuilder() ssa.Builder {
-	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase()}
+	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase(func(fb *ssa.FunctionBuilder) {
+		if fb != nil {
+			fb.InitDefaultExterns(cppBuildIn, nil, nil)
+		}
+	})}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
 		ssa.WithLanguageConfigVirtualImport(true),
@@ -135,7 +139,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		templateTypes:   make(map[string]ssa.Type),
 		usingNamespaces: make([]string, 0),
 	}
-	builder.WithExternValue(cppBuildIn)
+	builder.EnsureDefaultExterns(cppBuildIn, nil, nil)
 	b.visitTranslationUnit(ast)
 	return nil
 }

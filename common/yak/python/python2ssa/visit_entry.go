@@ -191,7 +191,9 @@ func (b *singleFileBuilder) registerCapturedBuild(visit func(build *singleFileBu
 			constMap:        make(map[string]ssa.Value),
 			globalNames:     make(map[string]bool),
 		}
-		build.SupportClosure = true
+		if !build.SupportClosure {
+			build.SupportClosure = true
+		}
 		visit(build)
 	})
 }

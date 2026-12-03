@@ -3,6 +3,7 @@ package dbcache
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -273,4 +274,32 @@ func TestCacheDiscardKeepsMarshalError(t *testing.T) {
 	require.NotContains(t, err.Error(), "were not persisted", "discarding the second resident must not add a save failure")
 	require.Zero(t, saved.Load())
 	require.Zero(t, cache.Count())
+}
+
+func TestDroppedResidencyCacheStopsEvictionWorkers(t *testing.T) {
+	runtime.GC()
+	runtime.GC()
+	baseG := runtime.NumGoroutine()
+
+	func() {
+		for i := 0; i < 32; i++ {
+			c := NewResidencyCacheWithKey[int, string](
+				50*time.Millisecond,
+				16,
+				func(int, uint64, utils.EvictionReason) bool { return true },
+				nil,
+			)
+			c.Set(1, "v")
+		}
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= baseG+8 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("dropped write-back ResidencyCacheWithKey leaked workers: base=%d current=%d", baseG, runtime.NumGoroutine())
 }
