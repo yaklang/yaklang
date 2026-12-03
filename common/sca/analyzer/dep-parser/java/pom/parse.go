@@ -380,9 +380,17 @@ func (p *parser) analyze(pom *pom, opts analysisOptions) (analysisResult, error)
 	props := pom.properties()
 
 	// dependencyManagements have the next priority:
-	// 1. Managed dependencies from this POM
-	// 2. Managed dependencies from parent of this POM
-	depManagement := p.mergeDependencyManagements(pom.content.DependencyManagement.Dependencies.Dependency,
+	// 1. Managed dependencies from active profiles
+	// 2. Managed dependencies from this POM
+	// 3. Managed dependencies from parent of this POM
+	var profileDepManagement []pomDependency
+	for _, profile := range pom.content.Profiles {
+		if profile.ActiveByDefault {
+			profileDepManagement = append(profileDepManagement, profile.DependencyManagement.Dependencies.Dependency...)
+		}
+	}
+	depManagement := p.mergeDependencyManagements(profileDepManagement,
+		pom.content.DependencyManagement.Dependencies.Dependency,
 		parent.dependencyManagement)
 
 	// Merge dependencies. Child dependencies must be preferred than parent dependencies.

@@ -24,6 +24,22 @@ func TestDefaultProfileDependencyVersion(t *testing.T) {
 	}
 }
 
+// resolvedDependencyVersion parses a POM through the public parser and returns
+// the version the analyzer emits for one dependency.
+func resolvedDependencyVersion(t *testing.T, raw, name string) string {
+	t.Helper()
+	libs, _, err := NewParser("pom.xml").Parse(fsio.New(fstest.MapFS{}), bytes.NewReader([]byte(raw)))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, lib := range libs {
+		if lib.Name == name {
+			return lib.Version
+		}
+	}
+	return "<absent>"
+}
+
 // An active profile may override a property that a direct dependency uses for
 // its version. Maven merges the profile before it interpolates, so the final
 // dependency version must come from the profile value, not the project one.
@@ -39,17 +55,27 @@ func TestDefaultProfilePropertyResolvesDependencyVersion(t *testing.T) {
 			"<dependencies><dependency>" + dep + "</dependency></dependencies>" +
 			"</profile></profiles></project>"
 
-		libs, _, err := NewParser("pom.xml").Parse(fsio.New(fstest.MapFS{}), bytes.NewReader([]byte(raw)))
-		if err != nil {
-			t.Fatalf("active=%s: %v", tc.active, err)
+		if got := resolvedDependencyVersion(t, raw, "org.example:demo-lib"); got != tc.want {
+			t.Fatalf("active=%s: resolved version %q, want %q", tc.active, got, tc.want)
 		}
-		var got string
-		for _, lib := range libs {
-			if lib.Name == "org.example:demo-lib" {
-				got = lib.Version
-			}
-		}
-		if got != tc.want {
+	}
+}
+
+// A default profile may also manage the version of a dependency that declares
+// none. The profile section must win over the project's own section, which is
+// the order Maven uses when it merges the active profile.
+func TestDefaultProfileDependencyManagementWins(t *testing.T) {
+	const dep = "<groupId>org.example</groupId><artifactId>demo-lib</artifactId>"
+	for _, tc := range []struct{ active, want string }{{"true", "1.0"}, {"false", "2.0"}} {
+		raw := "<project><modelVersion>4.0.0</modelVersion>" +
+			"<groupId>com.example</groupId><artifactId>demo</artifactId><version>1.0.0</version>" +
+			"<dependencyManagement><dependencies><dependency>" + dep + "<version>2.0</version></dependency></dependencies></dependencyManagement>" +
+			"<dependencies><dependency>" + dep + "</dependency></dependencies>" +
+			"<profiles><profile><activation><activeByDefault>" + tc.active + "</activeByDefault></activation>" +
+			"<dependencyManagement><dependencies><dependency>" + dep + "<version>1.0</version></dependency></dependencies></dependencyManagement>" +
+			"</profile></profiles></project>"
+
+		if got := resolvedDependencyVersion(t, raw, "org.example:demo-lib"); got != tc.want {
 			t.Fatalf("active=%s: resolved version %q, want %q", tc.active, got, tc.want)
 		}
 	}
