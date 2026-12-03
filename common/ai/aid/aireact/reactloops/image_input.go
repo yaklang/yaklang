@@ -10,6 +10,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
+	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/schema"
@@ -33,6 +34,10 @@ type imagePromptSnapshot struct {
 	maxBytes       int64
 	omitted        int
 	recoveryItemID int64
+
+	// selectedImageIDs is the set of timeline image IDs that survived the
+	// request budget. Markers for other images are pruned before sending.
+	selectedImageIDs map[string]bool
 }
 
 const (
@@ -164,6 +169,8 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 		data   *aicommon.ImageData
 		tokens int64
 		bytes  int64
+		mime   string
+		sha256 string
 	}
 	type promptEntry struct {
 		ref     aicommon.PromptImage
@@ -199,6 +206,8 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 				data:   &aicommon.ImageData{Data: raw},
 				tokens: aimedia.EstimateImageTokens(view.Image.Width, view.Image.Height, model.GetImageTokenEstimator()),
 				bytes:  int64(4 * ((len(raw) + 2) / 3)),
+				mime:   view.Image.MIMEType,
+				sha256: view.Image.SHA256,
 			}
 			cost += item.bytes + imageWireOverhead
 		}
@@ -225,6 +234,26 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 		s.references = append(s.references, entry.ref)
 		fmt.Fprintf(&caption, "Attached image %d: %s", number, entry.details)
 	}
+	s.selectedImageIDs = make(map[string]bool, len(entries))
+	wire := make(map[string]aiprojection.WireImage)
+	for _, entry := range entries {
+		imageID := entry.ref.Image.ID
+		if imageID == "" {
+			continue
+		}
+		s.selectedImageIDs[imageID] = true
+		if _, ok := wire[imageID]; ok {
+			continue
+		}
+		wire[imageID] = aiprojection.WireImage{
+			MIME:    entry.view.mime,
+			DataURI: aiprojection.ImageDataURI(entry.view.mime, entry.view.data.Data),
+			SHA256:  entry.view.sha256,
+			Bytes:   entry.view.bytes,
+			Tokens:  entry.view.tokens,
+		}
+	}
+	aiprojection.RegisterWireImages(wire)
 	s.omitted = len(references) - len(entries)
 	if s.omitted > 0 {
 		fmt.Fprintf(&caption, "%d earlier image references did not fit the request byte budget. Their original resources are retained. Use inspect_image with the image ID if any omitted view is needed.\n", s.omitted)

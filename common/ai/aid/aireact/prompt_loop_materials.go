@@ -190,6 +190,7 @@ func (pm *PromptManager) AssembleLoopPrompt(tools []*aitool.Tool, input *reactlo
 	base, err := pm.getLoopPromptBaseMaterials(tools, input.Nonce, pm.react.GetCurrentLoop(), aicommon.TimelinePromptOptions{
 		IncludeLatestModelReplay: input.IncludeLatestModelReplay,
 		PromoteUserInput:         true,
+		ImageMarkers:             true,
 		UserInputOnly:            input.Lightweight,
 		ThroughID:                input.HistoryThroughID,
 	})

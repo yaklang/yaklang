@@ -8,6 +8,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/promptloader"
+	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/log"
@@ -564,6 +565,15 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 			return nil, nil, err
 		}
 		if images != nil {
+			// Keep image markers only for images that survived the request
+			// budget. If a prompt view produced an image reference without a
+			// marker (e.g. the lightweight recent window), fall back to the
+			// legacy tail merge rather than dropping the pixels.
+			if aiprojection.AllImageMarkersPresent(result.Prompt, imageReferenceIDs(images.references)) {
+				result.Prompt = aiprojection.PruneImageMarkers(result.Prompt, images.selectedImageIDs)
+			} else {
+				result.Prompt = aiprojection.StripImageMarkers(result.Prompt)
+			}
 			// Append a request-local manifest without re-reading Timeline. Text
 			// and attachments therefore retain the same assembly snapshot.
 			result.Prompt += images.caption
@@ -690,4 +700,17 @@ func (r *ReActLoop) syncRecentToolParamAITagFields(paramNames []string) {
 			ExtraNonces:  []string{aicommon.RecentToolCacheStableNonce},
 		})
 	}
+}
+
+func imageReferenceIDs(references []aicommon.PromptImage) []string {
+	ids := make([]string, 0, len(references))
+	seen := make(map[string]bool, len(references))
+	for _, ref := range references {
+		if ref.Image == nil || ref.Image.ID == "" || seen[ref.Image.ID] {
+			continue
+		}
+		seen[ref.Image.ID] = true
+		ids = append(ids, ref.Image.ID)
+	}
+	return ids
 }
