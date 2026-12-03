@@ -46,30 +46,6 @@ func (b *astbuilder) dereferenceMember(value ssa.Value, isPointer bool) ssa.Valu
 	return value
 }
 
-// memberRefParameterChecker builds the shared member-store Parameter tracing
-// used by both member-suffix paths. Pass the value the caller reads the member
-// from (after its pointer dereference), and consume any pending RefParameter
-// entry recorded for that member.
-func (b *astbuilder) memberRefParameterChecker(member ssa.Value) func(target string) {
-	return func(target string) {
-		if utils.IsNil(member) {
-			return
-		}
-		refParameterIndex := -1
-		if p, ok := ssa.ToParameter(member); ok && !p.IsFreeValue {
-			refParameterIndex = p.FormalParameterIndex
-		} else if p, ok := ssa.ToParameterMember(member); ok {
-			refParameterIndex = p.FormalParameterIndex
-		}
-		if ref, ok := b.TakeRefParameter(member.GetName()); ok {
-			refParameterIndex = ref.Index
-		}
-		if refParameterIndex != -1 {
-			b.ReferenceParameter(target, refParameterIndex, ssa.PointerSideEffect)
-		}
-	}
-}
-
 func (b *astbuilder) applyBuiltinCast(ast *cparser.BuiltinCastTypeContext, value ssa.Value) ssa.Value {
 	if ast == nil {
 		return b.ensureValue(value)
@@ -222,14 +198,31 @@ func cIsNullishConst(v ssa.Value) bool {
 // the Parameter's @pointer so UAF sees it as a member-use of the formal.
 // Callers never carry the extra lvalue — pointer-state convergence is
 // registered per-lvalue and resolved here.
-func (b *astbuilder) assignToVar(left *ssa.Variable, right ssa.Value) {
+func (b *astbuilder) assignToVar(left *ssa.Variable, address, right ssa.Value) {
 	if left == nil || utils.IsNil(right) {
 		return
 	}
 	if b.wantPointerAssign(left) && cIsNullishConst(right) {
 		right = b.ensurePointerValue(right)
 	}
+	right = b.copyStruct(right)
+	if u, ok := ssa.ToUndefined(address); ok && u.Kind == ssa.UndefinedGlobalObject {
+		b.EmitStore(address, right)
+		b.AssignVariable(b.CreateVariable(b.fileObjects[u.GetName()].slotName()), right)
+		return
+	}
 	b.AssignVariable(left, right)
+	if field, ok := ssa.ToBinOp(address); ok && field.Op == ssa.OpFieldAddr {
+		if site := b.EmitStore(address, right); site != nil {
+			obj, key := left.GetMemberCall()
+			mem := b.GetProgram().Memory()
+			if m, ok := mem.GetMember(obj.GetId(), key.String()); ok {
+				mem.SetMember(obj.GetId(), m.Key, right.GetId(), m.Field, true, site.GetId())
+			}
+		}
+	} else if left.IsPointer() && !utils.IsNil(address) {
+		ssa.MarkDeref(b.EmitStore(address, right), address)
+	}
 	if extra, ok := b.starAssignExtra[left]; ok && extra != nil {
 		b.AssignVariable(extra, right)
 		delete(b.starAssignExtra, left)
@@ -265,8 +258,9 @@ func (b *astbuilder) materializeStarLoad(ptr ssa.Value) ssa.Value {
 	if utils.IsNil(ptr) {
 		return b.EmitConstInst(0)
 	}
-	origin := b.GetOriginValue(ptr)
-	stored := b.ReadMemberCallValue(ptr, b.EmitConstInstPlaceholder("@value"))
+	owner := reachingObject(ptr)
+	origin := b.GetOriginValue(owner)
+	stored := b.ReadMemberCallValue(owner, b.EmitConstInstPlaceholder("@value"))
 	loaded := origin
 	if starLoadPreferStored(origin) && !utils.IsNil(stored) {
 		loaded = stored
@@ -274,11 +268,12 @@ func (b *astbuilder) materializeStarLoad(ptr ssa.Value) ssa.Value {
 	if utils.IsNil(loaded) {
 		loaded = stored
 	}
-	b.registerStarDeref(ptr)
-	if utils.IsNil(loaded) {
-		return b.EmitConstInst(0)
+	load := b.EmitLoad(ptr, loaded)
+	if load == nil {
+		return nil
 	}
-	return loaded
+	ssa.MarkDeref(load, ptr)
+	return load
 }
 
 func starLoadPreferStored(origin ssa.Value) bool {
@@ -291,14 +286,6 @@ func starLoadPreferStored(origin ssa.Value) bool {
 	default:
 		return false
 	}
-}
-
-func (b *astbuilder) registerStarDeref(ptr ssa.Value) {
-	if utils.IsNil(ptr) {
-		return
-	}
-	site := b.EmitUndefined(fmt.Sprintf("*%d", ptr.GetId()))
-	ssa.MarkDeref(site, ptr)
 }
 
 // starPtrAccess implements *ptr.
@@ -323,11 +310,11 @@ func (b *astbuilder) starPtrAccess(ptr ssa.Value, ptrVar *ssa.Variable, isLeft b
 					b.starAssignExtra = make(map[*ssa.Variable]*ssa.Variable)
 				}
 				b.starAssignExtra[left] = extra
-				return b.GetOriginValue(obj), left
+				return ptr, left
 			}
 		}
-		left := b.GetAndCreateOriginPointer(ptr)
-		return b.GetOriginValue(ptr), left
+		left := b.GetAndCreateOriginPointer(reachingObject(ptr))
+		return ptr, left
 	}
 	if p, ok := ssa.ToParameter(ptr); ok {
 		b.ReferenceParameter(ptr.GetName(), p.FormalParameterIndex, ssa.PointerSideEffect)
@@ -678,131 +665,8 @@ func (b *astbuilder) applyAssignmentFromStarCast(
 	recoverRange := b.SetRange(&castCtx.BaseParserRuleContext)
 	defer recoverRange()
 
-	_, left := b.leftFromStarCast(castCtx, true)
-	newRight, _ := b.buildExpression(expr, false)
-	if utils.IsNil(newRight) {
-		if left != nil {
-			newRight = b.EmitUndefined(left.GetName())
-		} else {
-			newRight = b.EmitConstInst(0)
-		}
-	}
-
-	var right ssa.Value
-	if left != nil {
-		right = b.ReadValue(left.GetName())
-		if utils.IsNil(right) {
-			right = b.EmitUndefined(left.GetName())
-		}
-	} else {
-		right = newRight
-	}
-
-	right = b.applyAssignmentOp(op.GetText(), right, newRight)
-	if left != nil {
-		// Do not SetType from RHS — that clobbers PointerKind / member types.
-		b.assignToVar(left, right)
-	}
-
-	if utils.IsNil(right) {
-		right = b.EmitConstInst(0)
-	}
-	return right
-}
-
-// buildAssignLeftFromCast 为 coreExpression 赋值左值提取，成员/下标路径走 postfixExpressionLvalue 语义。
-func (b *astbuilder) buildAssignLeftFromCast(castCtx *cparser.CastExpressionContext) (ssa.Value, *ssa.Variable) {
-	if u := castCtx.UnaryExpression(); u != nil {
-		ue := u.(*cparser.UnaryExpressionContext)
-		if p := ue.PostfixExpression(); p != nil {
-			return b.buildPostfixExpressionAsLvalueAssign(p.(*cparser.PostfixExpressionContext))
-		}
-		return b.buildUnaryExpression(ue, true)
-	}
-	return b.buildCastExpression(castCtx, true)
-}
-
-func (b *astbuilder) buildPostfixExpressionAsLvalueAssign(ast *cparser.PostfixExpressionContext) (ssa.Value, *ssa.Variable) {
-	if p := ast.PrimaryExpression(); p != nil {
-		right, left := b.buildPrimaryExpression(p.(*cparser.PrimaryExpressionContext), true)
-		for _, sfx := range ast.AllPostfixSuffix() {
-			ps := sfx.(*cparser.PostfixSuffixContext)
-			if ps.PlusPlus() != nil || ps.MinusMinus() != nil || ps.LeftParen() != nil {
-				right, left = b.buildPostfixSuffix(ps, right, left, true)
-				continue
-			}
-			right, left, _ = b.buildPostfixSuffixLvalueFromPostfixSuffix(ps, right, left)
-		}
-		return right, left
-	}
-	if ast.TypeName() != nil {
-		return b.buildPostfixExpression(ast, true)
-	}
-	return b.EmitConstInst(0), nil
-}
-
-func (b *astbuilder) buildPostfixSuffixLvalueFromPostfixSuffix(
-	ast *cparser.PostfixSuffixContext,
-	right ssa.Value,
-	left *ssa.Variable,
-) (ssa.Value, *ssa.Variable, bool) {
-	if ast.LeftBracket() != nil && ast.RightBracket() != nil {
-		if e := ast.Expression(); e != nil {
-			index, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-			obj := right
-			if left != nil {
-				if peeked := b.ReadValue(left.GetName()); !utils.IsNil(peeked) {
-					obj = peeked
-				}
-			}
-			refParameterIndex := -1
-			if p, ok := ssa.ToParameter(obj); ok && !p.IsFreeValue {
-				refParameterIndex = p.FormalParameterIndex
-			} else if p, ok := ssa.ToParameterMember(obj); ok {
-				refParameterIndex = p.FormalParameterIndex
-			}
-			if !utils.IsNil(obj) {
-				right = b.ReadMemberCallValue(obj, index)
-				if left != nil {
-					left = b.CreateMemberCallVariable(obj, index)
-				}
-			}
-			if refParameterIndex != -1 && left != nil {
-				b.ReferenceParameter(left.GetName(), refParameterIndex, ssa.PointerSideEffect)
-			}
-			return right, left, false
-		}
-	}
-	if ast.Dot() != nil || ast.Arrow() != nil {
-		if id := ast.Identifier(); id != nil {
-			key := id.GetText()
-			memberKey := b.emitMemberKey(key)
-			setReference := false
-
-			var member ssa.Value
-			if left != nil {
-				member = b.PeekValue(left.GetName())
-			}
-			if utils.IsNil(member) {
-				member = right
-			}
-
-			if !utils.IsNil(member) {
-				if member.GetType() != nil && member.GetType().GetTypeKind() == ssa.PointerKind {
-					member = b.dereferenceMember(member, true)
-					setReference = true
-				}
-				right = b.ReadMemberCallValue(member, memberKey)
-				left = b.CreateMemberCallVariable(member, memberKey)
-				if left != nil {
-					b.memberRefParameterChecker(member)(left.GetName())
-				}
-			}
-			_ = setReference
-			return right, left, false
-		}
-	}
-	return right, left, false
+	addr, left := b.leftFromStarCast(castCtx, true)
+	return b.finishAssignment(addr, left, op.GetText(), expr)
 }
 
 func (b *astbuilder) applyAssignmentFromCast(
@@ -813,35 +677,19 @@ func (b *astbuilder) applyAssignmentFromCast(
 	recoverRange := b.SetRange(&castCtx.BaseParserRuleContext)
 	defer recoverRange()
 
-	var right ssa.Value
-	_, left := b.buildAssignLeftFromCast(castCtx)
-	newRight, _ := b.buildExpression(expr, false)
-	if utils.IsNil(newRight) {
-		if left != nil {
-			newRight = b.EmitUndefined(left.GetName())
-		} else {
-			newRight = b.EmitConstInst(0)
-		}
-	}
+	addr, left := b.buildCastExpression(castCtx, true)
+	return b.finishAssignment(addr, left, op.GetText(), expr)
+}
 
-	if left != nil {
-		right = b.ReadValue(left.GetName())
-		if utils.IsNil(right) {
-			right = b.EmitUndefined(left.GetName())
-		}
-	} else {
-		right = newRight
+func (b *astbuilder) finishAssignment(addr ssa.Value, left *ssa.Variable, op string, expr *cparser.ExpressionContext) ssa.Value {
+	var old ssa.Value
+	if op != "=" {
+		old = b.readLvalue(addr, left)
 	}
-
-	right = b.applyAssignmentOp(op.GetText(), right, newRight)
-	if left != nil {
-		b.assignToVar(left, right)
-	}
-
-	if utils.IsNil(right) {
-		right = b.EmitConstInst(0)
-	}
-	return right
+	rhs, _ := b.buildExpression(expr, false)
+	value := b.applyAssignmentOp(op, old, b.ensureValue(rhs))
+	b.assignToVar(left, addr, value)
+	return b.ensureValue(value)
 }
 
 func (b *astbuilder) buildAssignmentExpression(ast *cparser.AssignmentExpressionContext) ssa.Value {
@@ -853,30 +701,8 @@ func (b *astbuilder) buildAssignmentExpression(ast *cparser.AssignmentExpression
 	if leftExpr := ast.LeftExpression(); leftExpr != nil {
 		if a := ast.AssignmentOperator(); a != nil {
 			if e := ast.Expression(); e != nil {
-				_, left := b.buildLeftExpression(leftExpr.(*cparser.LeftExpressionContext), true)
-				newRight, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-				if utils.IsNil(newRight) {
-					if left != nil {
-						newRight = b.EmitUndefined(left.GetName())
-					} else {
-						newRight = b.EmitConstInst(0)
-					}
-				}
-
-				if left != nil {
-					right = b.ReadValue(left.GetName())
-					if utils.IsNil(right) {
-						right = b.EmitUndefined(left.GetName())
-					}
-				} else {
-					right = newRight
-				}
-
-				op := a.(*cparser.AssignmentOperatorContext).GetText()
-				right = b.applyAssignmentOp(op, right, newRight)
-				if left != nil {
-					b.assignToVar(left, right)
-				}
+				addr, left := b.buildLeftExpression(leftExpr.(*cparser.LeftExpressionContext), true)
+				right = b.finishAssignment(addr, left, a.GetText(), e.(*cparser.ExpressionContext))
 			}
 		}
 	}
@@ -896,9 +722,9 @@ func (b *astbuilder) buildUnaryExpression(ast *cparser.UnaryExpressionContext, i
 	// 1. 前缀 ++/--: ('++' | '--') leftExpression
 	if ast.PlusPlus() != nil || ast.MinusMinus() != nil {
 		if leftExpr := ast.LeftExpression(); leftExpr != nil {
-			right, left = b.buildLeftExpression(leftExpr.(*cparser.LeftExpressionContext), true)
+			addr, left := b.buildLeftExpression(leftExpr.(*cparser.LeftExpressionContext), true)
 			if left != nil {
-				right = b.ReadValue(left.GetName())
+				right = b.readLvalue(addr, left)
 				if utils.IsNil(right) {
 					right = b.EmitConstInst(0)
 				}
@@ -907,7 +733,7 @@ func (b *astbuilder) buildUnaryExpression(ast *cparser.UnaryExpressionContext, i
 				} else if ast.MinusMinus() != nil {
 					right = b.EmitBinOp(ssa.OpSub, right, b.EmitConstInst(1))
 				}
-				b.assignToVar(left, right)
+				b.assignToVar(left, addr, right)
 			}
 			return right, left
 		}
@@ -979,30 +805,22 @@ func (b *astbuilder) buildPostfixExpression(ast *cparser.PostfixExpressionContex
 
 	// log.Infof("exp = %s\n", ast.GetText())
 
-	// 1. primaryExpression postfixSuffix*
+	suffixes := ast.AllPostfixSuffix()
+	wantPlace := func(next int) bool {
+		if next == len(suffixes) {
+			return isLeft
+		}
+		return suffixes[next].PlusPlus() != nil || suffixes[next].MinusMinus() != nil
+	}
 	if p := ast.PrimaryExpression(); p != nil {
-		right, left = b.buildPrimaryExpression(p.(*cparser.PrimaryExpressionContext), isLeft)
-		// 处理 postfixSuffix*
-		for _, suffix := range ast.AllPostfixSuffix() {
-			right, left = b.buildPostfixSuffix(suffix.(*cparser.PostfixSuffixContext), right, left, isLeft)
-		}
-		return right, left
+		right, left = b.buildPrimaryExpression(p.(*cparser.PrimaryExpressionContext), wantPlace(0))
+	} else if t := ast.TypeName(); t != nil && ast.InitializerList() != nil {
+		typ := b.buildTypeName(t.(*cparser.TypeNameContext))
+		right = b.buildInitializerList(ast.InitializerList().(*cparser.InitializerListContext), typ)
 	}
-
-	// 2. '__extension__'? '(' typeName ')' '{' initializerList ','? '}' postfixSuffix*
-	if t := ast.TypeName(); t != nil {
-		ssatype := b.buildTypeName(t.(*cparser.TypeNameContext))
-		_ = ssatype
-		if i := ast.InitializerList(); i != nil {
-			right = b.buildInitializerList(i.(*cparser.InitializerListContext))
-		}
-		// 处理 postfixSuffix*
-		for _, suffix := range ast.AllPostfixSuffix() {
-			right, left = b.buildPostfixSuffix(suffix.(*cparser.PostfixSuffixContext), right, left, isLeft)
-		}
-		return right, left
+	for i, suffix := range suffixes {
+		right, left = b.buildPostfixSuffix(suffix.(*cparser.PostfixSuffixContext), right, left, wantPlace(i+1))
 	}
-
 	return right, left
 }
 
@@ -1014,8 +832,7 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 	if ast.LeftBracket() != nil && ast.RightBracket() != nil {
 		if e := ast.Expression(); e != nil {
 			index, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-			right = b.ReadMemberCallValue(right, index)
-			return right, left
+			return b.memberAccess(right, index, false, isLeft)
 		}
 	}
 
@@ -1056,40 +873,23 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 	// 3. 后缀 ++/--
 	if ast.PlusPlus() != nil || ast.MinusMinus() != nil {
 		if left != nil {
-			right = b.ReadValue(left.GetName())
-			if utils.IsNil(right) {
-				right = b.EmitConstInst(0)
-			}
+			addr := right
+			right = b.ensureValue(b.readLvalue(addr, left))
 			oldRight := right
 			if ast.PlusPlus() != nil {
 				right = b.EmitBinOp(ssa.OpAdd, right, b.EmitConstInst(1))
 			} else {
 				right = b.EmitBinOp(ssa.OpSub, right, b.EmitConstInst(1))
 			}
-			b.AssignVariable(left, right)
+			b.assignToVar(left, addr, right)
 			return oldRight, left
 		}
 	}
 
 	// 4. 结构体成员：'.' Identifier 或 '->' Identifier
 	if ast.Dot() != nil || ast.Arrow() != nil {
-		isPointer := ast.Arrow() != nil
 		if id := ast.Identifier(); id != nil {
-			key := id.GetText()
-			if right != nil {
-				right = b.dereferenceMember(right, true)
-				right = b.ReadMemberCallValue(right, b.emitMemberKey(key))
-			}
-			if left != nil {
-				member := b.ReadValue(left.GetName())
-				member = b.dereferenceMember(member, true)
-				left = b.CreateMemberCallVariable(member, b.emitMemberKey(key))
-				if isPointer {
-					if p, ok := ssa.ToParameter(member); ok && !p.IsFreeValue {
-						b.ReferenceParameter(left.GetName(), p.FormalParameterIndex, ssa.PointerSideEffect)
-					}
-				}
-			}
+			return b.memberAccess(right, b.emitMemberKey(id.GetText()), ast.Arrow() != nil, isLeft)
 		}
 	}
 
@@ -1100,29 +900,69 @@ func (b *astbuilder) buildInitializerList(ast *cparser.InitializerListContext, s
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	var keys, values ssa.Values
-	for _, d := range ast.AllDesignation() {
-		keys = append(keys, b.buildDesignation(d.(*cparser.DesignationContext))...)
-	}
-	if len(ssatype) > 0 && len(keys) == 0 {
-		if objType, ok := ssa.ToObjectType(ssatype[0]); ok {
-			keys = append(keys, objType.Keys...)
-		}
-	}
-
-	for _, i := range ast.AllInitializer() {
-		values = append(values, b.buildInitializer(i.(*cparser.InitializerContext), ssatype...))
-	}
-	obj := b.InterfaceAddFieldBuild(len(values), func(i int) ssa.Value {
-		if i >= len(keys) {
-			return b.EmitConstInst(i)
-		}
-		return keys[i]
-	}, func(i int) ssa.Value {
-		return values[i]
-	})
+	var shape *ssa.ObjectType
 	if len(ssatype) > 0 {
-		coverType(obj.GetType(), ssatype[0])
+		shape = cStructObjectType(ssatype[0])
+		if shape == nil && len(ast.AllInitializer()) == 1 && ssatype[0] != nil && ssatype[0].GetTypeKind() != ssa.AnyTypeKind {
+			return b.buildInitializer(ast.Initializer(0).(*cparser.InitializerContext), ssatype...)
+		}
+	}
+	if shape == nil {
+		shape = ssa.NewSliceType(ssa.CreateAnyType())
+	}
+	// Collect designators before allocating an array of omitted extent. Its
+	// Make must have the final size before any element store executes.
+	type entry struct {
+		path ssa.Values
+		init *cparser.InitializerContext
+	}
+	var entries []entry
+	var path ssa.Values
+	pos, length := 0, 0
+	for _, node := range ast.GetChildren() {
+		switch item := node.(type) {
+		case *cparser.DesignationContext:
+			path = b.buildDesignation(item)
+			if len(path) > 0 {
+				if c, ok := ssa.ToConstInst(path[0]); ok && c.IsNumber() {
+					pos = int(c.Number())
+				} else {
+					for i, k := range shape.Keys {
+						if k.String() == path[0].String() {
+							pos = i
+							break
+						}
+					}
+				}
+			}
+		case *cparser.InitializerContext:
+			if len(path) == 0 {
+				if shape.Kind == ssa.StructTypeKind && pos >= 0 && pos < len(shape.Keys) {
+					path = ssa.Values{shape.Keys[pos]}
+				} else {
+					path = ssa.Values{b.EmitConstInst(pos)}
+				}
+			}
+			entries = append(entries, entry{path, item})
+			pos++
+			length = max(length, pos)
+			path = nil
+		}
+	}
+	if shape.Kind == ssa.SliceTypeKind && shape.Len == 0 {
+		shape.Len = length
+	}
+	obj := b.GetDefaultValue(shape)
+	for _, item := range entries {
+		base := obj
+		for _, k := range item.path[:len(item.path)-1] {
+			base, _ = b.memberAccess(base, k, false, false)
+		}
+		addr, left := b.memberAccess(base, item.path[len(item.path)-1], false, true)
+		if addr != nil {
+			v := b.buildInitializer(item.init, addr.GetType())
+			b.assignToVar(left, addr, v)
+		}
 	}
 	return obj
 }
@@ -1134,6 +974,22 @@ func (b *astbuilder) buildInitializer(ast *cparser.InitializerContext, ssatype .
 	var value ssa.Value
 	if a := ast.Expression(); a != nil {
 		value, _ = b.buildExpression(a.(*cparser.ExpressionContext), false)
+		if len(ssatype) > 0 {
+			shape := cStructObjectType(ssatype[0])
+			lit, ok := ssa.ToConstInst(value)
+			if ok && lit.IsString() && shape != nil && shape.Kind == ssa.SliceTypeKind && shape.FieldType != nil && shape.FieldType.GetTypeKind() == ssa.ByteTypeKind {
+				text := strings.ReplaceAll(lit.VarString(), "%%", "%")
+				if shape.Len == 0 {
+					shape.Len = len(text) + 1
+				}
+				obj := b.GetDefaultValue(shape)
+				for i := 0; i < len(text) && i < shape.Len; i++ {
+					addr, left := b.memberAccess(obj, b.EmitConstInst(i), false, true)
+					b.assignToVar(left, addr, b.EmitConstInst(int(text[i])))
+				}
+				return obj
+			}
+		}
 	} else if i := ast.InitializerList(); i != nil {
 		value = b.buildInitializerList(i.(*cparser.InitializerListContext), ssatype...)
 	}
@@ -1258,8 +1114,6 @@ func (b *astbuilder) buildLeftExpression(ast *cparser.LeftExpressionContext, isL
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	// log.Infof("exp = %s\n", ast.GetText())
-
 	// 1. '*' unaryExpression | '*' castExpression - 解引用
 	if ast.Star() != nil {
 		if u := ast.UnaryExpression(); u != nil {
@@ -1293,112 +1147,35 @@ func (b *astbuilder) buildPostfixExpressionLvalue(ast *cparser.PostfixExpression
 	var right ssa.Value
 	var left *ssa.Variable
 
-	// 1. primaryExpression postfixSuffixLvalue*
+	suffixes := ast.AllPostfixSuffixLvalue()
 	if p := ast.PrimaryExpression(); p != nil {
-		right, left = b.buildPrimaryExpression(p.(*cparser.PrimaryExpressionContext), isLeft)
-		// 处理 postfixSuffixLvalue*
-		for _, suffix := range ast.AllPostfixSuffixLvalue() {
-			right, left, _ = b.buildPostfixSuffixLvalue(suffix.(*cparser.PostfixSuffixLvalueContext), right, left, isLeft)
-		}
-		return right, left
+		right, left = b.buildPrimaryExpression(p.(*cparser.PrimaryExpressionContext), isLeft && len(suffixes) == 0)
+	} else if t := ast.TypeName(); t != nil && ast.InitializerList() != nil {
+		typ := b.buildTypeName(t.(*cparser.TypeNameContext))
+		right = b.buildInitializerList(ast.InitializerList().(*cparser.InitializerListContext), typ)
 	}
-
-	// 2. '__extension__'? '(' typeName ')' '{' initializerList ','? '}' postfixSuffixLvalue*
-	if t := ast.TypeName(); t != nil {
-		ssatype := b.buildTypeName(t.(*cparser.TypeNameContext))
-		_ = ssatype
-		if i := ast.InitializerList(); i != nil {
-			right = b.buildInitializerList(i.(*cparser.InitializerListContext))
-		}
-		// 处理 postfixSuffixLvalue*
-		for _, suffix := range ast.AllPostfixSuffixLvalue() {
-			right, left, _ = b.buildPostfixSuffixLvalue(suffix.(*cparser.PostfixSuffixLvalueContext), right, left, isLeft)
-		}
-		return right, left
-	}
-
-	for _, suffix := range ast.AllPostfixSuffixLvalue() {
-		right, left, _ = b.buildPostfixSuffixLvalue(suffix.(*cparser.PostfixSuffixLvalueContext), right, left, isLeft)
+	for i, suffix := range suffixes {
+		right, left = b.buildPostfixSuffixLvalue(suffix.(*cparser.PostfixSuffixLvalueContext), right, left, isLeft && i == len(suffixes)-1)
 	}
 
 	return right, left
 }
 
 // buildPostfixSuffixLvalue 处理左值后缀操作（数组下标、成员访问，不包括函数调用）
-func (b *astbuilder) buildPostfixSuffixLvalue(ast *cparser.PostfixSuffixLvalueContext, right ssa.Value, left *ssa.Variable, isLeft bool) (ssa.Value, *ssa.Variable, bool) {
+func (b *astbuilder) buildPostfixSuffixLvalue(ast *cparser.PostfixSuffixLvalueContext, right ssa.Value, left *ssa.Variable, isLeft bool) (ssa.Value, *ssa.Variable) {
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
-
-	setReference := false
-	// log.Infof("postfix = %s\n", ast.GetText())
-
 	if p := ast.PostfixSuffixLvalue(); p != nil {
-		right, left, setReference = b.buildPostfixSuffixLvalue(p.(*cparser.PostfixSuffixLvalueContext), right, left, isLeft)
+		right, left = b.buildPostfixSuffixLvalue(p.(*cparser.PostfixSuffixLvalueContext), right, left, false)
 	}
-
-	// 1. 数组下标：'[' expression ']'
-	if ast.LeftBracket() != nil && ast.RightBracket() != nil {
-		if e := ast.Expression(); e != nil {
-			index, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-			obj := right
-			RefParameterIndex := -1
-			if p, ok := ssa.ToParameter(obj); ok && !p.IsFreeValue {
-				RefParameterIndex = p.FormalParameterIndex
-			} else if p, ok := ssa.ToParameterMember(obj); ok {
-				RefParameterIndex = p.FormalParameterIndex
-			}
-
-			right = b.ReadMemberCallValue(obj, index)
-			if isLeft {
-				if left != nil {
-					left = b.CreateMemberCallVariable(b.ReadValue(left.GetName()), index)
-				} else if obj != nil {
-					left = b.CreateMemberCallVariable(obj, index)
-				}
-			}
-			if RefParameterIndex != -1 && left != nil {
-				b.ReferenceParameter(left.GetName(), RefParameterIndex, ssa.PointerSideEffect)
-			}
-			return right, left, false
-		}
+	if e := ast.Expression(); e != nil {
+		index, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
+		return b.memberAccess(right, index, false, isLeft)
 	}
-
-	// 2. 结构体成员：'.' Identifier 或 '->' Identifier
-	if ast.Dot() != nil || ast.Arrow() != nil {
-		if id := ast.Identifier(); id != nil {
-			key := id.GetText()
-			memberKey := b.emitMemberKey(key)
-
-			var member ssa.Value
-			if left != nil {
-				member = b.PeekValue(left.GetName())
-			} else if right != nil {
-				member = right
-			}
-
-			// TODO(c2ssa): the write-side suffix path calls this checker for
-			// every lvalue while this path gates on setReference — the drift is
-			// preserved as-is until a regression test pins the intended rule.
-
-			if member != nil {
-				if member.GetType() != nil && member.GetType().GetTypeKind() == ssa.PointerKind {
-					member = b.dereferenceMember(member, true)
-					setReference = true
-				}
-
-				right = b.ReadMemberCallValue(member, memberKey)
-				if isLeft {
-					left = b.CreateMemberCallVariable(member, memberKey)
-				}
-
-				if setReference && left != nil {
-					b.memberRefParameterChecker(member)(left.GetName())
-				}
-			}
-		}
+	if id := ast.Identifier(); id != nil {
+		return b.memberAccess(right, b.emitMemberKey(id.GetText()), ast.Arrow() != nil, isLeft)
 	}
-
-	return right, left, setReference
+	return right, left
 }
 
 func (b *astbuilder) buildPrimaryExpression(ast *cparser.PrimaryExpressionContext, isLeft bool) (ssa.Value, *ssa.Variable) {
@@ -1411,6 +1188,12 @@ func (b *astbuilder) buildPrimaryExpression(ast *cparser.PrimaryExpressionContex
 
 		// CreateVariable before PeekValue preserves existing scope/binding behavior.
 		left := b.CreateVariable(text)
+		if object := b.fileObject(text); object != nil {
+			if isLeft {
+				return object.address, left
+			}
+			return b.readLvalue(object.address, left), left
+		}
 		right := b.PeekValue(text)
 		if right != nil {
 			return right, left
@@ -1505,7 +1288,7 @@ func (b *astbuilder) buildArgumentExpressionList(ast *cparser.ArgumentExpression
 	for _, a := range ast.AllMacroArgument() {
 		right := b.buildMacroArgument(a.(*cparser.MacroArgumentContext))
 		if right != nil {
-			ret = append(ret, right)
+			ret = append(ret, b.copyStruct(right))
 		}
 	}
 	return ret
@@ -1633,33 +1416,4 @@ func isCFloatLiteral(text string) bool {
 
 func parseCFloat(text string) (float64, error) {
 	return cliteral.ParseFloat(text)
-}
-
-func coverType(ityp, iwantTyp ssa.Type) {
-	typ, ok := ityp.(*ssa.ObjectType)
-	if !ok {
-		return
-	}
-	wantTyp, ok := iwantTyp.(*ssa.ObjectType)
-	if !ok {
-		return
-	}
-
-	typ.SetTypeKind(wantTyp.GetTypeKind())
-	switch wantTyp.GetTypeKind() {
-	case ssa.SliceTypeKind:
-		typ.FieldType = wantTyp.FieldType
-	case ssa.MapTypeKind:
-		typ.FieldType = wantTyp.FieldType
-		typ.KeyTyp = wantTyp.KeyTyp
-	case ssa.StructTypeKind:
-		typ.FieldType = wantTyp.FieldType
-		typ.KeyTyp = wantTyp.KeyTyp
-		wantTyp.RangeMethod(func(s string, f *ssa.Function) {
-			typ.AddMethod(s, f)
-		})
-	}
-	for n, a := range wantTyp.AnonymousField {
-		typ.AnonymousField[n] = a
-	}
 }

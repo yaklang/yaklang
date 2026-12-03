@@ -147,13 +147,17 @@ func (b *FunctionBuilder) readValueEx(
 	local := GetFristLocalVariableFromScopeAndParent(scope, name)
 
 	if ret := ReadVariableFromScopeAndParent(scope, name); ret != nil {
-		// Yak resolves a name to the newest assignment in the same scope and to
-		// the loop spin phi in a loop condition; the other front ends (Go, C,
-		// PHP, ...) keep the historical "first local wins" rule so their
-		// shadowing and pointer semantics stay unchanged.
 		preferLocal := true
-		if b.GetLanguage() == ssaconfig.Yak {
+		switch b.GetLanguage() {
+		case ssaconfig.Yak:
 			preferLocal = preferLocalVariable(ret, local)
+		case ssaconfig.C:
+			// While building a loop, its condition phi has no incoming
+			// edges yet. The enclosing local is the initial value, not the
+			// value of the current iteration (including in an array index).
+			if phi, ok := ToPhi(ret.GetValue()); ok && len(phi.Edge) == 0 {
+				preferLocal = false
+			}
 		}
 		if local != nil && preferLocal &&
 			ret.GetCaptured() != nil && local.GetCaptured() != nil &&
@@ -418,7 +422,10 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 		}
 	}
 
-	if val, ok := b.lookupRefParameter(variable.GetName()); ok {
+	// Assign the local SSA version even for a by-value C argument. Only
+	// suppress its outgoing writeback: caller-visible storage is unchanged.
+	localMember := variable.IsMemberCall() && b.GetLanguage() == ssaconfig.C && cInlineParameterStorage(variable.object)
+	if val, ok := b.lookupRefParameter(variable.GetName()); ok && !localMember {
 		b.AddForceSideEffect(variable, value, val.Index, val.Kind)
 	}
 	if value.GetName() == variable.GetName() {
@@ -460,7 +467,7 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 			scope.RegisterCapturedVariable(variable)
 		}
 	}
-	if _, ok := b.lookupRefParameter(variable.GetName()); !ok {
+	if _, ok := b.lookupRefParameter(variable.GetName()); !ok && !localMember {
 		b.CheckMemberSideEffect(variable, value)
 	}
 
@@ -469,6 +476,32 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 		// or variable assign by extern instance (extern instance but name not equal)
 		b.GetProgram().SetInstructionWithName(variable.GetName(), value)
 	}
+}
+
+// cInlineParameterStorage recognizes an uninterrupted path of inline fields
+// from a by-value struct formal. Pointer fields and array formals can reach
+// the caller's storage, so writes through either still need a side effect.
+func cInlineParameterStorage(owner Value) bool {
+	for !utils.IsNil(owner) {
+		if p, ok := ToParameter(owner); ok {
+			return !p.IsFreeValue && p.GetType().GetTypeKind() == StructTypeKind
+		}
+		member, ok := ToParameterMember(owner)
+		if !ok {
+			return false
+		}
+		if kind := member.GetType().GetTypeKind(); kind != StructTypeKind && kind != SliceTypeKind {
+			return false
+		}
+		// A formal member is built after its parent. Do not follow a
+		// reverse ownership edge introduced later by an assignment.
+		parent := member.GetObject()
+		if parent == nil || parent.GetId() >= member.GetId() {
+			return false
+		}
+		owner = parent
+	}
+	return false
 }
 
 type pointerTarget struct {
