@@ -93,6 +93,11 @@ type pomProfile struct {
 	// Properties declared by an active profile override the project ones
 	// before dependency versions are interpolated.
 	Properties properties `xml:"properties"`
+	// Dependency management from an active profile takes precedence over the
+	// project's own section, as Maven merges the profile first.
+	DependencyManagement struct {
+		Dependencies pomDependencies `xml:"dependencies"`
+	} `xml:"dependencyManagement"`
 }
 
 type pomXML struct {

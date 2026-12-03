@@ -180,11 +180,13 @@ func TestPOMDefaultNamespacePropertiesCharge(t *testing.T) {
 // this test only: no input or caller can request general layout binding.
 func TestFixedXMLSchemaLayout(t *testing.T) {
 	want := map[string]int64{
-		"profiles>profile":                                                  xmlrecord.POMProfileBytes,
-		"profiles>profile>dependencies>dependency":                          xmlrecord.POMDependencyBytes,
-		"profiles>profile>dependencies>dependency>exclusions>exclusion":     xmlrecord.POMExclusionBytes,
-		"licenses>license":                                                  xmlrecord.POMLicenseBytes,
-		"modules>module":                                                    xmlrecord.POMModuleBytes,
+		"profiles>profile":                                                                   xmlrecord.POMProfileBytes,
+		"profiles>profile>dependencies>dependency":                                           xmlrecord.POMDependencyBytes,
+		"profiles>profile>dependencies>dependency>exclusions>exclusion":                      xmlrecord.POMExclusionBytes,
+		"profiles>profile>dependencyManagement>dependencies>dependency":                      xmlrecord.POMDependencyBytes,
+		"profiles>profile>dependencyManagement>dependencies>dependency>exclusions>exclusion": xmlrecord.POMExclusionBytes,
+		"licenses>license": xmlrecord.POMLicenseBytes,
+		"modules>module":   xmlrecord.POMModuleBytes,
 		"dependencyManagement>dependencies>dependency":                      xmlrecord.POMDependencyBytes,
 		"dependencyManagement>dependencies>dependency>exclusions>exclusion": xmlrecord.POMExclusionBytes,
 		"dependencies>dependency":                                           xmlrecord.POMDependencyBytes,
