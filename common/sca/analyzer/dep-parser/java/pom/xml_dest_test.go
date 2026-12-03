@@ -220,7 +220,7 @@ func TestFixedXMLSchemaLayout(t *testing.T) {
 			case reflect.Struct:
 				walk(f.Type, fp)
 			case reflect.Map:
-				if fp != "properties" || f.Type.Key().Kind() != reflect.String || f.Type.Elem().Kind() != reflect.String {
+				if (fp != "properties" && fp != "profiles>profile>properties") || f.Type.Key().Kind() != reflect.String || f.Type.Elem().Kind() != reflect.String {
 					t.Fatalf("unaccounted map %s", fp)
 				}
 				maps++
@@ -230,7 +230,7 @@ func TestFixedXMLSchemaLayout(t *testing.T) {
 		}
 	}
 	walk(reflect.TypeOf(pomXML{}), "")
-	if len(want) != 0 || maps != 1 {
+	if len(want) != 0 || maps != 2 {
 		t.Fatalf("stale schema slices=%v maps=%d", want, maps)
 	}
 }

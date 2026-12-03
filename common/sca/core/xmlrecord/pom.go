@@ -6,7 +6,7 @@ import "github.com/yaklang/yaklang/common/sca/core/budget"
 // check the DTO sizes and all slice/map paths against this inventory. String
 // contents are charged by the token pass; these bounds cover backing arrays.
 const (
-	POMProfileBytes    int64 = 48
+	POMProfileBytes    int64 = 56
 	POMLicenseBytes    int64 = 16
 	POMModuleBytes     int64 = 16
 	POMDependencyBytes int64 = 176
