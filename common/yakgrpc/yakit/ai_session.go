@@ -86,6 +86,7 @@ func DeleteAllAttachedAIReActSchedules(projectDB *gorm.DB) (int64, error) {
 // - AIAgentRuntime rows (by persistent_session)
 // - AISessionTaskInput, AiCheckpoint, AiOutputEvent rows and their process associations
 //   (by session_id/runtime)
+// - AISessionPlanAndExec, AITrajectory and AITimelineHistory rows (by session_id)
 func DeleteAISession(projectDB *gorm.DB, sessionId string) (deletedRuntimes int64, deletedEvents int64, err error) {
 	if sessionId == "" {
 		return 0, 0, utils.Errorf("sessionId is empty")
@@ -132,13 +133,19 @@ func DeleteAISession(projectDB *gorm.DB, sessionId string) (deletedRuntimes int6
 	if err = DeleteAITrajectories(projectDB, sessionId); err != nil {
 		return deletedRuntimes, deletedEvents, err
 	}
+	// Archived timeline originals are session-scoped but were historically left
+	// behind here, producing multi-megabyte orphan rows in project databases.
+	if _, err = DeleteAITimelineHistoriesBySessionIDs(projectDB, []string{sessionId}); err != nil {
+		return deletedRuntimes, deletedEvents, err
+	}
 
 	return deletedRuntimes, deletedEvents, nil
 }
 
 // DeleteAllAISessionData deletes all session-scoped data from projectDB:
 // - AISession meta and task inputs, AIAgentRuntime, AiCheckpoint,
-//   AiOutputEvent + associations, AISessionPlanAndExec
+//   AiOutputEvent + associations, AISessionPlanAndExec, AITrajectory,
+//   AITimelineHistory
 func DeleteAllAISessionData(projectDB *gorm.DB) (deletedSessions int64, deletedRuntimes int64, deletedEvents int64, deletedPlanExec int64, err error) {
 	if projectDB == nil {
 		return 0, 0, 0, 0, utils.Errorf("projectDB is nil")
@@ -174,6 +181,9 @@ func DeleteAllAISessionData(projectDB *gorm.DB) (deletedSessions int64, deletedR
 		return deletedSessions, deletedRuntimes, deletedEvents, 0, err
 	}
 	if err = DeleteAllAITrajectories(projectDB); err != nil {
+		return deletedSessions, deletedRuntimes, deletedEvents, deletedPlanExec, err
+	}
+	if _, err = DeleteAllAITimelineHistories(projectDB); err != nil {
 		return deletedSessions, deletedRuntimes, deletedEvents, deletedPlanExec, err
 	}
 
