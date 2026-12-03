@@ -2,127 +2,166 @@ package lifetime
 
 import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // FindUninitializedReads reports reachable uses of declarations that the
-// frontend explicitly marks as UndefinedValueValid. It does not infer missing
-// initialization for frontends that lower declarations to default constants.
+// frontend explicitly marks as UndefinedValueValid or with the ExplicitUninit
+// object flag. It does not infer missing initialization for frontends that
+// lower declarations to default constants.
 func FindUninitializedReads(prog *ssa.Program) []*Finding {
 	if prog == nil {
 		return nil
 	}
 
-	var findings []*Finding
 	type useOrigin struct {
 		useID    int64
 		originID int64
 	}
 	seenUses := make(map[useOrigin]struct{})
+	var findings []*Finding
+
+	addUse := func(decl ssa.Value, user ssa.Value) {
+		if decl == nil || user == nil || user.GetId() <= 0 {
+			return
+		}
+		pair := useOrigin{useID: user.GetId(), originID: decl.GetId()}
+		if _, duplicate := seenUses[pair]; duplicate {
+			return
+		}
+		seenUses[pair] = struct{}{}
+		findings = append(findings, &Finding{
+			Use:    user,
+			Origin: decl,
+			Kind:   KindUninitializedRead,
+		})
+	}
+
 	prog.EachFunction(func(fn *ssa.Function) {
 		if fn == nil || fn.EnterBlock <= 0 {
 			return
 		}
-
-		reachableBlocks := make(map[int64]struct{})
-		reachableInsts := make(map[int64]struct{})
-		queue := []int64{fn.EnterBlock}
-		for len(queue) > 0 {
-			blockID := queue[0]
-			queue = queue[1:]
-			if blockID <= 0 {
+		reachable := reachableInstructions(fn)
+		for instID := range reachable {
+			inst, ok := prog.GetInstructionById(instID)
+			if !ok || inst == nil {
 				continue
 			}
-			if _, visited := reachableBlocks[blockID]; visited {
+			decl, ok := ssa.ToUndefined(inst)
+			if !ok || decl == nil || decl.Kind != ssa.UndefinedValueValid {
 				continue
 			}
-			block, ok := fn.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
-			}
-			reachableBlocks[blockID] = struct{}{}
-			for _, instID := range append(append([]int64{}, block.Phis...), block.Insts...) {
-				reachableInsts[instID] = struct{}{}
-			}
-			queue = append(queue, block.Succs...)
-		}
-
-		for blockID := range reachableBlocks {
-			block, ok := fn.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
-			}
-			for _, instID := range append(append([]int64{}, block.Phis...), block.Insts...) {
-				inst, ok := block.GetInstructionById(instID)
-				if !ok || inst == nil {
+			for _, user := range decl.GetUsers() {
+				if user == nil {
 					continue
 				}
-				decl, ok := ssa.ToUndefined(inst)
-				if !ok || decl == nil || decl.Kind != ssa.UndefinedValueValid {
+				if _, ok := reachable[user.GetId()]; !ok {
 					continue
 				}
-				for _, user := range decl.GetUsers() {
-					if user == nil || user.GetId() <= 0 {
-						continue
-					}
-					if _, reachable := reachableInsts[user.GetId()]; !reachable {
-						continue
-					}
-					pair := useOrigin{useID: user.GetId(), originID: decl.GetId()}
-					if _, duplicate := seenUses[pair]; duplicate {
-						continue
-					}
-					use, ok := ssa.ToValue(user)
-					if !ok || use == nil {
-						continue
-					}
-					seenUses[pair] = struct{}{}
-					findings = append(findings, &Finding{
-						Use:    use,
-						Origin: decl,
-						Kind:   KindUninitializedRead,
-					})
+				if use, ok := ssa.ToValue(user); ok && use != nil {
+					addUse(decl, use)
 				}
 			}
 		}
 	})
-	for _, access := range prog.Memory().Accesses() {
-		if access.Kind != memory.AccessLoad || !access.Known || len(access.Place.Path) == 0 {
+
+	// Values marked ExplicitUninit (declaration placeholders, struct members)
+	// carry the same intent without a zero-valued Undefined instruction.
+	for _, obj := range prog.MemFacts().ObjectsByKind(ssadb.MemObjectStack) {
+		if obj == nil || obj.ObjectID <= 0 {
 			continue
 		}
-		key := ""
-		for index := len(access.Place.Path) - 1; index >= 0; index-- {
-			if access.Place.Path[index].Key != "" {
-				key = access.Place.Path[index].Key
-				break
+		if ssadb.MemObjectFlags(obj.Flags)&ssadb.MemObjFlagExplicitUninit == 0 {
+			continue
+		}
+		decl := resolveInstructionValue(prog, obj.ObjectID)
+		if decl == nil {
+			continue
+		}
+		fn := decl.GetFunc()
+		if fn == nil || fn.EnterBlock <= 0 {
+			continue
+		}
+		reachable := reachableInstructions(fn)
+		for _, user := range decl.GetUsers() {
+			if user == nil {
+				continue
+			}
+			if _, ok := reachable[user.GetId()]; !ok {
+				continue
+			}
+			if use, ok := ssa.ToValue(user); ok && use != nil {
+				addUse(decl, use)
 			}
 		}
-		if key == "" {
+	}
+
+	// A load from a place whose root object is explicitly uninitialized is a
+	// read of uninitialized storage even when the declaration has no SSA user.
+	for _, op := range prog.MemFacts().OpsByKinds(ssadb.MemOpLoad, ssadb.MemOpDeref) {
+		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 {
 			continue
 		}
-		member, ok := prog.Memory().GetMember(access.Place.Object, key)
-		if !ok || member.Initialized {
-			continue
+		for _, place := range prog.ResolvePlaces(op.TargetID) {
+			obj, ok := prog.MemFacts().GetObject(place.ObjectID)
+			if !ok || obj == nil {
+				continue
+			}
+			if ssadb.MemObjectFlags(obj.Flags)&ssadb.MemObjFlagExplicitUninit == 0 {
+				continue
+			}
+			use := resolveInstructionValue(prog, op.SiteID)
+			if use == nil {
+				continue
+			}
+			addUse(resolveInstructionValue(prog, place.ObjectID), use)
 		}
-		inst, ok := prog.GetInstructionById(access.Site)
-		if !ok || inst == nil {
-			continue
-		}
-		use, ok := ssa.ToValue(inst)
-		if !ok || use == nil {
-			continue
-		}
-		pair := useOrigin{useID: use.GetId()}
-		if _, duplicate := seenUses[pair]; duplicate {
-			continue
-		}
-		seenUses[pair] = struct{}{}
-		findings = append(findings, &Finding{
-			Use:  use,
-			Kind: KindUninitializedRead,
-		})
 	}
 	return findings
+}
+
+// reachableInstructions returns the instruction ids reachable from the
+// function entry block.
+func reachableInstructions(fn *ssa.Function) map[int64]struct{} {
+	out := make(map[int64]struct{})
+	if fn == nil || fn.EnterBlock <= 0 {
+		return out
+	}
+	visited := make(map[int64]struct{})
+	queue := []int64{fn.EnterBlock}
+	for len(queue) > 0 {
+		blockID := queue[0]
+		queue = queue[1:]
+		if blockID <= 0 {
+			continue
+		}
+		if _, ok := visited[blockID]; ok {
+			continue
+		}
+		block, ok := fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		visited[blockID] = struct{}{}
+		for _, instID := range append(append([]int64{}, block.Phis...), block.Insts...) {
+			out[instID] = struct{}{}
+		}
+		queue = append(queue, block.Succs...)
+	}
+	return out
+}
+
+func resolveInstructionValue(prog *ssa.Program, id int64) ssa.Value {
+	if prog == nil || id <= 0 {
+		return nil
+	}
+	inst, ok := prog.GetInstructionById(id)
+	if !ok || inst == nil {
+		return nil
+	}
+	inst = resolveInstruction(inst)
+	v, _ := inst.(ssa.Value)
+	return v
 }
 
 // FindUninitializedReadsRelated filters read findings to the selected

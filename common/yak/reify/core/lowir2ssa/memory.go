@@ -156,6 +156,7 @@ func (c *converter) memoryValidAt(key string) bool {
 // inference marks the address as a pointer and the source pass renders the
 // dereference from it.
 func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Operand, op ssa.UnaryOpcode) ssa.Value {
+	c.recordAddressPlace(address)
 	addressValue := c.values[address.Value]
 	if addressValue == nil || addressValue.IsUndefined() {
 		if len(instruction.Results) == 0 {

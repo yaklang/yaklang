@@ -27,6 +27,7 @@ const (
 	KindNPD               = "npd"         // null pointer dereference (independent of UAF)
 	KindLeak              = "mem-leak"    // heap alloc still Alive at exit (may-leak)
 	KindUninitializedRead = "uninitialized-read"
+	KindOOB               = "oob" // out-of-bounds access
 )
 
 func isPointerish(v ssa.Value) bool {

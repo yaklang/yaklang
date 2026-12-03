@@ -2024,6 +2024,7 @@ func (y *singleFileBuilder) buildMultiDimensionalArray(dimExprs []javaparser.IEx
 				)
 				if !utils.IsNil(slice) {
 					slice.SetType(arrayType)
+					ssa.MarkAggregateCapacity(slice, int64(size), sizeExpr)
 				}
 				return slice
 			}

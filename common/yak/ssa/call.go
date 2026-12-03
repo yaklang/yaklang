@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 
 	"github.com/samber/lo"
@@ -451,7 +451,7 @@ func (c *Call) handleCalleeFunction() {
 
 	for _, argID := range c.Args {
 		if arg, ok := c.GetValueById(argID); ok && arg != nil {
-			markValueEscape(builder.GetProgram(), arg, memory.EscapeArg)
+			markValueEscape(builder.GetProgram(), arg, ssadb.MemObjFlagEscapedArg)
 		}
 	}
 
@@ -601,9 +601,6 @@ func (c *Call) handleCalleeFunction() {
 			}
 			val.AddUser(c)
 			c.ArgMember = append(c.ArgMember, val.GetId())
-			if prog := builder.GetProgram(); prog != nil {
-				prog.Alias().Member(val.GetId(), object.GetId(), actualKey.String(), 0, 0, false)
-			}
 		}
 		break
 	}
