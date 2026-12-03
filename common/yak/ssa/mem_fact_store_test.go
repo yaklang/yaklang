@@ -89,6 +89,12 @@ func TestMemFactStoreMemoryAndDatabaseRoundTrip(t *testing.T) {
 			require.NotZero(t, obj.Flags&int64(ssadb.MemObjFlagZeroInit))
 			require.NotZero(t, obj.Flags&int64(ssadb.MemObjFlagEscapedArg))
 
+			store.AddObjectFlags(101, ssadb.MemObjFlagEscapedGlobal)
+			obj, ok = store.GetObject(101)
+			require.True(t, ok)
+			require.NotZero(t, obj.Flags&int64(ssadb.MemObjFlagEscapedArg))
+			require.NotZero(t, obj.Flags&int64(ssadb.MemObjFlagEscapedGlobal))
+
 			heapObjs := store.ObjectsByKind(ssadb.MemObjectHeap)
 			require.Len(t, heapObjs, 1)
 			require.EqualValues(t, 101, heapObjs[0].ObjectID)
@@ -173,4 +179,22 @@ func TestTypeByteLayoutUnionStructArrayAndDBPersistence(t *testing.T) {
 	reloadedArr, ok := readStore.get(12)
 	require.True(t, ok)
 	require.EqualValues(t, 40, ComputeTypeByteWidth(reloadedArr))
+}
+
+func TestMemFactStoreStoreLogDedupAndRelease(t *testing.T) {
+	store := newMemFactStore(ProgramCacheMemory, "mem-store-log", nil)
+	store.RecordStore(MemStoreRecord{ObjectID: 1, Key: "x", ValueID: 10, FuncID: 2, InstOrder: 1})
+	store.RecordStore(MemStoreRecord{ObjectID: 1, Key: "y", ValueID: 11, FuncID: 2, InstOrder: 2})
+	store.RecordStore(MemStoreRecord{ObjectID: 1, Key: "x", ValueID: 12, FuncID: 2, InstOrder: 3})
+
+	records := store.StoresOf(1)
+	require.Len(t, records, 2)
+	latest, ok := store.LatestStore(1, "x")
+	require.True(t, ok)
+	require.EqualValues(t, 12, latest.ValueID)
+	require.Len(t, store.StoresByFunc(2), 2)
+
+	store.TransitionToDBRead()
+	require.Empty(t, store.StoresOf(1))
+	require.Empty(t, store.StoresByFunc(2))
 }
