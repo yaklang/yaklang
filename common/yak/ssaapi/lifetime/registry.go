@@ -148,27 +148,6 @@ func ListHeapAllocs(prog *ssa.Program) []ssa.Value {
 	for id := range r.snapshotAlloc() {
 		add(resolveProgValue(prog, id))
 	}
-	prog.EachFunction(func(fn *ssa.Function) {
-		if fn == nil {
-			return
-		}
-		defer func() { _ = recover() }()
-		for _, bid := range fn.Blocks {
-			b, ok := fn.GetBasicBlockByID(bid)
-			if !ok || b == nil {
-				continue
-			}
-			for _, iid := range append(append([]int64{}, b.Phis...), b.Insts...) {
-				inst, ok := b.GetInstructionById(iid)
-				if !ok || inst == nil {
-					continue
-				}
-				if v, ok := resolveInstruction(inst).(ssa.Value); ok {
-					add(v)
-				}
-			}
-		}
-	})
 	return out
 }
 
@@ -193,30 +172,6 @@ func ListFreeCalls(prog *ssa.Program) []ssa.Value {
 	for id := range r.snapshotKills() {
 		add(resolveProgValue(prog, id))
 	}
-	// Pick up free() calls that may lack a recorded effect (e.g. DB reload).
-	prog.EachFunction(func(fn *ssa.Function) {
-		if fn == nil {
-			return
-		}
-		defer func() { _ = recover() }()
-		for _, bid := range fn.Blocks {
-			b, ok := fn.GetBasicBlockByID(bid)
-			if !ok || b == nil {
-				continue
-			}
-			for _, iid := range b.Insts {
-				inst, ok := b.GetInstructionById(iid)
-				if !ok || inst == nil {
-					continue
-				}
-				call, ok := ssa.ToCall(resolveInstruction(inst))
-				if !ok || call == nil || !isFreeCall(call, r) {
-					continue
-				}
-				add(call)
-			}
-		}
-	})
 	return out
 }
 
