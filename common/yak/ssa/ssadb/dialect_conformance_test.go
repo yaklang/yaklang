@@ -97,6 +97,7 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		// indexes; DM keeps those tables unindexed until a dialect-specific
 		// maintenance path exists.
 		indexSpecs = append(indexSpecs,
+			IndexSpec{Name: "idx_ir_codes_program_opcode_code", Table: TableIrCodes},
 			IndexSpec{Name: irConstPoolProgramIDIndex, Table: TableIrConstPool},
 			IndexSpec{Name: irConstPoolSizeIndex, Table: TableIrConstPool},
 			IndexSpec{Name: irCodeConstIDIndex, Table: TableIrCodes},

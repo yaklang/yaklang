@@ -24,6 +24,7 @@ func TestNewIRDatabaseOmitsRedundantIndexes(t *testing.T) {
 	for _, kept := range []struct{ table, index string }{
 		{TableIrCodes, "ux_ir_codes_program_code"},
 		{TableIrCodes, "idx_ir_codes_program_opcode"},
+		{TableIrCodes, "idx_ir_codes_program_opcode_code"},
 		{TableIrConstPool, irConstPoolProgramIDIndex},
 		{TableIrCodes, irCodeConstIDIndex},
 		{TableIrTypes, irTypeUniqueIndex},

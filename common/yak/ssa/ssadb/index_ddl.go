@@ -16,6 +16,7 @@ import (
 const (
 	irCodesUniqueIndex         = "ux_ir_codes_program_code"
 	irCodesProgramOpcodeIndex  = "idx_ir_codes_program_opcode"
+	irCodesOpcodeCoveringIndex = "idx_ir_codes_program_opcode_code"
 	irIndicesProgramValueIndex = "idx_ir_indices_program_value"
 	irNamePoolProgramNameIndex = "idx_ir_name_pool_program_name_name"
 	// irTypeUniqueIndex is the conflict target every type write upserts on.
@@ -69,6 +70,19 @@ func irIndexSpecs() []IndexSpec {
 			Prefixes: map[string]int{"program_name": 191, "file_hash": 64},
 		},
 		{Name: irCodesProgramOpcodeIndex, Table: TableIrCodes, Columns: []string{"program_name", "opcode"}},
+		{
+			// Covering index for "SELECT code_id WHERE program_name=? AND opcode
+			// IN (...)": without code_id in the key every match needs a heap
+			// fetch. Measured on a 509k-instruction program, 188k rows cost
+			// 24,606 buffer reads and 65ms locally, 25,823 reads and 2.1s on the
+			// production store; the index-only scan reads 930 buffers (25.5ms).
+			// Partial on the predicate every read carries; backends without
+			// partial indexes create the same key in full.
+			Name:    irCodesOpcodeCoveringIndex,
+			Table:   TableIrCodes,
+			Columns: []string{"program_name", "opcode", "code_id"},
+			Where:   "deleted_at IS NULL",
+		},
 		{Name: irIndicesProgramValueIndex, Table: TableIrIndices, Columns: []string{"program_name", "value_id"}},
 		{Name: irNamePoolProgramNameIndex, Table: TableIrNamePool, Columns: []string{"program_name", "name"}},
 

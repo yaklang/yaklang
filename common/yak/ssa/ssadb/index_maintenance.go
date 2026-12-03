@@ -35,7 +35,13 @@ func EnsureIndex(db *gorm.DB, spec IndexSpec) error {
 	if db == nil || db.Dialect() == nil || !db.HasTable(spec.Table) || hasNamedIndex(db, spec.Table, spec.Name) {
 		return nil
 	}
-	ddl, ok := indexDialectFor(db).CreateIndexSQL(db, spec)
+	dialect := indexDialectFor(db)
+	if spec.Where != "" && !dialect.SupportsPartialIndex() {
+		// The predicate is an optimisation, not part of the contract: a backend
+		// without partial indexes still gets the key, just not the space saving.
+		spec.Where = ""
+	}
+	ddl, ok := dialect.CreateIndexSQL(db, spec)
 	if !ok {
 		return fmt.Errorf("%s cannot express index %s with its key", db.Dialect().GetName(), spec.Name)
 	}
