@@ -90,6 +90,9 @@ func (p pom) repositories() []string {
 type pomProfile struct {
 	ActiveByDefault bool            `xml:"activation>activeByDefault"`
 	Dependencies    pomDependencies `xml:"dependencies"`
+	// Properties declared by an active profile override the project ones
+	// before dependency versions are interpolated.
+	Properties properties `xml:"properties"`
 }
 
 type pomXML struct {

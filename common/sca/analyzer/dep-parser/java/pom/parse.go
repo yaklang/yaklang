@@ -699,11 +699,19 @@ func parsePom(r io.Reader) (*pomXML, error) {
 	if err := xmlrecord.Decode(types.ContextOf(r), r, parsed); err != nil {
 		return nil, fmt.Errorf("xml decode error: %w", err)
 	}
-	// Apply default-profile version overrides to direct dependencies before
-	// dependency management and property interpolation consume the model.
+	// Apply default-profile properties and version overrides before dependency
+	// management and property interpolation consume the model. Maven merges an
+	// active profile into the project first, so a profile property wins over
+	// the same key declared at the project level.
 	var index map[[4]string]int
 	for _, profile := range parsed.Profiles {
-		if !profile.ActiveByDefault || len(profile.Dependencies.Dependency) == 0 {
+		if !profile.ActiveByDefault {
+			continue
+		}
+		if len(profile.Properties) > 0 {
+			parsed.Properties = utils.MergeMaps(parsed.Properties, profile.Properties)
+		}
+		if len(profile.Dependencies.Dependency) == 0 {
 			continue
 		}
 		if index == nil {
