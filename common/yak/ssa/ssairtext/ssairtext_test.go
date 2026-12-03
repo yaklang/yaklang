@@ -88,6 +88,33 @@ entry_0:
 	}
 }
 
+func TestLoadWithReachingDefinitionTextRoundTrip(t *testing.T) {
+	const text = `sample <ptr64> (1) base
+ type: (ptr64) -> i32
+entry_0:
+	<ptr64> t2 = <ptr64> base fieldaddr <i64> 1
+	<i32> t3 = load <ptr64> t2 reaching <i32> 17
+	<i32> t4 = value-copy <i32> t3
+	ret <i32> t4`
+	p, err := Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := FormatProgram(p)
+	for _, want := range []string{" fieldaddr ", "= load ", " reaching <i32> 17", "= value-copy "} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("lost %q:\n%s", want, first)
+		}
+	}
+	q, err := Parse(first)
+	if err != nil {
+		t.Fatalf("parse formatted IR: %v\n%s", err, first)
+	}
+	if got := FormatProgram(q); got != first {
+		t.Fatalf("round trip changed instructions:\n%s\n%s", first, got)
+	}
+}
+
 // TestStoreWordInStringConstant checks that only a real store parses as one. A
 // string constant can contain the separator, and it must stay a constant.
 func TestStoreWordInStringConstant(t *testing.T) {

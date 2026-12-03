@@ -296,6 +296,9 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		// nothing to do
 	case *UnOp:
 		params["unop_op"] = ret.Op
+		if ret.Reaching > 0 {
+			params["unop_reaching"] = ret.Reaching
+		}
 		if ret.X > 0 {
 			params["unop_x"] = ret.X
 		}
@@ -445,6 +448,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 	case *UnOp:
 		ret.Op = UnaryOpcode(utils.MapGetString(params, "unop_op"))
 		ret.X = utils.MapGetInt64(params, "unop_x")
+		ret.Reaching = utils.MapGetInt64(params, "unop_reaching")
 	case *Undefined:
 		ret.Kind = UndefinedKind(utils.MapGetInt(params, "undefined_kind"))
 	case *ErrorHandler:

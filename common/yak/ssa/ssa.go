@@ -1244,6 +1244,8 @@ const (
 
 	// Return
 	UndefinedValueReturn
+	// UndefinedGlobalObject identifies the storage of a file-scope declaration.
+	UndefinedGlobalObject
 )
 
 type Undefined struct {
@@ -1290,6 +1292,9 @@ type UnOp struct {
 
 	Op UnaryOpcode
 	X  int64
+	// Reaching is the optional dataflow operand of a load. X is always its
+	// runtime address; execution must not substitute this static estimate.
+	Reaching int64
 }
 
 var (

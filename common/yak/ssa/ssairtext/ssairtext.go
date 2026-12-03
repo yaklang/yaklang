@@ -395,8 +395,8 @@ func (r *resolver) emitAssignment(line string) error {
 		return nil
 	case isBinOpLine(right):
 		return r.emitBinOp(name, declaredType, right)
-	case isMemoryReadLine(right):
-		return r.emitMemoryRead(name, declaredType, right)
+	case isMemoryUnary(right):
+		return r.emitMemoryUnary(name, declaredType, right)
 	case r.isStoreLine(right):
 		return r.emitStore(name, declaredType, right)
 	default:
@@ -416,7 +416,7 @@ func isBinOpLine(text string) bool {
 		return false
 	}
 	switch fields[2] {
-	case ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpDiv, ssa.OpMod,
+	case ssa.OpFieldAddr, ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpDiv, ssa.OpMod,
 		ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr,
 		ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpGt, ssa.OpLtEq, ssa.OpGtEq:
 		return true
@@ -439,27 +439,46 @@ func (r *resolver) emitBinOp(name, declaredType, text string) error {
 	if err != nil {
 		return err
 	}
-	value := r.builder.EmitBinOp(ssa.BinaryOpcode(op), left, right)
-	setValueType(value, declaredType)
+	var value ssa.Value
+	if op == ssa.OpFieldAddr {
+		value = r.builder.EmitFieldAddr(left, right, parseType(declaredType))
+	} else {
+		value = r.builder.EmitBinOp(ssa.BinaryOpcode(op), left, right)
+		setValueType(value, declaredType)
+	}
 	r.set(name, value)
 	return nil
 }
 
-// isMemoryReadLine reports whether the line reads memory. The mnemonic comes
-// first and the address operand follows it.
-func isMemoryReadLine(text string) bool {
-	return strings.HasPrefix(text, string(ssa.OpLoad)+" ") || strings.HasPrefix(text, string(ssa.OpSpill)+" ")
+func isMemoryUnary(text string) bool {
+	return strings.HasPrefix(text, ssa.OpLoad+" ") || strings.HasPrefix(text, ssa.OpSpill+" ") || strings.HasPrefix(text, ssa.OpValueCopy+" ")
 }
 
-// emitMemoryRead parses a load or spill line. The operand after the mnemonic is
-// the address the instruction reads.
-func (r *resolver) emitMemoryRead(name, declaredType, text string) error {
+// A load can carry an analysis operand after its address. A spill or
+// aggregate copy takes only the operand following the mnemonic.
+func (r *resolver) emitMemoryUnary(name, declaredType, text string) error {
 	op, rest, _ := strings.Cut(text, " ")
+	var reaching ssa.Value
+	if op == ssa.OpLoad {
+		if addr, def, ok := strings.Cut(rest, " reaching "); ok {
+			var err error
+			reaching, err = r.operand(def)
+			if err != nil {
+				return err
+			}
+			rest = addr
+		}
+	}
 	address, err := r.operand(rest)
 	if err != nil {
 		return err
 	}
-	value := r.builder.EmitUnOp(ssa.UnaryOpcode(op), address)
+	var value ssa.Value
+	if op == ssa.OpLoad {
+		value = r.builder.EmitLoad(address, reaching)
+	} else {
+		value = r.builder.EmitUnOp(ssa.UnaryOpcode(op), address)
+	}
 	setValueType(value, declaredType)
 	r.set(name, value)
 	return nil
@@ -492,7 +511,7 @@ func (r *resolver) emitStore(name, declaredType, text string) error {
 	if err != nil {
 		return err
 	}
-	value := r.builder.EmitBinOp(ssa.OpStore, address, stored)
+	value := r.builder.EmitStore(address, stored)
 	setValueType(value, declaredType)
 	r.set(name, value)
 	return nil
