@@ -21,6 +21,20 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
+// cleanupMCPTestClientHistory removes only the call-history rows written by a
+// named test client. Tests own the rows they create instead of relying on a
+// later cleanup pass over the whole profile database.
+func cleanupMCPTestClientHistory(t *testing.T, clientName string) {
+	t.Helper()
+	t.Cleanup(func() {
+		db := consts.GetGormProfileDatabase()
+		if db == nil || !db.HasTable(&schema.MCPToolCallHistory{}) {
+			return
+		}
+		require.NoError(t, db.Unscoped().Where("client_name = ?", clientName).Delete(&schema.MCPToolCallHistory{}).Error)
+	})
+}
+
 func TestGRPC_StartMcpServer_BasicFlow(t *testing.T) {
 	client, err := NewLocalClient()
 	require.NoError(t, err)
@@ -165,6 +179,7 @@ func TestGRPC_StartMcpServer_DefaultPort(t *testing.T) {
 
 func TestGRPC_StartMcpServer_WithAITool(t *testing.T) {
 	yakit.RequireIsolatedYakitHome(t)
+	cleanupMCPTestClientHistory(t, "test-mcp-aitool-client")
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
@@ -287,6 +302,7 @@ cli.String("url", cli.setRequired(true))
 
 func TestGRPC_StartMcpServer_ProjectDatabaseTools(t *testing.T) {
 	yakit.RequireIsolatedYakitHome(t)
+	cleanupMCPTestClientHistory(t, "test-mcp-project-database-client")
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
@@ -483,6 +499,7 @@ func TestGRPC_StartMcpServer_ProjectDatabaseTools(t *testing.T) {
 
 func TestGRPC_StartMcpServer_FollowsProjectSwitchFromDefault(t *testing.T) {
 	yakit.RequireIsolatedYakitHome(t)
+	cleanupMCPTestClientHistory(t, "test-mcp-project-follow-client")
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 

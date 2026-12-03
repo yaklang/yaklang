@@ -601,6 +601,9 @@ func TestReAct_ToolUse_WithNoToolsCache(t *testing.T) {
 
 	// 生成一个唯一的工具名（UUID）
 	toolName := "test_sleep_" + ksuid.New().String()
+	t.Cleanup(func() {
+		_ = consts.GetGormProfileDatabase().Unscoped().Where("name = ?", toolName).Delete(&schema.AIYakTool{}).Error
+	})
 
 	in := make(chan *ypb.AIInputEvent, 10)
 	out := make(chan *ypb.AIOutputEvent, 10)
@@ -816,12 +819,6 @@ LOOP2:
 
 	if !(secondTaskCompleted && toolReviewReleased && toolCallDone) {
 		t.Fatal("second task call")
-	}
-
-	// 清理：删除创建的工具
-	err = db.Where("name = ?", toolName).Delete(&schema.AIYakTool{}).Error
-	if err != nil {
-		t.Logf("Warning: failed to cleanup tool: %v", err)
 	}
 
 	fmt.Printf("\n✓ Test completed: WithNoToolsCache allows dynamic tool loading\n")

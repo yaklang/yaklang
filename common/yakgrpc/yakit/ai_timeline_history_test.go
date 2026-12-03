@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 const (
@@ -14,6 +15,37 @@ const (
 	sessionBTimelineMarker = "zzqbetatimelinemarker"
 	sessionCTimelineMarker = "zzqgamatimelinemarker"
 )
+
+// newAISessionCleanupTestDB builds a throw-away project database with every
+// session-scoped table DeleteAISession touches.
+func newAISessionCleanupTestDB() (*gorm.DB, error) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	if err != nil {
+		return nil, err
+	}
+	if err := db.AutoMigrate(
+		&schema.AISession{},
+		&schema.AISessionTaskInput{},
+		&schema.AIAgentRuntime{},
+		&schema.AiCheckpoint{},
+		&schema.AiOutputEvent{},
+		&schema.AiProcessAndAiEvent{},
+		&schema.AISessionPlanAndExec{},
+		&schema.AITrajectory{},
+		&schema.AITimelineHistory{},
+	).Error; err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func countAITimelineHistories(t *testing.T, db *gorm.DB, sessionID string) int64 {
+	t.Helper()
+	var count int64
+	require.NoError(t, db.Model(&schema.AITimelineHistory{}).Where("session_id = ?", sessionID).Count(&count).Error)
+	return count
+}
 
 // countAITimelineHistoryFTSHits queries the FTS index directly. External-content
 // FTS rows are invisible to searches once their base row is gone, so a plain
