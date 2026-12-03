@@ -1919,7 +1919,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 			yakit.SaveWebFuzzerResponseEx(int(task.ID), rsp.HiddenIndex, rsp)
 			// 流式响应的最终包默认不发，避免整段替换已增量渲染的正文。
 			// 超大标记和落盘路径只在这包上，不发则 Web Fuzzer 没有「完整响应」。
-			if rsp.IsTooLargeResponse {
+			if skipSendForSSEFinal && rsp.IsTooLargeResponse {
 				skipSendForSSEFinal = false
 				rsp.RandomChunkedData = nil
 			}
