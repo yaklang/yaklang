@@ -567,6 +567,7 @@ LOOP:
 }
 
 func TestReAct_ToolUse_WithNoToolsCache(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	// 注册 YakScript 工具转换函数（模拟 yak 包的 init 函数）
 	yakscripttools.RegisterYakScriptAiToolsCovertHandle(func(aitools []*schema.AIYakTool) []*aitool.Tool {
 		tools := []*aitool.Tool{}
@@ -827,6 +828,7 @@ LOOP2:
 }
 
 func TestReAct_ToolUse_WithToolCallResult(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	in := make(chan *ypb.AIInputEvent, 10)
 	out := make(chan *ypb.AIOutputEvent, 10)
 

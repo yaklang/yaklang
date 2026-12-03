@@ -47,3 +47,12 @@ func GuardConfigurationForTest(t configtest.TestingT) {
 		SetGlobalHotPatchRuntimeCache(hotPatch, hotPatchCode)
 	})
 }
+
+// RequireIsolatedYakitHome is the light-weight guard for tests that write AI
+// profile data (tools, forges, MCP history, stats). It skips unless the test
+// process owns a private Yakit home, so fixtures can never be persisted into
+// the developer's real "~/yakit-projects" databases.
+func RequireIsolatedYakitHome(t configtest.TestingT) {
+	t.Helper()
+	configtest.RequireHome(t)
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/yakitenv"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/yaklang/gorm"
@@ -403,6 +404,43 @@ func initializeYakitDirectories() {
 	log.Debug("yakit directories initialized")
 }
 
+// pathWithinDir reports whether path lives inside dir. It does not resolve
+// symlinks, because database files may not exist yet.
+func pathWithinDir(dir, path string) bool {
+	dir, path = strings.TrimSpace(dir), strings.TrimSpace(path)
+	if dir == "" || path == "" {
+		return false
+	}
+	absDir, errDir := filepath.Abs(dir)
+	absPath, errPath := filepath.Abs(path)
+	if errDir != nil || errPath != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absDir, absPath)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// testDatabaseIsolationError refuses to open the developer's real Yakit
+// databases from a test binary. Production behaviour is unchanged; the check
+// only exists so a regression in test isolation fails loudly instead of
+// silently polluting "~/yakit-projects".
+func testDatabaseIsolationError(label, path string) error {
+	if !yakitenv.InTest() {
+		return nil
+	}
+	realHome := yakitenv.DefaultHome()
+	if realHome == "" || !pathWithinDir(realHome, path) {
+		return nil
+	}
+	return utils.Errorf(
+		"refusing to open the real Yakit %s database from a test process: %s (set YAKIT_HOME to a temporary directory)",
+		label, path,
+	)
+}
+
 func initYakitDatabase() error {
 	initYakitDatabaseOnce.Do(func() {
 		initYakitDatabaseRetError = nil
@@ -413,6 +451,15 @@ func initYakitDatabase() error {
 			projectDatabaseName = GetDefaultYakitProjectDatabase(baseDir)
 			profileDatabaseName = GetDefaultYakitPluginDatabase(baseDir)
 		)
+
+		// A test process must never fall back to the developer's real databases.
+		// Fail before any file is created or migrated.
+		if err := testDatabaseIsolationError("profile", profileDatabaseName); err != nil {
+			panic(err)
+		}
+		if err := testDatabaseIsolationError("project", projectDatabaseName); err != nil {
+			panic(err)
+		}
 
 		/* 先创建插件数据库 */
 		if profileDatabase == nil {

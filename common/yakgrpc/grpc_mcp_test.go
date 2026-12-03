@@ -164,6 +164,7 @@ func TestGRPC_StartMcpServer_DefaultPort(t *testing.T) {
 }
 
 func TestGRPC_StartMcpServer_WithAITool(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
@@ -285,6 +286,7 @@ cli.String("url", cli.setRequired(true))
 }
 
 func TestGRPC_StartMcpServer_ProjectDatabaseTools(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
@@ -480,6 +482,7 @@ func TestGRPC_StartMcpServer_ProjectDatabaseTools(t *testing.T) {
 }
 
 func TestGRPC_StartMcpServer_FollowsProjectSwitchFromDefault(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
