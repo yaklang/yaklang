@@ -19,10 +19,6 @@ func setMemberCallRelationship(obj, key, member Value) {
 	}
 	obj.AddMember(key, member)
 	AddObjectKeyPair(member, obj, key)
-	recordMemberAlias(obj, key, member)
-	if prog := obj.GetProgram(); prog != nil {
-		syncObjectLayout(prog, obj)
-	}
 	if user, ok := obj.(User); ok {
 		key.AddUser(user)
 	}

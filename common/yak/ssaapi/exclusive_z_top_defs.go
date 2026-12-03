@@ -1113,13 +1113,35 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 	case *ssa.UnOp:
 		// A load's address identifies a place, not the value read from it.
 		id := inst.X
-		if inst.Op == ssa.OpLoad && inst.Reaching > 0 {
-			id = inst.Reaching
+		var memoryDefs Values
+		if inst.Op == ssa.OpLoad {
+			if inst.Reaching > 0 {
+				id = inst.Reaching
+			}
+			if actx.config != nil && actx.config.memoryAlias {
+				if prog := i.getValue().GetProgram(); prog != nil {
+					addresses := append([]int64{inst.X}, ssa.MemAliasSiblings(prog, inst.X)...)
+					for _, addressID := range addresses {
+						for _, storedID := range ssa.MemIndirectStoreSources(prog, addressID) {
+							stored, ok := actx.getResolvedValue(inst, storedID)
+							if !ok || utils.IsNil(stored) {
+								continue
+							}
+							if storedValue := i.NewValue(stored); storedValue != nil {
+								memoryDefs = append(memoryDefs, storedValue.getTopDefs(actx, opt...)...)
+							}
+						}
+					}
+				}
+			}
 		}
 		if x, ok := actx.getResolvedValue(inst, id); ok && x != nil {
 			if xVal := i.NewValue(x); xVal != nil {
-				return xVal.getTopDefs(actx, opt...)
+				return append(xVal.getTopDefs(actx, opt...), memoryDefs...)
 			}
+		}
+		if len(memoryDefs) > 0 {
+			return memoryDefs
 		}
 		return Values{i}
 	case *ssa.Next:
@@ -1135,6 +1157,25 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 	}
 	// if if/loop/... control instruction, this innerValue is nil
 	if i.getValue() != nil {
+		if actx.config != nil && actx.config.memoryAlias {
+			if raw := i.getValue(); !utils.IsNil(raw) {
+				if prog := raw.GetProgram(); prog != nil {
+					var extra Values
+					for _, sibling := range ssa.MemAliasSiblings(prog, raw.GetId()) {
+						resolved, ok := actx.getResolvedValue(raw, sibling)
+						if !ok || utils.IsNil(resolved) {
+							continue
+						}
+						if siblingValue := i.NewValue(resolved); siblingValue != nil {
+							extra = append(extra, siblingValue.getTopDefs(actx, opt...)...)
+						}
+					}
+					if len(extra) > 0 {
+						return append(result, extra...)
+					}
+				}
+			}
+		}
 		return getMemberCall(i, i.getValue(), actx)
 	} else {
 		return Values{i}

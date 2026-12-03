@@ -60,9 +60,6 @@ func NewProgramFromDB(p *ssadb.IrProgram) *Program {
 			}
 		}
 	}
-	if err := prog.RestoreMemoryFacts([]byte(p.MemoryFacts), []byte(p.AliasFacts)); err != nil {
-		log.Errorf("program memory facts restore failed: name=%s err=%v", p.ProgramName, err)
-	}
 	// TODO: handler up and down stream
 	return prog
 }
@@ -131,16 +128,6 @@ func (prog *Program) UpdateToDatabaseWithWG(wg *sync.WaitGroup) {
 	}
 	if build != nil && ir.ID == 0 {
 		return
-	}
-	// Facts are application-scoped. Subprograms share the application store,
-	// so only the application (or a standalone library) writes the snapshot.
-	if prog.Application == nil || prog.Application == prog {
-		if memoryJSON, aliasJSON, err := prog.ExportMemoryFacts(); err == nil {
-			ir.MemoryFacts = string(memoryJSON)
-			ir.AliasFacts = string(aliasJSON)
-		} else {
-			log.Errorf("program memory facts export failed: name=%s err=%v", prog.Name, err)
-		}
 	}
 	if err := ssadb.UpdateProgramWithError(ir); err != nil {
 		log.Errorf("program metadata update failed: id=%d name=%s kind=%s err=%v", ir.ID, ir.ProgramName, ir.ProgramKind, err)

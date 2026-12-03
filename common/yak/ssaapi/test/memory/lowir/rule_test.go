@@ -18,6 +18,7 @@ import (
 )
 
 const lowirMemoryRule = `*<memLeak()> as $hit`
+const lowirOOBRule = `*<oob()> as $hit`
 
 func loadLowIR(t *testing.T, name string) *ssaapi.Program {
 	t.Helper()
@@ -48,4 +49,16 @@ func TestLowIRMemoryRule(t *testing.T) {
 	result, err = normalProgram.SyntaxFlowWithError(lowirMemoryRule)
 	require.NoError(t, err)
 	require.Zero(t, result.GetValues("hit").Len(), "normal-heap-leak must be clean")
+}
+
+func TestLowIROOBRule(t *testing.T) {
+	errorProgram := loadLowIR(t, "error-array-oob-read.lowir")
+	result, err := errorProgram.SyntaxFlowWithError(lowirOOBRule)
+	require.NoError(t, err)
+	require.Positive(t, result.GetValues("hit").Len(), "error-array-oob-read must be reported")
+
+	normalProgram := loadLowIR(t, "normal-array-oob.lowir")
+	result, err = normalProgram.SyntaxFlowWithError(lowirOOBRule)
+	require.NoError(t, err)
+	require.Zero(t, result.GetValues("hit").Len(), "normal-array-oob must be clean")
 }

@@ -280,6 +280,15 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				})
 				if len(args) > 0 {
 					rightv.SetType(args[0].GetType())
+					count := int64(-1)
+					var sizeExpr ssa.Value
+					if len(args) > 1 {
+						sizeExpr = args[1]
+						if n, ok := ssa.EvalConstIntValue(args[1]); ok && n >= 0 {
+							count = n
+						}
+					}
+					ssa.MarkAggregateCapacity(rightv, count, sizeExpr)
 				}
 				return rightv, nil
 			}

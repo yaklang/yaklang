@@ -4,7 +4,7 @@ import (
 	"sort"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // ObjectState is the lifetime state of a heap object on a CFG path.
@@ -18,22 +18,30 @@ const (
 // registry is a read-only view over the memory facts maintained by the SSA
 // builder. Lifetime analyses no longer own alloc/free/deref state.
 type registry struct {
-	store *memory.Store
+	store *ssa.MemFactStore
 }
 
 func (r *registry) derefPtr(siteID int64) (int64, bool) {
 	if r == nil || r.store == nil || siteID <= 0 {
 		return 0, false
 	}
-	return r.store.DerefPtr(siteID)
+	for _, op := range r.store.OpsBySite(siteID) {
+		if op == nil {
+			continue
+		}
+		if ssadb.MemOpKind(op.OpKind) == ssadb.MemOpDeref && op.TargetID > 0 {
+			return op.TargetID, true
+		}
+	}
+	return 0, false
 }
 
 func (r *registry) isAlloc(id int64) bool {
 	if r == nil || r.store == nil || id <= 0 {
 		return false
 	}
-	_, ok := r.store.AllocObject(id)
-	return ok
+	obj, ok := r.store.GetObject(id)
+	return ok && obj != nil && ssadb.MemObjectKind(obj.Kind) == ssadb.MemObjectHeap
 }
 
 // IsAlloc reports whether value id is a registered heap allocation.
@@ -41,7 +49,7 @@ func IsAlloc(prog *ssa.Program, id int64) bool {
 	if prog == nil {
 		return false
 	}
-	return (&registry{store: prog.Memory()}).isAlloc(id)
+	return (&registry{store: prog.MemFacts()}).isAlloc(id)
 }
 
 func (r *registry) snapshotAlloc() map[int64]struct{} {
@@ -49,8 +57,10 @@ func (r *registry) snapshotAlloc() map[int64]struct{} {
 	if r == nil || r.store == nil {
 		return out
 	}
-	for _, id := range r.store.AllocIDs() {
-		out[id] = struct{}{}
+	for _, obj := range r.store.ObjectsByKind(ssadb.MemObjectHeap) {
+		if obj != nil && obj.ObjectID > 0 {
+			out[obj.ObjectID] = struct{}{}
+		}
 	}
 	return out
 }
@@ -60,8 +70,11 @@ func (r *registry) snapshotKills() map[int64][]int64 {
 	if r == nil || r.store == nil {
 		return out
 	}
-	for _, id := range r.store.FreeCallIDs() {
-		out[id] = r.store.FreeArgs(id)
+	for _, op := range r.store.OpsByKinds(ssadb.MemOpFree, ssadb.MemOpRealloc, ssadb.MemOpMove) {
+		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 {
+			continue
+		}
+		out[op.SiteID] = append(out[op.SiteID], op.TargetID)
 	}
 	return out
 }
@@ -71,19 +84,30 @@ func (r *registry) snapshotDerefs() map[int64]int64 {
 	if r == nil || r.store == nil {
 		return out
 	}
-	for _, id := range r.store.DerefSiteIDs() {
-		if ptr, ok := r.store.DerefPtr(id); ok {
-			out[id] = ptr
+	for _, op := range r.store.OpsByKinds(ssadb.MemOpDeref) {
+		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 {
+			continue
 		}
+		out[op.SiteID] = op.TargetID
 	}
 	return out
 }
 
 func (r *registry) killArgs(callID int64) []int64 {
-	if r == nil || r.store == nil {
+	if r == nil || r.store == nil || callID <= 0 {
 		return nil
 	}
-	return r.store.FreeArgs(callID)
+	var out []int64
+	for _, op := range r.store.OpsBySite(callID) {
+		if op == nil || op.TargetID <= 0 {
+			continue
+		}
+		switch ssadb.MemOpKind(op.OpKind) {
+		case ssadb.MemOpFree, ssadb.MemOpRealloc, ssadb.MemOpMove:
+			out = append(out, op.TargetID)
+		}
+	}
+	return out
 }
 
 func resolveProgValue(prog *ssa.Program, id int64) ssa.Value {
@@ -120,7 +144,7 @@ func ListHeapAllocs(prog *ssa.Program) []ssa.Value {
 		seen[id] = struct{}{}
 		out = append(out, v)
 	}
-	r := &registry{store: prog.Memory()}
+	r := &registry{store: prog.MemFacts()}
 	for id := range r.snapshotAlloc() {
 		add(resolveProgValue(prog, id))
 	}
@@ -165,7 +189,7 @@ func ListFreeCalls(prog *ssa.Program) []ssa.Value {
 		seen[v.GetId()] = struct{}{}
 		out = append(out, v)
 	}
-	r := &registry{store: prog.Memory()}
+	r := &registry{store: prog.MemFacts()}
 	for id := range r.snapshotKills() {
 		add(resolveProgValue(prog, id))
 	}
@@ -201,7 +225,7 @@ func ListDerefSites(prog *ssa.Program) []ssa.Value {
 	if prog == nil {
 		return nil
 	}
-	r := &registry{store: prog.Memory()}
+	r := &registry{store: prog.MemFacts()}
 	var out []ssa.Value
 	seen := make(map[int64]struct{})
 	for siteID := range r.snapshotDerefs() {
@@ -235,7 +259,7 @@ func ListFreeCallsRelated(prog *ssa.Program, seeds []ssa.Value) []ssa.Value {
 	if len(seedIDs) == 0 {
 		return nil
 	}
-	r := &registry{store: prog.Memory()}
+	r := &registry{store: prog.MemFacts()}
 	var out []ssa.Value
 	for _, c := range ListFreeCalls(prog) {
 		if c == nil {
@@ -272,7 +296,7 @@ func ListDerefSitesRelated(prog *ssa.Program, seeds []ssa.Value) []ssa.Value {
 	if len(seedIDs) == 0 {
 		return nil
 	}
-	r := &registry{store: prog.Memory()}
+	r := &registry{store: prog.MemFacts()}
 	var out []ssa.Value
 	for _, site := range ListDerefSites(prog) {
 		if site == nil {

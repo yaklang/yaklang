@@ -11,17 +11,24 @@
 
 事实在 SSA 构造时写入，不做事后扫描。前端标注源语言的操作，例如 `ssa.MarkHeapAlloc`、`ssa.MarkFree`、`ssa.MarkDeref`，但不运行生命周期分析。C 前端还把实际的内存操作放入基本块。
 
+> **实现现状（2026-12-03 重构）**：`common/yak/ssa/memory` 与
+> `common/yak/ssa/alias` 已删除。内存事实统一写入 `Program.MemFacts()`
+> 管理的三张关系表 `ir_mem_objects_v1`、`ir_mem_ops_v1`、
+> `ir_alias_edges_v1`，类型字节布局随 `ir_types_v2` 持久化。本文下面
+> 关于进程内 `memory.Store` / `alias.Store` 与 `ir_programs` JSON 快照
+> 的章节保留为历史设计记录；查询接口以 `Program.MemFacts()` 和
+> `Program.ResolvePlaces()` 为准。
+
 ## 1. 包边界
 
 | 包 | 职责 | 允许导入 |
 | --- | --- | --- |
-| `common/yak/ssa/memory` | 对象、布局、Place、访问、分配/释放/解引用、引用边 | 标准库 |
-| `common/yak/ssa/alias` | 赋值、Phi、成员、偏移边；points-to 与别名结果 | `ssa/memory` |
-| `common/yak/ssa` | SSA 构造；emit 时写事实；暴露 `Program.Memory()` 和 `Program.Alias()` | 上面两个包 |
-| `common/yak/ssaapi/lifetime` | UAF、leak、double-free、NPD、未初始化读 | `ssa`、`ssa/memory`、`ssa/alias` |
+| `common/yak/ssa/ssadb` | 关系表定义、批量写入和按程序/函数/站点查询 | 标准库、gorm |
+| `common/yak/ssa` | SSA 构造；emit 时写事实；`MemFactStore` 双模缓存；`ResolvePlaces` | `ssa/ssadb` |
+| `common/yak/ssaapi/lifetime` | UAF、leak、double-free、NPD、未初始化读、越界读 | `ssa`、`ssa/ssadb` |
 | `common/yak/ssaapi` | SyntaxFlow 原生查询；把事实转成查询结果 | 以上全部 |
 
-`memory` 和 `alias` 不导入 `ssa`。两包只接收 value ID、对象 ID、偏移和类型名，不持有 SSA 指针。`ssa` 不导入 `lifetime`。`lifetime` 不再拥有分配/释放注册表。
+`ssadb` 不导入 `ssa`：门槛表只接收 value ID、对象 ID、偏移和类型名。`ssa` 不导入 `lifetime`。`lifetime` 不再拥有分配/释放注册表，也不再使用进程级 `progStates sync.Map`。
 
 ## 2. 内存如何表示
 
@@ -429,14 +436,15 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ## 10. 已知缺口
 
-- 旧数据库没有 `memory_facts`/`alias_facts` 时只能恢复 `__HeapAlloc__` 前缀；新编译会保存完整快照。
-- JSON 快照随 `ir_programs` 行保存，超大程序会增加元数据行大小；后续可拆成独立事实表。
+- 旧数据库没有 `ir_mem_objects_v1` / `ir_mem_ops_v1` / `ir_alias_edges_v1`
+  时只能恢复 `__HeapAlloc__` 前缀；新编译会写入关系表。
+- 三张关系表按 `(program_name, ...)` 建复合索引；删除和增量替换程序时一并清理。
 - 字段偏移来自类型顺序或类成员顺序；二进制恢复的真实偏移尚未写入 `Layout`。
 - 跨过程摘要只覆盖直接参数存储；`memcpy`、间接参数和未知调用仍不定义目标。
 - C 标量局部变量仍由前端降为零值；只有成员初始化状态接入了 `uninitializedRead()`。
 - C 文件级对象有跨调用共享的运行时地址；`Reaching` 只提供当前作用域的估计，不是跨调用修改后的精确常量。
 - Rust 分配识别只检查调用末端名字；同名的 `new`、`from` 也会被标记。移动目前按释放旧值处理，不等于完整的借用或所有权分析。
-- 越界访问尚无完整的边界分析；Go 规则只验证下标常量保留。
+- 越界访问只处理编译期可确定的下标/偏移和已知容量；动态下标与未知容量不报告。
 - 数组元素宽度和真实索引尚未全部写入 Place；部分 LowIR 路径仍只有常量偏移。
 
 ## 11. 决策
@@ -450,7 +458,7 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ## 12. 后续工作
 
-1. 把 JSON 快照拆成按程序名索引的事实表，降低大程序元数据行大小。
+1. 对动态下标做区间/Guard 求值，扩大越界检查的覆盖。
 2. 扩展跨过程摘要到间接参数、返回值、`memcpy` 和未知调用。
 3. 从二进制恢复真实字段偏移和宽度，写入 `memory.Layout`。
 4. 扩展 C++/Rust 的字段、数组和所有权建模。

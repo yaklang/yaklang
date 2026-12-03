@@ -83,9 +83,10 @@ func (b *singleFileBuilder) visitLet(raw rustparser.ILetStatementContext) {
 	// free site so a later use of the old binding is visible as UAF; Copy
 	// scalars and non-heap values are left alone.
 	if isMove && value != nil && value.GetId() > 0 {
-		if _, ok := b.GetProgram().Memory().AllocObject(value.GetId()); ok {
+		if obj, ok := b.GetProgram().MemFacts().GetObject(value.GetId()); ok && obj != nil && obj.Kind == 1 /* MemObjectHeap */ {
 			move := b.EmitCall(b.NewCall(b.EmitUndefined("move"), []ssa.Value{value}))
-			ssa.MarkFree(move, value)
+			ssa.MarkMove(move, value)
+			value = move
 		}
 	}
 	b.AssignVariable(b.CreateLocalVariable(name), value)

@@ -5,7 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // A C lvalue has two coordinates: its evaluated address for execution, and
@@ -138,7 +138,7 @@ func (b *astbuilder) fileAddress(name string, typ ssa.Type) *fileObject {
 	address := b.EmitUndefined(name)
 	address.Kind = ssa.UndefinedGlobalObject
 	address.SetType(typ)
-	b.GetProgram().Memory().NewObject(address.GetId(), memory.ObjectGlobal, 0, typ.String())
+	ssa.MarkObjectFact(address, ssadb.MemObjectGlobal, -1, 0, ssadb.MemObjFlagZeroInit)
 	obj := &fileObject{address: address}
 	b.fileObjects[name] = obj
 	return obj
@@ -160,7 +160,7 @@ func (b *astbuilder) copyStruct(value ssa.Value) ssa.Value {
 		return nil
 	}
 	copy.SetType(value.GetType())
-	b.GetProgram().Memory().NewObject(copy.GetId(), memory.ObjectAggregate, 0, typ.String())
+	ssa.MarkObjectFact(copy, ssadb.MemObjectAggregate, -1, 0, 0)
 	b.snapshotMembers(copy, reachingObject(value), typ)
 	return copy
 }
@@ -184,14 +184,16 @@ func (b *astbuilder) snapshotMembers(dst, src ssa.Value, typ *ssa.ObjectType) {
 				// Bind the new child's owner and field in the caller scope.
 				// Nested parameter writeback must target this copy, not src.
 				b.AssignVariable(b.CreateMemberCallVariable(dst, pair.Key), child)
-				b.GetProgram().Alias().Assign(child.GetId(), addr.GetId())
+				ssa.RecordAliasAssign(child, addr, ssadb.AliasEdgeReference)
 				b.snapshotMembers(child, reachingObject(pair.Member), sub)
 				members[i].Member = child
 			}
 		}
-		mem := b.GetProgram().Memory()
-		if m, ok := mem.GetMember(src.GetId(), pair.Key.String()); ok {
-			mem.SetMember(dst.GetId(), m.Key, members[i].Member.GetId(), m.Field, m.Initialized, dst.GetId())
+		if prog := b.GetProgram(); prog != nil && !utils.IsNil(pair.Member) && !utils.IsNil(members[i].Member) {
+			if srcObj, ok := prog.MemFacts().GetObject(pair.Member.GetId()); ok && srcObj != nil &&
+				(srcObj.Flags&int64(ssadb.MemObjFlagExplicitUninit)) != 0 {
+				ssa.MarkUninitValue(members[i].Member)
+			}
 		}
 	}
 	ssa.SetMemberPairs(dst, members)

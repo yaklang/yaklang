@@ -132,6 +132,17 @@ func installDMIRIndexes(db *gorm.DB) error {
 		{irTypeUniqueIndex, TableIrTypes, "program_name,type_id", true},
 		{"idx_ir_indices_program_value", TableIrIndices, "program_name,value_id", false},
 		{"idx_ir_name_pool_program_name_name", TableIrNamePool, "program_name,name", false},
+		{uxIrMemObjectsProgObj, TableIrMemObjects, "program_name,object_id", true},
+		{idxIrMemObjectsKind, TableIrMemObjects, "program_name,kind", false},
+		{idxIrMemObjectsFunc, TableIrMemObjects, "program_name,func_id", false},
+		{uxIrMemOpsProgSiteOrd, TableIrMemOps, "program_name,site_id,op_kind,arg_ordinal", true},
+		{idxIrMemOpsKind, TableIrMemOps, "program_name,op_kind", false},
+		{idxIrMemOpsTarget, TableIrMemOps, "program_name,target_id", false},
+		{idxIrMemOpsFunc, TableIrMemOps, "program_name,func_id", false},
+		{uxIrAliasEdgesProgEdge, TableIrAliasEdges, "program_name,dst_id,src_id,edge_kind,const_offset", true},
+		{idxIrAliasEdgesDst, TableIrAliasEdges, "program_name,dst_id", false},
+		{idxIrAliasEdgesSrc, TableIrAliasEdges, "program_name,src_id", false},
+		{idxIrAliasEdgesFunc, TableIrAliasEdges, "program_name,func_id", false},
 	}
 	for _, spec := range irSearchIndexes() {
 		specs = append(specs, dmIndex{spec.Name, spec.Table, strings.Join(spec.Columns, ","), false})

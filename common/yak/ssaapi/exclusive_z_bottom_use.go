@@ -127,6 +127,37 @@ users:
 			vals = append(vals, ret...)
 		}
 	})
+	if actx.config != nil && actx.config.memoryAlias {
+		if raw := v.getValue(); !utils.IsNil(raw) {
+			if prog := raw.GetProgram(); prog != nil {
+				traceAliasValue := func(id int64) {
+					if id <= 0 || id == raw.GetId() {
+						return
+					}
+					resolved, ok := actx.getResolvedValue(raw, id)
+					if !ok || utils.IsNil(resolved) {
+						return
+					}
+					aliasValue := v.NewValue(resolved)
+					if aliasValue == nil {
+						return
+					}
+					if ret := aliasValue.getBottomUses(actx, opt...); len(ret) > 0 {
+						vals = append(vals, ret...)
+					}
+				}
+				for _, derived := range ssa.MemDerivedPointers(prog, raw.GetId()) {
+					traceAliasValue(derived)
+				}
+				for _, sibling := range ssa.MemAliasSiblings(prog, raw.GetId()) {
+					traceAliasValue(sibling)
+				}
+				for _, stored := range ssa.MemIndirectStoreSources(prog, raw.GetId()) {
+					traceAliasValue(stored)
+				}
+			}
+		}
+	}
 	if len(vals) == 0 {
 		return Values{v}
 	}

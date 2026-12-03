@@ -49,12 +49,6 @@ type IrProgram struct {
 	// program extra file: *.properties, *.xml, *.json, etc
 	ExtraFile StringMap `json:"extra_file" gorm:"type:text"`
 
-	// Memory facts and alias edges are process-local while compiling. Persist
-	// their JSON snapshots so a database-loaded program can answer points-to,
-	// member and lifetime queries without re-parsing every IR row.
-	MemoryFacts string `json:"memory_facts" gorm:"type:text"`
-	AliasFacts  string `json:"alias_facts" gorm:"type:text"`
-
 	// compile argument
 	ConfigInput  string `json:"config_input" gorm:"type:text"`
 	PeepholeSize int    `json:"peephole_size"`

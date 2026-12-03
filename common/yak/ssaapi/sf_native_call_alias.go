@@ -6,8 +6,6 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/alias"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 )
 
 // NativeCall_PointsTo returns may-points-to objects of the receiver pointers.
@@ -91,40 +89,42 @@ func nativeCallAliases(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeC
 	return finishLifetimeSFVM(results)
 }
 
-// aliasPointsTo resolves object IDs from the alias store. The alias store is
-// the single source of truth; no separate lifetime points-to state is read.
+// aliasPointsTo resolves object IDs from the relational memory facts.
 func aliasPointsTo(prog *Program, seeds []ssa.Value) []ssa.Value {
 	if prog == nil || prog.Program == nil {
 		return nil
 	}
-	objects := prog.Program.Memory()
-	aliases := prog.Program.Alias()
 	seen := make(map[int64]struct{})
 	out := make([]ssa.Value, 0, len(seeds))
+	addPlace := func(place ssa.ResolvedPlace) {
+		if place.ObjectID <= 0 {
+			return
+		}
+		if _, ok := seen[place.ObjectID]; ok {
+			return
+		}
+		inst, ok := prog.Program.GetInstructionById(place.ObjectID)
+		if !ok || inst == nil {
+			return
+		}
+		value, ok := inst.(ssa.Value)
+		if !ok || value == nil {
+			return
+		}
+		seen[place.ObjectID] = struct{}{}
+		out = append(out, value)
+	}
 	for _, seed := range seeds {
 		if seed == nil || seed.GetId() <= 0 {
 			continue
 		}
-		ids := aliases.PointsTo(objects, seed.GetId())
-		if pid := aliasParamObject(seed); pid > 0 {
-			for id := range aliases.PointsTo(objects, pid) {
-				ids[id] = struct{}{}
-			}
+		for _, place := range prog.Program.ResolvePlaces(seed.GetId()) {
+			addPlace(place)
 		}
-		for id := range ids {
-			if _, ok := seen[id]; ok {
-				continue
+		if pid := aliasParamObject(seed); pid > 0 {
+			for _, place := range prog.Program.ResolvePlaces(pid) {
+				addPlace(place)
 			}
-			inst, ok := prog.Program.GetInstructionById(id)
-			if !ok || inst == nil {
-				continue
-			}
-			value, ok := inst.(ssa.Value)
-			if !ok || value == nil {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, value)
 		}
 	}
 	return out
@@ -134,8 +134,6 @@ func aliasValuesOf(prog *Program, seeds, against []ssa.Value) []ssa.Value {
 	if prog == nil || prog.Program == nil {
 		return nil
 	}
-	objects := prog.Program.Memory()
-	aliases := prog.Program.Alias()
 	var out []ssa.Value
 	seen := make(map[int64]struct{})
 	for _, seed := range seeds {
@@ -145,12 +143,15 @@ func aliasValuesOf(prog *Program, seeds, against []ssa.Value) []ssa.Value {
 		if _, ok := seen[seed.GetId()]; ok {
 			continue
 		}
+		seedPlaces := prog.Program.ResolvePlaces(seed.GetId())
+		if len(seedPlaces) == 0 {
+			continue
+		}
 		for _, target := range against {
 			if target == nil || target.GetId() <= 0 {
 				continue
 			}
-			if aliases.MayAlias(objects, seed.GetId(), target.GetId()) ||
-				aliasObjectsOverlap(aliases, objects, seed, target) {
+			if placesAlias(seedPlaces, prog.Program.ResolvePlaces(target.GetId())) {
 				seen[seed.GetId()] = struct{}{}
 				out = append(out, seed)
 				break
@@ -160,10 +161,15 @@ func aliasValuesOf(prog *Program, seeds, against []ssa.Value) []ssa.Value {
 	return out
 }
 
-func aliasObjectsOverlap(aliases *alias.Store, objects *memory.Store, left, right ssa.Value) bool {
-	for id := range aliases.PointsTo(objects, left.GetId()) {
-		if _, ok := aliases.PointsTo(objects, right.GetId())[id]; ok {
-			return true
+// placesAlias reports whether two place sets share a root object. Byte
+// intervals distinguish sibling fields of a struct, while a union makes every
+// field start at offset 0.
+func placesAlias(left, right []ssa.ResolvedPlace) bool {
+	for _, l := range left {
+		for _, r := range right {
+			if l.ObjectID > 0 && l.ObjectID == r.ObjectID {
+				return true
+			}
 		}
 	}
 	return false

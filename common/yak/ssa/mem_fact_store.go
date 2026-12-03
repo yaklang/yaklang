@@ -1,0 +1,1055 @@
+package ssa
+
+import (
+	"sort"
+	"sync"
+
+	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+)
+
+const (
+	memReadObjCacheCap  = 4096
+	memReadEdgeCacheCap = 4096
+	memReadFuncCacheCap = 256
+)
+
+type memOpKey struct {
+	siteID     int64
+	opKind     int64
+	argOrdinal int64
+}
+
+type aliasEdgeKey struct {
+	dstID       int64
+	srcID       int64
+	edgeKind    int64
+	constOffset int64
+}
+
+// MemFactStore stores and queries relational memory objects, operations, and
+// supplementary alias edges across both in-memory and database-backed programs.
+type MemFactStore struct {
+	mu          sync.RWMutex
+	mode        ProgramCacheKind
+	programName string
+	db          *gorm.DB
+
+	// Resident rows in ProgramCacheMemory mode, or pending un-flushed rows in
+	// ProgramCacheDBWrite mode.
+	objects map[int64]*ssadb.IrMemObject
+	ops     map[memOpKey]*ssadb.IrMemOp
+	edges   map[aliasEdgeKey]*ssadb.IrAliasEdge
+
+	// Secondary indexes maintained only in ProgramCacheMemory mode for O(1) lookups.
+	memIndexDirty bool
+	opsBySite     map[int64][]*ssadb.IrMemOp
+	opsByTarget   map[int64][]*ssadb.IrMemOp
+	opsByFunc     map[int64][]*ssadb.IrMemOp
+	opsByKind     map[ssadb.MemOpKind][]*ssadb.IrMemOp
+	edgesByDst    map[int64][]*ssadb.IrAliasEdge
+	edgesBySrc    map[int64][]*ssadb.IrAliasEdge
+	edgesByFunc   map[int64][]*ssadb.IrAliasEdge
+
+	// Compile-local store log used by LowIR's memory folding and callee effect
+	// replay. It is not persisted: ordinary member access is served by SSA /
+	// Member-SSA, and the log only exists while a program is being converted.
+	stores       map[int64][]MemStoreRecord
+	storesByFunc map[int64][]MemStoreRecord
+	storesDirty  bool
+
+	// One analysis cache per fact store (application scoped), so lifetime
+	// queries do not pin programs in a process-global map.
+	analysisOnce  sync.Once
+	analysisState any
+
+	// Bounded read-through caches for ProgramCacheDBRead / post-flush reads.
+	readMu         sync.RWMutex
+	objReadCache   map[int64]*ssadb.IrMemObject
+	dstEdgeCache   map[int64][]*ssadb.IrAliasEdge
+	srcEdgeCache   map[int64][]*ssadb.IrAliasEdge
+	funcOpsCache   map[int64][]*ssadb.IrMemOp
+	funcEdgesCache map[int64][]*ssadb.IrAliasEdge
+}
+
+func newMemFactStore(mode ProgramCacheKind, programName string, db *gorm.DB) *MemFactStore {
+	if mode == 0 {
+		mode = ProgramCacheMemory
+	}
+	return &MemFactStore{
+		mode:         mode,
+		programName:  programName,
+		db:           db,
+		objects:      make(map[int64]*ssadb.IrMemObject),
+		ops:          make(map[memOpKey]*ssadb.IrMemOp),
+		edges:        make(map[aliasEdgeKey]*ssadb.IrAliasEdge),
+		stores:       make(map[int64][]MemStoreRecord),
+		storesByFunc: make(map[int64][]MemStoreRecord),
+	}
+}
+
+// MemFacts returns the relational memory fact store for prog (shared with its
+// owning Application when prog is a sub-package).
+func (p *Program) MemFacts() *MemFactStore {
+	if p == nil {
+		return nil
+	}
+	if app := p.Application; app != nil && app != p {
+		return app.MemFacts()
+	}
+	if p.Cache != nil && p.Cache.memFacts != nil {
+		return p.Cache.memFacts
+	}
+	p.memFactOnce.Do(func() {
+		p.fallbackMemFacts = newMemFactStore(ProgramCacheMemory, p.Name, nil)
+	})
+	return p.fallbackMemFacts
+}
+
+// GetAnalysisState lazily creates one analysis cache bound to this fact store.
+// Consumers keep the cache alive only as long as the Program and its
+// application cache live, so no process-global map pins programs after a scan.
+func (s *MemFactStore) GetAnalysisState(create func() any) any {
+	if s == nil || create == nil {
+		return nil
+	}
+	s.analysisOnce.Do(func() {
+		s.analysisState = create()
+	})
+	return s.analysisState
+}
+
+func (s *MemFactStore) rawDB() *gorm.DB {
+	if s != nil && s.db != nil {
+		return s.db
+	}
+	return ssadb.GetDB()
+}
+
+func (s *MemFactStore) invalidateReadCaches() {
+	s.readMu.Lock()
+	s.objReadCache = nil
+	s.dstEdgeCache = nil
+	s.srcEdgeCache = nil
+	s.funcOpsCache = nil
+	s.funcEdgesCache = nil
+	s.readMu.Unlock()
+}
+
+// TransitionToDBRead drops resident write buffers while keeping DB query access.
+func (s *MemFactStore) TransitionToDBRead() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.db != nil {
+		s.mode = ProgramCacheDBRead
+	}
+	s.objects = nil
+	s.ops = nil
+	s.edges = nil
+	s.opsBySite = nil
+	s.opsByTarget = nil
+	s.opsByFunc = nil
+	s.opsByKind = nil
+	s.edgesByDst = nil
+	s.edgesBySrc = nil
+	s.edgesByFunc = nil
+	s.memIndexDirty = false
+	s.mu.Unlock()
+	s.invalidateReadCaches()
+}
+
+// RecordObject inserts or merges one memory object fact.
+func (s *MemFactStore) RecordObject(row ssadb.IrMemObject) {
+	if s == nil || row.ObjectID <= 0 {
+		return
+	}
+	s.mu.Lock()
+	row.ProgramName = s.programName
+	if existing, ok := s.objects[row.ObjectID]; ok && existing != nil {
+		if existing.FuncID <= 0 && row.FuncID > 0 {
+			existing.FuncID = row.FuncID
+		}
+		if existing.Kind == int64(ssadb.MemObjectUnknown) && row.Kind != 0 {
+			existing.Kind = row.Kind
+		}
+		if ssadb.MemObjectKind(row.Kind) == ssadb.MemObjectHeap {
+			existing.Kind = row.Kind
+		}
+		if existing.ConstSize <= 0 && row.ConstSize > 0 {
+			existing.ConstSize = row.ConstSize
+		}
+		if existing.ElemSize <= 0 && row.ElemSize > 0 {
+			existing.ElemSize = row.ElemSize
+		}
+		if existing.SizeValueID <= 0 && row.SizeValueID > 0 {
+			existing.SizeValueID = row.SizeValueID
+		}
+		if existing.TypeID <= 0 && row.TypeID > 0 {
+			existing.TypeID = row.TypeID
+		}
+		existing.Flags |= row.Flags
+		s.mu.Unlock()
+		return
+	}
+	if s.objects == nil {
+		s.objects = make(map[int64]*ssadb.IrMemObject)
+	}
+	copied := row
+	s.objects[row.ObjectID] = &copied
+	s.mu.Unlock()
+}
+
+// AddObjectFlags merges flag bits onto an existing (or newly stubbed) object row.
+func (s *MemFactStore) AddObjectFlags(objectID int64, flags ssadb.MemObjectFlags) {
+	if s == nil || objectID <= 0 || flags == 0 {
+		return
+	}
+	s.mu.Lock()
+	if existing, ok := s.objects[objectID]; ok && existing != nil {
+		existing.Flags |= int64(flags)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+
+	// In DBWrite mode an object created in an earlier flushed batch may live in DB.
+	if s.mode != ProgramCacheMemory && s.programName != "" {
+		if persisted, ok := ssadb.QueryIrMemObjectByID(s.rawDB(), s.programName, objectID); ok && persisted != nil {
+			persisted.Flags |= int64(flags)
+			s.RecordObject(*persisted)
+			s.invalidateReadCaches()
+			return
+		}
+	}
+	s.RecordObject(ssadb.IrMemObject{
+		ObjectID:  objectID,
+		ConstSize: -1,
+		Flags:     int64(flags),
+	})
+}
+
+// RecordOp inserts or updates one memory operation fact.
+func (s *MemFactStore) RecordOp(row ssadb.IrMemOp) {
+	if s == nil || row.SiteID <= 0 || row.OpKind <= 0 {
+		return
+	}
+	row.ProgramName = s.programName
+	key := memOpKey{siteID: row.SiteID, opKind: row.OpKind, argOrdinal: row.ArgOrdinal}
+	s.mu.Lock()
+	if s.ops == nil {
+		s.ops = make(map[memOpKey]*ssadb.IrMemOp)
+	}
+	copied := row
+	s.ops[key] = &copied
+	if s.mode == ProgramCacheMemory {
+		s.memIndexDirty = true
+	}
+	s.mu.Unlock()
+}
+
+// RecordAliasEdge inserts or updates one supplementary alias edge.
+func (s *MemFactStore) RecordAliasEdge(row ssadb.IrAliasEdge) {
+	if s == nil || row.DstID <= 0 || row.SrcID <= 0 || row.DstID == row.SrcID || row.EdgeKind <= 0 {
+		return
+	}
+	row.ProgramName = s.programName
+	key := aliasEdgeKey{
+		dstID:       row.DstID,
+		srcID:       row.SrcID,
+		edgeKind:    row.EdgeKind,
+		constOffset: row.ConstOffset,
+	}
+	s.mu.Lock()
+	if s.edges == nil {
+		s.edges = make(map[aliasEdgeKey]*ssadb.IrAliasEdge)
+	}
+	copied := row
+	s.edges[key] = &copied
+	if s.mode == ProgramCacheMemory {
+		s.memIndexDirty = true
+	}
+	s.mu.Unlock()
+}
+
+// Flush persists all buffered rows in ProgramCacheDBWrite mode and clears the
+// in-memory write buffers so compile heap stays bounded.
+func (s *MemFactStore) Flush() error {
+	if s == nil || s.mode != ProgramCacheDBWrite || s.db == nil {
+		return nil
+	}
+	s.mu.Lock()
+	pendingObjs := s.objects
+	pendingOps := s.ops
+	pendingEdges := s.edges
+	if len(pendingObjs) == 0 && len(pendingOps) == 0 && len(pendingEdges) == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	s.objects = make(map[int64]*ssadb.IrMemObject)
+	s.ops = make(map[memOpKey]*ssadb.IrMemOp)
+	s.edges = make(map[aliasEdgeKey]*ssadb.IrAliasEdge)
+	s.mu.Unlock()
+
+	objSlice := make([]*ssadb.IrMemObject, 0, len(pendingObjs))
+	for _, row := range pendingObjs {
+		objSlice = append(objSlice, row)
+	}
+	opSlice := make([]*ssadb.IrMemOp, 0, len(pendingOps))
+	for _, row := range pendingOps {
+		opSlice = append(opSlice, row)
+	}
+	edgeSlice := make([]*ssadb.IrAliasEdge, 0, len(pendingEdges))
+	for _, row := range pendingEdges {
+		edgeSlice = append(edgeSlice, row)
+	}
+
+	err := utils.GormTransaction(s.db, func(tx *gorm.DB) error {
+		if err := ssadb.SaveIrMemObjectBatch(tx, objSlice); err != nil {
+			return err
+		}
+		if err := ssadb.SaveIrMemOpBatch(tx, opSlice); err != nil {
+			return err
+		}
+		if err := ssadb.SaveIrAliasEdgeBatch(tx, edgeSlice); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		// Restore rows so a subsequent retry does not drop facts.
+		s.mu.Lock()
+		for k, v := range pendingObjs {
+			if _, exists := s.objects[k]; !exists {
+				s.objects[k] = v
+			}
+		}
+		for k, v := range pendingOps {
+			if _, exists := s.ops[k]; !exists {
+				s.ops[k] = v
+			}
+		}
+		for k, v := range pendingEdges {
+			if _, exists := s.edges[k]; !exists {
+				s.edges[k] = v
+			}
+		}
+		s.mu.Unlock()
+		return err
+	}
+	s.invalidateReadCaches()
+	return nil
+}
+
+// ensureMemoryIndexesLocked rebuilds secondary lookup slices in ProgramCacheMemory mode.
+func (s *MemFactStore) ensureMemoryIndexesLocked() {
+	if !s.memIndexDirty {
+		return
+	}
+	s.opsBySite = make(map[int64][]*ssadb.IrMemOp)
+	s.opsByTarget = make(map[int64][]*ssadb.IrMemOp)
+	s.opsByFunc = make(map[int64][]*ssadb.IrMemOp)
+	s.opsByKind = make(map[ssadb.MemOpKind][]*ssadb.IrMemOp)
+
+	allOps := make([]*ssadb.IrMemOp, 0, len(s.ops))
+	for _, op := range s.ops {
+		allOps = append(allOps, op)
+	}
+	sort.Slice(allOps, func(i, j int) bool {
+		if allOps[i].SiteID != allOps[j].SiteID {
+			return allOps[i].SiteID < allOps[j].SiteID
+		}
+		if allOps[i].OpKind != allOps[j].OpKind {
+			return allOps[i].OpKind < allOps[j].OpKind
+		}
+		return allOps[i].ArgOrdinal < allOps[j].ArgOrdinal
+	})
+	for _, op := range allOps {
+		s.opsBySite[op.SiteID] = append(s.opsBySite[op.SiteID], op)
+		if op.TargetID > 0 {
+			s.opsByTarget[op.TargetID] = append(s.opsByTarget[op.TargetID], op)
+		}
+		if op.FuncID > 0 {
+			s.opsByFunc[op.FuncID] = append(s.opsByFunc[op.FuncID], op)
+		}
+		kind := ssadb.MemOpKind(op.OpKind)
+		s.opsByKind[kind] = append(s.opsByKind[kind], op)
+	}
+
+	s.edgesByDst = make(map[int64][]*ssadb.IrAliasEdge)
+	s.edgesBySrc = make(map[int64][]*ssadb.IrAliasEdge)
+	s.edgesByFunc = make(map[int64][]*ssadb.IrAliasEdge)
+	allEdges := make([]*ssadb.IrAliasEdge, 0, len(s.edges))
+	for _, edge := range s.edges {
+		allEdges = append(allEdges, edge)
+	}
+	sort.Slice(allEdges, func(i, j int) bool {
+		if allEdges[i].DstID != allEdges[j].DstID {
+			return allEdges[i].DstID < allEdges[j].DstID
+		}
+		if allEdges[i].SrcID != allEdges[j].SrcID {
+			return allEdges[i].SrcID < allEdges[j].SrcID
+		}
+		return allEdges[i].ConstOffset < allEdges[j].ConstOffset
+	})
+	for _, edge := range allEdges {
+		s.edgesByDst[edge.DstID] = append(s.edgesByDst[edge.DstID], edge)
+		s.edgesBySrc[edge.SrcID] = append(s.edgesBySrc[edge.SrcID], edge)
+		if edge.FuncID > 0 {
+			s.edgesByFunc[edge.FuncID] = append(s.edgesByFunc[edge.FuncID], edge)
+		}
+	}
+	s.memIndexDirty = false
+}
+
+// GetObject returns one memory object fact by objectID.
+func (s *MemFactStore) GetObject(objectID int64) (*ssadb.IrMemObject, bool) {
+	if s == nil || objectID <= 0 {
+		return nil, false
+	}
+	s.mu.RLock()
+	if row, ok := s.objects[objectID]; ok && row != nil {
+		copied := *row
+		s.mu.RUnlock()
+		return &copied, true
+	}
+	mode := s.mode
+	s.mu.RUnlock()
+
+	if mode == ProgramCacheMemory || s.programName == "" {
+		return nil, false
+	}
+
+	s.readMu.RLock()
+	if s.objReadCache != nil {
+		if cached, ok := s.objReadCache[objectID]; ok {
+			s.readMu.RUnlock()
+			if cached == nil {
+				return nil, false
+			}
+			copied := *cached
+			return &copied, true
+		}
+	}
+	s.readMu.RUnlock()
+
+	row, ok := ssadb.QueryIrMemObjectByID(s.rawDB(), s.programName, objectID)
+	s.readMu.Lock()
+	if s.objReadCache == nil || len(s.objReadCache) >= memReadObjCacheCap {
+		s.objReadCache = make(map[int64]*ssadb.IrMemObject, 64)
+	}
+	s.objReadCache[objectID] = row
+	s.readMu.Unlock()
+	if !ok || row == nil {
+		return nil, false
+	}
+	copied := *row
+	return &copied, true
+}
+
+// ObjectsByKind returns all memory objects of kind, sorted by ObjectID.
+func (s *MemFactStore) ObjectsByKind(kind ssadb.MemObjectKind) []*ssadb.IrMemObject {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	mode := s.mode
+	var local []*ssadb.IrMemObject
+	for _, obj := range s.objects {
+		if obj != nil && ssadb.MemObjectKind(obj.Kind) == kind {
+			copied := *obj
+			local = append(local, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	if mode == ProgramCacheMemory || s.programName == "" {
+		sort.Slice(local, func(i, j int) bool { return local[i].ObjectID < local[j].ObjectID })
+		return local
+	}
+	dbRows := ssadb.QueryIrMemObjectsByKind(s.rawDB(), s.programName, kind)
+	if len(local) == 0 {
+		return dbRows
+	}
+	merged := make(map[int64]*ssadb.IrMemObject, len(dbRows)+len(local))
+	for _, r := range dbRows {
+		merged[r.ObjectID] = r
+	}
+	for _, r := range local {
+		merged[r.ObjectID] = r
+	}
+	out := make([]*ssadb.IrMemObject, 0, len(merged))
+	for _, r := range merged {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ObjectID < out[j].ObjectID })
+	return out
+}
+
+// ObjectsByFunc returns all memory objects belonging to funcID.
+func (s *MemFactStore) ObjectsByFunc(funcID int64) []*ssadb.IrMemObject {
+	if s == nil || funcID <= 0 {
+		return nil
+	}
+	s.mu.RLock()
+	mode := s.mode
+	var local []*ssadb.IrMemObject
+	for _, obj := range s.objects {
+		if obj != nil && obj.FuncID == funcID {
+			copied := *obj
+			local = append(local, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	if mode == ProgramCacheMemory || s.programName == "" {
+		sort.Slice(local, func(i, j int) bool { return local[i].ObjectID < local[j].ObjectID })
+		return local
+	}
+	dbRows := ssadb.QueryIrMemObjectsByFunc(s.rawDB(), s.programName, funcID)
+	if len(local) == 0 {
+		return dbRows
+	}
+	merged := make(map[int64]*ssadb.IrMemObject, len(dbRows)+len(local))
+	for _, r := range dbRows {
+		merged[r.ObjectID] = r
+	}
+	for _, r := range local {
+		merged[r.ObjectID] = r
+	}
+	out := make([]*ssadb.IrMemObject, 0, len(merged))
+	for _, r := range merged {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ObjectID < out[j].ObjectID })
+	return out
+}
+
+// OpsByKinds returns all memory operations matching any of kinds.
+func (s *MemFactStore) OpsByKinds(kinds ...ssadb.MemOpKind) []*ssadb.IrMemOp {
+	if s == nil || len(kinds) == 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		var out []*ssadb.IrMemOp
+		for _, kind := range kinds {
+			for _, op := range s.opsByKind[kind] {
+				copied := *op
+				out = append(out, &copied)
+			}
+		}
+		s.mu.Unlock()
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].SiteID != out[j].SiteID {
+				return out[i].SiteID < out[j].SiteID
+			}
+			return out[i].ArgOrdinal < out[j].ArgOrdinal
+		})
+		return out
+	}
+
+	kindSet := make(map[ssadb.MemOpKind]struct{}, len(kinds))
+	for _, k := range kinds {
+		kindSet[k] = struct{}{}
+	}
+	s.mu.RLock()
+	var local []*ssadb.IrMemOp
+	for _, op := range s.ops {
+		if _, ok := kindSet[ssadb.MemOpKind(op.OpKind)]; ok {
+			copied := *op
+			local = append(local, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	dbRows := ssadb.QueryIrMemOpsByKinds(s.rawDB(), s.programName, kinds...)
+	if len(local) == 0 {
+		return dbRows
+	}
+	merged := make(map[memOpKey]*ssadb.IrMemOp, len(dbRows)+len(local))
+	for _, r := range dbRows {
+		merged[memOpKey{r.SiteID, r.OpKind, r.ArgOrdinal}] = r
+	}
+	for _, r := range local {
+		merged[memOpKey{r.SiteID, r.OpKind, r.ArgOrdinal}] = r
+	}
+	out := make([]*ssadb.IrMemOp, 0, len(merged))
+	for _, r := range merged {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SiteID != out[j].SiteID {
+			return out[i].SiteID < out[j].SiteID
+		}
+		return out[i].ArgOrdinal < out[j].ArgOrdinal
+	})
+	return out
+}
+
+// OpsByFunc returns all memory operations in funcID, ordered by block/inst_order.
+func (s *MemFactStore) OpsByFunc(funcID int64) []*ssadb.IrMemOp {
+	if s == nil || funcID <= 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		src := s.opsByFunc[funcID]
+		out := make([]*ssadb.IrMemOp, len(src))
+		for i, op := range src {
+			copied := *op
+			out[i] = &copied
+		}
+		s.mu.Unlock()
+		return out
+	}
+
+	s.readMu.RLock()
+	if s.funcOpsCache != nil {
+		if cached, ok := s.funcOpsCache[funcID]; ok {
+			s.readMu.RUnlock()
+			return cached
+		}
+	}
+	s.readMu.RUnlock()
+
+	dbRows := ssadb.QueryIrMemOpsByFunc(s.rawDB(), s.programName, funcID)
+	s.mu.RLock()
+	for _, op := range s.ops {
+		if op.FuncID == funcID {
+			copied := *op
+			dbRows = append(dbRows, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	s.readMu.Lock()
+	if s.funcOpsCache == nil || len(s.funcOpsCache) >= memReadFuncCacheCap {
+		s.funcOpsCache = make(map[int64][]*ssadb.IrMemOp, 32)
+	}
+	s.funcOpsCache[funcID] = dbRows
+	s.readMu.Unlock()
+	return dbRows
+}
+
+// OpsByTarget returns all memory operations acting on targetID.
+func (s *MemFactStore) OpsByTarget(targetID int64) []*ssadb.IrMemOp {
+	if s == nil || targetID <= 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		src := s.opsByTarget[targetID]
+		out := make([]*ssadb.IrMemOp, len(src))
+		for i, op := range src {
+			copied := *op
+			out[i] = &copied
+		}
+		s.mu.Unlock()
+		return out
+	}
+	dbRows := ssadb.QueryIrMemOpsByTarget(s.rawDB(), s.programName, targetID)
+	s.mu.RLock()
+	for _, op := range s.ops {
+		if op.TargetID == targetID {
+			copied := *op
+			dbRows = append(dbRows, &copied)
+		}
+	}
+	s.mu.RUnlock()
+	return dbRows
+}
+
+// OpsBySite returns all memory operations recorded at siteID.
+func (s *MemFactStore) OpsBySite(siteID int64) []*ssadb.IrMemOp {
+	if s == nil || siteID <= 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		src := s.opsBySite[siteID]
+		out := make([]*ssadb.IrMemOp, len(src))
+		for i, op := range src {
+			copied := *op
+			out[i] = &copied
+		}
+		s.mu.Unlock()
+		return out
+	}
+	dbRows := ssadb.QueryIrMemOpsBySite(s.rawDB(), s.programName, siteID)
+	s.mu.RLock()
+	for _, op := range s.ops {
+		if op.SiteID == siteID {
+			copied := *op
+			dbRows = append(dbRows, &copied)
+		}
+	}
+	s.mu.RUnlock()
+	return dbRows
+}
+
+// AliasEdgesByDst returns supplementary alias edges defining dstID.
+func (s *MemFactStore) AliasEdgesByDst(dstID int64) []*ssadb.IrAliasEdge {
+	if s == nil || dstID <= 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		src := s.edgesByDst[dstID]
+		out := make([]*ssadb.IrAliasEdge, len(src))
+		for i, e := range src {
+			copied := *e
+			out[i] = &copied
+		}
+		s.mu.Unlock()
+		return out
+	}
+
+	s.readMu.RLock()
+	if s.dstEdgeCache != nil {
+		if cached, ok := s.dstEdgeCache[dstID]; ok {
+			s.readMu.RUnlock()
+			return cached
+		}
+	}
+	s.readMu.RUnlock()
+
+	dbRows := ssadb.QueryIrAliasEdgesByDst(s.rawDB(), s.programName, dstID)
+	s.mu.RLock()
+	for _, e := range s.edges {
+		if e.DstID == dstID {
+			copied := *e
+			dbRows = append(dbRows, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	s.readMu.Lock()
+	if s.dstEdgeCache == nil || len(s.dstEdgeCache) >= memReadEdgeCacheCap {
+		s.dstEdgeCache = make(map[int64][]*ssadb.IrAliasEdge, 64)
+	}
+	s.dstEdgeCache[dstID] = dbRows
+	s.readMu.Unlock()
+	return dbRows
+}
+
+// AliasEdgesBySrc returns supplementary alias edges derived from srcID.
+func (s *MemFactStore) AliasEdgesBySrc(srcID int64) []*ssadb.IrAliasEdge {
+	if s == nil || srcID <= 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		src := s.edgesBySrc[srcID]
+		out := make([]*ssadb.IrAliasEdge, len(src))
+		for i, e := range src {
+			copied := *e
+			out[i] = &copied
+		}
+		s.mu.Unlock()
+		return out
+	}
+
+	s.readMu.RLock()
+	if s.srcEdgeCache != nil {
+		if cached, ok := s.srcEdgeCache[srcID]; ok {
+			s.readMu.RUnlock()
+			return cached
+		}
+	}
+	s.readMu.RUnlock()
+
+	dbRows := ssadb.QueryIrAliasEdgesBySrc(s.rawDB(), s.programName, srcID)
+	s.mu.RLock()
+	for _, e := range s.edges {
+		if e.SrcID == srcID {
+			copied := *e
+			dbRows = append(dbRows, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	s.readMu.Lock()
+	if s.srcEdgeCache == nil || len(s.srcEdgeCache) >= memReadEdgeCacheCap {
+		s.srcEdgeCache = make(map[int64][]*ssadb.IrAliasEdge, 64)
+	}
+	s.srcEdgeCache[srcID] = dbRows
+	s.readMu.Unlock()
+	return dbRows
+}
+
+// AliasEdgesByFunc returns supplementary alias edges recorded in funcID.
+func (s *MemFactStore) AliasEdgesByFunc(funcID int64) []*ssadb.IrAliasEdge {
+	if s == nil || funcID <= 0 {
+		return nil
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		src := s.edgesByFunc[funcID]
+		out := make([]*ssadb.IrAliasEdge, len(src))
+		for i, e := range src {
+			copied := *e
+			out[i] = &copied
+		}
+		s.mu.Unlock()
+		return out
+	}
+
+	s.readMu.RLock()
+	if s.funcEdgesCache != nil {
+		if cached, ok := s.funcEdgesCache[funcID]; ok {
+			s.readMu.RUnlock()
+			return cached
+		}
+	}
+	s.readMu.RUnlock()
+
+	dbRows := ssadb.QueryIrAliasEdgesByFunc(s.rawDB(), s.programName, funcID)
+	s.mu.RLock()
+	for _, e := range s.edges {
+		if e.FuncID == funcID {
+			copied := *e
+			dbRows = append(dbRows, &copied)
+		}
+	}
+	s.mu.RUnlock()
+
+	s.readMu.Lock()
+	if s.funcEdgesCache == nil || len(s.funcEdgesCache) >= memReadFuncCacheCap {
+		s.funcEdgesCache = make(map[int64][]*ssadb.IrAliasEdge, 32)
+	}
+	s.funcEdgesCache[funcID] = dbRows
+	s.readMu.Unlock()
+	return dbRows
+}
+
+// MemStoreRecord is one compile-time store through an address. LowIR uses it
+// to fold reloads and to replay a callee's writes at a call site.
+type MemStoreRecord struct {
+	ObjectID  int64
+	Key       string
+	ValueID   int64
+	SiteID    int64
+	FuncID    int64
+	BlockID   int64
+	InstOrder int64
+}
+
+// RecordStore logs a store through address into the transient compile-time
+// store log. The record is not persisted; relational ops/edges remain the
+// durable representation.
+func (s *MemFactStore) RecordStore(record MemStoreRecord) {
+	if s == nil || record.ObjectID <= 0 || record.ValueID <= 0 {
+		return
+	}
+	s.mu.Lock()
+	if s.stores == nil {
+		s.stores = make(map[int64][]MemStoreRecord)
+	}
+	s.stores[record.ObjectID] = append(s.stores[record.ObjectID], record)
+	if record.FuncID > 0 {
+		if s.storesByFunc == nil {
+			s.storesByFunc = make(map[int64][]MemStoreRecord)
+		}
+		s.storesByFunc[record.FuncID] = append(s.storesByFunc[record.FuncID], record)
+	}
+	s.storesDirty = true
+	s.mu.Unlock()
+}
+
+// StoresOf returns the compile-time stores recorded for objectID.
+func (s *MemFactStore) StoresOf(objectID int64) []MemStoreRecord {
+	if s == nil || objectID <= 0 {
+		return nil
+	}
+	s.mu.RLock()
+	records := s.stores[objectID]
+	out := make([]MemStoreRecord, len(records))
+	copy(out, records)
+	s.mu.RUnlock()
+	return out
+}
+
+// StoresByFunc returns the compile-time stores recorded inside funcID.
+func (s *MemFactStore) StoresByFunc(funcID int64) []MemStoreRecord {
+	if s == nil || funcID <= 0 {
+		return nil
+	}
+	s.mu.RLock()
+	records := s.storesByFunc[funcID]
+	out := make([]MemStoreRecord, len(records))
+	copy(out, records)
+	s.mu.RUnlock()
+	return out
+}
+
+// LatestStore returns the newest compile-time store to objectID[key].
+func (s *MemFactStore) LatestStore(objectID int64, key string) (MemStoreRecord, bool) {
+	if s == nil || objectID <= 0 {
+		return MemStoreRecord{}, false
+	}
+	s.mu.RLock()
+	records := s.stores[objectID]
+	var best MemStoreRecord
+	found := false
+	for _, record := range records {
+		if record.Key != key {
+			continue
+		}
+		if !found || record.InstOrder >= best.InstOrder || best.InstOrder == 0 {
+			best = record
+			found = true
+		}
+	}
+	s.mu.RUnlock()
+	return best, found
+}
+
+// AllObjects returns every memory object known to the store.
+func (s *MemFactStore) AllObjects() []*ssadb.IrMemObject {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	var local []*ssadb.IrMemObject
+	for _, obj := range s.objects {
+		if obj == nil {
+			continue
+		}
+		copied := *obj
+		local = append(local, &copied)
+	}
+	mode := s.mode
+	s.mu.RUnlock()
+
+	if mode == ProgramCacheMemory || s.programName == "" {
+		sort.Slice(local, func(i, j int) bool { return local[i].ObjectID < local[j].ObjectID })
+		return local
+	}
+	dbRows := ssadb.QueryIrMemObjectsByProgram(s.rawDB(), s.programName)
+	if len(local) == 0 {
+		return dbRows
+	}
+	merged := make(map[int64]*ssadb.IrMemObject, len(dbRows)+len(local))
+	for _, row := range dbRows {
+		merged[row.ObjectID] = row
+	}
+	for _, row := range local {
+		merged[row.ObjectID] = row
+	}
+	out := make([]*ssadb.IrMemObject, 0, len(merged))
+	for _, row := range merged {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ObjectID < out[j].ObjectID })
+	return out
+}
+
+// AllOps returns every memory operation known to the store.
+func (s *MemFactStore) AllOps() []*ssadb.IrMemOp {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	var local []*ssadb.IrMemOp
+	for _, op := range s.ops {
+		if op == nil {
+			continue
+		}
+		copied := *op
+		local = append(local, &copied)
+	}
+	mode := s.mode
+	s.mu.RUnlock()
+
+	if mode == ProgramCacheMemory || s.programName == "" {
+		sort.Slice(local, func(i, j int) bool {
+			if local[i].SiteID != local[j].SiteID {
+				return local[i].SiteID < local[j].SiteID
+			}
+			return local[i].ArgOrdinal < local[j].ArgOrdinal
+		})
+		return local
+	}
+	dbRows := ssadb.QueryIrMemOpsByProgram(s.rawDB(), s.programName)
+	if len(local) == 0 {
+		return dbRows
+	}
+	merged := make(map[memOpKey]*ssadb.IrMemOp, len(dbRows)+len(local))
+	for _, row := range dbRows {
+		merged[memOpKey{row.SiteID, row.OpKind, row.ArgOrdinal}] = row
+	}
+	for _, row := range local {
+		merged[memOpKey{row.SiteID, row.OpKind, row.ArgOrdinal}] = row
+	}
+	out := make([]*ssadb.IrMemOp, 0, len(merged))
+	for _, row := range merged {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SiteID != out[j].SiteID {
+			return out[i].SiteID < out[j].SiteID
+		}
+		return out[i].ArgOrdinal < out[j].ArgOrdinal
+	})
+	return out
+}
+
+// AllAliasEdges returns every supplementary alias edge known to the store.
+func (s *MemFactStore) AllAliasEdges() []*ssadb.IrAliasEdge {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	var local []*ssadb.IrAliasEdge
+	for _, edge := range s.edges {
+		if edge == nil {
+			continue
+		}
+		copied := *edge
+		local = append(local, &copied)
+	}
+	mode := s.mode
+	s.mu.RUnlock()
+
+	if mode == ProgramCacheMemory || s.programName == "" {
+		sort.Slice(local, func(i, j int) bool {
+			if local[i].DstID != local[j].DstID {
+				return local[i].DstID < local[j].DstID
+			}
+			return local[i].SrcID < local[j].SrcID
+		})
+		return local
+	}
+	dbRows := ssadb.QueryIrAliasEdgesByProgram(s.rawDB(), s.programName)
+	if len(local) == 0 {
+		return dbRows
+	}
+	merged := make(map[aliasEdgeKey]*ssadb.IrAliasEdge, len(dbRows)+len(local))
+	for _, row := range dbRows {
+		merged[aliasEdgeKey{row.DstID, row.SrcID, row.EdgeKind, row.ConstOffset}] = row
+	}
+	for _, row := range local {
+		merged[aliasEdgeKey{row.DstID, row.SrcID, row.EdgeKind, row.ConstOffset}] = row
+	}
+	out := make([]*ssadb.IrAliasEdge, 0, len(merged))
+	for _, row := range merged {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DstID != out[j].DstID {
+			return out[i].DstID < out[j].DstID
+		}
+		return out[i].SrcID < out[j].SrcID
+	})
+	return out
+}

@@ -92,56 +92,62 @@ func (b *astbuilder) applyBuiltinCast(ast *cparser.BuiltinCastTypeContext, value
 // registers it for lifetime / UAF analysis.
 func (b *astbuilder) emitHeapAllocFromArgs(name string, args ssa.Values) ssa.Value {
 	var typ ssa.Type
+	var sizeExpr ssa.Value
+	var elemStride int64
+	zeroInit := name == "calloc"
 	switch name {
 	case "calloc":
-		// calloc(n, size) — approximate as byte slice when size is const
+		// calloc(n, size)
 		if len(args) >= 2 {
-			if c, ok := ssa.ToConstInst(args[1]); ok {
-				index, _ := strconv.Atoi(c.String())
-				st := ssa.NewSliceType(ssa.CreateByteType())
-				st.Len = index
-				typ = st
+			sizeExpr = args[0]
+			if elemSz, ok := ssa.EvalConstIntValue(args[1]); ok && elemSz > 0 {
+				elemStride = elemSz
+				if count, ok := ssa.EvalConstIntValue(args[0]); ok && count > 0 {
+					st := ssa.NewSliceType(ssa.CreateByteType())
+					st.Len = int(count * elemSz)
+					typ = st
+				}
 			}
 		}
 	case "realloc":
 		if len(args) >= 2 {
+			sizeExpr = args[1]
 			if tv, ok := ssa.ToTypeValue(args[1]); ok {
 				typ = tv.GetType()
-			} else if c, ok := ssa.ToConstInst(args[1]); ok {
-				index, _ := strconv.Atoi(c.String())
+			} else if byteSz, ok := ssa.EvalConstIntValue(args[1]); ok && byteSz > 0 {
 				st := ssa.NewSliceType(ssa.CreateByteType())
-				st.Len = index
+				st.Len = int(byteSz)
 				typ = st
 			}
 		}
 	default: // malloc, valloc, memalign
 		if len(args) > 0 {
-			if tv, ok := ssa.ToTypeValue(args[0]); ok {
+			sizeArg := args[0]
+			if name == "memalign" && len(args) >= 2 {
+				sizeArg = args[1]
+			}
+			sizeExpr = sizeArg
+			if tv, ok := ssa.ToTypeValue(sizeArg); ok {
 				typ = tv.GetType()
-			} else if c, ok := ssa.ToConstInst(args[0]); ok {
-				index, _ := strconv.Atoi(c.String())
+			} else if byteSz, ok := ssa.EvalConstIntValue(sizeArg); ok && byteSz > 0 {
 				st := ssa.NewSliceType(ssa.CreateByteType())
-				st.Len = index
+				st.Len = int(byteSz)
 				typ = st
-			} else if len(args) >= 2 {
-				// memalign(align, size)
-				if c, ok := ssa.ToConstInst(args[1]); ok {
-					index, _ := strconv.Atoi(c.String())
-					st := ssa.NewSliceType(ssa.CreateByteType())
-					st.Len = index
-					typ = st
-				}
 			}
 		}
 	}
 	if typ == nil {
 		typ = ssa.NewSliceType(ssa.CreateByteType())
 	}
-	return b.emitHeapPointer(typ)
+	return b.emitHeapPointerWithSize(typ, sizeExpr, elemStride, zeroInit)
 }
 
 // emitHeapPointer creates Make payload + Pointer wrapper and registers alloc.
 func (b *astbuilder) emitHeapPointer(typ ssa.Type) ssa.Value {
+	return b.emitHeapPointerWithSize(typ, nil, 0, false)
+}
+
+func (b *astbuilder) emitHeapPointerWithSize(typ ssa.Type, sizeExpr ssa.Value, elemStride int64, zeroInit bool) ssa.Value {
 	obj := b.EmitMakeBuildWithType(typ, nil, nil)
 	if utils.IsNil(obj) {
 		return b.EmitConstInst(0)
@@ -151,7 +157,7 @@ func (b *astbuilder) emitHeapPointer(typ ssa.Type) ssa.Value {
 	b.AssignVariable(tmp, obj)
 	ptr := b.EmitConstPointer(tmp)
 	if !utils.IsNil(ptr) {
-		ssa.MarkHeapAlloc(ptr)
+		ssa.MarkHeapAllocWithSize(ptr, sizeExpr, elemStride, zeroInit)
 	}
 	return ptr
 }
@@ -213,13 +219,7 @@ func (b *astbuilder) assignToVar(left *ssa.Variable, address, right ssa.Value) {
 	}
 	b.AssignVariable(left, right)
 	if field, ok := ssa.ToBinOp(address); ok && field.Op == ssa.OpFieldAddr {
-		if site := b.EmitStore(address, right); site != nil {
-			obj, key := left.GetMemberCall()
-			mem := b.GetProgram().Memory()
-			if m, ok := mem.GetMember(obj.GetId(), key.String()); ok {
-				mem.SetMember(obj.GetId(), m.Key, right.GetId(), m.Field, true, site.GetId())
-			}
-		}
+		b.EmitStore(address, right)
 	} else if left.IsPointer() && !utils.IsNil(address) {
 		ssa.MarkDeref(b.EmitStore(address, right), address)
 	}
@@ -853,7 +853,7 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 				if len(args) > 0 {
 					killCall := b.EmitCall(b.NewCall(right, args))
 					if killCall != nil {
-						ssa.MarkFree(killCall, args[0])
+						ssa.MarkRealloc(killCall, args[0])
 					}
 				}
 				right = b.emitHeapAllocFromArgs("realloc", args)

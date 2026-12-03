@@ -35,18 +35,23 @@ int main(void) {
 	)
 	require.NoError(t, err)
 	require.NotEmpty(t, compiled, "compile result")
-	ir, err := ssadb.GetProgram(programName, ssadb.Application)
-	require.NoError(t, err)
-	require.NotEmpty(t, ir.MemoryFacts, "memory facts must be stored in ir_programs")
-	require.NotEmpty(t, ir.AliasFacts, "alias facts must be stored in ir_programs")
+	var objectRows int64
+	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrMemObject{}).
+		Where("program_name = ?", programName).Count(&objectRows).Error)
+	require.Positive(t, objectRows, "memory objects must be stored in ir_mem_objects_v1")
+	var edgeRows int64
+	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrAliasEdge{}).
+		Where("program_name = ?", programName).Count(&edgeRows).Error)
+	require.Positive(t, edgeRows, "alias edges must be stored in ir_alias_edges_v1")
 
 	ssaapi.ProgramCache.Remove(programName)
 	defer ssaapi.ProgramCache.Remove(programName)
 	loaded, err := ssaapi.FromDatabase(programName)
 	require.NoError(t, err)
 	require.NotNil(t, loaded)
-	require.NotEmpty(t, loaded.Program.Memory().AllocIDs(), "heap allocation facts must survive reload")
-	require.NotEmpty(t, loaded.Program.Alias().Snapshot().Assigns, "alias edges must survive reload")
+	require.NotEmpty(t, loaded.Program.MemFacts().ObjectsByKind(ssadb.MemObjectHeap),
+		"heap allocation facts must survive reload")
+	require.NotEmpty(t, loaded.Program.MemFacts().AllAliasEdges(), "alias edges must survive reload")
 
 	result, err := loaded.SyntaxFlowWithError(`*<heapAlloc()> as $hit`)
 	require.NoError(t, err)
@@ -66,9 +71,16 @@ int release(void) { int *q = (int *)malloc(4); free(q); return 0; }`
 		findings := lifetime.FindMemLeaks(p.Program)
 		require.NotEmpty(t, findings)
 		var allocs []int64
+		allocsSeen := make(map[int64]struct{})
+		for _, obj := range p.Program.MemFacts().ObjectsByKind(ssadb.MemObjectHeap) {
+			if obj != nil {
+				allocsSeen[obj.ObjectID] = struct{}{}
+			}
+		}
 		for _, f := range findings {
 			require.Equal(t, "keep", f.Use.GetFunc().GetName(), "released allocation must not be reported")
-			require.Contains(t, p.Program.Memory().AllocIDs(), f.Use.GetId())
+			_, ok := allocsSeen[f.Use.GetId()]
+			require.True(t, ok, "leaked allocation must be a stored heap object")
 			allocs = append(allocs, f.Use.GetId())
 		}
 		result, err := p.SyntaxFlowWithError(`*<memLeak()> as $hit`)
