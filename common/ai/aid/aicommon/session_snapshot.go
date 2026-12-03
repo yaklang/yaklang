@@ -103,6 +103,12 @@ type SessionSnapshotExecution struct {
 	HTTPFlowCount     int `json:"http_flow_count"`
 	RiskCount         int `json:"risk_count"`
 	ModifiedFileCount int `json:"modified_file_count"`
+	// FileOperationCount is the number of distinct files read or written by
+	// yakit.File file actions in this projection. The count is bounded together
+	// with FileOperations; FileOperationsTruncated reports dropped entries.
+	FileOperationCount      int                            `json:"file_operation_count"`
+	FileOperations          []SessionSnapshotFileOperation `json:"file_operations"`
+	FileOperationsTruncated bool                           `json:"file_operations_truncated"`
 
 	// RiskLevelCount 按风险等级分别统计本次会话产生的风险（跨全部 callToolID 聚合）。
 	// 使用值类型：可随 stats 一起值拷贝，序列化时字段恒定存在，前端无需处理 null。
@@ -558,6 +564,7 @@ func NormalizeSessionSnapshot(snapshot *SessionSnapshot) {
 	if executionSeconds != 0 {
 		setSessionSnapshotExecutionSeconds(snapshot.Execution, executionSeconds)
 	}
+	normalizeSessionSnapshotExecutionFileOperations(snapshot.Execution)
 	if snapshot.Perception == nil {
 		snapshot.Perception = &SessionSnapshotPerception{}
 	}
@@ -590,6 +597,7 @@ func NormalizeSessionSnapshotTaskProjection(snapshot *SessionSnapshotTaskProject
 	if executionSeconds != 0 {
 		setSessionSnapshotExecutionSeconds(snapshot.Execution, executionSeconds)
 	}
+	normalizeSessionSnapshotExecutionFileOperations(snapshot.Execution)
 	if snapshot.Perception == nil {
 		snapshot.Perception = &SessionSnapshotPerception{}
 	}
@@ -631,6 +639,7 @@ func (c *Config) BuildSessionSnapshotExecution(task AIStatefulTask) *SessionSnap
 	c.refreshSessionSnapshotDurationLocked(state, true)
 
 	copied := state.execution.stats
+	copied.FileOperations = append([]SessionSnapshotFileOperation(nil), copied.FileOperations...)
 	return &copied
 }
 
