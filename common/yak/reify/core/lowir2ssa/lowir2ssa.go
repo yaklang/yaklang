@@ -21,7 +21,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssairtext"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -578,7 +578,7 @@ func (c *converter) bindParameters() {
 		}
 		parameter.FormalParameterIndex = index
 		c.function.Params = append(c.function.Params, parameter.GetId())
-		c.program.Memory().NewObject(parameter.GetId(), memory.ObjectParam, 0, "param")
+		ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
 		c.assignRegister(name, parameter)
 	}
 }
@@ -1458,10 +1458,28 @@ func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
 		name = strings.ToLower(target.GetName())
 	}
 	switch {
-	case strings.Contains(name, "malloc"), strings.Contains(name, "calloc"):
-		ssa.MarkHeapAlloc(call)
+	case strings.Contains(name, "malloc"):
+		var sizeExpr ssa.Value
+		if len(args) > 0 {
+			sizeExpr = args[0]
+		}
+		ssa.MarkHeapAllocWithSize(call, sizeExpr, 1, false)
+	case strings.Contains(name, "calloc"):
+		var sizeExpr ssa.Value
+		elemSize := int64(0)
+		if len(args) >= 2 {
+			sizeExpr = args[0]
+			if n, ok := ssa.EvalConstIntValue(args[1]); ok && n > 0 {
+				elemSize = n
+			}
+		}
+		ssa.MarkHeapAllocWithSize(call, sizeExpr, elemSize, true)
 	case strings.Contains(name, "realloc"):
-		ssa.MarkHeapAlloc(call)
+		var sizeExpr ssa.Value
+		if len(args) >= 2 {
+			sizeExpr = args[1]
+		}
+		ssa.MarkHeapAllocWithSize(call, sizeExpr, 1, false)
 		if len(args) > 0 {
 			ssa.MarkFree(call, args[0])
 		}
@@ -1498,12 +1516,11 @@ func (c *converter) recordAddressPlace(operand core.Operand) {
 		delta = binOperands(c, bin)[1]
 	}
 	if bin.Op == ssa.OpSub {
-		prog.Memory().NewObject(value.GetId(), memory.ObjectStack, delta, "stack")
-		prog.Alias().MarkObject(value.GetId())
-		prog.Alias().Offset(value.GetId(), base.GetId(), -delta)
+		ssa.MarkObjectFact(value, ssadb.MemObjectStack, -1, 0, 0)
+		ssa.RecordPtrOffset(value, base, nil, -delta, 1, true)
 		return
 	}
-	prog.Alias().Offset(value.GetId(), base.GetId(), delta)
+	ssa.RecordPtrOffset(value, base, nil, delta, 1, true)
 }
 
 func binOperands(c *converter, bin *ssa.BinOp) [2]int64 {
@@ -1606,42 +1623,42 @@ func (c *converter) applyCallMemoryEffects(target ssa.Value, call *ssa.Call, arg
 	for index, id := range function.Params {
 		parameterIndex[id] = index
 	}
-	for _, access := range c.program.Memory().Accesses() {
-		if access.Kind != memory.AccessStore {
+	store := c.program.MemFacts()
+	callFuncID, callBlockID, callOrder := ssa.InstructionCoordinates(call)
+	for _, record := range store.StoresByFunc(function.GetId()) {
+		index, ok := parameterIndex[record.ObjectID]
+		if !ok || index >= len(args) || args[index] == nil {
 			continue
 		}
-		addressInst, ok := c.program.GetInstructionById(access.Ptr)
-		if !ok || addressInst == nil || addressInst.GetFunc() != function {
+		places := c.program.ResolvePlaces(args[index].GetId())
+		if len(places) == 0 {
 			continue
 		}
-		index, ok := parameterIndex[access.Place.Object]
-		if !ok || index >= len(args) {
-			continue
-		}
-		stored, ok := c.program.GetInstructionById(access.Site)
-		if !ok {
-			continue
-		}
-		storedValue, ok := ssa.ToValue(stored)
-		if !ok || storedValue == nil || storedValue.GetId() <= 0 {
-			continue
-		}
-		key := c.placeKey(access.Place)
-		for objectID := range c.program.Alias().PointsTo(c.program.Memory(), args[index].GetId()) {
-			c.program.Memory().SetMember(objectID, key, storedValue.GetId(), memory.Field{Name: key}, true, call.GetId())
+		for _, place := range places {
+			store.RecordStore(ssa.MemStoreRecord{
+				ObjectID:  place.ObjectID,
+				Key:       record.Key,
+				ValueID:   record.ValueID,
+				SiteID:    call.GetId(),
+				FuncID:    callFuncID,
+				BlockID:   callBlockID,
+				InstOrder: callOrder,
+			})
 		}
 	}
 }
 
-func (c *converter) placeKey(place memory.Place) string {
+func (c *converter) placeKeyOf(place ssa.ResolvedPlace) string {
+	if place.Key != "" {
+		return place.Key
+	}
 	for index := len(place.Path) - 1; index >= 0; index-- {
-		projection := place.Path[index]
-		if projection.Key != "" {
-			return projection.Key
+		if path := place.Path[index]; path != "" && path[0] != '@' {
+			return path
 		}
-		if projection.IndexKnown {
-			return fmt.Sprintf("@%d", projection.Offset+projection.Index)
-		}
+	}
+	if len(place.Path) > 0 {
+		return place.Path[len(place.Path)-1]
 	}
 	return ""
 }
@@ -1651,18 +1668,34 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value) {
 	if address == nil || value == nil {
 		return
 	}
-	place, ok := c.program.Alias().PlaceOf(c.program.Memory(), address.GetId())
-	if !ok {
+	places := c.program.ResolvePlaces(address.GetId())
+	if len(places) == 0 {
 		return
 	}
-	key := c.placeKey(place)
-	c.program.Memory().SetMember(place.Object, key, value.GetId(), memory.Field{Name: key}, true, value.GetId())
-	c.program.Memory().RecordAccess(memory.Access{
-		Kind:  memory.AccessStore,
-		Site:  value.GetId(),
-		Ptr:   address.GetId(),
-		Place: place,
-		Known: true,
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(value)
+	width := ssa.ComputeTypeByteWidth(value.GetType())
+	for _, place := range places {
+		key := c.placeKeyOf(place)
+		c.program.MemFacts().RecordStore(ssa.MemStoreRecord{
+			ObjectID:  place.ObjectID,
+			Key:       key,
+			ValueID:   value.GetId(),
+			SiteID:    value.GetId(),
+			FuncID:    funcID,
+			BlockID:   blockID,
+			InstOrder: instOrder,
+		})
+	}
+	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:     value.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpStore),
+		TargetID:   address.GetId(),
+		AuxValueID: value.GetId(),
+		ByteWidth:  width,
+		Flags:      int64(ssadb.MemOpFlagIsWrite),
 	})
 }
 
@@ -1674,16 +1707,15 @@ func (c *converter) recordLoadFact(instruction core.Instruction, value ssa.Value
 	if address == nil {
 		return
 	}
-	place, ok := c.program.Alias().PlaceOf(c.program.Memory(), address.GetId())
-	if !ok {
-		return
-	}
-	c.program.Memory().RecordAccess(memory.Access{
-		Kind:  memory.AccessLoad,
-		Site:  value.GetId(),
-		Ptr:   address.GetId(),
-		Place: place,
-		Known: true,
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(value)
+	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:    value.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpLoad),
+		TargetID:  address.GetId(),
+		ByteWidth: ssa.ComputeTypeByteWidth(value.GetType()),
 	})
 }
 
@@ -1692,23 +1724,24 @@ func (c *converter) memberValueForAddress(operand core.Operand) ssa.Value {
 	if address == nil {
 		return nil
 	}
-	place, ok := c.program.Alias().PlaceOf(c.program.Memory(), address.GetId())
-	if !ok {
-		return nil
+	places := c.program.ResolvePlaces(address.GetId())
+	for _, place := range places {
+		key := c.placeKeyOf(place)
+		record, ok := c.program.MemFacts().LatestStore(place.ObjectID, key)
+		if !ok || record.ValueID <= 0 || record.ValueID == address.GetId() {
+			continue
+		}
+		inst, ok := c.program.GetInstructionById(record.ValueID)
+		if !ok || inst == nil {
+			continue
+		}
+		value, ok := ssa.ToValue(inst)
+		if !ok || value == nil || value.GetId() == address.GetId() {
+			continue
+		}
+		return value
 	}
-	member, ok := c.program.Memory().GetMember(place.Object, c.placeKey(place))
-	if !ok || !member.Initialized || member.Value <= 0 {
-		return nil
-	}
-	inst, ok := c.program.GetInstructionById(member.Value)
-	if !ok || inst == nil {
-		return nil
-	}
-	value, ok := ssa.ToValue(inst)
-	if !ok || value == nil || value.GetId() == address.GetId() {
-		return nil
-	}
-	return value
+	return nil
 }
 
 func (c *converter) addressMemoryKey(operand core.Operand) string {

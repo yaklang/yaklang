@@ -1089,11 +1089,13 @@ type ObjectType struct {
 	VerboseName string
 	pkgPath     string
 	Kind        TypeKind
+	IsUnion     bool
 	Len         int
 	Keys        []Value
 	keymap      map[string]int // remove duplicate key
 	keyTypes    []Type
 	FieldTypes  []Type
+	byteLayout  *TypeByteLayout
 
 	AnonymousField map[string]*ObjectType
 

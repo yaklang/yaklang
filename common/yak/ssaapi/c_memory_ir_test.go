@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -53,7 +52,7 @@ func checkCMemoryIR(t *testing.T, p *ssaapi.Program) []int64 {
 			inst, ok := block.GetInstructionById(id)
 			require.True(t, ok)
 			var address int64
-			var kind memory.AccessKind
+			var kind ssadb.MemOpKind
 			switch {
 			case inst.GetOpcode() == ssa.SSAOpcodeCall:
 				c, _ := ssa.ToCall(inst)
@@ -68,13 +67,13 @@ func checkCMemoryIR(t *testing.T, p *ssaapi.Program) []int64 {
 				if u.Op != ssa.OpLoad {
 					continue
 				}
-				address, kind = u.X, memory.AccessLoad
+				address, kind = u.X, ssadb.MemOpLoad
 			case inst.GetOpcode() == ssa.SSAOpcodeBinOp:
 				b, _ := ssa.ToBinOp(inst)
 				if b.Op != ssa.OpStore {
 					continue
 				}
-				address, kind = b.X, memory.AccessStore
+				address, kind = b.X, ssadb.MemOpStore
 			}
 			if address == 0 {
 				continue
@@ -83,13 +82,18 @@ func checkCMemoryIR(t *testing.T, p *ssaapi.Program) []int64 {
 			addr, ok := ssa.ToBinOp(v)
 			require.True(t, ok)
 			require.EqualValues(t, ssa.OpFieldAddr, addr.Op)
-			facts := p.Program.Memory().AccessesAtSite(id)
-			require.Len(t, facts, 1)
-			require.Equal(t, kind, facts[0].Kind)
-			require.Equal(t, address, facts[0].Ptr)
+			var fact *ssadb.IrMemOp
+			for _, candidate := range p.Program.MemFacts().OpsBySite(id) {
+				if candidate != nil && ssadb.MemOpKind(candidate.OpKind) == kind {
+					fact = candidate
+					break
+				}
+			}
+			require.NotNil(t, fact, "missing memory op %s at site %d", kind, id)
+			require.Equal(t, address, fact.TargetID)
 			key, _ := fn.GetValueById(addr.Y)
 			if lit, ok := ssa.ToConstInst(key); ok && lit.VarString() == "n" {
-				if kind == memory.AccessLoad {
+				if kind == ssadb.MemOpLoad {
 					u, _ := ssa.ToUnOp(inst)
 					loads = append(loads, u)
 					ops = append(ops, "read")
@@ -100,7 +104,7 @@ func checkCMemoryIR(t *testing.T, p *ssaapi.Program) []int64 {
 				}
 			} else if _, ok := ssa.ToCall(key); ok {
 				updates = append(updates, address)
-			} else if key.GetId() == fn.Params[0] && kind == memory.AccessStore {
+			} else if key.GetId() == fn.Params[0] && kind == ssadb.MemOpStore {
 				indexedStore, _ = ssa.ToBinOp(inst)
 			}
 		}

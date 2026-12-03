@@ -1895,9 +1895,15 @@ func (y *singleFileBuilder) buildJavaArray(sizes []ssa.Value, typ ssa.Type, slot
 	if array == nil || !ok {
 		return array
 	}
-	length, ok := ssa.ReachingConstant(size)
-	if !ok {
+	length, known := ssa.ReachingConstant(size)
+	if !known {
 		return array
+	}
+	// Record the declared capacity before the materialization bound is applied:
+	// large buffers keep their extent even though their default elements are
+	// not materialized.
+	if declared, ok := length.Int64(); ok && declared > 0 {
+		ssa.MarkAggregateCapacity(array, declared, size)
 	}
 	count, ok := length.IntInRange(0, *slots)
 	if !ok {

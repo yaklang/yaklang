@@ -37,6 +37,7 @@ type typePersistenceSnapshot struct {
 	fullNames       []string
 	parents, ifaces []int64
 	container       int64
+	byteLayout      *TypeByteLayout
 }
 
 // typePersistIdentity is the map-cache key for one type. Fields are the
@@ -92,7 +93,7 @@ func typePersistIdentityOf(typ Type) (typePersistIdentity, bool) {
 			namesGen: t.fullTypeName.generation(), kind: int(t.GetTypeKind()), extraKind: int(t.Kind), name: name,
 		}, true
 	case *ObjectType:
-		if t.Name == "" || t.Combination {
+		if t.Name == "" || t.Combination || t.IsUnion || t.Len > 0 || len(t.Keys) > 0 || t.byteLayout != nil {
 			return typePersistIdentity{}, false
 		}
 		return typePersistIdentity{namesGen: t.fullTypeName.generation(), kind: int(t.GetTypeKind()), name: t.Name}, true
@@ -123,6 +124,9 @@ func snapshotTypePersistence(typ Type) typePersistenceSnapshot {
 		s.shape, s.name = typePersistenceNamed, t.Name
 	case *ObjectType:
 		s.shape, s.name = typePersistenceNamed, t.Name
+		if t.IsUnion || t.Len > 0 || len(t.Keys) > 0 || t.byteLayout != nil {
+			s.byteLayout = ComputeTypeByteLayout(t)
+		}
 	case *BasicType:
 		s.shape, s.name, s.extraKind = typePersistenceBasic, t.GetName(), int(t.Kind)
 	case *Blueprint:
@@ -169,6 +173,25 @@ func (s typePersistenceSnapshot) fingerprint() [sha256.Size]byte {
 		integer(id)
 	}
 	integer(s.container)
+	if s.byteLayout == nil {
+		integer(0)
+	} else {
+		integer(1)
+		if s.byteLayout.IsUnion {
+			integer(1)
+		} else {
+			integer(0)
+		}
+		integer(s.byteLayout.ByteSize)
+		integer(s.byteLayout.ElemSize)
+		integer(s.byteLayout.ElemCount)
+		integer(int64(len(s.byteLayout.Fields)))
+		for _, f := range s.byteLayout.Fields {
+			str(f.Name)
+			integer(f.Offset)
+			integer(f.Size)
+		}
+	}
 	var result [sha256.Size]byte
 	h.Sum(result[:0])
 	return result
@@ -186,6 +209,9 @@ func (s typePersistenceSnapshot) writeTo(ir *ssadb.IrType) {
 		param["kind"] = s.blueprintKind
 		param["parentBlueprints"], param["interfaceBlueprints"] = s.parents, s.ifaces
 		param["container"] = s.container
+	}
+	if s.byteLayout != nil && (s.byteLayout.IsUnion || s.byteLayout.ElemCount > 0 || len(s.byteLayout.Fields) > 0 || s.byteLayout.ByteSize > 0) {
+		param["byteLayout"] = s.byteLayout
 	}
 	buf := irTypeJSONBufPool.Get().(*bytes.Buffer)
 	buf.Reset()

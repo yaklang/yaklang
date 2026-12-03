@@ -29,10 +29,10 @@ error samples and stay clean on the normal samples.
 
 | Language | Rule | Error samples | Normal samples |
 | --- | --- | --- | --- |
-| C | `*<uaf()>` | UAF, free-through-alias, double-free, release-after-return | matching normal samples |
-| Go | constant index `4` | out-of-bounds read/write | matching normal samples |
-| Java | `*<uninitializedRead()>` | uninitialized read | normal uninitialized read |
-| LowIR | `*<memLeak()>` | heap leak | heap object released before exit |
+| C | `*<uaf()>`, `*<oob()>` | UAF, free-through-alias, double-free, release-after-return, out-of-bounds read/write | matching normal samples |
+| Go | `*<oob()>` | out-of-bounds read/write | matching normal samples |
+| Java | `*<uninitializedRead()>`, `*<oob()>` | uninitialized read, out-of-bounds read | matching normal samples |
+| LowIR | `*<memLeak()>`, `*<oob()>` | heap leak, heap out-of-bounds read | matching normal samples |
 | C++ | `*<uaf()>` | use-after-free, double delete | all normal C++ samples |
 | Rust | `*<uaf()>` | use-after-drop, use-after-move | all normal Rust samples |
 
@@ -43,7 +43,7 @@ error samples and stay clean on the normal samples.
 | Heap allocate/free, leak, double free, UAF | C | Covered by C rule |
 | Fields, nested structs, unions, pointer arithmetic | C | Samples only; alias unit tests cover fields |
 | Stack array, buffer, strings | C | Samples only |
-| Out-of-bounds, reference count | C, Go, Java | Samples only; no full bounds/refcount analyzer |
+| Out-of-bounds, reference count | C, Go, Java, LowIR | Constant-index OOB covered by `*<oob()>`; reference count is sample-only |
 | Object members, escape, pointer identity | Go | Samples only; alias unit tests cover objects |
 | Heap object, alias, nested fields, try-with-resources | Java | Samples only; Java uninitialized rule is covered |
 | Resource leak, reference count | Java | Samples only |
@@ -70,26 +70,28 @@ Each `.lowir` file starts with `#` metadata lines. The loader strips them before
 
 - `c/`: C samples and one lifetime rule test.
 - `cpp/`: C++ samples and one UAF rule test.
-- `golang/`: Go samples and one bounds-index rule test.
-- `java/`: Java samples and one uninitialized-read rule test.
+- `golang/`: Go samples and one bounds rule test.
+- `java/`: Java samples and uninitialized-read and bounds rule tests.
 - `rust/`: Rust samples and one UAF rule test.
-- `lowir/`: LowIR samples and one leak rule test.
+- `lowir/`: LowIR samples and leak and bounds rule tests.
 - `parse_helper.go`: sample loader, parser, and rule runner. Package name is `memtest`.
 
-Alias unit tests live in `common/yak/ssa/alias/store_test.go`.
+Store and byte-layout unit tests live in
+`common/yak/ssa/mem_fact_store_test.go`. The memory rules run against the
+relational facts in `ir_mem_objects_v1`, `ir_mem_ops_v1` and
+`ir_alias_edges_v1`.
 
 ## Known gaps
 
-- Database reload restores the JSON snapshots stored in `ir_programs`
-  (`memory_facts`, `alias_facts`). Old databases without snapshots only recover
-  `__HeapAlloc__` markers.
+- Database reload reads the relational memory tables. Old databases without
+  those tables only recover `__HeapAlloc__` markers.
 - Field offsets come from type or class member order; binary-recovered offsets
-  are not written to `memory.Layout`.
+  are not written to the byte layout.
+- Out-of-bounds checks only report when the index or pointer offset is a
+  compile-time constant and the object capacity is known.
 - Cross-procedure summaries cover direct parameter stores only. `memcpy`,
   indirect parameters and unknown calls do not define their destination.
 - Go and Java do not emit `Phi` for simple if/else merges.
-- Go out-of-bounds tests assert that the indexed constant survives; the
-  bounds analyzer is not implemented.
 - LowIR call summaries cover direct parameter stores.
 
 ## Run

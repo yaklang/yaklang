@@ -9,7 +9,7 @@ import (
 	memorytest "github.com/yaklang/yaklang/common/yak/ssaapi/test/memory"
 )
 
-const goMemoryRule = `*?{opcode:const && have:'4'} as $hit`
+const goMemoryRule = `*<oob()> as $hit`
 
 func TestGoMemoryRule(t *testing.T) {
 	cases := []struct {

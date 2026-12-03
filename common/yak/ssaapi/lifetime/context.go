@@ -29,18 +29,18 @@ type programState struct {
 	leakFindings []*Finding
 }
 
-var progStates sync.Map // *ssa.Program -> *programState
-
 func getState(prog *ssa.Program) *programState {
 	if prog == nil {
 		return nil
 	}
-	if v, ok := progStates.Load(prog); ok {
-		return v.(*programState)
+	store := prog.MemFacts()
+	if store == nil {
+		return nil
 	}
-	st := &programState{reg: &registry{store: prog.Memory()}}
-	actual, _ := progStates.LoadOrStore(prog, st)
-	return actual.(*programState)
+	state, _ := store.GetAnalysisState(func() any {
+		return &programState{reg: &registry{store: store}}
+	}).(*programState)
+	return state
 }
 
 // getReg returns the heap/kill/deref registry for prog (via programState).

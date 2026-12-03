@@ -883,8 +883,12 @@ func (b *astbuilder) buildDeclaration(ast *cparser.DeclarationContext) {
 	if d := ast.DeclarationSpecifier(); d != nil {
 		ssatype := b.buildDeclarationSpecifier(d.(*cparser.DeclarationSpecifierContext))
 		if init := ast.InitDeclaratorList(); init != nil {
+			isStatic := false
 			for _, storage := range d.AllStorageClassSpecifier() {
-				if storage.GetText() == "extern" {
+				switch storage.GetText() {
+				case "static":
+					isStatic = true
+				case "extern":
 					for _, item := range init.AllInitDeclarator() {
 						if decl, ok := item.Declarator().(*cparser.DeclaratorContext); ok && !cIsFunctionPrototypeDeclarator(decl) {
 							v, _, _ := b.buildDeclarator(decl, VARIABLE_KIND)
@@ -905,6 +909,8 @@ func (b *astbuilder) buildDeclaration(ast *cparser.DeclarationContext) {
 						newtype := ssa.NewSliceType(ssatype)
 						newtype.Len = indexs[i]
 						right = b.GetDefaultValue(newtype)
+					} else if !isStatic && b.Function != nil && !b.Function.IsMain() {
+						ssa.MarkUninitValue(right)
 					}
 					b.AssignVariable(l, right)
 				}
@@ -1319,14 +1325,17 @@ func (b *astbuilder) buildStructOrUnionSpecifier(ast *cparser.StructOrUnionSpeci
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	isUnion := ast.StructOrUnion() != nil && ast.StructOrUnion().GetText() == "union"
 	if ast.Identifier() == nil && ast.StructDeclarationList() != nil {
 		typ := ssa.NewStructType()
+		typ.IsUnion = isUnion
 		b.buildStructDeclarationList(ast.StructDeclarationList().(*cparser.StructDeclarationListContext), typ)
 		return typ
 	}
 	if id := ast.Identifier(); id != nil {
 		if s := ast.StructDeclarationList(); s != nil {
 			structTyp := ssa.NewStructType()
+			structTyp.IsUnion = isUnion
 			bp := b.CreateBlueprintAndSetConstruct(id.GetText())
 			b.buildStructDeclarationList(s.(*cparser.StructDeclarationListContext), structTyp)
 			c := bp.Container()

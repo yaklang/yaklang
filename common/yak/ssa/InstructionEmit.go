@@ -7,8 +7,9 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/yak/ssa/memory"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"golang.org/x/exp/slices"
 )
 
@@ -269,6 +270,9 @@ func (f *FunctionBuilder) maybeFlushEmitted() {
 	if prog.Cache.indexes != nil && prog.Cache.indexes.offsetSaver != nil {
 		_ = prog.Cache.indexes.offsetSaver.Flush()
 	}
+	if prog.Cache.memFacts != nil {
+		_ = prog.Cache.memFacts.Flush()
+	}
 	prog.ReleaseSettledIndexes()
 	releasePersistedOffsetValues(prog)
 }
@@ -292,13 +296,7 @@ func (f *FunctionBuilder) EmitFieldAddr(base, key Value, typ Type) Value {
 	if typ != nil {
 		addr.SetType(typ)
 	}
-	prog := f.GetProgram()
-	field := fieldForValue(prog, base, key)
-	_, known := ToConstInst(key)
-	if !known {
-		field.Name = ""
-	}
-	prog.Alias().Member(addr.GetId(), base.GetId(), field.Name, field.Offset, field.Size, known)
+	recordFieldAddrFact(addr, base, key, typ)
 	return addr
 }
 
@@ -314,10 +312,7 @@ func (f *FunctionBuilder) EmitLoad(address, reaching Value) *UnOp {
 		u.SetType(reaching.GetType())
 	}
 	f.emit(u)
-	recordMemoryAccess(f.GetProgram(), memory.AccessLoad, u.GetId(), address)
-	if u.Reaching > 0 {
-		f.GetProgram().Alias().Assign(u.GetId(), u.Reaching)
-	}
+	recordLoadFact(u, address)
 	return u
 }
 
@@ -325,7 +320,7 @@ func (f *FunctionBuilder) EmitLoad(address, reaching Value) *UnOp {
 func (f *FunctionBuilder) EmitStore(address, value Value) Value {
 	site := f.EmitBinOp(OpStore, address, value)
 	if site != nil {
-		recordMemoryAccess(f.GetProgram(), memory.AccessStore, site.GetId(), address)
+		recordStoreFact(site, address, value)
 	}
 	return site
 }
@@ -365,6 +360,20 @@ func (f *FunctionBuilder) emitBinOp(op BinaryOpcode, x, y Value, fold func(*Cons
 	}
 	binOp := NewBinOp(op, x, y)
 	f.emit(binOp)
+	if (op == OpAdd || op == OpSub) && f.GetProgram() != nil {
+		lang := f.GetProgram().Language
+		if lang == ssaconfig.C || lang == ssaconfig.CPP {
+			if xt := x.GetType(); xt != nil && (xt.GetTypeKind() == PointerKind || xt.GetTypeKind() == SliceTypeKind) {
+				binOp.SetType(xt)
+				stride, _ := resolveElementStride(x, nil)
+				delta, known := EvalConstIntValue(y)
+				if op == OpSub {
+					delta = -delta
+				}
+				RecordPtrOffset(binOp, x, y, delta*stride, stride, known)
+			}
+		}
+	}
 	// A closure can store into this variable from inside a later call that
 	// has no side-effect edge (an HTTP handler run by poc.Download). The
 	// reaching value is still the const, but the compare is not.
@@ -491,7 +500,7 @@ func (f *FunctionBuilder) EmitReturn(vs []Value) *Return {
 		return nil
 	}
 	for _, value := range vs {
-		markValueEscape(f.GetProgram(), value, memory.EscapeArg)
+		markValueEscape(f.GetProgram(), value, ssadb.MemObjFlagEscapedArg)
 	}
 	r := NewReturn(vs)
 	f.emit(r)
@@ -521,17 +530,7 @@ func (f *FunctionBuilder) emitMake(parentI Value, typ Type, low, high, max, Len,
 	i := NewMake(parentI, typ, low, high, max, Len, Cap)
 	f.emit(i)
 	saveTypeWithValue(i, typ)
-	if prog := f.GetProgram(); prog != nil {
-		typeName := ""
-		if typ != nil {
-			typeName = typ.String()
-		}
-		prog.Memory().NewObject(i.GetId(), memory.ObjectAggregate, 0, typeName)
-		syncObjectLayout(prog, i)
-		if parentI != nil && parentI.GetId() > 0 {
-			prog.Alias().Member(i.GetId(), parentI.GetId(), "", 0, 0, false)
-		}
-	}
+	recordMakeObject(i, parentI, Len, typ)
 	return i
 }
 
@@ -585,6 +584,9 @@ func (f *FunctionBuilder) EmitConstPointer(o *Variable) Value {
 		t := NewPointerType()
 		t.SetName("Pointer")
 		obj.SetType(t)
+		if !utils.IsNil(value) {
+			RecordAliasAssign(obj, value, ssadb.AliasEdgeAddrOf)
+		}
 	}
 	return obj
 }
@@ -770,9 +772,6 @@ func (f *FunctionBuilder) EmitPhi(name string, vs Values) *Phi {
 	f.emitEx(p, func(i Instruction) {
 		f.CurrentBlock.Phis = append(f.CurrentBlock.Phis, p.GetId())
 	})
-	if prog := f.GetProgram(); prog != nil {
-		prog.Alias().Phi(p.GetId(), p.Edge)
-	}
 	for _, v := range vs {
 		// if _, ok := ToFunction(v); ok {
 		// 	continue
@@ -922,7 +921,7 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 		// Pointer, slice and map values copy their handle, not their payload.
 		// Struct values keep an independent object so a later field write on
 		// the copy does not mutate the source.
-		if prog := f.GetProgram(); prog != nil && prog.Alias().IsPointerLike(v.GetId()) {
+		if prog := f.GetProgram(); prog != nil && IsPointerLike(prog, v.GetId()) {
 			return v
 		}
 		if typ := v.GetType(); typ != nil {
@@ -956,11 +955,6 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 		ret = phi
 	}
 	ret.SetVerboseName(v.GetVerboseName())
-	if ret != nil && v != nil && ret.GetId() > 0 && ret.GetId() != v.GetId() {
-		if prog := ret.GetProgram(); prog != nil {
-			prog.Alias().Assign(ret.GetId(), v.GetId())
-		}
-	}
 	return ret
 }
 

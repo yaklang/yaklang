@@ -37,7 +37,7 @@ int main() {
 		ssatest.CheckSyntaxFlowEx(t, code, `
 		p #-> as $target
 		`, true, map[string][]string{
-			"target": {"a#1", "10", "make(any)"},
+			"target": {"a#1", "10", "make(Pointer)"},
 		}, ssaapi.WithLanguage(ssaconfig.C))
 	})
 
