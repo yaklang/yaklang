@@ -30,7 +30,6 @@ func FindOOB(prog *ssa.Program) []*Finding {
 	// dependent loads and stores are only resolved when their target is one of
 	// those address sites, so ordinary field traffic never enters the walk.
 	accesses := make([][]oobAccess, len(ops))
-	addressKeys := make(map[oobAccessKey]struct{})
 	addressSites := make(map[int64]struct{})
 	for i, op := range ops {
 		if op == nil {
@@ -41,11 +40,6 @@ func FindOOB(prog *ssa.Program) []*Finding {
 		case ssadb.MemOpIndexAddr, ssadb.MemOpPtrOffset:
 			if op.SiteID > 0 {
 				addressSites[op.SiteID] = struct{}{}
-			}
-			for _, access := range accesses[i] {
-				if accessViolates(access) {
-					addressKeys[oobAccessKey{access.objectID, access.offset, access.width}] = struct{}{}
-				}
 			}
 		}
 	}
@@ -58,7 +52,10 @@ func FindOOB(prog *ssa.Program) []*Finding {
 		}
 		switch ssadb.MemOpKind(op.OpKind) {
 		case ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref:
-			if _, ok := addressSites[op.TargetID]; !ok {
+			// The address computation is the canonical access. Its width is
+			// the access width; a dependent store may carry a register width
+			// (for example a one-byte char store recorded as eight bytes).
+			if _, ok := addressSites[op.TargetID]; ok {
 				continue
 			}
 		}
@@ -69,12 +66,6 @@ func FindOOB(prog *ssa.Program) []*Finding {
 		for _, access := range accesses[i] {
 			if !accessViolates(access) {
 				continue
-			}
-			if _, ok := addressKeys[oobAccessKey{access.objectID, access.offset, access.width}]; ok {
-				switch ssadb.MemOpKind(op.OpKind) {
-				case ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref:
-					continue
-				}
 			}
 			if _, ok := seen[op.SiteID]; ok {
 				continue
@@ -88,12 +79,6 @@ func FindOOB(prog *ssa.Program) []*Finding {
 		}
 	}
 	return findings
-}
-
-type oobAccessKey struct {
-	objectID int64
-	offset   int64
-	width    int64
 }
 
 func accessViolates(access oobAccess) bool {
@@ -178,7 +163,16 @@ func memObjectCapacity(prog *ssa.Program, obj *ssadb.IrMemObject) int64 {
 		return obj.ConstSize
 	}
 	if obj.SizeValueID > 0 {
-		if n, ok := ssa.EvalConstIntValue(resolveInstructionValue(prog, obj.SizeValueID)); ok && n >= 0 {
+		var (
+			n  int64
+			ok bool
+		)
+		if st := getState(prog); st != nil {
+			n, ok = st.resolveSizeValue(prog, obj.SizeValueID)
+		} else if value := resolveInstructionValue(prog, obj.SizeValueID); value != nil {
+			n, ok = ssa.EvalConstIntValue(value)
+		}
+		if ok && n >= 0 {
 			stride := obj.ElemSize
 			if stride <= 0 {
 				stride = 1
