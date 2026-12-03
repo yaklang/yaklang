@@ -43,6 +43,9 @@ var eventTypeNotSaveBlackList = []EventType{
 	EVENT_TYPE_MEMORY_REMOVE_CONTEXT,
 	EVENT_TYPE_MEMORY_CONTEXT,
 	EVENT_TYPE_AGENT_POLICY_SNAPSHOT,
+	// file edit events are live sidebar signals; the bounded stats are persisted
+	// in the session snapshot document instead of the event table.
+	EVENT_TYPE_FILE_EDIT,
 	// 价值评估结果只回吐前端展示, 不落本地数据库
 	EVENT_TYPE_VALUE_FEEDBACK,
 }
@@ -206,6 +209,7 @@ const (
 	EVENT_TYPE_YAKIT_RISK_COUNT                   = "yak_risk_count"
 	EVENT_TYPE_YAKIT_HTTPFLOW                     = "yak_httpflow" // yakit httpflow event, used to emit saved httpflow identity information
 	EVENT_TYPE_YAKIT_HTTPFLOW_COUNT               = "yak_httpflow_count"
+	EVENT_TYPE_FILE_EDIT                EventType = "file_edit" // live file path +/- stats for the sidebar
 	EVENT_TYPE_HTTP_FUZZ_REQUEST_CHANGE EventType = "http_fuzz_request_change"
 	EVENT_TYPE_YAKLANG_CODE_CHANGE      EventType = "yaklang_code_change"
 	// SyntaxFlow 规则编写交付（payload 结构与 yaklang_code_change 对齐，独立事件类型便于前端分流）
