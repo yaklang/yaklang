@@ -2,53 +2,154 @@ package ssaapi
 
 import (
 	"fmt"
-	"math/rand"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// BenchmarkValueTTLCacheMixed measures the sharded cache under the access mix
-// a scan produces: mostly reads with periodic writes.
-func BenchmarkValueTTLCacheMixed(b *testing.B) {
+func splitmix64(x uint64) uint64 {
+	x += 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}
+
+func makeBenchKeys(n int) []string {
+	keys := make([]string, n)
+	for i := 0; i < n; i++ {
+		keys[i] = fmt.Sprintf("node-%d", i)
+	}
+	return keys
+}
+
+func preloadValueTTLCache(keys []string, ttl time.Duration) *valueTTLCache {
+	c := newValueTTLCache(ttl)
+	val := &Value{}
+	for _, k := range keys {
+		c.Set(k, val)
+	}
+	return c
+}
+
+// BenchmarkValueTTLCacheHotspot measures 90% Get / 10% Set on a small per-worker
+// hotspot (8 deterministic keys per worker) inside a preloaded cache.
+// Control worker count explicitly with `go test -cpu=1,16`.
+func BenchmarkValueTTLCacheHotspot(b *testing.B) {
 	for _, entries := range []int{1000, 50000} {
-		for _, goroutines := range []int{1, 16} {
-			name := fmt.Sprintf("entries=%d/goroutines=%d", entries, goroutines)
-			b.Run(name, func(b *testing.B) {
-				c := newValueTTLCache(8 * time.Second)
-				keys := make([]string, entries)
-				for i := 0; i < entries; i++ {
-					keys[i] = fmt.Sprintf("node-%d", i)
-					c.Set(keys[i], &Value{})
+		keys := makeBenchKeys(entries)
+		b.Run(fmt.Sprintf("entries=%d", entries), func(b *testing.B) {
+			c := preloadValueTTLCache(keys, 8*time.Second)
+			val := &Value{}
+			var workerSeq atomic.Uint64
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				seed := splitmix64(workerSeq.Add(1))
+				var local [8]string
+				for j := range local {
+					seed = splitmix64(seed)
+					local[j] = keys[seed%uint64(len(keys))]
 				}
-				b.ResetTimer()
-				b.RunParallel(func(pb *testing.PB) {
-					r := rand.New(rand.NewSource(time.Now().UnixNano()))
-					local := make([]string, 0, 8)
-					for i := 0; i < 8; i++ {
-						local = append(local, keys[r.Intn(len(keys))])
+				step := 0
+				for pb.Next() {
+					k := local[step&7]
+					step++
+					if step%10 == 0 {
+						c.Set(k, val)
+					} else {
+						c.Get(k)
 					}
-					i := 0
-					for pb.Next() {
-						k := local[i&7]
-						i++
-						if i%10 == 0 {
-							c.Set(k, &Value{})
-						} else {
-							c.Get(k)
-						}
-					}
-				})
+				}
 			})
-		}
+		})
 	}
 }
 
-// BenchmarkValueTTLCacheCount measures the per-rule Count() cost.
-func BenchmarkValueTTLCacheCount(b *testing.B) {
-	c := newValueTTLCache(8 * time.Second)
-	for i := 0; i < 50000; i++ {
-		c.Set(fmt.Sprintf("node-%d", i), &Value{})
+// BenchmarkValueTTLCacheWide measures 90% Get / 10% Set spread uniformly across
+// the entire preloaded key range using a deterministic per-worker sequence.
+// Control worker count explicitly with `go test -cpu=1,16`.
+func BenchmarkValueTTLCacheWide(b *testing.B) {
+	for _, entries := range []int{1000, 50000} {
+		keys := makeBenchKeys(entries)
+		b.Run(fmt.Sprintf("entries=%d", entries), func(b *testing.B) {
+			c := preloadValueTTLCache(keys, 8*time.Second)
+			val := &Value{}
+			var workerSeq atomic.Uint64
+			n := uint64(len(keys))
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				state := splitmix64(workerSeq.Add(1))
+				if state == 0 {
+					state = 1
+				}
+				step := 0
+				for pb.Next() {
+					state ^= state >> 12
+					state ^= state << 25
+					state ^= state >> 27
+					idx := (state * 0x2545F4914F6CDD1D) % n
+					k := keys[idx]
+					step++
+					if step%10 == 0 {
+						c.Set(k, val)
+					} else {
+						c.Get(k)
+					}
+				}
+			})
+		})
 	}
+}
+
+// BenchmarkValueTTLCacheReadOnlyHotspot measures pure concurrent Get hits on a
+// shared 8-key hotspot inside a 50k-entry cache.
+func BenchmarkValueTTLCacheReadOnlyHotspot(b *testing.B) {
+	keys := makeBenchKeys(50000)
+	c := preloadValueTTLCache(keys, 8*time.Second)
+	var hot [8]string
+	for i := range hot {
+		hot[i] = keys[i*6250]
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		step := 0
+		for pb.Next() {
+			c.Get(hot[step&7])
+			step++
+		}
+	})
+}
+
+// BenchmarkValueTTLCacheReadOnlyWide measures pure concurrent Get hits spread
+// across all 50k keys using a deterministic sequence.
+func BenchmarkValueTTLCacheReadOnlyWide(b *testing.B) {
+	keys := makeBenchKeys(50000)
+	c := preloadValueTTLCache(keys, 8*time.Second)
+	var workerSeq atomic.Uint64
+	n := uint64(len(keys))
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		state := splitmix64(workerSeq.Add(1))
+		if state == 0 {
+			state = 1
+		}
+		for pb.Next() {
+			state ^= state >> 12
+			state ^= state << 25
+			state ^= state >> 27
+			c.Get(keys[(state*0x2545F4914F6CDD1D)%n])
+		}
+	})
+}
+
+// BenchmarkValueTTLCacheCount measures the per-rule Count() cost on 50k entries.
+func BenchmarkValueTTLCacheCount(b *testing.B) {
+	keys := makeBenchKeys(50000)
+	c := preloadValueTTLCache(keys, 8*time.Second)
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		c.Count()
