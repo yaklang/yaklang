@@ -1,6 +1,9 @@
 package lifetime
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
@@ -30,9 +33,15 @@ func FindOOB(prog *ssa.Program) []*Finding {
 	// dependent loads and stores are only resolved when their target is one of
 	// those address sites, so ordinary field traffic never enters the walk.
 	accesses := make([][]oobAccess, len(ops))
+	unreachable := make([]bool, len(ops))
+	blockReachMemo := make(map[int64]bool)
 	addressSites := make(map[int64]struct{})
 	for i, op := range ops {
 		if op == nil {
+			continue
+		}
+		if oobOpUnreachable(prog, op, blockReachMemo) {
+			unreachable[i] = true
 			continue
 		}
 		accesses[i] = oobAccesses(prog, op)
@@ -47,7 +56,7 @@ func FindOOB(prog *ssa.Program) []*Finding {
 	seen := make(map[int64]struct{})
 	var findings []*Finding
 	for i, op := range ops {
-		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 {
+		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 || unreachable[i] {
 			continue
 		}
 		switch ssadb.MemOpKind(op.OpKind) {
@@ -79,6 +88,132 @@ func FindOOB(prog *ssa.Program) []*Finding {
 		}
 	}
 	return findings
+}
+
+// oobOpUnreachable skips accesses on a branch guarded by a constant
+// condition, such as `i = 5; if (i < 4) { a[i] = 1; }`.
+func oobOpUnreachable(prog *ssa.Program, op *ssadb.IrMemOp, memo map[int64]bool) bool {
+	if prog == nil || op == nil || op.FuncID <= 0 || op.BlockID <= 0 {
+		return false
+	}
+	inst, ok := prog.GetInstructionById(op.FuncID)
+	if !ok || inst == nil {
+		return false
+	}
+	fn, ok := ssa.ToFunction(inst)
+	if !ok || fn == nil {
+		return false
+	}
+	block, ok := fn.GetBasicBlockByID(op.BlockID)
+	if !ok || block == nil {
+		return false
+	}
+	return !oobBlockReachable(fn, block.GetId(), memo, make(map[int64]struct{}))
+}
+
+// oobBlockReachable follows predecessor edges and treats an edge guarded by a
+// constant-false condition as infeasible. A block is unreachable only when all
+// incoming edges are infeasible. Cycles are treated as reachable to stay
+// conservative.
+func oobBlockReachable(fn *ssa.Function, blockID int64, memo map[int64]bool, visiting map[int64]struct{}) bool {
+	if fn == nil || blockID <= 0 {
+		return true
+	}
+	if reachable, ok := memo[blockID]; ok {
+		return reachable
+	}
+	block, ok := fn.GetBasicBlockByID(blockID)
+	if !ok || block == nil {
+		return true
+	}
+	if block.Reachable() == ssa.BasicBlockUnReachable {
+		memo[blockID] = false
+		return false
+	}
+	if _, ok := visiting[blockID]; ok {
+		return true
+	}
+	visiting[blockID] = struct{}{}
+	defer delete(visiting, blockID)
+
+	if len(block.Preds) == 0 {
+		memo[blockID] = true
+		return true
+	}
+	reachable := false
+	for _, predID := range block.Preds {
+		pred, ok := fn.GetBasicBlockByID(predID)
+		if !ok || pred == nil {
+			continue
+		}
+		if ifInst := lastIfInstruction(pred); ifInst != nil {
+			if cond, ok := ifInst.GetValueById(ifInst.Cond); ok && cond != nil {
+				if value, ok := evalConstBool(cond); ok {
+					if ifInst.True == blockID && !value {
+						continue
+					}
+					if ifInst.False == blockID && value {
+						continue
+					}
+				}
+			}
+		}
+		if oobBlockReachable(fn, predID, memo, visiting) {
+			reachable = true
+			break
+		}
+	}
+	memo[blockID] = reachable
+	return reachable
+}
+
+func lastIfInstruction(block *ssa.BasicBlock) *ssa.If {
+	if block == nil {
+		return nil
+	}
+	inst := block.LastInst()
+	if inst == nil {
+		return nil
+	}
+	if ifInst, ok := ssa.ToIfInstruction(inst); ok {
+		return ifInst
+	}
+	return nil
+}
+
+func evalConstBool(v ssa.Value) (bool, bool) {
+	if v == nil {
+		return false, false
+	}
+	if c, ok := ssa.ToConstInst(v); ok && c != nil {
+		if raw := c.GetRawValue(); raw != nil {
+			switch value := raw.(type) {
+			case bool:
+				return value, true
+			case int:
+				return value != 0, true
+			case int32:
+				return value != 0, true
+			case int64:
+				return value != 0, true
+			case uint32:
+				return value != 0, true
+			case uint64:
+				return value != 0, true
+			}
+		}
+		text := strings.ToLower(strings.TrimSpace(c.String()))
+		switch text {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+		if n, err := strconv.ParseInt(text, 0, 64); err == nil {
+			return n != 0, true
+		}
+	}
+	return false, false
 }
 
 func accessViolates(access oobAccess) bool {

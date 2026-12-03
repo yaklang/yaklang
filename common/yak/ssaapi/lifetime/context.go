@@ -1,6 +1,7 @@
 package lifetime
 
 import (
+	"context"
 	"strings"
 	"sync"
 
@@ -11,7 +12,8 @@ import (
 // programState holds per-Program analysis caches: registry, function index,
 // callee summaries, and memoized full-program findings.
 type programState struct {
-	reg *registry
+	reg  *registry
+	prog *ssa.Program
 
 	indexOnce       sync.Once
 	byID            map[int64]*ssa.Function
@@ -44,7 +46,7 @@ func getState(prog *ssa.Program) *programState {
 		return nil
 	}
 	state, _ := store.GetAnalysisState(func() any {
-		return &programState{reg: &registry{store: store}}
+		return &programState{reg: &registry{store: store}, prog: prog}
 	}).(*programState)
 	return state
 }
@@ -66,14 +68,18 @@ func (st *programState) ensureIndex(prog *ssa.Program) {
 		st.byID = make(map[int64]*ssa.Function)
 		st.byName = make(map[string][]*ssa.Function)
 		st.callersByCallee = make(map[int64][]int64)
-		prog.EachFunction(func(fn *ssa.Function) {
-			if fn == nil || fn.GetId() <= 0 {
-				return
+		// Query function rows directly instead of walking every function body.
+		// On DB-backed programs this is one indexed read; on in-memory programs
+		// it only filters the resident instruction snapshot.
+		for _, inst := range ssa.MatchInstructionByOpcodes(context.Background(), prog, ssa.SSAOpcodeFunction) {
+			fn, ok := ssa.ToFunction(inst)
+			if !ok || fn == nil || fn.GetId() <= 0 {
+				continue
 			}
 			st.byID[fn.GetId()] = fn
 			name := fn.GetName()
 			if name == "" {
-				return
+				continue
 			}
 			st.byName[name] = append(st.byName[name], fn)
 			base := name
@@ -84,7 +90,7 @@ func (st *programState) ensureIndex(prog *ssa.Program) {
 			if base != "" && base != name {
 				st.byName[base] = append(st.byName[base], fn)
 			}
-		})
+		}
 	})
 }
 
@@ -98,28 +104,20 @@ func (st *programState) ensureCallers(prog *ssa.Program) {
 	st.callsOnce.Do(func() {
 		st.ensureIndex(prog)
 		st.callersByCallee = make(map[int64][]int64)
-		for fid, fn := range st.byID {
-			if fn == nil {
+		// Query call rows directly; do not materialize every function body just
+		// to discover the small subset of functions that contain calls.
+		for _, inst := range ssa.MatchInstructionByOpcodes(context.Background(), prog, ssa.SSAOpcodeCall) {
+			call, ok := ssa.ToCall(resolveInstruction(inst))
+			if !ok || call == nil {
 				continue
 			}
-			for _, bid := range fn.Blocks {
-				block, ok := fn.GetBasicBlockByID(bid)
-				if !ok || block == nil {
-					continue
-				}
-				for _, iid := range block.Insts {
-					inst, ok := block.GetInstructionById(iid)
-					if !ok || inst == nil {
-						continue
-					}
-					call, ok := ssa.ToCall(resolveInstruction(inst))
-					if !ok || call == nil {
-						continue
-					}
-					for _, callee := range resolveCalleeFuncIDs(call) {
-						st.callersByCallee[callee] = append(st.callersByCallee[callee], fid)
-					}
-				}
+			caller := call.GetFunc()
+			if caller == nil || caller.GetId() <= 0 {
+				continue
+			}
+			fid := caller.GetId()
+			for _, callee := range resolveCalleeFuncIDs(call) {
+				st.callersByCallee[callee] = append(st.callersByCallee[callee], fid)
 			}
 		}
 	})
@@ -349,7 +347,21 @@ func (st *programState) funcByID(id int64) *ssa.Function {
 	if st == nil || id <= 0 {
 		return nil
 	}
-	return st.byID[id]
+	if fn := st.byID[id]; fn != nil {
+		return fn
+	}
+	if st.prog == nil {
+		return nil
+	}
+	inst, ok := st.prog.GetInstructionById(id)
+	if !ok || inst == nil {
+		return nil
+	}
+	fn, ok := ssa.ToFunction(inst)
+	if !ok || fn == nil {
+		return nil
+	}
+	return fn
 }
 
 func (st *programState) funcsByName(name string) []*ssa.Function {
