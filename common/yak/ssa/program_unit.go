@@ -386,12 +386,9 @@ func (prog *Program) ReleaseCompletedUnitMemory(unitKeys []string) int {
 			return
 		}
 
-		// Do not clear fn.Blocks here. The slice is only block ids, and
-		// ReleasePersistedOrdinaryValues walks those ids to unlink scope
-		// values. Clearing it first makes that walk a no-op, so the values
-		// stay reachable for the rest of the compile. The id list is dropped
-		// after that walk. EnterBlock/ExitBlock stay either way: they are
-		// valid block ids that may still be flushed.
+		// Blocks holds IDs, not references to the block objects. The release
+		// walks them to detach scopes and evict blocks; later CFG walks and
+		// final function serialization still need the ordered IDs.
 		if len(fn.Blocks) > 0 {
 			releasedFuncs++
 			releasedBlocks += len(fn.Blocks)
