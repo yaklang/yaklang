@@ -38,6 +38,13 @@
             "type": "string",
             "description": "被分析程序的主要编程语言。"
         },
+        "binary_coverage": {
+            "type": "array",
+            "description": "二进制输入的覆盖情况。每个归档或可执行文件一项；partial 为 true 表示只扫描了部分成员。",
+            "items": {
+                "$ref": "#/$defs/binaryCoverage"
+            }
+        },
         "description": {
             "type": "string",
             "description": "关于本次扫描或程序的描述信息。"
@@ -88,6 +95,51 @@
         }
     },
     "$defs": {
+        "binaryCoverage": {
+            "type": "object",
+            "description": "一个二进制输入的覆盖记录。scanned 为成功转换的成员数，excluded 为主动排除的成员数（如 module-info），failed 为转换失败的成员数。",
+            "required": [
+                "input",
+                "language",
+                "scanned",
+                "excluded",
+                "failed",
+                "partial"
+            ],
+            "properties": {
+                "input": {
+                    "type": "string",
+                    "description": "被扫描的二进制输入路径。"
+                },
+                "language": {
+                    "type": "string",
+                    "description": "该输入归属的编程语言。"
+                },
+                "scanned": {
+                    "type": "integer",
+                    "description": "成功转换并参与扫描的成员数。"
+                },
+                "excluded": {
+                    "type": "integer",
+                    "description": "主动排除、不属于失败范围的成员数。"
+                },
+                "failed": {
+                    "type": "integer",
+                    "description": "转换失败、未能参与扫描的成员数。"
+                },
+                "reasons": {
+                    "type": "array",
+                    "description": "失败成员及其原因，便于定位遗漏内容。",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "partial": {
+                    "type": "boolean",
+                    "description": "为 true 表示该输入只完成了部分覆盖，成功成员的结果仍然保留在报告中。"
+                }
+            }
+        },
         "rule": {
             "type": "object",
             "description": "定义一个扫描规则。",

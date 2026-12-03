@@ -12,6 +12,10 @@ type IReport interface {
 	schema.RiskUpdateHandler
 	AddSyntaxFlowResult(result *ssaapi.SyntaxFlowResult) bool
 	AddSyntaxFlowRisks(risks ...*schema.SSARisk)
+	// SetBinaryCoverage records per-input binary coverage in the report
+	// metadata. An archive with failed members is Partial but still keeps the
+	// classes that converted.
+	SetBinaryCoverage(coverage []ssaapi.BinaryCoverage)
 	SetWriter(writer io.Writer) error
 	Save() error
 }

@@ -392,6 +392,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			if job.isBinary() {
 				jobPrograms, jobCoverage, jobErr = job.Frontend.Compile(compileCtx, cfg.Config, job.Target, compileOpts...)
 				recorder.observeBinaryCoverage(jobCoverage)
+				publishBinaryCoverage(cfg, recorder)
 				for _, coverage := range jobCoverage {
 					if !coverage.Partial {
 						continue
@@ -555,6 +556,7 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 	// Each stage already saved a snapshot on its way out; this final save is the
 	// authoritative one and also covers a run whose stages were skipped or
 	// failed before saving anything.
+	publishBinaryCoverage(cfg, recorder)
 	saveProjectReport(cfg)
 
 	result := ProjectResult{
@@ -886,6 +888,21 @@ func structRuleProcessInfo(prog *ssaapi.Program) *RuleProcessInfoList {
 		info.Rules = append(info.Rules, item)
 	}
 	return info
+}
+
+// publishBinaryCoverage copies the recorded binary coverage into the reporter.
+// Every snapshot written after this call carries it, including the final one,
+// so a reader of the exported SARIF or IRify document can tell a partial
+// archive from a complete scan.
+func publishBinaryCoverage(cfg *Config, recorder *stageOutcomeRecorder) {
+	if cfg == nil || cfg.Reporter == nil || recorder == nil {
+		return
+	}
+	coverage := recorder.BinaryCoverage()
+	if len(coverage) == 0 {
+		return
+	}
+	cfg.Reporter.SetBinaryCoverage(coverage)
 }
 
 // saveProjectReport writes the report the stages of this project scan have
