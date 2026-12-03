@@ -11,10 +11,14 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 )
 
-// aiTimelineOrphanCleanupKey marks the one-shot startup repair as completed in
-// the profile database, following the same pattern as other bootstrap
-// migrations. Deletion itself is idempotent, the marker only spares users a
-// repeated scan on every start.
+// aiTimelineOrphanCleanupKey is stored inside each project database through
+// GetProjectKey/SetProjectKey. v1 used to store the same key in the profile
+// database, which was wrong because it described only whichever project
+// happened to be open when the marker was written. That legacy profile-wide
+// value is intentionally ignored (never read, written, or migrated): a single
+// profile marker cannot describe multiple projects, so it must not suppress a
+// per-project repair. Skip the rewrite after the first successful open because
+// deletion itself is idempotent; the marker only avoids repeated scans.
 const aiTimelineOrphanCleanupKey = "yakit.ai_timeline_history.orphan_cleanup.v1"
 
 const (
@@ -190,17 +194,26 @@ func CleanupOrphanAITimelineHistories(db *gorm.DB, options AITimelineOrphanClean
 	}
 }
 
-// cleanupOrphanAITimelineHistoriesOnStartup runs the repair once per profile
-// database version marker. Subsequent starts only read one KV row.
-func cleanupOrphanAITimelineHistoriesOnStartup(profileDB, projectDB *gorm.DB) error {
-	if profileDB == nil || projectDB == nil {
+// cleanupOrphanAITimelineHistoriesForProject runs the repair at most once per
+// project database. The completion marker lives in that project's
+// project_general_storages table, so opening a different project never reuses
+// another project's result. A project without the timeline table gets its own
+// skipped marker; a legacy/raw database without project_general_storages is
+// still repaired when possible, but cannot record completion and therefore may
+// be scanned again on a later open.
+func cleanupOrphanAITimelineHistoriesForProject(projectDB *gorm.DB) error {
+	if projectDB == nil {
 		return nil
 	}
-	if GetKey(profileDB, aiTimelineOrphanCleanupKey) != "" {
+	hasMarkerTable := projectDB.HasTable(&schema.ProjectGeneralStorage{})
+	if hasMarkerTable && GetProjectKey(projectDB, aiTimelineOrphanCleanupKey) != "" {
 		return nil
 	}
 	if !projectDB.HasTable(&schema.AITimelineHistory{}) {
-		return SetKey(profileDB, aiTimelineOrphanCleanupKey, "skipped:no-timeline-table")
+		if !hasMarkerTable {
+			return nil
+		}
+		return SetProjectKey(projectDB, aiTimelineOrphanCleanupKey, "skipped:no-timeline-table")
 	}
 	result, err := CleanupOrphanAITimelineHistories(projectDB, AITimelineOrphanCleanupOptions{})
 	if err != nil {
@@ -209,12 +222,41 @@ func cleanupOrphanAITimelineHistoriesOnStartup(profileDB, projectDB *gorm.DB) er
 	if result.Deleted > 0 {
 		log.Warnf("removed %d orphan AI timeline histories left by older session deletion", result.Deleted)
 	}
-	return SetKey(profileDB, aiTimelineOrphanCleanupKey, fmt.Sprintf("done:deleted=%d", result.Deleted))
+	if !hasMarkerTable {
+		log.Warnf("project database has no project_general_storages table; orphan timeline cleanup ran without recording a completion marker")
+		return nil
+	}
+	return SetProjectKey(projectDB, aiTimelineOrphanCleanupKey, fmt.Sprintf("done:deleted=%d", result.Deleted))
+}
+
+// CleanupOrphanAITimelineHistoriesOnProjectOpen is the best-effort repair used
+// by the project-open path. It is synchronous for the freshly bound handle so a
+// background task can never keep scanning a project database that the switch is
+// closing. The marker check is one project KV read after a project has already
+// been repaired; errors are returned for the caller to log, and panics are
+// contained so opening a project never fails because of the repair.
+func CleanupOrphanAITimelineHistoriesOnProjectOpen(projectDB *gorm.DB) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = utils.Errorf("cleanup orphan AI timeline histories panicked: %v", recovered)
+		}
+	}()
+	return cleanupOrphanAITimelineHistoriesForProject(projectDB)
+}
+
+// cleanupOrphanAITimelineHistoriesOnStartup keeps the original hook signature.
+// The profile handle is deliberately unused: the obsolete profile-wide marker
+// is ignored, and only the initially opened project's per-project marker is
+// consulted.
+func cleanupOrphanAITimelineHistoriesOnStartup(_ *gorm.DB, projectDB *gorm.DB) error {
+	return cleanupOrphanAITimelineHistoriesForProject(projectDB)
 }
 
 func init() {
-	// Best-effort one-shot repair. It never blocks startup: failures are logged
-	// and the marker is left unset so the next start can retry.
+	// Best-effort repair for the initially opened project. It never blocks
+	// startup: failures are logged and the per-project marker is left unset so a
+	// later open can retry. Switching projects runs the same repair through
+	// CleanupOrphanAITimelineHistoriesOnProjectOpen.
 	RegisterPostInitDatabaseFunction(func() error {
 		err := cleanupOrphanAITimelineHistoriesOnStartup(consts.GetGormProfileDatabase(), consts.GetGormProjectDatabase())
 		if err != nil {

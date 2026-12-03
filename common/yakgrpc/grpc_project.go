@@ -109,6 +109,12 @@ func (s *Server) SetCurrentProject(ctx context.Context, req *ypb.SetCurrentProje
 		consts.SetDefaultYakitProjectDatabaseName(path)
 		err = consts.SetGormProjectDatabase(path)
 		if err == nil {
+			// Best-effort repair for the project that was just opened. It runs
+			// synchronously on the new handle, before any background work can
+			// observe it, and never fails the project switch.
+			if cleanupErr := yakit.CleanupOrphanAITimelineHistoriesOnProjectOpen(consts.GetGormProjectDatabase()); cleanupErr != nil {
+				log.Errorf("cleanup orphan AI timeline histories for project %s failed: %v", path, cleanupErr)
+			}
 			s.resetReActSessionRuntimeAfterProjectSwitch()
 			s.StartAIReActScheduler()
 		}

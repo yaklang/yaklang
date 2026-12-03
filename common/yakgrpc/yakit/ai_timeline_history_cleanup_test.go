@@ -125,24 +125,68 @@ func TestCleanupOrphanAITimelineHistories_NoTimelineTable(t *testing.T) {
 }
 
 // TestCleanupOrphanAITimelineHistories_StartupMarkerRunsOnce verifies the
-// bootstrap repair sets its profile marker and becomes a single KV read.
+// bootstrap repair stores its completion marker in the project database and
+// becomes a single project KV read on the next start.
 func TestCleanupOrphanAITimelineHistories_StartupMarkerRunsOnce(t *testing.T) {
 	projectDB, err := newTimelineHistoryTestDB(t)
 	require.NoError(t, err)
+	require.NoError(t, projectDB.AutoMigrate(&schema.ProjectGeneralStorage{}).Error)
 	t.Cleanup(func() { _ = projectDB.Close() })
 	profileDB, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = profileDB.Close() })
 	require.NoError(t, profileDB.AutoMigrate(&schema.GeneralStorage{}).Error)
 
+	// A marker left by the old profile-wide implementation must not suppress
+	// the repair of the project that is actually open.
+	require.NoError(t, SetKey(profileDB, aiTimelineOrphanCleanupKey, "done:deleted=0"))
+
 	archiveTimelineMarker(t, projectDB, "sess-startup-orphan", "startup-1", sessionATimelineMarker)
 
 	require.NoError(t, cleanupOrphanAITimelineHistoriesOnStartup(profileDB, projectDB))
-	require.NotEmpty(t, GetKey(profileDB, aiTimelineOrphanCleanupKey))
+	require.Equal(t, "done:deleted=1", GetProjectKey(projectDB, aiTimelineOrphanCleanupKey))
 	require.Zero(t, countAITimelineHistories(t, projectDB, "sess-startup-orphan"))
 
 	// A later orphan is not scavenged by the one-shot startup repair.
 	archiveTimelineMarker(t, projectDB, "sess-startup-orphan-2", "startup-2", sessionBTimelineMarker)
 	require.NoError(t, cleanupOrphanAITimelineHistoriesOnStartup(profileDB, projectDB))
 	require.EqualValues(t, 1, countAITimelineHistories(t, projectDB, "sess-startup-orphan-2"))
+}
+
+// TestCleanupOrphanAITimelineHistories_ProjectOpenWithoutTimelineTable proves
+// the project-open repair marks a project with no timeline table as skipped
+// without failing, and that the marker is scoped to that project database.
+func TestCleanupOrphanAITimelineHistories_ProjectOpenWithoutTimelineTable(t *testing.T) {
+	withoutTimeline, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = withoutTimeline.Close() })
+	require.NoError(t, withoutTimeline.AutoMigrate(&schema.ProjectGeneralStorage{}).Error)
+
+	require.NoError(t, CleanupOrphanAITimelineHistoriesOnProjectOpen(withoutTimeline))
+	require.Equal(t, "skipped:no-timeline-table", GetProjectKey(withoutTimeline, aiTimelineOrphanCleanupKey))
+
+	withTimeline, err := newTimelineHistoryTestDB(t)
+	require.NoError(t, err)
+	require.NoError(t, withTimeline.AutoMigrate(&schema.ProjectGeneralStorage{}).Error)
+	t.Cleanup(func() { _ = withTimeline.Close() })
+	archiveTimelineMarker(t, withTimeline, "sess-other-project-orphan", "other-1", sessionCTimelineMarker)
+
+	require.NoError(t, CleanupOrphanAITimelineHistoriesOnProjectOpen(withTimeline))
+	require.Equal(t, "done:deleted=1", GetProjectKey(withTimeline, aiTimelineOrphanCleanupKey))
+	require.Equal(t, "skipped:no-timeline-table", GetProjectKey(withoutTimeline, aiTimelineOrphanCleanupKey),
+		"cleaning one project must not rewrite another project's marker")
+}
+
+// TestCleanupOrphanAITimelineHistories_ProjectOpenWithoutMarkerTable proves a
+// legacy database without project_general_storages is repaired without panicking
+// even though completion cannot be recorded there.
+func TestCleanupOrphanAITimelineHistories_ProjectOpenWithoutMarkerTable(t *testing.T) {
+	db, err := newTimelineHistoryTestDB(t)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.False(t, db.HasTable(&schema.ProjectGeneralStorage{}))
+
+	archiveTimelineMarker(t, db, "sess-no-marker-table", "no-marker-1", sessionATimelineMarker)
+	require.NoError(t, CleanupOrphanAITimelineHistoriesOnProjectOpen(db))
+	require.Zero(t, countAITimelineHistories(t, db, "sess-no-marker-table"))
 }
