@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
+	"github.com/yaklang/yaklang/common/utils/lowhttp/httpctx"
 	utils2 "github.com/yaklang/yaklang/common/yak/httptpl/utils"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -1364,13 +1366,17 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 							sseFinalSent   atomic.Bool
 							sseHeaderBytes []byte
 
-							sseStateMu    sync.Mutex
-							sseStartTime  time.Time
-							sseLastFlush  time.Time
-							sseIndex      int
-							sseHeaderSent bool
-							sseBody       bytes.Buffer
-							sseChunks     []*RandomChunkedInfo
+							sseStateMu       sync.Mutex
+							sseStartTime     time.Time
+							sseLastFlush     time.Time
+							sseIndex         int
+							sseHeaderSent    bool
+							sseBody          bytes.Buffer
+							sseChunks        []*RandomChunkedInfo
+							sseTooLarge      bool
+							sseSpillBody     *os.File
+							sseSpillHead     string
+							sseSpillBodyPath string
 						)
 
 						// log.Infof("start to send to %v(%v) (packet mode)", urlStr, utils.HostPort(config.Host, config.Port))
@@ -1519,6 +1525,24 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 									}
 
 									remaining := maxTotalBody - int64(sseBody.Len())
+									if config.EnableMaxContentLength && maxTotalBody > 0 && int64(sseBody.Len())+int64(len(data)) > maxTotalBody {
+										if !sseTooLarge {
+											sseTooLarge = true
+											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-header.txt"); ferr == nil {
+												_, _ = fp.Write(sseHeaderBytes)
+												sseSpillHead = fp.Name()
+												_ = fp.Close()
+											}
+											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-body.bin"); ferr == nil {
+												_, _ = fp.Write(sseBody.Bytes())
+												sseSpillBody = fp
+												sseSpillBodyPath = fp.Name()
+											}
+										}
+										if sseSpillBody != nil {
+											_, _ = sseSpillBody.Write(data)
+										}
+									}
 									if remaining <= 0 {
 										// still emit chunk update for UI even if body is truncated
 									} else {
@@ -1788,6 +1812,18 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 								rsp = append(append([]byte(nil), headerRaw...), bodyBytes...)
 								requestChunkedData = append(requestChunkedData, chunks...)
 								sseCaptured = true
+							}
+						}
+
+						if sseCaptured && rspInstance != nil && sseTooLarge {
+							if sseSpillBody != nil {
+								_ = sseSpillBody.Close()
+								sseSpillBody = nil
+							}
+							rspInstance.TooLarge = true
+							if rspInstance.RequestInstance != nil {
+								httpctx.SetResponseTooLargeHeaderFile(rspInstance.RequestInstance, sseSpillHead)
+								httpctx.SetResponseTooLargeBodyFile(rspInstance.RequestInstance, sseSpillBodyPath)
 							}
 						}
 
