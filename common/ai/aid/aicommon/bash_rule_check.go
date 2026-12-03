@@ -18,6 +18,11 @@ const (
 	// TerminationReasonBlockedByGuard marks a bash preflight denial for ReAct.
 	TerminationReasonBlockedByGuard = "blocked_by_bash_guard"
 
+	// BashRuleSourceBuiltin marks a verdict produced by a built-in SyntaxFlow rule.
+	BashRuleSourceBuiltin = "builtin"
+	// BashRuleSourceCustom marks a verdict produced by a user-authored rule.
+	BashRuleSourceCustom = "custom"
+
 	maxBashRuleCommandBytes = 64 * 1024
 )
 
@@ -27,6 +32,7 @@ type BashRuleVerdict struct {
 	RuleName        string                  `json:"rule_name,omitempty"`
 	RuleTitle       string                  `json:"rule_title,omitempty"`
 	RuleDescription string                  `json:"rule_description,omitempty"`
+	RuleSource      string                  `json:"rule_source,omitempty"`
 }
 
 // Blocked reports whether execution must stop.
@@ -62,6 +68,7 @@ func (v BashRuleVerdict) SecurityMap() map[string]any {
 		"rule":        v.RuleName,
 		"title":       v.RuleTitle,
 		"description": v.RuleDescription,
+		"source":      v.RuleSource,
 	}
 }
 
@@ -139,16 +146,37 @@ func loadBashSFRules() []*schema.SyntaxFlowRule {
 	return bashBuiltinRules
 }
 
-// CheckBashCommand runs built-in SyntaxFlow rules and user-authored GUI rules.
-// It returns the strongest action found.
-func CheckBashCommand(ctx context.Context, cmd string) BashRuleVerdict {
+type bashCheckConfig struct {
+	builtinEnabled bool
+}
+
+// BashCheckOption tunes which rule sources CheckBashCommand evaluates.
+type BashCheckOption func(*bashCheckConfig)
+
+// WithCheckBuiltinRules controls the built-in SyntaxFlow rule source. Custom
+// rows from the GUI are always evaluated; the master switch is handled by the
+// caller before CheckBashCommand runs.
+func WithCheckBuiltinRules(enabled bool) BashCheckOption {
+	return func(c *bashCheckConfig) {
+		c.builtinEnabled = enabled
+	}
+}
+
+// CheckBashCommand runs enabled rule sources and returns the strongest action.
+func CheckBashCommand(ctx context.Context, cmd string, opts ...BashCheckOption) BashRuleVerdict {
+	cfg := bashCheckConfig{builtinEnabled: true}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	cmd = strings.ReplaceAll(strings.ReplaceAll(cmd, "\r\n", "\n"), "\r", "\n")
 	if strings.TrimSpace(cmd) == "" || len(cmd) > maxBashRuleCommandBytes {
 		return BashRuleVerdict{Action: schema.SFR_ACTION_ALLOW}
 	}
 
 	best := checkBashGuardRegexRules(cmd)
-	if best.Action != schema.SFR_ACTION_DENY {
+	if cfg.builtinEnabled && best.Action != schema.SFR_ACTION_DENY {
 		if verdict := runBashSyntaxFlow(ctx, cmd, loadBashSFRules()); verdict.Action.Rank() > best.Action.Rank() {
 			best = verdict
 		}
@@ -224,6 +252,7 @@ func runBashSyntaxFlow(ctx context.Context, cmd string, rules []*schema.SyntaxFl
 					RuleName:        ruleName,
 					RuleTitle:       hitTitle,
 					RuleDescription: hitDescription,
+					RuleSource:      BashRuleSourceBuiltin,
 				}
 			}
 			return true

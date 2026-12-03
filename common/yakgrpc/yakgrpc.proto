@@ -971,6 +971,7 @@ service Yak {
   rpc QueryAIEvent(AIEventQueryRequest) returns (AIEventQueryResponse);
   rpc DeleteAIEvent(AIEventDeleteRequest) returns (DbOperateMessage);
   rpc QueryAISession(QueryAISessionRequest) returns (QueryAISessionResponse);
+  rpc QueryAICommandRuleHit(QueryAICommandRuleHitRequest) returns (QueryAICommandRuleHitResponse);
   rpc UpdateAISessionTitle(UpdateAISessionTitleRequest) returns (DbOperateMessage);
   rpc UpdateAISessionIMMeta(UpdateAISessionIMMetaRequest) returns (DbOperateMessage);
   rpc DeleteAISession(DeleteAISessionRequest) returns (DbOperateMessage);
@@ -2417,8 +2418,12 @@ message AIStartParams {
   // session ignores this field, and it is never persisted into start_params.
   // When omitted the new session binds to the default workspace.
   int64 WorkSpaceId = 57;
-  // 为 true 时禁用命令执行安全规则（内置规则与自定义规则都不生效）。
-  bool DisableBuiltinSyntaxFlowRules = 58;
+  // 为 true 时只禁用内置 Bash SyntaxFlow 规则，用户自定义规则仍然生效。
+  // 未设置时继承 AIGlobalConfig.DisableBuiltinSyntaxFlowRules。
+  optional bool DisableBuiltinSyntaxFlowRules = 58;
+  // 为 true 时禁用全部命令执行安全规则（内置规则与自定义规则都不生效）。
+  // 未设置时继承 AIGlobalConfig.DisableCommandSecurityRules。
+  optional bool DisableCommandSecurityRules = 59;
 }
 
 message AIExecutionStrategy {
@@ -2564,6 +2569,41 @@ message QueryAISessionRequest {
 message QueryAISessionResponse {
   Paging Pagination = 1;
   repeated AISession Data = 2;
+  int64 Total = 3;
+}
+
+message QueryAICommandRuleHitRequest {
+  Paging Pagination = 1;
+  string SessionID = 2;
+  // deny / ask / warn
+  repeated string Action = 3;
+  // builtin / custom
+  repeated string Source = 4;
+  string Keyword = 5;
+}
+
+message AICommandRuleHit {
+  int64 Id = 1;
+  int64 CreatedAt = 2;
+  string SessionID = 3;
+  string ToolName = 4;
+  string Command = 5;
+  // Action is the rule's own verdict before review policy adjustment.
+  string Action = 6;
+  // EffectiveAction is what the tool call actually did after review policy
+  // (for example ask may become warn under YOLO/auto sessions).
+  string EffectiveAction = 7;
+  string RuleName = 8;
+  string RuleTitle = 9;
+  string RuleDescription = 10;
+  // builtin or custom
+  string Source = 11;
+  bool Blocked = 12;
+}
+
+message QueryAICommandRuleHitResponse {
+  Paging Pagination = 1;
+  repeated AICommandRuleHit Data = 2;
   int64 Total = 3;
 }
 
@@ -9721,9 +9761,12 @@ message AIGlobalConfig {
   bool NetworkDebug = 13;
   // Engine-wide model attempts per minute; zero disables proactive rate limiting.
   int64 ModelRequestsPerMinute = 14;
-  // Global default for disabling built-in SyntaxFlow security rules. A session
-  // AIStartParams value can override this default.
+  // Global default for disabling built-in Bash SyntaxFlow security rules.
+  // Custom rules still run. A session AIStartParams value can override this.
   bool DisableBuiltinSyntaxFlowRules = 15;
+  // Global default master switch: disables both built-in and custom command
+  // security rules. A session AIStartParams value can override this.
+  bool DisableCommandSecurityRules = 17;
 }
 
 // Local Model Messages

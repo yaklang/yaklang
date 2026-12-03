@@ -139,6 +139,7 @@ var ProjectTables = []interface{}{
 
 	// AI
 	&AISession{},
+	&AICommandRuleHit{},
 	&AISessionTaskInput{},
 	&AIReActSchedule{},
 	&AISessionPlanAndExec{},

@@ -15,7 +15,7 @@ func TestParseBashGuardRegexRules(t *testing.T) {
 		require.Empty(t, rules)
 	})
 
-	t.Run("decodes-rows", func(t *testing.T) {
+	t.Run("decodes-rows-and-defaults-enabled", func(t *testing.T) {
 		raw := `[
 			{"name":"block-rm-root","pattern":"rm\\s+-rf\\s+/","action":"deny","match":"regex","description":"禁止删根"},
 			{"pattern":"curl\\s+http://","action":"ask"},
@@ -26,10 +26,7 @@ func TestParseBashGuardRegexRules(t *testing.T) {
 		require.Len(t, rules, 3)
 		require.Equal(t, "block-rm-root", rules[0].Name)
 		require.Equal(t, `rm\s+-rf\s+/`, rules[0].Pattern)
-		require.Equal(t, bashGuardMatchRegex, rules[0].Match)
-		require.Equal(t, "deny", rules[0].Action)
-		require.NotNil(t, rules[0].Disabled)
-		require.True(t, *rules[0].Disabled)
+		require.Nil(t, rules[0].Disabled)
 		require.NotNil(t, rules[2].Disabled)
 		require.True(t, *rules[2].Disabled)
 	})
@@ -37,6 +34,14 @@ func TestParseBashGuardRegexRules(t *testing.T) {
 	t.Run("rejects-broken-json", func(t *testing.T) {
 		_, err := ParseBashGuardRegexRules("{not an array")
 		require.Error(t, err)
+	})
+
+	t.Run("validates-strictly", func(t *testing.T) {
+		require.NoError(t, ValidateBashGuardRegexRules(`[{"pattern":"ls","match":"suffix"}]`))
+		require.Error(t, ValidateBashGuardRegexRules(`[{"pattern":"ls","match":"glob"}]`))
+		require.Error(t, ValidateBashGuardRegexRules(`[{"pattern":"ls","action":"allow"}]`))
+		require.Error(t, ValidateBashGuardRegexRules(`[{"pattern":""}]`))
+		require.Error(t, ValidateBashGuardRegexRules(`[{"pattern":"(unclosed","match":"regex"}]`))
 	})
 }
 
@@ -71,14 +76,39 @@ func TestCompileBashGuardRegexRules(t *testing.T) {
 		}
 	}
 	require.True(t, matched, "regex should match a parsed subcommand: %v", texts)
+
+	suffix := BashGuardRegexRule{Pattern: "ak-guard-canary", matchMode: bashGuardMatchSuffix}
+	require.True(t, suffix.matches("ls ak-guard-canary"))
+	require.True(t, suffix.matches("ak-guard-canary"))
+	require.False(t, suffix.matches("ls fake-ak-guard-canary"))
 }
 
-func TestBashGuardRegexActionDefaults(t *testing.T) {
-	require.Equal(t, schema.SFR_ACTION_DENY, bashGuardRegexAction(""))
-	require.Equal(t, schema.SFR_ACTION_DENY, bashGuardRegexAction("typo"))
-	require.Equal(t, schema.SFR_ACTION_ASK, bashGuardRegexAction("ASK"))
-	require.Equal(t, schema.SFR_ACTION_WARN, bashGuardRegexAction("warn"))
-	require.Equal(t, bashGuardMatchExact, bashGuardRegexMatchMode("exact"))
-	require.Equal(t, bashGuardMatchPrefix, bashGuardRegexMatchMode("prefix"))
-	require.Equal(t, bashGuardMatchRegex, bashGuardRegexMatchMode(""))
+func TestBashGuardRegexActionAndMatchDefaults(t *testing.T) {
+	action, ok := bashGuardRegexAction("")
+	require.True(t, ok)
+	require.Equal(t, schema.SFR_ACTION_DENY, action)
+	action, ok = bashGuardRegexAction("typo")
+	require.False(t, ok)
+	require.Equal(t, schema.SFR_ACTION_DENY, action)
+	action, ok = bashGuardRegexAction("ASK")
+	require.True(t, ok)
+	require.Equal(t, schema.SFR_ACTION_ASK, action)
+	action, ok = bashGuardRegexAction("warn")
+	require.True(t, ok)
+	require.Equal(t, schema.SFR_ACTION_WARN, action)
+
+	mode, ok := bashGuardRegexMatchMode("exact")
+	require.True(t, ok)
+	require.Equal(t, bashGuardMatchExact, mode)
+	mode, ok = bashGuardRegexMatchMode("prefix")
+	require.True(t, ok)
+	require.Equal(t, bashGuardMatchPrefix, mode)
+	mode, ok = bashGuardRegexMatchMode("suffix")
+	require.True(t, ok)
+	require.Equal(t, bashGuardMatchSuffix, mode)
+	mode, ok = bashGuardRegexMatchMode("")
+	require.True(t, ok)
+	require.Equal(t, bashGuardMatchRegex, mode)
+	_, ok = bashGuardRegexMatchMode("glob")
+	require.False(t, ok)
 }

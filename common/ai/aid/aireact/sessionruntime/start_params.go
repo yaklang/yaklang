@@ -7,9 +7,24 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/coordinator"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+// currentAIGlobalConfig prefers the applied in-memory copy and falls back to
+// the profile DB so global command-security defaults work even before the
+// first engine bootstrap.
+func currentAIGlobalConfig() *ypb.AIGlobalConfig {
+	if cfg := yakit.GetCachedAIGlobalConfig(); cfg != nil {
+		return cfg
+	}
+	cfg, err := yakit.GetAIGlobalConfig(consts.GetGormProfileDatabase())
+	if err != nil {
+		return nil
+	}
+	return cfg
+}
 
 // ConvertStartParamsToReActConfig converts the shared protobuf input model to
 // ReAct config options. The protobuf model is retained because ReAct itself
@@ -25,7 +40,11 @@ func ConvertStartParamsToReActConfig(i *ypb.AIStartParams) []aicommon.ConfigOpti
 	if i.GetWorkSpaceId() > 0 {
 		opts = append(opts, aicommon.WithAIWorkSpaceID(i.GetWorkSpaceId()))
 	}
-	opts = append(opts, aicommon.WithDisableBuiltinSyntaxFlowRules(i.GetDisableBuiltinSyntaxFlowRules()))
+	masterDisabled, builtinDisabled := aicommon.ResolveCommandSecuritySwitches(i, currentAIGlobalConfig())
+	opts = append(opts,
+		aicommon.WithDisableCommandSecurityRules(masterDisabled),
+		aicommon.WithDisableBuiltinSyntaxFlowRules(builtinDisabled),
+	)
 	enableMultiAgent, goalModeEnabled, goalMinIterations, maxSubAgents := resolveAIExecutionStrategy(i)
 	if i.DisallowRequireForUserPrompt {
 		opts = append(opts, aicommon.WithAllowRequireForUserInteract(false))

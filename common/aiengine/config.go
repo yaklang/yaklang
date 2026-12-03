@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/yaklang/yaklang/common/ai"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aispec"
@@ -90,10 +92,13 @@ type AIEngineConfig struct {
 	OnSessionID          func(sessionID string)                                                                                 // 会话 ID 就绪回调
 
 	// 高级配置
-	Focus                         string // 焦点，用于聚焦某个任务，如 yaklang_code
-	Workdir                       string // 工作目录
-	Language                      string // 响应语言偏好
-	DisableBuiltinSyntaxFlowRules bool   // 关闭命令执行安全规则（总开关）
+	Focus    string // 焦点，用于聚焦某个任务，如 yaklang_code
+	Workdir  string // 工作目录
+	Language string // 响应语言偏好
+	// DisableCommandSecurityRules 是命令执行安全规则总开关。
+	DisableCommandSecurityRules bool
+	// DisableBuiltinSyntaxFlowRules 只关闭内置规则，自定义规则仍然生效。
+	DisableBuiltinSyntaxFlowRules bool
 
 	ExtOptions []aicommon.ConfigOption
 
@@ -382,7 +387,14 @@ func WithLanguage(lang string) AIEngineConfigOption {
 	}
 }
 
-// WithDisableBuiltinSyntaxFlowRules disables the built-in Bash SyntaxFlow guard.
+// WithDisableCommandSecurityRules disables all command-security rules.
+func WithDisableCommandSecurityRules(disable bool) AIEngineConfigOption {
+	return func(c *AIEngineConfig) {
+		c.DisableCommandSecurityRules = disable
+	}
+}
+
+// WithDisableBuiltinSyntaxFlowRules disables only the built-in Bash guard rules.
 func WithDisableBuiltinSyntaxFlowRules(disable bool) AIEngineConfigOption {
 	return func(c *AIEngineConfig) {
 		c.DisableBuiltinSyntaxFlowRules = disable
@@ -1190,6 +1202,8 @@ func (c *AIEngineConfig) ConvertToYPBAIStartParams() *ypb.AIStartParams {
 		AIService:                    c.AIService,
 		TimelineSessionID:            c.SessionID,
 	}
+	params.DisableCommandSecurityRules = proto.Bool(c.DisableCommandSecurityRules)
+	params.DisableBuiltinSyntaxFlowRules = proto.Bool(c.DisableBuiltinSyntaxFlowRules)
 	if c.EnableGoalMode || c.GoalMinIterations != 0 || c.GoalDurationSeconds != 0 || c.GoalAcceptanceCriteria != "" {
 		params.Strategy = &ypb.AIExecutionStrategy{
 			EnableGoalMode:         c.EnableGoalMode,
