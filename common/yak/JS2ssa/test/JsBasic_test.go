@@ -18,7 +18,7 @@ type TestCase struct {
 }
 
 func check(t *testing.T, tc TestCase) {
-	prog, err := ssaapi.Parse(tc.code, ssaapi.WithLanguage(ssaconfig.JS))
+	prog, err := ssaapi.Parse(tc.code, ssaapi.WithLanguage(ssaconfig.TS))
 	if err != nil {
 		t.Fatal("prog parse error", err)
 	}

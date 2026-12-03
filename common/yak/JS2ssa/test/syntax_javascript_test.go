@@ -33,7 +33,7 @@ func validateSource(t *testing.T, filename string, src string) {
 		vf.AddFile(filename, src)
 		progs, err := ssaapi.ParseProjectWithFS(
 			vf,
-			ssaapi.WithLanguage(ssaconfig.JS),
+			ssaapi.WithLanguage(ssaconfig.TS),
 			ssaapi.WithMemory(),
 		)
 		require.NoError(t, err, "build fixture %s", filename)

@@ -11,7 +11,7 @@ import (
 )
 
 func ParseSSA(code string) (*ssaapi.Program, error) {
-	return ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.JS))
+	return ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.TS))
 }
 
 func TestDemo1(t *testing.T) {
