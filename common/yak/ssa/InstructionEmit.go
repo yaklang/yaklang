@@ -554,6 +554,7 @@ func (f *FunctionBuilder) EmitMakeSlice(i Value, low, high, max Value) *Make {
 func (f *FunctionBuilder) EmitValueOnlyDeclare(name string) *Undefined {
 	un := f.EmitUndefined(name)
 	un.Kind = UndefinedValueValid
+	MarkUninitValue(un)
 	return un
 }
 
