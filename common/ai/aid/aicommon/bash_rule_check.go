@@ -87,7 +87,50 @@ func (v BashRuleVerdict) AttachSecurity(result *aitool.ToolResult) {
 			resultMap["security"] = security
 		}
 	case map[string]any:
-		data["security"] = security
+		if data != nil {
+			data["security"] = security
+		}
+	}
+}
+
+// EventPayload builds the client-facing payload for a rule hit. Artifact
+// finalization rewrites ToolResult.Data to canonical text before the result
+// event is emitted, so a string payload would otherwise lose the verdict and
+// the UI could not render the matched rule. Keep the text under "result" and
+// expose the verdict at the top level in that case.
+func (v BashRuleVerdict) EventPayload(data any) any {
+	if v.Action == schema.SFR_ACTION_ALLOW {
+		return data
+	}
+	security := v.SecurityMap()
+	switch d := data.(type) {
+	case nil:
+		return map[string]any{"security": security}
+	case string:
+		// Keep the nested shape older clients already read, while also exposing
+		// the verdict at the top level and retaining the text as the fallback
+		// output channel.
+		return map[string]any{
+			"result":          map[string]any{"security": security, "text": d},
+			"combined_output": d,
+			"security":        security,
+		}
+	case *aitool.ToolExecutionResult:
+		// AttachSecurity has already merged the verdict into the semantic result.
+		if d == nil {
+			return map[string]any{"security": security}
+		}
+		return d
+	case map[string]any:
+		if d == nil {
+			return map[string]any{"security": security}
+		}
+		if _, ok := d["security"]; !ok {
+			d["security"] = security
+		}
+		return d
+	default:
+		return map[string]any{"result": data, "security": security}
 	}
 }
 

@@ -611,7 +611,11 @@ func (t *ToolCaller) ExecuteReviewedToolCall(review *ToolCallReviewResult) (resu
 
 	t.emitter.EmitInfo("start to generate and feedback tool[%v] result in task: %#v", tool.Name, t.task.GetName())
 	if toolResult != nil && toolResult.Data != nil {
-		t.emitter.EmitToolCallResult(callToolId, toolResult.Data)
+		payload := toolResult.Data
+		if review.Security != nil && err == nil {
+			payload = review.Security.EventPayload(payload)
+		}
+		t.emitter.EmitToolCallResult(callToolId, payload)
 	}
 
 	outcomeMu.Lock()
