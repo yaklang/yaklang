@@ -425,6 +425,7 @@ const (
 	REQUEST_CONTEXT_KEY_ResponseStreamRecorder       = "responseStreamRecorder"
 	REQUEST_CONTEXT_KEY_ResponseTooLargeHeaderFile   = "ResponseTooLargeHeaderFile"
 	REQUEST_CONTEXT_KEY_ResponseTooLargeBodyFile     = "ResponseTooLargeBodyFile"
+	REQUEST_CONTEXT_KEY_ResponseTooLargeSpoolError   = "ResponseTooLargeSpoolError"
 	REQUEST_CONTEXT_KEY_ResponseBodySize             = "ResponseBodySize"
 	REQUEST_CONTEXT_KEY_MatchedRules                 = "MatchedRules"
 	REQUEST_CONTEXT_KEY_WebsocketRequestHash         = "websocketRequestHash"
@@ -494,6 +495,18 @@ func GetResponseTooLargeBodyFile(req *http.Request) string {
 
 func SetResponseTooLargeBodyFile(req *http.Request, b string) {
 	SetContextValueInfoFromRequest(req, REQUEST_CONTEXT_KEY_ResponseTooLargeBodyFile, b)
+}
+
+// SetResponseTooLargeSpoolError records why an oversized response could not be
+// captured completely on disk. Callers must treat a too-large response with no
+// header/body file path plus this error as "preview only": the in-memory packet
+// is truncated at the limit and no complete capture exists.
+func SetResponseTooLargeSpoolError(req *http.Request, reason string) {
+	SetContextValueInfoFromRequest(req, REQUEST_CONTEXT_KEY_ResponseTooLargeSpoolError, reason)
+}
+
+func GetResponseTooLargeSpoolError(req *http.Request) string {
+	return GetContextStringInfoFromRequest(req, REQUEST_CONTEXT_KEY_ResponseTooLargeSpoolError)
 }
 
 func SetResponseContentTypeFiltered(req *http.Request, matcher func(contentType string) bool) {
