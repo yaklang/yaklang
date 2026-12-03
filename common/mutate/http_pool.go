@@ -1528,12 +1528,18 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 									if config.EnableMaxContentLength && maxTotalBody > 0 && int64(sseBody.Len())+int64(len(data)) > maxTotalBody {
 										if !sseTooLarge {
 											sseTooLarge = true
-											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-header.txt"); ferr == nil {
+											// One spool per stream: the fuzzer runs requests concurrently and
+											// a fixed name would let two oversized responses overwrite each other.
+											spoolToken := sseStreamID
+											if spoolToken == "" {
+												spoolToken = uuid.NewString()
+											}
+											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-header-" + spoolToken + ".txt"); ferr == nil {
 												_, _ = fp.Write(sseHeaderBytes)
 												sseSpillHead = fp.Name()
 												_ = fp.Close()
 											}
-											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-body.bin"); ferr == nil {
+											if fp, ferr := utils.OpenTempFile("fuzzer-sse-response-body-" + spoolToken + ".bin"); ferr == nil {
 												_, _ = fp.Write(sseBody.Bytes())
 												sseSpillBody = fp
 												sseSpillBodyPath = fp.Name()
@@ -1800,11 +1806,16 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 						// If this is SSE, the underlying lowhttp reading may time out (by design).
 						// We'll treat it as success as long as we have captured some body bytes.
 						var sseCaptured bool
+						var sseTooLargeCaptured bool
+						var sseSpillHeadPath, sseSpillBodyPathCaptured string
 						if needSSEStream && sseConfirmed.Load() {
 							sseStateMu.Lock()
 							bodyBytes := append([]byte(nil), sseBody.Bytes()...)
 							chunks := append([]*RandomChunkedInfo(nil), sseChunks...)
 							headerBytes := append([]byte(nil), sseHeaderBytes...)
+							sseTooLargeCaptured = sseTooLarge
+							sseSpillHeadPath = sseSpillHead
+							sseSpillBodyPathCaptured = sseSpillBodyPath
 							sseStateMu.Unlock()
 
 							if len(bodyBytes) > 0 && len(headerBytes) > 0 {
@@ -1812,18 +1823,6 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 								rsp = append(append([]byte(nil), headerRaw...), bodyBytes...)
 								requestChunkedData = append(requestChunkedData, chunks...)
 								sseCaptured = true
-							}
-						}
-
-						if sseCaptured && rspInstance != nil && sseTooLarge {
-							if sseSpillBody != nil {
-								_ = sseSpillBody.Close()
-								sseSpillBody = nil
-							}
-							rspInstance.TooLarge = true
-							if rspInstance.RequestInstance != nil {
-								httpctx.SetResponseTooLargeHeaderFile(rspInstance.RequestInstance, sseSpillHead)
-								httpctx.SetResponseTooLargeBodyFile(rspInstance.RequestInstance, sseSpillBodyPath)
 							}
 						}
 
@@ -1847,6 +1846,25 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 								Payloads:         payloads,
 								Tags:             nil,
 								IsFixContentType: false,
+							}
+						}
+						// The stream handler finished, so the spooled files are complete; close the
+						// body file and mark the response after the synthetic response exists. A
+						// timeout ends SSE reads early and leaves rspInstance nil until above.
+						if sseTooLargeCaptured {
+							sseStateMu.Lock()
+							spillBody := sseSpillBody
+							sseSpillBody = nil
+							sseStateMu.Unlock()
+							if spillBody != nil {
+								_ = spillBody.Close()
+							}
+							if sseCaptured && rspInstance != nil {
+								rspInstance.TooLarge = true
+								if rspInstance.RequestInstance != nil {
+									httpctx.SetResponseTooLargeHeaderFile(rspInstance.RequestInstance, sseSpillHeadPath)
+									httpctx.SetResponseTooLargeBodyFile(rspInstance.RequestInstance, sseSpillBodyPathCaptured)
+								}
 							}
 						}
 						if rspInstance != nil && rspInstance.TraceInfo == nil {
