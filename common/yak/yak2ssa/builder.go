@@ -25,7 +25,14 @@ func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
 		// InjectBuiltinSymbols makes print/len/die/make/... resolve while
 		// compiling a standalone .yak file, before any file is built.
-		PreHandlerBase: ssa.NewPreHandlerBase(InjectBuiltinSymbols),
+		PreHandlerBase: ssa.NewPreHandlerBase(
+			func(fb *ssa.FunctionBuilder) {
+				if fb != nil && !fb.SupportClosure {
+					fb.SupportClosure = true
+				}
+			},
+			InjectBuiltinSymbols,
+		),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigShouldBuild(func(filename string) bool {
@@ -50,7 +57,9 @@ func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, 
 }
 
 func (*SSABuilder) BuildFromAST(ast ssa.FrontAST, b *ssa.FunctionBuilder) error {
-	b.SupportClosure = true
+	if !b.SupportClosure {
+		b.SupportClosure = true
+	}
 	astBuilder := &astbuilder{
 		FunctionBuilder: b,
 	}

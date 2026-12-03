@@ -2,6 +2,7 @@ package antlr4util
 
 import (
 	"reflect"
+	"sync"
 	"unsafe"
 
 	"github.com/yaklang/antlr/v4"
@@ -16,7 +17,35 @@ type tokenSourcePairer interface {
 var (
 	antlrTokenType       = reflect.TypeOf((*antlr.Token)(nil)).Elem()
 	emptyTokenSourcePair = &antlr.TokenSourceCharStreamPair{}
+	ruleCtxMetaCache     sync.Map // reflect.Type -> *ruleCtxFieldMeta
 )
+
+type ruleCtxFieldMeta struct {
+	hasParser bool
+	parserIdx []int
+	tokenIdxs []int
+}
+
+func getRuleCtxFieldMeta(elemType reflect.Type) *ruleCtxFieldMeta {
+	if elemType.Kind() != reflect.Struct {
+		return &ruleCtxFieldMeta{}
+	}
+	if cached, ok := ruleCtxMetaCache.Load(elemType); ok {
+		return cached.(*ruleCtxFieldMeta)
+	}
+	meta := &ruleCtxFieldMeta{}
+	if f, ok := elemType.FieldByName("parser"); ok {
+		meta.hasParser = true
+		meta.parserIdx = f.Index
+	}
+	for i := 0; i < elemType.NumField(); i++ {
+		if elemType.Field(i).Type.Implements(antlrTokenType) {
+			meta.tokenIdxs = append(meta.tokenIdxs, i)
+		}
+	}
+	actual, _ := ruleCtxMetaCache.LoadOrStore(elemType, meta)
+	return actual.(*ruleCtxFieldMeta)
+}
 
 // DetachLexerTokenSource clears the tokenSource reference stored in the
 // TokenSourceCharStreamPair used by lexer-emitted tokens.
@@ -126,7 +155,16 @@ func detachParserRuleContext(ctx antlr.ParserRuleContext) {
 	if parserProvider, ok := ctx.(interface{ GetParser() antlr.Parser }); ok {
 		DetachParserATNSimulatorCaches(parserProvider.GetParser())
 	}
-	zeroUnexportedField(ctx, "parser")
+	v := reflect.ValueOf(ctx)
+	if v.Kind() == reflect.Ptr && !v.IsNil() {
+		elem := v.Elem()
+		if meta := getRuleCtxFieldMeta(elem.Type()); meta.hasParser {
+			field := elem.FieldByIndex(meta.parserIdx)
+			if field.CanAddr() {
+				reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.Zero(field.Type()))
+			}
+		}
+	}
 	if clearer, ok := any(ctx).(interface{ ClearException() }); ok {
 		clearer.ClearException()
 	} else if base := baseParserRuleContext(ctx); base != nil {
@@ -167,12 +205,9 @@ func slimTokenFields(ctx antlr.ParserRuleContext) {
 	if elem.Kind() != reflect.Struct {
 		return
 	}
-	for i := 0; i < elem.NumField(); i++ {
-		fieldType := elem.Type().Field(i).Type
-		if !fieldType.Implements(antlrTokenType) {
-			continue
-		}
-		field := elem.Field(i)
+	meta := getRuleCtxFieldMeta(elem.Type())
+	for _, idx := range meta.tokenIdxs {
+		field := elem.Field(idx)
 		value, ok := fieldInterface(field)
 		if !ok || value == nil {
 			continue

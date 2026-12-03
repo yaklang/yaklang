@@ -319,7 +319,11 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 	}
 
 	var ret *SyntaxFlowResult
-	ret = CreateResultFromQuery(res, config.Config)
+	if config.noFinalize {
+		ret = createUnregisteredResultFromQuery(res, config.Config)
+	} else {
+		ret = CreateResultFromQuery(res, config.Config)
+	}
 	ret.onRisk = config.onRisk
 	ret.dbKind = config.kind
 

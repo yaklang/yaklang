@@ -24,7 +24,11 @@ var _ ssa.Builder = (*SSABuilder)(nil)
 
 func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
-		PreHandlerBase: ssa.NewPreHandlerBase(),
+		PreHandlerBase: ssa.NewPreHandlerBase(func(fb *ssa.FunctionBuilder) {
+			if fb != nil && !fb.SupportClosure {
+				fb.SupportClosure = true
+			}
+		}),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageBuilder(builder),

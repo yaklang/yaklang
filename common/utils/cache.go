@@ -25,25 +25,72 @@ type Cache[T any] struct {
 // ExpireCallback is used as a callback on item expiration or when notifying of an item new to the cache
 type expireCallbackWithoutReason[U comparable, T any] func(key U, value T)
 
+func (cache *CacheWithKey[U, T]) finalize() {
+	if cache != nil && cache.core != nil {
+		go cache.core.close()
+	}
+}
+
 func (cache *CacheWithKey[U, T]) Close() {
-	if cache == nil {
+	if cache == nil || cache.core == nil {
 		return
 	}
-	runtime.SetFinalizer(cache, nil)
+	clearCacheFinalizer(cache.core, cache)
 	cache.core.close()
 }
-func (cache *CacheWithKey[U, T]) Set(key U, value T)                   { cache.core.set(key, value) }
-func (cache *CacheWithKey[U, T]) SetWithTTL(k U, v T, d time.Duration) { cache.core.setWithTTL(k, v, d) }
-func (cache *CacheWithKey[U, T]) Remove(key U) bool                    { return cache.core.remove(key) }
-func (cache *CacheWithKey[U, T]) Delete(key U)                         { cache.core.deleteKey(key) }
-func (cache *CacheWithKey[U, T]) DeleteAll()                           { cache.core.deleteAll() }
-func (cache *CacheWithKey[U, T]) Count() int                           { return cache.core.count() }
-func (cache *CacheWithKey[U, T]) SetTTL(ttl time.Duration)             { cache.core.setTTL(ttl) }
-func (cache *CacheWithKey[U, T]) SkipTtlExtensionOnHit(value bool)     { cache.core.skipTtlExtensionOnHit(value) }
-func (cache *CacheWithKey[U, T]) Purge()                               { cache.core.purge() }
+
+func (cache *CacheWithKey[U, T]) Set(key U, value T) {
+	cache.core.set(key, value)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheWithKey[U, T]) SetWithTTL(k U, v T, d time.Duration) {
+	cache.core.setWithTTL(k, v, d)
+	ensureCacheFinalizer(cache.core, cache, (*CacheWithKey[U, T]).finalize)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheWithKey[U, T]) Remove(key U) bool {
+	ok := cache.core.remove(key)
+	runtime.KeepAlive(cache)
+	return ok
+}
+
+func (cache *CacheWithKey[U, T]) Delete(key U) {
+	cache.core.deleteKey(key)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheWithKey[U, T]) DeleteAll() {
+	cache.core.deleteAll()
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheWithKey[U, T]) Count() int {
+	n := cache.core.count()
+	runtime.KeepAlive(cache)
+	return n
+}
+
+func (cache *CacheWithKey[U, T]) SetTTL(ttl time.Duration) {
+	cache.core.setTTL(ttl)
+	ensureCacheFinalizer(cache.core, cache, (*CacheWithKey[U, T]).finalize)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheWithKey[U, T]) SkipTtlExtensionOnHit(value bool) {
+	cache.core.skipTtlExtensionOnHit(value)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheWithKey[U, T]) Purge() {
+	cache.core.purge()
+	runtime.KeepAlive(cache)
+}
 
 func (cache *CacheWithKey[U, T]) Get(key U) (value T, exists bool) {
 	raw, ok := cache.core.get(key)
+	runtime.KeepAlive(cache)
 	if !ok {
 		return value, false
 	}
@@ -56,6 +103,7 @@ func (cache *CacheWithKey[U, T]) GetAll() map[U]T {
 	for k, item := range items {
 		out[castCacheValue[U](k)] = castCacheValue[T](item.Value())
 	}
+	runtime.KeepAlive(cache)
 	return out
 }
 
@@ -64,12 +112,14 @@ func (cache *CacheWithKey[U, T]) ForEach(handler func(U, T)) {
 		handler(castCacheValue[U](item.Key()), castCacheValue[T](item.Value()))
 		return true
 	})
+	runtime.KeepAlive(cache)
 }
 
 // SetExpirationCallback sets a callback that will be called when an item expires
 func (cache *CacheWithKey[U, T]) SetExpirationCallback(callback expireCallbackWithoutReason[U, T]) {
 	if callback == nil {
 		cache.core.setExpirationCallback(nil)
+		runtime.KeepAlive(cache)
 		return
 	}
 	want := cache.evictReason
@@ -79,16 +129,19 @@ func (cache *CacheWithKey[U, T]) SetExpirationCallback(callback expireCallbackWi
 		}
 		callback(castCacheValue[U](key), castCacheValue[T](value))
 	})
+	runtime.KeepAlive(cache)
 }
 
 func (cache *CacheWithKey[U, T]) SetNewItemCallback(callback itemCallback[U, T]) {
 	if callback == nil {
 		cache.core.setNewItemCallback(nil)
+		runtime.KeepAlive(cache)
 		return
 	}
 	cache.core.setNewItemCallback(func(key, value any) {
 		callback(castCacheValue[U](key), castCacheValue[T](value))
 	})
+	runtime.KeepAlive(cache)
 }
 
 // GetOrLoad attempts to retrieve data from the cache for the given key.
@@ -100,28 +153,76 @@ func (cache *CacheWithKey[U, T]) GetOrLoad(key U, dataLoader func() (T, error)) 
 	raw, err := cache.core.getOrLoad(key, func() (any, error) {
 		return dataLoader()
 	})
+	runtime.KeepAlive(cache)
 	return castCacheValue[T](raw), err
 }
 
+func (cache *Cache[T]) finalize() {
+	if cache != nil && cache.core != nil {
+		go cache.core.close()
+	}
+}
+
 func (cache *Cache[T]) Close() {
-	if cache == nil {
+	if cache == nil || cache.core == nil {
 		return
 	}
-	runtime.SetFinalizer(cache, nil)
+	clearCacheFinalizer(cache.core, cache)
 	cache.core.close()
 }
-func (cache *Cache[T]) Set(key string, value T)                   { cache.core.set(key, value) }
-func (cache *Cache[T]) SetWithTTL(k string, v T, d time.Duration) { cache.core.setWithTTL(k, v, d) }
-func (cache *Cache[T]) Remove(key string) bool                    { return cache.core.remove(key) }
-func (cache *Cache[T]) Delete(key string)                         { cache.core.deleteKey(key) }
-func (cache *Cache[T]) DeleteAll()                                { cache.core.deleteAll() }
-func (cache *Cache[T]) Count() int                                { return cache.core.count() }
-func (cache *Cache[T]) SetTTL(ttl time.Duration)                  { cache.core.setTTL(ttl) }
-func (cache *Cache[T]) SkipTtlExtensionOnHit(value bool)          { cache.core.skipTtlExtensionOnHit(value) }
-func (cache *Cache[T]) Purge()                                    { cache.core.purge() }
+
+func (cache *Cache[T]) Set(key string, value T) {
+	cache.core.set(key, value)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *Cache[T]) SetWithTTL(k string, v T, d time.Duration) {
+	cache.core.setWithTTL(k, v, d)
+	ensureCacheFinalizer(cache.core, cache, (*Cache[T]).finalize)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *Cache[T]) Remove(key string) bool {
+	ok := cache.core.remove(key)
+	runtime.KeepAlive(cache)
+	return ok
+}
+
+func (cache *Cache[T]) Delete(key string) {
+	cache.core.deleteKey(key)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *Cache[T]) DeleteAll() {
+	cache.core.deleteAll()
+	runtime.KeepAlive(cache)
+}
+
+func (cache *Cache[T]) Count() int {
+	n := cache.core.count()
+	runtime.KeepAlive(cache)
+	return n
+}
+
+func (cache *Cache[T]) SetTTL(ttl time.Duration) {
+	cache.core.setTTL(ttl)
+	ensureCacheFinalizer(cache.core, cache, (*Cache[T]).finalize)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *Cache[T]) SkipTtlExtensionOnHit(value bool) {
+	cache.core.skipTtlExtensionOnHit(value)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *Cache[T]) Purge() {
+	cache.core.purge()
+	runtime.KeepAlive(cache)
+}
 
 func (cache *Cache[T]) Get(key string) (value T, exists bool) {
 	raw, ok := cache.core.get(key)
+	runtime.KeepAlive(cache)
 	if !ok {
 		return value, false
 	}
@@ -134,6 +235,7 @@ func (cache *Cache[T]) GetAll() map[string]T {
 	for k, item := range items {
 		out[castCacheValue[string](k)] = castCacheValue[T](item.Value())
 	}
+	runtime.KeepAlive(cache)
 	return out
 }
 
@@ -142,11 +244,13 @@ func (cache *Cache[T]) ForEach(handler func(string, T)) {
 		handler(castCacheValue[string](item.Key()), castCacheValue[T](item.Value()))
 		return true
 	})
+	runtime.KeepAlive(cache)
 }
 
 func (cache *Cache[T]) SetExpirationCallback(callback expireCallbackWithoutReason[string, T]) {
 	if callback == nil {
 		cache.core.setExpirationCallback(nil)
+		runtime.KeepAlive(cache)
 		return
 	}
 	want := cache.evictReason
@@ -156,22 +260,26 @@ func (cache *Cache[T]) SetExpirationCallback(callback expireCallbackWithoutReaso
 		}
 		callback(castCacheValue[string](key), castCacheValue[T](value))
 	})
+	runtime.KeepAlive(cache)
 }
 
 func (cache *Cache[T]) SetNewItemCallback(callback itemCallback[string, T]) {
 	if callback == nil {
 		cache.core.setNewItemCallback(nil)
+		runtime.KeepAlive(cache)
 		return
 	}
 	cache.core.setNewItemCallback(func(key, value any) {
 		callback(castCacheValue[string](key), castCacheValue[T](value))
 	})
+	runtime.KeepAlive(cache)
 }
 
 func (cache *Cache[T]) GetOrLoad(key string, dataLoader func() (T, error)) (T, error) {
 	raw, err := cache.core.getOrLoad(key, func() (any, error) {
 		return dataLoader()
 	})
+	runtime.KeepAlive(cache)
 	return castCacheValue[T](raw), err
 }
 
@@ -181,7 +289,7 @@ func NewTTLCache[T any](ttls ...time.Duration) *Cache[T] {
 		core:        newCacheExCore(WithCacheTTL(ttls...)),
 		evictReason: EvictionReasonExpired,
 	}
-	runtime.SetFinalizer(c, (*Cache[T]).Close)
+	ensureCacheFinalizer(c.core, c, (*Cache[T]).finalize)
 	return c
 }
 
@@ -191,7 +299,7 @@ func NewTTLCacheWithKey[U comparable, T any](ttls ...time.Duration) *CacheWithKe
 		core:        newCacheExCore(WithCacheTTL(ttls...)),
 		evictReason: EvictionReasonExpired,
 	}
-	runtime.SetFinalizer(c, (*CacheWithKey[U, T]).Close)
+	ensureCacheFinalizer(c.core, c, (*CacheWithKey[U, T]).finalize)
 	return c
 }
 
@@ -200,7 +308,7 @@ func NewLRUCache[T any](capacity uint64) *Cache[T] {
 		core:        newCacheExCore(WithCacheCapacity(capacity)),
 		evictReason: EvictionReasonCapacityReached,
 	}
-	runtime.SetFinalizer(c, (*Cache[T]).Close)
+	ensureCacheFinalizer(c.core, c, (*Cache[T]).finalize)
 	return c
 }
 
@@ -209,6 +317,6 @@ func NewLRUCacheWithKey[U comparable, T any](capacity uint64) *CacheWithKey[U, T
 		core:        newCacheExCore(WithCacheCapacity(capacity)),
 		evictReason: EvictionReasonCapacityReached,
 	}
-	runtime.SetFinalizer(c, (*CacheWithKey[U, T]).Close)
+	ensureCacheFinalizer(c.core, c, (*CacheWithKey[U, T]).finalize)
 	return c
 }

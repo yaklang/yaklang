@@ -31,7 +31,7 @@ type Program struct {
 	// come from database will affect search operation
 	comeFromDatabase bool
 	//value cache
-	nodeId2ValueCache *utils.CacheWithKey[string, *Value]
+	nodeId2ValueCache *valueTTLCache
 	id                *atomic.Int64
 	overlay           *ProgramOverLay
 
@@ -61,8 +61,126 @@ type Program struct {
 	// Report generation walks several results and rules, so one slot would
 	// reload whenever a later result revisits an earlier one. The cache keeps a
 	// small window of results, bounded by capacity and TTL.
-	auditEdgeCacheOnce sync.Once
-	auditEdgeSnapshots *utils.CacheExWithKey[uint, *auditEdgeSnapshot]
+	auditEdgeCacheOnce  sync.Once
+	auditEdgeCacheReady goatomic.Bool
+	auditEdgeSnapshots  *utils.CacheExWithKey[uint, *auditEdgeSnapshot]
+}
+
+type valueTTLEntry struct {
+	val       *Value
+	expiresAt int64
+}
+
+type valueTTLCache struct {
+	mu     sync.Mutex
+	ttl    time.Duration
+	items  map[string]valueTTLEntry
+	writes uint64
+}
+
+func newValueTTLCache(ttl time.Duration) *valueTTLCache {
+	return &valueTTLCache{
+		ttl:   ttl,
+		items: make(map[string]valueTTLEntry),
+	}
+}
+
+func (c *valueTTLCache) Get(key string) (*Value, bool) {
+	if c == nil {
+		return nil, false
+	}
+	now := time.Now().UnixNano()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.items == nil {
+		return nil, false
+	}
+	entry, ok := c.items[key]
+	if !ok {
+		return nil, false
+	}
+	if entry.expiresAt > 0 && now > entry.expiresAt {
+		delete(c.items, key)
+		return nil, false
+	}
+	if c.ttl > 0 {
+		entry.expiresAt = now + int64(c.ttl)
+		c.items[key] = entry
+	}
+	return entry.val, true
+}
+
+func (c *valueTTLCache) Set(key string, val *Value) {
+	if c == nil {
+		return
+	}
+	now := time.Now().UnixNano()
+	var exp int64
+	if c.ttl > 0 {
+		exp = now + int64(c.ttl)
+	}
+	c.mu.Lock()
+	if c.items == nil {
+		c.items = make(map[string]valueTTLEntry)
+	}
+	c.items[key] = valueTTLEntry{val: val, expiresAt: exp}
+	c.writes++
+	if c.ttl > 0 && c.writes%256 == 0 {
+		for k, e := range c.items {
+			if e.expiresAt > 0 && now > e.expiresAt {
+				delete(c.items, k)
+			}
+		}
+	}
+	c.mu.Unlock()
+}
+
+func (c *valueTTLCache) Count() int {
+	if c == nil {
+		return 0
+	}
+	now := time.Now().UnixNano()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.items) == 0 {
+		return 0
+	}
+	n := 0
+	for k, e := range c.items {
+		if e.expiresAt > 0 && now > e.expiresAt {
+			delete(c.items, k)
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func (c *valueTTLCache) GetAll() map[string]*Value {
+	if c == nil {
+		return nil
+	}
+	now := time.Now().UnixNano()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]*Value, len(c.items))
+	for k, e := range c.items {
+		if e.expiresAt > 0 && now > e.expiresAt {
+			delete(c.items, k)
+			continue
+		}
+		out[k] = e.val
+	}
+	return out
+}
+
+func (c *valueTTLCache) Purge() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.items = make(map[string]valueTTLEntry)
+	c.mu.Unlock()
 }
 
 // resetInterRuleStateCacheThreshold is the default nodeId2ValueCache entry
@@ -262,7 +380,7 @@ func (p *Program) GetConfig() *Config {
 func NewProgram(prog *ssa.Program, config *Config) *Program {
 	p := &Program{
 		Program:                 prog,
-		nodeId2ValueCache:       utils.NewTTLCacheWithKey[string, *Value](8 * time.Second),
+		nodeId2ValueCache:       newValueTTLCache(8 * time.Second),
 		id:                      atomic.NewInt64(0),
 		interRuleStateThreshold: resetInterRuleStateCacheThreshold,
 	}
@@ -295,6 +413,22 @@ func NewTmpProgram(name string) *Program {
 		interRuleStateThreshold: resetInterRuleStateCacheThreshold,
 	}
 	return p
+}
+
+// Close releases per-Program query caches and underlying IR store caches.
+func (p *Program) Close() {
+	if p == nil || utils.IsNil(p) {
+		return
+	}
+	if p.nodeId2ValueCache != nil {
+		p.nodeId2ValueCache.Purge()
+	}
+	if p.auditEdgeCacheReady.Load() && p.auditEdgeSnapshots != nil {
+		p.auditEdgeSnapshots.Close()
+	}
+	if p.Program != nil && p.Program.Cache != nil {
+		p.Program.Cache.CloseWithoutSave()
+	}
 }
 
 func (p *Program) DBDebug() {

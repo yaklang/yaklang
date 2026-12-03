@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 
@@ -297,14 +298,33 @@ func createAntlrCache(lexer, parser []int32) *AntlrCache {
 	return cache
 }
 
+const (
+	includeAntlrCacheResetUses  = 32
+	includeAntlrCacheResetBytes = 4 * 1024 * 1024
+)
+
 type includeAntlrPoolKey struct {
-	lang ssaconfig.Language
+	lang        ssaconfig.Language
+	builderType reflect.Type
+}
+
+type pooledIncludeAntlrCache struct {
+	cache *AntlrCache
+	uses  int
+	bytes int
 }
 
 // BorrowIncludeAntlrCache returns a warm per-Program AntlrCache for builder and
 // a release callback to return it to the pool. Scoped to Program.AnalysisCache
 // so caches are reclaimed when the Program is garbage collected.
 func (p *Program) BorrowIncludeAntlrCache(builder PreHandlerAnalyzer) (*AntlrCache, func()) {
+	return p.BorrowIncludeAntlrCacheForSource(builder, 0)
+}
+
+// BorrowIncludeAntlrCacheForSource returns a warm per-Program AntlrCache for
+// builder and resets its runtime DFA/prediction caches after bounded usage so
+// large include/directory scans do not retain unbounded DFA tables.
+func (p *Program) BorrowIncludeAntlrCacheForSource(builder PreHandlerAnalyzer, sourceBytes int) (*AntlrCache, func()) {
 	if builder == nil || !WorkerAntlrCacheEnabled() {
 		return nil, func() {}
 	}
@@ -315,18 +335,38 @@ func (p *Program) BorrowIncludeAntlrCache(builder PreHandlerAnalyzer) (*AntlrCac
 	if typed, ok := builder.(interface{ GetLanguage() ssaconfig.Language }); ok {
 		lang = typed.GetLanguage()
 	}
-	rawPool, _ := p.AnalysisCache.LoadOrStore(includeAntlrPoolKey{lang: lang}, &sync.Pool{})
+	key := includeAntlrPoolKey{
+		lang:        lang,
+		builderType: reflect.TypeOf(builder),
+	}
+	rawPool, _ := p.AnalysisCache.LoadOrStore(key, &sync.Pool{})
 	pool := rawPool.(*sync.Pool)
+
+	var pooled *pooledIncludeAntlrCache
 	if v := pool.Get(); v != nil {
-		if c, ok := v.(*AntlrCache); ok && !c.Empty() {
-			return c, func() { pool.Put(c) }
+		if existing, ok := v.(*pooledIncludeAntlrCache); ok && existing != nil && !existing.cache.Empty() {
+			pooled = existing
 		}
 	}
-	cache := builder.GetAntlrCache()
-	if cache.Empty() {
-		return nil, func() {}
+	if pooled == nil {
+		cache := builder.GetAntlrCache()
+		if cache.Empty() {
+			return nil, func() {}
+		}
+		pooled = &pooledIncludeAntlrCache{cache: cache}
 	}
-	return cache, func() { pool.Put(cache) }
+	return pooled.cache, func() {
+		pooled.uses++
+		if sourceBytes > 0 {
+			pooled.bytes += sourceBytes
+		}
+		if pooled.uses >= includeAntlrCacheResetUses || pooled.bytes >= includeAntlrCacheResetBytes {
+			pooled.cache.ResetRuntimeCaches()
+			pooled.uses = 0
+			pooled.bytes = 0
+		}
+		pool.Put(pooled)
+	}
 }
 
 func (b *PreHandlerBase) CreateAntlrCache(lexer []int32, parser []int32) *AntlrCache {

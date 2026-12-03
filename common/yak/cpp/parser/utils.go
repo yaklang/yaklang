@@ -4,13 +4,13 @@ import "github.com/yaklang/antlr/v4"
 
 // GetCPPLexerSerializedATN returns the lexer ATN for the shared ANTLR cache.
 func GetCPPLexerSerializedATN() []int32 {
-	cpplexerLexerInit()
+	CPPLexerInit()
 	return CPPLexerLexerStaticData.serializedATN
 }
 
 // GetCPPParserSerializedATN returns the parser ATN for the shared ANTLR cache.
 func GetCPPParserSerializedATN() []int32 {
-	cppparserParserInit()
+	CPPParserInit()
 	return CPPParserParserStaticData.serializedATN
 }
 

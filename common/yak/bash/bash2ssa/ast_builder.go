@@ -76,7 +76,9 @@ func (ab *astBuilder) buildFile(file *syntax.File) {
 	if file == nil {
 		return
 	}
-	ab.SupportClosure = true
+	if !ab.SupportClosure {
+		ab.SupportClosure = true
+	}
 	ab.AssignVariable(ab.CreateLocalVariable(statusName), ab.EmitConstInst(0))
 	ab.forward = make(map[string]*ssa.Function)
 	ab.declared = make(map[*syntax.FuncDecl]*ssa.Function)

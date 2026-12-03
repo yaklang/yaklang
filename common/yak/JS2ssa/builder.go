@@ -28,7 +28,9 @@ func (*SSABuild) Build(src string, builder *ssa.FunctionBuilder) error {
 	if err != nil {
 		return err
 	}
-	builder.SupportClosure = true
+	if !builder.SupportClosure {
+		builder.SupportClosure = true
+	}
 	astBuilder := &astbuilder{
 		FunctionBuilder: builder,
 		lmap:            make(map[string]struct{}),

@@ -186,11 +186,16 @@ func CreateResultFromUUID(id string) *SyntaxFlowResult {
 	return nil
 }
 
-func CreateResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfig.Config) *SyntaxFlowResult {
+func createUnregisteredResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfig.Config) *SyntaxFlowResult {
 	ret := createEmptyResult()
 	ret.setMemoryResult(res)
 	ret.rule = res.GetRule()
 	ret.Config = config
+	return ret
+}
+
+func CreateResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfig.Config) *SyntaxFlowResult {
+	ret := createUnregisteredResultFromQuery(res, config)
 	registerLiveResult(ret)
 	return ret
 }

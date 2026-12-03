@@ -268,6 +268,45 @@ func TestConcurrentMultiFrontendSSACorrectness(t *testing.T) {
 				return fmt.Sprintf("function target_%d(x) { return (x + %d) * 2; }\n", i, i)
 			},
 		},
+		{
+			name: "yak",
+			lang: ssaconfig.Yak,
+			ext:  ".yak",
+			code: func(i int) string {
+				return fmt.Sprintf("target_%d = func(x) { return (x + %d) * 2 }\n", i, i)
+			},
+		},
+		{
+			name: "go",
+			lang: ssaconfig.GO,
+			ext:  ".go",
+			code: func(i int) string {
+				pkg := "main"
+				switch i / 2 {
+				case 1:
+					pkg = "sub1"
+				case 2:
+					pkg = "sub2"
+				}
+				return fmt.Sprintf("package %s\nfunc target_%d(x int) int { return (x + %d) * 2 }\n", pkg, i, i)
+			},
+		},
+		{
+			name: "cpp",
+			lang: ssaconfig.CPP,
+			ext:  ".cpp",
+			code: func(i int) string {
+				return fmt.Sprintf("int target_%d(int x) { return (x + %d) * 2; }\n", i, i)
+			},
+		},
+		{
+			name: "bash",
+			lang: ssaconfig.BASH,
+			ext:  ".sh",
+			code: func(i int) string {
+				return fmt.Sprintf("target_%d() {\n  echo $(( $1 + %d ))\n}\n", i, i)
+			},
+		},
 	}
 
 	const fileCount = 6
@@ -276,10 +315,11 @@ func TestConcurrentMultiFrontendSSACorrectness(t *testing.T) {
 		errs int
 	}
 
+	filePaths := [fileCount]string{"f0", "f1", "sub1/f2", "sub1/f3", "sub2/f4", "sub2/f5"}
 	compileAndMeasure := func(fc frontendCase, concurrency int) (signature, error) {
 		vf := filesys.NewVirtualFs()
 		for i := 0; i < fileCount; i++ {
-			vf.AddFile(fmt.Sprintf("f%d%s", i, fc.ext), fc.code(i))
+			vf.AddFile(filePaths[i]+fc.ext, fc.code(i))
 		}
 		progs, err := ssaapi.ParseProjectWithFS(vf,
 			ssaapi.WithLanguage(fc.lang),

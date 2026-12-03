@@ -143,20 +143,16 @@ func newInstructionStore(
 		store.resident = utils.NewSafeMapWithKey[int64, Instruction]()
 	case ProgramCacheDBRead:
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
-		var reader *dbcache.ResidencyCacheWithKey[int64, Instruction]
-		reader = dbcache.NewResidencyCacheWithKey[int64, Instruction](
+		compileUnitSplit := store.compileUnitSplit
+		store.reader = dbcache.NewResidencyCacheWithKey[int64, Instruction](
 			cacheTTL,
 			cacheMax,
-			func(key int64, generation uint64, reason utils.EvictionReason) bool {
-				reader.FinishPersist(key, generation, true)
-				return true
-			},
+			nil,
 			store.loadInstruction,
 			func(inst Instruction) bool {
-				return skipInstructionEviction(inst, store.compileUnitSplit)
+				return skipInstructionEviction(inst, compileUnitSplit)
 			},
 		)
-		store.reader = reader
 	case ProgramCacheDBWrite:
 		if useAdaptiveInstructionFastPath(cfg) {
 			store.residentFingerprints = make(typeFingerprints)
@@ -618,6 +614,9 @@ func (s *instructionStore) CloseWithoutSave() {
 	}
 	if s.writer != nil {
 		s.writer.CloseWithoutSave()
+	}
+	if s.reader != nil {
+		s.reader.CloseWithoutSave()
 	}
 	if s.residentCache != nil {
 		s.residentCache.Discard()
