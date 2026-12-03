@@ -949,34 +949,48 @@ func (c *residencyCacheCore[K, T]) MarkPending(keys []K, reason utils.EvictionRe
 	if c == nil {
 		return nil
 	}
-	tasks := make([]PersistRequest[K], 0)
-	c.mu.Lock()
-	visit := func(key K) {
-		item, ok := c.data[key]
-		if !ok || item.pending {
-			return
+	if len(keys) == 0 {
+		// Snapshot the keys under a read lock. The old implementation held
+		// the exclusive lock while walking the whole map, so draining a
+		// 100K+ entry cache blocked every resident read for the duration of
+		// the walk. Mark in bounded chunks after releasing the snapshot.
+		c.mu.RLock()
+		keys = make([]K, 0, len(c.data))
+		for key := range c.data {
+			keys = append(keys, key)
 		}
-		item.pending = true
-		item.persisting = false
-		item.updatedWhilePersisting = false
-		item.persistSnapshot = *new(T)
-		item.persistSnapshotSet = false
-		item.generation++
-		item.reason = reason
-		tasks = append(tasks, PersistRequest[K]{Key: key, Generation: item.generation, Reason: reason})
-		c.persistWG.Add(1)
-		c.pendingCount.Add(1)
+		c.mu.RUnlock()
 	}
 	if len(keys) == 0 {
-		for key := range c.data {
-			visit(key)
-		}
-	} else {
-		for _, key := range keys {
-			visit(key)
-		}
+		return nil
 	}
-	c.mu.Unlock()
+
+	tasks := make([]PersistRequest[K], 0, len(keys))
+	const markChunkSize = 1024
+	for start := 0; start < len(keys); start += markChunkSize {
+		end := start + markChunkSize
+		if end > len(keys) {
+			end = len(keys)
+		}
+		c.mu.Lock()
+		for _, key := range keys[start:end] {
+			item, ok := c.data[key]
+			if !ok || item.pending {
+				continue
+			}
+			item.pending = true
+			item.persisting = false
+			item.updatedWhilePersisting = false
+			item.persistSnapshot = *new(T)
+			item.persistSnapshotSet = false
+			item.generation++
+			item.reason = reason
+			tasks = append(tasks, PersistRequest[K]{Key: key, Generation: item.generation, Reason: reason})
+			c.persistWG.Add(1)
+			c.pendingCount.Add(1)
+		}
+		c.mu.Unlock()
+	}
 	return tasks
 }
 
