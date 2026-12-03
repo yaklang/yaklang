@@ -1171,7 +1171,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 						}
 					}
 					if len(extra) > 0 {
-						return append(result, extra...)
+						result = append(result, extra...)
 					}
 				}
 			}

@@ -1,0 +1,18 @@
+# case: indirect-store-bottom
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# note: a may-alias store keeps the later load, so the stored value has a forward memory use
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function indirect @ 0x1800
+block b1 @ 0x1800
+  0x1800  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x1801  v2:ptr64 = add v1, 0x8
+  0x1802  store v1, 0x7 [write_memory]
+  0x1803  store v2, 0xb [write_memory]
+  0x1804  v3:i32 = load v1 [read_memory]
+  0x1805  call @free, v1 [call, may_trap]
+  0x1806  return v3

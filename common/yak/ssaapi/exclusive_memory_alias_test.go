@@ -59,19 +59,19 @@ int main(void) {
 	require.True(t, found, "expected the stored constant 42, got %v", defs)
 }
 
-// WithMemoryAlias also follows a store made through a pointer alias.
-func TestMemoryAliasIndirectStore(t *testing.T) {
-	prog, err := ssaapi.Parse(`int main(void) {
-    int value = 0;
-    int *p = &value;
+// WithMemoryAlias records a store made through a pointer alias. The C
+// frontend folds the read-back into the stored constant, so the regression
+// target is the fact edge, not a synthetic load.
+func TestMemoryAliasIndirectStoreFact(t *testing.T) {
+	prog, err := ssaapi.Parse(`int write_through(int *p) {
     *p = 7;
-    return value;
+    return *p;
 }`, ssaapi.WithLanguage(ssaconfig.C))
 	require.NoError(t, err)
 
-	var load *ssa.UnOp
+	var store *ssa.BinOp
 	prog.Program.EachFunction(func(fn *ssa.Function) {
-		if fn.GetName() != "main" {
+		if fn.GetName() != "write_through" {
 			return
 		}
 		for _, blockID := range fn.Blocks {
@@ -84,26 +84,17 @@ func TestMemoryAliasIndirectStore(t *testing.T) {
 				if !ok || inst == nil {
 					continue
 				}
-				un, ok := ssa.ToUnOp(inst)
-				if ok && un != nil && un.Op == ssa.OpLoad {
-					load = un
+				bin, ok := ssa.ToBinOp(inst)
+				if ok && bin != nil && bin.Op == ssa.OpStore {
+					store = bin
 				}
 			}
 		}
 	})
-	if load == nil {
-		t.Skip("frontend folded the pointer read before the memory bridge")
-	}
+	require.NotNil(t, store, "the indirect write must remain a store")
 
-	value, err := prog.NewValue(load)
-	require.NoError(t, err)
-	defs := value.GetTopDefs(ssaapi.WithMemoryAlias())
-	found := false
-	for _, def := range defs {
-		if def.String() == "7" {
-			found = true
-			break
-		}
-	}
-	require.True(t, found, "expected the indirect store value 7, got %v", defs)
+	sources := ssa.MemIndirectStoreSources(prog.Program, store.X)
+	require.Contains(t, sources, store.Y, "the store value must be linked to its address")
+	places := prog.Program.ResolvePlaces(store.X)
+	require.NotEmpty(t, places, "the store address must resolve to the parameter object")
 }
