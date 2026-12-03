@@ -98,11 +98,9 @@ func (p *Program) ResetInterRuleState() {
 	if int64(p.nodeId2ValueCache.Count()) < p.interRuleStateThreshold {
 		return
 	}
-	// Snapshot the entries, drop the cache, then release accumulators on the
-	// snapshot. Order matters: clear first so concurrent GetOrLoad callers
-	// don't observe a half-niled Value mid-reset.
-	entries := p.nodeId2ValueCache.GetAll()
-	p.nodeId2ValueCache.Purge()
+	// Detach and clear the cache first so concurrent callers do not observe a
+	// half-niled Value mid-reset, and avoid allocating a combined key map.
+	entries := p.nodeId2ValueCache.DrainValues()
 	p.resetAuditEdgeSnapshot()
 	goatomic.AddInt64(&p.InterRuleResetCount, 1)
 	for _, v := range entries {
