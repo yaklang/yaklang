@@ -35,8 +35,16 @@ func pruneEmpty(m map[int64]map[int]struct{}, fid int64) {
 	}
 }
 
+// summaryCall is one call site kept for summary propagation. Resolving the
+// callee once avoids re-walking every function for each fixpoint round.
+type summaryCall struct {
+	call    *ssa.Call
+	callees []int64
+	isFree  bool
+}
+
 // buildCalleeSummaries scans each function once for direct free / free-* /
-// deref effects, then runs a joint fixpoint (max 16 rounds) for propagation.
+// deref effects, then propagates through the call graph with a worklist.
 func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
 	out := emptyCalleeSummaries()
 	if prog == nil {
@@ -57,13 +65,18 @@ func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
 		}
 	}
 
-	// Pass 1: direct effects per function (single instruction scan).
+	callsByFunc := make(map[int64][]summaryCall)
+	callers := make(map[int64][]int64)
+	functions := make(map[int64]*ssa.Function)
+
+	// Pass 1: direct effects per function and one call-graph edge set.
 	prog.EachFunction(func(fn *ssa.Function) {
 		if fn == nil {
 			return
 		}
 		defer func() { _ = recover() }()
 		fid := fn.GetId()
+		functions[fid] = fn
 		aliases := collectParamAliases(fn)
 		freed := ensureIdxMap(out.freeParams, fid)
 		freedStar := ensureIdxMap(out.freeDerefParams, fid)
@@ -104,7 +117,22 @@ func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
 				}
 				inst = resolveInstruction(inst)
 				call, ok := ssa.ToCall(inst)
-				if !ok || call == nil || !isFreeCall(call, reg) {
+				if !ok || call == nil {
+					continue
+				}
+				callees := resolveCalleeFuncIDs(call)
+				isFree := isFreeCall(call, reg)
+				if len(callees) > 0 {
+					callsByFunc[fid] = append(callsByFunc[fid], summaryCall{
+						call:    call,
+						callees: callees,
+						isFree:  isFree,
+					})
+					for _, cid := range callees {
+						callers[cid] = append(callers[cid], fid)
+					}
+				}
+				if !isFree {
 					continue
 				}
 				argIDs := append([]int64(nil), call.Args...)
@@ -136,98 +164,98 @@ func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
 		pruneEmpty(out.derefParams, fid)
 	})
 
-	// Pass 2: joint fixpoint — free / free-* / deref propagate through calls.
-	for iter := 0; iter < 16; iter++ {
-		changed := false
-		prog.EachFunction(func(fn *ssa.Function) {
-			if fn == nil {
-				return
-			}
-			defer func() { _ = recover() }()
-			fid := fn.GetId()
-			aliases := collectParamAliases(fn)
-			freed := ensureIdxMap(out.freeParams, fid)
-			freedStar := ensureIdxMap(out.freeDerefParams, fid)
-			deref := ensureIdxMap(out.derefParams, fid)
-			beforeFree := len(freed)
-			beforeStar := len(freedStar)
-			beforeDeref := len(deref)
+	// Pass 2: worklist over the call graph. A caller is revisited only when a
+	// callee summary changed, so the fixpoint no longer scans the whole program
+	// once per round.
+	queue := make([]int64, 0, len(callsByFunc))
+	queued := make(map[int64]bool, len(callsByFunc))
+	enqueue := func(fid int64) {
+		if fid <= 0 || queued[fid] {
+			return
+		}
+		queued[fid] = true
+		queue = append(queue, fid)
+	}
+	for fid := range callsByFunc {
+		enqueue(fid)
+	}
+	for len(queue) > 0 {
+		fid := queue[0]
+		queue = queue[1:]
+		queued[fid] = false
+		fn := functions[fid]
+		if fn == nil {
+			continue
+		}
+		aliases := collectParamAliases(fn)
+		freed := ensureIdxMap(out.freeParams, fid)
+		freedStar := ensureIdxMap(out.freeDerefParams, fid)
+		deref := ensureIdxMap(out.derefParams, fid)
+		beforeFree := len(freed)
+		beforeStar := len(freedStar)
+		beforeDeref := len(deref)
 
-			for _, bid := range fn.Blocks {
-				b, ok := fn.GetBasicBlockByID(bid)
-				if !ok || b == nil {
-					continue
-				}
-				for _, iid := range b.Insts {
-					inst, ok := b.GetInstructionById(iid)
-					if !ok || inst == nil {
-						continue
-					}
-					inst = resolveInstruction(inst)
-					call, ok := ssa.ToCall(inst)
-					if !ok || call == nil {
-						continue
-					}
-					isFree := isFreeCall(call, reg)
-					for _, cid := range resolveCalleeFuncIDs(call) {
-						if !isFree {
-							if idxs, ok := out.freeParams[cid]; ok {
-								for idx := range idxs {
-									if idx < 0 || idx >= len(call.Args) {
-										continue
-									}
-									aid := call.Args[idx]
-									if pidx, ok := aliases[aid]; ok {
-										freed[pidx] = struct{}{}
-										continue
-									}
-									if av, ok := call.GetValueById(aid); ok && av != nil {
-										if p, ok := ssa.ToParameter(av); ok && p != nil && !p.IsFreeValue {
-											freed[p.FormalParameterIndex] = struct{}{}
-										}
-									}
-								}
+		for _, site := range callsByFunc[fid] {
+			call := site.call
+			if call == nil {
+				continue
+			}
+			for _, cid := range site.callees {
+				if !site.isFree {
+					if idxs, ok := out.freeParams[cid]; ok {
+						for idx := range idxs {
+							if idx < 0 || idx >= len(call.Args) {
+								continue
 							}
-							if idxs, ok := out.freeDerefParams[cid]; ok {
-								for idx := range idxs {
-									if idx < 0 || idx >= len(call.Args) {
-										continue
-									}
-									aid := call.Args[idx]
-									if pidx, ok := aliases[aid]; ok {
-										freedStar[pidx] = struct{}{}
-										continue
-									}
-									if av, ok := call.GetValueById(aid); ok && av != nil {
-										if i, _, hit := classifyFreeArg(av, aliases); hit {
-											freedStar[i] = struct{}{}
-										}
-									}
+							aid := call.Args[idx]
+							if pidx, ok := aliases[aid]; ok {
+								freed[pidx] = struct{}{}
+								continue
+							}
+							if av, ok := call.GetValueById(aid); ok && av != nil {
+								if p, ok := ssa.ToParameter(av); ok && p != nil && !p.IsFreeValue {
+									freed[p.FormalParameterIndex] = struct{}{}
 								}
 							}
 						}
-						if idxs, ok := out.derefParams[cid]; ok {
-							for idx := range idxs {
-								if idx < 0 || idx >= len(call.Args) {
-									continue
-								}
-								if av, ok := call.GetValueById(call.Args[idx]); ok {
-									markDeref(aliases, deref, av)
+					}
+					if idxs, ok := out.freeDerefParams[cid]; ok {
+						for idx := range idxs {
+							if idx < 0 || idx >= len(call.Args) {
+								continue
+							}
+							aid := call.Args[idx]
+							if pidx, ok := aliases[aid]; ok {
+								freedStar[pidx] = struct{}{}
+								continue
+							}
+							if av, ok := call.GetValueById(aid); ok && av != nil {
+								if i, _, hit := classifyFreeArg(av, aliases); hit {
+									freedStar[i] = struct{}{}
 								}
 							}
 						}
 					}
 				}
+				if idxs, ok := out.derefParams[cid]; ok {
+					for idx := range idxs {
+						if idx < 0 || idx >= len(call.Args) {
+							continue
+						}
+						if av, ok := call.GetValueById(call.Args[idx]); ok {
+							markDeref(aliases, deref, av)
+						}
+					}
+				}
 			}
-			pruneEmpty(out.freeParams, fid)
-			pruneEmpty(out.freeDerefParams, fid)
-			pruneEmpty(out.derefParams, fid)
-			if len(freed) > beforeFree || len(freedStar) > beforeStar || len(deref) > beforeDeref {
-				changed = true
+		}
+		pruneEmpty(out.freeParams, fid)
+		pruneEmpty(out.freeDerefParams, fid)
+		pruneEmpty(out.derefParams, fid)
+		if len(freed) > beforeFree || len(freedStar) > beforeStar || len(deref) > beforeDeref {
+			for _, caller := range callers[fid] {
+				enqueue(caller)
 			}
-		})
-		if !changed {
-			break
 		}
 	}
 	return out

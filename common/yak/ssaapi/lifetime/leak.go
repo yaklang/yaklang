@@ -2,6 +2,7 @@ package lifetime
 
 import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // mergeStatesMayAlive is the leak dual of mergeStates: an object stays Alive
@@ -74,12 +75,23 @@ func FindMemLeaks(prog *ssa.Program) []*Finding {
 			seen[f.Use.GetId()] = struct{}{}
 			findings = append(findings, f)
 		}
-		prog.EachFunction(func(fn *ssa.Function) {
-			defer func() { _ = recover() }()
-			for _, f := range analyzeFunctionLeak(fn, reg, sum.freeParams, sum.freeDerefParams, sum.derefParams) {
-				add(f)
+		// A leak needs a local allocation. Drive the worklist from heap object
+		// facts instead of deserializing and scanning every function.
+		for _, obj := range reg.store.ObjectsByKind(ssadb.MemObjectHeap) {
+			if obj == nil || obj.FuncID <= 0 {
+				continue
 			}
-		})
+			fn := st.funcByID(obj.FuncID)
+			if fn == nil {
+				continue
+			}
+			func() {
+				defer func() { _ = recover() }()
+				for _, f := range analyzeFunctionLeak(fn, reg, sum.freeParams, sum.freeDerefParams, sum.derefParams) {
+					add(f)
+				}
+			}()
+		}
 		st.leakFindings = findings
 	})
 	return st.leakFindings
