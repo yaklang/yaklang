@@ -206,6 +206,9 @@ func ListDerefSites(prog *ssa.Program) []ssa.Value {
 	seen := make(map[int64]struct{})
 	for siteID := range r.snapshotDerefs() {
 		v := resolveProgValue(prog, siteID)
+		if write, ok := ssa.ToBinOp(v); ok && write.Op == ssa.OpStore {
+			continue // derefSite() selects reads; stores still participate in lifetime checks.
+		}
 		if v == nil || v.GetId() <= 0 {
 			continue
 		}

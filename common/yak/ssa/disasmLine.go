@@ -167,6 +167,11 @@ func lineDisASM(v Instruction, liner DisasmLiner) (ret string) {
 	case *BinOp:
 		return fmt.Sprintf("%s(%s, %s)", v.Op, DisasmValue(v.X), DisasmValue(v.Y))
 	case *UnOp:
+		// The expression view used by SyntaxFlow shows the reaching value.
+		// UnOp.String (the instruction listing) prints both operands.
+		if v.Op == OpLoad && v.Reaching > 0 {
+			return DisasmValue(v.Reaching)
+		}
 		return fmt.Sprintf("%s(%s)", v.Op, DisasmValue(v.X))
 	case *Call:
 		arg := ""
