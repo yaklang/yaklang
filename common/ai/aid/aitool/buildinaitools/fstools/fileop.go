@@ -2,6 +2,7 @@ package fstools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/yaklib"
 )
 
 func CreateSystemFSTools() ([]*aitool.Tool, error) {
@@ -254,9 +256,22 @@ func CreateFSOperator(fsys filesys_interface.FileSystem) ([]*aitool.Tool, error)
 			aitool.WithParam_Required(true),
 			aitool.WithParam_Description("destination file path"),
 		),
-		aitool.WithSimpleCallback(func(params aitool.InvokeParams, stdout io.Writer, stderr io.Writer) (any, error) {
+		aitool.WithCallback(func(_ context.Context, params aitool.InvokeParams, runtimeConfig *aitool.ToolRuntimeConfig, stdout io.Writer, stderr io.Writer) (any, error) {
 			src := params.GetString("src")
 			dst := params.GetString("dst")
+
+			beforeContent := []byte(nil)
+			beforeStatsAvailable := false
+			if existed, existsErr := fsys.Exists(dst); existsErr == nil && !existed {
+				beforeContent = []byte{}
+				beforeStatsAvailable = true
+			} else if info, statErr := fsys.Stat(dst); statErr == nil && info.Size() <= 2*1024*1024 {
+				if raw, readErr := fsys.ReadFile(dst); readErr == nil {
+					beforeContent = raw
+					beforeStatsAvailable = true
+				}
+			}
+
 			r, err := fsys.OpenFile(src, os.O_RDONLY, 0444)
 			if err != nil {
 				stderr.Write([]byte("failed to open source file: " + src + "\n"))
@@ -289,6 +304,26 @@ func CreateFSOperator(fsys filesys_interface.FileSystem) ([]*aitool.Tool, error)
 					return nil, err
 				}
 				bytesCopied = int64(len(content))
+			}
+
+			if runtimeConfig != nil && runtimeConfig.FeedBacker != nil {
+				// Reuse the same Yakit file-action payload as yakit.File so the
+				// generic telemetry parser sees copy_file like any other producer.
+				client := yaklib.NewVirtualYakitClient(runtimeConfig.FeedBacker)
+				client.YakitFile(src, yaklib.FileReadAction(0, int(bytesCopied), "byte", nil))
+				afterContent := []byte(nil)
+				afterStatsAvailable := false
+				if info, statErr := fsys.Stat(dst); statErr == nil && info.Size() <= 2*1024*1024 {
+					if raw, readErr := fsys.ReadFile(dst); readErr == nil {
+						afterContent = raw
+						afterStatsAvailable = true
+					}
+				}
+				if beforeStatsAvailable && afterStatsAvailable {
+					client.YakitFile(dst, yaklib.FileWriteAction(len(afterContent), "copy", afterContent, beforeContent))
+				} else {
+					client.YakitFile(dst, yaklib.FileWriteAction(int(bytesCopied), "copy", nil))
+				}
 			}
 
 			stdout.Write([]byte("successfully copied " + utils.InterfaceToString(bytesCopied) + " bytes from " + src + " to " + dst + "\n"))

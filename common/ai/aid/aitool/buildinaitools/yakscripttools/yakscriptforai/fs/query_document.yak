@@ -45,6 +45,13 @@ filename := cli.String("filename", cli.setHelp("The path to the local document t
 query := cli.String("question", cli.setHelp("The specific question to ask about the document's content. If omitted, the tool will default to generating a summary of the document."), cli.setDefault(`Provide a concise summary of the key points in this document.`))
 cli.check()
 
+// 上报文档读取动作，供文件操作统计使用
+info, statErr := file.Stat(filename)
+if statErr == nil {
+    yakit.File(filename, yakit.fileReadAction(0, info.Size(), "byte", ""))
+} else {
+    yakit.File(filename, yakit.fileReadAction(0, 0, "byte", ""))
+}
 
 schema := jsonschema.ActionObject(
     jsonschema.paramString("cumulative_summary", jsonschema.description("结合'上文摘要'和'当前数据块'，生成一份新的摘要。这份新摘要必须只包含与回答用户最初问题相关的所有关键信息，用于传递给下一个数据块的处理。如果当前数据块完全不相关，则可以复用'上文摘要'。")),
