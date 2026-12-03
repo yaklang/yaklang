@@ -83,10 +83,10 @@ func DeleteAllAttachedAIReActSchedules(projectDB *gorm.DB) (int64, error) {
 }
 
 // DeleteAISession deletes all persistent-session scoped data from projectDB:
-// - AIAgentRuntime rows (by persistent_session)
-// - AISessionTaskInput, AiCheckpoint, AiOutputEvent rows and their process associations
-//   (by session_id/runtime)
-// - AISessionPlanAndExec, AITrajectory and AITimelineHistory rows (by session_id)
+//   - AIAgentRuntime rows (by persistent_session)
+//   - AISessionTaskInput, AiCheckpoint, AiOutputEvent rows and their process associations
+//     (by session_id/runtime)
+//   - AISessionPlanAndExec, AITrajectory and AITimelineHistory rows (by session_id)
 func DeleteAISession(projectDB *gorm.DB, sessionId string) (deletedRuntimes int64, deletedEvents int64, err error) {
 	if sessionId == "" {
 		return 0, 0, utils.Errorf("sessionId is empty")
@@ -143,9 +143,9 @@ func DeleteAISession(projectDB *gorm.DB, sessionId string) (deletedRuntimes int6
 }
 
 // DeleteAllAISessionData deletes all session-scoped data from projectDB:
-// - AISession meta and task inputs, AIAgentRuntime, AiCheckpoint,
-//   AiOutputEvent + associations, AISessionPlanAndExec, AITrajectory,
-//   AITimelineHistory
+//   - AISession meta and task inputs, AIAgentRuntime, AiCheckpoint,
+//     AiOutputEvent + associations, AISessionPlanAndExec, AITrajectory,
+//     AITimelineHistory (including rows whose session no longer exists)
 func DeleteAllAISessionData(projectDB *gorm.DB) (deletedSessions int64, deletedRuntimes int64, deletedEvents int64, deletedPlanExec int64, err error) {
 	if projectDB == nil {
 		return 0, 0, 0, 0, utils.Errorf("projectDB is nil")
