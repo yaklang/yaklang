@@ -380,11 +380,17 @@ func (p *parser) analyze(pom *pom, opts analysisOptions) (analysisResult, error)
 	props := pom.properties()
 
 	// dependencyManagements have the next priority:
-	// 1. Managed dependencies from active profiles
-	// 2. Managed dependencies from this POM
-	// 3. Managed dependencies from parent of this POM
+	// 1. Managed dependencies from the last declared active profile
+	// 2. Managed dependencies from earlier active profiles
+	// 3. Managed dependencies from this POM
+	// 4. Managed dependencies from parent of this POM
+	//
+	// mergeDependencyManagements keeps the first entry, so profiles are walked
+	// backwards: Maven merges active profiles in declaration order and the
+	// later profile wins for a coordinate managed more than once.
 	var profileDepManagement []pomDependency
-	for _, profile := range pom.content.Profiles {
+	for i := len(pom.content.Profiles) - 1; i >= 0; i-- {
+		profile := pom.content.Profiles[i]
 		if profile.ActiveByDefault {
 			profileDepManagement = append(profileDepManagement, profile.DependencyManagement.Dependencies.Dependency...)
 		}

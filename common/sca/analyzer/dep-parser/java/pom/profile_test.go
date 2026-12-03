@@ -80,3 +80,32 @@ func TestDefaultProfileDependencyManagementWins(t *testing.T) {
 		}
 	}
 }
+
+// Two default profiles may manage the same coordinate. Maven merges profiles in
+// declaration order, so the later profile wins. The case runs both ways so the
+// result stays tied to the order, not to a fixed profile position.
+func TestDefaultProfileOrderDecidesManagedVersion(t *testing.T) {
+	const dep = "<groupId>org.example</groupId><artifactId>demo-lib</artifactId>"
+	profile := func(version string) string {
+		return "<profile><activation><activeByDefault>true</activeByDefault></activation>" +
+			"<dependencyManagement><dependencies><dependency>" + dep + "<version>" + version + "</version></dependency></dependencies></dependencyManagement>" +
+			"</profile>"
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second string
+		want          string
+	}{
+		{"later profile wins", "1.0", "2.0", "2.0"},
+		{"declaration order swapped", "2.0", "1.0", "1.0"},
+	} {
+		raw := "<project><modelVersion>4.0.0</modelVersion>" +
+			"<groupId>com.example</groupId><artifactId>demo</artifactId><version>1.0.0</version>" +
+			"<dependencies><dependency>" + dep + "</dependency></dependencies>" +
+			"<profiles>" + profile(tc.first) + profile(tc.second) + "</profiles></project>"
+
+		if got := resolvedDependencyVersion(t, raw, "org.example:demo-lib"); got != tc.want {
+			t.Fatalf("%s: resolved version %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
