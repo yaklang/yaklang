@@ -181,7 +181,7 @@ func (p *Program) resolvePlaceWalk(
 				}
 			}
 			p.resolvePlaceWalk(obj.GetId(), offset+fieldOffset, fieldWidth, exact,
-				fieldName, append(path, fieldName), state, depth+1)
+				fieldName, append([]string{fieldName}, path...), state, depth+1)
 		}
 		return
 	}
@@ -199,9 +199,9 @@ func (p *Program) resolvePlaceWalk(
 		nextPath := path
 		if edge.FieldKey != "" {
 			edgeKey = edge.FieldKey
-			nextPath = append(append([]string(nil), path...), edge.FieldKey)
+			nextPath = append([]string{edge.FieldKey}, path...)
 		} else if edge.ConstOffset != 0 {
-			nextPath = append(append([]string(nil), path...), "@"+strconv.FormatInt(edge.ConstOffset, 10))
+			nextPath = append([]string{"@" + strconv.FormatInt(edge.ConstOffset, 10)}, path...)
 		}
 		p.resolvePlaceWalk(edge.SrcID, offset+edge.ConstOffset, edgeWidth, edgeExact, edgeKey, nextPath, state, depth+1)
 	}

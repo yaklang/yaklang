@@ -1529,14 +1529,12 @@ func binOperands(c *converter, bin *ssa.BinOp) [2]int64 {
 		return out
 	}
 	for index, id := range []int64{bin.X, bin.Y} {
-		inst, ok := c.program.GetInstructionById(id)
-		if !ok || inst == nil {
+		value, ok := bin.GetValueById(id)
+		if !ok || value == nil {
 			continue
 		}
-		if constant, ok := ssa.ToConstInst(inst); ok && constant != nil {
-			if value, ok := constant.GetRawValue().(int64); ok {
-				out[index] = value
-			}
+		if raw, ok := ssa.EvalConstIntValue(value); ok {
+			out[index] = raw
 		}
 	}
 	return out
@@ -1811,10 +1809,12 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			return
 		}
 	}
-	if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
-		c.recordLoadFact(instruction, value)
-		c.setResult(instruction, value)
-		return
+	if !c.memoryInvalidatedAt(key) {
+		if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
+			c.recordLoadFact(instruction, value)
+			c.setResult(instruction, value)
+			return
+		}
 	}
 	// A slot inside the current frame holds the lifter's own scratch space, so a
 	// read of a slot no write filled is a spill that lost its value. Memory
