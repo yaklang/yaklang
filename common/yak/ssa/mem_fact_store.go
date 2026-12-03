@@ -21,6 +21,11 @@ type memOpKey struct {
 	argOrdinal int64
 }
 
+type memStoreKey struct {
+	objectID int64
+	key      string
+}
+
 type aliasEdgeKey struct {
 	dstID       int64
 	srcID       int64
@@ -57,6 +62,8 @@ type MemFactStore struct {
 	// Member-SSA, and the log only exists while a program is being converted.
 	stores       map[int64][]MemStoreRecord
 	storesByFunc map[int64][]MemStoreRecord
+	storePos     map[int64]map[string]int
+	storeFuncPos map[int64]map[memStoreKey]int
 	storesDirty  bool
 
 	// One analysis cache per fact store (application scoped), so lifetime
@@ -86,6 +93,8 @@ func newMemFactStore(mode ProgramCacheKind, programName string, db *gorm.DB) *Me
 		edges:        make(map[aliasEdgeKey]*ssadb.IrAliasEdge),
 		stores:       make(map[int64][]MemStoreRecord),
 		storesByFunc: make(map[int64][]MemStoreRecord),
+		storePos:     make(map[int64]map[string]int),
+		storeFuncPos: make(map[int64]map[memStoreKey]int),
 	}
 }
 
@@ -157,6 +166,13 @@ func (s *MemFactStore) TransitionToDBRead() {
 	s.edgesBySrc = nil
 	s.edgesByFunc = nil
 	s.memIndexDirty = false
+	// The compile-local store log references instruction IDs. It is not
+	// persisted, so release it when the program leaves the compile phase.
+	s.stores = nil
+	s.storesByFunc = nil
+	s.storePos = nil
+	s.storeFuncPos = nil
+	s.storesDirty = false
 	s.mu.Unlock()
 	s.invalidateReadCaches()
 }
@@ -217,10 +233,37 @@ func (s *MemFactStore) AddObjectFlags(objectID int64, flags ssadb.MemObjectFlags
 
 	// In DBWrite mode an object created in an earlier flushed batch may live in DB.
 	if s.mode != ProgramCacheMemory && s.programName != "" {
-		if persisted, ok := ssadb.QueryIrMemObjectByID(s.rawDB(), s.programName, objectID); ok && persisted != nil {
+		// Reuse the read-through object cache before hitting the database.
+		// Updates only touch this object's cache entry; clearing every read
+		// cache would discard unrelated func/op/edge rows on each flag write.
+		var persisted *ssadb.IrMemObject
+		cached := false
+		s.readMu.RLock()
+		if s.objReadCache != nil {
+			if row, ok := s.objReadCache[objectID]; ok {
+				cached = true
+				if row != nil {
+					copied := *row
+					persisted = &copied
+				}
+			}
+		}
+		s.readMu.RUnlock()
+		if !cached {
+			if row, ok := ssadb.QueryIrMemObjectByID(s.rawDB(), s.programName, objectID); ok && row != nil {
+				persisted = row
+			}
+		}
+		if persisted != nil {
 			persisted.Flags |= int64(flags)
 			s.RecordObject(*persisted)
-			s.invalidateReadCaches()
+			s.readMu.Lock()
+			if s.objReadCache == nil {
+				s.objReadCache = make(map[int64]*ssadb.IrMemObject, 64)
+			}
+			copied := *persisted
+			s.objReadCache[objectID] = &copied
+			s.readMu.Unlock()
 			return
 		}
 	}
@@ -855,12 +898,39 @@ func (s *MemFactStore) RecordStore(record MemStoreRecord) {
 	if s.stores == nil {
 		s.stores = make(map[int64][]MemStoreRecord)
 	}
-	s.stores[record.ObjectID] = append(s.stores[record.ObjectID], record)
+	if s.storePos == nil {
+		s.storePos = make(map[int64]map[string]int)
+	}
+	positions := s.storePos[record.ObjectID]
+	if positions == nil {
+		positions = make(map[string]int)
+		s.storePos[record.ObjectID] = positions
+	}
+	if position, ok := positions[record.Key]; ok {
+		s.stores[record.ObjectID][position] = record
+	} else {
+		positions[record.Key] = len(s.stores[record.ObjectID])
+		s.stores[record.ObjectID] = append(s.stores[record.ObjectID], record)
+	}
 	if record.FuncID > 0 {
 		if s.storesByFunc == nil {
 			s.storesByFunc = make(map[int64][]MemStoreRecord)
 		}
-		s.storesByFunc[record.FuncID] = append(s.storesByFunc[record.FuncID], record)
+		if s.storeFuncPos == nil {
+			s.storeFuncPos = make(map[int64]map[memStoreKey]int)
+		}
+		funcPositions := s.storeFuncPos[record.FuncID]
+		if funcPositions == nil {
+			funcPositions = make(map[memStoreKey]int)
+			s.storeFuncPos[record.FuncID] = funcPositions
+		}
+		key := memStoreKey{objectID: record.ObjectID, key: record.Key}
+		if position, ok := funcPositions[key]; ok {
+			s.storesByFunc[record.FuncID][position] = record
+		} else {
+			funcPositions[key] = len(s.storesByFunc[record.FuncID])
+			s.storesByFunc[record.FuncID] = append(s.storesByFunc[record.FuncID], record)
+		}
 	}
 	s.storesDirty = true
 	s.mu.Unlock()
