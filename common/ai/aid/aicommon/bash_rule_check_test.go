@@ -61,3 +61,23 @@ func TestBashRuleVerdictAttachSecurity(t *testing.T) {
 	require.Equal(t, "云元数据访问", security["title"])
 	require.Equal(t, "检测访问云元数据地址", security["description"])
 }
+
+func TestBashRuleVerdictEventPayloadKeepsNormalizedText(t *testing.T) {
+	verdict := BashRuleVerdict{
+		Action:          schema.SFR_ACTION_WARN,
+		RuleName:        "bash-cloud-metadata",
+		RuleTitle:       "云元数据访问",
+		RuleDescription: "检测访问云元数据地址",
+	}
+
+	payload, ok := verdict.EventPayload("RESULT:\n{}\n\nOBSERVATIONS:\n(empty)").(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "RESULT:\n{}\n\nOBSERVATIONS:\n(empty)", payload["combined_output"])
+	result, ok := payload["result"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "RESULT:\n{}\n\nOBSERVATIONS:\n(empty)", result["text"])
+	security, ok := result["security"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "warn", security["action"])
+	require.Equal(t, "bash-cloud-metadata", security["rule"])
+}
