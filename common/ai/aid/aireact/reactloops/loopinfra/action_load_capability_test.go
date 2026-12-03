@@ -1052,3 +1052,60 @@ func TestBlueprintActions_ContinueWhenActiveTodosRemain(t *testing.T) {
 		assert.Contains(t, op.GetFeedback().String(), "2 active TODO item(s) remain")
 	})
 }
+
+type activityProbeInvoker struct {
+	*testInvoker
+	onExecute func() error
+}
+
+func (a *activityProbeInvoker) RequireAIForgeAndExecute(ctx context.Context, forgeName string) error {
+	if a.onExecute != nil {
+		return a.onExecute()
+	}
+	return a.testInvoker.RequireAIForgeAndExecute(ctx, forgeName)
+}
+
+func TestExecuteAIBlueprintWithActivityGuard_MarksInflightAndCleansUp(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("success_path", func(t *testing.T) {
+		cfg := &aicommon.Config{}
+		base := newTestInvoker(ctx)
+		var loop *reactloops.ReActLoop
+		sawInflight := false
+		invoker := &activityProbeInvoker{
+			testInvoker: base,
+			onExecute: func() error {
+				sawInflight = loop.HasInflightToolActivity()
+				return nil
+			},
+		}
+		loop = reactloops.NewMinimalReActLoop(cfg, invoker)
+
+		require.False(t, loop.HasInflightToolActivity())
+		err := executeAIBlueprintWithActivityGuard(loop, invoker, ctx, "Web渗透测试")
+		require.NoError(t, err)
+		assert.True(t, sawInflight, "outer loop must see inflight tool activity while blueprint executes")
+		assert.False(t, loop.HasInflightToolActivity(), "inflight tool activity must be cleared after blueprint returns")
+	})
+
+	t.Run("error_path", func(t *testing.T) {
+		cfg := &aicommon.Config{}
+		base := newTestInvoker(ctx)
+		var loop *reactloops.ReActLoop
+		sawInflight := false
+		invoker := &activityProbeInvoker{
+			testInvoker: base,
+			onExecute: func() error {
+				sawInflight = loop.HasInflightToolActivity()
+				return fmt.Errorf("blueprint failed")
+			},
+		}
+		loop = reactloops.NewMinimalReActLoop(cfg, invoker)
+
+		err := executeAIBlueprintWithActivityGuard(loop, invoker, ctx, "Web渗透测试")
+		require.ErrorContains(t, err, "blueprint failed")
+		assert.True(t, sawInflight, "outer loop must see inflight tool activity while blueprint executes")
+		assert.False(t, loop.HasInflightToolActivity(), "inflight tool activity must be cleared even when blueprint fails")
+	})
+}

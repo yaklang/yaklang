@@ -228,7 +228,7 @@ func handleLoadForge(
 
 	task = op.GetTask()
 	taskCtx := task.GetContext()
-	if err := invoker.RequireAIForgeAndExecute(taskCtx, identifier); err != nil {
+	if err := executeAIBlueprintWithActivityGuard(loop, invoker, taskCtx, identifier); err != nil {
 		loop.FinishAsyncTask(task, err)
 		op.Fail(err)
 		return

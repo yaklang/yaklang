@@ -1,6 +1,7 @@
 package loopinfra
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
@@ -70,12 +71,33 @@ var loopAction_RequireAIBlueprintForge = &reactloops.LoopAction{
 		task := operator.GetTask()
 		recommendCapabilitiesFromForgePrompts(loop, invoker, forgeName, "AI Blueprint "+forgeName)
 
-		if err := invoker.RequireAIForgeAndExecute(task.GetContext(), forgeName); err != nil {
+		if err := executeAIBlueprintWithActivityGuard(loop, invoker, task.GetContext(), forgeName); err != nil {
 			operator.Fail(err)
 			return
 		}
 		finishOrContinueAfterBlueprint(loop, invoker, task, forgeName, operator)
 	},
+}
+
+// executeAIBlueprintWithActivityGuard marks the outer ReAct loop as having
+// in-flight activity while a synchronous AI Blueprint runs, preventing the
+// outer loop's stall hard-abort watchdog (30m) and periodic verification
+// watchdog from falsely cancelling long-running blueprints.
+func executeAIBlueprintWithActivityGuard(
+	loop *reactloops.ReActLoop,
+	invoker aicommon.AIInvokeRuntime,
+	ctx context.Context,
+	forgeName string,
+) error {
+	if loop != nil {
+		loop.BeginToolActivity()
+		defer loop.EndToolActivity()
+		if !loop.DisablePeriodicVerification {
+			loop.BeginVerificationWatchdogToolSuppression()
+			defer loop.EndVerificationWatchdogToolSuppression()
+		}
+	}
+	return invoker.RequireAIForgeAndExecute(ctx, forgeName)
 }
 
 // finishOrContinueAfterBlueprint keeps the ReAct loop alive when the current
