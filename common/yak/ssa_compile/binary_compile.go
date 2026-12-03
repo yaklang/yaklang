@@ -3,6 +3,7 @@ package ssa_compile
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,12 +44,12 @@ func init() {
 }
 
 // compileNativeBinaries builds one program per native executable under target.
-func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, error) {
+func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
 	return compileBinaryInputs(ctx, cfg, target, matchNativeBinary, buildNativeBinaryProgram, extra...)
 }
 
 // compileJavaArchives builds one program per jar/war/ear archive under target.
-func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, error) {
+func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
 	return compileBinaryInputs(ctx, cfg, target, matchJavaArchive, buildJavaArchiveProgram, extra...)
 }
 
@@ -105,8 +106,9 @@ func matchNativeBinary(ctx context.Context, path string) (bool, error) {
 // belongs to this registration, not to the language frontend.
 // preparedJavaArchive is the decompiled source tree of one archive.
 type preparedJavaArchive struct {
-	Dir     string
-	Cleanup func()
+	Dir      string
+	Cleanup  func()
+	Coverage ssaapi.BinaryCoverage
 }
 
 // prepareJavaArchive decompiles every class member into real .java files under
@@ -135,18 +137,32 @@ func prepareJavaArchive(ctx context.Context, path string) (*preparedJavaArchive,
 	if err != nil {
 		return nil, utils.Wrapf(err, "create Java decompile directory")
 	}
-	written, skipped, err := materializeJavaSources(ctx, expanded, dir)
+	written, excluded, failures, err := materializeJavaSources(ctx, expanded, dir)
+	coverage := newArchiveCoverage(path, written, excluded, failures)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, utils.Wrapf(err, "decompile Java archive %s", path)
 	}
 	if written == 0 {
 		_ = os.RemoveAll(dir)
-		return nil, utils.Errorf("Java archive %s produced no Java source (skipped classes: %d)", path, skipped)
+		return nil, utils.Errorf(
+			"Java archive %s produced no Java source (failed: %d, excluded: %d, reasons: %s)",
+			path, len(failures), excluded, summarizeFailures(failures),
+		)
 	}
-	log.Infof("[binary-kind] decompiled Java archive %s: java=%d skipped=%d dir=%s", path, written, skipped, dir)
+	// A partial archive still scans its successful members; the counts and the
+	// reasons travel with the prepared tree so the scan record can say so.
+	if coverage.Partial {
+		log.Warnf(
+			"[binary-kind] decompiled Java archive %s partially: scanned=%d excluded=%d failed=%d reasons=%s",
+			path, written, excluded, len(failures), summarizeFailures(failures),
+		)
+	} else {
+		log.Infof("[binary-kind] decompiled Java archive %s: java=%d excluded=%d dir=%s", path, written, excluded, dir)
+	}
 	return &preparedJavaArchive{
-		Dir: dir,
+		Dir:      dir,
+		Coverage: coverage,
 		Cleanup: func() {
 			if err := os.RemoveAll(dir); err != nil {
 				log.Warnf("[binary-kind] remove decompiled tree %s: %v", dir, err)
@@ -156,9 +172,11 @@ func prepareJavaArchive(ctx context.Context, path string) (*preparedJavaArchive,
 }
 
 // materializeJavaSources writes every decompiled class as a .java file. It
-// returns how many files were written and how many members were skipped
-// (synthetic-only classes, module descriptors, unreadable members).
-func materializeJavaSources(ctx context.Context, fsys fi.FileSystem, dir string) (written, skipped int, err error) {
+// returns how many files were written, how many members were intentionally
+// excluded (module descriptors), and the unexpected failures with their
+// reasons. A failed member does not stop the others: the successful classes are
+// still written and the reasons are reported as partial coverage.
+func materializeJavaSources(ctx context.Context, fsys fi.FileSystem, dir string) (written, excluded int, failures []string, err error) {
 	err = filesys.Recursive(".",
 		filesys.WithFileSystem(fsys),
 		filesys.WithContext(ctx),
@@ -170,36 +188,61 @@ func materializeJavaSources(ctx context.Context, fsys fi.FileSystem, dir string)
 				return nil
 			}
 			if isJavaModuleDescriptor(name) {
-				skipped++
+				excluded++
 				return nil
 			}
 			source, readErr := fsys.ReadFile(name)
 			if readErr != nil {
-				log.Debugf("[binary-kind] decompile %s: %v", name, readErr)
-				skipped++
+				failures = append(failures, name+": "+readErr.Error())
 				return nil
 			}
 			if len(bytes.TrimSpace(source)) == 0 {
-				skipped++
+				failures = append(failures, name+": decompiled to empty source")
 				return nil
 			}
 			rel := strings.TrimSuffix(name, filepath.Ext(name)) + ".java"
 			target, pathErr := safeJoin(dir, rel)
 			if pathErr != nil {
-				skipped++
-				log.Warnf("[binary-kind] skip %s: %v", name, pathErr)
+				failures = append(failures, name+": "+pathErr.Error())
 				return nil
 			}
 			if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
-				return utils.Wrapf(mkErr, "create %s", filepath.Dir(target))
+				failures = append(failures, name+": "+mkErr.Error())
+				return nil
 			}
 			if wErr := os.WriteFile(target, source, 0o644); wErr != nil {
-				return utils.Wrapf(wErr, "write %s", target)
+				failures = append(failures, name+": "+wErr.Error())
+				return nil
 			}
 			written++
 			return nil
 		}))
-	return written, skipped, err
+	return written, excluded, failures, err
+}
+
+// newArchiveCoverage builds the structured record for one archive. Excluded
+// members are intentional (module descriptors); failed members are unexpected
+// read or decompile errors. A failed member makes the record Partial while the
+// successful classes stay in the program.
+func newArchiveCoverage(path string, written, excluded int, failures []string) ssaapi.BinaryCoverage {
+	return ssaapi.BinaryCoverage{
+		Input:    path,
+		Language: string(ssaconfig.JAVA),
+		Scanned:  written,
+		Excluded: excluded,
+		Failed:   len(failures),
+		Reasons:  failures,
+		Partial:  len(failures) > 0,
+	}
+}
+
+// summarizeFailures keeps a log or error line readable when many members fail.
+func summarizeFailures(failures []string) string {
+	const limit = 3
+	if len(failures) <= limit {
+		return strings.Join(failures, "; ")
+	}
+	return strings.Join(failures[:limit], "; ") + fmt.Sprintf("; ... (%d more)", len(failures)-limit)
 }
 
 func isJavaModuleDescriptor(name string) bool {
@@ -225,22 +268,22 @@ func compileBinaryInputs(
 	cfg *ssaconfig.Config,
 	target string,
 	match func(ctx context.Context, path string) (bool, error),
-	build func(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, error),
+	build func(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error),
 	extra ...ssaconfig.Option,
-) ([]*ssaapi.Program, error) {
+) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
 	if cfg == nil {
-		return nil, utils.Error("binary frontend: config is nil")
+		return nil, nil, utils.Error("binary frontend: config is nil")
 	}
 	target = strings.TrimSpace(target)
 	if target == "" {
-		return nil, utils.Error("binary frontend requires a local target")
+		return nil, nil, utils.Error("binary frontend requires a local target")
 	}
 	inputs, err := discoverBinaryInputs(ctx, cfg, target, match)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(inputs) == 0 {
-		return nil, ssaapi.ErrNoFoundCompiledFile
+		return nil, nil, ssaapi.ErrNoFoundCompiledFile
 	}
 	log.Infof("[binary-kind] %d input(s) under %s", len(inputs), target)
 
@@ -253,8 +296,9 @@ func compileBinaryInputs(
 	}
 
 	var (
-		programs []*ssaapi.Program
-		errs     error
+		programs  []*ssaapi.Program
+		coverages []ssaapi.BinaryCoverage
+		errs      error
 	)
 	usedNames := make(map[string]struct{}, len(inputs))
 	for _, input := range inputs {
@@ -263,18 +307,21 @@ func compileBinaryInputs(
 			break
 		}
 		name := binaryProgramName(baseName, target, input, usedNames)
-		prog, buildErr := build(ctx, cfg, input, name, extra...)
+		prog, coverage, buildErr := build(ctx, cfg, input, name, extra...)
 		if buildErr != nil {
 			wrapped := utils.Wrapf(buildErr, "compile binary input %s", input)
 			log.Errorf("[binary-kind] %v", wrapped)
 			errs = utils.JoinErrors(errs, wrapped)
 			continue
 		}
+		if coverage != nil {
+			coverages = append(coverages, *coverage)
+		}
 		if prog != nil {
 			programs = append(programs, prog)
 		}
 	}
-	return programs, errs
+	return programs, coverages, errs
 }
 
 func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target string, match func(ctx context.Context, path string) (bool, error)) ([]string, error) {
@@ -374,10 +421,10 @@ func binaryProgramName(base, target, input string, used map[string]struct{}) str
 	}
 }
 
-func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, error) {
+func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error) {
 	prepared, err := prepareJavaArchive(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if prepared.Cleanup != nil {
 		defer prepared.Cleanup()
@@ -391,22 +438,23 @@ func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, p
 		ssaconfig.WithSetProgramName(programName),
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Compile in process: the decompiled tree is plain Java source and the
 	// Java frontend is selected explicitly. The scan's struct options (when the
 	// caller runs the struct stage) arrive through extra.
 	compiled, err := CompileWithConfig(ctx, sourceConfig, extra...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return scanReadyProgram(compiled), nil
+	coverage := prepared.Coverage
+	return scanReadyProgram(compiled), &coverage, nil
 }
 
 // buildNativeBinaryProgram lifts the executable through reify and returns a
 // scan-ready program. The lift writes to the database cache unless the scan
 // asked for memory mode.
-func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, _ ...ssaconfig.Option) (*ssaapi.Program, error) {
+func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, _ ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error) {
 	memory := cfg.GetCompileMemory()
 	options := []reify.Option{
 		reify.WithMode(reify.ModeSSAIR),
@@ -419,21 +467,25 @@ func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, 
 	}
 	result, err := reify.Lift(ctx, path, options...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = result.Close() }()
 	if result.Program == nil {
-		return nil, utils.Errorf("binary lift of %s produced no SSA program", path)
+		return nil, nil, utils.Errorf("binary lift of %s produced no SSA program", path)
 	}
 	log.Infof("[binary-kind] lifted %s: functions=%d blocks=%d values=%d program=%s",
 		path, result.Functions, result.Blocks, result.Values, programName)
 	if memory {
-		return ssaapi.NewProgram(result.Program, nil), nil
+		return ssaapi.NewProgram(result.Program, nil), nil, nil
 	}
 	if err := result.Program.SaveToDatabase(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return ssaapi.FromDatabase(programName)
+	prog, err := ssaapi.FromDatabase(programName)
+	if err != nil {
+		return nil, nil, err
+	}
+	return prog, nil, nil
 }
 
 // scanReadyProgram closes the compile-time cache the way the scan pipeline

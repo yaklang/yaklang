@@ -3,6 +3,7 @@ package ssa_compile
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/utils/filesys"
+	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -115,6 +118,10 @@ func TestPrepareJavaArchiveDecompilesToDirectory(t *testing.T) {
 	}))
 	require.NotEmpty(t, javaFiles, "the decompiler must materialize Java source")
 
+	require.False(t, prepared.Coverage.Partial)
+	require.Equal(t, len(javaFiles), prepared.Coverage.Scanned)
+	require.Equal(t, 0, prepared.Coverage.Failed)
+
 	dir := prepared.Dir
 	prepared.Cleanup()
 	_, statErr := os.Stat(dir)
@@ -156,7 +163,7 @@ func TestDiscoverBinaryInputsNoMatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, inputs)
 
-	programs, err := compileNativeBinaries(ctx, cfg, dir)
+	programs, _, err := compileNativeBinaries(ctx, cfg, dir)
 	require.ErrorIs(t, err, ssaapi.ErrNoFoundCompiledFile)
 	require.Empty(t, programs)
 }
@@ -187,9 +194,12 @@ func TestBuildJavaArchiveProgramEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 
 	name := "binary-jar-e2e"
-	prog, err := buildJavaArchiveProgram(context.Background(), cfg, testJarPath, name)
+	prog, coverage, err := buildJavaArchiveProgram(context.Background(), cfg, testJarPath, name)
 	require.NoError(t, err)
 	require.NotNil(t, prog)
+	require.NotNil(t, coverage)
+	require.Greater(t, coverage.Scanned, 0)
+	require.False(t, coverage.Partial)
 	require.Equal(t, ssaconfig.JAVA, prog.GetLanguage())
 	require.Equal(t, name, prog.GetProgramName())
 	require.NotEmpty(t, prog.Program.Funcs, "the decompiled archive must produce functions")
@@ -207,4 +217,55 @@ func fileExists(t *testing.T, path string) bool {
 	t.Helper()
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// readFailureFS fails ReadFile for one archive member and delegates the rest, so
+// a test can simulate a decompiler error on a single class.
+type readFailureFS struct {
+	fi.FileSystem
+	failName string
+	err      error
+}
+
+func (f readFailureFS) ReadFile(name string) ([]byte, error) {
+	if name == f.failName {
+		return nil, f.err
+	}
+	return f.FileSystem.ReadFile(name)
+}
+
+func TestMaterializeJavaSourcesKeepsScannedClassesOnMemberFailure(t *testing.T) {
+	archive := filesys.NewVirtualFs()
+	archive.AddFile("pkg/Good.class", "public class Good {\n    int value = 1;\n}\n")
+	archive.AddFile("pkg/Broken.class", "placeholder")
+	archive.AddFile("module-info.class", "module sample {}")
+
+	broken := "pkg/Broken.class"
+	failing := readFailureFS{
+		FileSystem: archive,
+		failName:   broken,
+		err:        errors.New("class conversion failed"),
+	}
+	dir := t.TempDir()
+
+	written, excluded, failures, err := materializeJavaSources(context.Background(), failing, dir)
+	require.NoError(t, err)
+	require.Equal(t, 1, written, "the readable class is still converted")
+	require.Equal(t, 1, excluded, "module-info is counted separately")
+	require.Len(t, failures, 1)
+	require.Contains(t, failures[0], "Broken.class")
+	require.Contains(t, failures[0], "class conversion failed")
+
+	source, readErr := os.ReadFile(filepath.Join(dir, "pkg", "Good.java"))
+	require.NoError(t, readErr)
+	require.Contains(t, string(source), "class Good")
+	_, statErr := os.Stat(filepath.Join(dir, "pkg", "Broken.java"))
+	require.True(t, os.IsNotExist(statErr))
+
+	coverage := newArchiveCoverage("lib.jar", written, excluded, failures)
+	require.True(t, coverage.Partial)
+	require.Equal(t, 1, coverage.Scanned)
+	require.Equal(t, 1, coverage.Excluded)
+	require.Equal(t, 1, coverage.Failed)
+	require.Contains(t, strings.Join(coverage.Reasons, " "), "Broken.class")
 }
