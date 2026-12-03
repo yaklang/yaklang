@@ -2,104 +2,104 @@
   {
     "rule_id": "364b224d-5ed5-4fe8-8edc-43f318dd7d9d",
     "rule_name": "结构匹配：检测C语言缓冲区溢出漏洞sizeof检查",
-    "hash": "d0d101e5524e8cfba3a4b0a70d4b3d82363ca8429d9371ed725e4b34a5132a4d",
-    "version": "20261109.0001"
+    "hash": "b3b83f71d62a40c116df51b2d32fb33bc93f5d2bb028984deeb1a22b80f58de7",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "0cd61cd7-0085-4152-80e9-9d934386e27c",
     "rule_name": "数据流：检测C语言缓冲区溢出漏洞通用检查",
-    "hash": "64c7c2f551c1aefa44494927a150e00e111821aa08dff0715e9ed7146aac209d",
-    "version": "20261112.0001"
+    "hash": "397d611b732d738f5044f27c00383008d111296075bfe939aa781b32b5f4fdc0",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "49b36a64-d6d1-4a78-a5a7-c97fbb9c8bfa",
     "rule_name": "结构匹配：审计C语言中的危险输入函数",
-    "hash": "dcc4f5b6980881c557f4032efb6354712a433b17ee454657d993bb885f85a1a3",
-    "version": "20261202.0001"
+    "hash": "15e4b66a888e0a33d6e7d7acc3e94cc3c66171447e18f63aee9124bba3f03cb9",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "254bbfe6-c356-421e-a3e1-a6662e0abb7e",
     "rule_name": "数据流：审计C语言中的格式化字符串漏洞",
-    "hash": "c703b74c4acd51b4728ce4cdeb588f151eb2aa41ab84cceb99898b346b7b5f8b",
-    "version": "20261112.0001"
+    "hash": "b1823b2d90b2aaca2a5784ed97bc4132769afdb49dab33686968cd50375a18e6",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "a7f9c2e1-3b8d-4f6e-9c2a-1e5f8d3b7c9a",
     "rule_name": "数据流：检测C语言信息泄露漏洞",
-    "hash": "fe72c08393335def536ee33a72e7f3393bbee3573c8c5f844fc1426bd5f43db7",
-    "version": "20261112.0001"
+    "hash": "ae093516a36f3b74556e16310e37452073c058d7525ac362b2badd6db9fec8d0",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "bcac7b40-eb5e-4cab-ae45-96a3e38c0ce4",
     "rule_name": "数据流：检测C语言路径遍历漏洞",
-    "hash": "5f260850bd58113b32fd4ca67b438b3b632166b48b7edbc5360f8bc8831d4de1",
-    "version": "20261112.0002"
+    "hash": "9ac17f9cdd5e535cb319b296379fa63831f2918eeb4689abdc0f80086ecdce61",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "f8b2d4c9-1e5a-4f7b-8c3d-9a6e2b4f8d1c",
     "rule_name": "数据流：检测C语言硬编码密码漏洞",
-    "hash": "05aeda9adb3c180e6cfd7571f74d1265eeeb4e377692aa2af049fed9e17fa165",
-    "version": "20261202.0001"
+    "hash": "b7899725a4eab82307ee1731e6cac89f62680cb43ee6cba331521788d0f02125",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "d3f8c1e7-4b9a-4d2e-8f1c-6a7b5e9d2c4f",
     "rule_name": "数据流：检测C语言身份验证不当漏洞",
-    "hash": "d4302e720b4000d131834d5651911458be5a527ffd79a0aae8557ba4fa145612",
-    "version": "20261112.0001"
+    "hash": "b86b44ea3401998303dec44bee6c26580e24859e26ff8d755a20b4526464cf50",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "f3464649-d789-464e-8394-82135485717e",
     "rule_name": "数据流：检测C语言内存泄漏漏洞",
-    "hash": "c9a4ee2e05af464092ce4acba6c970859723b1f01e3a94772484d7e74580dd63",
-    "version": "20261112.0003"
+    "hash": "61cd12d5a8894a67c4034288505ce576200c7104cc542b328f0e9c83733aae1b",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "a3b8c1d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
     "rule_name": "数据流：C 语言 Use-After-Free / Double-Free 检测",
-    "hash": "ebbe7aff43c09f73e0b199253b44e4f819ca2d9c18f2a30e18ecead14ada81c2",
-    "version": "20261112.0001"
+    "hash": "cd7a389706c3f5e12b5f416910faafddc8baf84cded8df70ac8ccaad248ed05d",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "f1e8d3b7-4c9a-4f2e-8b1d-6a5c9e2f7b4d",
     "rule_name": "数据流：检测C语言文件上传漏洞",
-    "hash": "24f5d2e14958b894089905b5421c40f93203613bd615b03bf1dde383d846dd25",
-    "version": "20261202.0001"
+    "hash": "1349dee20701f864c0096161a2a3b77e41d252807dc9cfad9b0c0d6b9f61b77a",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "c5d0e3f6-7a8b-4c9d-0e1f-2a3b4c5d6e7f",
     "rule_name": "结构匹配：C 语言空指针解引用检测",
-    "hash": "a1a08397d5402f7b39406b89a8d640263b14a22ad35188e8df553399bd31e28f",
-    "version": "20261109.0001"
+    "hash": "32fec2c8337fcbdbc3e4c7a2d44ee7ae06c9ab7fa23180c45f4eae1152ad0e52",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "e9c7f2a4-1d8b-4e3f-9a6c-2b5e8d1f4a7c",
     "rule_name": "数据流：检测C语言开放重定向漏洞",
-    "hash": "8c596c9f83b7d91bf03419f8e108fb91a68876092c952eade1f6966de8d5a90c",
-    "version": "20261112.0001"
+    "hash": "0c0f0128cec10f0233ddb0c62b18109c49c44af3e87184e780b4fb6853f82c5a",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "e02361da-8cd0-4c3d-bcce-db14caabe70e",
     "rule_name": "数据流：检测C语言命令注入漏洞",
-    "hash": "110ac1adb74eddf0d7e3c954e52b1306d204781a8aeacd7c30d931c9238be8b6",
-    "version": "20261202.0001"
+    "hash": "6711d1dc53e002621176540242afd270f2782941eecdb4c2c81e5639202e36f1",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "c8e1f4b2-9d3a-4c7e-8f2b-1a6d9e4c7b8f",
     "rule_name": "数据流：检测C语言Web应用XSS漏洞",
-    "hash": "93e82dc09a77b995c617681c0bbd008a410b6842582910a0081822ec9ddcdc8a",
-    "version": "20261112.0001"
+    "hash": "617e085ee8ab70a69aed1fec7eab37736521250ea86524cca2f9830eb4ebc9e3",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "a83edb46-428e-481d-af2b-e5ac45db032e",
     "rule_name": "数据流：检测C语言SQL注入漏洞",
-    "hash": "77614c03db62f6be5046d7ce324d5843c1f5e248b4cf6828295d37872dde89d3",
-    "version": "20261112.0001"
+    "hash": "d328b37b88ee15b311852370c472d4ec1475cb973f95161c230e9dae2702e70c",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "b9f7e3a1-2c8d-4e6f-9b1a-7d5c8e2f4a9b",
     "rule_name": "数据流：检测C语言SSRF漏洞",
-    "hash": "895d66481f667d45fc95d64f67b1f0b38f673b8af5224067b4ed8e1423e02183",
-    "version": "20261202.0001"
+    "hash": "68d8038a0f2070fa2c0bcbf176cc0f80d00e506fe383d8ed69729d9e5dbfe529",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "a9784e29-29cd-44eb-992b-fe914e58476e",
@@ -3440,8 +3440,8 @@
   {
     "rule_id": "30bb70aa-8f37-4fff-a979-db2a84bf63af",
     "rule_name": "结构匹配：检测JPA LIKE参数未转义",
-    "hash": "0f60e54eec145e58071c2baf33df95b96319f8e0ecb365e936c199d515dd16aa",
-    "version": "20261109.0001"
+    "hash": "e15bb5f5c455c81c782fd49f8db0ff59be72e54dc6c7243738f108e2e1999b66",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "3a4639ca-bf48-4e16-a6a3-8ca3d0d1c4cf",
@@ -3482,8 +3482,8 @@
   {
     "rule_id": "53917c3a-c468-4090-ac9d-dcf87a706769",
     "rule_name": "结构匹配：检测JPA动态ORDER BY排序属性注入",
-    "hash": "8afee3a441d40693684d5fe8dd25f651049b1bc08a6a8c62a492f88f5a2a87e0",
-    "version": "20261109.0001"
+    "hash": "c45559e3301c8e9c2f66ffffe392b40496860fd3f6f6cee628ab0200f22f29fd",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "5866ab9f-d92f-43a3-af8c-9b775514f0f1",
@@ -3812,8 +3812,8 @@
   {
     "rule_id": "struct-java-md5",
     "rule_name": "结构匹配：Java MD5 MessageDigest",
-    "hash": "8d0c0cf41c40cc4c26fff12ae237c1e7ac306daced99417da735c2bcf016a043",
-    "version": "20261109.0001"
+    "hash": "e773b6231e9849e183e5ae8b1ec6f3a65feb4e3a846471c46a883c42bb099770",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-runtime-exec",
@@ -4574,20 +4574,20 @@
   {
     "rule_id": "struct-java-aes-cbc-pkcs5",
     "rule_name": "结构匹配：Java AES CBC PKCS5Padding",
-    "hash": "338738671b451bd0975644052741c8794ab509b6245e88e4d0e794c2d91dc60c",
-    "version": "20261109.0001"
+    "hash": "d24920e842ca0ad9f821ff5b6fd0998c21b2a7a4a7247872496ed2c2fe596640",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-aes-ecb",
     "rule_name": "结构匹配：Java AES/ECB 模式",
-    "hash": "f9f7b04e9ee696e8b33212c7c51148aa3352b211bbda5d36671e3ff2edb5d000",
-    "version": "20261109.0001"
+    "hash": "5d6d4a25d3c1b0ccf41f53a755f55b79aa0b272e56fd508b5053170fad931dab",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-blowfish-cipher",
     "rule_name": "结构匹配：Java Blowfish 加密",
-    "hash": "c5d52b7f7dcf610d0a0c18b22808535cace852ac08119e2951cc9d1279879e41",
-    "version": "20261109.0001"
+    "hash": "c2919569bfdbd4b4ddaeb1a7c38a0d000c15be9dc5f3c28c39191c2eb66a1d71",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-defaulthttpclient",
@@ -4598,14 +4598,14 @@
   {
     "rule_id": "struct-java-des-cipher",
     "rule_name": "结构匹配：Java DES 加密算法",
-    "hash": "524fc10d80b2cb25f61643664d78d956846aaa16638a3dbba3ad4a693d6af0e0",
-    "version": "20261109.0001"
+    "hash": "44bdd282e5450154c3f8157195421d9021d6040b111b33e63bc3ce727f1d16e7",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-desede-cipher",
     "rule_name": "结构匹配：Java 3DES 加密",
-    "hash": "3713ec08e7916b410f26ac58d82606363902e0d4bb1c86662b5da2807f94559d",
-    "version": "20261109.0001"
+    "hash": "63c0a7ccd6d25e411771936ac2a366353f3b4b9b4066bb5ab12a882a1492db8a",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-digestutils-md5",
@@ -4682,20 +4682,20 @@
   {
     "rule_id": "struct-java-rc2-cipher",
     "rule_name": "结构匹配：Java RC2 加密",
-    "hash": "ac256910002256e816daca5dc6aec4bc0bacdd4fd49b29ca847dd8b0c3549a00",
-    "version": "20261109.0001"
+    "hash": "07e8f2fe04fcb8263a39848af5ed59a4937a7182c797e6a8c86866c12eb22d02",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-rc4-cipher",
     "rule_name": "结构匹配：Java RC4/ARCFOUR 加密",
-    "hash": "7f2281fe2ec3c0aa9040280ed5167c7f63691785ceb5a36656d67ea9663d9e16",
-    "version": "20261109.0001"
+    "hash": "eb9e865e4d599570cec0edec28abec9d8f4b10616bb9733db878484cbaf4d460",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-rsa-pkcs1",
     "rule_name": "结构匹配：Java RSA PKCS1Padding",
-    "hash": "82818e20cf74d764ef67c24d7d566d8a51f9e9de96c8002ce0919f78c0be4940",
-    "version": "20261109.0001"
+    "hash": "ccfa19699bf2677689208f6fc946cd5803725b476af00df0fb65b2f16bcb1568",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-script-engine-eval",
@@ -4712,8 +4712,8 @@
   {
     "rule_id": "struct-java-sha1",
     "rule_name": "结构匹配：Java SHA-1 消息摘要",
-    "hash": "a76dcc2e62c12e60d3e207cedde5e19115bb3fe7a28c9df82be39902406e398c",
-    "version": "20261109.0001"
+    "hash": "9882c5bcdc6c5c0b31838409c05a5d2b92c4571c1c9ad363b4fdd2144b4c45b1",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-snakeyaml-load",
@@ -4736,8 +4736,8 @@
   {
     "rule_id": "struct-java-trust-all-hosts",
     "rule_name": "结构匹配：Java setTrustAllHosts true",
-    "hash": "d91ddd751146f4209983bad54f58a6cc16cbbd8084a6c0c5e7a8e5e7a6606c3b",
-    "version": "20261109.0001"
+    "hash": "f62e0f3b3120f10271ce090839827a4b3908656f054af1b153c52a21c3dd8551",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "struct-java-util-random",
@@ -6250,5 +6250,29 @@
     "rule_name": "检测到命令中未加引号的变量展开",
     "hash": "951a63735d70e328d8b9eca4d6f3d145781eecffc8787ea8ad0ae361f6e05c18",
     "version": "20261201.0001"
+  },
+  {
+    "rule_id": "source-c-alloca-overflow",
+    "rule_name": "源码匹配：C alloca 可变栈分配",
+    "hash": "6c375fe51cb03ad3195dc7be7e6161b0ab131d2da3e16c19e665a5accc59c7e1",
+    "version": "20261203.0001"
+  },
+  {
+    "rule_id": "source-c-insecure-temp-file",
+    "rule_name": "源码匹配：C 不安全临时文件",
+    "hash": "aa463c059339cf79618e2ec7c4adbff3c82c52c45baca9e795584b6932452168",
+    "version": "20261203.0001"
+  },
+  {
+    "rule_id": "source-c-integer-overflow-allocation",
+    "rule_name": "源码匹配：C 整数溢出导致分配不足",
+    "hash": "cf1dcf467236045c93bcb5f6dcfa5848b6481f69936e8b522829a0bad9d06f8a",
+    "version": "20261203.0001"
+  },
+  {
+    "rule_id": "source-c-toctou",
+    "rule_name": "源码匹配：C TOCTOU 竞态",
+    "hash": "6c27ce99323f39e61434013a021caabe02a5c20dda729b8a81b59d2e00dd06c2",
+    "version": "20261203.0001"
   }
 ]
