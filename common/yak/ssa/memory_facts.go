@@ -366,7 +366,9 @@ func recordMemberStore(object, key, value Value) {
 	field := fieldForValue(prog, object, key)
 	prog.Alias().Member(value.GetId(), object.GetId(), field.Name, field.Offset, field.Size, true)
 	prog.Memory().SetMember(object.GetId(), field.Name, value.GetId(), field, true, value.GetId())
-	recordMemoryAccess(prog, memory.AccessStore, value.GetId(), value)
+	if prog.Language != ssaconfig.C {
+		recordMemoryAccess(prog, memory.AccessStore, value.GetId(), value)
+	}
 }
 
 func recordMemberRead(object, key, value Value) {
@@ -385,7 +387,9 @@ func recordMemberRead(object, key, value Value) {
 	}
 	field := fieldForValue(prog, object, key)
 	prog.Alias().Member(value.GetId(), object.GetId(), field.Name, field.Offset, field.Size, true)
-	recordMemoryAccess(prog, memory.AccessLoad, value.GetId(), value)
+	if prog.Language != ssaconfig.C {
+		recordMemoryAccess(prog, memory.AccessLoad, value.GetId(), value)
+	}
 }
 
 func recordMemoryAccess(prog *Program, kind memory.AccessKind, site int64, ptr Value) {
