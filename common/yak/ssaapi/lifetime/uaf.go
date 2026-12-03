@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 type pathState struct {
@@ -180,6 +181,7 @@ func FindUAFUses(prog *ssa.Program) []*Finding {
 	}
 	st.uafOnce.Do(func() {
 		st.ensureIndex(prog)
+		st.ensureCallers(prog)
 		sum := st.ensureSummaries(prog)
 		reg := st.reg
 		var findings []*Finding
@@ -194,17 +196,51 @@ func FindUAFUses(prog *ssa.Program) []*Finding {
 			seen[f.Use.GetId()] = struct{}{}
 			findings = append(findings, f)
 		}
-		prog.EachFunction(func(fn *ssa.Function) {
-			defer func() {
-				if r := recover(); r != nil {
-					// LazyInstruction.Self during DB-loaded programs may panic on
-					// closed save channels; skip that function rather than abort all.
+		// Use, free and double-free findings all need a memory access or a
+		// lifetime effect. Drive the per-function worklist from those facts.
+		seenFuncs := make(map[int64]struct{})
+		addFunction := func(fn *ssa.Function) {
+			if fn == nil || fn.GetId() <= 0 {
+				return
+			}
+			if _, ok := seenFuncs[fn.GetId()]; ok {
+				return
+			}
+			seenFuncs[fn.GetId()] = struct{}{}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						// LazyInstruction.Self during DB-loaded programs may panic on
+						// closed save channels; skip that function rather than abort all.
+					}
+				}()
+				for _, f := range analyzeFunction(fn, reg, sum.freeParams, sum.freeDerefParams, sum.derefParams) {
+					add(f)
 				}
 			}()
-			for _, f := range analyzeFunction(fn, reg, sum.freeParams, sum.freeDerefParams, sum.derefParams) {
-				add(f)
+		}
+		for _, op := range reg.store.OpsByKinds(
+			ssadb.MemOpFree, ssadb.MemOpRealloc, ssadb.MemOpMove, ssadb.MemOpDeref,
+			ssadb.MemOpLoad, ssadb.MemOpStore,
+		) {
+			if op == nil || op.FuncID <= 0 {
+				continue
 			}
-		})
+			addFunction(st.funcByID(op.FuncID))
+		}
+		// A caller that only invokes a free wrapper has no free or deref fact of
+		// its own. Add callers of summarized free functions so double-free still
+		// reaches the call site.
+		for cid := range sum.freeParams {
+			for _, callerID := range st.callersByCallee[cid] {
+				addFunction(st.funcByID(callerID))
+			}
+		}
+		for cid := range sum.freeDerefParams {
+			for _, callerID := range st.callersByCallee[cid] {
+				addFunction(st.funcByID(callerID))
+			}
+		}
 		st.uafFindings = findings
 	})
 	return st.uafFindings
