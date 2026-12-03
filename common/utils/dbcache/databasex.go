@@ -55,15 +55,19 @@ func (c *Cache[T, D]) SetSettlementCallback(cb SettlementCallback) {
 	c.settlementMu.Unlock()
 }
 
-// settle calls the settlement callback if registered.
-func (c *Cache[T, D]) settle(key int64, generation uint64, outcome PersistOutcome) {
+func (c *Cache[T, D]) getSettlementCallback() SettlementCallback {
 	if c == nil {
-		return
+		return nil
 	}
 	c.settlementMu.RLock()
 	cb := c.settlementCallback
 	c.settlementMu.RUnlock()
-	if cb != nil {
+	return cb
+}
+
+// settle calls the settlement callback if registered.
+func (c *Cache[T, D]) settle(key int64, generation uint64, outcome PersistOutcome) {
+	if cb := c.getSettlementCallback(); cb != nil {
 		cb(key, generation, outcome)
 	}
 }
@@ -381,21 +385,8 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 	// Track resident before
 	residentBefore := c.resident.Count()
 
-	// Count how many keys are already pending (dedup)
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
-	// Queue keys for persistence
-	c.resident.QueueKeys(keys, reason)
-
-	// Enqueue count = keys that were actually queued (not deduped)
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys for persistence and collect dedup stats in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	// Save stats before waiting
 	savedBefore := int64(0)
@@ -758,15 +749,28 @@ func (c *Cache[T, D]) handleSaveBatch(tasks []*saveTask[D], save SaveFunc[D]) er
 
 	if err := save(saveData); err != nil {
 		log.Errorf("dbcache save failed: %v", err)
+		cb := c.getSettlementCallback()
 		for _, task := range saveTasks {
 			c.resident.FinishPersist(task.request.key, task.request.generation, false)
-			c.settle(task.request.key, task.request.generation, PersistFailed)
+			if cb != nil {
+				cb(task.request.key, task.request.generation, PersistFailed)
+			}
 		}
 		return err
 	}
-	for _, task := range saveTasks {
-		c.resident.FinishPersist(task.request.key, task.request.generation, true)
-		c.settle(task.request.key, task.request.generation, PersistSuccess)
+	reqs := make([]PersistRequest[int64], len(saveTasks))
+	for i, task := range saveTasks {
+		reqs[i] = PersistRequest[int64]{
+			Key:        task.request.key,
+			Generation: task.request.generation,
+			Reason:     task.request.reason,
+		}
+	}
+	c.resident.finishPersistBatchSuccess(reqs)
+	if cb := c.getSettlementCallback(); cb != nil {
+		for _, req := range reqs {
+			cb(req.Key, req.Generation, PersistSuccess)
+		}
 	}
 	return nil
 }
@@ -810,20 +814,8 @@ func (c *Cache[T, D]) MarkDirtyForTest(keys []int64, reason utils.EvictionReason
 		return
 	}
 
-	// Count dedup: items already pending
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
-	// Queue keys (non-blocking — MarkPending + enqueue)
-	c.resident.QueueKeys(keys, reason)
-
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys (non-blocking — MarkPending + enqueue) and collect dedup stats in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	c.flushMu.Lock()
 	c.flushRequestCount++
@@ -845,16 +837,6 @@ func (c *Cache[T, D]) MarkDirty(keys []int64, reason utils.EvictionReason) {
 	}
 	start := time.Now()
 
-	// Count dedup: items already pending
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
 	// Backpressure: if too many items pending, wait for writer to catch up.
 	// Do NOT call saver.Flush() here — it would block the compile thread.
 	// Just poll until pending drops below the limit.
@@ -866,10 +848,8 @@ func (c *Cache[T, D]) MarkDirty(keys []int64, reason utils.EvictionReason) {
 	}
 	backpressureDuration := time.Since(backpressureStart)
 
-	// Queue keys for persistence (non-blocking — QueueKeys + enqueue)
-	c.resident.QueueKeys(keys, reason)
-
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys for persistence (non-blocking — MarkPending + enqueue) in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	// Track metrics
 	c.flushMu.Lock()
@@ -993,20 +973,8 @@ func (c *Cache[T, D]) MarkDirtyAsync(keys []int64, reason utils.EvictionReason) 
 	start := time.Now()
 	c.persistLimitBypass.Store(true)
 
-	// Count dedup: items already pending
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
-	// Queue keys (non-blocking — MarkPending + enqueue)
-	c.resident.QueueKeys(keys, reason)
-
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys (non-blocking — MarkPending + enqueue) and collect dedup stats in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	c.flushMu.Lock()
 	c.flushRequestCount++
