@@ -3,6 +3,8 @@ package ssadb
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -14,9 +16,23 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const (
-	irCacheCapacity = 100000          // 10w
-	irCacheTTL      = 5 * time.Minute // 5 minute
+// irCacheCapacity is the per-program row cache size in entries. A rule scan
+// re-reads the same IrCode rows while it walks relations, and every miss is a
+// random index probe plus a heap fetch of a wide row (~1.2s per small batch on
+// a cold PostgreSQL store). Deployment can size it for the scanned program.
+var irCacheCapacity = ssaIRCacheCapacity()
+
+func ssaIRCacheCapacity() uint64 {
+	if raw := os.Getenv("YAK_SSA_IR_CACHE_ENTRIES"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return uint64(n)
+		}
+	}
+	return 100000
+}
+
+const ( // 10w
+	irCacheTTL = 5 * time.Minute // 5 minute
 
 	// ProgramCacheCapacity = 20 // 20 programs
 	ProgramCacheTTL = 10 * time.Minute // 30 minute
