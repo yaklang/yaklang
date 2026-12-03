@@ -1,7 +1,6 @@
 package dbcache
 
 import (
-	"container/list"
 	"reflect"
 	"runtime"
 	"sync"
@@ -25,9 +24,17 @@ type residentItem[K comparable, T any] struct {
 	persistSnapshotSet     bool
 	reason                 utils.EvictionReason
 
-	lruElem       *list.Element
+	lruPrev       *residentItem[K, T]
+	lruNext       *residentItem[K, T]
+	inLRU         bool
 	expiresAtNano atomic.Int64
 	referenced    atomic.Bool
+}
+
+type passiveVictim[K comparable, T any] struct {
+	key        K
+	value      T
+	generation uint64
 }
 
 type PersistRequest[K comparable] struct {
@@ -55,7 +62,9 @@ type residencyCacheCore[K comparable, T any] struct {
 	passiveTracking bool
 	ttl             time.Duration
 	maxEntries      int
-	lru             *list.List
+	lruHead         *residentItem[K, T]
+	lruTail         *residentItem[K, T]
+	lruLen          int
 
 	data map[K]*residentItem[K, T]
 
@@ -96,7 +105,6 @@ func NewResidencyCacheWithKey[K comparable, T any](
 		core.passiveTracking = true
 		core.ttl = ttl
 		core.maxEntries = maxEntries
-		core.lru = list.New()
 		return ret
 	}
 
@@ -402,14 +410,64 @@ func (c *residencyCacheCore[K, T]) hasEvictionTracking() bool {
 	return c != nil && (c.evictionCache != nil || c.passiveTracking)
 }
 
+func (c *residencyCacheCore[K, T]) lruPushFrontLocked(item *residentItem[K, T]) {
+	if item.inLRU {
+		c.lruMoveToFrontLocked(item)
+		return
+	}
+	item.lruPrev = nil
+	item.lruNext = c.lruHead
+	if c.lruHead != nil {
+		c.lruHead.lruPrev = item
+	} else {
+		c.lruTail = item
+	}
+	c.lruHead = item
+	item.inLRU = true
+	c.lruLen++
+}
+
+func (c *residencyCacheCore[K, T]) lruMoveToFrontLocked(item *residentItem[K, T]) {
+	if !item.inLRU || item == c.lruHead {
+		return
+	}
+	item.lruPrev.lruNext = item.lruNext
+	if item.lruNext != nil {
+		item.lruNext.lruPrev = item.lruPrev
+	} else {
+		c.lruTail = item.lruPrev
+	}
+	item.lruPrev = nil
+	item.lruNext = c.lruHead
+	c.lruHead.lruPrev = item
+	c.lruHead = item
+}
+
+func (c *residencyCacheCore[K, T]) lruRemoveLocked(item *residentItem[K, T]) {
+	if !item.inLRU {
+		return
+	}
+	if item.lruPrev != nil {
+		item.lruPrev.lruNext = item.lruNext
+	} else {
+		c.lruHead = item.lruNext
+	}
+	if item.lruNext != nil {
+		item.lruNext.lruPrev = item.lruPrev
+	} else {
+		c.lruTail = item.lruPrev
+	}
+	item.lruPrev = nil
+	item.lruNext = nil
+	item.inLRU = false
+	c.lruLen--
+}
+
 func (c *residencyCacheCore[K, T]) removePassiveElemLocked(item *residentItem[K, T]) {
 	if item == nil {
 		return
 	}
-	if item.lruElem != nil && c.lru != nil {
-		c.lru.Remove(item.lruElem)
-		item.lruElem = nil
-	}
+	c.lruRemoveLocked(item)
 	item.expiresAtNano.Store(0)
 	item.referenced.Store(false)
 }
@@ -429,6 +487,110 @@ func (c *residencyCacheCore[K, T]) untrackKey(key K) {
 		}
 		c.mu.Unlock()
 	}
+}
+
+// trackPassiveLocked updates the intrusive LRU and sweeps expired/over-capacity
+// candidates while c.mu is held. When skipEviction is nil, victims are deleted
+// immediately in the same lock; otherwise candidate snapshots are returned for
+// out-of-lock predicate evaluation via evictPassiveVictims.
+func (c *residencyCacheCore[K, T]) trackPassiveLocked(item *residentItem[K, T], effectiveTTL time.Duration, nowNano int64) []passiveVictim[K, T] {
+	c.lruPushFrontLocked(item)
+	item.referenced.Store(false)
+	if effectiveTTL > 0 {
+		item.expiresAtNano.Store(nowNano + int64(effectiveTTL))
+	} else {
+		item.expiresAtNano.Store(0)
+	}
+
+	var victims []passiveVictim[K, T]
+	if c.ttl > 0 {
+		for swept := 0; swept < 8 && c.lruLen > 0; swept++ {
+			cand := c.lruTail
+			if cand == nil || cand == item {
+				break
+			}
+			if cand.pending {
+				c.lruRemoveLocked(cand)
+				continue
+			}
+			exp := cand.expiresAtNano.Load()
+			if exp > 0 && nowNano > exp {
+				c.removePassiveElemLocked(cand)
+				if c.skipEviction == nil {
+					delete(c.data, cand.key)
+				} else {
+					victims = append(victims, passiveVictim[K, T]{
+						key:        cand.key,
+						value:      cand.memoryItem,
+						generation: cand.generation,
+					})
+				}
+				continue
+			}
+			break
+		}
+	}
+
+	if c.maxEntries > 0 {
+		steps := 0
+		maxSteps := c.lruLen*2 + 1
+		for c.lruLen > c.maxEntries && steps <= maxSteps {
+			steps++
+			cand := c.lruTail
+			if cand == nil || (cand == item && c.lruLen == 1) {
+				break
+			}
+			if cand.pending {
+				c.lruRemoveLocked(cand)
+				continue
+			}
+			if cand.referenced.Swap(false) && cand != item {
+				c.lruMoveToFrontLocked(cand)
+				if c.ttl > 0 {
+					cand.expiresAtNano.Store(nowNano + int64(c.ttl))
+				}
+				continue
+			}
+			c.removePassiveElemLocked(cand)
+			if c.skipEviction == nil {
+				delete(c.data, cand.key)
+			} else {
+				victims = append(victims, passiveVictim[K, T]{
+					key:        cand.key,
+					value:      cand.memoryItem,
+					generation: cand.generation,
+				})
+			}
+		}
+	}
+	return victims
+}
+
+func (c *residencyCacheCore[K, T]) evictPassiveVictims(victims []passiveVictim[K, T]) {
+	if len(victims) == 0 || c.IsSaveDisabled() {
+		return
+	}
+	// Evaluate skipEviction outside c.mu so caller predicates can inspect or
+	// re-enter the cache without deadlocking.
+	toDelete := victims[:0]
+	for _, v := range victims {
+		if !c.shouldSkipEviction(v.value) {
+			toDelete = append(toDelete, v)
+		}
+	}
+	if len(toDelete) == 0 {
+		return
+	}
+	c.mu.Lock()
+	if !c.IsSaveDisabled() {
+		for _, v := range toDelete {
+			if item, ok := c.data[v.key]; ok && !item.pending && item.generation == v.generation {
+				c.removePassiveElemLocked(item)
+				delete(c.data, v.key)
+			}
+		}
+	}
+	c.mu.Unlock()
 }
 
 func (c *residencyCacheCore[K, T]) trackKey(key K, customTTL time.Duration) {
@@ -451,13 +613,8 @@ func (c *residencyCacheCore[K, T]) trackKey(key K, customTTL time.Duration) {
 	if effectiveTTL <= 0 {
 		effectiveTTL = c.ttl
 	}
-	now := time.Now()
-	nowNano := now.UnixNano()
-	type victim struct {
-		key    K
-		reason utils.EvictionReason
-	}
-	var victims []victim
+	nowNano := time.Now().UnixNano()
+	var victims []passiveVictim[K, T]
 
 	c.mu.Lock()
 	if c.closed.Load() || c.IsSaveDisabled() {
@@ -469,90 +626,11 @@ func (c *residencyCacheCore[K, T]) trackKey(key K, customTTL time.Duration) {
 		c.mu.Unlock()
 		return
 	}
-	if c.lru == nil {
-		c.lru = list.New()
-	}
-	if item.lruElem != nil {
-		c.lru.MoveToFront(item.lruElem)
-	} else {
-		item.lruElem = c.lru.PushFront(key)
-	}
-	item.referenced.Store(false)
-	if effectiveTTL > 0 {
-		item.expiresAtNano.Store(now.Add(effectiveTTL).UnixNano())
-	} else {
-		item.expiresAtNano.Store(0)
-	}
-
-	if c.ttl > 0 {
-		for swept := 0; swept < 8 && c.lru.Len() > 0; swept++ {
-			back := c.lru.Back()
-			if back == nil {
-				break
-			}
-			candKey := back.Value.(K)
-			if candKey == key {
-				break
-			}
-			candItem, exists := c.data[candKey]
-			if !exists || candItem.pending {
-				c.lru.Remove(back)
-				if exists {
-					candItem.lruElem = nil
-				}
-				continue
-			}
-			exp := candItem.expiresAtNano.Load()
-			if exp > 0 && nowNano > exp {
-				c.lru.Remove(back)
-				candItem.lruElem = nil
-				candItem.expiresAtNano.Store(0)
-				candItem.referenced.Store(false)
-				victims = append(victims, victim{key: candKey, reason: utils.EvictionReasonExpired})
-				continue
-			}
-			break
-		}
-	}
-
-	if c.maxEntries > 0 {
-		steps := 0
-		maxSteps := c.lru.Len()*2 + 1
-		for c.lru.Len() > c.maxEntries && steps <= maxSteps {
-			steps++
-			back := c.lru.Back()
-			if back == nil {
-				break
-			}
-			candKey := back.Value.(K)
-			if candKey == key && c.lru.Len() == 1 {
-				break
-			}
-			candItem, exists := c.data[candKey]
-			if !exists || candItem.pending {
-				c.lru.Remove(back)
-				if exists {
-					candItem.lruElem = nil
-				}
-				continue
-			}
-			if candItem.referenced.Swap(false) && candKey != key {
-				c.lru.MoveToFront(back)
-				if c.ttl > 0 {
-					candItem.expiresAtNano.Store(now.Add(c.ttl).UnixNano())
-				}
-				continue
-			}
-			c.lru.Remove(back)
-			candItem.lruElem = nil
-			candItem.expiresAtNano.Store(0)
-			victims = append(victims, victim{key: candKey, reason: utils.EvictionReasonCapacityReached})
-		}
-	}
+	victims = c.trackPassiveLocked(item, effectiveTTL, nowNano)
 	c.mu.Unlock()
 
-	for _, v := range victims {
-		c.handleEviction(v.key, v.reason)
+	if len(victims) > 0 {
+		c.evictPassiveVictims(victims)
 	}
 }
 
@@ -569,14 +647,54 @@ func (c *residencyCacheCore[K, T]) Set(key K, memValue T) {
 		return
 	}
 	closed := c.closed.Load()
+	if c.passiveTracking && !closed && !c.IsSaveDisabled() {
+		// Evaluate caller predicate before taking c.mu so Set + passive LRU
+		// tracking completes in a single exclusive lock acquisition.
+		skip := c.shouldSkipEviction(memValue)
+		nowNano := time.Now().UnixNano()
+		var victims []passiveVictim[K, T]
+		var zero T
 
+		c.mu.Lock()
+		item, ok := c.data[key]
+		if ok {
+			item.memoryItem = memValue
+			item.pending = false
+			item.persisting = false
+			item.updatedWhilePersisting = false
+			item.persistSnapshot = zero
+			item.persistSnapshotSet = false
+			item.generation++
+		} else {
+			item = &residentItem[K, T]{
+				key:        key,
+				memoryItem: memValue,
+			}
+			c.data[key] = item
+		}
+		if !c.closed.Load() && !c.IsSaveDisabled() {
+			if skip {
+				c.removePassiveElemLocked(item)
+			} else {
+				victims = c.trackPassiveLocked(item, c.ttl, nowNano)
+			}
+		}
+		c.mu.Unlock()
+
+		if len(victims) > 0 {
+			c.evictPassiveVictims(victims)
+		}
+		return
+	}
+
+	var zero T
 	c.mu.Lock()
 	if item, ok := c.data[key]; ok {
 		item.memoryItem = memValue
 		item.pending = false
 		item.persisting = false
 		item.updatedWhilePersisting = false
-		item.persistSnapshot = *new(T)
+		item.persistSnapshot = zero
 		item.persistSnapshotSet = false
 		item.generation++
 	} else {
@@ -620,18 +738,20 @@ func (c *residencyCacheCore[K, T]) GetResident(key K) (T, bool) {
 			c.mu.Lock()
 			item2, exists2 := c.data[key]
 			if exists2 && item2.pending && !item2.persisting && item2.reason == utils.EvictionReasonExpired {
+				var zero T
 				item2.pending = false
 				item2.updatedWhilePersisting = false
-				item2.persistSnapshot = *new(T)
+				item2.persistSnapshot = zero
 				item2.persistSnapshotSet = false
 			}
 			if exists2 {
-				c.mu.Unlock()
 				value := item2.memoryItem
+				c.mu.Unlock()
 				return value, true
 			}
 			c.mu.Unlock()
-			return *new(T), false
+			var zero T
+			return zero, false
 		}
 		if c.passiveTracking && !c.IsSaveDisabled() && !item.pending {
 			nowNano := time.Now().UnixNano()
@@ -641,12 +761,15 @@ func (c *residencyCacheCore[K, T]) GetResident(key K) (T, bool) {
 				c.mu.RUnlock()
 				if !c.shouldSkipEviction(value) {
 					c.handleEviction(key, utils.EvictionReasonExpired)
-					return *new(T), false
+					var zero T
+					return zero, false
 				}
 				c.untrackKey(key)
 				return value, true
 			}
-			item.referenced.Store(true)
+			if !item.referenced.Load() {
+				item.referenced.Store(true)
+			}
 			if c.ttl > 0 && exp > 0 && exp-nowNano < int64(c.ttl)/2 {
 				item.expiresAtNano.Store(nowNano + int64(c.ttl))
 			}
@@ -654,8 +777,8 @@ func (c *residencyCacheCore[K, T]) GetResident(key K) (T, bool) {
 			c.mu.RUnlock()
 			return value, true
 		}
-		c.mu.RUnlock()
 		value := item.memoryItem
+		c.mu.RUnlock()
 		if c.evictionCache != nil && !c.IsSaveDisabled() && !c.shouldSkipEviction(value) {
 			if _, tracked := c.evictionCache.Get(key); !tracked {
 				c.evictionCache.Set(key, struct{}{})
@@ -664,7 +787,8 @@ func (c *residencyCacheCore[K, T]) GetResident(key K) (T, bool) {
 		return value, true
 	}
 	c.mu.RUnlock()
-	return *new(T), false
+	var zero T
+	return zero, false
 }
 
 // PeekResident reads a resident value without cancelling a queued save and
@@ -678,7 +802,8 @@ func (c *residencyCacheCore[K, T]) PeekResident(key K) (T, bool) {
 	item, exists := c.data[key]
 	if !exists {
 		c.mu.RUnlock()
-		return *new(T), false
+		var zero T
+		return zero, false
 	}
 	value := item.memoryItem
 	c.mu.RUnlock()
@@ -707,8 +832,10 @@ func (c *residencyCacheCore[K, T]) Get(key K) (T, bool) {
 			nowNano := time.Now().UnixNano()
 			exp := item.expiresAtNano.Load()
 			if exp <= 0 || nowNano <= exp {
-				item.referenced.Store(true)
-				if c.ttl > 0 && exp > 0 {
+				if !item.referenced.Load() {
+					item.referenced.Store(true)
+				}
+				if c.ttl > 0 && exp > 0 && exp-nowNano < int64(c.ttl)/2 {
 					item.expiresAtNano.Store(nowNano + int64(c.ttl))
 				}
 				c.mu.RUnlock()
@@ -841,16 +968,76 @@ func (c *residencyCacheCore[K, T]) shouldSkipEviction(value T) bool {
 	return c.skipEviction(value)
 }
 
+// finishPersistBatchSuccess settles a chunk of successful persistence results
+// under a single exclusive lock acquisition and a single atomic update to
+// pendingCount/persistWG, cutting write-lock churn on large save batches.
+func (c *residencyCacheCore[K, T]) finishPersistBatchSuccess(reqs []PersistRequest[K]) {
+	if c == nil || len(reqs) == 0 {
+		return
+	}
+	const finishChunkSize = 256
+	var zero T
+	var retries []PersistRequest[K]
+
+	for start := 0; start < len(reqs); start += finishChunkSize {
+		end := start + finishChunkSize
+		if end > len(reqs) {
+			end = len(reqs)
+		}
+		chunk := reqs[start:end]
+		retries = retries[:0]
+
+		c.mu.Lock()
+		for _, req := range chunk {
+			item, ok := c.data[req.Key]
+			if !ok || !item.pending || item.generation != req.Generation {
+				continue
+			}
+			item.persisting = false
+			if item.updatedWhilePersisting {
+				item.updatedWhilePersisting = false
+				item.persistSnapshot = zero
+				item.persistSnapshotSet = false
+				item.generation++
+				retries = append(retries, PersistRequest[K]{
+					Key:        req.Key,
+					Generation: item.generation,
+					Reason:     item.reason,
+				})
+			} else {
+				c.removePassiveElemLocked(item)
+				delete(c.data, req.Key)
+			}
+		}
+		if len(retries) > 0 {
+			c.persistWG.Add(len(retries))
+			c.pendingCount.Add(int64(len(retries)))
+		}
+		c.mu.Unlock()
+
+		c.pendingCount.Add(-int64(len(chunk)))
+		c.persistWG.Add(-len(chunk))
+
+		for _, retry := range retries {
+			if c.enqueuePersist == nil {
+				c.FinishPersist(retry.Key, retry.Generation, true)
+			} else if !c.enqueuePersist(retry.Key, retry.Generation, retry.Reason) {
+				c.RejectPersist(retry.Key, retry.Generation)
+			}
+		}
+	}
+}
+
 func (c *residencyCacheCore[K, T]) QueueAll(reason utils.EvictionReason) {
 	if c == nil {
 		return
 	}
 	tasks := c.MarkPending(nil, reason)
+	if c.enqueuePersist == nil {
+		c.finishPersistBatchSuccess(tasks)
+		return
+	}
 	for _, task := range tasks {
-		if c.enqueuePersist == nil {
-			c.FinishPersist(task.Key, task.Generation, true)
-			continue
-		}
 		if !c.enqueuePersist(task.Key, task.Generation, task.Reason) {
 			c.RejectPersist(task.Key, task.Generation)
 		}
@@ -858,19 +1045,24 @@ func (c *residencyCacheCore[K, T]) QueueAll(reason utils.EvictionReason) {
 }
 
 func (c *residencyCacheCore[K, T]) QueueKeys(keys []K, reason utils.EvictionReason) {
+	_, _ = c.queueKeysWithStats(keys, reason)
+}
+
+func (c *residencyCacheCore[K, T]) queueKeysWithStats(keys []K, reason utils.EvictionReason) (queued int64, dedupSkipped int64) {
 	if c == nil || len(keys) == 0 {
-		return
+		return 0, 0
 	}
-	tasks := c.MarkPending(keys, reason)
+	tasks, skipped := c.markPendingWithStats(keys, reason)
+	if c.enqueuePersist == nil {
+		c.finishPersistBatchSuccess(tasks)
+		return int64(len(tasks)), skipped
+	}
 	for _, task := range tasks {
-		if c.enqueuePersist == nil {
-			c.FinishPersist(task.Key, task.Generation, true)
-			continue
-		}
 		if !c.enqueuePersist(task.Key, task.Generation, task.Reason) {
 			c.RejectPersist(task.Key, task.Generation)
 		}
 	}
+	return int64(len(tasks)), skipped
 }
 
 func (c *residencyCacheCore[K, T]) CoolDownKeys(keys []K, ttl time.Duration) {
@@ -946,26 +1138,41 @@ func (c *residencyCacheCore[K, T]) MarkAllPending(reason utils.EvictionReason) [
 }
 
 func (c *residencyCacheCore[K, T]) MarkPending(keys []K, reason utils.EvictionReason) []PersistRequest[K] {
+	tasks, _ := c.markPendingWithStats(keys, reason)
+	return tasks
+}
+
+func (c *residencyCacheCore[K, T]) markPendingWithStats(keys []K, reason utils.EvictionReason) ([]PersistRequest[K], int64) {
 	if c == nil {
-		return nil
+		return nil, 0
 	}
 	if len(keys) == 0 {
-		// Snapshot the keys under a read lock. The old implementation held
-		// the exclusive lock while walking the whole map, so draining a
-		// 100K+ entry cache blocked every resident read for the duration of
-		// the walk. Mark in bounded chunks after releasing the snapshot.
+		// Snapshot keys under a shared read lock. Skip already-pending items
+		// only when any item is pending to avoid chasing item pointers on the
+		// common all-clean flush path.
 		c.mu.RLock()
 		keys = make([]K, 0, len(c.data))
-		for key := range c.data {
-			keys = append(keys, key)
+		if c.pendingCount.Load() > 0 {
+			for key, item := range c.data {
+				if item.pending {
+					continue
+				}
+				keys = append(keys, key)
+			}
+		} else {
+			for key := range c.data {
+				keys = append(keys, key)
+			}
 		}
 		c.mu.RUnlock()
 	}
 	if len(keys) == 0 {
-		return nil
+		return nil, 0
 	}
 
 	tasks := make([]PersistRequest[K], 0, len(keys))
+	var dedupSkipped int64
+	var zero T
 	const markChunkSize = 1024
 	for start := 0; start < len(keys); start += markChunkSize {
 		end := start + markChunkSize
@@ -973,25 +1180,33 @@ func (c *residencyCacheCore[K, T]) MarkPending(keys []K, reason utils.EvictionRe
 			end = len(keys)
 		}
 		c.mu.Lock()
+		added := 0
 		for _, key := range keys[start:end] {
 			item, ok := c.data[key]
-			if !ok || item.pending {
+			if !ok {
+				continue
+			}
+			if item.pending {
+				dedupSkipped++
 				continue
 			}
 			item.pending = true
 			item.persisting = false
 			item.updatedWhilePersisting = false
-			item.persistSnapshot = *new(T)
+			item.persistSnapshot = zero
 			item.persistSnapshotSet = false
 			item.generation++
 			item.reason = reason
 			tasks = append(tasks, PersistRequest[K]{Key: key, Generation: item.generation, Reason: reason})
-			c.persistWG.Add(1)
-			c.pendingCount.Add(1)
+			added++
+		}
+		if added > 0 {
+			c.persistWG.Add(added)
+			c.pendingCount.Add(int64(added))
 		}
 		c.mu.Unlock()
 	}
-	return tasks
+	return tasks, dedupSkipped
 }
 
 func (c *residencyCacheCore[K, T]) Wait() {
@@ -1240,9 +1455,9 @@ func (c *residencyCacheCore[K, T]) CloseWithoutSave() {
 
 	c.mu.Lock()
 	c.data = make(map[K]*residentItem[K, T])
-	if c.lru != nil {
-		c.lru.Init()
-	}
+	c.lruHead = nil
+	c.lruTail = nil
+	c.lruLen = 0
 	c.mu.Unlock()
 
 	if c.evictionCache != nil {
@@ -1319,17 +1534,18 @@ func (c *residencyCacheCore[K, T]) handleEviction(key K, reason utils.EvictionRe
 	if c == nil || !c.hasEvictionTracking() || c.IsSaveDisabled() {
 		return
 	}
+	var zero T
 	for {
-		c.mu.Lock()
+		c.mu.RLock()
 		item, ok := c.data[key]
 		if !ok {
-			c.mu.Unlock()
+			c.mu.RUnlock()
 			return
 		}
 		value := item.memoryItem
 		generation := item.generation
 		pending := item.pending
-		c.mu.Unlock()
+		c.mu.RUnlock()
 
 		// Re-read after the predicate. Set increments generation, so a
 		// concurrent replacement is not judged by the value we just saw.
@@ -1337,11 +1553,16 @@ func (c *residencyCacheCore[K, T]) handleEviction(key K, reason utils.EvictionRe
 			c.mu.Lock()
 			item, ok = c.data[key]
 			stale := !ok || item.generation != generation
+			if !stale && c.passiveTracking {
+				c.removePassiveElemLocked(item)
+			}
 			c.mu.Unlock()
 			if stale {
 				continue
 			}
-			c.untrackKey(key)
+			if c.evictionCache != nil {
+				c.evictionCache.Delete(key)
+			}
 			return
 		}
 		if pending {
@@ -1357,10 +1578,16 @@ func (c *residencyCacheCore[K, T]) handleEviction(key K, reason utils.EvictionRe
 			}
 			continue
 		}
+		if c.enqueuePersist == nil {
+			c.removePassiveElemLocked(item)
+			delete(c.data, key)
+			c.mu.Unlock()
+			return
+		}
 		item.pending = true
 		item.persisting = false
 		item.updatedWhilePersisting = false
-		item.persistSnapshot = *new(T)
+		item.persistSnapshot = zero
 		item.persistSnapshotSet = false
 		item.generation++
 		item.reason = reason
@@ -1369,10 +1596,6 @@ func (c *residencyCacheCore[K, T]) handleEviction(key K, reason utils.EvictionRe
 		c.pendingCount.Add(1)
 		c.mu.Unlock()
 
-		if c.enqueuePersist == nil {
-			c.FinishPersist(key, generation, true)
-			return
-		}
 		if !c.enqueuePersist(key, generation, reason) {
 			c.RejectPersist(key, generation)
 		}
