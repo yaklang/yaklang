@@ -62,8 +62,8 @@
   {
     "rule_id": "f1e8d3b7-4c9a-4f2e-8b1d-6a5c9e2f7b4d",
     "rule_name": "数据流：检测C语言文件上传漏洞",
-    "hash": "1349dee20701f864c0096161a2a3b77e41d252807dc9cfad9b0c0d6b9f61b77a",
-    "version": "20261203.0001"
+    "hash": "5597794e4538c22c6d2aa5da2be4ede0337c27b80f9d657da20541e78bde35fe",
+    "version": "20261203.0003"
   },
   {
     "rule_id": "c5d0e3f6-7a8b-4c9d-0e1f-2a3b4c5d6e7f",
@@ -422,8 +422,8 @@
   {
     "rule_id": "d7fce78d-900a-4e9f-b793-72eb86bf6df7",
     "rule_name": "结构匹配：检测Golang文件权限配置过宽（OpenFile）",
-    "hash": "bf311e8c91535f2fb77eded5ef6fb4c5df548bb4c38fe149148c8d848e80fd32",
-    "version": "20261109.0001"
+    "hash": "0b451e2f7975f582442c55a9d825ee84b4dcd6d1af173a964dee703d5c14bc4b",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "1bec797b-053e-4774-a36e-b4241402895e",
@@ -1760,8 +1760,8 @@
   {
     "rule_id": "43d98bb1-1f90-4582-9a43-8570852c2d5b",
     "rule_name": "数据流：检测PHP代码执行漏洞",
-    "hash": "dc156ae3c5cb86d1a8ec79e3561e1701a758b4c31578d4d50721335ced86fab4",
-    "version": "20261203.0001"
+    "hash": "2e0ade978e4697cfb00e26e5e90c379c5248441c99308e11c5e1e959fe938bb7",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "d54faf3f-f4a3-4d19-a882-c29abf9b7901",
@@ -1880,8 +1880,8 @@
   {
     "rule_id": "82dbb9b5-3a2c-40cc-96e2-9e5527fdd59c",
     "rule_name": "结构匹配：检测Python标准库XML解析XXE漏洞",
-    "hash": "b7fc769d6cfbb75dc9322ca54efd9db7ec2a8cdf6b2edfb655beeea819c4d0de",
-    "version": "20261109.0001"
+    "hash": "ebe4de5c8f7423166c679966bb7e54d910e1f7987959a9d6da0d24b659acc334",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "python-cmd-injection-user-input",
@@ -2042,14 +2042,14 @@
   {
     "rule_id": "source-config-hooks-stop-missing-active-check-generic",
     "rule_name": "检测到 Hooks 配置缺少停止活动检查",
-    "hash": "3cce7920ac2989b41b7daf5825bdee69964d8cc1c703010311e2935c37464241",
-    "version": "20261112.0001"
+    "hash": "47da1148c0d23ebbee18e4ffd53e37a9b03742d2371aad684c8381d2fc4ecc3a",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-config-hooks-unconditional-allow-generic",
     "rule_name": "检测到 Hooks 配置无条件放行",
-    "hash": "62023cadc9c19e4a23867808d37b7af378506cf3fe15b0292898ef726537e233",
-    "version": "20261112.0001"
+    "hash": "d9c11b96ad7c902ffd7e1c20a9039a92b46951c0c0654e8d49bc0dbb113b9c9c",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-config-hooks-wget-pipe-bash-generic",
@@ -2102,8 +2102,8 @@
   {
     "rule_id": "source-config-spring-datasource-password",
     "rule_name": "检测配置中的 Spring 数据源密码",
-    "hash": "398408449f1c6335a5148dea7bdd467a364d58887ecb57ee4daabbd8ad6175f8",
-    "version": "20261110.0001"
+    "hash": "439779f77bea79accb1b37a67f1f19283374b4f223176d1e846b085dd252b331",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-gha-workflow-env-secret",
@@ -2114,8 +2114,8 @@
   {
     "rule_id": "source-localhost-base-url",
     "rule_name": "检测到 baseURL 配置为 localhost",
-    "hash": "866b280cd08239f52d90231bb934e7ed30167a36383912002a7e76553159e35c",
-    "version": "20261109.0001"
+    "hash": "ba7eed1573c747b4750866419e3e19f6c5291046454079deb454956183aeb095",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "source-detect-insecure-websocket",
@@ -2888,8 +2888,8 @@
   {
     "rule_id": "source-secrets-pulumi-api-token",
     "rule_name": "检测到 Pulumi API 令牌",
-    "hash": "dc739b6845238badab6354ec4b3f3432e51ab702cd57dde766ad51e72b743da2",
-    "version": "20261112.0001"
+    "hash": "3c883f427b19d4e195210da0233df8337f0979b98c0f53f44c23eeaa0f7f23a7",
+    "version": "20261203.0004"
   },
   {
     "rule_id": "source-secrets-pypi-upload-token",
@@ -3032,8 +3032,8 @@
   {
     "rule_id": "source-best-practice-javascript-debugger",
     "rule_name": "源码匹配：检测到 JavaScript 调试器残留",
-    "hash": "265311edf4c3e13f8184127890752d6ed0114d96134991e756f7af0bef484529",
-    "version": "20261109.0002"
+    "hash": "21bb0e4279b2395d9a713463ae2ec25c0dc3d06f59349002b370ab5d63e892be",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-best-practice-moment-deprecated",
@@ -3098,8 +3098,8 @@
   {
     "rule_id": "source-config-visualforce-page-api-version",
     "rule_name": "检测到 Visualforce API 版本低于 55",
-    "hash": "9fc9685a33d4b822d9b64051bfc8a2fd5db706256a26bac7573163f41f2fdb80",
-    "version": "20261109.0001"
+    "hash": "002ca0774366739b4f25bd739fd0e4ba3faf0e49244179ded942991de0f493b9",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-insecure-api-apex-insecure-http-request",
@@ -3392,14 +3392,14 @@
   {
     "rule_id": "source-portability-prefer-read-in-binary-mode",
     "rule_name": "源码匹配：检测到未使用二进制模式读取",
-    "hash": "43adf7b2a12c6a10711e9ce9144ded6e1142a15cca6360730b801d494cf2aef6",
-    "version": "20261109.0001"
+    "hash": "781b5aece2dd3d07adbf51a978dff93f880b1499b82d357d1a845c1837cca458",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-portability-prefer-write-in-binary-mode",
     "rule_name": "源码匹配：检测到未使用二进制模式写入",
-    "hash": "3f4134f1ad7ef4b96f4b2de3623e23bae9e22005a7755fee5a892374d6913e24",
-    "version": "20261109.0001"
+    "hash": "0a437414c3dd71a4820c2bdd4ccc0a6cb0c11b6364a3f8daf47effaa03319273",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-secrets-huggingface-access-token",
@@ -3908,20 +3908,20 @@
   {
     "rule_id": "source-csharp-webconfig-debug",
     "rule_name": "源码匹配：检测 C# web.config debug",
-    "hash": "084e7a33c8d543160a661f8635461c8def794fe7d8a570b8ac4168a2d513753f",
-    "version": "20261109.0001"
+    "hash": "ff48598d261a1509c675a1eaff687194812a27f4a3c624744d7c17a4d85c1c8c",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "source-go-cookie-httponly-false",
     "rule_name": "源码匹配：检测 Go Cookie HttpOnly 关闭",
-    "hash": "74e2384f825d61cdc0f70c9b5640e05c8323ae93bb27bc5b9980c9dce9078902",
-    "version": "20261109.0001"
+    "hash": "03cbf8f38f5d3b46fd8c131df8168304ab561e9db39efacea7a9e85ea4bf56b1",
+    "version": "20261203.0001"
   },
   {
     "rule_id": "source-go-file-mode-0777",
     "rule_name": "源码匹配：检测 Go 文件权限 0777",
-    "hash": "23c0637e9812e4cffdf2ec7cf2c96aa77c5a61b21b7ca209beddd6535bb4d829",
-    "version": "20261109.0001"
+    "hash": "53fc0e211642784cecfc73d1d1ecb3cf8bc8e711f919178d6256ffed7c5ef6a3",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-go-gob-decode",
@@ -4058,8 +4058,8 @@
   {
     "rule_id": "source-java-posix-world-writable",
     "rule_name": "源码匹配：检测 Java 全局可写权限",
-    "hash": "9eba23aca6bc4437b81d716ae389793356e1a71a6e0da17ec34129e09e97d586",
-    "version": "20261109.0001"
+    "hash": "0fe659ff1863450df2b0abf830d97383e3b98299aa075ec624ee9630f43ae53b",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-java-rc4-cipher",
@@ -4304,8 +4304,8 @@
   {
     "rule_id": "source-python-flask-debug",
     "rule_name": "源码匹配：检测 Python Flask debug=True",
-    "hash": "8ac5739a5eac528d39fc6b8519068f3d5806154e690e025ff23e0d5733084382",
-    "version": "20261109.0001"
+    "hash": "3078a4e2d57105c0b97152335feac4b966fae3e771085d35df900fea67539a0d",
+    "version": "20261203.0002"
   },
   {
     "rule_id": "source-python-ftplib",
