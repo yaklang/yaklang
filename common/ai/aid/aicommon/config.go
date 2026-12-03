@@ -388,9 +388,11 @@ type Config struct {
 	IntervalReviewDuration            time.Duration // Duration between reviews (default 60s)
 	ToolCallIntervalReviewExtraPrompt string        // Extra prompt injected into tool-call interval review
 	syntaxFlowRulesMu                 sync.RWMutex
-	// DisableBuiltinSyntaxFlowRules is the master command-security switch.
-	// When true, neither built-in nor custom rules run. When false, all built-in
-	// rules run and custom rows participate only when individually enabled.
+	// DisableCommandSecurityRules is the master command-security switch. When
+	// true, neither built-in nor custom rules run.
+	DisableCommandSecurityRules bool
+	// DisableBuiltinSyntaxFlowRules disables only the built-in Bash SyntaxFlow
+	// rules. User-authored rows still run unless the master switch is set.
 	DisableBuiltinSyntaxFlowRules bool
 	ToolComposeConcurrency        int // Legacy shared concurrency option, still used by fast-context grep (default 2)
 	PlanExecTaskConcurrency       int // Max concurrent executable tasks per PE DAG stage (default 1)
@@ -889,7 +891,6 @@ func newConfig(ctx context.Context) *Config {
 		GoalMinIterations:                  DefaultGoalMinIterations,
 		MaxSubAgents:                       DefaultMaxSubAgentConcurrency,
 		GenerateReport:                     true,
-		DisableBuiltinSyntaxFlowRules:      true,
 		EnableFunctionCallMode:             true,  // 默认开启原生 functioncall 模式
 		DisallowMCPServers:                 false, // 默认启用 MCP Servers
 		MemoryTriageId:                     "default",
@@ -1970,7 +1971,30 @@ func (c *Config) IsToolUseDisabled() bool {
 	return c.DisableToolUse
 }
 
-// GetDisableBuiltinSyntaxFlowRules reads the current switch while a session hotpatch may update it.
+// GetDisableCommandSecurityRules reads the master switch while a session
+// hotpatch may update it.
+func (c *Config) GetDisableCommandSecurityRules() bool {
+	if c == nil {
+		return true
+	}
+	c.syntaxFlowRulesMu.RLock()
+	defer c.syntaxFlowRulesMu.RUnlock()
+	return c.DisableCommandSecurityRules
+}
+
+// WithDisableCommandSecurityRules is the master command-security switch.
+// Disabling it skips both built-in and custom Bash rules.
+func WithDisableCommandSecurityRules(disable bool) ConfigOption {
+	return func(c *Config) error {
+		c.syntaxFlowRulesMu.Lock()
+		c.DisableCommandSecurityRules = disable
+		c.syntaxFlowRulesMu.Unlock()
+		return nil
+	}
+}
+
+// GetDisableBuiltinSyntaxFlowRules reads the built-in-only switch while a
+// session hotpatch may update it.
 func (c *Config) GetDisableBuiltinSyntaxFlowRules() bool {
 	if c == nil {
 		return true
@@ -1980,8 +2004,8 @@ func (c *Config) GetDisableBuiltinSyntaxFlowRules() bool {
 	return c.DisableBuiltinSyntaxFlowRules
 }
 
-// WithDisableBuiltinSyntaxFlowRules is the master command-security switch.
-// Disabling it skips built-in and custom Bash rules for this session.
+// WithDisableBuiltinSyntaxFlowRules disables only the built-in Bash SyntaxFlow
+// rule source; user-authored rules still run.
 func WithDisableBuiltinSyntaxFlowRules(disable bool) ConfigOption {
 	return func(c *Config) error {
 		c.syntaxFlowRulesMu.Lock()
@@ -4599,6 +4623,7 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	if i.AIWorkSpaceID > 0 {
 		opts = append(opts, WithAIWorkSpaceID(i.AIWorkSpaceID))
 	}
+	opts = append(opts, WithDisableCommandSecurityRules(i.GetDisableCommandSecurityRules()))
 	opts = append(opts, WithDisableBuiltinSyntaxFlowRules(i.GetDisableBuiltinSyntaxFlowRules()))
 
 	// Keep the policy with the shared manager: NewConfig applies this flag

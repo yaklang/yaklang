@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -105,7 +107,7 @@ func TestHotPatchConfig(t *testing.T) {
 		IsConfigHotpatch: true,
 		HotpatchType:     HotPatchType_SyntaxFlowRules,
 		Params: &ypb.AIStartParams{
-			DisableBuiltinSyntaxFlowRules: true,
+			DisableBuiltinSyntaxFlowRules: proto.Bool(true),
 		},
 	}, 1)
 	require.True(t, c.DisableBuiltinSyntaxFlowRules)
@@ -114,7 +116,7 @@ func TestHotPatchConfig(t *testing.T) {
 		IsConfigHotpatch: true,
 		HotpatchType:     HotPatchType_SyntaxFlowRules,
 		Params: &ypb.AIStartParams{
-			DisableBuiltinSyntaxFlowRules: false,
+			DisableBuiltinSyntaxFlowRules: proto.Bool(false),
 		},
 	}, 1)
 	require.False(t, c.DisableBuiltinSyntaxFlowRules)
@@ -804,9 +806,10 @@ func TestGoalTimePatch_MergeDoesNotPersistRuntimeCommand(t *testing.T) {
 	require.Same(t, base, next)
 }
 
-func TestNewConfigSyntaxFlowRulesDefaultOff(t *testing.T) {
+func TestNewConfigSyntaxFlowRulesDefaultOn(t *testing.T) {
 	c := NewTestConfig(context.Background())
-	require.True(t, c.DisableBuiltinSyntaxFlowRules)
+	require.False(t, c.DisableBuiltinSyntaxFlowRules)
+	require.False(t, c.DisableCommandSecurityRules)
 }
 
 func TestHotPatch_SyntaxFlowRulesSessionParams(t *testing.T) {
@@ -815,11 +818,11 @@ func TestHotPatch_SyntaxFlowRulesSessionParams(t *testing.T) {
 		IsConfigHotpatch: true,
 		HotpatchType:     HotPatchType_SyntaxFlowRules,
 		Params: &ypb.AIStartParams{
-			DisableBuiltinSyntaxFlowRules: true,
+			DisableBuiltinSyntaxFlowRules: proto.Bool(true),
 		},
 	})
 	require.True(t, changed)
-	require.True(t, next.DisableBuiltinSyntaxFlowRules)
+	require.True(t, next.GetDisableBuiltinSyntaxFlowRules())
 }
 
 func TestHotPatch_ExecutionStrategy_NeverEndingDeadline(t *testing.T) {

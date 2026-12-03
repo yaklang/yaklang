@@ -98,6 +98,7 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		effectiveVerdict := *ruleVerdict
 		effectiveVerdict.Action = securityAction
 		securityVerdict = &effectiveVerdict
+		recordCommandRuleHit(t.config, tool.Name, utils.InterfaceToString(invokeParams["command"]), *ruleVerdict, securityAction)
 		switch securityAction {
 		case schema.SFR_ACTION_DENY:
 			denied := &SecurityRuleDeniedError{

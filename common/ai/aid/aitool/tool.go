@@ -61,9 +61,15 @@ type ToolRuntimeConfig struct {
 		TrackBrowserSession(id string)
 		UntrackBrowserSession(id string)
 	}
-	// DisableBuiltinSyntaxFlowRules is the master command-security switch for
+	// DisableCommandSecurityRules is the master command-security switch for
 	// this invocation. When true the bash tool callback skips all guards.
+	DisableCommandSecurityRules bool
+	// DisableBuiltinSyntaxFlowRules disables only the built-in rule source.
 	DisableBuiltinSyntaxFlowRules bool
+	// GatedCommand is the bash command the ReAct rule gate already evaluated.
+	// The bash tool reuses that evaluation only when the final command matches;
+	// a command edited during review is evaluated again.
+	GatedCommand string
 }
 
 // NoRuntimeInvokeCallback 定义工具调用回调函数的签名

@@ -11,26 +11,28 @@ import (
 )
 
 // securityRuleGate hooks only the bash tool and returns ask/warn/deny verdicts.
-func securityRuleGate(ctx context.Context, toolName string, params aitool.InvokeParams) *aicommon.BashRuleVerdict {
-	if !strings.EqualFold(strings.TrimSpace(toolName), "bash") {
+// The master switch removes the gate entirely; the built-in switch only
+// removes the built-in rule source, leaving user-authored rules active.
+func securityRuleGate(cfg *aicommon.Config) aicommon.ToolCallRuleGate {
+	if cfg.GetDisableCommandSecurityRules() {
 		return nil
 	}
-	command := utils.InterfaceToString(params["command"])
-	if strings.TrimSpace(command) == "" {
-		return nil
-	}
+	return func(ctx context.Context, toolName string, params aitool.InvokeParams) *aicommon.BashRuleVerdict {
+		if !strings.EqualFold(strings.TrimSpace(toolName), "bash") {
+			return nil
+		}
+		command := utils.InterfaceToString(params["command"])
+		if strings.TrimSpace(command) == "" {
+			return nil
+		}
 
-	check := aicommon.CheckBashCommand(ctx, command)
-	if check.Action == schema.SFR_ACTION_ALLOW {
-		return nil
+		check := aicommon.CheckBashCommand(
+			ctx, command,
+			aicommon.WithCheckBuiltinRules(!cfg.GetDisableBuiltinSyntaxFlowRules()),
+		)
+		if check.Action == schema.SFR_ACTION_ALLOW {
+			return nil
+		}
+		return &check
 	}
-	return &check
-}
-
-// toolCallRuleGate hooks only the bash/shell tool and honors the master switch.
-func toolCallRuleGate(cfg *aicommon.Config) aicommon.ToolCallRuleGate {
-	if cfg.GetDisableBuiltinSyntaxFlowRules() {
-		return nil
-	}
-	return securityRuleGate
 }
