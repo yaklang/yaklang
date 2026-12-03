@@ -37,8 +37,10 @@ func (b *FunctionBuilder) WithExternBuildValueHandler(m map[string]func(b *Funct
 }
 
 // InitDefaultExterns installs language-builtin extern tables once during
-// InitHandler (before parallel file/unit prehandling starts). User-provided
-// entries on prog take precedence over defaults.
+// InitHandler (before parallel file/unit prehandling starts), matching
+// WithExternValue / WithExternSideEffect / WithExternBuildValueHandler
+// replacement semantics without mutating Program fields from concurrent
+// BuildFromAST workers.
 func (b *FunctionBuilder) InitDefaultExterns(
 	values map[string]any,
 	sideEffects map[string][]uint,
@@ -52,46 +54,13 @@ func (b *FunctionBuilder) InitDefaultExterns(
 		return
 	}
 	if len(values) > 0 {
-		if len(prog.ExternInstance) == 0 {
-			prog.ExternInstance = values
-		} else {
-			merged := make(map[string]any, len(values)+len(prog.ExternInstance))
-			for k, v := range values {
-				merged[k] = v
-			}
-			for k, v := range prog.ExternInstance {
-				merged[k] = v
-			}
-			prog.ExternInstance = merged
-		}
+		prog.ExternInstance = values
 	}
 	if len(sideEffects) > 0 {
-		if len(prog.ExternSideEffect) == 0 {
-			prog.ExternSideEffect = sideEffects
-		} else {
-			merged := make(map[string][]uint, len(sideEffects)+len(prog.ExternSideEffect))
-			for k, v := range sideEffects {
-				merged[k] = v
-			}
-			for k, v := range prog.ExternSideEffect {
-				merged[k] = v
-			}
-			prog.ExternSideEffect = merged
-		}
+		prog.ExternSideEffect = sideEffects
 	}
 	if len(handlers) > 0 {
-		if len(prog.externBuildValueHandler) == 0 {
-			prog.externBuildValueHandler = handlers
-		} else {
-			merged := make(map[string]func(b *FunctionBuilder, id string, v any) Value, len(handlers)+len(prog.externBuildValueHandler))
-			for k, v := range handlers {
-				merged[k] = v
-			}
-			for k, v := range prog.externBuildValueHandler {
-				merged[k] = v
-			}
-			prog.externBuildValueHandler = merged
-		}
+		prog.externBuildValueHandler = handlers
 	}
 }
 
