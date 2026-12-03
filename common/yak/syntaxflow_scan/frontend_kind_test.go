@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,10 +20,20 @@ import (
 // scan can be observed running a binary frontend that this build has none of.
 func registerBinaryStub(t *testing.T, compile func(ctx context.Context, target string) ([]*ssaapi.Program, error)) {
 	t.Helper()
+	registerBinaryStubWithCoverage(t, func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+		programs, err := compile(ctx, target)
+		return programs, nil, err
+	})
+}
+
+// registerBinaryStubWithCoverage is registerBinaryStub plus the coverage record
+// the scan is expected to persist.
+func registerBinaryStubWithCoverage(t *testing.T, compile func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error)) {
+	t.Helper()
 	original := ssaapi.LanguageBuilderCreater[ssaconfig.PHP]
 	stub := ssaapi.LanguageBuilder{
 		Kind: ssaapi.LanguageKindBinary,
-		Compile: func(ctx context.Context, _ *ssaconfig.Config, target string, _ ...ssaconfig.Option) ([]*ssaapi.Program, error) {
+		Compile: func(ctx context.Context, _ *ssaconfig.Config, target string, _ ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
 			return compile(ctx, target)
 		},
 	}
@@ -63,4 +74,41 @@ func TestScanProjectLanguageKindAllSurvivesSourceFailure(t *testing.T) {
 	require.True(t, sourceCalled)
 	require.True(t, binaryCalled)
 	require.True(t, result.Succeeded)
+}
+
+func TestScanProjectRecordsPartialBinaryCoverage(t *testing.T) {
+	dir := t.TempDir()
+	registerBinaryStubWithCoverage(t, func(_ context.Context, target string) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+		require.Equal(t, dir, target)
+		prog, err := ssaapi.Parse("a = 1")
+		require.NoError(t, err)
+		prog.Program.Name = fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())
+		coverage := []ssaapi.BinaryCoverage{{
+			Input:    target + "/lib.jar",
+			Language: "java",
+			Scanned:  2,
+			Excluded: 1,
+			Failed:   1,
+			Reasons:  []string{"pkg/Broken.class: class conversion failed"},
+			Partial:  true,
+		}}
+		return []*ssaapi.Program{prog}, coverage, nil
+	})
+
+	result, err := syntaxflow_scan.ScanProject(context.Background(),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+		ssaconfig.WithCodeSourceLocalFile(dir),
+		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
+		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+	)
+	require.NoError(t, err)
+	require.True(t, result.Succeeded, "a partial archive still keeps its scanned result")
+	require.Len(t, result.BinaryCoverage, 1)
+	got := result.BinaryCoverage[0]
+	require.True(t, got.Partial)
+	require.Equal(t, 2, got.Scanned)
+	require.Equal(t, 1, got.Excluded)
+	require.Equal(t, 1, got.Failed)
+	require.Contains(t, strings.Join(got.Reasons, " "), "Broken.class")
 }

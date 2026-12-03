@@ -27,8 +27,20 @@ type LanguageBuilder struct {
 	Kind    LanguageKind
 	Builder ssa.CreateBuilder
 
-	Compile func(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*Program, error)
+	Compile func(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*Program, []BinaryCoverage, error)
 	Match   func(ctx context.Context, path string) (bool, error)
+}
+
+// BinaryCoverage reports how much of one binary input produced a program. A
+// frontend that cannot enumerate its input leaves it nil.
+type BinaryCoverage struct {
+	Input    string   `json:"input"`
+	Language string   `json:"language"`
+	Scanned  int      `json:"scanned"`
+	Excluded int      `json:"excluded"`
+	Failed   int      `json:"failed"`
+	Reasons  []string `json:"reasons,omitempty"`
+	Partial  bool     `json:"partial"`
 }
 
 // LanguageFrontend is one registered frontend together with its language.
