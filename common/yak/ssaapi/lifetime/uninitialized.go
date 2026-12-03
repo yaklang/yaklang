@@ -96,27 +96,6 @@ func FindUninitializedReads(prog *ssa.Program) []*Finding {
 		}
 	}
 
-	// A load from a place whose root object is explicitly uninitialized is a
-	// read of uninitialized storage even when the declaration has no SSA user.
-	for _, op := range prog.MemFacts().OpsByKinds(ssadb.MemOpLoad, ssadb.MemOpDeref) {
-		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 {
-			continue
-		}
-		for _, place := range prog.ResolvePlaces(op.TargetID) {
-			obj, ok := prog.MemFacts().GetObject(place.ObjectID)
-			if !ok || obj == nil {
-				continue
-			}
-			if ssadb.MemObjectFlags(obj.Flags)&ssadb.MemObjFlagExplicitUninit == 0 {
-				continue
-			}
-			use := resolveInstructionValue(prog, op.SiteID)
-			if use == nil {
-				continue
-			}
-			addUse(resolveInstructionValue(prog, place.ObjectID), use)
-		}
-	}
 	return findings
 }
 

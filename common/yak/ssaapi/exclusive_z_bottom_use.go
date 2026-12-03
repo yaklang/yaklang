@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 func (v *Value) GetBottomUses(opt ...OperationOption) (ret Values) {
@@ -152,8 +153,14 @@ users:
 				for _, sibling := range ssa.MemAliasSiblings(prog, raw.GetId()) {
 					traceAliasValue(sibling)
 				}
-				for _, stored := range ssa.MemIndirectStoreSources(prog, raw.GetId()) {
-					traceAliasValue(stored)
+				for _, edge := range prog.MemFacts().AliasEdgesBySrc(raw.GetId()) {
+					if edge == nil || ssadb.AliasEdgeKind(edge.EdgeKind) != ssadb.AliasEdgeIndirectStore {
+						continue
+					}
+					traceAliasValue(edge.DstID)
+					for _, sibling := range ssa.MemAliasSiblings(prog, edge.DstID) {
+						traceAliasValue(sibling)
+					}
 				}
 			}
 		}

@@ -1695,6 +1695,13 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value) {
 		ByteWidth:  width,
 		Flags:      int64(ssadb.MemOpFlagIsWrite),
 	})
+	c.program.MemFacts().RecordAliasEdge(ssadb.IrAliasEdge{
+		FuncID:    funcID,
+		DstID:     address.GetId(),
+		SrcID:     value.GetId(),
+		EdgeKind:  int64(ssadb.AliasEdgeIndirectStore),
+		ByteWidth: width,
+	})
 }
 
 func (c *converter) recordLoadFact(instruction core.Instruction, value ssa.Value) {
