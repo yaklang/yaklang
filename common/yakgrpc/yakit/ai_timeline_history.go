@@ -102,7 +102,10 @@ func DeleteAITimelineHistoriesBySessionIDs(db *gorm.DB, sessionIDs []string) (in
 
 // DeleteAllAITimelineHistories removes every archived timeline original while
 // keeping the FTS index consistent. It is used by the "delete all AI sessions"
-// flow and is safe to call when the table never existed.
+// flow and is safe to call when the table never existed. This delete-all path
+// is intentionally the only repair for rows whose sessions disappeared before
+// session-scoped deletion learned to remove their timeline histories; there is
+// no separate orphan scan or startup cleanup.
 func DeleteAllAITimelineHistories(db *gorm.DB) (int64, error) {
 	if db == nil {
 		return 0, fmt.Errorf("timeline history deletion requires a database")
