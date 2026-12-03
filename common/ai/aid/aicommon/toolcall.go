@@ -167,6 +167,11 @@ type ToolCaller struct {
 	ruleGate     ToolCallRuleGate
 	beforeInvoke ToolCallerBeforeInvoke
 
+	// gatedCommand is the bash command the rule gate already evaluated. The
+	// tool preflight reuses it only while the approved command is unchanged.
+	gatedCommandMu sync.RWMutex
+	gatedCommand   string
+
 	// Runtime-owned deterministic metadata. These values are allocated before a
 	// batch starts, so goroutine completion order cannot change checkpoint,
 	// result or artifact ordering.

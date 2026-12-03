@@ -220,7 +220,12 @@ func (c *Config) ProcessHotPatchMessage(e *ypb.AIInputEvent) []ConfigOption {
 	}
 
 	if e.HotpatchType == HotPatchType_SyntaxFlowRules {
-		aiOption = append(aiOption, WithDisableBuiltinSyntaxFlowRules(hotPatchParams.GetDisableBuiltinSyntaxFlowRules()))
+		if hotPatchParams.DisableCommandSecurityRules != nil {
+			aiOption = append(aiOption, WithDisableCommandSecurityRules(hotPatchParams.GetDisableCommandSecurityRules()))
+		}
+		if hotPatchParams.DisableBuiltinSyntaxFlowRules != nil {
+			aiOption = append(aiOption, WithDisableBuiltinSyntaxFlowRules(hotPatchParams.GetDisableBuiltinSyntaxFlowRules()))
+		}
 	}
 
 	if e.HotpatchType == HotPatchType_EnabledCapabilities {
@@ -525,7 +530,12 @@ func mergeHotpatchSessionStartParams(base *ypb.AIStartParams, e *ypb.AIInputEven
 	case HotPatchType_SyncPerceptionTrigger:
 		next.SyncPerceptionTrigger = p.GetSyncPerceptionTrigger()
 	case HotPatchType_SyntaxFlowRules:
-		next.DisableBuiltinSyntaxFlowRules = p.GetDisableBuiltinSyntaxFlowRules()
+		if p.DisableCommandSecurityRules != nil {
+			next.DisableCommandSecurityRules = proto.Bool(p.GetDisableCommandSecurityRules())
+		}
+		if p.DisableBuiltinSyntaxFlowRules != nil {
+			next.DisableBuiltinSyntaxFlowRules = proto.Bool(p.GetDisableBuiltinSyntaxFlowRules())
+		}
 	case HotPatchType_EnabledCapabilities:
 		if len(p.GetEnabledCapabilities()) == 0 {
 			return base, false
