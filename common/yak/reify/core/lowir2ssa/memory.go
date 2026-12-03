@@ -151,6 +151,14 @@ func (c *converter) memoryValidAt(key string) bool {
 	return ok && valid
 }
 
+// memoryInvalidatedAt reports that a store through a may-aliasing address
+// cleared this slot. The fact table still holds the older store for the exact
+// object, so folding from it would ignore the aliasing write.
+func (c *converter) memoryInvalidatedAt(key string) bool {
+	valid, ok := c.memoryValid[key]
+	return ok && !valid
+}
+
 // emitMemoryRead records a read whose slot holds no known value. The address is
 // the operand of the instruction, so the use chain carries the dependency: type
 // inference marks the address as a pointer and the source pass renders the
