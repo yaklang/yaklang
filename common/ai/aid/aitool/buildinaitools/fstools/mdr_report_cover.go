@@ -12,17 +12,16 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 )
 
-// These are the original brand marks and MDR illustration extracted from the
-// customer-provided daily/weekly report covers. Both documents use the same
-// three image assets.
+// Brand marks and hero illustration embedded as offline WebP assets for the
+// AI MDR daily/weekly report cover.
 //
-//go:embed assets/asia_safe_logo.png
+//go:embed assets/ai_mdr_asiainfo_logo.webp
 var asiaSafeLogo []byte
 
-//go:embed assets/mdr_logo.png
+//go:embed assets/ai_mdr_product_logo.webp
 var mdrLogo []byte
 
-//go:embed assets/mdr_service_illustration.png
+//go:embed assets/ai_mdr_hero.webp
 var mdrServiceIllustration []byte
 
 func registerMDRReportCoverTool(factory *aitool.ToolFactory, fsys filesys_interface.FileSystem) error {
@@ -114,9 +113,9 @@ func registerMDRReportCoverTool(factory *aitool.ToolFactory, fsys filesys_interf
 func mdrCoverTitle(reportType string) (title, periodLabel string) {
 	lower := strings.ToLower(reportType)
 	if strings.Contains(reportType, "周") || strings.Contains(lower, "week") {
-		return "MDR 安全运营周报", "报告周期"
+		return "AI MDR 安全运营周报", "报告运营周期"
 	}
-	return "MDR 安全运营日报", "报告日期"
+	return "AI MDR 安全运营日报", "报告运营周期"
 }
 
 func mdrCoverHTML(title, periodLabel, customerName, reportPeriod, operatorName string) string {
@@ -127,31 +126,85 @@ func mdrCoverHTML(title, periodLabel, customerName, reportPeriod, operatorName s
 		}
 		return html.EscapeString(value)
 	}
+	reviewer := strings.TrimSpace(operatorName)
+	if reviewer == "" {
+		reviewer = "安全运营服务管家"
+	} else {
+		reviewer = html.EscapeString(reviewer)
+	}
 	asiaLogo := base64.StdEncoding.EncodeToString(asiaSafeLogo)
 	mdrLogoData := base64.StdEncoding.EncodeToString(mdrLogo)
 	hero := base64.StdEncoding.EncodeToString(mdrServiceIllustration)
 	return fmt.Sprintf(`<!-- ai-senso-mdr-cover:start -->
 <section class="ai-senso-mdr-cover" aria-label="%s 封面">
-  <div class="ai-senso-mdr-cover-content">
-    <div class="ai-senso-mdr-brand-row">
-      <img class="ai-senso-asia-logo" src="data:image/png;base64,%s" alt="亚信安全">
-      <img class="ai-senso-mdr-logo" src="data:image/png;base64,%s" alt="MDR">
+  <header class="ai-senso-cover-header">
+    <div class="ai-senso-brand-group">
+      <img class="ai-senso-asia-logo" src="data:image/webp;base64,%s" alt="亚信 AsiaInfo">
+      <div class="ai-senso-brand-divider"></div>
+      <div class="ai-senso-product-brand">
+        <img class="ai-senso-mdr-logo" src="data:image/webp;base64,%s" alt="AI MDR Logo">
+        <span class="ai-senso-product-title">AI MDR 数字员工</span>
+      </div>
     </div>
-    <img class="ai-senso-mdr-hero" src="data:image/png;base64,%s" alt="MDR 安全运营服务：资产感知、威胁分析、告警研判、响应处置">
-    <h1 class="ai-senso-mdr-cover-title">%s</h1>
-    <table class="ai-senso-mdr-cover-meta" aria-label="报告信息">
-      <tbody>
-        <tr><th>客户名称</th><td>%s</td></tr>
-        <tr><th>%s</th><td>%s</td></tr>
-        <tr><th>运营人员</th><td>%s</td></tr>
-      </tbody>
-    </table>
+    <div class="ai-senso-status-badge">
+      <span class="ai-senso-pulse-dot"></span>
+      AI 智能体守护中 · 7×24h
+    </div>
+  </header>
+
+  <div class="ai-senso-hero-section">
+    <div class="ai-senso-hero-wrapper">
+      <div class="ai-senso-hero-glow"></div>
+      <img class="ai-senso-mdr-hero" src="data:image/webp;base64,%s" alt="AI MDR 数字员工安全运营核心插图">
+    </div>
+    <div class="ai-senso-flow-capsule">
+      <div class="ai-senso-capsule-lead">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5zm-2 16l-4-4 1.41-1.41L10 15.17l6.59-6.59L18 10l-8 8z"/>
+        </svg>
+        智能运营闭环
+      </div>
+      <div class="ai-senso-flow-steps">
+        <span>全维感知</span>
+        <span class="ai-senso-flow-sep">›</span>
+        <span>智能研判</span>
+        <span class="ai-senso-flow-sep">›</span>
+        <span>自动响应</span>
+        <span class="ai-senso-flow-sep">›</span>
+        <span>专家复核闭环</span>
+      </div>
+    </div>
   </div>
-  <div class="ai-senso-mdr-cover-footer">安全数字世界　护航产业互联</div>
+
+  <div class="ai-senso-title-section">
+    <h1 class="ai-senso-mdr-cover-title">%s</h1>
+    <p class="ai-senso-mdr-cover-subtitle">AI 数字员工全天候自动化分析与闭环处置 · 安全管家协同兜底</p>
+  </div>
+
+  <div class="ai-senso-meta-card" aria-label="报告信息">
+    <div class="ai-senso-meta-grid">
+      <div class="ai-senso-meta-item">
+        <span class="ai-senso-meta-label">客户名称</span>
+        <span class="ai-senso-meta-value">%s</span>
+      </div>
+      <div class="ai-senso-meta-item">
+        <span class="ai-senso-meta-label">%s</span>
+        <span class="ai-senso-meta-value">%s</span>
+      </div>
+      <div class="ai-senso-meta-item">
+        <span class="ai-senso-meta-label">责任数字员工</span>
+        <span class="ai-senso-meta-value">🤖 威胁分析专家</span>
+      </div>
+      <div class="ai-senso-meta-item">
+        <span class="ai-senso-meta-label">运营复核人员</span>
+        <span class="ai-senso-meta-value">🛡️ %s</span>
+      </div>
+    </div>
+  </div>
 </section>
 <!-- ai-senso-mdr-cover:end -->`,
 		html.EscapeString(title), asiaLogo, mdrLogoData, hero, html.EscapeString(title),
-		valueOrMissing(customerName), html.EscapeString(periodLabel), valueOrMissing(reportPeriod), valueOrMissing(operatorName))
+		valueOrMissing(customerName), html.EscapeString(periodLabel), valueOrMissing(reportPeriod), reviewer)
 }
 
 func validateMDRBodyStructure(document string) error {
@@ -181,40 +234,90 @@ func mdrCoverStyleBlock() string {
 @page { size: A4 portrait; margin: 12mm; }
 @page:first { margin: 0; }
 .ai-senso-mdr-cover {
-  position: relative; box-sizing: border-box; width: 210mm; height: 297mm;
-  margin: 0 auto 20px; overflow: hidden; background: #fff; color: #454545;
-  container-type: inline-size;
-  page-break-after: always; break-after: page; font-family: "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
+  position: relative; box-sizing: border-box; width: var(--ai-senso-mdr-page-width);
+  margin: 0 auto 24px; padding: 44px 56px 52px; overflow: hidden;
+  background: #ffffff; color: #1D2129; border-radius: 20px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.03);
+  display: flex; flex-direction: column;
+  page-break-after: always; break-after: page;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
-.ai-senso-mdr-cover-content {
-  box-sizing: border-box; height: 100%; padding: 15mm 18mm 24mm;
-  display: flex; flex-direction: column; align-items: center;
+.ai-senso-cover-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding-bottom: 20px; border-bottom: 1px solid #F2F3F5; position: relative; z-index: 2;
 }
-.ai-senso-mdr-brand-row {
-  width: 100%; min-height: 17mm; display: flex; align-items: center; justify-content: center;
-  gap: 9mm; margin: 2mm 0 8mm;
+.ai-senso-brand-group { display: flex; align-items: center; gap: 16px; }
+.ai-senso-asia-logo { height: 32px; max-width: 140px; object-fit: contain; display: block; }
+.ai-senso-brand-divider { width: 1px; height: 20px; background: #E5E6EB; }
+.ai-senso-product-brand { display: flex; align-items: center; gap: 9px; }
+.ai-senso-mdr-logo {
+  width: 32px; height: 32px; border-radius: 8px; object-fit: contain;
+  box-shadow: 0 2px 6px rgba(22, 93, 255, 0.12); display: block;
 }
-.ai-senso-asia-logo { width: 42mm; max-height: 13mm; object-fit: contain; }
-.ai-senso-mdr-logo { width: 27mm; max-height: 17mm; object-fit: contain; }
-.ai-senso-mdr-hero { display: block; width: 100%; max-width: 160mm; height: 99mm; object-fit: contain; }
+.ai-senso-product-title { font-size: 15px; font-weight: 700; color: #1D2129; letter-spacing: -0.2px; }
+.ai-senso-status-badge {
+  display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500;
+  color: #009A29; background: #E8FFEA; border: 1px solid #AFF0B5;
+  padding: 5px 14px; border-radius: 20px; white-space: nowrap;
+}
+.ai-senso-pulse-dot {
+  width: 8px; height: 8px; background-color: #00B42A; border-radius: 50%;
+  box-shadow: 0 0 0 0 rgba(0, 180, 42, 0.6); animation: ai-senso-pulse 2s infinite;
+}
+@keyframes ai-senso-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(0, 180, 42, 0.6); }
+  70% { box-shadow: 0 0 0 7px rgba(0, 180, 42, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(0, 180, 42, 0); }
+}
+.ai-senso-hero-section {
+  display: flex; flex-direction: column; align-items: center; position: relative; margin: 18px 0 18px;
+}
+.ai-senso-hero-wrapper {
+  width: 100%; max-width: 480px; aspect-ratio: 4 / 3;
+  display: flex; align-items: center; justify-content: center; position: relative;
+}
+.ai-senso-hero-glow {
+  position: absolute; width: 360px; height: 260px;
+  background: radial-gradient(ellipse at center, rgba(22, 93, 255, 0.12) 0%, rgba(20, 201, 201, 0.05) 50%, transparent 72%);
+  filter: blur(24px); pointer-events: none; z-index: 1;
+}
+.ai-senso-mdr-hero {
+  width: 100%; height: 100%; object-fit: contain; position: relative; z-index: 2;
+  mix-blend-mode: multiply;
+  -webkit-mask-image: radial-gradient(ellipse 90% 84% at 50% 50%, #000 62%, transparent 98%);
+  mask-image: radial-gradient(ellipse 90% 84% at 50% 50%, #000 62%, transparent 98%);
+}
+.ai-senso-flow-capsule {
+  margin-top: -6px; display: inline-flex; align-items: center; background: #FFFFFF;
+  border: 1px solid rgba(22, 93, 255, 0.22); border-radius: 28px; padding: 7px 22px;
+  box-shadow: 0 4px 16px rgba(22, 93, 255, 0.06); gap: 12px; font-size: 13px;
+  color: #4E5969; position: relative; z-index: 3; flex-wrap: wrap; justify-content: center;
+}
+.ai-senso-capsule-lead { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #165DFF; }
+.ai-senso-capsule-lead svg { width: 16px; height: 16px; fill: #165DFF; }
+.ai-senso-flow-steps { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #86909C; }
+.ai-senso-flow-sep { color: #C9CDD4; font-weight: 700; }
+.ai-senso-title-section { text-align: center; margin: 28px 0 28px; }
 .ai-senso-mdr-cover-title {
-  margin: 8mm 0 17mm; color: #414141; font-size: 29pt; font-weight: 700;
-  line-height: 1.25; text-align: center;
+  margin: 0 0 8px; font-size: 32px; font-weight: 800; color: #1D2129;
+  letter-spacing: -0.4px; line-height: 1.3; text-align: center;
 }
-.ai-senso-mdr-cover-meta {
-  width: 132mm; border-collapse: collapse; table-layout: fixed; color: #5a5a5a;
-  font-size: 17pt; letter-spacing: .3mm;
+.ai-senso-mdr-cover-subtitle { margin: 0; font-size: 14px; color: #86909C; font-weight: 400; }
+.ai-senso-meta-card {
+  background: #FFFFFF; border: 1px solid #E5E6EB; border-radius: 12px;
+  overflow: hidden; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02); margin-top: 4px;
 }
-.ai-senso-mdr-cover-meta th, .ai-senso-mdr-cover-meta td {
-  height: 17mm; box-sizing: border-box; border: 1px solid #bcbcbc; padding: 3mm 4mm;
-  font-weight: 400; text-align: center; vertical-align: middle; overflow-wrap: anywhere;
+.ai-senso-meta-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: #E5E6EB;
 }
-.ai-senso-mdr-cover-meta th { width: 31mm; white-space: nowrap; }
-.ai-senso-mdr-cover-footer {
-  position: absolute; right: 0; bottom: 0; left: 0; min-height: 10mm; box-sizing: border-box;
-  display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 15pt; font-weight: 700; letter-spacing: .5mm;
-  background: linear-gradient(90deg, #d2d2d2 0%, #91c64d 52%, #f2a052 100%);
+.ai-senso-meta-item {
+  background: #FFFFFF; padding: 18px 24px; display: flex; flex-direction: column; gap: 6px;
+}
+.ai-senso-meta-label { font-size: 12px; font-weight: 500; color: #86909C; letter-spacing: 0.2px; }
+.ai-senso-meta-value {
+  font-size: 15px; font-weight: 600; color: #1D2129; display: flex; align-items: center; gap: 8px;
+  overflow-wrap: anywhere;
 }
 /* AsiaInfo MDR body layout & template components */
 .ai-senso-mdr-body {
@@ -403,11 +506,7 @@ func mdrCoverStyleBlock() string {
   content: "✧"; position: absolute; left: 0; top: 0; color: #333; font-size: 14px;
 }
 @media screen {
-  body { margin: 0; padding: 20px 16px 36px; background: #f2f4f7; }
-  .ai-senso-mdr-cover {
-    width: var(--ai-senso-mdr-page-width); height: auto; aspect-ratio: 210 / 297;
-    box-shadow: 0 2px 12px rgba(25, 48, 81, .12);
-  }
+  body { margin: 0; padding: 20px 16px 36px; background: #F2F3F5; }
   .ai-senso-mdr-body,
   body > .page,
   body > .container,
@@ -423,23 +522,24 @@ func mdrCoverStyleBlock() string {
     padding: 36px 48px 48px;
     box-shadow: 0 2px 12px rgba(25, 48, 81, .10);
   }
-  .ai-senso-mdr-cover-content { padding: 7.14cqw 8.57cqw 11.43cqw; }
-  .ai-senso-mdr-brand-row { min-height: 8.1cqw; gap: 4.3cqw; margin: .95cqw 0 3.8cqw; }
-  .ai-senso-asia-logo { width: 20cqw; max-height: 6.2cqw; }
-  .ai-senso-mdr-logo { width: 12.9cqw; max-height: 8.1cqw; }
-  .ai-senso-mdr-hero { max-width: 76.2cqw; height: 47.1cqw; }
-  .ai-senso-mdr-cover-title { margin: 3.8cqw 0 8.1cqw; font-size: 4.9cqw; }
-  .ai-senso-mdr-cover-meta { width: 62.9cqw; font-size: 2.86cqw; }
-  .ai-senso-mdr-cover-meta th, .ai-senso-mdr-cover-meta td {
-    height: 8.1cqw; padding: 1.43cqw 1.9cqw;
-  }
-  .ai-senso-mdr-cover-meta th { width: 14.8cqw; }
-  .ai-senso-mdr-cover-footer { min-height: 4.76cqw; font-size: 2.52cqw; }
+}
+@media (max-width: 680px) {
+  .ai-senso-mdr-cover { padding: 28px 20px 32px; border-radius: 14px; }
+  .ai-senso-brand-group { gap: 10px; }
+  .ai-senso-asia-logo { height: 24px; }
+  .ai-senso-mdr-logo { width: 26px; height: 26px; }
+  .ai-senso-product-title { font-size: 13px; }
+  .ai-senso-status-badge { font-size: 11px; padding: 4px 10px; }
+  .ai-senso-meta-grid { grid-template-columns: 1fr; }
+  .ai-senso-mdr-cover-title { font-size: 24px; }
+  .ai-senso-flow-steps { font-size: 11px; }
 }
 @media print {
   body { margin: 0; padding: 0; background: #fff; }
-  .ai-senso-mdr-cover { margin: 0; box-shadow: none; }
-  .ai-senso-mdr-cover-footer,
+  .ai-senso-mdr-cover { width: 100%; margin: 0; border-radius: 0; box-shadow: none; padding: 28px 36px 32px; }
+  .ai-senso-status-badge,
+  .ai-senso-pulse-dot,
+  .ai-senso-flow-capsule,
   .ai-senso-mdr-body::after,
   .ai-senso-mdr-ticket-bar,
   .ai-senso-mdr-blue-table th,
