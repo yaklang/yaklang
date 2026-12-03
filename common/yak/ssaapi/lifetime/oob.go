@@ -26,37 +26,47 @@ func FindOOB(prog *ssa.Program) []*Finding {
 		ssadb.MemOpStore,
 		ssadb.MemOpDeref,
 	)
-	// An indexed read is usually two facts (the address computation and the
-	// load). Report the address site and suppress the dependent access so one
-	// source expression yields one finding.
+	// Compute each op's places once. Address computations are the anchors;
+	// dependent loads and stores are only resolved when their target is one of
+	// those address sites, so ordinary field traffic never enters the walk.
+	accesses := make([][]oobAccess, len(ops))
 	addressKeys := make(map[oobAccessKey]struct{})
-	for _, op := range ops {
+	addressSites := make(map[int64]struct{})
+	for i, op := range ops {
 		if op == nil {
 			continue
 		}
+		accesses[i] = oobAccesses(prog, op)
 		switch ssadb.MemOpKind(op.OpKind) {
 		case ssadb.MemOpIndexAddr, ssadb.MemOpPtrOffset:
-		default:
-			continue
-		}
-		for _, access := range oobAccesses(prog, op) {
-			if accessViolates(access) {
-				addressKeys[oobAccessKey{access.objectID, access.offset, access.width}] = struct{}{}
+			if op.SiteID > 0 {
+				addressSites[op.SiteID] = struct{}{}
+			}
+			for _, access := range accesses[i] {
+				if accessViolates(access) {
+					addressKeys[oobAccessKey{access.objectID, access.offset, access.width}] = struct{}{}
+				}
 			}
 		}
 	}
 
 	seen := make(map[int64]struct{})
 	var findings []*Finding
-	for _, op := range ops {
+	for i, op := range ops {
 		if op == nil || op.SiteID <= 0 || op.TargetID <= 0 {
 			continue
+		}
+		switch ssadb.MemOpKind(op.OpKind) {
+		case ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref:
+			if _, ok := addressSites[op.TargetID]; !ok {
+				continue
+			}
 		}
 		use := resolveInstructionValue(prog, op.SiteID)
 		if use == nil {
 			continue
 		}
-		for _, access := range oobAccesses(prog, op) {
+		for _, access := range accesses[i] {
 			if !accessViolates(access) {
 				continue
 			}
