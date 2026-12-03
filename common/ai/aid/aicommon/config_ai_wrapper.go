@@ -201,9 +201,11 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 			return nil, err
 		}
 		tokenSize := requestInputTokenCount(request)
-		if request.imageBudget == nil {
+		if request.imageBudget == nil && request.GetCallerLabel() != CallerLabelContextCompress {
 			// ReAct compresses its Timeline before this point. This final check also
-			// covers prompt hooks, presets, helper calls, and native tool schemas.
+			// covers prompt hooks, presets, helper calls, and native tool schemas,
+			// while allowing context-compress itself to exceed the trigger budget
+			// with its headroom so compression can shrink the timeline.
 			limit := c.requestContextTokenLimit(tier, request)
 			if limit > 0 && tokenSize > limit {
 				return nil, newLocalPromptOverflowError(tokenSize, limit)
