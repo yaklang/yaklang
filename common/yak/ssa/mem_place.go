@@ -186,7 +186,8 @@ func (p *Program) resolvePlaceWalk(
 		return
 	}
 
-	for _, edge := range store.AliasEdgesByDst(valueID) {
+	edges := store.AliasEdgesByDst(valueID)
+	for _, edge := range edges {
 		if edge == nil {
 			continue
 		}
@@ -204,6 +205,9 @@ func (p *Program) resolvePlaceWalk(
 			nextPath = append([]string{"@" + strconv.FormatInt(edge.ConstOffset, 10)}, path...)
 		}
 		p.resolvePlaceWalk(edge.SrcID, offset+edge.ConstOffset, edgeWidth, edgeExact, edgeKey, nextPath, state, depth+1)
+	}
+	if len(edges) > 0 {
+		return
 	}
 
 	if v, ok := inst.(Value); ok && !utils.IsNil(v) && v.HasValues() {

@@ -167,7 +167,10 @@ func aliasValuesOf(prog *Program, seeds, against []ssa.Value) []ssa.Value {
 func placesAlias(left, right []ssa.ResolvedPlace) bool {
 	for _, l := range left {
 		for _, r := range right {
-			if l.ObjectID > 0 && l.ObjectID == r.ObjectID {
+			if l.ObjectID <= 0 || l.ObjectID != r.ObjectID {
+				continue
+			}
+			if !l.Exact || !r.Exact || l.Overlaps(r) {
 				return true
 			}
 		}

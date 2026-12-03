@@ -55,3 +55,46 @@ int main() {
 	require.True(t, paths["origin.x"], "path must run from the root outwards: %v", paths)
 	require.True(t, paths["size.y"], "path must run from the root outwards: %v", paths)
 }
+
+func TestCFieldPlaceHasOneOffset(t *testing.T) {
+	p, err := ssaapi.Parse(`struct Pair { int a; int b; };
+int main() {
+    struct Pair s;
+    s.b = 2;
+    return s.b;
+}`, ssaapi.WithLanguage(ssaconfig.C))
+	require.NoError(t, err)
+
+	found := false
+	starts := map[int64]bool{}
+	p.Program.EachFunction(func(fn *ssa.Function) {
+		for _, bid := range fn.Blocks {
+			block, ok := fn.GetBasicBlockByID(bid)
+			if !ok || block == nil {
+				continue
+			}
+			for _, inst := range block.GetInstructionsByIDs(block.Insts) {
+				bin, ok := ssa.ToBinOp(inst)
+				if !ok || bin == nil || bin.Op != ssa.OpFieldAddr {
+					continue
+				}
+				key, _ := bin.GetValueById(bin.Y)
+				lit, ok := ssa.ToConstInst(key)
+				if !ok || lit.VarString() != "b" {
+					continue
+				}
+				for _, place := range p.Program.ResolvePlaces(bin.GetId()) {
+					if len(place.Path) == 0 || place.Path[len(place.Path)-1] != "b" {
+						continue
+					}
+					require.NotEqualValues(t, 0, place.Start,
+						"field b must not resolve at offset 0: %+v", place)
+					starts[place.Start] = true
+					found = true
+				}
+			}
+		}
+	})
+	require.True(t, found, "field b must resolve")
+	require.Len(t, starts, 1, "field b must resolve at one offset, got %v", starts)
+}
