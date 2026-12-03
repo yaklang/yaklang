@@ -9,7 +9,7 @@
 3. **别名事实与查询**：`common/yak/ssa/alias` 记录赋值、Phi、成员、偏移和对象边，按“对象 + 投影路径”回答 points-to 与别名关系。
 4. **生命周期分析**：`common/yak/ssaapi/lifetime` 在 CFG 上消费前两层事实，报告 UAF、double-free、leak、NPD 和未初始化读。
 
-事实在 SSA 构造时写入，不做事后扫描。AST2SSA 前端只标注 `ssa.MarkHeapAlloc`、`ssa.MarkFree`、`ssa.MarkDeref`，不运行分析。
+事实在 SSA 构造时写入，不做事后扫描。前端标注源语言的操作，例如 `ssa.MarkHeapAlloc`、`ssa.MarkFree`、`ssa.MarkDeref`，但不运行生命周期分析。C 前端还把实际的内存操作放入基本块。
 
 ## 1. 包边界
 
@@ -154,7 +154,30 @@ type Member struct {
 
 它回答“这个对象这个字段最后一次写入的值是什么、是否初始化、在哪写入”。读取成员时写一条 Load 访问；写入成员时写 Store 访问并更新 `Member.Value`。
 
-### 2.5 内存如何被分析
+### 2.5 C：到达值与有序访问是同一份 IR 的两类操作数
+
+以 `s.n = 17; first = s.n; second = s.n; s.n = 23;` 为例。下列是示意指令，不是两次编译结果：
+
+```text
+addr0 = fieldaddr s, "n"
+store addr0, 17
+addr1 = fieldaddr s, "n"
+first = load addr1 reaching 17
+addr2 = fieldaddr s, "n"
+second = load addr2 reaching 17
+addr3 = fieldaddr s, "n"
+store addr3, 23
+```
+
+- `fieldaddr.X/Y` 保留已求值的基址和键。变量下标仍是 SSA 操作数，不是字符串形式的偏移。`a[next()] += 1` 只调用一次 `next`，随后 load 和 store 使用同一地址 ID。
+- `load.X` 是运行时地址；`load.Reaching` 是成员 SSA 提供的可选到达定义。两者都进入 def-use。SyntaxFlow 的 `#->` 沿到达定义查值；执行器必须读取地址，不能用该估计替换 load。返回、算术、调用使用 load 的 ID，而不是到达定义的 ID。
+- 两次读取可以具有相同的到达定义，却必须有不同的位置和 ID。`BasicBlock.Insts` 给出执行次序。`memory.Access.Site` 指向 load/store，而不是 RHS。构造作用域变量、创建默认成员或取地址本身不是源代码读写。
+- 文件级对象由声明 ID 标识；不同函数访问同一存储，局部遮蔽不访问该存储。结构体按值边界以 `value-copy` 表达，数组实参保留存储身份。构造结构体时，内嵌数组和结构体通过带声明类型的地址绑定到外层存储；这类初始化指令不是源代码写入事实。按值复制需要复制这些子对象，不能把它们当作指针字段共享。
+- 数据库存储两类信息：指令行保存操作数和块内次序，应用行保存对象和别名事实。释放构建器和块对象时保留函数的有序块 ID；冷加载后按函数指令行枚举函数、按块 ID 读取 CFG。只恢复事实快照不足以运行路径分析。旧 load 没有 `unop_reaching` 时仍为单地址读。
+
+前端不接收执行模式开关。具体后端能否执行某种地址、指针或外部调用，是该后端的支持范围，不改变解析结果。固定数组长度与字段类型不是目标机器的 ABI 布局。本节未声明完整 C 指针执行支持。
+
+### 2.6 内存如何被分析
 
 内存分析不是遍历所有指令重算状态，而是分两类消费事实：
 
@@ -326,14 +349,14 @@ func (s *Store) Alias(objects *memory.Store, left, right int64) Result
 func (s *Store) MayAlias(objects *memory.Store, left, right int64) bool
 ```
 
-query 使用 seed 所属程序的事实库，因此库函数和主程序可以分别保存事实。
+查询使用 seed 所属程序的事实库。同一应用的子程序共享事实库和指令 ID；只由应用行保存快照，独立库没有所属应用时自行保存。
 
 ## 6. 生命周期分析
 
 `lifetime.registry` 只是 `memory.Store` 的只读视图：
 
 - `IsAlloc`、`ListHeapAllocs`、`ListFreeCalls`、`ListDerefSites` 从事实库读取；
-- `uaf.go`、`leak.go`、`npd.go`、`uninitialized.go` 仍在 CFG 上做路径状态合并；
+- `uaf.go`、`leak.go`、`npd.go` 在 CFG 上合并路径状态；数据库不缓存这些分析的告警；
 - 路径内 points-to 由 SSA def-use 边维护，`alias.Store` 提供跨值、字段和下标查询；
 - `uninitialized.go` 直接读 `memory.Store` 的访问和成员初始化事实。
 
@@ -384,13 +407,17 @@ C 的默认零值常量按“与声明 range 相同”识别为零初始化，�
 | 语言 | 规则 | 错误样本 | 正常样本 |
 | --- | --- | --- | --- |
 | C | `*<uaf()>` | UAF、free-through-alias、double-free、release-after-return | 对应 normal 样本 |
-| Go | 常量下标 `4` | 越界读、越界写 | 对应 normal 样本 |
+| Go | 常量下标 `4`（仅检查 IR 保留该常量） | 含下标 `4` 的读、写样本 | 不含该常量的对应样本 |
 | Java | `*<uninitializedRead()>` | 未初始化读 | normal 未初始化读 |
 | LowIR | `*<memLeak()>` | 堆泄漏 | 已释放的堆对象 |
 | C++ | `*<uaf()>` | use-after-free、double-delete | 全部 normal C++ 样本 |
 | Rust | `*<uaf()>` | use-after-drop、use-after-move | 全部 normal Rust 样本 |
 
-C++ 和 Rust 也使用 `*<uaf()>`：C++ 覆盖 use-after-free 和 double-delete，Rust 覆盖 use-after-drop 和 use-after-move；两门语言的全部 normal 样本都必须干净。
+C++ 的删除后使用样本检查 `consume(node)`，不是已经折叠的 `node->value`。Rust 的移动样本只断言结果非空；当前实现会同时报告 `consume(moved)` 和 `consume(original)`，所以这个结果不能证明规则能区分新旧所有者。`println!` 没有进入该前端的 SSA，也不能作为合法使用的对照。C++ 的泄漏样本不在 `uaf()` 的覆盖范围内。
+
+`common/yak/ssaapi/c_memory_ir_test.go` 在同一次解析中检查操作数、指令次序和到达定义，并在清空程序缓存后重复检查。`db_memory_facts_test.go` 另以漏释放和正常释放作对照，要求新加载的 `memLeak()` 结果与项目编译结果按分配 ID 一致。这两个测试不调用原生后端。
+
+原生对照使用参考后端 `736d9ca8b6`，不要求合并其分支。对照探针在传给后端的程序上查询到 `17`，再运行产物得到 `17 23 1\n`。该探针与 5 个参考样本（`struct_basic`、`globals`、`global_aggregates`、`global_initializers`、`struct_values`）的 stdout 字节和退出码均与 `musl-gcc` 相同。这个结果只覆盖这 6 个程序。
 
 别名单元测试在 `common/yak/ssa/alias/store_test.go`，覆盖赋值、Phi、引用、字段、索引、偏移、PartialAlias 和未知值。
 
@@ -407,6 +434,8 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 - 字段偏移来自类型顺序或类成员顺序；二进制恢复的真实偏移尚未写入 `Layout`。
 - 跨过程摘要只覆盖直接参数存储；`memcpy`、间接参数和未知调用仍不定义目标。
 - C 标量局部变量仍由前端降为零值；只有成员初始化状态接入了 `uninitializedRead()`。
+- C 文件级对象有跨调用共享的运行时地址；`Reaching` 只提供当前作用域的估计，不是跨调用修改后的精确常量。
+- Rust 分配识别只检查调用末端名字；同名的 `new`、`from` 也会被标记。移动目前按释放旧值处理，不等于完整的借用或所有权分析。
 - 越界访问尚无完整的边界分析；Go 规则只验证下标常量保留。
 - 数组元素宽度和真实索引尚未全部写入 Place；部分 LowIR 路径仍只有常量偏移。
 
