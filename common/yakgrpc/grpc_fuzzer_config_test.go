@@ -113,7 +113,7 @@ func TestGRPCMUSTPASS_MaxSize(t *testing.T) {
 			break
 		}
 	})
-	t.Run("webfuzzer priority", func(t *testing.T) {
+	t.Run("webfuzzer cannot widen the global limit", func(t *testing.T) {
 		client, err := NewLocalClient(true)
 		require.NoError(t, err)
 		data := bytes.Repeat([]byte("a"), 1024*1024*2)
@@ -127,8 +127,11 @@ func TestGRPCMUSTPASS_MaxSize(t *testing.T) {
 		for {
 			recv, err := fuzzer.Recv()
 			require.NoError(t, err)
-			require.True(t, len(recv.ResponseRaw) > len(data))
-			fmt.Println(len(recv.ResponseRaw))
+			// The page limit is larger than the 1MB global limit, so it must not
+			// raise the cap: the body stays truncated and the oversize marker is kept.
+			require.True(t, len(recv.ResponseRaw) < len(data))
+			require.True(t, len(recv.ResponseRaw) > 1024*1024)
+			require.True(t, recv.IsTooLargeResponse)
 			break
 		}
 	})
