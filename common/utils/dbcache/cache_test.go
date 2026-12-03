@@ -671,3 +671,38 @@ func TestResidencyCache_RejectingPersistLeavesItemResident(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "retry", value)
 }
+
+func TestResidencyCacheMarkAllPendingChunked(t *testing.T) {
+	cache := dbcache.NewResidencyCacheWithKey[int, string](0, 0, nil, nil)
+	const n = 5000
+	for i := 0; i < n; i++ {
+		cache.Set(i, "v")
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				cache.GetResident(0)
+				_ = cache.PendingCount()
+			}
+		}
+	}()
+
+	tasks := cache.MarkAllPending(utils.EvictionReasonCapacityReached)
+	close(stop)
+	wg.Wait()
+
+	require.Len(t, tasks, n)
+	require.EqualValues(t, n, cache.PendingCount())
+	for _, task := range tasks {
+		cache.FinishPersist(task.Key, task.Generation, true)
+	}
+	require.EqualValues(t, 0, cache.PendingCount())
+}
