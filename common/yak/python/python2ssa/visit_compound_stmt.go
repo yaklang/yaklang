@@ -156,6 +156,7 @@ func (b *singleFileBuilder) undefinedLoopValue(name string) ssa.Value {
 	value := b.EmitUndefined(name)
 	if value != nil {
 		value.Kind = ssa.UndefinedValueValid
+		ssa.MarkUninitValue(value)
 	}
 	return value
 }
