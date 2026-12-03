@@ -592,20 +592,10 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 	if c := aicommon.ImageConfigFrom(r.config); c != nil && normalImages != nil {
 		imageOverflow = normalImages.omitted > 0 || normalImages.imageTokens > c.GetImageInputConfig().VisualTokenLimit
 	}
-	compressionRequired := input.overflowCompression || promptTokens > limit || imageOverflow
-	canUseNormalPrompt := promptTokens <= limit && !imageOverflow
-	timeline := timelineFromConfig(r.config)
-	compressionFailure := func(stage string, cause error) error {
-		switch {
-		case promptTokens > limit:
-			return fmt.Errorf("prompt is %d tokens, above the model input budget of %d; context compression failed while %s: %w", promptTokens, limit, stage, cause)
-		case imageOverflow:
-			return fmt.Errorf("image input exceeds its configured budget; context compression failed while %s: %w", stage, cause)
-		default:
-			return fmt.Errorf("the model rejected the previous prompt; context compression failed while %s: %w", stage, cause)
-		}
-	}
-	if compressionRequired && timeline != nil {
+	// overflowCompression is a provider signal and may use the last fitting
+	// timeline boundary; an ordinary over-limit prompt keeps the full history.
+	if timeline := timelineFromConfig(r.config); timeline != nil &&
+		(input.overflowCompression || promptTokens > limit || imageOverflow) {
 		ctx := r.config.GetContext()
 		if task := r.GetCurrentTask(); task != nil && task.GetContext() != nil {
 			ctx = task.GetContext()
@@ -621,19 +611,16 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 		}
 		guide, guideErr := timeline.RenderCompressionGuide(options)
 		if guideErr != nil || strings.TrimSpace(guide) == "" {
-			if guideErr == nil {
-				guideErr = fmt.Errorf("compression guide is empty")
-			}
 			r.recordContextCompressionFailure("rendering the compression guide", guideErr)
 			r.emitContextCompressionUnavailable(promptTokens, limit, guideErr)
-			return nil, compressionFailure("rendering the compression guide", guideErr)
+			return finish(normalResult, normalImages), nil
 		}
 		instructions, err := aicommon.RenderPromptTemplate("timeline-compression", compressContextDynamicText,
 			map[string]any{"FunctionCallMode": r.functionCallMode})
 		if err != nil {
 			r.recordContextCompressionFailure("rendering the compression instructions", err)
 			r.emitContextCompressionRuntimeWarning("rendering the compression instructions", err)
-			return nil, compressionFailure("rendering the compression instructions", err)
+			return finish(normalResult, normalImages), nil
 		}
 		assembly.PromptMode = aicommon.LoopPromptModeCompressContext
 		assembly.CompressionGuide = strings.TrimSpace(instructions) + "\n\n" + guide
@@ -641,39 +628,21 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 		if err != nil {
 			r.recordContextCompressionFailure("assembling the compression prompt", err)
 			r.emitContextCompressionRuntimeWarning("assembling the compression prompt", err)
-			return nil, compressionFailure("assembling the compressed prompt", err)
+			return finish(normalResult, normalImages), nil
 		}
 		if images != nil && len(images.inputs) == 0 && normalImages != nil && normalImages.omitted == 0 {
 			// The compression guide alone left no space for the visual
-			// evidence, while the ordinary request can still carry it within budget.
-			if canUseNormalPrompt {
-				return finish(normalResult, normalImages), nil
-			}
-			err := fmt.Errorf("compressed prompt cannot retain image evidence and the ordinary request exceeds the model input budget")
-			r.recordContextCompressionFailure("retaining image evidence", err)
-			r.emitContextCompressionRuntimeWarning("retaining image evidence", err)
-			return nil, err
+			// evidence, while the ordinary request can still carry it.
+			return finish(normalResult, normalImages), nil
 		}
 		compressionPromptLimit := r.contextCompressionPromptTokenLimit()
 		compressionPromptTokens := r.completeInputTokensFor(result.Prompt, images)
-		if compressionPromptTokens > limit {
-			err := fmt.Errorf("compressed prompt is %d tokens, exceeding the model input budget of %d tokens", compressionPromptTokens, limit)
-			r.recordContextCompressionFailure("checking the compressed prompt size", err)
-			r.emitContextCompressionRuntimeWarning("checking the compressed prompt size", err)
-			return nil, err
-		}
 		if compressionPromptTokens > compressionPromptLimit {
 			log.Warnf(
 				"context-compression prompt exceeds advisory input budget: actual=%d limit=%d; continuing",
 				compressionPromptTokens, compressionPromptLimit,
 			)
 		}
-	}
-	if compressionRequired && timeline == nil {
-		err := fmt.Errorf("timeline is unavailable")
-		r.recordContextCompressionFailure("starting context compression", err)
-		r.emitContextCompressionUnavailable(promptTokens, limit, err)
-		return nil, compressionFailure("starting context compression", err)
 	}
 	return finish(result, images), nil
 }
