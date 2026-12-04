@@ -213,15 +213,15 @@ func (b *astbuilder) assignToVar(left *ssa.Variable, address, right ssa.Value) {
 	}
 	right = b.copyStruct(right)
 	if u, ok := ssa.ToUndefined(address); ok && u.Kind == ssa.UndefinedGlobalObject {
-		b.EmitStore(address, right)
+		ssa.RecordMemoryWrite(right, address, right, right.GetType(), b.EmitConstInst(int64(0)))
 		b.AssignVariable(b.CreateVariable(b.fileObjects[u.GetName()].slotName()), right)
 		return
 	}
 	b.AssignVariable(left, right)
-	if field, ok := ssa.ToBinOp(address); ok && field.Op == ssa.OpFieldAddr {
-		b.EmitStore(address, right)
+	if _, key := left.GetMemberCall(); key != nil {
+		ssa.RecordMemoryWrite(right, address, right, right.GetType(), b.EmitConstInst(int64(0)))
 	} else if left.IsPointer() && !utils.IsNil(address) {
-		ssa.MarkDeref(b.EmitStore(address, right), address)
+		ssa.MarkDerefWrite(right, address, right)
 	}
 	if extra, ok := b.starAssignExtra[left]; ok && extra != nil {
 		b.AssignVariable(extra, right)
@@ -268,12 +268,15 @@ func (b *astbuilder) materializeStarLoad(ptr ssa.Value) ssa.Value {
 	if utils.IsNil(loaded) {
 		loaded = stored
 	}
-	load := b.EmitLoad(ptr, loaded)
-	if load == nil {
+	if loaded == nil {
+		loaded = b.EmitUndefined("memory")
+	}
+	if loaded == nil {
 		return nil
 	}
-	ssa.MarkDeref(load, ptr)
-	return load
+	ssa.RecordMemoryRead(loaded, ptr, loaded.GetType(), false, b.EmitConstInst(int64(0)))
+	ssa.MarkDeref(loaded, ptr)
+	return loaded
 }
 
 func starLoadPreferStored(origin ssa.Value) bool {

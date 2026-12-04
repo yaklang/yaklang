@@ -12,17 +12,7 @@ import (
 // the scoped member variable for def-use, phis and parameter writeback. Do
 // not use a fresh load as the scope key for a second access to the same field.
 func reachingObject(v ssa.Value) ssa.Value {
-	for {
-		u, ok := ssa.ToUnOp(v)
-		if !ok || u.Op != ssa.OpLoad || u.Reaching <= 0 {
-			return v
-		}
-		def, ok := u.GetValueById(u.Reaching)
-		if !ok || def == nil || def == v {
-			return v
-		}
-		v = def
-	}
+	return v
 }
 
 func (b *astbuilder) memberAccess(base, key ssa.Value, arrow, wantPlace bool) (ssa.Value, *ssa.Variable) {
@@ -65,11 +55,49 @@ func (b *astbuilder) memberAccess(base, key ssa.Value, arrow, wantPlace bool) (s
 			typ = shape.GetField(key)
 		}
 	}
-	addr := b.EmitFieldAddr(base, key, typ)
+	addr := b.fieldAddress(b.projectionBase(base), key, typ)
 	if wantPlace {
 		return addr, left
 	}
 	return b.readLvalue(addr, left), left
+}
+
+// projectionBase resolves a nested field access to the address recorded for
+// the inner field, so the outer projection keeps the full path (s.origin.x).
+func (b *astbuilder) projectionBase(base ssa.Value) ssa.Value {
+	if utils.IsNil(base) {
+		return base
+	}
+	prog := base.GetProgram()
+	if prog == nil {
+		return base
+	}
+	for _, op := range prog.MemFacts().OpsBySite(base.GetId()) {
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpLoad || op.TargetID <= 0 {
+			continue
+		}
+		if address, ok := base.GetValueById(op.TargetID); ok && address != nil {
+			return address
+		}
+	}
+	return base
+}
+
+// fieldAddress creates the value that carries the projection coordinates. It
+// is a native SSA value; the field/offset/index facts live in MemFactStore.
+func (b *astbuilder) fieldAddress(base, key ssa.Value, typ ssa.Type) ssa.Value {
+	if utils.IsNil(base) || utils.IsNil(key) {
+		return nil
+	}
+	addr := b.EmitUndefined("fieldaddr")
+	if addr == nil {
+		return nil
+	}
+	if typ != nil {
+		addr.SetType(typ)
+	}
+	ssa.RecordFieldProjection(addr, base, key, typ)
+	return addr
 }
 
 // readLvalue performs the lvalue-to-rvalue conversion. Plain assignment and
@@ -85,27 +113,22 @@ func (b *astbuilder) readLvalue(addr ssa.Value, left *ssa.Variable) ssa.Value {
 		if def == nil {
 			def = obj.initial
 		}
-		return b.emitObjectLoad(addr, def)
+		if def != nil {
+			ssa.RecordMemoryRead(def, addr, def.GetType(), false, b.EmitConstInst(int64(0)))
+		}
+		return def
 	}
-	if field, ok := ssa.ToBinOp(addr); ok && field.Op == ssa.OpFieldAddr {
-		obj, key := left.GetMemberCall()
-		return b.emitObjectLoad(addr, b.ReadMemberCallValue(obj, key))
+	if obj, key := left.GetMemberCall(); obj != nil && key != nil {
+		value := b.ReadMemberCallValue(obj, key)
+		if value != nil {
+			ssa.RecordMemoryRead(value, addr, value.GetType(), false, b.EmitConstInst(int64(0)))
+		}
+		return value
 	}
 	if left.IsPointer() && !utils.IsNil(addr) {
 		return b.materializeStarLoad(addr)
 	}
 	return b.ReadValue(left.GetName())
-}
-
-func (b *astbuilder) emitObjectLoad(address, reaching ssa.Value) ssa.Value {
-	load := b.EmitLoad(address, reaching)
-	if load == nil {
-		return nil
-	}
-	if typ := address.GetType(); typ != nil && typ.GetTypeKind() != ssa.AnyTypeKind {
-		load.SetType(typ)
-	}
-	return load
 }
 
 // fileObject is translation-unit local; a scoped SSA version tracks the
@@ -155,7 +178,7 @@ func (b *astbuilder) copyStruct(value ssa.Value) ssa.Value {
 	if typ == nil || typ.Kind != ssa.StructTypeKind {
 		return value
 	}
-	copy := b.EmitUnOp(ssa.OpValueCopy, value)
+	copy := b.EmitUndefined("")
 	if copy == nil {
 		return nil
 	}
@@ -177,10 +200,11 @@ func (b *astbuilder) snapshotMembers(dst, src ssa.Value, typ *ssa.ObjectType) {
 		}
 		sub := cStructObjectType(field)
 		if sub != nil && (sub.Kind == ssa.StructTypeKind || sub.Kind == ssa.SliceTypeKind) && !utils.IsNil(pair.Member) {
-			addr := b.EmitFieldAddr(dst, pair.Key, sub)
-			child := b.EmitLoad(addr, nil)
+			addr := b.fieldAddress(dst, pair.Key, sub)
+			child := b.EmitUndefined("")
 			if child != nil {
 				child.SetType(sub)
+				ssa.RecordMemoryRead(child, addr, sub, false, b.EmitConstInst(int64(0)))
 				// Bind the new child's owner and field in the caller scope.
 				// Nested parameter writeback must target this copy, not src.
 				b.AssignVariable(b.CreateMemberCallVariable(dst, pair.Key), child)

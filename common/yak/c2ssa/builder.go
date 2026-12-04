@@ -310,9 +310,9 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 						continue
 					}
 					if child, ok := ssa.GetLatestMemberByKey(obj, key); ok {
-						addr := b.EmitFieldAddr(obj, key, field)
+						addr := b.fieldAddress(obj, key, field)
 						// This sets up storage; it is not a source-level write.
-						b.EmitBinOp(ssa.OpStore, addr, child)
+						ssa.RecordMemoryWrite(child, addr, child, field, b.EmitConstInst(int64(0)))
 					}
 				}
 				return obj
