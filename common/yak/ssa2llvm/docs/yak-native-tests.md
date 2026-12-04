@@ -11,7 +11,7 @@ bash scripts/ssa-test.sh -tags ssa2llvm_yak_e2e -count=1 -v \
   -run '^TestYakAOT(Algorithms|Tools)$' ./common/yak/ssa2llvm/tests
 ```
 
-不传 `ssa2llvm_yak_e2e` 标签时，Go 不编译这组测试。只运行一个用例时，可用 `-run '^TestYakAOTTools$/^http_post$'`。测试使用临时目录，不要求固定端口。编译参数 `-f ""` 表示执行脚本顶层语句；脚本内名为 `check` 的闭包不会被当作入口。
+不传 `ssa2llvm_yak_e2e` 标签时，Go 不编译这组测试。只运行一个用例时，可用 `-run '^TestYakAOTTools$/^http_post$'`。测试使用临时目录，不要求固定端口。编译参数 `-f ""` 优先执行脚本顶层语句；脚本内名为 `check` 的闭包不会被当作入口。只有脚本没有顶层语句时，才回退到 `check`。
 
 CI 默认不运行这组测试。手动触发 `ssa2llvm-test` 时把输入 `yak_e2e` 设为 `true`，工作流会追加 `yak_e2e` 分组。
 
