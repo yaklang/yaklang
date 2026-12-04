@@ -172,15 +172,17 @@ IRify格式有两种类型：
 {
   "input": "/tmp/sample.jar",                // 输入路径
   "language": "java",                        // 该输入归属的语言
-  "scanned": 12,                             // 成功转换并参与扫描的成员数
+  "scanned": 12,                             // 成功转换（含降级）并参与扫描的成员数
   "excluded": 1,                             // 主动排除的成员数（例如 module-info）
-  "failed": 1,                               // 转换失败的成员数
-  "reasons": ["com/example/Broken.java: ..."], // 失败成员与原因
-  "partial": true                            // true 表示只完成部分覆盖
+  "failed": 1,                               // 未能产出可扫描源码的成员数
+  "reasons": ["com/example/Broken.class: ..."], // 失败或降级成员与原因
+  "partial": true                            // true 表示有失败或降级成员
 }
 ```
 `partial` 为 true 时，成功成员的风险与文件仍保留在 `Risks` 与 `File` 中。
 `excluded` 与 `failed` 分开计数：主动排除项不是转换失败。
+反编译只返回 fallback 注释的成员不计入 `scanned`，而是计入 `failed` 并在 `reasons` 说明。
+降级（partial）源码仍计入 `scanned` 并参与扫描，但会让 `partial` 为 true，原因同样写入 `reasons`。
 字段也写入 `irify_report_schema.json`。
 
 SARIF 报告将同一数组放在 `runs[].properties.binary_coverage`。读取制品的下游无需解析日志即可判断完整或部分扫描。
