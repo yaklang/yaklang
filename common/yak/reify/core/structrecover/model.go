@@ -1,0 +1,102 @@
+// Package structrecover recovers aggregate layouts from the memory facts of a
+// lifted program. It follows the evidence-first approach of OSPREY and TRex:
+// field offsets and widths come from access facts, pointer and array fields
+// from how the loaded values are used, and conflicting objects are merged by
+// their structural signature.
+package structrecover
+
+import "fmt"
+
+// Kind is the recovered storage class of one field.
+type Kind uint8
+
+const (
+	KindUnknown Kind = iota
+	KindInt
+	KindUInt
+	KindPointer
+	KindArray
+	KindFloat
+)
+
+// String returns the C spelling of the kind.
+func (k Kind) String() string {
+	switch k {
+	case KindInt:
+		return "int"
+	case KindUInt:
+		return "uint"
+	case KindPointer:
+		return "pointer"
+	case KindArray:
+		return "array"
+	case KindFloat:
+		return "float"
+	default:
+		return "unknown"
+	}
+}
+
+// Field is one recovered member of an aggregate.
+type Field struct {
+	Offset     int64   `json:"offset"`
+	Size       int64   `json:"size"`
+	Kind       Kind    `json:"kind"`
+	Name       string  `json:"name,omitempty"`
+	Stride     int64   `json:"stride,omitempty"`
+	Count      int64   `json:"count,omitempty"`
+	PointerTo  int64   `json:"pointer_to,omitempty"`
+	Read       bool    `json:"read,omitempty"`
+	Write      bool    `json:"write,omitempty"`
+	Hits       int     `json:"hits"`
+	Confidence float64 `json:"confidence"`
+}
+
+// End returns the first byte after the field. An array field stores the
+// element size in Size and the element count in Count.
+func (f Field) End() int64 {
+	size := f.Size
+	if f.Kind == KindArray && f.Count > 0 {
+		size *= f.Count
+	}
+	return f.Offset + size
+}
+
+// Struct is one recovered aggregate layout.
+type Struct struct {
+	Name       string  `json:"name,omitempty"`
+	Size       int64   `json:"size"`
+	Fields     []Field `json:"fields"`
+	Members    []int64 `json:"members,omitempty"`
+	Hits       int     `json:"hits"`
+	Conflicts  int     `json:"conflicts,omitempty"`
+	Score      float64 `json:"score"`
+	Confidence float64 `json:"confidence"`
+	Union      bool    `json:"union,omitempty"`
+	Recursive  bool    `json:"recursive,omitempty"`
+}
+
+// Signature identifies a layout by its field shape, ignoring names, widths of
+// pointers beyond size, and hit counts. Two objects with the same signature
+// are instances of the same type in the recovered model.
+func (s *Struct) Signature() string {
+	if s == nil {
+		return ""
+	}
+	key := ""
+	for _, field := range s.Fields {
+		key += fmt.Sprintf("%d:%d:%d;", field.Offset, field.Size, field.Kind)
+	}
+	return key
+}
+
+// clone returns a copy that callers may refine without touching the evidence.
+func (s *Struct) clone() *Struct {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	out.Fields = append([]Field(nil), s.Fields...)
+	out.Members = append([]int64(nil), s.Members...)
+	return &out
+}

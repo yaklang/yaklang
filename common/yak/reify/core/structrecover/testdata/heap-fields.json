@@ -1,0 +1,64 @@
+{
+  "name": "heap-fields",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function alloc @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = constant 0x20",
+    "  0x1001  write_register %rdi, v1 [write_register]",
+    "  0x1002  v2:ptr64 = call @malloc [call]",
+    "  0x1003  v3:i64 = read_register %rbp [read_register]",
+    "  0x1004  v4:i64 = constant 0xfffffffffffffff0",
+    "  0x1005  v5:ptr64 = add v3, v4",
+    "  0x1006  store v5, v2 [write_memory]",
+    "  0x1007  v6:ptr64 = load v5 [read_memory]",
+    "  0x1008  v7:i64 = constant 0x4",
+    "  0x1009  v8:ptr64 = add v6, v7",
+    "  0x100a  v9:i32 = constant 0x7",
+    "  0x100b  store v8, v9 [write_memory]",
+    "  0x100c  v10:i32 = load v6 [read_memory]",
+    "  0x100d  return v10"
+  ],
+  "ssair": [
+    "extern malloc",
+    "alloc",
+    "type: () -> i32",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t1    = <i64> 32",
+    "\t<ptr64> t2  = call <any> malloc (<i64> 32) binding[] member[]",
+    "\t<i64> t3    = <i64> 18446744073709551600",
+    "\t<ptr64> t4  = <i64> entry_rbp add <i64> 18446744073709551600",
+    "\t<number> t5 = <number> 0",
+    "\t<i64> t6    = <i64> 4",
+    "\t<ptr64> t7  = <ptr64> t2 add <i64> 4",
+    "\t<i32> t8    = <i32> 7",
+    "\t<number> t9 = <number> 0",
+    "\tret <i32> t10",
+    ""
+  ],
+  "source": [
+    "struct pair { int a; int b; };",
+    "struct pair *alloc(void) { struct pair *p = malloc(32); p->b = 7; return p; }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 4,
+            "size": 4,
+            "kind": "int"
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}
