@@ -172,16 +172,24 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 - ELF 函数边界恢复：符号表、`.eh_frame`、`init/fini_array`、PLT、入口、递归下降和尾部扫描；边界来源写入 `ssair`/`source` 函数头。
 - PE 与 Mach-O 的函数边界来自格式元数据（`LC_FUNCTION_STARTS`、导出表、`.pdata`）、符号表与直接调用目标；`.eh_frame` 解析在 AMD64 与 ARM64 之间共用。
 - YakSSA → C：`ssa2source.Render` 调用默认的 `ssa2source/csource` 渲染器；输出结构体、命名局部变量和 `p->field`。`RenderText` 只保留为调试用文本。
-- 无调试信息结构体恢复：`core/structrecover` 只用内存访问事实重建字段偏移、宽度、指针与数组，`reify structs` 输出 JSON、表格或 C 声明。
+- 无调试信息结构体恢复：`core/structrecover` 只用内存访问事实重建字段偏移、宽度、指针与数组。`renderssa` 的回退路径自动把恢复结果写入 C 类型并渲染 `p->field_<offset>`；`reify structs` 用于单独查看 JSON、表格或 C 声明。
 - 命令行只读检查，不执行输入。
 
 ## 结构体恢复（无调试信息）
 
 `core/structrecover` 的流程分三段：
 
-1. **P1 确定性布局**：按基址对象分组访问，合并偏移与宽度，按形状签名跨对象合并。
-2. **P2 细化**：等步长字段折叠为数组，载入值被再次寻址的字段标记为指针，重叠布局标记为联合。
+1. **P1 确定性布局**：按基址对象分组访问，合并偏移与宽度；先按兼容形状合并
+   跨对象实例，再把指针字段指向的对象保持为独立类型。
+2. **P2 细化**：把窄访问切入的宽字段拆成更小的字段；等步长字段折叠为数组；
+   载入值被再次寻址的字段标记为指针；`memcpy`/`memset`/`strncpy` 的长度参数
+   配合末字节访问恢复字符数组；重叠布局标记为联合。
 3. **P3 命名**：默认按偏移命名；`LLMNamer` 只选择名字，不改布局。
+
+没有 DWARF 时，`csource.LoadModel` 自动调用这条流程：恢复出的结构写入
+`Model.Structs`，基址值与载入值经 `BaseOf` 映射到结构指针。函数参数、栈槽
+载入值和堆对象访问因此都能渲染成 `p->field_0`、`p->field_16[i]`，而不是
+裸 `*(int64_t *)(base + 8)`。`reify structs` 只是同一流程的诊断入口。
 
 参考实现和论文：
 

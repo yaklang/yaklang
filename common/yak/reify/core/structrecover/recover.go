@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
@@ -69,6 +70,7 @@ type fieldEvidence struct {
 type arrayEvidence struct {
 	offset int64
 	stride int64
+	count  int64
 	hits   int
 }
 
@@ -80,6 +82,50 @@ type objectEvidence struct {
 	arrays    map[int64]*arrayEvidence
 }
 
+// Result is one recovery run: the layouts and the mapping from SSA values to
+// the object whose layout they address.
+type Result struct {
+	Structs []*Struct       `json:"structs"`
+	BaseOf  map[int64]int64 `json:"base_of,omitempty"`
+}
+
+// unionFind groups base values that point at the same object. A parameter and
+// the argument it receives are one object; every edge of a phi that selects a
+// pointer is one object too.
+type unionFind struct {
+	parent map[int64]int64
+}
+
+func newUnionFind() *unionFind {
+	return &unionFind{parent: make(map[int64]int64)}
+}
+
+func (u *unionFind) find(id int64) int64 {
+	parent, ok := u.parent[id]
+	if !ok {
+		u.parent[id] = id
+		return id
+	}
+	if parent == id {
+		return id
+	}
+	root := u.find(parent)
+	u.parent[id] = root
+	return root
+}
+
+func (u *unionFind) union(left, right int64) {
+	left, right = u.find(left), u.find(right)
+	if left == right {
+		return
+	}
+	// Keep the smaller id as the root so the result is deterministic.
+	if left > right {
+		left, right = right, left
+	}
+	u.parent[right] = left
+}
+
 type recovery struct {
 	program   *ssa.Program
 	options   Options
@@ -88,6 +134,10 @@ type recovery struct {
 	slotStore map[slotKey][]*ssadb.IrMemOp
 	objects   map[int64]*objectEvidence
 	bases     map[int64]bool
+	baseOf    map[int64]int64
+	uf        *unionFind
+	paramArgs map[int64][]int64
+	frames    map[int64]bool
 	// siteField maps a load result to the field that produced it, so a value
 	// used as an address marks its source field as a pointer.
 	siteField map[int64]fieldRef
@@ -113,8 +163,17 @@ type address struct {
 }
 
 // Recover derives aggregate candidates from the memory facts of program.
-// It never reads debug information; the layout comes only from accesses.
 func Recover(program *ssa.Program, options ...Option) ([]*Struct, error) {
+	result, err := RecoverDetailed(program, options...)
+	if err != nil {
+		return nil, err
+	}
+	return result.Structs, nil
+}
+
+// RecoverDetailed derives aggregate candidates and the base-value mapping.
+// It never reads debug information; the layout comes only from accesses.
+func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	if program == nil {
 		return nil, fmt.Errorf("structrecover: nil program")
 	}
@@ -134,13 +193,18 @@ func Recover(program *ssa.Program, options ...Option) ([]*Struct, error) {
 		slotStore:     make(map[slotKey][]*ssadb.IrMemOp),
 		objects:       make(map[int64]*objectEvidence),
 		bases:         make(map[int64]bool),
+		baseOf:        make(map[int64]int64),
+		uf:            newUnionFind(),
+		paramArgs:     make(map[int64][]int64),
+		frames:        make(map[int64]bool),
 		siteField:     make(map[int64]fieldRef),
 		pointerTarget: make(map[fieldRef]int64),
 		visiting:      make(map[int64]bool),
 	}
 	r.index()
 	r.collect()
-	return r.build(), nil
+	layouts := r.build()
+	return &Result{Structs: layouts, BaseOf: r.baseOf}, nil
 }
 
 // index records the fact rows recovery needs by id.
@@ -163,6 +227,7 @@ func (r *recovery) index() {
 			}
 		}
 	}
+	r.indexCalls()
 	for _, stores := range r.slotStore {
 		sort.SliceStable(stores, func(i, j int) bool {
 			if stores[i].FuncID != stores[j].FuncID {
@@ -171,6 +236,53 @@ func (r *recovery) index() {
 			return stores[i].InstOrder < stores[j].InstOrder
 		})
 	}
+}
+
+// indexCalls records which argument each callee parameter receives, so a
+// pointer parameter and its argument resolve to one object.
+func (r *recovery) indexCalls() {
+	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
+		if fn == nil {
+			return true
+		}
+		for _, blockID := range fn.Blocks {
+			block, ok := fn.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, instID := range block.Insts {
+				instruction, ok := fn.GetInstructionById(instID)
+				if !ok || instruction == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(instruction)
+				if !ok || call == nil {
+					continue
+				}
+				callee, ok := fn.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				target, ok := callee.(*ssa.Function)
+				if !ok || target == nil {
+					continue
+				}
+				params := target.Params
+				for index, paramID := range params {
+					if index >= len(call.Args) {
+						break
+					}
+					if value, ok := target.GetValueById(paramID); ok && value != nil {
+						if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" {
+							continue
+						}
+					}
+					r.paramArgs[paramID] = append(r.paramArgs[paramID], call.Args[index])
+				}
+			}
+		}
+		return true
+	})
 }
 
 // collect turns access rows into field evidence.
@@ -190,6 +302,8 @@ func (r *recovery) collect() {
 			r.collectAccess(op, kind)
 		}
 	}
+	r.collectCallArrays()
+	r.unify()
 	// A load whose result is used as an address produced a pointer field.
 	for base := range r.bases {
 		ref, ok := r.siteField[base]
@@ -205,6 +319,143 @@ func (r *recovery) collect() {
 	}
 }
 
+// unify folds the evidence of every aliased base into one object and rewrites
+// the reference maps to the surviving root.
+func (r *recovery) unify() {
+	roots := make(map[int64]*objectEvidence)
+	for id, evidence := range r.objects {
+		root := r.uf.find(id)
+		if target := roots[root]; target != nil {
+			mergeObjectEvidence(target, evidence)
+			continue
+		}
+		evidence.object = root
+		roots[root] = evidence
+	}
+	r.objects = roots
+	for id, base := range r.baseOf {
+		r.baseOf[id] = r.uf.find(base)
+	}
+	for site, ref := range r.siteField {
+		ref.base = r.uf.find(ref.base)
+		r.siteField[site] = ref
+	}
+	for id := range r.bases {
+		r.baseOf[id] = r.uf.find(id)
+	}
+	targets := make(map[fieldRef]int64, len(r.pointerTarget))
+	for ref, target := range r.pointerTarget {
+		ref.base = r.uf.find(ref.base)
+		targets[ref] = r.uf.find(target)
+	}
+	r.pointerTarget = targets
+}
+
+func mergeObjectEvidence(into, from *objectEvidence) {
+	into.hits += from.hits
+	into.conflicts += from.conflicts
+	for offset, field := range from.fields {
+		existing := into.fields[offset]
+		if existing == nil {
+			into.fields[offset] = field
+			continue
+		}
+		existing.hits += field.hits
+		existing.size = mergeSize(existing.size, field.size)
+		if field.minSize > 0 && (existing.minSize == 0 || field.minSize < existing.minSize) {
+			existing.minSize = field.minSize
+		}
+		existing.read = existing.read || field.read
+		existing.write = existing.write || field.write
+		existing.pointer = existing.pointer || field.pointer
+	}
+	for offset, array := range from.arrays {
+		if existing := into.arrays[offset]; existing != nil {
+			existing.hits += array.hits
+			if array.stride > 0 {
+				existing.stride = array.stride
+			}
+			continue
+		}
+		into.arrays[offset] = array
+	}
+}
+
+// collectCallArrays uses the size argument of memcpy, memset and strncpy to
+// name a character or byte array. The range is accepted only when a direct
+// access already reaches its last byte, so an unrelated call cannot invent a
+// field.
+func (r *recovery) collectCallArrays() {
+	names := map[string]bool{"memcpy": true, "memset": true, "strncpy": true, "strcpy": true, "snprintf": true}
+	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
+		if fn == nil {
+			return true
+		}
+		for _, blockID := range fn.Blocks {
+			block, ok := fn.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, instID := range block.Insts {
+				instruction, ok := fn.GetInstructionById(instID)
+				if !ok || instruction == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(instruction)
+				if !ok || call == nil || len(call.Args) < 3 {
+					continue
+				}
+				callee, ok := fn.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				function, ok := callee.(*ssa.Function)
+				if !ok || function == nil {
+					continue
+				}
+				short := strings.ToLower(function.GetName())
+				if index := strings.LastIndex(short, "."); index >= 0 {
+					short = short[index+1:]
+				}
+				if !names[short] {
+					continue
+				}
+				size, ok := r.constValue(call.Args[2], 0)
+				if !ok || size <= 0 || size > 4096 {
+					continue
+				}
+				address, ok := r.resolveID(call.Args[0], 0)
+				if !ok || address.offset < 0 {
+					continue
+				}
+				evidence := r.object(address.base)
+				r.baseOf[call.Args[0]] = address.base
+				last := evidence.fields[address.offset+size-1]
+				next := evidence.fields[address.offset+size]
+				if last == nil && next == nil {
+					if evidence.fields[address.offset] == nil {
+						continue
+					}
+					// strcpy has no size; fall back to the last observed byte.
+					size = 1
+					for offset := range evidence.fields {
+						if offset >= address.offset && offset-address.offset+1 > size {
+							size = offset - address.offset + 1
+						}
+					}
+				}
+				count := size
+				if next != nil {
+					count++
+				}
+				evidence.arrays[address.offset] = &arrayEvidence{offset: address.offset, stride: 1, count: count, hits: 1}
+				evidence.hits++
+			}
+		}
+		return true
+	})
+}
+
 func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	addr, ok := r.resolveID(op.TargetID, 0)
 	if !ok {
@@ -217,6 +468,7 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	}
 	width := r.accessWidth(op, kind)
 	evidence := r.object(addr.base)
+	r.baseOf[op.TargetID] = addr.base
 	field := evidence.field(addr.offset)
 	field.hits++
 	field.size = mergeSize(field.size, width)
@@ -367,6 +619,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 					} else {
 						inner.offset += literal
 					}
+					r.baseOf[id] = inner.base
 					return inner, true
 				}
 			}
@@ -374,6 +627,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 				if literal, ok := constOf(left); ok {
 					if inner, ok := r.resolveID(binop.Y, depth+1); ok {
 						inner.offset += literal
+						r.baseOf[id] = inner.base
 						return inner, true
 					}
 				}
@@ -384,6 +638,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		if inner, ok := r.resolveID(cast.Value, depth+1); ok {
+			r.baseOf[id] = inner.base
 			return inner, true
 		}
 		return address{}, false
@@ -396,16 +651,19 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 				r.bases[id] = true
 				return address{base: id, ok: true}, true
 			}
+			// Every selected pointer is a member of the same object, even when
+			// the edges name different bases.
+			r.uf.union(id, inner.base)
 			if index == 0 {
 				first = inner
 				continue
 			}
 			if inner.base != first.base || inner.offset != first.offset {
-				r.bases[id] = true
 				return address{base: id, ok: true}, true
 			}
 		}
 		if first.ok {
+			r.baseOf[id] = first.base
 			return first, true
 		}
 		r.bases[id] = true
@@ -413,6 +671,16 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
+		// The argument only tells which object the parameter points at. The
+		// parameter itself has no displacement: a stack argument would make
+		// every member access look frame-relative and get skipped.
+		for _, argument := range r.paramArgs[id] {
+			if inner, ok := r.resolveID(argument, depth+1); ok && !r.frames[inner.base] {
+				// A stack argument is the address of the object, not the
+				// object itself; the callee sees the pointee, not the slot.
+				r.uf.union(id, inner.base)
+			}
+		}
 		return address{base: id, ok: true}, true
 	}
 	if _, ok := ssa.ToCall(value); ok {
@@ -424,6 +692,8 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 			if slot, ok := r.resolveID(load.TargetID, depth+1); ok && slot.offset < 0 {
 				if stored, ok := r.storedValue(slot, load); ok {
 					if resolved, ok := r.resolveID(stored, depth+1); ok {
+						r.uf.union(id, resolved.base)
+						r.baseOf[id] = resolved.base
 						return resolved, true
 					}
 				}
@@ -431,6 +701,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		}
 		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" {
 			r.bases[id] = true
+			r.frames[id] = true
 			return address{base: id, ok: true}, true
 		}
 	}
@@ -457,6 +728,23 @@ func (r *recovery) storedValue(slot address, load *ssadb.IrMemOp) (int64, bool) 
 		return 0, false
 	}
 	return best.AuxValueID, true
+}
+
+func (r *recovery) constValue(id int64, depth int) (int64, bool) {
+	if depth > 8 {
+		return 0, false
+	}
+	_, value := r.valueOf(id)
+	if value == nil {
+		return 0, false
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		return constInt(constant)
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		return r.constValue(cast.Value, depth+1)
+	}
+	return 0, false
 }
 
 func (r *recovery) valueOf(id int64) (*ssa.Function, ssa.Value) {
@@ -511,7 +799,7 @@ func constInt(value ssa.Value) (int64, bool) {
 func (r *recovery) build() []*Struct {
 	var candidates []*Struct
 	for id, evidence := range r.objects {
-		if len(evidence.fields) < r.options.MinFields || evidence.hits < r.options.MinHits {
+		if len(evidence.fields) == 0 || evidence.hits < r.options.MinHits {
 			continue
 		}
 		candidate := evidence.structOf(r.options.PointerSize, r.pointerTarget)
@@ -525,27 +813,38 @@ func (r *recovery) build() []*Struct {
 		candidate.Score = score(candidate)
 		candidates = append(candidates, candidate)
 	}
+	// Larger layouts first, so a small view of the same object folds into the
+	// fuller one instead of creating a second type.
 	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].Hits != candidates[j].Hits {
-			return candidates[i].Hits > candidates[j].Hits
+		if len(candidates[i].Fields) != len(candidates[j].Fields) {
+			return len(candidates[i].Fields) > len(candidates[j].Fields)
 		}
 		return candidates[i].Members[0] < candidates[j].Members[0]
 	})
-	merged := make(map[string]*Struct)
-	var order []string
+	var merged []*Struct
 	for _, candidate := range candidates {
-		key := candidate.layoutKey()
-		existing := merged[key]
-		if existing == nil {
-			merged[key] = candidate
-			order = append(order, key)
+		placed := false
+		for _, existing := range merged {
+			if !compatibleLayouts(existing, candidate) {
+				continue
+			}
+			if relatedByPointer(existing, candidate) && !identicalLayout(existing, candidate) {
+				continue
+			}
+			mergeEvidence(existing, candidate)
+			placed = true
+			break
+		}
+		if !placed {
+			merged = append(merged, candidate)
+		}
+	}
+	result := merged[:0]
+	for _, candidate := range merged {
+		if len(candidate.Fields) < r.options.MinFields {
 			continue
 		}
-		mergeEvidence(existing, candidate)
-	}
-	result := make([]*Struct, 0, len(order))
-	for _, key := range order {
-		result = append(result, merged[key])
+		result = append(result, candidate)
 	}
 	refine(result, r.options.PointerSize)
 	sort.SliceStable(result, func(i, j int) bool {
@@ -557,19 +856,101 @@ func (r *recovery) build() []*Struct {
 	return result
 }
 
+// compatibleLayouts reports whether two layouts can describe the same object.
+// Every field of the smaller layout must match a field of the larger one by
+// offset and size; the larger layout may add fields.
+// relatedByPointer reports whether one layout points at a member of the other.
+// Such layouts describe different types even when their fields align.
+func relatedByPointer(left, right *Struct) bool {
+	members := func(s *Struct) map[int64]bool {
+		set := make(map[int64]bool, len(s.Members))
+		for _, member := range s.Members {
+			set[member] = true
+		}
+		return set
+	}
+	leftMembers, rightMembers := members(left), members(right)
+	for _, field := range left.Fields {
+		if field.Kind == KindPointer && field.PointerTo != 0 && rightMembers[field.PointerTo] {
+			return true
+		}
+	}
+	for _, field := range right.Fields {
+		if field.Kind == KindPointer && field.PointerTo != 0 && leftMembers[field.PointerTo] {
+			return true
+		}
+	}
+	return false
+}
+
+// identicalLayout reports the same fields at the same offsets. A recursive
+// type points at a member with this shape, so the two must stay one layout.
+func identicalLayout(left, right *Struct) bool {
+	if len(left.Fields) != len(right.Fields) {
+		return false
+	}
+	for index := range left.Fields {
+		if left.Fields[index].Offset != right.Fields[index].Offset || left.Fields[index].Size != right.Fields[index].Size {
+			return false
+		}
+	}
+	return true
+}
+
+func compatibleLayouts(left, right *Struct) bool {
+	small, large := left, right
+	if len(small.Fields) > len(large.Fields) {
+		small, large = large, small
+	}
+	byOffset := make(map[int64]Field, len(large.Fields))
+	for _, field := range large.Fields {
+		byOffset[field.Offset] = field
+	}
+	matches := 0
+	for _, field := range small.Fields {
+		other, ok := byOffset[field.Offset]
+		if !ok {
+			if overlappingField(large.Fields, field) {
+				return false
+			}
+			continue
+		}
+		if other.Size != field.Size {
+			return false
+		}
+		matches++
+	}
+	return matches > 0
+}
+
+func overlappingField(fields []Field, field Field) bool {
+	for _, other := range fields {
+		if field.Offset < other.End() && other.Offset < field.End() {
+			return true
+		}
+	}
+	return false
+}
+
 // mergeEvidence folds a second instance into the first. Pointer and array
 // evidence wins over a plain integer guess, because one instance saw the use
-// the other did not.
+// the other did not. Fields are matched by offset, not by index.
 func mergeEvidence(into, from *Struct) {
 	into.Members = append(into.Members, from.Members...)
 	into.Hits += from.Hits
 	into.Conflicts += from.Conflicts
-	for index := range into.Fields {
-		if index >= len(from.Fields) {
-			break
+	index := make(map[int64]int, len(into.Fields))
+	for position, field := range into.Fields {
+		index[field.Offset] = position
+	}
+	for _, other := range from.Fields {
+		position, ok := index[other.Offset]
+		if !ok {
+			into.Fields = append(into.Fields, other)
+			index[other.Offset] = len(into.Fields) - 1
+			continue
 		}
-		field := &into.Fields[index]
-		other := from.Fields[index]
+		field := &into.Fields[position]
 		field.Read = field.Read || other.Read
 		field.Write = field.Write || other.Write
 		field.Hits += other.Hits
@@ -585,11 +966,23 @@ func mergeEvidence(into, from *Struct) {
 			field.Count = other.Count
 		}
 	}
+	sort.SliceStable(into.Fields, func(i, j int) bool { return into.Fields[i].Offset < into.Fields[j].Offset })
+	into.Size = 0
+	for _, field := range into.Fields {
+		if field.End() > into.Size {
+			into.Size = field.End()
+		}
+	}
 	into.Confidence = confidence(into.Hits, into.Conflicts)
 	into.Score = score(into)
 }
 
 func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef]int64) *Struct {
+	for offset := range evidence.arrays {
+		if evidence.fields[offset] == nil {
+			evidence.fields[offset] = &fieldEvidence{offset: offset}
+		}
+	}
 	offsets := make([]int64, 0, len(evidence.fields))
 	for offset := range evidence.fields {
 		offsets = append(offsets, offset)
@@ -598,7 +991,11 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 	var fields []Field
 	var conflicts int
 	var previousEnd int64
+	var coveredUntil int64
 	for _, offset := range offsets {
+		if coveredUntil > 0 && offset < coveredUntil {
+			continue
+		}
 		entry := evidence.fields[offset]
 		if entry.size <= 0 {
 			entry.size = pointerSize
@@ -610,9 +1007,14 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 		if entry.size == 1 {
 			kind = KindUInt
 		}
+		var count int64
 		if array := evidence.arrays[offset]; array != nil && array.stride > 0 {
 			kind = KindArray
 			entry.size = array.stride
+			count = array.count
+			if count > 0 {
+				coveredUntil = offset + array.stride*count
+			}
 		}
 		if offset < previousEnd || (entry.minSize > 0 && entry.minSize != entry.size) {
 			conflicts++
@@ -622,6 +1024,7 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 			Size:       entry.size,
 			Kind:       kind,
 			Stride:     arrayStride(evidence.arrays[offset]),
+			Count:      count,
 			Read:       entry.read,
 			Write:      entry.write,
 			Hits:       entry.hits,
