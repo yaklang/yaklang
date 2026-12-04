@@ -423,6 +423,11 @@ var redundantIRIndexes = []struct{ table, index string }{
 	// GetScope is the only scope_name reader and it is dead code
 	// (GetScopeFromIrScopeName returns "not implemented").
 	{TableIrIndices, "idx_ir_indices_v1_scope_name"},
+	// idx_ir_codes_program_code duplicates ux_ir_codes_program_code exactly:
+	// same two columns, same order. Production served 23,628,585 lookups through
+	// the unique index and 474 through this copy, which still costs 5,073 MB of
+	// disk and one btree insert per written row.
+	{TableIrCodes, "idx_ir_codes_program_code"},
 	// Scoped covering indexes serve these name lookups.
 	{TableIrIndices, "idx_ir_indices_v1_variable_id"},
 	{TableIrIndices, "idx_ir_indices_v1_class_id"},
