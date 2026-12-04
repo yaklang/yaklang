@@ -11,8 +11,9 @@ const (
 	SessionSnapshotFileOperationWrite = "write"
 
 	// SessionSnapshotFileOperationLimit keeps the snapshot payload bounded.
-	// Once the limit is reached new paths are dropped and
-	// FileOperationsTruncated is set; known paths still keep counting.
+	// Known paths keep accumulating; new reads are dropped once full, while a
+	// new write evicts the least recently touched read-only path. Dropping or
+	// evicting sets FileOperationsTruncated.
 	SessionSnapshotFileOperationLimit = 100
 
 	// SessionSnapshotFileEditNodeID is the frontend event node for live file
@@ -131,10 +132,6 @@ func sortSessionSnapshotFileOperations(operations []SessionSnapshotFileOperation
 	})
 }
 
-func countSessionSnapshotFileOperationPaths(operations []SessionSnapshotFileOperation) int {
-	return len(operations)
-}
-
 // MergeSessionSnapshotFileOperations unions task-scoped file summaries for the
 // cumulative session view.
 func MergeSessionSnapshotFileOperations(base, next []SessionSnapshotFileOperation) ([]SessionSnapshotFileOperation, int, bool) {
@@ -160,14 +157,14 @@ func normalizeSessionSnapshotExecutionFileOperations(execution *SessionSnapshotE
 	execution.FileOperationsTruncated = execution.FileOperationsTruncated || truncated
 }
 
-func (c *Config) recordSessionSnapshotFileOperation(update SessionSnapshotFileOperation) (*SessionSnapshotFileOperation, bool) {
+func (c *Config) recordSessionSnapshotFileOperation(update SessionSnapshotFileOperation) bool {
 	update.Path = strings.TrimSpace(update.Path)
 	if c == nil || update.Path == "" {
-		return nil, false
+		return false
 	}
 	state := c.ensureSessionSnapshotState()
 	if state == nil {
-		return nil, false
+		return false
 	}
 
 	state.execution.mu.Lock()
@@ -189,7 +186,7 @@ func (c *Config) recordSessionSnapshotFileOperation(update SessionSnapshotFileOp
 			// recently touched read-only path (or the oldest path if every entry
 			// is a write) so the newest edit is always visible.
 			if update.WriteCount == 0 {
-				return nil, false
+				return false
 			}
 			victim := -1
 			for i := range operations {
@@ -214,29 +211,22 @@ func (c *Config) recordSessionSnapshotFileOperation(update SessionSnapshotFileOp
 	sortSessionSnapshotFileOperations(operations)
 	state.execution.stats.FileOperations = operations
 	state.execution.stats.FileOperationCount = len(operations)
-	for i := range operations {
-		if operations[i].Path == update.Path {
-			stat := operations[i]
-			return &stat, true
-		}
-	}
-	return nil, false
+	return true
 }
 
 // RecordSessionSnapshotFileRead records a successful file read action.
 func (c *Config) RecordSessionSnapshotFileRead(path string) bool {
-	_, ok := c.recordSessionSnapshotFileOperation(SessionSnapshotFileOperation{
+	return c.recordSessionSnapshotFileOperation(SessionSnapshotFileOperation{
 		Path:       path,
 		ReadCount:  1,
 		LastAction: SessionSnapshotFileOperationRead,
 		LastAt:     time.Now().Unix(),
 	})
-	return ok
 }
 
 // RecordSessionSnapshotFileEdit records a successful write with cumulative
 // line stats for the path.
-func (c *Config) RecordSessionSnapshotFileEdit(path string, addedLines, removedLines int, diffUnavailable, binary bool) (*SessionSnapshotFileOperation, bool) {
+func (c *Config) RecordSessionSnapshotFileEdit(path string, addedLines, removedLines int, diffUnavailable, binary bool) bool {
 	if addedLines < 0 {
 		addedLines = 0
 	}
@@ -255,10 +245,10 @@ func (c *Config) RecordSessionSnapshotFileEdit(path string, addedLines, removedL
 	})
 }
 
-// NotifySessionSnapshotFileAction consumes normalized yakit.File telemetry.
+// notifySessionSnapshotFileAction consumes normalized yakit.File telemetry.
 // It does not inspect tool names or tool params; the action itself carries the
 // path and, for writes, the single-operation line stats.
-func NotifySessionSnapshotFileAction(cfg AICallerConfigIf, runtimeID string, action *sessionSnapshotFileAction) {
+func notifySessionSnapshotFileAction(cfg AICallerConfigIf, runtimeID string, action *sessionSnapshotFileAction) {
 	if action == nil || action.IsDir {
 		return
 	}
@@ -277,13 +267,13 @@ func NotifySessionSnapshotFileAction(cfg AICallerConfigIf, runtimeID string, act
 			action.AddedLines == 0 && action.RemovedLines == 0 {
 			return
 		}
-		if _, ok := c.RecordSessionSnapshotFileEdit(
+		if !c.RecordSessionSnapshotFileEdit(
 			action.Path,
 			action.AddedLines,
 			action.RemovedLines,
 			diffUnavailable,
 			action.Binary,
-		); !ok {
+		) {
 			return
 		}
 		c.emitSessionSnapshotFileEdit(
