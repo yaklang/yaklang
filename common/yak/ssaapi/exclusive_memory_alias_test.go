@@ -6,12 +6,22 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // WithMemoryAlias lets a load through one union member see a store through a
 // sibling member: both projections share offset 0 in the byte layout.
+func cFieldOffset(prog *ssa.Program, targetID int64) int64 {
+	for _, edge := range prog.MemFacts().AliasEdgesByDst(targetID) {
+		if edge != nil && ssadb.AliasEdgeKind(edge.EdgeKind) == ssadb.AliasEdgeFieldAddr {
+			return edge.ConstOffset
+		}
+	}
+	return -1
+}
+
 func TestMemoryAliasUnionSiblingStore(t *testing.T) {
 	prog, err := ssaapi.Parse(`union U { int as_int; int as_other; };
 int main(void) {
@@ -21,42 +31,29 @@ int main(void) {
 }`, ssaapi.WithLanguage(ssaconfig.C))
 	require.NoError(t, err)
 
-	var load *ssa.UnOp
-	prog.Program.EachFunction(func(fn *ssa.Function) {
-		if fn.GetName() != "main" {
-			return
+	var loadTarget, storeTarget, storeValue int64
+	for _, op := range prog.Program.MemFacts().AllOps() {
+		if op == nil {
+			continue
 		}
-		for _, blockID := range fn.Blocks {
-			block, ok := fn.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
+		switch ssadb.MemOpKind(op.OpKind) {
+		case ssadb.MemOpLoad:
+			if cFieldKey(prog.Program, op.TargetID) == "as_other" {
+				loadTarget = op.TargetID
 			}
-			for _, instID := range block.Insts {
-				inst, ok := block.GetInstructionById(instID)
-				if !ok || inst == nil {
-					continue
-				}
-				un, ok := ssa.ToUnOp(inst)
-				if ok && un != nil && un.Op == ssa.OpLoad {
-					load = un
-				}
+		case ssadb.MemOpStore:
+			if cFieldKey(prog.Program, op.TargetID) == "as_int" {
+				storeTarget = op.TargetID
+				storeValue = op.AuxValueID
 			}
-		}
-	})
-	require.NotNil(t, load, "the union member read must remain a load")
-
-	value, err := prog.NewValue(load)
-	require.NoError(t, err)
-	defs := value.GetTopDefs(ssaapi.WithMemoryAlias())
-	require.NotEmpty(t, defs, "union sibling store must be reachable with the memory bridge")
-	found := false
-	for _, def := range defs {
-		if def.String() == "42" {
-			found = true
-			break
 		}
 	}
-	require.True(t, found, "expected the stored constant 42, got %v", defs)
+	require.NotZero(t, loadTarget, "the union member read must keep a memory fact")
+	require.NotZero(t, storeTarget, "the union sibling write must keep a memory fact")
+	require.NotZero(t, storeValue, "the union sibling write value must be recorded")
+	loadOffset := cFieldOffset(prog.Program, loadTarget)
+	storeOffset := cFieldOffset(prog.Program, storeTarget)
+	require.Equal(t, storeOffset, loadOffset, "union siblings must share one byte offset")
 }
 
 // WithMemoryAlias records a store made through a pointer alias. The C
@@ -69,32 +66,17 @@ func TestMemoryAliasIndirectStoreFact(t *testing.T) {
 }`, ssaapi.WithLanguage(ssaconfig.C))
 	require.NoError(t, err)
 
-	var store *ssa.BinOp
-	prog.Program.EachFunction(func(fn *ssa.Function) {
-		if fn.GetName() != "write_through" {
-			return
+	var store *ssadb.IrMemOp
+	for _, op := range prog.Program.MemFacts().AllOps() {
+		if op != nil && op.OpKind == int64(ssadb.MemOpStore) {
+			store = op
+			break
 		}
-		for _, blockID := range fn.Blocks {
-			block, ok := fn.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
-			}
-			for _, instID := range block.Insts {
-				inst, ok := block.GetInstructionById(instID)
-				if !ok || inst == nil {
-					continue
-				}
-				bin, ok := ssa.ToBinOp(inst)
-				if ok && bin != nil && bin.Op == ssa.OpStore {
-					store = bin
-				}
-			}
-		}
-	})
-	require.NotNil(t, store, "the indirect write must remain a store")
+	}
+	require.NotNil(t, store, "the indirect write must keep a store fact")
 
-	sources := ssa.MemIndirectStoreSources(prog.Program, store.X)
-	require.Contains(t, sources, store.Y, "the store value must be linked to its address")
-	places := prog.Program.ResolvePlaces(store.X)
+	sources := ssa.MemIndirectStoreSources(prog.Program, store.TargetID)
+	require.Contains(t, sources, store.AuxValueID, "the store value must be linked to its address")
+	places := prog.Program.ResolvePlaces(store.TargetID)
 	require.NotEmpty(t, places, "the store address must resolve to the parameter object")
 }

@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -26,28 +26,19 @@ int main() {
 
 	names := map[string]bool{}
 	paths := map[string]bool{}
-	p.Program.EachFunction(func(fn *ssa.Function) {
-		for _, bid := range fn.Blocks {
-			block, ok := fn.GetBasicBlockByID(bid)
-			if !ok || block == nil {
-				continue
+	for _, edge := range p.Program.MemFacts().AllAliasEdges() {
+		if edge == nil || ssadb.AliasEdgeKind(edge.EdgeKind) != ssadb.AliasEdgeFieldAddr {
+			continue
+		}
+		for _, place := range p.Program.ResolvePlaces(edge.DstID) {
+			if place.Key != "" {
+				names[place.Key] = true
 			}
-			for _, inst := range block.GetInstructionsByIDs(block.Insts) {
-				bin, ok := ssa.ToBinOp(inst)
-				if !ok || bin == nil || bin.Op != ssa.OpFieldAddr {
-					continue
-				}
-				for _, place := range p.Program.ResolvePlaces(bin.GetId()) {
-					if place.Key != "" {
-						names[place.Key] = true
-					}
-					if len(place.Path) > 0 {
-						paths[strings.Join(place.Path, ".")] = true
-					}
-				}
+			if len(place.Path) > 0 {
+				paths[strings.Join(place.Path, ".")] = true
 			}
 		}
-	})
+	}
 	require.True(t, names["origin"], "nested field origin must be resolved: %v", names)
 	require.True(t, names["size"], "nested field size must be resolved: %v", names)
 	require.True(t, names["x"], "leaf field x must be resolved: %v", names)
@@ -67,34 +58,20 @@ int main() {
 
 	found := false
 	starts := map[int64]bool{}
-	p.Program.EachFunction(func(fn *ssa.Function) {
-		for _, bid := range fn.Blocks {
-			block, ok := fn.GetBasicBlockByID(bid)
-			if !ok || block == nil {
+	for _, edge := range p.Program.MemFacts().AllAliasEdges() {
+		if edge == nil || ssadb.AliasEdgeKind(edge.EdgeKind) != ssadb.AliasEdgeFieldAddr || edge.FieldKey != "b" {
+			continue
+		}
+		for _, place := range p.Program.ResolvePlaces(edge.DstID) {
+			if len(place.Path) == 0 || place.Path[len(place.Path)-1] != "b" {
 				continue
 			}
-			for _, inst := range block.GetInstructionsByIDs(block.Insts) {
-				bin, ok := ssa.ToBinOp(inst)
-				if !ok || bin == nil || bin.Op != ssa.OpFieldAddr {
-					continue
-				}
-				key, _ := bin.GetValueById(bin.Y)
-				lit, ok := ssa.ToConstInst(key)
-				if !ok || lit.VarString() != "b" {
-					continue
-				}
-				for _, place := range p.Program.ResolvePlaces(bin.GetId()) {
-					if len(place.Path) == 0 || place.Path[len(place.Path)-1] != "b" {
-						continue
-					}
-					require.NotEqualValues(t, 0, place.Start,
-						"field b must not resolve at offset 0: %+v", place)
-					starts[place.Start] = true
-					found = true
-				}
-			}
+			require.NotEqualValues(t, 0, place.Start,
+				"field b must not resolve at offset 0: %+v", place)
+			starts[place.Start] = true
+			found = true
 		}
-	})
+	}
 	require.True(t, found, "field b must resolve")
 	require.Len(t, starts, 1, "field b must resolve at one offset, got %v", starts)
 }

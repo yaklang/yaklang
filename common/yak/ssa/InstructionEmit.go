@@ -286,45 +286,6 @@ func (f *FunctionBuilder) EmitUndefined(name string) *Undefined {
 	return u
 }
 
-// EmitFieldAddr describes a field or element using its evaluated base and
-// key. A nonconstant index remains a runtime operand and an unknown projection.
-func (f *FunctionBuilder) EmitFieldAddr(base, key Value, typ Type) Value {
-	addr := f.EmitBinOp(OpFieldAddr, base, key)
-	if addr == nil {
-		return nil
-	}
-	if typ != nil {
-		addr.SetType(typ)
-	}
-	recordFieldAddrFact(addr, base, key, typ)
-	return addr
-}
-
-// EmitLoad emits one ordered read. A reaching definition, when known, is
-// a def-use edge, not an instruction to execute instead of the read.
-func (f *FunctionBuilder) EmitLoad(address, reaching Value) *UnOp {
-	if f.CurrentBlock.finish || utils.IsNil(address) {
-		return nil
-	}
-	u := NewUnOp(OpLoad, address)
-	if !utils.IsNil(reaching) {
-		u.Reaching = reaching.GetId()
-		u.SetType(reaching.GetType())
-	}
-	f.emit(u)
-	recordLoadFact(u, address)
-	return u
-}
-
-// EmitStore records the write at the instruction site, not at the RHS.
-func (f *FunctionBuilder) EmitStore(address, value Value) Value {
-	site := f.EmitBinOp(OpStore, address, value)
-	if site != nil {
-		recordStoreFact(site, address, value)
-	}
-	return site
-}
-
 func (f *FunctionBuilder) EmitUnOp(op UnaryOpcode, v Value) Value {
 	if f.CurrentBlock.finish {
 		return nil

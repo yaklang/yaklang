@@ -5,10 +5,23 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
+func nextMemoryOpOrdinal(store *MemFactStore, siteID int64, kind ssadb.MemOpKind) int64 {
+	if store == nil || siteID <= 0 {
+		return 0
+	}
+	var ordinal int64
+	for _, op := range store.OpsBySite(siteID) {
+		if op != nil && ssadb.MemOpKind(op.OpKind) == kind {
+			ordinal++
+		}
+	}
+	return ordinal
+}
+
 // RecordMemoryRead records a load from address at site. The site value is the
 // SSA value that stands for the loaded contents; no OpLoad instruction is
 // emitted. frameSpill marks an uninitialized stack-frame read.
-func RecordMemoryRead(site, address Value, typ Type, frameSpill bool) {
+func RecordMemoryRead(site, address Value, typ Type, frameSpill bool, anchors ...Value) {
 	if utils.IsNil(site) || utils.IsNil(address) || site.GetId() <= 0 || address.GetId() <= 0 {
 		return
 	}
@@ -19,7 +32,11 @@ func RecordMemoryRead(site, address Value, typ Type, frameSpill bool) {
 	if prog == nil {
 		return
 	}
-	funcID, blockID, instOrder := instCoordinates(site)
+	coord := site
+	if len(anchors) > 0 && !utils.IsNil(anchors[0]) {
+		coord = anchors[0]
+	}
+	funcID, blockID, instOrder := instCoordinates(coord)
 	width := ComputeTypeByteWidth(typ)
 	if width <= 0 {
 		width = ComputeTypeByteWidth(address.GetType())
@@ -30,15 +47,16 @@ func RecordMemoryRead(site, address Value, typ Type, frameSpill bool) {
 	}
 	store := prog.MemFacts()
 	store.RecordOp(ssadb.IrMemOp{
-		SiteID:    site.GetId(),
-		FuncID:    funcID,
-		BlockID:   blockID,
-		InstOrder: instOrder,
-		OpKind:    int64(ssadb.MemOpLoad),
-		TargetID:  address.GetId(),
-		ByteWidth: width,
-		TypeID:    typeIDOf(prog, typ),
-		Flags:     int64(flags),
+		SiteID:     site.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpLoad),
+		ArgOrdinal: nextMemoryOpOrdinal(store, site.GetId(), ssadb.MemOpLoad),
+		TargetID:   address.GetId(),
+		ByteWidth:  width,
+		TypeID:     typeIDOf(prog, typ),
+		Flags:      int64(flags),
 	})
 	store.RecordAliasEdge(ssadb.IrAliasEdge{
 		FuncID:    funcID,
@@ -51,7 +69,7 @@ func RecordMemoryRead(site, address Value, typ Type, frameSpill bool) {
 
 // RecordMemoryWrite records a store of value to address at site. No OpStore
 // instruction is emitted.
-func RecordMemoryWrite(site, address, value Value, typ Type) {
+func RecordMemoryWrite(site, address, value Value, typ Type, anchors ...Value) {
 	if utils.IsNil(site) || utils.IsNil(address) || site.GetId() <= 0 || address.GetId() <= 0 {
 		return
 	}
@@ -62,7 +80,11 @@ func RecordMemoryWrite(site, address, value Value, typ Type) {
 	if prog == nil {
 		return
 	}
-	funcID, blockID, instOrder := instCoordinates(site)
+	coord := site
+	if len(anchors) > 0 && !utils.IsNil(anchors[0]) {
+		coord = anchors[0]
+	}
+	funcID, blockID, instOrder := instCoordinates(coord)
 	var valID, width int64
 	if !utils.IsNil(value) {
 		valID = value.GetId()
@@ -81,6 +103,7 @@ func RecordMemoryWrite(site, address, value Value, typ Type) {
 		BlockID:    blockID,
 		InstOrder:  instOrder,
 		OpKind:     int64(ssadb.MemOpStore),
+		ArgOrdinal: nextMemoryOpOrdinal(store, site.GetId(), ssadb.MemOpStore),
 		TargetID:   address.GetId(),
 		AuxValueID: valID,
 		ByteWidth:  width,

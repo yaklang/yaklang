@@ -1022,10 +1022,6 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 		switch ret := val.(type) {
 		case *ssa.Phi, *ssa.SideEffect:
 			vs = append(vs, v.NewValue(ret).getCallByEx(tmp)...)
-		case *ssa.UnOp:
-			if ret.Op == ssa.OpLoad && ret.Reaching == id {
-				vs = append(vs, v.NewValue(ret).getCallByEx(tmp)...)
-			}
 		case *ssa.Call:
 			call := ret
 			if call == nil || call.Method <= 0 {
@@ -1102,9 +1098,6 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 		}
 	}
 	checkUser := func(user ssa.User) (ssa.Value, bool) {
-		if load, ok := ssa.ToUnOp(user); ok && load.Op == ssa.OpLoad && load.Reaching > 0 {
-			return load, true
-		}
 		call, isCall := ssa.ToCall(user)
 		if isCall {
 			return call, true
@@ -1159,21 +1152,7 @@ func (v *Value) GetCallee() *Value {
 	}
 
 	if v.IsCall() {
-		method := v.GetOperand(0)
-		// The IR calls the value actually loaded at this site. The callee
-		// query asks for the callable definition shared by its call sites.
-		for method != nil {
-			u, ok := ssa.ToUnOp(method.getValue())
-			if !ok || u.Op != ssa.OpLoad || u.Reaching <= 0 {
-				break
-			}
-			def, ok := u.GetValueById(u.Reaching)
-			if !ok || def.GetId() == u.GetId() {
-				break
-			}
-			method = v.NewValue(def)
-		}
-		return method
+		return v.GetOperand(0)
 	}
 	return nil
 }
