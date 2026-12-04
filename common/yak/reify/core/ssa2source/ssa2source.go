@@ -838,12 +838,13 @@ func assignmentHasSideEffect(function *ssa.Function, id int64) bool {
 }
 
 type renderCtx struct {
-	function    *ssa.Function
-	usedCache   map[int64]bool
-	usedVisited map[int64]bool
-	phiRefs     map[int64]int
-	inlinedExpr map[int64]string
-	usesFrame   bool
+	function     *ssa.Function
+	usedCache    map[int64]bool
+	usedVisited  map[int64]bool
+	phiRefs      map[int64]int
+	inlinedExpr  map[int64]string
+	memOpsBySite map[int64][]*ssadb.IrMemOp
+	usesFrame    bool
 }
 
 func newRenderCtx(function *ssa.Function) *renderCtx {
@@ -851,11 +852,19 @@ func newRenderCtx(function *ssa.Function) *renderCtx {
 		return nil
 	}
 	rc := &renderCtx{
-		function:    function,
-		usedCache:   make(map[int64]bool, 64),
-		usedVisited: make(map[int64]bool, 16),
-		phiRefs:     phiEdgeValues(function),
-		inlinedExpr: make(map[int64]string),
+		function:     function,
+		usedCache:    make(map[int64]bool, 64),
+		usedVisited:  make(map[int64]bool, 16),
+		phiRefs:      phiEdgeValues(function),
+		inlinedExpr:  make(map[int64]string),
+		memOpsBySite: make(map[int64][]*ssadb.IrMemOp, 16),
+	}
+	if prog := function.GetProgram(); prog != nil {
+		for _, op := range prog.MemFacts().OpsByFunc(function.GetId()) {
+			if op != nil && op.SiteID > 0 {
+				rc.memOpsBySite[op.SiteID] = append(rc.memOpsBySite[op.SiteID], op)
+			}
+		}
 	}
 	rc.computeInlinedPointerExprs()
 	return rc
@@ -1058,14 +1067,11 @@ func (rc *renderCtx) memoryReadExpression(value ssa.Value) (string, bool) {
 	if prog == nil {
 		return "", false
 	}
-	for _, op := range prog.MemFacts().OpsBySite(value.GetId()) {
+	for _, op := range rc.memOpsBySite[value.GetId()] {
 		if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID <= 0 {
 			continue
 		}
 		return fmt.Sprintf("*(%s *)(%s)", cTypeName(value.GetType()), rc.memoryAddressExpr(value, op.TargetID)), true
-	}
-	if read, ok := ssa.ToUnOp(value); ok && read != nil && read.Op == ssa.UnaryOpcode("load") {
-		return rc.derefExpr(read), true
 	}
 	return "", false
 }
@@ -1082,7 +1088,7 @@ func (rc *renderCtx) memoryStoreExpressions(value ssa.Value) []string {
 		return nil
 	}
 	var out []string
-	for _, op := range prog.MemFacts().OpsBySite(value.GetId()) {
+	for _, op := range rc.memOpsBySite[value.GetId()] {
 		if op == nil || op.OpKind != int64(ssadb.MemOpStore) || op.TargetID <= 0 {
 			continue
 		}
@@ -1102,20 +1108,6 @@ func (rc *renderCtx) memoryAddressExpr(site ssa.Value, id int64) string {
 		}
 	}
 	return rc.exprByID(site, id)
-}
-
-func (rc *renderCtx) derefExpr(read *ssa.UnOp) string {
-	if read == nil {
-		return "*(void *)(unknown)"
-	}
-	return fmt.Sprintf("*(%s *)(%s)", cTypeName(read.GetType()), rc.exprByID(read, read.X))
-}
-
-func (rc *renderCtx) storeExpr(store *ssa.BinOp) string {
-	if store == nil {
-		return "*(void *)(unknown) = unknown"
-	}
-	return fmt.Sprintf("*(%s *)(%s) = %s", cTypeName(store.GetType()), rc.exprByID(store, store.X), rc.exprByID(store, store.Y))
 }
 
 func (rc *renderCtx) callExpr(call *ssa.Call) string {
@@ -1313,10 +1305,6 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 	case *ssa.ConstInst:
 		// Constants are rendered at their use sites.
 	case *ssa.BinOp:
-		if value.Op == ssa.BinaryOpcode("store") {
-			fmt.Fprintf(text, "%s%s;\n", indent, rc.storeExpr(value))
-			break
-		}
 		if rc != nil && rc.inlinedExpr[value.GetId()] != "" {
 			break
 		}

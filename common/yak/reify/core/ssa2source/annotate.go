@@ -177,8 +177,8 @@ func annotateBlockSemanticPatterns(function *ssa.Function, block *ssa.BasicBlock
 
 	prog := function.GetProgram()
 	if prog != nil {
-		for _, op := range prog.MemFacts().OpsByKinds(ssadb.MemOpStore) {
-			if op == nil || op.BlockID != block.GetId() {
+		for _, op := range prog.MemFacts().OpsByFunc(function.GetId()) {
+			if op == nil || op.OpKind != int64(ssadb.MemOpStore) || op.BlockID != block.GetId() {
 				continue
 			}
 			baseID, off := decomposeAddressValue(prog, op.TargetID)
