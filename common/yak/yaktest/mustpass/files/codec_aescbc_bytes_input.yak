@@ -10,7 +10,7 @@
 key = "0123456789abcdef"
 iv = "abcdefghijklmnop"
 
-check = func(name, want, got) {
+assertEq = func(name, want, got) {
     assert len(got) == len(want), sprintf("%s: length mismatch, want %d got %d", name, len(want), len(got))
     assert string(got) == string(want), sprintf("%s: content mismatch", name)
 }
@@ -22,31 +22,31 @@ for ctLen in [16, 32, 48, 64] {
     assert len(ct) == ctLen, sprintf("encrypt %d bytes plaintext should yield %d bytes ciphertext, got %d", len(pt), ctLen, len(ct))
 
     // []byte 入参
-    check("[]byte ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, ct, iv)~)
+    assertEq("[]byte ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, ct, iv)~)
     // hex -> []byte 入参
-    check("hex ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, codec.DecodeHex(codec.EncodeToHex(ct))~, iv)~)
+    assertEq("hex ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, codec.DecodeHex(codec.EncodeToHex(ct))~, iv)~)
     // base64 -> []byte 入参
-    check("base64 ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, codec.DecodeBase64(codec.EncodeBase64(ct))~, iv)~)
+    assertEq("base64 ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, codec.DecodeBase64(codec.EncodeBase64(ct))~, iv)~)
 
     // 数字列表（[]int）：逐元素 0-255
     nums = make([]int, len(ct))
     for i = 0; i < len(ct); i++ { nums[i] = int(ct[i]) }
-    check("[]int ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, nums, iv)~)
+    assertEq("[]int ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, nums, iv)~)
 
     // []interface{}（append 出来的列表）
     listy = []
     for i = 0; i < len(ct); i++ { listy = append(listy, int(ct[i])) }
-    check("[]interface{} ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, listy, iv)~)
+    assertEq("[]interface{} ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, listy, iv)~)
 
     // []interface{}（append 时显式转 int64）
     list64 = []
     for i = 0; i < len(ct); i++ { list64 = append(list64, int64(ct[i])) }
-    check("[]interface{} int64 ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, list64, iv)~)
+    assertEq("[]interface{} int64 ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, list64, iv)~)
 
     // []float64（整数值的浮点列表）
     numsF = make([]float64, len(ct))
     for i = 0; i < len(ct); i++ { numsF[i] = float64(ct[i]) }
-    check("[]float64 ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, numsF, iv)~)
+    assertEq("[]float64 ct=" + string(ctLen), pt, codec.AESCBCDecrypt(key, numsF, iv)~)
 }
 
 // 含 NUL 的二进制明文，数字列表入参
@@ -71,7 +71,7 @@ refPt = "The quick brown fox jumps over the lazy dog 0123456789ABCDEF"
 refHex = "8908ab27816299f75d4f7fb688764d451b87b92e379e822e7f20016d5a3fd74ad46df306041dc3352631e5265a259558e877a99d39d2c513ffed903ffac4d6aa"
 refLiteral = [0x89, 0x08, 0xab, 0x27, 0x81, 0x62, 0x99, 0xf7, 0x5d, 0x4f, 0x7f, 0xb6, 0x88, 0x76, 0x4d, 0x45, 0x1b, 0x87, 0xb9, 0x2e, 0x37, 0x9e, 0x82, 0x2e, 0x7f, 0x20, 0x01, 0x6d, 0x5a, 0x3f, 0xd7, 0x4a, 0xd4, 0x6d, 0xf3, 0x06, 0x04, 0x1d, 0xc3, 0x35, 0x26, 0x31, 0xe5, 0x26, 0x5a, 0x25, 0x95, 0x58, 0xe8, 0x77, 0xa9, 0x9d, 0x39, 0xd2, 0xc5, 0x13, 0xff, 0xed, 0x90, 0x3f, 0xfa, 0xc4, 0xd6, 0xaa]
 assert codec.EncodeToHex(refLiteral) == refHex, "int literal list must be raw bytes (one element = one byte)"
-check("literal []int ref", refPt, codec.AESCBCDecrypt(key, refLiteral, iv)~)
+assertEq("literal []int ref", refPt, codec.AESCBCDecrypt(key, refLiteral, iv)~)
 // 字面量列表里混入超范围/负数/浮点时，这些元素被跳过（不变成 "256"/"-1"/"1.5" 文本）
 assert codec.EncodeToHex([0x41, 256, 0x42]) == "4142", "out-of-range byte value (256) must be skipped"
 assert codec.EncodeToHex([0x41, -1, 0x42]) == "4142", "negative byte value (-1) must be skipped"

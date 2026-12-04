@@ -461,17 +461,7 @@ func resolveEntryFunction(mod llvm.Module, requested string) (string, llvm.Value
 func entryFunctionCandidates(requested string) []string {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
-		// An explicit empty --function means "run the script body". Falling
-		// back to "check" made a script that assigns a closure named `check`
-		// run that closure as the entry point with no arguments, instead of
-		// the top-level statements the caller asked for.
-		//
-		// A script that only defines check (no top-level statements) has no
-		// module-level main, so keep the old fallback after the body candidates.
-		return []string{
-			abi.UserSymbolPrefix + "main", "main", "@main",
-			"check", abi.UserSymbolPrefix + "check", "@" + abi.UserSymbolPrefix + "check", "@check",
-		}
+		requested = "check"
 	}
 
 	seen := make(map[string]struct{}, 4)
