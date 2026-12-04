@@ -571,6 +571,10 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 			// legacy tail merge rather than dropping the pixels.
 			if aiprojection.AllImageMarkersPresent(result.Prompt, imageReferenceIDs(images.references)) {
 				result.Prompt = aiprojection.PruneImageMarkers(result.Prompt, images.selectedImageIDs)
+				// The byte/token budget charges one copy per unique image view.
+				// Dedupe repeated markers so projection cannot emit more image
+				// parts than that plan, which would fail the final body limit.
+				result.Prompt = aiprojection.DedupeImageMarkers(result.Prompt)
 			} else {
 				result.Prompt = aiprojection.StripImageMarkers(result.Prompt)
 			}

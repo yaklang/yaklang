@@ -145,3 +145,36 @@ func TestImagePartsStayBeforeAppendedTimelineText(t *testing.T) {
 		require.Less(t, idx, common, "image bytes must be inside the stable prefix before the appended timeline text")
 	}
 }
+
+func TestDedupeImageMarkersKeepsOneWireImagePerID(t *testing.T) {
+	imageID := "image-duplicate"
+	marker := ImageMarker(imageID)
+	prompt := strings.Replace(imageProjectionPrompt(""), "before image\n", "before image\n"+marker+"\n", 1)
+	prompt = strings.Replace(prompt, "after image", marker+"\nafter image", 1)
+	require.Equal(t, 2, strings.Count(prompt, marker))
+
+	deduped := DedupeImageMarkers(prompt)
+	require.Equal(t, 1, strings.Count(deduped, marker), "only the first marker may survive")
+	require.Contains(t, deduped, "[image already attached earlier: "+imageID+"]")
+
+	res := Project(ProjectionInput{
+		Prompt: deduped,
+		Images: map[string]WireImage{
+			imageID: {MIME: "image/png", DataURI: "data:image/png;base64,DUPLICATE"},
+		},
+	})
+	require.True(t, res.Metadata.ImagesPlaced)
+	imageParts := 0
+	for _, msg := range res.Messages {
+		parts, ok := msg.Content.([]*aispec.ChatContent)
+		if !ok {
+			continue
+		}
+		for _, part := range parts {
+			if part.Type == "image_url" {
+				imageParts++
+			}
+		}
+	}
+	require.Equal(t, 1, imageParts, "duplicate Timeline references must not emit duplicate image bytes")
+}

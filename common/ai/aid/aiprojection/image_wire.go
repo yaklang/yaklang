@@ -189,6 +189,41 @@ func PruneImageMarkers(text string, keep map[string]bool) string {
 	return buf.String()
 }
 
+// DedupeImageMarkers keeps the first marker for each image ID and replaces
+// later markers with a stable textual note. This makes the number of image
+// parts sent by projection equal to the number of unique images charged by
+// prepareImages, even when several Timeline items reference the same image.
+// The first occurrence is kept so an append-only Timeline keeps the image in
+// the earliest cache-stable prefix. Markers are never leaked to the model.
+func DedupeImageMarkers(text string) string {
+	if !HasImageMarkers(text) {
+		return text
+	}
+	var buf strings.Builder
+	seen := make(map[string]bool)
+	for {
+		start := strings.Index(text, imageMarkerPrefix)
+		if start < 0 {
+			buf.WriteString(text)
+			break
+		}
+		buf.WriteString(text[:start])
+		id, end, ok := parseImageMarkerAt(text, start)
+		if !ok {
+			buf.WriteString(text[start:])
+			break
+		}
+		if seen[id] {
+			buf.WriteString("[image already attached earlier: " + id + "]")
+		} else {
+			seen[id] = true
+			buf.WriteString(text[start:end])
+		}
+		text = text[end:]
+	}
+	return buf.String()
+}
+
 // StripImageMarkers removes every image marker without adding an omission
 // notice. Used for non-native routes where pixels are not attached at all.
 func StripImageMarkers(text string) string {

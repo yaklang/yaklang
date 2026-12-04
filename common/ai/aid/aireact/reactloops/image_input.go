@@ -231,7 +231,14 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 			s.imageBytes += entry.view.bytes
 		}
 		s.references = append(s.references, entry.ref)
-		fmt.Fprintf(&caption, "Attached image %d: %s", number, entry.details)
+		if number == 0 {
+			fmt.Fprintf(&caption, "Attached image %d: %s", number, entry.details)
+		} else {
+			// The same image may be referenced by more than one visible
+			// Timeline item. It is sent once; later references are stable text
+			// notes emitted by DedupeImageMarkers.
+			fmt.Fprintf(&caption, "Image %d is also referenced at timeline_item=%d\n", number, entry.ref.TimelineItemID)
+		}
 	}
 	s.selectedImageIDs = make(map[string]bool, len(entries))
 	wire := make(map[string]aiprojection.WireImage)

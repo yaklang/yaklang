@@ -18,6 +18,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/mock"
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
+	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -188,6 +189,81 @@ func TestVisionFailureIsRecordedAsFailureNotSuccessfulObservation(t *testing.T) 
 	require.Contains(t, prompt.Prompt, "NOT been understood")
 	require.Contains(t, prompt.Prompt, "vision unavailable")
 	require.Empty(t, loop.imageRequestOptions())
+}
+
+type duplicateMarkerInvoker struct {
+	aicommon.AIInvokeRuntime
+	image *aimedia.Image
+}
+
+func (i duplicateMarkerInvoker) AssembleLoopPrompt(tools []*aitool.Tool, input *aicommon.LoopPromptAssemblyInput) (*aicommon.LoopPromptAssemblyResult, error) {
+	result, err := i.AIInvokeRuntime.AssembleLoopPrompt(tools, input)
+	if err != nil {
+		return nil, err
+	}
+	// Exercise the prompt-assembly dedupe path with two visible references to
+	// the same image, as if two Timeline items carried the same resource.
+	result.Prompt += "\n" + aiprojection.ImageMarker(i.image.ID) + "\n" + aiprojection.ImageMarker(i.image.ID)
+	result.Images = []aicommon.PromptImage{
+		{TimelineItemID: 1, Image: i.image},
+		{TimelineItemID: 2, Image: i.image},
+	}
+	return result, nil
+}
+
+func TestPromptAssemblyDedupesDuplicateImageMarkers(t *testing.T) {
+	loop, _ := imageTestLoop(t, &ypb.AIImageInputConfig{Mode: "native"})
+	img := imageFixture(t, 1)
+	loop.invoker = duplicateMarkerInvoker{AIInvokeRuntime: loop.invoker, image: img}
+
+	result := buildImagePrompt(t, loop)
+	require.Len(t, loop.imagePrompt.inputs, 1)
+	require.Len(t, loop.imagePrompt.references, 2)
+	require.Equal(t, 1, strings.Count(result.Prompt, aiprojection.ImageMarker(img.ID)))
+	require.Contains(t, result.Prompt, "[image already attached earlier: "+img.ID+"]")
+
+	expanded := aiprojection.ExpandImageMarkers(result.Prompt, aiprojection.LookupWireImage)
+	parts, ok := expanded.([]*aispec.ChatContent)
+	require.True(t, ok)
+	imageParts := 0
+	for _, part := range parts {
+		if part.Type == "image_url" {
+			imageParts++
+		}
+	}
+	require.Equal(t, 1, imageParts)
+}
+
+func TestDuplicateTimelineImageIsChargedAndExpandedOnce(t *testing.T) {
+	loop, cfg := imageTestLoop(t, &ypb.AIImageInputConfig{Mode: "native"})
+	img := imageFixture(t, 1)
+	cfg.Timeline.PushTextWithImages(cfg.AcquireId(), "[first] same screenshot", img)
+	cfg.Timeline.PushTextWithImages(cfg.AcquireId(), "[second] same screenshot", img)
+
+	view := aicommon.RenderTimelineFrozenOpenWithOptions(cfg.Timeline, aicommon.TimelinePromptOptions{ImageMarkers: true})
+	marker := aiprojection.ImageMarker(img.ID)
+	require.Equal(t, 2, strings.Count(view.PromptText(), marker), "both Timeline references must be visible to the image marker layer")
+
+	snapshot, err := loop.prepareImages(context.Background(), view.Images, view.PromptText(), nil)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	require.Len(t, snapshot.inputs, 1, "the same derived image is sent once")
+	require.Len(t, snapshot.references, 2, "both Timeline references remain observable")
+
+	projectedPrompt := aiprojection.DedupeImageMarkers(aiprojection.PruneImageMarkers(view.PromptText(), snapshot.selectedImageIDs))
+	require.Equal(t, 1, strings.Count(projectedPrompt, marker))
+	require.Contains(t, projectedPrompt, "[image already attached earlier: "+img.ID+"]")
+
+	expanded := aiprojection.ExpandImageMarkers(projectedPrompt, aiprojection.LookupWireImage)
+	parts, ok := expanded.([]*aispec.ChatContent)
+	require.True(t, ok)
+	imageParts := 0
+	for _, part := range parts {
+		if part.Type == "image_url" {
+			imageParts++
+		}
+	}
+	require.Equal(t, len(snapshot.inputs), imageParts, "projection must emit exactly the images charged by prepareImages")
 }
 
 func TestImageCompressionUsesTimelineAndDoesNotResurrectSummarizedImages(t *testing.T) {
