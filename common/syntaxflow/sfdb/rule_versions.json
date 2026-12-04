@@ -5372,8 +5372,8 @@
   {
     "rule_id": "ssa-java-system-set-property",
     "rule_name": "数据流：Java System.setProperty 接受外部值",
-    "hash": "59f9eb3960210ebf166ab4c3512218eff81e3006fe129cc056baaee711096a0f",
-    "version": "20261109.0003"
+    "hash": "130c06b0ba4281ebe63b8cb67ae03a45378209a48e42529890a5e042a6732a17",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "ssa-js-regexp-from-input",
@@ -5594,8 +5594,8 @@
   {
     "rule_id": "source-csharp-json-injection",
     "rule_name": "源码匹配：检测 C# JSON 注入",
-    "hash": "bb6fc73ac7d9f584c5ee80aa9ecf8a151428cd511a0ca980976b6526a4cda1d8",
-    "version": "20261109.0001"
+    "hash": "12fbc38905aab77133e7ae8a5282aeb2c51d5bfc36fa857eaaeea0c921db57e0",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "source-csharp-jwt-no-signature-validation",
@@ -5648,8 +5648,8 @@
   {
     "rule_id": "java-insufficient-session-expiration",
     "rule_name": "会话过期不足：登出/会话超时配置审计",
-    "hash": "e8de5f1e83f6a4f0d596161a792f571987798b636131f660854124b7dc9013bf",
-    "version": "20261109.0002"
+    "hash": "481bd062204f4042e86a5e72e06652264ce5d17a644325840193e59e26d7e79c",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "java-weak-password-recovery",

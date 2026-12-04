@@ -20,7 +20,7 @@ security-misconfiguration
 
 ### 检测方式
 这条规则使用 ssa 模式。只有实参本身来自另一次调用时告警，常量字符串不报。直接传入的函数参数也不在本次匹配范围内。
-匹配名为 `setProperty` 的调用，而且实参本身来自另一次调用。不限于 `System.setProperty`，其他 `setProperty` 也会命中。常量值不报，直接传入的形参也不报。
+只匹配 `java.lang.System` 上的 `setProperty` 调用，而且实参本身来自另一次调用。其他对象的 `setProperty`（局部 `Properties`、配置对象等）不报。常量值不报，直接传入的形参也不报。
 同一检查还有 source（源码正则）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
 
 ### 参考
@@ -40,11 +40,19 @@ class Bad { void c(javax.servlet.http.HttpServletRequest req) { System.setProper
 
 POS
 	"safefile://ok.java": <<<NEG
-class Ok { void c() { System.setProperty("app.mode", "prod"); } }
+class Conf { void setProperty(String key, String value) {} }
+
+class Ok {
+  void c() { System.setProperty("app.mode", "prod"); }
+  void other(Conf conf) { conf.setProperty("app.mode", factory()); }
+  void local(java.util.Properties props) { props.setProperty("app.mode", buildValue()); }
+  static String factory() { return "x"; }
+  static String buildValue() { return "y"; }
+}
 
 NEG
 )
-setProperty(*?{opcode: call} as $dyn) as $call
+System.setProperty?{<typeName>?{have:'java.lang'}}(*?{opcode: call} as $dyn) as $call
 alert $dyn for {
 	level: "low",
 	title: "数据流：Java System.setProperty 接受外部值",

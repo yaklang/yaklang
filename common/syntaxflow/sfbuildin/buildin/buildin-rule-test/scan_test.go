@@ -75,6 +75,8 @@ func TestSourceRuleFalsePositiveFixes(t *testing.T) {
 		filepath.Join("..", "java", "cwe-94-code-injection", "source-java-script-engine-eval.sf"),
 		filepath.Join("..", "typescript", "cwe-79-xss", "ts-innerhtml.sf"),
 		filepath.Join("..", "c", "cwe-319-cleartext", "c-cleartext-transmission.sf"),
+		// C# JSON 注入：只匹配带 "key": 的 JSON 结构，排除异常消息/文案/版本号拼接
+		filepath.Join("..", "csharp", "cwe-111-json-injection", "csharp-json-injection.sf"),
 		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-variable-expansion.sf"),
 		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-command-substitution.sf"),
 		filepath.Join("..", "general", "insecure-api", "unquoted-variable-expansion-in-command.sf"),
@@ -109,6 +111,10 @@ func TestBuiltinRuleOverMatchFixes(t *testing.T) {
 		filepath.Join("..", "java", "cwe-382-stop-thread", "source-java-thread-stop.sf"),
 		filepath.Join("..", "java", "cwe-382-stop-thread", "struct-java-thread-stop.sf"),
 		filepath.Join("..", "java", "cwe-94-code-injection", "java-groovyshell-evaluate.sf"),
+		// System.setProperty：接收者必须是 java.lang.System，排除局部 Properties/配置对象
+		filepath.Join("..", "java", "cwe-15-setting-manipulation", "ssa-java-system-set-property.sf"),
+		// 会话登出：signOut 是修复动作，不作为告警点
+		filepath.Join("..", "java", "cwe-613-insufficient-session-expiration", "java-insufficient-session-expiration.sf"),
 		// Java 配置密码：只读 Spring 配置文件，排除 i18n/占位符
 		filepath.Join("..", "java", "cwe-287-improper-authentication", "java-improper-password-config.sf"),
 		// JSP EL：只报告请求可控作用域
