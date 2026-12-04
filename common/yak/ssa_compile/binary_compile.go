@@ -99,13 +99,10 @@ func matchNativeBinary(ctx context.Context, path string) (bool, error) {
 	return true, nil
 }
 
-// prepareJavaArchive decompiles every class member into real .java files under
-// one temporary directory and returns that tree with the Java frontend selected.
-//
-// The Java frontend is not involved here: it receives the same plain source
-// tree it would receive for any Java project. The decompiler choice therefore
-// belongs to this registration, not to the language frontend.
 // preparedJavaArchive is the decompiled source tree of one archive.
+//
+// Dir and Cleanup are empty when no member produced scannable source.
+// Coverage is set in both cases, so a failed archive can still be reported.
 type preparedJavaArchive struct {
 	Dir      string
 	Cleanup  func()
@@ -146,7 +143,10 @@ func prepareJavaArchive(ctx context.Context, path string) (*preparedJavaArchive,
 	}
 	if stats.Written == 0 {
 		_ = os.RemoveAll(dir)
-		return nil, utils.Errorf(
+		// The archive produced no scannable source, but the coverage record is
+		// still the only account of why. Return it with the error so a batch
+		// scan can report this input instead of silently omitting it.
+		return &preparedJavaArchive{Coverage: coverage}, utils.Errorf(
 			"Java archive %s produced no Java source (failed: %d, excluded: %d, reasons: %s)",
 			path, len(stats.Failures), stats.Excluded, summarizeFailures(stats.Reasons()),
 		)
@@ -423,14 +423,17 @@ func compileBinaryInputs(
 		}
 		name := binaryProgramName(baseName, target, input, usedNames)
 		prog, coverage, buildErr := build(ctx, cfg, input, name, extra...)
+		if coverage != nil {
+			// Record the input's coverage before handling the error: a failed
+			// archive must still name itself in the report, or a directory scan
+			// would list only the inputs that happened to succeed.
+			coverages = append(coverages, *coverage)
+		}
 		if buildErr != nil {
 			wrapped := utils.Wrapf(buildErr, "compile binary input %s", input)
 			log.Errorf("[binary-kind] %v", wrapped)
 			errs = utils.JoinErrors(errs, wrapped)
 			continue
-		}
-		if coverage != nil {
-			coverages = append(coverages, *coverage)
 		}
 		if prog != nil {
 			programs = append(programs, prog)
@@ -539,7 +542,13 @@ func binaryProgramName(base, target, input string, used map[string]struct{}) str
 func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error) {
 	prepared, err := prepareJavaArchive(ctx, path)
 	if err != nil {
-		return nil, nil, err
+		var coverage *ssaapi.BinaryCoverage
+		if prepared != nil {
+			// An archive with no scannable source still knows what it covered.
+			// The batch caller records that record next to the error.
+			coverage = &prepared.Coverage
+		}
+		return nil, coverage, err
 	}
 	if prepared.Cleanup != nil {
 		defer prepared.Cleanup()
