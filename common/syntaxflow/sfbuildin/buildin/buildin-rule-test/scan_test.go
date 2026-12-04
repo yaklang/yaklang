@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -30,129 +29,16 @@ func TestBuiltinRulePackageHash(t *testing.T) {
 	require.Equal(t, consts.ExistedSyntaxFlowEmbedFSHash, digest)
 }
 
-func TestTomcatFalsePositiveRuleFixes(t *testing.T) {
-	files := []string{
-		filepath.Join("..", "general", "cwe-798-hardcoded-credentials", "general-hardcode-credentials.sf"),
-		filepath.Join("..", "java", "cwe-259-use-of-hard-coded-password", "java-weak-passwords-in-code.sf"),
-		filepath.Join("..", "java", "cwe-89-sql-injection", "java-execute-query-string-add-out-of-control.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
-}
-
-func TestGoWeakCryptoFalsePositiveRuleFixes(t *testing.T) {
-	files := []string{
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "source-go-md5-sum.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "source-go-sha1.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "go-des.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "go-rc4.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-encryption", "golang-weak-hash-md5-sha1.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-encryption", "golang-weak-encryption-cbc.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
-}
-
-func TestSourceRuleFalsePositiveFixes(t *testing.T) {
-	files := []string{
-		filepath.Join("..", "general", "secrets", "secrets-username-password-uri.sf"),
-		filepath.Join("..", "java", "cwe-295-certificate-validation", "java-hostname-verifier-true.sf"),
-		filepath.Join("..", "java", "cwe-295-certificate-validation", "java-empty-trust-manager.sf"),
-		filepath.Join("..", "java", "cwe-94-code-injection", "source-java-script-engine-eval.sf"),
-		filepath.Join("..", "typescript", "cwe-79-xss", "ts-innerhtml.sf"),
-		filepath.Join("..", "c", "cwe-319-cleartext", "c-cleartext-transmission.sf"),
-		// C# JSON 注入：只匹配带 "key": 的 JSON 结构，排除异常消息/文案/版本号拼接
-		filepath.Join("..", "csharp", "cwe-111-json-injection", "csharp-json-injection.sf"),
-		// C# 日志拼接：只报非字面量操作数，排除纯常量折叠
-		filepath.Join("..", "csharp", "cwe-117-log-forging", "source-csharp-log-concat.sf"),
-		// C# Response.Redirect：剥离注释/cref/枚举文本
-		filepath.Join("..", "csharp", "cwe-601-open-redirect", "source-csharp-response-redirect.sf"),
-		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-variable-expansion.sf"),
-		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-command-substitution.sf"),
-		filepath.Join("..", "general", "insecure-api", "unquoted-variable-expansion-in-command.sf"),
-		filepath.Join("..", "general", "insecure-api", "unquoted-command-substitution-in-command.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
-}
-
-func TestBuiltinRuleOverMatchFixes(t *testing.T) {
-	files := []string{
-		// 内置函数/方法同名：只匹配内置调用，排除 model.eval / re.compile
-		filepath.Join("..", "python", "cwe-94-code-injection", "struct-python-eval.sf"),
-		filepath.Join("..", "python", "cwe-94-code-injection", "struct-python-compile.sf"),
-		filepath.Join("..", "python", "cwe-94-code-injection", "source-python-eval.sf"),
-		// 批量赋值：只匹配 *.objects.create/update
-		filepath.Join("..", "python", "cwe-915-mass-assignment", "struct-python-model-create-request.sf"),
-		// usedforsecurity=False 不计入弱哈希
-		filepath.Join("..", "python", "cwe-327-weak-crypto", "struct-python-hashlib-md5.sf"),
-		filepath.Join("..", "python", "cwe-327-weak-crypto", "struct-python-hashlib-sha1.sf"),
-		// XXE 是待外部输入的 sink，按 middle 报告
-		filepath.Join("..", "python", "cwe-611-xxe", "struct-python-xml-etree.sf"),
-		filepath.Join("..", "python", "cwe-611-xxe", "source-python-xml-etree.sf"),
-		// Thread.stop / GroovyShell.evaluate 需要真实接收者
-		filepath.Join("..", "java", "cwe-382-stop-thread", "source-java-thread-stop.sf"),
-		filepath.Join("..", "java", "cwe-382-stop-thread", "struct-java-thread-stop.sf"),
-		filepath.Join("..", "java", "cwe-94-code-injection", "java-groovyshell-evaluate.sf"),
-		// System.setProperty：接收者必须是 java.lang.System，排除局部 Properties/配置对象
-		filepath.Join("..", "java", "cwe-15-setting-manipulation", "ssa-java-system-set-property.sf"),
-		// 会话登出：signOut 是修复动作，不作为告警点
-		filepath.Join("..", "java", "cwe-613-insufficient-session-expiration", "java-insufficient-session-expiration.sf"),
-		// Class.forName：只报真实反射汇点，ClassLoader 文件路径/toString 不报
-		filepath.Join("..", "java", "cwe-470-reflection-call-security", "java-reflection-for-class-unsafe.sf"),
-		// Python redirect：url_for 站内路由视为安全
-		filepath.Join("..", "python", "cwe-601-open-redirect", "python-redirect-request.sf"),
-		// Python 批量赋值：排除 hashlib/headers/client_kwargs 的 update
-		filepath.Join("..", "python", "cwe-915-mass-assignment", "python-mass-assignment.sf"),
-		// Java 配置密码：只读 Spring 配置文件，排除 i18n/占位符
-		filepath.Join("..", "java", "cwe-287-improper-authentication", "java-improper-password-config.sf"),
-		// JSP EL：只报告请求可控作用域
-		filepath.Join("..", "general", "insecure-api", "insecure-api-use-escapexml.sf"),
-		filepath.Join("..", "general", "insecure-api", "insecure-api-use-jstl-escaping.sf"),
-		// npm 版本范围是依赖卫生问题，不是 middle 漏洞
-		filepath.Join("..", "general", "insecure-api", "insecure-api-package-dependencies-check.sf"),
-		// 可维护性提示统一为 low
-		filepath.Join("..", "general", "maintainability", "maintainability-bokeh-deprecated-apis.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-gemini.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-generic-ai-anthprop.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-generic-ai-api.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-generic-ai-gem.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-generic-ai-oai.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-huggingface.sf"),
-		filepath.Join("..", "general", "maintainability", "maintainability-detect-tensorflow.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
-}
-
+// TestVerifiedRule 是全量内置规则的自检入口：SyncEmbedRule 之后遍历数据库里所有
+// is_build_in_rule 的规则，逐条执行 desc() 中嵌入的 POS/NEG 样本。
+//
+//   - struct 模式由 TestBuiltinStructRules_VerifyFilesystem 统一覆盖；
+//   - source/struct 执行严格 POS/NEG 校验，SSA 暂时保持非严格；
+//   - 没有嵌入验证文件系统（VerifyFsInfo 为空）的规则会跳过。
+//
+// 所以不需要再为单条规则维护 TestXxxFalsePositiveRuleFixes /
+// TestXxxOverMatchFixes 之类的清单测试。新增或修改规则时，只要在规则文件里写好
+// POS/NEG 样本，就会被这里覆盖；重复维护清单只会增加遗漏和过期风险。
 func TestVerifiedRule(t *testing.T) {
 	yakit.InitialDatabase()
 	err := sfbuildin.SyncEmbedRule()
