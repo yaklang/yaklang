@@ -1,8 +1,7 @@
 desc(
-	mode: "struct"
 	mode: source
-	title: "结构匹配：Check C#/.NET Razor Form Missing AntiForgery Token"
-	title_zh: "结构匹配：检测 C#/.NET Razor 表单缺少防伪令牌"
+	title: "源码匹配：Check C#/.NET Razor Form Missing AntiForgery Token"
+	title_zh: "源码匹配：检测 C#/.NET Razor 表单缺少防伪令牌"
 	type: audit
 	level: "middle"
 	language: general
@@ -56,7 +55,7 @@ REFERENCE
 	rule_id: "56a180fd-117a-482a-9737-0ed7ca53fe2d"
 )
 
-${*.cshtml}.pattern_regex(/(?i)<form[\s>]/) as $hit
+${*.cshtml}.pattern_regex_not(/(?is)<form\b[^>]*>.*?<\/form>/, /@Html\.AntiForgeryToken\s*\(/, /(?i)asp-antiforgery\s*=\s*["']true["']/) as $hit
 
 alert $hit for {
 	title: "C#/.NET Razor form missing antiforgery",
@@ -77,8 +76,14 @@ desc(
 </form>
 UNSAFE
 	'safefile://safe_form.cshtml': <<<SAFE
-<div class="wrapper">
-    <span>no form</span>
-</div>
+<form method="post" asp-antiforgery="true">
+    @Html.AntiForgeryToken()
+    <input id="userName" type="text" />
+</form>
 SAFE
+	'safefile://safe_token_form.cshtml': <<<SAFE_TOKEN
+<form method="post">
+    @Html.AntiForgeryToken()
+</form>
+SAFE_TOKEN
 )
