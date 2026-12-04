@@ -176,7 +176,7 @@ func WithDirWalkEnd(handle func(path string) error) Option {
 
 // WithFilterSystemMetadata makes Recursive skip macOS system metadata entries
 // (.DS_Store, AppleDouble ._*, .Spotlight-V100, .Trashes, ...). The rule itself
-// lives in system_metadata.go; see ShowSystemMetadataEnv for the escape hatch.
+// lives in system_metadata.go and is a pure name match.
 func WithFilterSystemMetadata() Option {
 	return func(config *Config) {
 		config.filterSystemMetadata = true

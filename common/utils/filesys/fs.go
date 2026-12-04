@@ -323,9 +323,8 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 				continue // skip empty name
 			}
 			// macOS system metadata (.DS_Store, ._*, .Spotlight-V100, ...) is
-			// noise in any user-facing tree. Opt-in via WithFilterSystemMetadata;
-			// ShowSystemMetadata() still wins so it can be turned back on.
-			if c.filterSystemMetadata && ShouldHideSystemMetadata(d.Name()) {
+			// noise in any user-facing tree. Opt-in via WithFilterSystemMetadata.
+			if c.filterSystemMetadata && IsSystemMetadataName(d.Name()) {
 				continue
 			}
 

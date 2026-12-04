@@ -11,15 +11,15 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-func newFileListParams(path string, query ...*ypb.KVPair) *ypb.RequestYakURLParams {
+func newFileListParams(path string) *ypb.RequestYakURLParams {
 	return &ypb.RequestYakURLParams{
 		Method: "GET",
 		Url: &ypb.YakURL{
 			Schema: "file",
 			Path:   path,
-			Query: append([]*ypb.KVPair{
+			Query: []*ypb.KVPair{
 				{Key: "op", Value: "list"},
-			}, query...),
+			},
 		},
 	}
 }
@@ -59,9 +59,6 @@ func resourceBaseNames(resources []*ypb.YakURLResource) []string {
 
 func TestFileSystemActionListHidesMacOSSystemMetadata(t *testing.T) {
 	root := seedYakURLMetadataDir(t)
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
 	action := &fileSystemAction{fs: filesys.NewLocalFs()}
 	resp, err := action.Get(newFileListParams(root))
 	require.NoError(t, err)
@@ -72,9 +69,6 @@ func TestFileSystemActionListHidesMacOSSystemMetadata(t *testing.T) {
 
 func TestFileSystemActionListSubdirHidesSystemMetadata(t *testing.T) {
 	root := seedYakURLMetadataDir(t)
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
 	action := &fileSystemAction{fs: filesys.NewLocalFs()}
 	resp, err := action.Get(newFileListParams(filepath.Join(root, "sub")))
 	require.NoError(t, err)
@@ -88,9 +82,6 @@ func TestFileSystemActionSearchSkipsSystemMetadata(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".DS_Store"), []byte("needle\n"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".Trashes", "501"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".Trashes", "501", "x"), []byte("needle\n"), 0o644))
-
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
 
 	action := &fileSystemAction{fs: filesys.NewLocalFs()}
 	params := &ypb.RequestYakURLParams{
@@ -108,12 +99,6 @@ func TestFileSystemActionSearchSkipsSystemMetadata(t *testing.T) {
 	resp, err := action.Get(params)
 	require.NoError(t, err)
 	require.Equal(t, []string{"main.go"}, resourceBaseNames(resp.GetResources()))
-
-	// 同一个请求加上 showSystemMetadata 后，垃圾文件重新参与搜索。
-	params.Url.Query = append(params.Url.Query, &ypb.KVPair{Key: "showSystemMetadata", Value: "true"})
-	resp, err = action.Get(params)
-	require.NoError(t, err)
-	require.Equal(t, []string{".DS_Store", "main.go", "x"}, resourceBaseNames(resp.GetResources()))
 }
 
 // HaveChildrenNodes 必须与同一 query 下列举出来的子节点一致：只剩 .DS_Store 的
@@ -126,9 +111,6 @@ func TestFileSystemActionHaveChildrenNodesMatchesFilteredListing(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "has_real", ".DS_Store"), []byte("x"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "has_real", "a.go"), []byte("x"), 0o644))
 
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
 	action := &fileSystemAction{fs: filesys.NewLocalFs()}
 	resp, err := action.Get(newFileListParams(root))
 	require.NoError(t, err)
@@ -139,32 +121,4 @@ func TestFileSystemActionHaveChildrenNodesMatchesFilteredListing(t *testing.T) {
 	}
 	require.False(t, byName["only_junk"].GetHaveChildrenNodes(), "a dir whose only child is .DS_Store must report no children")
 	require.True(t, byName["has_real"].GetHaveChildrenNodes())
-}
-
-func TestFileSystemActionListShowSystemMetadataQuery(t *testing.T) {
-	root := seedYakURLMetadataDir(t)
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
-	action := &fileSystemAction{fs: filesys.NewLocalFs()}
-	for _, key := range []string{"showSystemMetadata", "includeHidden"} {
-		resp, err := action.Get(newFileListParams(root, &ypb.KVPair{Key: key, Value: "true"}))
-		require.NoErrorf(t, err, "query %s", key)
-		names := resourceBaseNames(resp.GetResources())
-		require.Containsf(t, names, ".DS_Store", "query %s must bypass the default hiding", key)
-		require.Containsf(t, names, "._main.go", "query %s must bypass the default hiding", key)
-	}
-}
-
-func TestFileSystemActionListEnvSwitchShowsSystemMetadata(t *testing.T) {
-	root := seedYakURLMetadataDir(t)
-	filesys.SetShowSystemMetadata(true)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
-	action := &fileSystemAction{fs: filesys.NewLocalFs()}
-	resp, err := action.Get(newFileListParams(root))
-	require.NoError(t, err)
-	names := resourceBaseNames(resp.GetResources())
-	require.Contains(t, names, ".DS_Store")
-	require.Contains(t, names, ".apdisk")
 }
