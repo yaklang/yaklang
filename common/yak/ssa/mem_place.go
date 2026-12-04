@@ -227,14 +227,6 @@ func (p *Program) resolvePlaceWalk(
 		return
 	}
 
-	if un, ok := ToUnOp(inst); ok && un != nil {
-		switch un.Op {
-		case OpValueCopy:
-			p.resolvePlaceWalk(un.X, offset, width, exact, key, path, state, depth+1)
-			return
-		}
-	}
-
 	if param, ok := ToParameter(inst); ok && param != nil && !param.IsFreeValue {
 		start := offset
 		if start < 0 {

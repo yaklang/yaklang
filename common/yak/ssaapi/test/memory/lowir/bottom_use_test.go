@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 )
 
@@ -14,36 +15,29 @@ import (
 func TestLowIRIndirectStoreBottomUse(t *testing.T) {
 	p := loadLowIR(t, "normal-indirect-store-bottom.lowir")
 
-	var store *ssa.BinOp
 	var seed ssa.Value
-	loads := 0
-	p.Program.EachFunction(func(fn *ssa.Function) {
-		for _, bid := range fn.Blocks {
-			block, ok := fn.GetBasicBlockByID(bid)
-			if !ok || block == nil {
-				continue
-			}
-			for _, inst := range block.GetInstructionsByIDs(block.Insts) {
-				if bin, ok := ssa.ToBinOp(inst); ok && bin != nil && bin.Op == ssa.OpStore && store == nil {
-					store = bin
-					seed, _ = bin.GetValueById(bin.Y)
-				}
-				if un, ok := ssa.ToUnOp(inst); ok && un != nil && un.Op == ssa.OpLoad {
-					loads++
-				}
-			}
+	loadSites := map[int64]bool{}
+	for _, op := range p.Program.MemFacts().AllOps() {
+		if op == nil {
+			continue
 		}
-	})
-	require.NotNil(t, store, "the indirect store must exist")
+		switch ssadb.MemOpKind(op.OpKind) {
+		case ssadb.MemOpStore:
+			if seed == nil {
+				seed, _ = ssa.GetEx[ssa.Value](p.Program.Cache, ssa.ToValue, op.AuxValueID)
+			}
+		case ssadb.MemOpLoad:
+			loadSites[op.SiteID] = true
+		}
+	}
 	require.NotNil(t, seed, "the stored value must exist")
-	require.Positive(t, loads, "the may-alias store must keep the load")
+	require.NotEmpty(t, loadSites, "the may-alias store must keep the load")
 
 	seedValue, err := p.NewValue(seed)
 	require.NoError(t, err)
 	foundLoad := false
 	for _, value := range seedValue.GetBottomUses(ssaapi.WithMemoryAlias()) {
-		un, ok := ssa.ToUnOp(value.GetSSAInst())
-		if ok && un != nil && un.Op == ssa.OpLoad {
+		if loadSites[value.GetId()] {
 			foundLoad = true
 			break
 		}

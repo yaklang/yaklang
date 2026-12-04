@@ -515,9 +515,6 @@ func collectParamAliases(fn *ssa.Function) map[int64]int {
 					return
 				}
 				ops := v.GetValues()
-				if load, ok := ssa.ToUnOp(v); ok && load.Op == ssa.OpLoad {
-					ops = load.GetValuesByIDs([]int64{load.Reaching})
-				}
 				if len(ops) == 0 {
 					return
 				}
@@ -571,11 +568,6 @@ func collectParamAliases(fn *ssa.Function) map[int64]int {
 func classifyFreeArg(av ssa.Value, aliases map[int64]int) (idx int, throughStar bool, ok bool) {
 	if av == nil || aliases == nil {
 		return 0, false, false
-	}
-	if load, isLoad := ssa.ToUnOp(av); isLoad && load.Op == ssa.OpLoad {
-		if i, hit := aliases[load.X]; hit {
-			return i, true, true
-		}
 	}
 	if i, hit := aliases[av.GetId()]; hit {
 		return i, false, true

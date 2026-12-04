@@ -107,7 +107,7 @@ func evalConstIntDepth(v Value, depth int) (int64, bool) {
 		switch un.Op {
 		case OpSub:
 			return -val, true
-		case OpPlus, OpValueCopy:
+		case OpPlus:
 			return val, true
 		}
 		return 0, false
@@ -431,9 +431,6 @@ func MarkDeref(site, ptr Value) {
 	funcID, blockID, instOrder := instCoordinates(site)
 	var flags ssadb.MemOpFlags
 	width := ComputeTypeByteWidth(site.GetType())
-	if bin, ok := ToBinOp(site); ok && bin != nil && bin.Op == OpStore {
-		flags |= ssadb.MemOpFlagIsWrite
-	}
 	prog.MemFacts().RecordOp(ssadb.IrMemOp{
 		SiteID:    site.GetId(),
 		FuncID:    funcID,
