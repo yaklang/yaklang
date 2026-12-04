@@ -19,13 +19,12 @@ func TestDisAsmDefaultAndWithSourceFormatting(t *testing.T) {
 		"\t<i64> t3 = <i64> arg0 add <i64> t2",
 		"\tIf [<i64> t3] true -> then_1, false -> else_2",
 		"then_1: <- entry_0 ",
-		"\t<i64> t4 = load <i64> t3",
 		"\tjump -> merge_3",
 		"else_2: <- entry_0 ",
 		"\t<i64> t5 = <i64> 99",
 		"\tjump -> merge_3",
 		"merge_3: <- then_1 else_2 ",
-		"\tret <i64> t4",
+		"\tret <i64> t3",
 	}, "\n")
 
 	prog, err := ssairtext.Parse(src)
@@ -43,7 +42,7 @@ func TestDisAsmDefaultAndWithSourceFormatting(t *testing.T) {
 	require.Contains(t, defaultText, "demo <i64> (")
 	require.Contains(t, defaultText, ") arg0")
 	require.Contains(t, defaultText, " = <i64> arg0 add <i64> ")
-	require.Contains(t, defaultText, " = load <i64> ")
+	require.NotContains(t, defaultText, " = load ")
 	require.Contains(t, defaultText, "If [")
 	require.Contains(t, defaultText, "jump -> merge_3")
 	require.Contains(t, defaultText, "= phi [")

@@ -1111,37 +1111,10 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return results
 	case *ssa.UnOp:
-		// A load's address identifies a place, not the value read from it.
-		id := inst.X
-		var memoryDefs Values
-		if inst.Op == ssa.OpLoad {
-			if inst.Reaching > 0 {
-				id = inst.Reaching
-			}
-			if actx.config != nil && actx.config.memoryAlias {
-				if prog := i.getValue().GetProgram(); prog != nil {
-					addresses := append([]int64{inst.X}, ssa.MemAliasSiblings(prog, inst.X)...)
-					for _, addressID := range addresses {
-						for _, storedID := range ssa.MemIndirectStoreSources(prog, addressID) {
-							stored, ok := actx.getResolvedValue(inst, storedID)
-							if !ok || utils.IsNil(stored) {
-								continue
-							}
-							if storedValue := i.NewValue(stored); storedValue != nil {
-								memoryDefs = append(memoryDefs, storedValue.getTopDefs(actx, opt...)...)
-							}
-						}
-					}
-				}
-			}
-		}
-		if x, ok := actx.getResolvedValue(inst, id); ok && x != nil {
+		if x, ok := actx.getResolvedValue(inst, inst.X); ok && x != nil {
 			if xVal := i.NewValue(x); xVal != nil {
-				return append(xVal.getTopDefs(actx, opt...), memoryDefs...)
+				return xVal.getTopDefs(actx, opt...)
 			}
-		}
-		if len(memoryDefs) > 0 {
-			return memoryDefs
 		}
 		return Values{i}
 	case *ssa.Next:

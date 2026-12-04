@@ -388,10 +388,6 @@ func (st *programState) resolveIndexValueDepth(prog *ssa.Program, id int64, dept
 			}
 		}
 		return result, true
-	case *ssa.UnOp:
-		if v.Op == ssa.OpLoad && v.Reaching > 0 {
-			return st.resolveIndexValueDepth(prog, v.Reaching, depth+1)
-		}
 	}
 	return 0, false
 }

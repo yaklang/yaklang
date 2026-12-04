@@ -36,6 +36,32 @@ func FindUninitializedReads(prog *ssa.Program) []*Finding {
 		})
 	}
 
+	initialized := make(map[int64]struct{})
+	for _, op := range prog.MemFacts().OpsByKinds(ssadb.MemOpStore) {
+		if op == nil || op.TargetID <= 0 {
+			continue
+		}
+		initialized[op.TargetID] = struct{}{}
+		for _, place := range prog.ResolvePlaces(op.TargetID) {
+			if place.ObjectID > 0 {
+				initialized[place.ObjectID] = struct{}{}
+			}
+		}
+		for _, edge := range prog.MemFacts().AliasEdgesByDst(op.TargetID) {
+			if edge == nil || ssadb.AliasEdgeKind(edge.EdgeKind) != ssadb.AliasEdgeFieldAddr || edge.FieldKey == "" {
+				continue
+			}
+			base, _ := ssa.GetEx[ssa.Value](prog.Cache, ssa.ToValue, edge.SrcID)
+			if base != nil {
+				for _, member := range base.GetMembersByKeyString(edge.FieldKey) {
+					if member != nil {
+						initialized[member.GetId()] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+
 	// Values marked ExplicitUninit (declaration placeholders, struct members)
 	// carry the same intent without a zero-valued Undefined instruction.
 	for _, obj := range prog.MemFacts().ObjectsByKind(ssadb.MemObjectStack) {
@@ -43,6 +69,9 @@ func FindUninitializedReads(prog *ssa.Program) []*Finding {
 			continue
 		}
 		if ssadb.MemObjectFlags(obj.Flags)&ssadb.MemObjFlagExplicitUninit == 0 {
+			continue
+		}
+		if _, written := initialized[obj.ObjectID]; written {
 			continue
 		}
 		decl := resolveInstructionValue(prog, obj.ObjectID)
@@ -63,6 +92,7 @@ func FindUninitializedReads(prog *ssa.Program) []*Finding {
 			}
 			if use, ok := ssa.ToValue(user); ok && use != nil {
 				addUse(decl, use)
+				break
 			}
 		}
 	}

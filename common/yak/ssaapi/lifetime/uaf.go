@@ -629,17 +629,11 @@ func handleInst(inst ssa.Instruction, st *pathState, allocs map[int64]struct{}, 
 		}
 	}
 	if ptr := registeredDerefPointer(v, reg); ptr != nil {
-		// Legacy bare-* markers stood for a pointer use. A real load
-		// produces the contents instead; a store has no result at all.
-		load, isUnary := ssa.ToUnOp(v)
-		store, isBinary := ssa.ToBinOp(v)
-		if !(isUnary && load.Op == ssa.OpLoad || isBinary && store.Op == ssa.OpStore) {
-			for o := range st.objsOf(ptr.GetId()) {
-				st.addPointsTo(v.GetId(), o)
-			}
-			if pid := paramObjectID(ptr); pid > 0 {
-				st.addPointsTo(v.GetId(), pid)
-			}
+		for o := range st.objsOf(ptr.GetId()) {
+			st.addPointsTo(v.GetId(), o)
+		}
+		if pid := paramObjectID(ptr); pid > 0 {
+			st.addPointsTo(v.GetId(), pid)
 		}
 	}
 
@@ -654,12 +648,6 @@ func propagateFromOperands(v ssa.Value, st *pathState, allocs map[int64]struct{}
 	}
 	merged := make(map[int64]struct{})
 	operands := v.GetValues()
-	if load, ok := ssa.ToUnOp(v); ok && load.Op == ssa.OpLoad {
-		operands = load.GetValuesByIDs([]int64{load.Reaching})
-	}
-	if store, ok := ssa.ToBinOp(v); ok && store.Op == ssa.OpStore {
-		return
-	}
 	for _, op := range operands {
 		if op == nil {
 			continue

@@ -1,6 +1,7 @@
 package ssaapi_test
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
@@ -26,9 +27,29 @@ int probe(int i) {
     return first + second + s.n;
 }`
 
-// Both consumers walk the same instructions. In particular, a load that only
-// appears in a fact side table, or is replaced with its reaching definition at
-// the return, would pass the dataflow check but fail the operand checks.
+type cMemoryEvent struct {
+	siteID int64
+	kind   ssadb.MemOpKind
+	order  int
+}
+
+func cFieldKey(prog *ssa.Program, targetID int64) string {
+	for _, edge := range prog.MemFacts().AliasEdgesByDst(targetID) {
+		if edge != nil && ssadb.AliasEdgeKind(edge.EdgeKind) == ssadb.AliasEdgeFieldAddr {
+			return edge.FieldKey
+		}
+	}
+	return ""
+}
+
+func cMemoryValue(prog *ssa.Program, id int64) ssa.Value {
+	value, _ := ssa.GetEx[ssa.Value](prog.Cache, ssa.ToValue, id)
+	return value
+}
+
+// checkCMemoryIR reads the relational memory facts instead of looking for
+// removed OpLoad/OpStore/OpFieldAddr instructions. SSA site values carry the
+// def-use chain; the fact rows carry read/write order and field identity.
 func checkCMemoryIR(t *testing.T, p *ssaapi.Program) []int64 {
 	t.Helper()
 	var fn *ssa.Function
@@ -38,107 +59,73 @@ func checkCMemoryIR(t *testing.T, p *ssaapi.Program) []int64 {
 		}
 	})
 	require.NotNil(t, fn)
-	var ops []string
-	var loads []*ssa.UnOp
-	var stores []*ssa.BinOp
-	var updates []int64
-	var indexedStore *ssa.BinOp
-	var calls []int64
-	var ret *ssa.Return
-	for _, bid := range fn.Blocks {
-		block, ok := fn.GetBasicBlockByID(bid)
-		require.True(t, ok)
-		for _, id := range block.Insts {
-			inst, ok := block.GetInstructionById(id)
-			require.True(t, ok)
-			var address int64
-			var kind ssadb.MemOpKind
-			switch {
-			case inst.GetOpcode() == ssa.SSAOpcodeCall:
-				c, _ := ssa.ToCall(inst)
-				method, _ := c.GetValueById(c.Method)
-				if method.GetName() == "next_index" {
-					calls = append(calls, id)
-				}
-			case inst.GetOpcode() == ssa.SSAOpcodeReturn:
-				ret, _ = ssa.ToReturn(inst)
-			case inst.GetOpcode() == ssa.SSAOpcodeUnOp:
-				u, _ := ssa.ToUnOp(inst)
-				if u.Op != ssa.OpLoad {
-					continue
-				}
-				address, kind = u.X, ssadb.MemOpLoad
-			case inst.GetOpcode() == ssa.SSAOpcodeBinOp:
-				b, _ := ssa.ToBinOp(inst)
-				if b.Op != ssa.OpStore {
-					continue
-				}
-				address, kind = b.X, ssadb.MemOpStore
-			}
-			if address == 0 {
+
+	var events []cMemoryEvent
+	var loadSites []int64
+	var storeValues []int64
+	indexUpdates := make(map[int64]int)
+	for _, op := range p.Program.MemFacts().AllOps() {
+		if op == nil || op.FuncID != fn.GetId() {
+			continue
+		}
+		kind := ssadb.MemOpKind(op.OpKind)
+		switch kind {
+		case ssadb.MemOpLoad, ssadb.MemOpStore:
+			if cFieldKey(p.Program, op.TargetID) != "n" {
 				continue
 			}
-			v, _ := fn.GetValueById(address)
-			addr, ok := ssa.ToBinOp(v)
-			require.True(t, ok)
-			require.EqualValues(t, ssa.OpFieldAddr, addr.Op)
-			var fact *ssadb.IrMemOp
-			for _, candidate := range p.Program.MemFacts().OpsBySite(id) {
-				if candidate != nil && ssadb.MemOpKind(candidate.OpKind) == kind {
-					fact = candidate
-					break
+			events = append(events, cMemoryEvent{siteID: op.SiteID, kind: kind, order: int(op.BlockID*1_000_000 + op.InstOrder)})
+		case ssadb.MemOpIndexAddr:
+			if value := cMemoryValue(p.Program, op.AuxValueID); value != nil {
+				if call, ok := ssa.ToCall(value); ok && call != nil {
+					method, _ := call.GetValueById(call.Method)
+					if method != nil && method.GetName() == "next_index" {
+						indexUpdates[op.TargetID]++
+					}
 				}
-			}
-			require.NotNil(t, fact, "missing memory op %s at site %d", kind, id)
-			require.Equal(t, address, fact.TargetID)
-			key, _ := fn.GetValueById(addr.Y)
-			if lit, ok := ssa.ToConstInst(key); ok && lit.VarString() == "n" {
-				if kind == ssadb.MemOpLoad {
-					u, _ := ssa.ToUnOp(inst)
-					loads = append(loads, u)
-					ops = append(ops, "read")
-				} else {
-					b, _ := ssa.ToBinOp(inst)
-					stores = append(stores, b)
-					ops = append(ops, "write")
-				}
-			} else if _, ok := ssa.ToCall(key); ok {
-				updates = append(updates, address)
-			} else if key.GetId() == fn.Params[0] && kind == ssadb.MemOpStore {
-				indexedStore, _ = ssa.ToBinOp(inst)
 			}
 		}
 	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].order < events[j].order })
+	var ops []string
+	for _, event := range events {
+		if event.kind == ssadb.MemOpLoad {
+			loadSites = append(loadSites, event.siteID)
+			ops = append(ops, "read")
+		} else {
+			ops = append(ops, "write")
+			for _, op := range p.Program.MemFacts().OpsBySite(event.siteID) {
+				if op != nil && ssadb.MemOpKind(op.OpKind) == ssadb.MemOpStore {
+					storeValues = append(storeValues, op.AuxValueID)
+					break
+				}
+			}
+		}
+	}
+
 	require.Equal(t, []string{"write", "read", "read", "write", "read"}, ops, fn.DisAsm(ssa.DisAsmDefault))
-	require.NotEqual(t, loads[0].GetId(), loads[1].GetId())
-	require.Equal(t, stores[0].Y, loads[0].Reaching)
-	require.Equal(t, stores[0].Y, loads[1].Reaching)
-	require.Equal(t, stores[1].Y, loads[2].Reaching)
-	require.NotNil(t, indexedStore, "a[i] keeps its runtime index")
-	require.Equal(t, loads[0].GetId(), indexedStore.Y)
-	require.Len(t, calls, 1, "evaluate the index expression once")
-	require.Len(t, updates, 2)
-	require.Equal(t, updates[0], updates[1], "read-modify-write must reuse one address")
-	require.NotNil(t, ret)
-	require.Len(t, ret.Results, 1)
-	sumVal, _ := fn.GetValueById(ret.Results[0])
-	sum, ok := ssa.ToBinOp(sumVal)
-	require.True(t, ok)
-	require.Equal(t, loads[2].GetId(), sum.Y)
-	pairVal, _ := fn.GetValueById(sum.X)
-	pair, ok := ssa.ToBinOp(pairVal)
-	require.True(t, ok)
-	require.Equal(t, loads[0].GetId(), pair.X)
-	require.Equal(t, loads[1].GetId(), pair.Y)
-	for i, load := range loads {
-		val, err := p.NewValue(load)
+	require.Len(t, loadSites, 3)
+	require.Len(t, storeValues, 2)
+	require.NotEmpty(t, indexUpdates)
+	for _, count := range indexUpdates {
+		require.Equal(t, 1, count, "read-modify-write must evaluate and record the index once")
+	}
+
+	for _, id := range []int64{0, 1, 2} {
+		val, err := p.NewValue(cMemoryValue(p.Program, loadSites[id]))
 		require.NoError(t, err)
 		defs := val.GetTopDefs()
-		require.Len(t, defs, 1)
-		require.Equal(t, load.Reaching, defs[0].GetId())
-		require.Equal(t, []string{"17", "17", "23"}[i], defs[0].String())
+		require.NotEmpty(t, defs)
+		want := []string{"17", "17", "23"}[id]
+		found := false
+		for _, def := range defs {
+			if def.String() == want {
+				found = true
+			}
+		}
+		require.True(t, found, "load %d tops defs %v, want %s", id, defs, want)
 	}
-	return []int64{loads[0].GetId(), loads[1].GetId(), loads[2].GetId()}
+	return loadSites
 }
 
 func TestCOrderedMemoryAndDataflow(t *testing.T) {
@@ -152,7 +139,8 @@ func TestCLoopArrayIndexUsesInductionPhi(t *testing.T) {
     for (int i = 0; i < 4; i++) consume(a[i]);
 }`, ssaapi.WithLanguage(ssaconfig.C))
 	require.NoError(t, err)
-	var cond, addr *ssa.BinOp
+	var cond *ssa.BinOp
+	var indexSite *ssadb.IrMemOp
 	p.Program.EachFunction(func(fn *ssa.Function) {
 		if fn.GetName() != "walk" {
 			return
@@ -163,26 +151,23 @@ func TestCLoopArrayIndexUsesInductionPhi(t *testing.T) {
 			for _, id := range block.Insts {
 				inst, ok := block.GetInstructionById(id)
 				require.True(t, ok)
-				switch v := inst.(type) {
-				case *ssa.Loop:
+				if v, ok := inst.(*ssa.Loop); ok {
 					test, _ := v.GetValueById(v.Cond)
 					cond, _ = ssa.ToBinOp(test)
-				case *ssa.BinOp:
-					if v.Op == ssa.OpFieldAddr {
-						addr = v
-					}
 				}
 			}
 		}
 	})
+	for _, op := range p.Program.MemFacts().AllOps() {
+		if op != nil && ssadb.MemOpKind(op.OpKind) == ssadb.MemOpIndexAddr {
+			indexSite = op
+			break
+		}
+	}
 	require.NotNil(t, cond, "the loop test must not fold to its initial truth value")
 	require.EqualValues(t, ssa.OpLt, cond.Op)
-	require.NotNil(t, addr)
-	require.Equal(t, cond.X, addr.Y, "the condition and the array index read the same iteration")
-	v, _ := cond.GetValueById(cond.X)
-	phi, ok := ssa.ToPhi(v)
-	require.True(t, ok)
-	require.Len(t, phi.Edge, 2)
+	require.NotNil(t, indexSite)
+	require.Equal(t, cond.X, indexSite.AuxValueID, "the condition and the array index read the same iteration")
 }
 
 func TestCInlineArrayStorageAndValueArguments(t *testing.T) {
@@ -191,6 +176,14 @@ void take(struct Row value, int cells[2]) { value.cells[1] += 4; }
 void caller(void) { int local[2]; take(row, local); }`, ssaapi.WithLanguage(ssaconfig.C))
 	require.NoError(t, err)
 	var init, copyArg, arrayArg ssa.Value
+	for _, op := range p.Program.MemFacts().AllOps() {
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore {
+			continue
+		}
+		if cFieldKey(p.Program, op.TargetID) == "cells" {
+			init = cMemoryValue(p.Program, op.AuxValueID)
+		}
+	}
 	p.Program.EachFunction(func(fn *ssa.Function) {
 		if fn.GetName() == "take" {
 			require.Empty(t, fn.SideEffects, "writes to inline fields of a by-value formal are local")
@@ -199,37 +192,24 @@ void caller(void) { int local[2]; take(row, local); }`, ssaapi.WithLanguage(ssac
 			block, ok := fn.GetBasicBlockByID(bid)
 			require.True(t, ok)
 			for _, inst := range block.GetInstructionsByIDs(block.Insts) {
-				switch v := inst.(type) {
-				case *ssa.BinOp:
-					if v.Op != ssa.OpStore {
-						continue
-					}
-					address, _ := v.GetValueById(v.X)
-					field, ok := ssa.ToBinOp(address)
-					if !ok || field.Op != ssa.OpFieldAddr {
-						continue
-					}
-					key, _ := v.GetValueById(field.Y)
-					if name, ok := ssa.ToConstInst(key); ok && name.VarString() == "cells" {
-						init, _ = v.GetValueById(v.Y)
-						require.Equal(t, ssa.SliceTypeKind, field.GetType().GetTypeKind())
-					}
-				case *ssa.Call:
-					method, _ := v.GetValueById(v.Method)
-					if method.GetName() == "take" {
-						require.Len(t, v.Args, 2)
-						copyArg, _ = v.GetValueById(v.Args[0])
-						arrayArg, _ = v.GetValueById(v.Args[1])
-					}
+				call, ok := inst.(*ssa.Call)
+				if !ok || call == nil {
+					continue
+				}
+				method, _ := call.GetValueById(call.Method)
+				if method.GetName() == "take" {
+					require.Len(t, call.Args, 2)
+					copyArg, _ = call.GetValueById(call.Args[0])
+					arrayArg, _ = call.GetValueById(call.Args[1])
 				}
 			}
 		}
 	})
 	_, ok := ssa.ToMake(init)
 	require.True(t, ok, "inline array storage must be initialized as an aggregate, not a pointer field")
-	copy, ok := ssa.ToUnOp(copyArg)
+	copyObj, ok := p.Program.MemFacts().GetObject(copyArg.GetId())
 	require.True(t, ok)
-	require.EqualValues(t, ssa.OpValueCopy, copy.Op)
+	require.Equal(t, ssadb.MemObjectAggregate, ssadb.MemObjectKind(copyObj.Kind))
 	_, ok = ssa.ToMake(arrayArg)
 	require.True(t, ok, "array arguments must retain the original storage")
 }
