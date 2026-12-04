@@ -58,6 +58,7 @@ const (
 	MemOpDeref
 	MemOpIndexAddr
 	MemOpPtrOffset
+	MemOpDerefBase
 )
 
 // MemOpFlags encodes boolean attributes of an IrMemOp row.
