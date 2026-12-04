@@ -1,0 +1,48 @@
+{
+  "name": "array-of-int",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function array @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i32 = load v1 [read_memory]",
+    "  0x1002  v3:i64 = constant 0x4",
+    "  0x1003  v4:ptr64 = add v1, v3",
+    "  0x1004  v5:i32 = load v4 [read_memory]",
+    "  0x1005  v6:i64 = constant 0x8",
+    "  0x1006  v7:ptr64 = add v1, v6",
+    "  0x1007  v8:i32 = load v7 [read_memory]",
+    "  0x1008  v9:i64 = constant 0xc",
+    "  0x1009  v10:ptr64 = add v1, v9",
+    "  0x100a  v11:i32 = load v10 [read_memory]",
+    "  0x100b  v12:i32 = add v2, v5",
+    "  0x100c  v13:i32 = add v12, v8",
+    "  0x100d  v14:i32 = add v13, v11",
+    "  0x100e  return v14",
+    "  0x2000  return"
+  ],
+  "ssair": [
+    "; fixture context: see lowir"
+  ],
+  "source": [
+    "struct plain { int values[4]; };"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "array",
+            "stride": 4,
+            "count": 4
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}
