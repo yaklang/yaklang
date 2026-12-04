@@ -11,11 +11,67 @@ import (
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
 const objectAnalyzeLevel = 50
+
+// memoryAliasTopDefs follows relational memory facts for a value. A load site is
+// an Undefined SSA value, so its dataflow must start from the recorded address
+// rather than from the load site itself.
+func (i *Value) memoryAliasTopDefs(actx *AnalyzeContext, opt ...OperationOption) Values {
+	if i == nil || actx == nil || actx.config == nil || !actx.config.memoryAlias {
+		return nil
+	}
+	raw := i.getValue()
+	if utils.IsNil(raw) {
+		return nil
+	}
+	prog := raw.GetProgram()
+	if prog == nil {
+		return nil
+	}
+	var extra Values
+	aliasIDs := []int64{raw.GetId()}
+	for _, op := range prog.MemFacts().OpsBySite(raw.GetId()) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) && op.TargetID > 0 {
+			aliasIDs = []int64{op.TargetID}
+			break
+		}
+	}
+	seen := make(map[int64]struct{}, len(aliasIDs)*2)
+	addAlias := func(id int64) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		resolved, ok := actx.getResolvedValue(raw, id)
+		if !ok || utils.IsNil(resolved) {
+			return
+		}
+		if aliasValue := i.NewValue(resolved); aliasValue != nil {
+			extra = append(extra, aliasValue.getTopDefs(actx, opt...)...)
+		}
+	}
+	addWithStores := func(id int64) {
+		addAlias(id)
+		for _, stored := range ssa.MemIndirectStoreSources(prog, id) {
+			addAlias(stored)
+		}
+	}
+	for _, aliasID := range aliasIDs {
+		addWithStores(aliasID)
+		for _, sibling := range ssa.MemAliasSiblings(prog, aliasID) {
+			addWithStores(sibling)
+		}
+	}
+	return extra
+}
 
 // GetTopDefs desc all of 'Defs' is not used by any other value
 func (i *Value) GetTopDefs(opt ...OperationOption) (ret Values) {
@@ -501,22 +557,31 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				}
 			}
 		}
-		return getMemberCall(i, inst, actx)
+		result := getMemberCall(i, inst, actx)
+		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
+			result = append(result, extra...)
+		}
+		return result
 	case *ssa.ConstInst:
 		// A struct zero value is a const member. A later write in another
 		// function does not rewrite that const, so a package-level field read
 		// compiled first would otherwise stop at "".
 		later, readIsDefault := crossFunctionMemberTopDefs(i, actx, opt...)
+		var result Values
 		if len(later) == 0 {
-			return i.visitedDefs(actx, opt...)
+			result = i.visitedDefs(actx, opt...)
+		} else if readIsDefault {
+			// The declaration-time value stands for "not written yet", so the real
+			// writers replace it. A const that a function actually assigned is a
+			// write of its own and stays in the set.
+			result = later
+		} else {
+			result = append(i.visitedDefs(actx, opt...), later...)
 		}
-		// The declaration-time value stands for "not written yet", so the real
-		// writers replace it. A const that a function actually assigned is a
-		// write of its own and stays in the set.
-		if readIsDefault {
-			return later
+		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
+			result = append(result, extra...)
 		}
-		return append(i.visitedDefs(actx, opt...), later...)
+		return result
 	case *ssa.Phi:
 		if selected := actx.javaCallPhiInput(inst); selected != nil {
 			return i.NewValue(selected).getTopDefs(actx, opt...)
@@ -1130,24 +1195,8 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 	}
 	// if if/loop/... control instruction, this innerValue is nil
 	if i.getValue() != nil {
-		if actx.config != nil && actx.config.memoryAlias {
-			if raw := i.getValue(); !utils.IsNil(raw) {
-				if prog := raw.GetProgram(); prog != nil {
-					var extra Values
-					for _, sibling := range ssa.MemAliasSiblings(prog, raw.GetId()) {
-						resolved, ok := actx.getResolvedValue(raw, sibling)
-						if !ok || utils.IsNil(resolved) {
-							continue
-						}
-						if siblingValue := i.NewValue(resolved); siblingValue != nil {
-							extra = append(extra, siblingValue.getTopDefs(actx, opt...)...)
-						}
-					}
-					if len(extra) > 0 {
-						result = append(result, extra...)
-					}
-				}
-			}
+		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
+			result = append(result, extra...)
 		}
 		return getMemberCall(i, i.getValue(), actx)
 	} else {

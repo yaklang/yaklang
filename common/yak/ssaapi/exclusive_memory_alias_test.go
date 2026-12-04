@@ -31,7 +31,7 @@ int main(void) {
 }`, ssaapi.WithLanguage(ssaconfig.C))
 	require.NoError(t, err)
 
-	var loadTarget, storeTarget, storeValue int64
+	var loadSite, loadTarget, storeTarget, storeValue int64
 	for _, op := range prog.Program.MemFacts().AllOps() {
 		if op == nil {
 			continue
@@ -39,6 +39,7 @@ int main(void) {
 		switch ssadb.MemOpKind(op.OpKind) {
 		case ssadb.MemOpLoad:
 			if cFieldKey(prog.Program, op.TargetID) == "as_other" {
+				loadSite = op.SiteID
 				loadTarget = op.TargetID
 			}
 		case ssadb.MemOpStore:
@@ -54,6 +55,20 @@ int main(void) {
 	loadOffset := cFieldOffset(prog.Program, loadTarget)
 	storeOffset := cFieldOffset(prog.Program, storeTarget)
 	require.Equal(t, storeOffset, loadOffset, "union siblings must share one byte offset")
+	require.NotZero(t, loadSite, "the union member read must keep a site")
+
+	loadValue, ok := prog.Program.GetInstructionById(loadSite)
+	require.True(t, ok)
+	loaded, err := prog.NewValue(loadValue.(ssa.Value))
+	require.NoError(t, err)
+	found := false
+	for _, def := range loaded.GetTopDefs(ssaapi.WithMemoryAlias()) {
+		if def.String() == "42" {
+			found = true
+			break
+		}
+	}
+	require.True(t, found, "memory alias must trace the sibling store value")
 }
 
 // WithMemoryAlias records a store made through a pointer alias. The C
