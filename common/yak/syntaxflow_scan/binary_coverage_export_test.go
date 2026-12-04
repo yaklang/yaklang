@@ -222,37 +222,42 @@ func TestScanProjectExportsPartialBinaryCoverageToIRify(t *testing.T) {
 	require.True(t, sawMain, "the successfully converted class must remain in File")
 }
 
+// writeFixtureJar writes the fixture class under each entry name with the
+// requested class-file major version, so a test can build several archives in
+// one directory: a good.jar with a supported class and a bad.jar whose only
+// class the decompiler rejects.
+func writeFixtureJar(t *testing.T, path string, entries map[string]uint16) {
+	t.Helper()
+	mainClass := readFixtureMainClass(t)
+	require.GreaterOrEqual(t, len(mainClass), 8)
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	writer := zip.NewWriter(file)
+	for name, major := range entries {
+		data := append([]byte(nil), mainClass...)
+		binary.BigEndian.PutUint16(data[6:8], major)
+		entry, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
+		require.NoError(t, err)
+		_, err = entry.Write(data)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	require.NoError(t, file.Close())
+}
+
 // buildMixedClassVersionJar keeps the supported class and adds a sibling whose
 // class-file version the decompiler rejects. Reading the member succeeds; the
 // decompiler returns a fallback comment, which must not be counted as a
 // scannable class.
 func buildMixedClassVersionJar(t *testing.T, unsupportedMajor uint16) string {
 	t.Helper()
-	mainClass := readFixtureMainClass(t)
-	require.GreaterOrEqual(t, len(mainClass), 8)
+	jarPath := filepath.Join(t.TempDir(), "mixed.jar")
 	// Present the fixture as an ordinary Java 21 class (major 65), the newest
 	// version this decompiler supports, next to the unsupported sibling.
-	binary.BigEndian.PutUint16(mainClass[6:8], 65)
-	modernClass := append([]byte(nil), mainClass...)
-	binary.BigEndian.PutUint16(modernClass[6:8], unsupportedMajor)
-
-	jarPath := filepath.Join(t.TempDir(), "mixed.jar")
-	file, err := os.Create(jarPath)
-	require.NoError(t, err)
-	writer := zip.NewWriter(file)
-
-	good, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Main.class", Method: zip.Deflate})
-	require.NoError(t, err)
-	_, err = good.Write(mainClass)
-	require.NoError(t, err)
-
-	modern, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Modern.class", Method: zip.Deflate})
-	require.NoError(t, err)
-	_, err = modern.Write(modernClass)
-	require.NoError(t, err)
-
-	require.NoError(t, writer.Close())
-	require.NoError(t, file.Close())
+	writeFixtureJar(t, jarPath, map[string]uint16{
+		"com/java/main/Main.class":   65,
+		"com/java/main/Modern.class": unsupportedMajor,
+	})
 	return jarPath
 }
 
@@ -365,4 +370,150 @@ func TestScanProjectExportsUnsupportedClassToIRify(t *testing.T) {
 	}
 	require.True(t, sawMain, "the successfully converted class must remain in File")
 	require.False(t, sawModern, "a fallback comment must not be materialized as source")
+}
+
+// scanArchiveDirectory scans a directory with one archive that decompiles and
+// one whose every class is rejected. The successful input keeps its findings;
+// the failed input must still appear in the exported coverage instead of being
+// silently omitted from the report.
+func scanArchiveDirectory(t *testing.T, dir string, reporter sfreport.IReport) syntaxflow_scan.ProjectResult {
+	t.Helper()
+	result, err := syntaxflow_scan.ScanProject(context.Background(),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+		ssaconfig.WithCodeSourceLocalFile(dir),
+		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
+		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithReporter(reporter),
+		ssaconfig.WithRuleInputRaw(partialJarRule()),
+	)
+	require.NoError(t, err, "one successful input keeps the batch scan a success")
+	require.True(t, result.Succeeded)
+	require.Len(t, result.BinaryCoverage, 2, "both inputs must be reported")
+
+	good := coverageForInput(t, result.BinaryCoverage, "good.jar")
+	require.False(t, good.Partial)
+	require.Equal(t, 1, good.Scanned)
+	require.Equal(t, 0, good.Failed)
+
+	bad := coverageForInput(t, result.BinaryCoverage, "modern-only.jar")
+	require.True(t, bad.Partial, "an archive with no scannable source is partial")
+	require.Equal(t, 0, bad.Scanned)
+	require.Equal(t, 1, bad.Failed)
+	reasons := strings.Join(bad.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+	return result
+}
+
+func coverageForInput(t *testing.T, coverages []ssaapi.BinaryCoverage, base string) ssaapi.BinaryCoverage {
+	t.Helper()
+	for _, coverage := range coverages {
+		if filepath.Base(coverage.Input) == base {
+			return coverage
+		}
+	}
+	t.Fatalf("no coverage record for %s in %+v", base, coverages)
+	return ssaapi.BinaryCoverage{}
+}
+
+// TestScanProjectExportsFailedDirectoryArchiveToSarif proves the exported SARIF
+// names the archive whose classes were all rejected while keeping the findings
+// from the archive that scanned.
+func TestScanProjectExportsFailedDirectoryArchiveToSarif(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureJar(t, filepath.Join(dir, "good.jar"), map[string]uint16{
+		"com/java/main/Main.class": 65,
+	})
+	writeFixtureJar(t, filepath.Join(dir, "modern-only.jar"), map[string]uint16{
+		"com/java/main/Modern.class": 69, // Java 25; JavaJive v0.8.2 supports up to Java 21 (65).
+	})
+
+	reportPath := filepath.Join(t.TempDir(), "report.sarif")
+	file, err := os.Create(reportPath)
+	require.NoError(t, err)
+	reporter, err := sfreport.NewSarifReport()
+	require.NoError(t, err)
+	require.NoError(t, reporter.SetWriter(file))
+
+	scanArchiveDirectory(t, dir, reporter)
+	require.NoError(t, file.Close())
+
+	exported, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var document struct {
+		Runs []struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+			Results    []json.RawMessage          `json:"results"`
+		} `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal(exported, &document))
+	require.Len(t, document.Runs, 1)
+	require.NotEmpty(t, document.Runs[0].Results, "the successful archive keeps its findings")
+
+	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
+	require.True(t, ok, "exported SARIF must carry binary_coverage")
+	var coverage []ssaapi.BinaryCoverage
+	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
+	require.Len(t, coverage, 2)
+
+	failed := coverageForInput(t, coverage, "modern-only.jar")
+	require.Equal(t, 0, failed.Scanned)
+	require.Equal(t, 1, failed.Failed)
+	require.True(t, failed.Partial)
+	reasons := strings.Join(failed.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+}
+
+// TestScanProjectExportsFailedDirectoryArchiveToIRify checks the same boundary
+// in the exported IRify document.
+func TestScanProjectExportsFailedDirectoryArchiveToIRify(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureJar(t, filepath.Join(dir, "good.jar"), map[string]uint16{
+		"com/java/main/Main.class": 65,
+	})
+	writeFixtureJar(t, filepath.Join(dir, "modern-only.jar"), map[string]uint16{
+		"com/java/main/Modern.class": 69,
+	})
+
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	file, err := os.Create(reportPath)
+	require.NoError(t, err)
+	reporter := sfreport.NewReport(sfreport.IRifyReportType)
+	require.NoError(t, reporter.SetWriter(file))
+
+	scanArchiveDirectory(t, dir, reporter)
+	require.NoError(t, file.Close())
+
+	exported, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var document struct {
+		BinaryCoverage []ssaapi.BinaryCoverage    `json:"binary_coverage"`
+		Risks          map[string]json.RawMessage `json:"Risks"`
+		File           []struct{ Path string }    `json:"File"`
+	}
+	require.NoError(t, json.Unmarshal(exported, &document))
+	require.Len(t, document.BinaryCoverage, 2)
+
+	failed := coverageForInput(t, document.BinaryCoverage, "modern-only.jar")
+	require.Equal(t, 0, failed.Scanned)
+	require.Equal(t, 1, failed.Failed)
+	require.True(t, failed.Partial)
+	reasons := strings.Join(failed.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+	require.NotEmpty(t, document.Risks, "the successful archive keeps its findings")
+
+	var sawMain, sawModern bool
+	for _, file := range document.File {
+		if strings.Contains(file.Path, "Main") {
+			sawMain = true
+		}
+		if strings.Contains(file.Path, "Modern") {
+			sawModern = true
+		}
+	}
+	require.True(t, sawMain, "the successfully converted class must remain in File")
+	require.False(t, sawModern, "a failed archive must not materialize source")
 }
