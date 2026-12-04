@@ -36,10 +36,36 @@ type diffOnlyLister interface {
 func (f fileSystemAction) listDir(absPath string, query url.Values) ([]fs.DirEntry, error) {
 	if isDiffOnlyQuery(query) {
 		if d, ok := f.fs.(diffOnlyLister); ok {
-			return d.ReadDirDiff(absPath)
+			entries, err := d.ReadDirDiff(absPath)
+			if err != nil {
+				return nil, err
+			}
+			return filterSystemMetadataEntries(entries, query), nil
 		}
 	}
-	return f.fs.ReadDir(absPath)
+	entries, err := f.fs.ReadDir(absPath)
+	if err != nil {
+		return nil, err
+	}
+	return filterSystemMetadataEntries(entries, query), nil
+}
+
+// showSystemMetadataQuery is the per-request escape hatch for the default
+// hiding of macOS system metadata (.DS_Store, ._*, .Spotlight-V100, ...).
+// The global switch is the YAK_FILESYS_SHOW_SYSTEM_METADATA env var; see
+// filesys.FilterSystemMetadataEntries.
+func showSystemMetadataQuery(query url.Values) bool {
+	return getBoolQueryValue(query, "showSystemMetadata", "showSystemFileMetadata", "includeHidden", "include-hidden")
+}
+
+// filterSystemMetadataEntries applies the shared macOS system metadata rule to a
+// directory listing result. The rule itself is defined once, in
+// common/utils/filesys/system_metadata.go.
+func filterSystemMetadataEntries(entries []fs.DirEntry, query url.Values) []fs.DirEntry {
+	if showSystemMetadataQuery(query) {
+		return entries
+	}
+	return filesys.FilterSystemMetadataEntries(entries)
 }
 
 // isDiffOnlyQuery reports whether the listing request carries the
@@ -293,6 +319,7 @@ func (f *fileSystemAction) searchFileResources(
 		if err != nil {
 			return utils.Wrapf(err, "cannot read dir[%s]", directory)
 		}
+		entries = filterSystemMetadataEntries(entries, query)
 		for _, entry := range entries {
 			path := f.fs.Join(directory, entry.Name())
 			if entry.IsDir() {
