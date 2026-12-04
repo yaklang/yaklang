@@ -115,7 +115,7 @@ func prepareAndLinkBinary(comp *Compiler, finalLL, outputFile string, cfg *Compi
 	// cross-register init callbacks. Keep the whole shared closure for this
 	// tier; the core and net tiers still prune per script.
 	if tier == "staticanalyze" {
-		for _, g := range []string{"sharednet", "ssafront", "ssa", "cli", "poc", "ai", "tools", "httptpl", "bin", "netstack"} {
+		for _, g := range []string{"sharednet", "ssafront", "ssa", "cli", "poc", "ai", "tools", "httptpl"} {
 			if !containsModule(usedModules, g) {
 				usedModules = append(usedModules, g)
 			}
