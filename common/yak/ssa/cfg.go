@@ -147,6 +147,15 @@ type LoopBuilder struct {
 	body                 func()
 	firstExpr, thirdExpr func() []Value
 	labelName            string
+	postTest             bool
+}
+
+// SetPostTest switches the loop lowering to post-tested (do-while) CFG form:
+// header jumps unconditionally to body, natural fallthrough and continue edges
+// converge at latch, and latch evaluates condition to branch true -> body or
+// false -> exit.
+func (lb *LoopBuilder) SetPostTest(v bool) {
+	lb.postTest = v
 }
 
 // CreateLoopBuilder Create LoopBuilder
@@ -187,6 +196,10 @@ func (lb *LoopBuilder) SetBody(f func()) {
 }
 
 func (lb *LoopBuilder) Finish() {
+	if lb.postTest {
+		lb.finishPostTest()
+		return
+	}
 
 	SSABuild := lb.builder
 	ExternBlock := SSABuild.CurrentBlock
@@ -273,6 +286,90 @@ func (lb *LoopBuilder) Finish() {
 	SSABuild.CurrentBlock = exit
 
 	addToBlocks(latch)
+	addToBlocks(exit)
+}
+
+func (lb *LoopBuilder) finishPostTest() {
+	SSABuild := lb.builder
+	ExternBlock := SSABuild.CurrentBlock
+	scope := ExternBlock.ScopeTable
+	if utils.IsNil(scope) {
+		ExternBlock.restoreScopeIfMissing()
+		scope = ExternBlock.ScopeTable
+	}
+	if utils.IsNil(scope) {
+		log.Errorf("build post-test loop: current block %v has no ScopeTable, skip loop (%s)", ExternBlock.GetName(), SSABuild.builderDebugContext())
+		return
+	}
+	header := SSABuild.NewBasicBlock(LoopHeader)
+	body := SSABuild.NewBasicBlockNotAddUnSealed(LoopBody)
+	exit := SSABuild.NewBasicBlockNotAddBlocks(LoopExit)
+	latchName := LoopLatch
+	if lb.labelName != "" {
+		latchName = fmt.Sprintf("%s-%s", LoopLatch, lb.labelName)
+	}
+	latch := SSABuild.NewBasicBlockNotAddBlocks(latchName)
+
+	loopStmt := ssautil.NewLoopStmt(ssautil.ScopedVersionedTableIF[Value](scope), func(name string) Value {
+		phi := NewPhi(body, name)
+		body.Phis = append(body.Phis, phi.GetId())
+		return phi
+	})
+
+	loopStmt.SetFirst(func(svt ssautil.ScopedVersionedTableIF[Value]) {
+		SSABuild.EmitJump(header)
+		SSABuild.CurrentBlock = header
+		SSABuild.CurrentBlock.SetScope(svt)
+		if lb.firstExpr != nil {
+			lb.firstExpr()
+		}
+		SSABuild.EmitJump(body)
+	})
+
+	fellThrough := false
+	loopStmt.SetBody(func(svt ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
+		SSABuild.CurrentBlock = body
+		SSABuild.CurrentBlock.SetScope(svt)
+
+		addToBlocks(body)
+		if lb.body != nil {
+			SSABuild.PushTarget(loopStmt, exit, latch, nil)
+			lb.body()
+			SSABuild.PopTarget()
+		}
+		if !SSABuild.IsBlockFinish() {
+			fellThrough = true
+			SSABuild.EmitJump(latch)
+		}
+		return SSABuild.CurrentBlock.ScopeTable
+	})
+
+	latchBuilt := false
+	loopStmt.SetThird(func(svt ssautil.ScopedVersionedTableIF[Value]) {
+		latchBuilt = true
+		SSABuild.CurrentBlock = latch
+		SSABuild.CurrentBlock.SetScope(svt)
+		if lb.thirdExpr != nil {
+			lb.thirdExpr()
+		}
+		var conditionValue Value
+		if lb.condition != nil {
+			conditionValue = lb.condition()
+		}
+		if utils.IsNil(conditionValue) {
+			conditionValue = SSABuild.EmitConstInst(true)
+		}
+		SSABuild.EmitLoop(body, exit, conditionValue)
+	})
+
+	endScope := loopStmt.BuildPostTest(fellThrough, SpinHandle, generatePhi(SSABuild, latch, lb.enter), generatePhi(SSABuild, exit, lb.enter))
+
+	exit.SetScope(endScope)
+	SSABuild.CurrentBlock = exit
+
+	if latchBuilt {
+		addToBlocks(latch)
+	}
 	addToBlocks(exit)
 }
 
