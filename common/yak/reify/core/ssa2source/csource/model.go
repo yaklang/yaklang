@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // TypeKind is the C type category used by the renderer.
@@ -104,16 +106,21 @@ type Model struct {
 	Order []string
 	// HasDWARF reports whether names and types came from debug information.
 	HasDWARF bool
+	// Recovered maps an SSA value used as an address to a pointer to the
+	// aggregate recovered from its accesses. It is populated only without
+	// debug information.
+	Recovered map[int64]*CType
 }
 
 // LoadModel builds the type model. DWARF is used when present. Without it the
 // model still names functions and stack slots by their machine role, but
 // structure and local names are synthesized.
-func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform) *Model {
+func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ssa.Program) *Model {
 	model := &Model{
 		Structs:   make(map[string]*StructDef),
 		Functions: make(map[string]*Function),
 		Externs:   make(map[string]*Function),
+		Recovered: make(map[int64]*CType),
 	}
 	if artifact != nil && artifact.DWARF != nil {
 		if err := model.loadDWARF(artifact, p); err == nil && len(model.Functions) > 0 {
@@ -122,9 +129,91 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform) *Model {
 	}
 	if !model.HasDWARF {
 		model.loadFallback(ir, p)
+		model.loadRecovered(program, p)
 	}
 	model.finishOrder()
 	return model
+}
+
+// loadRecovered installs the aggregate layouts recovered from memory facts.
+// A candidate is usable only when it has no overlapping members and is not a
+// frame aggregate: the renderer cannot name stack slots without debug info.
+func (m *Model) loadRecovered(program *ssa.Program, p *platform) {
+	if program == nil || p == nil {
+		return
+	}
+	result, err := structrecover.RecoverDetailed(program, structrecover.WithPointerSize(p.pointerSize))
+	if err != nil || result == nil || len(result.Structs) == 0 {
+		return
+	}
+	type installed struct {
+		candidate  *structrecover.Struct
+		structDef  *StructDef
+		structType *CType
+	}
+	var entries []*installed
+	byObject := make(map[int64]*CType)
+	for index, candidate := range result.Structs {
+		if candidate == nil || candidate.Stack || candidate.Union || len(candidate.Fields) < 2 {
+			continue
+		}
+		name := fmt.Sprintf("recovered_%d", index+1)
+		typ := &CType{Kind: TypeStruct, Name: name, Size: candidate.Size}
+		entries = append(entries, &installed{
+			candidate:  candidate,
+			structDef:  &StructDef{Name: name, Size: candidate.Size},
+			structType: typ,
+		})
+		for _, member := range candidate.Members {
+			byObject[member] = typ
+		}
+	}
+	for _, entry := range entries {
+		for _, field := range entry.candidate.Fields {
+			typ := m.recoveredFieldType(field, byObject, p)
+			entry.structDef.Fields = append(entry.structDef.Fields, Field{
+				Name:   fmt.Sprintf("field_%d", field.Offset),
+				Offset: field.Offset,
+				Size:   field.End() - field.Offset,
+				Type:   typ,
+			})
+		}
+		m.Structs[entry.structDef.Name] = entry.structDef
+	}
+	pointerOf := func(typ *CType) *CType {
+		return &CType{Kind: TypePointer, Elem: typ, Size: p.pointerSize}
+	}
+	for object, typ := range byObject {
+		m.Recovered[object] = pointerOf(typ)
+	}
+	for id, object := range result.BaseOf {
+		if typ := byObject[object]; typ != nil {
+			m.Recovered[id] = pointerOf(typ)
+		}
+	}
+}
+
+func (m *Model) recoveredFieldType(field structrecover.Field, byObject map[int64]*CType, p *platform) *CType {
+	switch field.Kind {
+	case structrecover.KindPointer:
+		elem := &CType{Kind: TypeVoid}
+		if typ := byObject[field.PointerTo]; typ != nil {
+			elem = typ
+		}
+		return &CType{Kind: TypePointer, Elem: elem, Size: p.pointerSize}
+	case structrecover.KindArray:
+		count := field.Count
+		if count <= 0 {
+			count = 1
+		}
+		elem := &CType{Kind: TypeInt, Bits: field.Size * 8, Size: field.Size, Signed: true}
+		return &CType{Kind: TypeArray, Elem: elem, Len: count, Size: field.Size * count}
+	default:
+		if field.Size == 1 {
+			return &CType{Kind: TypeUInt, Bits: 8, Size: 1}
+		}
+		return &CType{Kind: TypeInt, Bits: field.Size * 8, Size: field.Size, Signed: field.Kind != structrecover.KindUInt}
+	}
 }
 
 type dwarfLoader struct {

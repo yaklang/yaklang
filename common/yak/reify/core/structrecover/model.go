@@ -74,6 +74,8 @@ type Struct struct {
 	Confidence float64 `json:"confidence"`
 	Union      bool    `json:"union,omitempty"`
 	Recursive  bool    `json:"recursive,omitempty"`
+	// Stack reports a frame-relative aggregate instead of a pointed-to object.
+	Stack bool `json:"stack,omitempty"`
 }
 
 // Signature identifies a layout by its field shape, ignoring names, widths of
