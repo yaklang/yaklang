@@ -46,7 +46,7 @@ IRify格式有两种类型：
   "engine_version": "x.y.z",                  // 引擎版本
   "report_time": "ISO8601时间戳",           
   "program_name": "被分析程序标识",  
-  "binary_coverage": [],                      // 二进制输入覆盖（可选）
+  "coverage": [],                            // 输入覆盖（可选）
   "Rules": [],                                // 当前扫描相关规则
   "Risks": {},                                // 风险指纹字典（哈希索引）
   "File": []                                  // 当前扫描相关文件
@@ -166,19 +166,20 @@ IRify格式有两种类型：
 }
 ```
 
-### 5. 二进制输入覆盖 (binary_coverage)
-扫描 jar/war/ear 或 native 二进制时，报告顶层增加 `binary_coverage` 数组。每个输入一项。
+### 5. 输入覆盖 (coverage)
+每个编译输入在报告顶层增加一条 `coverage` 记录：源码目录、jar/war/ear 或 native 二进制各一项。
 ```plain
 {
   "input": "/tmp/sample.jar",                // 输入路径
-  "language": "jar",                        // 处理该输入的前端语言
-  "scanned": 12,                             // 成功转换（含降级）并参与扫描的成员数
+  "language": "jar",                        // 处理该输入的语言或前端
+  "scanned": 12,                             // 成功读取并参与扫描的成员数
   "excluded": 1,                             // 主动排除的成员数（例如 module-info）
   "failed": 1,                               // 未能产出可扫描源码的成员数
   "reasons": ["com/example/Broken.class: ..."], // 失败或降级成员与原因
   "partial": true                            // true 表示有失败或降级成员
 }
 ```
+源码输入按文件计数，jar 按类计数，native 二进制按可执行文件计数。
 `partial` 为 true 时，成功成员的风险与文件仍保留在 `Risks` 与 `File` 中。
 `excluded` 与 `failed` 分开计数：主动排除项不是转换失败。
 反编译只返回 fallback 注释的成员不计入 `scanned`，而是计入 `failed` 并在 `reasons` 说明。
@@ -186,7 +187,7 @@ IRify格式有两种类型：
 零源码的输入仍产生一条记录（`scanned=0`、`partial=true`）；批量扫描中它不会因编译错误而从报告消失。
 字段也写入 `irify_report_schema.json`。
 
-SARIF 报告将同一数组放在 `runs[].properties.binary_coverage`。读取制品的下游无需解析日志即可判断完整或部分扫描。
+SARIF 报告将同一数组放在 `runs[].properties.coverage`。读取制品的下游无需解析日志即可判断完整或部分扫描。
 
 ## 四、核心数据关联深度解析
 ### 1. 文件关联 (File)

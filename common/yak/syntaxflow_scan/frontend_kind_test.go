@@ -76,7 +76,7 @@ func TestScanProjectLanguageKindAllSurvivesSourceFailure(t *testing.T) {
 	require.True(t, result.Succeeded)
 }
 
-func TestScanProjectRecordsPartialBinaryCoverage(t *testing.T) {
+func TestScanProjectRecordsPartialCoverage(t *testing.T) {
 	dir := t.TempDir()
 	registerBinaryStubWithCoverage(t, func(_ context.Context, target string) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 		require.Equal(t, dir, target)
@@ -103,9 +103,9 @@ func TestScanProjectRecordsPartialBinaryCoverage(t *testing.T) {
 		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
 	)
 	require.NoError(t, err)
-	require.True(t, result.Succeeded, "a partial archive still keeps its scanned result")
-	require.Len(t, result.BinaryCoverage, 1)
-	got := result.BinaryCoverage[0]
+	require.True(t, result.Succeeded, "a partial input still keeps its scanned result")
+	require.Len(t, result.Coverage, 1)
+	got := result.Coverage[0]
 	require.True(t, got.Partial)
 	require.Equal(t, 2, got.Scanned)
 	require.Equal(t, 1, got.Excluded)

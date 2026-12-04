@@ -38,11 +38,11 @@
             "type": "string",
             "description": "被分析程序的主要编程语言。"
         },
-        "binary_coverage": {
+        "coverage": {
             "type": "array",
-            "description": "二进制输入的覆盖情况。每个归档或可执行文件一项；partial 为 true 表示只扫描了部分成员。",
+            "description": "每个编译输入的覆盖情况。源码目录、归档或可执行文件各一项；partial 为 true 表示只扫描了部分成员。",
             "items": {
-                "$ref": "#/$defs/binaryCoverage"
+                "$ref": "#/$defs/coverage"
             }
         },
         "description": {
@@ -95,9 +95,9 @@
         }
     },
     "$defs": {
-        "binaryCoverage": {
+        "coverage": {
             "type": "object",
-            "description": "一个二进制输入的覆盖记录。scanned 为成功转换（含降级）并参与扫描的成员数，excluded 为主动排除的成员数（如 module-info），failed 为未能产出可扫描源码的成员数。",
+            "description": "一个编译输入的覆盖记录。scanned 为成功读取并参与扫描的成员数，excluded 为主动排除的成员数（如 module-info），failed 为未能产出可扫描源码的成员数。",
             "required": [
                 "input",
                 "language",
@@ -109,11 +109,11 @@
             "properties": {
                 "input": {
                     "type": "string",
-                    "description": "被扫描的二进制输入路径。"
+                    "description": "被扫描的输入路径（源码目录、归档或可执行文件）。"
                 },
                 "language": {
                     "type": "string",
-                    "description": "处理该输入的前端语言（例如 jar）。"
+                    "description": "处理该输入的语言或前端（例如 java、jar、binary）。"
                 },
                 "scanned": {
                     "type": "integer",
