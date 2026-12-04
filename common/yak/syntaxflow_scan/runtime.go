@@ -212,7 +212,9 @@ func deterministicRuleSkip(ignoreLanguage bool, rule *schema.SyntaxFlowRule, tar
 // deterministicRuleSkipWithLanguages adds the scan's selected language
 // allowlist to the normal program-language equality check. A rule runs when its
 // language matches the target, when the rule is general, when the scan ignores
-// languages, or when the rule's language was explicitly selected by the filter.
+// languages, or when the rule's language is allowed. When the filter selected no
+// language, the allowlist comes from the target's frontend, so a C++ program
+// runs its own C++ rules and the C rules the C++ frontend declares.
 func deterministicRuleSkipWithLanguages(ignoreLanguage bool, selected map[ssaconfig.Language]struct{}, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
 	if rule == nil || target == nil {
 		return "", false
@@ -222,10 +224,23 @@ func deterministicRuleSkipWithLanguages(ignoreLanguage bool, selected map[ssacon
 	}
 	if !ignoreLanguage && !rule.IsSourceMode() && rule.Language != ssaconfig.General &&
 		!ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), target.GetLanguage()) &&
-		!ruleLanguageSelected(selected, rule.Language) {
+		!ruleLanguageSelected(ruleLanguageAllowlist(selected, target), rule.Language) {
 		return "skipped: language mismatch", true
 	}
 	return "", false
+}
+
+// ruleLanguageAllowlist is the explicit rule-filter selection when it named a
+// language. Otherwise it is the target frontend's declared rule languages
+// (C++ declares C), which is what makes the C/C++ split work without a filter.
+func ruleLanguageAllowlist(selected map[ssaconfig.Language]struct{}, target ssaapi.SyntaxFlowQueryInstance) map[ssaconfig.Language]struct{} {
+	if len(selected) > 0 {
+		return selected
+	}
+	if target == nil {
+		return nil
+	}
+	return ssaapi.RuleLanguagesFor(target.GetLanguage())
 }
 
 func ruleLanguageSelected(selected map[ssaconfig.Language]struct{}, ruleLanguage ssaconfig.Language) bool {

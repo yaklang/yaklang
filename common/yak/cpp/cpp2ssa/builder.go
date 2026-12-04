@@ -58,6 +58,14 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CPP
 }
 
+// GetRuleLanguages makes a C++ project run the C rule set as well: C is a
+// subset of C++ for the patterns these rules match, and this is the only
+// supported way to include C rules without turning off language matching for
+// every rule. General rules are added by the scan regardless.
+func (s *SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.C, ssaconfig.CPP}
+}
+
 func (s *SSABuilder) FilterFile(path string) bool {
 	return compiledExtensions[strings.ToLower(filepath.Ext(path))]
 }

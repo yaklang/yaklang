@@ -32,9 +32,10 @@ type structScanState struct {
 	// starts; an empty value means the language is unknown.
 	language ssaconfig.Language
 	// ruleLanguages is the language allowlist the scan's rule filter selected
-	// explicitly (for example the c and cpp groups). Rules in these languages
-	// run even when the program's own compile language differs, which is what
-	// lets a C++ project include C rules without ignoring language wholesale.
+	// explicitly (for example the c and cpp groups). Empty means the filter
+	// named no language; matching then falls back to the frontend's declared
+	// rule languages (C++ declares C), which is what lets a C++ project include
+	// C rules without ignoring language wholesale.
 	ruleLanguages map[ssaconfig.Language]struct{}
 	// ruleLoader is owned when ensureStructScan allocates it for a standalone
 	// compile. WithStructRuleLoader replaces that pointer with the product
@@ -172,18 +173,27 @@ func (c *Config) structScanLanguage() ssaconfig.Language {
 	return ""
 }
 
-// ruleLanguageSelected reports whether the scan's rule filter explicitly named
-// the rule's language. It is the struct-scan counterpart of the runtime
-// allowlist: the selected language runs regardless of the program language.
-func (s *structScanState) ruleLanguageSelected(rule *schema.SyntaxFlowRule) bool {
-	if s == nil || rule == nil || len(s.ruleLanguages) == 0 {
+// ruleLanguageSelected reports whether the rule's language is allowed for a
+// program/unit compiled as language. An explicit filter selection wins; without
+// one, the frontend's declared rule languages apply (C++ declares C), so a C++
+// program runs C rules by default. The language argument is the unit language
+// when the unit knows it, otherwise the program language.
+func (s *structScanState) ruleLanguageSelected(rule *schema.SyntaxFlowRule, language ssaconfig.Language) bool {
+	if s == nil || rule == nil {
 		return false
 	}
-	language := ssaconfig.CanonicalLanguage(ssaconfig.Language(rule.Language))
-	if language == "" {
+	allowed := s.ruleLanguages
+	if len(allowed) == 0 {
+		if language == "" {
+			return false
+		}
+		allowed = RuleLanguagesFor(language)
+	}
+	ruleLanguage := ssaconfig.CanonicalLanguage(ssaconfig.Language(rule.Language))
+	if ruleLanguage == "" {
 		return false
 	}
-	_, ok := s.ruleLanguages[language]
+	_, ok := allowed[ruleLanguage]
 	return ok
 }
 
@@ -197,7 +207,7 @@ func (s *structScanState) filterLanguage(language ssaconfig.Language, ignore boo
 	for _, rule := range s.rules {
 		if rule != nil && (rule.Language == ssaconfig.General ||
 			ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language) ||
-			s.ruleLanguageSelected(rule)) {
+			s.ruleLanguageSelected(rule, language)) {
 			rules = append(rules, rule)
 		}
 	}
@@ -229,7 +239,7 @@ func (s *structScanState) rulesForUnit(unit *ssa.CompileUnit, programLanguage ss
 		}
 		if rule.Language == "" || rule.Language == ssaconfig.General ||
 			ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language) ||
-			s.ruleLanguageSelected(rule) {
+			s.ruleLanguageSelected(rule, language) {
 			rules = append(rules, rule)
 		}
 	}

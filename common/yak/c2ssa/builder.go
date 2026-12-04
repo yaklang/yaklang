@@ -105,6 +105,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.C
 }
 
+// GetRuleLanguages keeps a C project on the C rule set. C++ is not a subset of
+// C, so C++ rules never run here; general rules are added by the scan itself.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.C}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

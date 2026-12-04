@@ -591,6 +591,32 @@ func TestStructRulesForUnitSelectedLanguages(t *testing.T) {
 	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule}, cppScan.rules)
 }
 
+// TestStructRulesForUnitUsesFrontendRuleLanguages covers the default selection
+// with no rule filter: the frontend's declarations decide. C++ must pick up C
+// rules, C must not pick up C++ rules.
+func TestStructRulesForUnitUsesFrontendRuleLanguages(t *testing.T) {
+	cRule := &schema.SyntaxFlowRule{RuleName: "c-rule", Language: ssaconfig.C}
+	cppRule := &schema.SyntaxFlowRule{RuleName: "cpp-rule", Language: ssaconfig.CPP}
+	javaRule := &schema.SyntaxFlowRule{RuleName: "java-rule", Language: ssaconfig.JAVA}
+	generalRule := &schema.SyntaxFlowRule{RuleName: "general-rule", Language: ssaconfig.General}
+	all := []*schema.SyntaxFlowRule{cRule, cppRule, javaRule, generalRule}
+
+	cppUnit := &ssa.CompileUnit{Key: "cpp:main", Language: ssaconfig.CPP}
+	cUnit := &ssa.CompileUnit{Key: "c:main", Language: ssaconfig.C}
+
+	cppScan := &structScanState{rules: append([]*schema.SyntaxFlowRule(nil), all...)}
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule},
+		cppScan.rulesForUnit(cppUnit, ssaconfig.CPP, false),
+		"a C++ unit runs C and C++ rules without an explicit filter")
+	cppScan.filterLanguage(ssaconfig.CPP, false)
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule}, cppScan.rules)
+
+	cScan := &structScanState{rules: append([]*schema.SyntaxFlowRule(nil), all...)}
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, generalRule},
+		cScan.rulesForUnit(cUnit, ssaconfig.C, false),
+		"a C unit must not inherit the C++ rules")
+}
+
 // TestStructScanLanguageFallsBackToBuilder covers an auto-detected project:
 // BaseInfo.Language stays empty and only the chosen frontend knows the language.
 func TestStructScanLanguageFallsBackToBuilder(t *testing.T) {
