@@ -47,5 +47,18 @@ func TestSecurityRuleReviewDecision(t *testing.T) {
 	require.Contains(t, prompt, "描述：检测访问云元数据地址")
 	require.Contains(t, prompt, "169.254.169.254")
 	require.NotContains(t, prompt, "级别：")
-	require.Len(t, securityRuleReviewOptions(), 2)
+}
+
+func TestToolUseReviewSelectorsExposeRejectForSecurityAsk(t *testing.T) {
+	plain := toolUseReviewSelectors(false)
+	require.Len(t, plain, len(ToolUseReviewSuggestions))
+
+	withReject := toolUseReviewSelectors(true)
+	require.Len(t, withReject, len(ToolUseReviewSuggestions)+1)
+	cancel := withReject[len(withReject)-1]
+	require.Equal(t, "cancel", cancel.Value)
+	require.Equal(t, "拒绝执行", cancel.Prompt)
+	require.Equal(t, "Reject execution", cancel.PromptEnglish)
+	require.False(t, cancel.AllowExtraPrompt, "reject belongs beside the continue action")
+	require.Len(t, ToolUseReviewSuggestions, len(plain), "shared defaults must not be mutated")
 }

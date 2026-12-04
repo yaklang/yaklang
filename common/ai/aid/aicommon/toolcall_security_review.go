@@ -98,11 +98,21 @@ func verdictLabel(action schema.SyntaxFlowAction) string {
 	}
 }
 
-func securityRuleReviewOptions() []map[string]any {
-	return []map[string]any{
-		{"index": 1, "value": "continue", "prompt": "继续执行", "prompt_title": "继续执行"},
-		{"index": 2, "value": "cancel", "prompt": "取消", "prompt_title": "取消"},
+// toolUseReviewSelectors returns the per-request review choices. A security
+// escalation appends an explicit reject option; AllowExtraPrompt=false makes
+// clients place it beside the continue action instead of in the feedback list.
+func toolUseReviewSelectors(includeReject bool) []*ToolUseReviewSuggestion {
+	selectors := make([]*ToolUseReviewSuggestion, 0, len(ToolUseReviewSuggestions)+1)
+	selectors = append(selectors, ToolUseReviewSuggestions...)
+	if includeReject {
+		selectors = append(selectors, &ToolUseReviewSuggestion{
+			Value:            "cancel",
+			Prompt:           "拒绝执行",
+			PromptEnglish:    "Reject execution",
+			AllowExtraPrompt: false,
+		})
 	}
+	return selectors
 }
 
 // securityRuleReviewDecision only treats an explicit approval as consent.
