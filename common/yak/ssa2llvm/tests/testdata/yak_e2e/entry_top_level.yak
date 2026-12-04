@@ -1,0 +1,7 @@
+// -f "" must run the script body. A closure named check is a common mustpass
+// shape; selecting it as the entry point calls it with no arguments.
+check = func(name, value) {
+    println(name, value, len(value))
+}
+println("top")
+check("xyz", "abcd")

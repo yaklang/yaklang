@@ -461,7 +461,11 @@ func resolveEntryFunction(mod llvm.Module, requested string) (string, llvm.Value
 func entryFunctionCandidates(requested string) []string {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
-		requested = "check"
+		// An explicit empty --function means "run the script body". Falling
+		// back to "check" made a script that assigns a closure named `check`
+		// run that closure as the entry point with no arguments, instead of
+		// the top-level statements the caller asked for.
+		return []string{abi.UserSymbolPrefix + "main", "main", "@main"}
 	}
 
 	seen := make(map[string]struct{}, 4)

@@ -57,6 +57,9 @@ func TestYakAOTTools(t *testing.T) {
 		t.Setenv("SSA2LLVM_PCAP_FILE", writeTestPcap(t))
 		checkYakFixture(t, "pcap_file", "dns\ndecoded\n1\n")
 	})
+	t.Run("entry_top_level", func(t *testing.T) {
+		checkYakFixture(t, "entry_top_level", "top\nxyz abcd 4\n")
+	})
 }
 
 // writeTestPcap writes a one-packet Ethernet/IPv4/UDP pcap: a DNS response for
