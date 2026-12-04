@@ -146,3 +146,34 @@ func TestEnsureDefaultAIWorkSpace(t *testing.T) {
 	require.NoError(t, db.Model(&schema.AIWorkSpace{}).Where("name = ?", DefaultAIWorkSpaceName).Count(&count).Error)
 	require.EqualValues(t, 1, count)
 }
+
+func TestDeleteAIWorkSpaceRejectsDefault(t *testing.T) {
+	db := newAIWorkSpaceTestDB(t)
+
+	defaultWorkspace, err := EnsureDefaultAIWorkSpace(db)
+	require.NoError(t, err)
+	other := newAIWorkSpace("other-workspace", t.TempDir())
+	require.NoError(t, CreateAIWorkSpace(db, other))
+
+	// A filter that matches the default workspace must be rejected before any
+	// row is removed, including mixed filters.
+	_, err = QueryAIWorkSpaceIDsForDelete(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(defaultWorkspace.ID)}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "default")
+
+	_, err = DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Name: []string{DefaultAIWorkSpaceName}})
+	require.Error(t, err)
+
+	_, err = DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{
+		Id: []int64{int64(defaultWorkspace.ID), int64(other.ID)},
+	})
+	require.Error(t, err)
+	_, data, err := QueryAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(other.ID)}}, nil)
+	require.NoError(t, err)
+	require.Len(t, data, 1, "a rejected mixed delete must not remove other workspaces")
+
+	// Non-default workspaces still delete normally.
+	count, err := DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(other.ID)}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+}
