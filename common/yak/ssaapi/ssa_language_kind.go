@@ -32,7 +32,11 @@ type LanguageBuilder struct {
 }
 
 // BinaryCoverage reports how much of one binary input produced a program. A
-// frontend that cannot enumerate its input leaves it nil.
+// frontend that cannot enumerate its input leaves it nil. Scanned counts
+// members that produced scannable source, including degraded ones. Failed
+// counts members that produced none, such as a class file version the
+// decompiler rejects and replaces with a comment. Excluded counts intentional
+// skips. Partial is true when any member failed or was degraded.
 type BinaryCoverage struct {
 	Input    string   `json:"input"`
 	Language string   `json:"language"`
