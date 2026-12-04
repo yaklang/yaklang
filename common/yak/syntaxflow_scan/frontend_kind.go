@@ -68,8 +68,13 @@ func resolveProjectFrontendRequest(ctx context.Context, cfg *Config) (projectFro
 	if !request.Binary {
 		return request, nil
 	}
-	if len(ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary)) == 0 {
-		return request, utils.Error("binary frontend is not available in this build (ssa_compile is not linked)")
+	binaryFrontends := ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary)
+	if len(binaryFrontends) == 0 {
+		// No binary frontend is linked into this build. A combined request
+		// keeps the source scan; a binary-only request has no job, and the
+		// scan reports that no frontend compiled.
+		request.Binary = false
+		return request, nil
 	}
 	info, statErr := os.Stat(request.Target)
 	if statErr != nil {
@@ -85,7 +90,7 @@ func resolveProjectFrontendRequest(ctx context.Context, cfg *Config) (projectFro
 	// A single file that a binary frontend claims is not compiled twice by the
 	// source frontend.
 	if !info.IsDir() && request.Source {
-		for _, frontend := range ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary) {
+		for _, frontend := range binaryFrontends {
 			if frontend.Match == nil {
 				continue
 			}
