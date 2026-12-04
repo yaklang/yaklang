@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,7 +66,7 @@ func (t *targetProcessing) Finish() {
 
 type BruteUtil struct {
 	oracleConfig         *OracleConfig
-	processes            sync.Map
+	processes            atomic.Pointer[sync.Map]
 	TargetTaskConcurrent int
 	// targetsConcurrent 记录 WithTargetsConcurrent / NewMultiTargetBruteUtil
 	// 设置的目标级并发上限（供流式调度器映射全局并发）。
@@ -184,24 +185,34 @@ func (b *BruteUtil) Feed(item *BruteItem) {
 			Target: item.Target,
 			Swg:    swg,
 		}
+		records := b.processes.Load()
+		if records == nil {
+			b.processes.CompareAndSwap(nil, new(sync.Map))
+			records = b.processes.Load()
+		}
 		b.targetList.PushBack(item.Target)
-		b.processes.Store(item.Target, process)
+		records.Store(item.Target, process)
 	}
 
 	process.Items = append(process.Items, item)
 }
 
 func (b *BruteUtil) GetProcessingByTarget(target string) (*targetProcessing, error) {
-	if raw, ok := b.processes.Load(target); ok {
-		return raw.(*targetProcessing), nil
-	} else {
-		return nil, errors.New("no such target")
+	if records := b.processes.Load(); records != nil {
+		if raw, ok := records.Load(target); ok {
+			return raw.(*targetProcessing), nil
+		}
 	}
+	return nil, errors.New("no such target")
 }
 
 func (b *BruteUtil) GetAllTargetsProcessing() []*targetProcessing {
+	records := b.processes.Load()
+	if records == nil {
+		return nil
+	}
 	var ct []*targetProcessing
-	b.processes.Range(func(key, value interface{}) bool {
+	records.Range(func(key, value interface{}) bool {
 		p := value.(*targetProcessing)
 		ct = append(ct, p)
 		return true
@@ -210,7 +221,9 @@ func (b *BruteUtil) GetAllTargetsProcessing() []*targetProcessing {
 }
 
 func (b *BruteUtil) RemoteProcessingByTarget(target string) {
-	b.processes.Delete(target)
+	if records := b.processes.Load(); records != nil {
+		records.Delete(target)
+	}
 }
 
 func (b *BruteUtil) Run() error {
@@ -229,7 +242,7 @@ func (b *BruteUtil) run(ctx context.Context) error {
 	defer b.targetsSwg.Wait()
 
 	for {
-		target, err := b.popFirstTarget()
+		target, queued, err := b.popFirstTarget()
 		if err != nil {
 			log.Info("finished popping target from target list")
 			break
@@ -241,20 +254,23 @@ func (b *BruteUtil) run(ctx context.Context) error {
 
 		// context cancel
 		if err := ctx.Err(); err != nil {
+			b.processes.Load().CompareAndDelete(target, queued)
 			log.Info("context canceled")
 			return errors.New("user canceled")
 		}
 
 		err = b.targetsSwg.AddWithContext(ctx)
 		if err != nil {
+			// The dequeued entry has no worker to retire it.
+			b.processes.Load().CompareAndDelete(target, queued)
 			break
 		}
 
 		go func(t string) {
 			defer b.targetsSwg.Done()
 			defer func() {
-				if err := recover(); err != nil {
-					log.Errorf("bruete target[%s] failed: %v", t, err)
+				if recover() != nil {
+					log.Errorf("brute target handler panic\nstack:\n%s", debug.Stack())
 				}
 			}()
 			log.Infof("start processing for target: %s", t)
@@ -268,17 +284,17 @@ func (b *BruteUtil) run(ctx context.Context) error {
 	return nil
 }
 
+// Match the original target entry before retiring it from the progress map.
+func expireCompletedTarget(records *sync.Map, target string, waiter *utils.SizedWaitGroup) {
+	record, ok := records.Load(target)
+	if ok && record.(*targetProcessing).Swg == waiter {
+		records.CompareAndDelete(target, record)
+	}
+}
+
 func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Context) error {
 	currCtx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
-	defer func() {
-		go func() {
-			select {
-			case <-time.NewTimer(5 * time.Second).C:
-				b.RemoteProcessingByTarget(target)
-			}
-		}()
-	}()
 
 	process, err := b.GetProcessingByTarget(target)
 	if err != nil {
@@ -287,6 +303,11 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 	defer func() {
 		process.Swg.Wait()
 		process.Finish()
+		// The delayed cleanup needs only the progress records and their identity.
+		go func(records *sync.Map, target string, waiter *utils.SizedWaitGroup) {
+			<-time.NewTimer(5 * time.Second).C
+			expireCompletedTarget(records, target, waiter)
+		}(b.processes.Load(), target, process.Swg)
 	}()
 
 	var (
@@ -339,8 +360,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 		i := i
 		go func(item *BruteItem) {
 			defer func() {
-				process.Swg.Done()
 				atomic.AddInt32(&process.count, 1)
+				process.Swg.Done()
 			}()
 
 			// 检查 context 是否已经被取消
@@ -359,10 +380,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 
 			func() {
 				defer func() {
-					if err := recover(); err != nil {
-						result = item.Result()
-						result.Ok = false
-						result.ExtraInfo = []byte(fmt.Sprintf("brute item failed: %s\nstack:\n%v", err, utils.ErrorStack(err)))
+					if recover() != nil {
+						result = reportBruteItemPanic(item)
 					}
 				}()
 				retResult := b.callback(item)
@@ -377,8 +396,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 			if b.resultCallback != nil {
 				func() {
 					defer func() {
-						if err := recover(); err != nil {
-							log.Errorf("resultCallback panic: %v\nstack:\n%v", err, utils.ErrorStack(err))
+						if recover() != nil {
+							log.Errorf("brute result callback panic\nstack:\n%s", debug.Stack())
 						}
 					}()
 					b.resultCallback(result)
@@ -405,7 +424,8 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 			if result.UserEliminated {
 				eliminatedUsers.Store(item.Username, 1)
 			}
-			b.delayer.Wait()
+			// The caller can interrupt the post-result wait by cancelling the job.
+			b.delayer.WaitWithContext(parentCtx)
 		}(i)
 	}
 
@@ -413,20 +433,22 @@ func (b *BruteUtil) startProcessingTarget(target string, parentCtx context.Conte
 	return nil
 }
 
-func (b *BruteUtil) popFirstTarget() (string, error) {
+func (b *BruteUtil) popFirstTarget() (string, *targetProcessing, error) {
 	b.targetListLock.Lock()
 	defer b.targetListLock.Unlock()
 
 	e := b.targetList.Front()
 	if e == nil {
-		return "", errors.New("emtpy targets")
+		return "", nil, errors.New("emtpy targets")
 	}
 
 	defer func() {
 		_ = b.targetList.Remove(e)
 	}()
 
-	return e.Value.(string), nil
+	target := e.Value.(string)
+	processing, _ := b.GetProcessingByTarget(target)
+	return target, processing, nil
 }
 
 // 使用更合理的接口来构建 BruteUtil

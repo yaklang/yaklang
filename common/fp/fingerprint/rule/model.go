@@ -131,7 +131,7 @@ func (f *FingerPrintRule) preToOpCodes() []*OpCode {
 		ref := params[0].(string)
 		value := params[1]
 		if strings.HasPrefix(ref, "header_") {
-			pushCode(&OpCode{Op: OpExtractData, data: []any{f.WebPath, "header_item", strings.TrimLeft(ref, "header_")}})
+			pushCode(&OpCode{Op: OpExtractData, data: []any{f.WebPath, "header_item", strings.ToLower(strings.TrimLeft(ref, "header_"))}})
 			pushCode(&OpCode{Op: OpPush, data: []any{value}})
 		} else {
 			pushCode(&OpCode{Op: OpExtractData, data: []any{f.WebPath, ref}})
@@ -174,7 +174,7 @@ func (f *FingerPrintRule) preToOpCodes() []*OpCode {
 		pushCode(&OpCode{Op: OpPush, data: []any{f.MatchParam.Md5}})
 		pushCode(&OpCode{Op: OpEqual})
 	case "http_header":
-		pushCode(&OpCode{Op: OpExtractData, data: []any{f.WebPath, "header_item", f.MatchParam.HeaderKey}})
+		pushCode(&OpCode{Op: OpExtractData, data: []any{f.WebPath, "header_item", strings.ToLower(f.MatchParam.HeaderKey)}})
 		subParam := f.MatchParam.HeaderMatchRule.MatchParam
 		pushCode(&OpCode{Op: OpPush, data: []any{subParam.RegexpPattern}})
 		extGroup := []any{

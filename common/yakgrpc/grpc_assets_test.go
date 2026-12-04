@@ -3,25 +3,189 @@ package yakgrpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/bizhelper"
 	"github.com/yaklang/yaklang/common/yak/yaklib"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+func TestStoredPortProjectionPreservesTextAndCPEs(t *testing.T) {
+	port := &schema.Port{
+		Host: "资产.example", Port: 443, Proto: "tcp", ServiceType: "web", State: "open",
+		Fingerprint: "banner\x00\xff", Reason: "first\r\nsecond", HtmlTitle: "设备\uFFFD",
+		CPE: "|plain||设备|item\x01|", TaskName: "inventory",
+	}
+	got := ToGrpcPort(port)
+	require.Equal(t, port.Host, got.Host)
+	require.Equal(t, port.Reason, got.Reason)
+	require.Equal(t, `banner\x00\xff`, got.Fingerprint)
+	require.Equal(t, utils.EscapeInvalidUTF8Byte([]byte(port.HtmlTitle)), got.HtmlTitle)
+	require.Equal(t, []string{"", "plain", "", "设备", `item\x01`, ""}, got.CPE)
+	require.Equal(t, []string{""}, ToGrpcPort(&schema.Port{}).CPE)
+}
+
+func TestQueryPortsSortValidation(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.Port{}).Error)
+	for _, port := range []int{81, 83, 82} {
+		require.NoError(t, db.Create(&schema.Port{
+			Model: gorm.Model{UpdatedAt: time.Unix(int64(port), 0)}, Host: "inventory.example", Port: port, State: "open",
+		}).Error)
+	}
+	server := &Server{projectDatabase: db}
+	for _, all := range []bool{false, true} {
+		t.Run(fmt.Sprintf("all=%t", all), func(t *testing.T) {
+			query := func(by, order string) (*ypb.QueryPortsResponse, error) {
+				return server.QueryPorts(context.Background(), &ypb.QueryPortsRequest{
+					All: all, OrderBy: by, Order: order,
+					Pagination: &ypb.Paging{Page: 1, Limit: 10, OrderBy: by, Order: order},
+				})
+			}
+			for _, tc := range []struct {
+				by, order string
+				want      []int64
+			}{
+				{"", "", []int64{83, 82, 81}},
+				{"port", "", []int64{81, 82, 83}},
+				{"host asc, ports.port", "dEsC", []int64{83, 82, 81}},
+				{"ports.from ASC, port", "asc", []int64{81, 82, 83}},
+				{"port DESC", "", []int64{83, 82, 81}},
+			} {
+				res, err := query(tc.by, tc.order)
+				require.NoError(t, err)
+				var ports []int64
+				for _, entry := range res.Data {
+					ports = append(ports, entry.Port)
+				}
+				require.Equal(t, tc.want, ports)
+			}
+			for _, invalid := range [][2]string{{"missing_column", "asc"}, {"port", "sideways"}, {"port", "asc, host"}, {"host,,port", ""}, {"port asc", "desc"}} {
+				res, err := query(invalid[0], invalid[1])
+				require.Nil(t, res)
+				require.ErrorContains(t, err, "port sort")
+			}
+		})
+	}
+}
+
+func TestQueryAllPortsStopsOnCancellation(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.Port{}).Error)
+
+	const total = 2050 // spans multiple pages in the port iterator
+	require.NoError(t, db.Exec(`
+		WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < ?)
+		INSERT INTO ports (host, port, state) SELECT 'inventory.example', n, 'open' FROM numbers
+	`, total).Error)
+	fullFingerprint := strings.Repeat("stored-record-", 2048)
+	require.NoError(t, db.Model(&schema.Port{}).Where("port = ?", total).UpdateColumn("fingerprint", fullFingerprint).Error)
+	require.NoError(t, db.Create(&schema.Port{Host: "inventory.example", Port: total + 1, State: "closed"}).Error)
+	server := &Server{projectDatabase: db}
+	req := &ypb.QueryPortsRequest{All: true, OrderBy: "port", Order: "desc", Pagination: &ypb.Paging{Limit: 3}}
+	t.Run("counts once and reads each page once", func(t *testing.T) {
+		var counts, reads atomic.Int64
+		db.Callback().RowQuery().After("gorm:row_query").Register("test:count_port_queries", func(scope *gorm.Scope) {
+			if strings.Contains(strings.ToLower(scope.SQL), "count(") {
+				counts.Add(1)
+			}
+		})
+		db.Callback().Query().After("gorm:query").Register("test:count_port_pages", func(scope *gorm.Scope) {
+			reads.Add(1)
+		})
+		t.Cleanup(func() {
+			db.Callback().RowQuery().Remove("test:count_port_queries")
+			db.Callback().Query().Remove("test:count_port_pages")
+		})
+		complete, err := server.QueryPorts(context.Background(), req)
+		require.NoError(t, err)
+		require.EqualValues(t, total, complete.Total)
+		require.Len(t, complete.Data, total)
+		require.EqualValues(t, total, complete.Data[0].Port)
+		require.Equal(t, fullFingerprint, complete.Data[0].Fingerprint)
+		require.EqualValues(t, 1, complete.Data[total-1].Port)
+		require.Same(t, req.Pagination, complete.Pagination)
+		require.EqualValues(t, 1, counts.Load())
+		require.EqualValues(t, total/bizhelper.NewYieldModelConfig().Size+1, reads.Load())
+	})
+
+	t.Run("empty filtered result", func(t *testing.T) {
+		reply, err := server.QueryPorts(context.Background(), &ypb.QueryPortsRequest{All: true, RuntimeId: "absent"})
+		require.NoError(t, err)
+		require.Zero(t, reply.Total)
+		require.Nil(t, reply.Data)
+	})
+
+	t.Run("count fails", func(t *testing.T) {
+		emptyDB, err := utils.CreateTempTestDatabaseInMemory()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = emptyDB.Close() })
+		reply, err := (&Server{projectDatabase: emptyDB}).QueryPorts(context.Background(), req)
+		require.Error(t, err)
+		require.Nil(t, reply)
+	})
+
+	t.Run("second data page fails", func(t *testing.T) {
+		readErr := errors.New("fixture port page read failed")
+		var pages atomic.Int64
+		db.Callback().Query().After("gorm:query").Register("test:fail_port_page", func(scope *gorm.Scope) {
+			if rows, ok := scope.Value.(*[]*schema.Port); ok && len(*rows) > 1 && pages.Add(1) == 2 {
+				scope.Err(readErr)
+			}
+		})
+		t.Cleanup(func() { db.Callback().Query().Remove("test:fail_port_page") })
+		reply, err := server.QueryPorts(context.Background(), req)
+		require.ErrorIs(t, err, readErr)
+		require.Nil(t, reply)
+	})
+
+	t.Run("already canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		reply, err := server.QueryPorts(ctx, req)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, reply)
+	})
+
+	t.Run("canceled while reading a page", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var pageRows atomic.Int64
+		db.Callback().Query().After("gorm:query").Register("test:cancel_port_page", func(scope *gorm.Scope) {
+			if rows, ok := scope.Value.(*[]*schema.Port); ok && len(*rows) > 1 {
+				pageRows.Add(int64(len(*rows)))
+				cancel()
+			}
+		})
+		reply, err := server.QueryPorts(ctx, req)
+		t.Logf("loaded %d of %d port rows in data pages", pageRows.Load(), total)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, reply)
+		require.Positive(t, pageRows.Load())
+		require.Less(t, pageRows.Load(), int64(total))
+	})
+}
 
 func TestGRPCMUSTPASS_HTTPFuzzer_DeleteHistory(t *testing.T) {
 	c, err := NewLocalClient()

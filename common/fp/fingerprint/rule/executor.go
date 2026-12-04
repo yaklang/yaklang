@@ -3,13 +3,12 @@ package rule
 import (
 	"errors"
 	"fmt"
-	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/utils/lowhttp"
-	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 // 同一条 web 正则在每个目标上都会执行。编译结果按表达式复用，避免规则变多以后重复构建。
@@ -63,17 +62,53 @@ type matchedResult struct {
 	RebuildCPE func(*schema.CPE)
 }
 
-func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrintRule) (cpe *schema.CPE, err error) {
+type operandStack []any
+
+func (s *operandStack) pop() any {
+	if len(*s) == 0 {
+		return nil
+	}
+	last := len(*s) - 1
+	value := (*s)[last]
+	*s = (*s)[:last]
+	return value
+}
+
+func operandString(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return utils.InterfaceToString(value)
+}
+
+func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrintRule) (*schema.CPE, error) {
+	return execute(func(path string, field resourceField) (any, error) {
+		resource, err := fetchMatchResource(getter, path)
+		if err != nil {
+			return nil, err
+		}
+		return extractResourceValue(resource, field, func() *httpResource {
+			return parseHTTPResource(resource.Data)
+		})
+	}, rule)
+}
+
+func (e *Executor) Execute(rule *FingerPrintRule) (*schema.CPE, error) {
+	return execute(e.value, rule)
+}
+
+func execute(getter func(string, resourceField) (any, error), rule *FingerPrintRule) (cpe *schema.CPE, err error) {
 	defer func() {
 		if e := recover(); e != nil {
 			err = utils.Error(e)
 		}
 	}()
 	codes := rule.ToOpCodes()
-	stack := utils.NewStack[any]()
+	var operands [8]any
+	stack := operandStack(operands[:0])
 	for i := 0; i < len(codes); i++ {
 		code := codes[i]
-		getData := func() (*MatchResource, error) {
+		getValue := func(field resourceField) (any, error) {
 			if len(code.data) == 0 {
 				return nil, fmt.Errorf("no data")
 			}
@@ -81,15 +116,11 @@ func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrint
 			if !ok {
 				return nil, fmt.Errorf("invalid web path: %s", code.data[0])
 			}
-			res, err := getter(webPath)
-			if err != nil {
-				return nil, err
-			}
-			return res, nil
+			return getter(webPath, field)
 		}
 		switch code.Op {
 		case OpInfo:
-			if v := stack.Pop().(*matchedResult); v.ok {
+			if v := stack.pop().(*matchedResult); v.ok {
 				baseInfo := code.data[0].(*schema.CPE)
 				if baseInfo == nil {
 					return nil, fmt.Errorf("empty cpe info")
@@ -101,96 +132,64 @@ func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrint
 				if v.RebuildCPE != nil {
 					v.RebuildCPE(info)
 				}
-				stack.Push(info)
+				stack = append(stack, info)
 			}
 		case OpData:
-			data, err := getData()
+			data, err := getValue(resourceField{kind: ConstBanner})
 			if err != nil {
 				return nil, err
 			}
-			stack.Push(string(data.Data))
+			stack = append(stack, data)
 		case OpExtractData:
-			resource, err := getData()
-			if err != nil {
-				return nil, err
-			}
-			data := resource.Data
-			switch code.data[1] {
-			case ConstPort:
-				stack.Push(resource.Port)
-			case ConstPath:
-				stack.Push(resource.Path)
-			case ConstProtocol:
-				stack.Push(resource.Protocol)
-			case ConstMd5:
-				_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-				stack.Push(codec.Md5(body))
-			case "header_item":
-				var vals []string
-				lowhttp.SplitHTTPPacket(data, nil, nil, func(line string) string {
-					if k, v := lowhttp.SplitHTTPHeader(line); k != "" {
-						if strings.Contains(strings.ToLower(k), strings.ToLower(utils.InterfaceToString(code.data[2]))) {
-							vals = append(vals, v)
-						}
-					}
-					return line
-				})
-				stack.Push(vals)
-			case ConstHeader, ConstHeaders:
-				header, _ := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-				stack.Push(string(header))
-			case ConstBody:
-				_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-				stack.Push(string(body))
-			case ConstTitle:
-				_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(data)
-				title := utils.ExtractTitleFromHTMLTitle(string(body), "")
-				stack.Push(title)
-			case ConstServer:
-				server := lowhttp.GetHTTPPacketHeader(data, "server")
-				stack.Push(server)
-			case ConstBanner:
-				stack.Push(string(data))
-			default:
+			kind, ok := code.data[1].(string)
+			if !ok {
 				return nil, fmt.Errorf("not support var: %v", code.data[1])
 			}
+			field := resourceField{kind: kind}
+			if kind == "header_item" {
+				field.header = code.data[2].(string)
+			}
+			value, err := getValue(field)
+			if err != nil {
+				return nil, err
+			}
+			stack = append(stack, value)
 		case OpPush:
-			stack.Push(code.data[0])
+			stack = append(stack, code.data[0])
 		case OpOr:
-			if v := stack.Pop().(*matchedResult); v.ok {
+			if v := stack.pop().(*matchedResult); v.ok {
 				i += code.data[0].(int) - 1
-				stack.Push(v)
+				stack = append(stack, v)
 			}
 		case OpAnd:
-			if v := stack.Pop().(*matchedResult); !v.ok {
+			if v := stack.pop().(*matchedResult); !v.ok {
 				i += code.data[0].(int) - 1
-				stack.Push(v)
+				stack = append(stack, v)
 			}
 		case OpEqual:
-			d1 := stack.Pop()
-			d2 := stack.Pop()
-			stack.Push(&matchedResult{ok: d1 == d2})
+			d1 := stack.pop()
+			d2 := stack.pop()
+			stack = append(stack, &matchedResult{ok: d1 == d2})
 		case OpContains:
-			d := stack.PopN(2)
-			d1 := utils.InterfaceToString(d[1])
-			d2 := utils.InterfaceToString(d[0])
-			stack.Push(&matchedResult{ok: strings.Contains(d1, d2)})
+			needle := stack.pop()
+			haystack := stack.pop()
+			stack = append(stack, &matchedResult{ok: strings.Contains(operandString(haystack), operandString(needle))})
 		case OpNot:
-			res := stack.Pop().(*matchedResult)
+			res := stack.pop().(*matchedResult)
 			res.ok = !res.ok
-			stack.Push(res)
+			stack = append(stack, res)
 		case OpRegexpMatch:
-			d := stack.PopN(2)
-			datas := []string{}
-			switch ret := d[1].(type) {
+			patternValue := stack.pop()
+			var datas []string
+			switch ret := stack.pop().(type) {
 			case string:
-				datas = append(datas, ret)
+				datas = []string{ret}
 			case []string:
 				datas = ret
 			default:
 				return nil, errors.New("invalid data type")
 			}
-			pattern := d[0].(string)
+			pattern := patternValue.(string)
 			if pattern == "" {
 				ok := false
 				for _, data := range datas {
@@ -198,7 +197,7 @@ func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrint
 						ok = true
 					}
 				}
-				stack.Push(&matchedResult{ok: ok})
+				stack = append(stack, &matchedResult{ok: ok})
 				continue
 			}
 			re := compiledWebRegexp(pattern)
@@ -217,7 +216,7 @@ func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrint
 			}
 			if matchOk {
 				if len(code.data) == 6 {
-					stack.Push(&matchedResult{ok: true, RebuildCPE: func(info *schema.CPE) {
+					stack = append(stack, &matchedResult{ok: true, RebuildCPE: func(info *schema.CPE) {
 						res := re.FindAllStringSubmatch(matchedData, 1)
 						getGroup := func(s *string, index int) {
 							if index != 0 && len(res) > 0 && index < len(res[0]) {
@@ -232,15 +231,15 @@ func Execute(getter func(path string) (*MatchResource, error), rule *FingerPrint
 						getGroup(&info.Language, code.data[5].(int))
 					}})
 				} else {
-					stack.Push(&matchedResult{ok: true})
+					stack = append(stack, &matchedResult{ok: true})
 				}
 			} else {
-				stack.Push(&matchedResult{ok: false})
+				stack = append(stack, &matchedResult{ok: false})
 			}
 		}
 	}
-	if stack.Size() == 0 {
+	if len(stack) == 0 {
 		return nil, nil
 	}
-	return stack.Pop().(*schema.CPE), nil
+	return stack.pop().(*schema.CPE), nil
 }
