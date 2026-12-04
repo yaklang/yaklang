@@ -198,3 +198,19 @@ func TestMemFactStoreStoreLogDedupAndRelease(t *testing.T) {
 	require.Empty(t, store.StoresOf(1))
 	require.Empty(t, store.StoresByFunc(2))
 }
+
+func TestMemFactStoreNextOpOrdinalIsSiteLocal(t *testing.T) {
+	store := &MemFactStore{mode: ProgramCacheMemory}
+	require.EqualValues(t, 0, store.NextOpOrdinal(301, ssadb.MemOpLoad))
+	require.EqualValues(t, 1, store.NextOpOrdinal(301, ssadb.MemOpLoad))
+	require.EqualValues(t, 2, store.NextOpOrdinal(301, ssadb.MemOpLoad))
+	require.EqualValues(t, 0, store.NextOpOrdinal(301, ssadb.MemOpStore))
+	require.EqualValues(t, 0, store.NextOpOrdinal(302, ssadb.MemOpLoad))
+
+	store.RecordOp(ssadb.IrMemOp{
+		SiteID:     301,
+		OpKind:     int64(ssadb.MemOpLoad),
+		ArgOrdinal: 9,
+	})
+	require.EqualValues(t, 10, store.NextOpOrdinal(301, ssadb.MemOpLoad))
+}
