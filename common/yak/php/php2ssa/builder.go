@@ -277,6 +277,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.PHP
 }
 
+// GetRuleLanguages confines a PHP project to the PHP rule set; general rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.PHP}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

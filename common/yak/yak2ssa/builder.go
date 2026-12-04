@@ -75,6 +75,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.Yak
 }
 
+// GetRuleLanguages confines a Yak project to the Yak rule set; general rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.Yak}
+}
+
 type astbuilder struct {
 	*ssa.FunctionBuilder
 }

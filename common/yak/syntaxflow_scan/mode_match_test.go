@@ -134,6 +134,16 @@ func TestDeterministicRuleSkipUsesFrontendRuleLanguages(t *testing.T) {
 	reason, skip := deterministicRuleSkip(false, javaRule, cppProg)
 	require.True(t, skip)
 	require.Equal(t, "skipped: language mismatch", reason)
+
+	// General rules are independent of the frontend declaration: every language
+	// runs them.
+	generalRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.General, RuleName: "general"}
+	_, skip = deterministicRuleSkip(false, generalRule, cppProg)
+	require.False(t, skip, "general rules run on a C++ program")
+	yakProg, err := ssaapi.Parse("a = 1")
+	require.NoError(t, err)
+	_, skip = deterministicRuleSkip(false, generalRule, yakProg)
+	require.False(t, skip, "general rules run on a Yak program")
 }
 
 func TestRuleFilterModesInfersFromTargets(t *testing.T) {

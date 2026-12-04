@@ -101,6 +101,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.PYTHON
 }
 
+// GetRuleLanguages confines a Python project to the Python rule set; general
+// rules run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.PYTHON}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

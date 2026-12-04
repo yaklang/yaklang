@@ -44,6 +44,12 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.KOTLIN
 }
 
+// GetRuleLanguages confines a Kotlin project to the Kotlin rule set; general
+// rules run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.KOTLIN}
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }

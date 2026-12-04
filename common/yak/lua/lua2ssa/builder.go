@@ -46,6 +46,12 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.LUA
 }
 
+// GetRuleLanguages confines a Lua project to the Lua rule set; general rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.LUA}
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }

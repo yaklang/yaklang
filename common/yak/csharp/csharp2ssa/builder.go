@@ -82,6 +82,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CSHARP
 }
 
+// GetRuleLanguages confines a C# project to the C# rule set; general rules run
+// independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.CSHARP}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

@@ -114,6 +114,13 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.TS
 }
 
+// GetRuleLanguages confines a TypeScript/JavaScript project to the TypeScript
+// rule set; js and javascript aliases canonicalize to TypeScript. General rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.TS}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }
