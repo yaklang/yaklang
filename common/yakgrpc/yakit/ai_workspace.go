@@ -8,6 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
@@ -194,6 +195,48 @@ func EnsureDefaultAIWorkSpace(db *gorm.DB) (*schema.AIWorkSpace, error) {
 		_ = err
 	}
 	return EnsureAIWorkSpace(db, DefaultAIWorkSpaceName, []string{directory})
+}
+
+// ResolveAISessionWorkSpaceID returns the workspace a session must run in.
+// The workspace is a session field: an existing session always resolves from
+// its durable binding (or the default when the row predates the binding), and
+// only a brand-new session may use the requested id. Callers persist the result
+// with CreateOrUpdateAISessionMetaOnStart. A profile DB failure only logs; it
+// must never block a session from running.
+func ResolveAISessionWorkSpaceID(projectDB, profileDB *gorm.DB, sessionID string, requested int64) int64 {
+	sessionID = strings.TrimSpace(sessionID)
+	if projectDB != nil && sessionID != "" {
+		meta, err := GetAISessionMetaBySessionID(projectDB, sessionID)
+		switch {
+		case err == nil && meta.WorkSpaceID > 0:
+			return meta.WorkSpaceID
+		case err == nil:
+			// The session already exists, so this is not a create: start params
+			// cannot pick a workspace anymore. Bind the default instead.
+			return ensureDefaultAIWorkSpaceID(profileDB)
+		case !gorm.IsRecordNotFoundError(err):
+			log.Warnf("load AI session workspace binding failed for %s: %v", sessionID, err)
+		}
+	}
+	if requested > 0 {
+		return requested
+	}
+	return ensureDefaultAIWorkSpaceID(profileDB)
+}
+
+func ensureDefaultAIWorkSpaceID(profileDB *gorm.DB) int64 {
+	if profileDB == nil {
+		profileDB = consts.GetGormProfileDatabase()
+	}
+	if profileDB == nil {
+		return 0
+	}
+	workspace, err := EnsureDefaultAIWorkSpace(profileDB)
+	if err != nil {
+		log.Warnf("ensure default AI workspace failed: %v", err)
+		return 0
+	}
+	return int64(workspace.ID)
 }
 
 // EnsureAIWorkSpace returns the named workspace, creating it with the supplied

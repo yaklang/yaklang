@@ -337,6 +337,75 @@ func TestCreateOrUpdateAISessionMetaOnStart(t *testing.T) {
 	require.Equal(t, "sess-on-start", savedParams.GetTimelineSessionID())
 }
 
+func TestAISessionMetaBindsWorkSpaceOnStart(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	sessionID := "ws-bind-" + uuid.NewString()
+	started, err := CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{WorkSpaceId: 7}, time.Now())
+	require.NoError(t, err)
+	require.EqualValues(t, 7, started.WorkSpaceID)
+
+	// start_params is not a second source of truth for the binding.
+	stored, err := GetAISessionMetaStartParamsBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Zero(t, stored.GetWorkSpaceId(), "workspace must live in its own column, not in start_params")
+
+	// Reconnects and attach requests can never switch an existing binding.
+	started, err = CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{WorkSpaceId: 9}, time.Now())
+	require.NoError(t, err)
+	require.EqualValues(t, 7, started.WorkSpaceID)
+
+	// A start request without a workspace leaves the resolution to the caller
+	// (the runtime resolves the default before persisting the start).
+	notBound := "ws-bind-not-bound-" + uuid.NewString()
+	started, err = CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{AIModelName: "no-workspace"}, time.Now())
+	require.NoError(t, err)
+	require.Zero(t, started.WorkSpaceID)
+}
+
+func TestResolveAISessionWorkSpaceID(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	sessionID := "ws-resolve-" + uuid.NewString()
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{WorkSpaceId: 11}, time.Now())
+	require.NoError(t, err)
+
+	// The durable binding always wins over a requested id.
+	require.EqualValues(t, 11, ResolveAISessionWorkSpaceID(db, nil, sessionID, 22))
+
+	// A brand-new session (no row yet) may use the requested id.
+	fresh := "ws-resolve-fresh-" + uuid.NewString()
+	require.EqualValues(t, 22, ResolveAISessionWorkSpaceID(db, nil, fresh, 22))
+}
+
+func TestResolveAISessionWorkSpaceIDBindsDefaultForExistingSessions(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	profileDB, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, profileDB.AutoMigrate(&schema.AIWorkSpace{}).Error)
+	defaultWorkSpace, err := EnsureDefaultAIWorkSpace(profileDB)
+	require.NoError(t, err)
+
+	// Existing session rows without a binding (created before the session ran,
+	// or before workspace support existed) bind the default at next start. Start
+	// params only select a workspace for a session that does not exist yet.
+	existing := "ws-resolve-existing-" + uuid.NewString()
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, existing, &ypb.AIStartParams{}, time.Now())
+	require.NoError(t, err)
+	require.EqualValues(t, defaultWorkSpace.ID, ResolveAISessionWorkSpaceID(db, profileDB, existing, 22))
+
+	// A requested id still wins for a session that does not exist yet.
+	fresh := "ws-resolve-existing-fresh-" + uuid.NewString()
+	require.EqualValues(t, 22, ResolveAISessionWorkSpaceID(db, profileDB, fresh, 22))
+}
+
 func TestOverlayAISessionStartParams(t *testing.T) {
 	base := &ypb.AIStartParams{
 		ReviewPolicy:         "manual",
@@ -471,32 +540,36 @@ func TestExtractTitleFromEventContent_DoesNotUseRawStructuredJSON(t *testing.T) 
 	require.Empty(t, title)
 }
 
-func TestAISessionStartParamsWorkSpaceBindingIsSticky(t *testing.T) {
+func TestAISessionStartParamsDoNotOwnWorkSpaceBinding(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
 	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
 
-	cached := &ypb.AIStartParams{TimelineSessionID: "workspace-session", WorkSpaceId: 11}
-	_, err = CreateOrUpdateAISessionMetaStartParams(db, "workspace-session", cached)
+	sessionID := "workspace-session-" + uuid.NewString()
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{
+		TimelineSessionID: sessionID,
+		WorkSpaceId:       11,
+	}, time.Now())
 	require.NoError(t, err)
 
-	stored, err := GetAISessionMetaStartParamsBySessionID(db, "workspace-session")
+	stored, err := GetAISessionMetaBySessionID(db, sessionID)
 	require.NoError(t, err)
-	require.EqualValues(t, 11, stored.GetWorkSpaceId())
+	require.EqualValues(t, 11, stored.WorkSpaceID)
 
-	merged := MergeCachedAISessionStartParams(stored, &ypb.AIStartParams{WorkSpaceId: 22})
-	require.EqualValues(t, 11, merged.GetWorkSpaceId(), "a cached binding must win over a reconnect request")
-
-	legacy := MergeCachedAISessionStartParams(&ypb.AIStartParams{}, &ypb.AIStartParams{WorkSpaceId: 22})
-	require.EqualValues(t, 22, legacy.GetWorkSpaceId(), "an older session without a binding may establish one")
-
-	overlaid := OverlayAISessionStartParams(stored, &ypb.AIStartParams{WorkSpaceId: 22})
-	require.EqualValues(t, 11, overlaid.GetWorkSpaceId(), "runtime config overlays must not switch workspace identity")
-
-	_, err = CreateOrUpdateAISessionMetaOnStart(db, "workspace-session", &ypb.AIStartParams{WorkSpaceId: 22}, time.Now())
+	require.NotContains(t, stored.StartParams, "WorkSpaceId", "the serialized start params must not duplicate the binding")
+	params, err := UnmarshalAISessionStartParams(stored.StartParams)
 	require.NoError(t, err)
-	stored, err = GetAISessionMetaStartParamsBySessionID(db, "workspace-session")
+	require.Zero(t, params.GetWorkSpaceId())
+
+	// Config overlays and cached-config merges leave the workspace alone; the
+	// column is authoritative for query/delete/runtime.
+	merged := MergeCachedAISessionStartParams(params, &ypb.AIStartParams{WorkSpaceId: 22})
+	require.EqualValues(t, 22, merged.GetWorkSpaceId(), "merge must not resurrect a stale cached binding")
+	overlaid := OverlayAISessionStartParams(params, &ypb.AIStartParams{WorkSpaceId: 22})
+	require.Zero(t, overlaid.GetWorkSpaceId())
+
+	stored, err = CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{WorkSpaceId: 22}, time.Now())
 	require.NoError(t, err)
-	require.EqualValues(t, 11, stored.GetWorkSpaceId(), "attach/start persistence must preserve the existing binding")
+	require.EqualValues(t, 11, stored.WorkSpaceID, "attach/start persistence must preserve the existing binding")
 }

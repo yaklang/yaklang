@@ -573,6 +573,13 @@ func (r *reActSessionRuntime) projectDatabase() *gorm.DB {
 	return r.projectDB()
 }
 
+func (r *reActSessionRuntime) profileDatabase() *gorm.DB {
+	if r == nil || r.profileDB == nil {
+		return nil
+	}
+	return r.profileDB()
+}
+
 func (r *reActSessionRuntime) createRuntime(
 	start *reActSessionStart,
 	delivery *reActEventDelivery,
@@ -589,6 +596,11 @@ func (r *reActSessionRuntime) createRuntime(
 	)
 	if err != nil {
 		return nil, utils.Errorf("resolve session cached config failed: %v", err)
+	}
+	// Resolve the session workspace before persisting start metadata: the column
+	// (then the request, then the default workspace) is the single binding.
+	if workspaceID := yakit.ResolveAISessionWorkSpaceID(r.projectDatabase(), r.profileDatabase(), sessionID, resolvedStartParams.GetWorkSpaceId()); workspaceID > 0 {
+		resolvedStartParams.WorkSpaceId = workspaceID
 	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)

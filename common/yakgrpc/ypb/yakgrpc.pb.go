@@ -11158,10 +11158,11 @@ type AIStartParams struct {
 	// Connection-local, build-generated component catalog and interaction capabilities.
 	ClientUI   string              `protobuf:"bytes,53,opt,name=ClientUI,proto3" json:"ClientUI,omitempty"`
 	ImageInput *AIImageInputConfig `protobuf:"bytes,54,opt,name=ImageInput,proto3" json:"ImageInput,omitempty"`
-	// AIWorkSpaceId binds this session to one AI workspace at startup. A running
-	// session never switches workspace identity; directory changes are delivered
-	// as Timeline deltas by UpdateAIWorkSpace.
-	WorkSpaceId   int64 `protobuf:"varint,57,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
+	// AIWorkSpaceId selects the workspace only when a new session is created.
+	// The durable binding is the AISession.WorkSpaceId column; an existing
+	// session ignores this field, and it is never persisted into start_params.
+	// When omitted the new session binds to the default workspace.
+	WorkSpaceId   int64 `protobuf:"varint,60,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12453,7 +12454,9 @@ type AISession struct {
 	// source=im 时的结构化 IM 元数据（平台/会话类型/可读标题等）；其它来源为空。
 	IMSourceMeta *IMSourceMeta `protobuf:"bytes,11,opt,name=IMSourceMeta,proto3" json:"IMSourceMeta,omitempty"`
 	// 当前会话是否正在执行。包含交互式 ReAct 与计划任务的预留/运行阶段。
-	IsRunning     bool `protobuf:"varint,12,opt,name=IsRunning,proto3" json:"IsRunning,omitempty"`
+	IsRunning bool `protobuf:"varint,12,opt,name=IsRunning,proto3" json:"IsRunning,omitempty"`
+	// 会话绑定的 AI 工作空间（ai_workspaces_v1.id）。创建会话时确定，之后不可切换。
+	WorkSpaceId   int64 `protobuf:"varint,13,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12570,6 +12573,13 @@ func (x *AISession) GetIsRunning() bool {
 		return x.IsRunning
 	}
 	return false
+}
+
+func (x *AISession) GetWorkSpaceId() int64 {
+	if x != nil {
+		return x.WorkSpaceId
+	}
+	return 0
 }
 
 type QueryAISessionRequest struct {
@@ -12883,7 +12893,7 @@ type DeleteAISessionFilter struct {
 	// 匹配 ai_sessions_v1.im_source JSON 内的 platform 字段。
 	Platform []string `protobuf:"bytes,5,rep,name=Platform,proto3" json:"Platform,omitempty"`
 	// 删除绑定到指定 AI 工作空间的会话（OR，可与 SessionID / 时间范围 AND 组合）；
-	// 匹配会话启动时绑定的 WorkSpaceId，历史/未绑定的会话永不匹配。
+	// 匹配 ai_sessions_v1.work_space_id 列。
 	WorkSpaceId   []int64 `protobuf:"varint,6,rep,packed,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -84550,7 +84560,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\n" +
 	"ImageInput\x186 \x01(\v2\x17.ypb.AIImageInputConfigR\n" +
 	"ImageInput\x12 \n" +
-	"\vWorkSpaceId\x189 \x01(\x03R\vWorkSpaceIdB\x1b\n" +
+	"\vWorkSpaceId\x18< \x01(\x03R\vWorkSpaceIdB\x1b\n" +
 	"\x19_DisableContextAutoAdjustB\x0f\n" +
 	"\r_NetworkDebug\"\xa5\x02\n" +
 	"\x13AIExecutionStrategy\x12*\n" +
@@ -84622,7 +84632,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\tSessionID\x18\x01 \x03(\tR\tSessionID\x12\x18\n" +
 	"\aKeyword\x18\x02 \x01(\tR\aKeyword\x12\x16\n" +
 	"\x06Source\x18\x03 \x03(\tR\x06Source\x12\x1a\n" +
-	"\bPlatform\x18\x04 \x03(\tR\bPlatform\"\xa8\x03\n" +
+	"\bPlatform\x18\x04 \x03(\tR\bPlatform\"\xca\x03\n" +
 	"\tAISession\x12\x0e\n" +
 	"\x02Id\x18\x01 \x01(\x03R\x02Id\x12\x1c\n" +
 	"\tSessionID\x18\x02 \x01(\tR\tSessionID\x12\x14\n" +
@@ -84638,7 +84648,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x06Source\x18\n" +
 	" \x01(\tR\x06Source\x125\n" +
 	"\fIMSourceMeta\x18\v \x01(\v2\x11.ypb.IMSourceMetaR\fIMSourceMeta\x12\x1c\n" +
-	"\tIsRunning\x18\f \x01(\bR\tIsRunning\"r\n" +
+	"\tIsRunning\x18\f \x01(\bR\tIsRunning\x12 \n" +
+	"\vWorkSpaceId\x18\r \x01(\x03R\vWorkSpaceId\"r\n" +
 	"\x15QueryAISessionRequest\x12+\n" +
 	"\n" +
 	"Pagination\x18\x01 \x01(\v2\v.ypb.PagingR\n" +

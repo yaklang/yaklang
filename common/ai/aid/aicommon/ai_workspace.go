@@ -68,12 +68,15 @@ func (c *Config) StartAIWorkSpaceMonitor() bool {
 		if strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
 			return false
 		}
-		workspace, err := yakit.EnsureDefaultAIWorkSpace(dbProvider())
-		if err != nil {
-			log.Warnf("ensure default AI workspace failed: %v", err)
+		c.AIWorkSpaceID = yakit.ResolveAISessionWorkSpaceID(c.GetDB(), dbProvider(), c.PersistentSessionId, 0)
+		if c.AIWorkSpaceID <= 0 {
 			return false
 		}
-		c.AIWorkSpaceID = int64(workspace.ID)
+		if db, sessionID := c.GetDB(), strings.TrimSpace(c.PersistentSessionId); db != nil && sessionID != "" {
+			if err := yakit.BindAISessionWorkSpace(db, sessionID, c.AIWorkSpaceID); err != nil {
+				log.Warnf("persist AI session workspace binding failed: %v", err)
+			}
+		}
 	}
 	c.aiWorkSpaceMonitorMu.Lock()
 	if c.aiWorkSpaceMonitorCancel != nil {

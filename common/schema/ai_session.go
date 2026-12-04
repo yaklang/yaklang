@@ -32,6 +32,12 @@ type AISession struct {
 	// contains both the cumulative session projection and the latest/final
 	// projection for every task in this session.
 	Snapshot string `json:"snapshot" gorm:"column:snapshot;type:text"`
+
+	// WorkSpaceID is the AI workspace (ai_workspaces_v1.id) this session runs in.
+	// It is set once when the session starts (the requested id, else the default
+	// workspace) and is immutable afterwards, so a running session can never
+	// switch workspace.
+	WorkSpaceID int64 `json:"work_space_id" gorm:"column:work_space_id;index"`
 }
 
 func (a *AISession) TableName() string {

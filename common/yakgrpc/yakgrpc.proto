@@ -2410,10 +2410,11 @@ message AIStartParams {
   string ClientUI = 53;
 	AIImageInputConfig ImageInput = 54;
 
-  // AIWorkSpaceId binds this session to one AI workspace at startup. A running
-  // session never switches workspace identity; directory changes are delivered
-  // as Timeline deltas by UpdateAIWorkSpace.
-  int64 WorkSpaceId = 57;
+  // AIWorkSpaceId selects the workspace only when a new session is created.
+  // The durable binding is the AISession.WorkSpaceId column; an existing
+  // session ignores this field, and it is never persisted into start_params.
+  // When omitted the new session binds to the default workspace.
+  int64 WorkSpaceId = 60;
 }
 
 message AIExecutionStrategy {
@@ -2544,6 +2545,8 @@ message AISession {
   IMSourceMeta IMSourceMeta = 11;
   // 当前会话是否正在执行。包含交互式 ReAct 与计划任务的预留/运行阶段。
   bool IsRunning = 12;
+  // 会话绑定的 AI 工作空间（ai_workspaces_v1.id）。创建会话时确定，之后不可切换。
+  int64 WorkSpaceId = 13;
 }
 
 message QueryAISessionRequest {
@@ -2593,7 +2596,7 @@ message DeleteAISessionFilter {
   // 匹配 ai_sessions_v1.im_source JSON 内的 platform 字段。
   repeated string Platform = 5;
   // 删除绑定到指定 AI 工作空间的会话（OR，可与 SessionID / 时间范围 AND 组合）；
-  // 匹配会话启动时绑定的 WorkSpaceId，历史/未绑定的会话永不匹配。
+  // 匹配 ai_sessions_v1.work_space_id 列。
   repeated int64 WorkSpaceId = 6;
 }
 
