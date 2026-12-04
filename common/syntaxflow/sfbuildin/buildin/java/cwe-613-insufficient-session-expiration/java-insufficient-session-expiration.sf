@@ -8,8 +8,9 @@ desc(
 	rule_id: "java-insufficient-session-expiration"
 	cwe: "CWE-613"
 	desc: <<<DESC
-登出(logout/signOut)与会话超时(setMaxInactiveInterval)配置需人工复核：
+登出(logout)与会话超时(setMaxInactiveInterval)配置需人工复核：
 登出是否真正失效服务端会话、超时是否过长或永不过期(CWE-613)。
+`signOut(...)` 通常就是失效服务端会话的修复动作，不作为告警点。
 DESC
 	solution: <<<SOLUTION
 登出时失效服务端会话；设置合理的会话超时时间，避免永不过期。
@@ -25,17 +26,17 @@ class J {
 POS
 	"safefile://S.java": <<<NEG
 class S {
-  void ok() {
-    service.queryList();
+  void ok(Resolver resolver, Session session) {
+    resolver.signOut(session);
+    resolver.queryList();
   }
 }
 
 NEG
 )
 
-// 登出/会话超时方法，人工复核失效逻辑
+// 登出/会话超时方法，人工复核失效逻辑；signOut 是修复动作，不作为 sink
 .logout(* as $arg) as $sink;
-.signOut(* as $arg) as $sink;
 .setMaxInactiveInterval(* as $interval) as $sink;
 
 check $sink then "session end" else "no session end";
