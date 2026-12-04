@@ -27,7 +27,7 @@ func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifac
 	}
 	ir := syntheticIR(machine)
 	p := newPlatform(artifact, ir)
-	model := LoadModel(artifact, ir, p)
+	model := LoadModel(artifact, ir, p, program)
 	e := &ssaEmitter{
 		ctx:      ctx,
 		program:  program,
@@ -296,7 +296,7 @@ func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string
 	name := "reify_" + sanitize(function.GetName())
 	description := e.modelFunction(function.GetName())
 	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
-	if description == nil || len(e.model.Structs) == 0 || goABI {
+	if description == nil || !e.model.HasDWARF || goABI {
 		// Without DWARF the model has no signature. Preserve the SSA calling
 		// convention so calls and parameters keep their values.
 		if function.GetName() == "main" {
@@ -322,7 +322,11 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 		if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
 			continue
 		}
-		params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: e.cType(value.GetType())})
+		typ := e.cType(value.GetType())
+		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
+			typ = recovered
+		}
+		params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: typ})
 	}
 	return params
 }
@@ -820,6 +824,12 @@ func (e *ssaEmitter) valueName(id int64) string {
 func (e *ssaEmitter) valueType(id int64) *CType {
 	if typ, ok := e.valueTypes[id]; ok {
 		return typ
+	}
+	if e.model != nil && e.model.Recovered != nil {
+		if typ := e.model.Recovered[id]; typ != nil {
+			e.valueTypes[id] = typ
+			return typ
+		}
 	}
 	var typ *CType
 	if value, ok := e.fn.GetValueById(id); ok && value != nil {
@@ -1478,6 +1488,19 @@ type addressInfo struct {
 	local      *ssaLocal
 }
 
+// withRecoveredType attaches the aggregate recovered for id, when one exists.
+// Debug information wins: the model records recovered layouts only when it has
+// no DWARF.
+func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
+	if e.model == nil || e.model.Recovered == nil {
+		return info
+	}
+	if typ := e.model.Recovered[id]; typ != nil {
+		info.baseType = typ
+	}
+	return info
+}
+
 func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
 	info := e.analyzeRaw(value, depth)
 	if info.base == "frame" && !info.isAbsolute {
@@ -1510,28 +1533,28 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 		return addressInfo{raw: e.constantExpression(constant)}
 	}
 	if local := e.pointerAlias[value.GetId()]; local != nil {
-		return addressInfo{base: local.Name, baseType: local.Local.Type}
+		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
 		var first addressInfo
 		for index, edgeID := range phi.Edge {
 			edge, ok := phi.GetValueById(edgeID)
 			if !ok || edge == nil {
-				return addressInfo{raw: e.valueName(value.GetId())}
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
 			}
 			info := e.analyzeRaw(edge, depth+1)
 			if info.failed {
-				return addressInfo{raw: e.valueName(value.GetId())}
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
 			}
 			if index == 0 {
 				first = info
 				continue
 			}
 			if info.base != first.base || info.disp != first.disp || info.index != first.index || info.isAbsolute != first.isAbsolute {
-				return addressInfo{raw: e.valueName(value.GetId())}
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
 			}
 		}
-		return first
+		return e.withRecoveredType(first, value.GetId())
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := e.fn.GetValueById(binop.X)
@@ -1573,7 +1596,7 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 				return addressInfo{index: index, stride: stride, raw: e.valueName(value.GetId())}
 			}
 		}
-		return addressInfo{raw: e.valueName(value.GetId())}
+		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
 	}
 	if parameter, ok := ssa.ToParameter(value); ok {
 		if name, ok := e.paramNames[parameter.GetId()]; ok {
@@ -1590,7 +1613,7 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 					}
 				}
 			}
-			return addressInfo{base: name, baseType: e.cType(value.GetType())}
+			return e.withRecoveredType(addressInfo{base: name, baseType: e.cType(value.GetType())}, value.GetId())
 		}
 	}
 	if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
@@ -1609,14 +1632,14 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 					info.baseType = slot.local.Local.Type
 				}
 			}
-			return info
+			return e.withRecoveredType(info, value.GetId())
 		}
 		return addressInfo{raw: "0"}
 	}
 	if local := e.pointerAlias[value.GetId()]; local != nil {
-		return addressInfo{base: local.Name, baseType: local.Local.Type}
+		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
 	}
-	return addressInfo{base: e.valueName(value.GetId()), baseType: e.cType(value.GetType())}
+	return e.withRecoveredType(addressInfo{base: e.valueName(value.GetId()), baseType: e.cType(value.GetType())}, value.GetId())
 }
 
 func constInt(value ssa.Value) (int64, bool) {
@@ -2161,10 +2184,13 @@ func (e *ssaEmitter) addressExpression(value ssa.Value) (string, bool) {
 		// pointers are addresses here. Scalar constants stay scalar.
 		return "", false
 	}
+	recoveredPointer := info.baseType != nil && info.baseType.Kind == TypePointer && info.baseType.Elem != nil && info.baseType.Elem.Kind == TypeStruct
 	if info.base == "" {
-		return "", false
+		if info.raw == "" || !recoveredPointer {
+			return "", false
+		}
 	}
-	if !isPointerSSA(value.GetType()) && info.base != "frame" && info.local == nil && !e.namedPointer(info.base) {
+	if !isPointerSSA(value.GetType()) && info.base != "frame" && info.local == nil && !e.namedPointer(info.base) && !recoveredPointer {
 		return "", false
 	}
 	typ := e.valueType(value.GetId())

@@ -107,6 +107,11 @@ func TestNoDebugInfoKeepsBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = result.Close() }()
+	for _, want := range []string{"struct recovered_", "->field_", "field_16"} {
+		if !strings.Contains(result.Source, want) {
+			t.Errorf("fallback output does not use the recovered layout: missing %q", want)
+		}
+	}
 	if strings.Contains(result.Source, "struct Point") {
 		t.Fatal("structure names appeared without debug information")
 	}

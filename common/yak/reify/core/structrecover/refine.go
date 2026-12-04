@@ -13,6 +13,7 @@ func refine(structs []*Struct, pointerSize int64) {
 		}
 	}
 	for _, candidate := range structs {
+		candidate.Fields = splitOverlaps(candidate.Fields)
 		candidate.Fields = foldArrays(candidate.Fields)
 		candidate.Union = candidate.Union || overlapping(candidate.Fields)
 		for index := range candidate.Fields {
@@ -36,6 +37,89 @@ func refine(structs []*Struct, pointerSize int64) {
 		}
 		_ = pointerSize
 	}
+}
+
+// splitOverlaps cuts a wide field when a narrower access starts inside it.
+// A compiler may read two adjacent integers with one eight-byte load and then
+// write one of them with a four-byte store; the finer access proves the field
+// boundary.
+func splitOverlaps(fields []Field) []Field {
+	for pass := 0; pass < 8; pass++ {
+		changed := false
+		for outer := 0; outer < len(fields) && !changed; outer++ {
+			wide := fields[outer]
+			if wide.Size <= 1 {
+				continue
+			}
+			for inner := 0; inner < len(fields); inner++ {
+				other := fields[inner]
+				if inner == outer || other.Offset <= wide.Offset || other.Offset >= wide.End() {
+					continue
+				}
+				if other.Size >= wide.Size || other.Size <= 0 || wide.Size%other.Size != 0 {
+					continue
+				}
+				if (other.Offset-wide.Offset)%other.Size != 0 {
+					continue
+				}
+				var replacement []Field
+				for offset := wide.Offset; offset < wide.End(); offset += other.Size {
+					chunk := wide
+					chunk.Offset = offset
+					chunk.Size = other.Size
+					chunk.Kind = KindInt
+					chunk.PointerTo = 0
+					chunk.Stride = 0
+					chunk.Count = 0
+					chunk.Hits = 0
+					chunk.Read = wide.Read
+					chunk.Write = wide.Write
+					replacement = append(replacement, chunk)
+				}
+				fields = append(fields[:outer], fields[outer+1:]...)
+				fields = append(fields, replacement...)
+				fields = mergeFields(fields)
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	sort.SliceStable(fields, func(i, j int) bool { return fields[i].Offset < fields[j].Offset })
+	return fields
+}
+
+func mergeFields(fields []Field) []Field {
+	byOffset := make(map[int64]int, len(fields))
+	var result []Field
+	for _, field := range fields {
+		position, ok := byOffset[field.Offset]
+		if !ok || result[position].Size != field.Size {
+			byOffset[field.Offset] = len(result)
+			result = append(result, field)
+			continue
+		}
+		existing := &result[position]
+		if existing.Hits == 0 {
+			existing.Hits = field.Hits
+		}
+		existing.Read = existing.Read || field.Read
+		existing.Write = existing.Write || field.Write
+		existing.Hits += field.Hits
+		if field.Kind == KindPointer && existing.Kind != KindPointer {
+			existing.Kind = KindPointer
+			existing.PointerTo = field.PointerTo
+		}
+		if field.Kind == KindArray && existing.Kind != KindArray {
+			existing.Kind = KindArray
+			existing.Stride = field.Stride
+			existing.Count = field.Count
+		}
+	}
+	sort.SliceStable(result, func(i, j int) bool { return result[i].Offset < result[j].Offset })
+	return result
 }
 
 // foldArrays replaces a run of three or more equally sized fields with one
