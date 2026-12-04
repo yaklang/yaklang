@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // Parse builds one program from SSAIR text. An empty input is an error.
@@ -416,7 +417,7 @@ func isBinOpLine(text string) bool {
 		return false
 	}
 	switch fields[2] {
-	case ssa.OpFieldAddr, ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpDiv, ssa.OpMod,
+	case ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpDiv, ssa.OpMod,
 		ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr,
 		ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpGt, ssa.OpLtEq, ssa.OpGtEq:
 		return true
@@ -439,19 +440,14 @@ func (r *resolver) emitBinOp(name, declaredType, text string) error {
 	if err != nil {
 		return err
 	}
-	var value ssa.Value
-	if op == ssa.OpFieldAddr {
-		value = r.builder.EmitFieldAddr(left, right, parseType(declaredType))
-	} else {
-		value = r.builder.EmitBinOp(ssa.BinaryOpcode(op), left, right)
-		setValueType(value, declaredType)
-	}
+	value := r.builder.EmitBinOp(ssa.BinaryOpcode(op), left, right)
+	setValueType(value, declaredType)
 	r.set(name, value)
 	return nil
 }
 
 func isMemoryUnary(text string) bool {
-	return strings.HasPrefix(text, ssa.OpLoad+" ") || strings.HasPrefix(text, ssa.OpSpill+" ") || strings.HasPrefix(text, ssa.OpValueCopy+" ")
+	return strings.HasPrefix(text, "load ") || strings.HasPrefix(text, "spill ") || strings.HasPrefix(text, "value-copy ")
 }
 
 // A load can carry an analysis operand after its address. A spill or
@@ -459,7 +455,7 @@ func isMemoryUnary(text string) bool {
 func (r *resolver) emitMemoryUnary(name, declaredType, text string) error {
 	op, rest, _ := strings.Cut(text, " ")
 	var reaching ssa.Value
-	if op == ssa.OpLoad {
+	if op == "load" {
 		if addr, def, ok := strings.Cut(rest, " reaching "); ok {
 			var err error
 			reaching, err = r.operand(def)
@@ -473,13 +469,16 @@ func (r *resolver) emitMemoryUnary(name, declaredType, text string) error {
 	if err != nil {
 		return err
 	}
-	var value ssa.Value
-	if op == ssa.OpLoad {
-		value = r.builder.EmitLoad(address, reaching)
-	} else {
-		value = r.builder.EmitUnOp(ssa.UnaryOpcode(op), address)
-	}
+	value := r.builder.EmitUndefined("memory")
 	setValueType(value, declaredType)
+	if op == "load" || op == "spill" {
+		ssa.RecordMemoryRead(value, address, value.GetType(), op == "spill")
+	} else {
+		ssa.MarkObjectFact(value, ssadb.MemObjectAggregate, -1, 0, 0)
+	}
+	if reaching != nil {
+		ssa.RecordAliasAssign(value, address, ssadb.AliasEdgeReference)
+	}
 	r.set(name, value)
 	return nil
 }
@@ -489,7 +488,7 @@ func (r *resolver) emitMemoryUnary(name, declaredType, text string) error {
 // The address must name a value defined earlier, so a string constant that
 // happens to contain the separator is not mistaken for a store.
 func (r *resolver) isStoreLine(text string) bool {
-	left, right, ok := strings.Cut(text, " "+string(ssa.OpStore)+" ")
+	left, right, ok := strings.Cut(text, " store ")
 	if !ok || strings.TrimSpace(right) == "" {
 		return false
 	}
@@ -499,7 +498,7 @@ func (r *resolver) isStoreLine(text string) bool {
 
 // emitStore parses a store line into the address and the stored value.
 func (r *resolver) emitStore(name, declaredType, text string) error {
-	left, right, ok := strings.Cut(text, " "+string(ssa.OpStore)+" ")
+	left, right, ok := strings.Cut(text, " store ")
 	if !ok {
 		return fmt.Errorf("ssairtext: incomplete store: %q", text)
 	}
@@ -511,9 +510,10 @@ func (r *resolver) emitStore(name, declaredType, text string) error {
 	if err != nil {
 		return err
 	}
-	value := r.builder.EmitStore(address, stored)
-	setValueType(value, declaredType)
-	r.set(name, value)
+	site := r.builder.EmitUndefined("store")
+	setValueType(site, declaredType)
+	ssa.RecordMemoryWrite(site, address, stored, site.GetType())
+	r.set(name, site)
 	return nil
 }
 

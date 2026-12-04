@@ -52,10 +52,8 @@ func TestFormatProgramSkipsExterns(t *testing.T) {
 	}
 }
 
-// TestMemoryTextRoundTrip checks the text form of a memory read and a memory
-// write. Both carry real operands: a read names the address it loads from, and a
-// write names the address and the stored value. Neither is a call, so the text
-// never wraps the mnemonic in parentheses.
+// TestMemoryTextRoundTrip checks that a load/store line still parses, but is
+// represented by memory facts rather than by an instruction opcode.
 func TestMemoryTextRoundTrip(t *testing.T) {
 	const text = `sub_0x1000 <i64> (1) arg0
 type: (i64) -> i32
@@ -69,49 +67,22 @@ entry_0:
 		t.Fatal(err)
 	}
 	formatted := FormatProgram(program)
-	for _, fragment := range []string{"= load <ptr64> t2", "= <ptr64> t2 store <i32> 2"} {
-		if !strings.Contains(formatted, fragment) {
-			t.Fatalf("memory operation lost its operands, want %q:\n%s", fragment, formatted)
-		}
-	}
-	for _, forbidden := range []string{"load(", "load:", "store(", "store:"} {
+	for _, forbidden := range []string{"= load ", " store "} {
 		if strings.Contains(formatted, forbidden) {
-			t.Fatalf("memory operation printed as a call or a marker %q:\n%s", forbidden, formatted)
+			t.Fatalf("memory operation still emits an instruction %q:\n%s", forbidden, formatted)
 		}
 	}
-	reparsed, err := Parse(formatted)
-	if err != nil {
-		t.Fatalf("formatted text does not parse back: %v\n%s", err, formatted)
-	}
-	if again := FormatProgram(reparsed); again != formatted {
-		t.Fatalf("round trip changed the text:\n--- first ---\n%s\n--- second ---\n%s", formatted, again)
-	}
-}
-
-func TestLoadWithReachingDefinitionTextRoundTrip(t *testing.T) {
-	const text = `sample <ptr64> (1) base
- type: (ptr64) -> i32
-entry_0:
-	<ptr64> t2 = <ptr64> base fieldaddr <i64> 1
-	<i32> t3 = load <ptr64> t2 reaching <i32> 17
-	<i32> t4 = value-copy <i32> t3
-	ret <i32> t4`
-	p, err := Parse(text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := FormatProgram(p)
-	for _, want := range []string{" fieldaddr ", "= load ", " reaching <i32> 17", "= value-copy "} {
-		if !strings.Contains(first, want) {
-			t.Fatalf("lost %q:\n%s", want, first)
+	var loads, stores int
+	for _, op := range program.MemFacts().AllOps() {
+		switch op.OpKind {
+		case 4:
+			loads++
+		case 5:
+			stores++
 		}
 	}
-	q, err := Parse(first)
-	if err != nil {
-		t.Fatalf("parse formatted IR: %v\n%s", err, first)
-	}
-	if got := FormatProgram(q); got != first {
-		t.Fatalf("round trip changed instructions:\n%s\n%s", first, got)
+	if loads != 1 || stores != 1 {
+		t.Fatalf("memory facts loads=%d stores=%d:\n%s", loads, stores, formatted)
 	}
 }
 

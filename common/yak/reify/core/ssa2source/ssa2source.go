@@ -17,6 +17,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // Render converts a YakSSA program into source-like text.
@@ -867,6 +868,9 @@ func (rc *renderCtx) isValueUsed(value ssa.Value) bool {
 	if value == nil {
 		return false
 	}
+	if _, ok := rc.memoryReadExpression(value); ok {
+		return true
+	}
 	id := value.GetId()
 	if cached, ok := rc.usedCache[id]; ok {
 		return cached
@@ -1044,6 +1048,60 @@ func (rc *renderCtx) castExpr(cast *ssa.TypeCast) string {
 		break
 	}
 	return cCast(cast.GetType(), rc.exprForValue(innerValue))
+}
+
+func (rc *renderCtx) memoryReadExpression(value ssa.Value) (string, bool) {
+	if rc == nil || rc.function == nil || value == nil {
+		return "", false
+	}
+	prog := rc.function.GetProgram()
+	if prog == nil {
+		return "", false
+	}
+	for _, op := range prog.MemFacts().OpsBySite(value.GetId()) {
+		if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID <= 0 {
+			continue
+		}
+		return fmt.Sprintf("*(%s *)(%s)", cTypeName(value.GetType()), rc.memoryAddressExpr(value, op.TargetID)), true
+	}
+	if read, ok := ssa.ToUnOp(value); ok && read != nil && read.Op == ssa.UnaryOpcode("load") {
+		return rc.derefExpr(read), true
+	}
+	return "", false
+}
+
+// memoryStoreExpressions renders the stores recorded at a value's site. A
+// store has no result value of its own, so its statement is emitted when the
+// stored value is reached in program order.
+func (rc *renderCtx) memoryStoreExpressions(value ssa.Value) []string {
+	if rc == nil || rc.function == nil || value == nil {
+		return nil
+	}
+	prog := rc.function.GetProgram()
+	if prog == nil {
+		return nil
+	}
+	var out []string
+	for _, op := range prog.MemFacts().OpsBySite(value.GetId()) {
+		if op == nil || op.OpKind != int64(ssadb.MemOpStore) || op.TargetID <= 0 {
+			continue
+		}
+		stored := rc.exprByID(value, op.AuxValueID)
+		address := rc.exprByID(value, op.TargetID)
+		out = append(out, fmt.Sprintf("*(%s *)(%s) = %s;", cTypeName(value.GetType()), address, stored))
+	}
+	return out
+}
+
+func (rc *renderCtx) memoryAddressExpr(site ssa.Value, id int64) string {
+	if site != nil {
+		if target, ok := site.GetValueById(id); ok {
+			if bin, isBin := target.(*ssa.BinOp); isBin && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) && len(bin.GetUsers()) <= 1 {
+				return rc.binaryExpr(bin)
+			}
+		}
+	}
+	return rc.exprByID(site, id)
 }
 
 func (rc *renderCtx) derefExpr(read *ssa.UnOp) string {
@@ -1232,12 +1290,7 @@ func (rc *renderCtx) canInlinePointerBinOp(bin *ssa.BinOp, blockID int64) bool {
 	}
 	curID := cur.(ssa.Value).GetId()
 	switch typed := finalUser.(type) {
-	case *ssa.UnOp:
-		return typed.Op == ssa.OpLoad && typed.X == curID
 	case *ssa.BinOp:
-		if typed.Op == ssa.OpStore {
-			return typed.X == curID && rootValueID(typed, typed.X) != rootValueID(typed, typed.Y)
-		}
 		if (typed.Op == ssa.OpAdd || typed.Op == ssa.OpSub) && isPointerType(typed.GetType()) {
 			return rootValueID(typed, typed.X) != rootValueID(typed, typed.Y)
 		}
@@ -1260,7 +1313,7 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 	case *ssa.ConstInst:
 		// Constants are rendered at their use sites.
 	case *ssa.BinOp:
-		if value.Op == ssa.OpStore {
+		if value.Op == ssa.BinaryOpcode("store") {
 			fmt.Fprintf(text, "%s%s;\n", indent, rc.storeExpr(value))
 			break
 		}
@@ -1272,11 +1325,8 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		}
 		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), rc.binaryExpr(value))
 	case *ssa.UnOp:
-		if value.Op == ssa.OpLoad || value.Op == ssa.OpSpill {
-			// A memory read is an event at a fixed point in the instruction
-			// stream, so it keeps a line of its own. Inlining it at the use site
-			// would move the read past a later write.
-			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), rc.derefExpr(value))
+		if expression, ok := rc.memoryReadExpression(value); ok {
+			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), expression)
 			break
 		}
 		if !rc.isValueUsed(value) {
@@ -1301,6 +1351,10 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		log.Errorf("ssa2source: unexpected side effect %q in %s", value.GetName(), functionOf(value))
 		fmt.Fprintf(text, "%s/* unexpected side effect: %s */\n", indent, sanitizeComment(value.GetName()))
 	case *ssa.Undefined:
+		if expression, ok := rc.memoryReadExpression(value); ok {
+			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), expression)
+			break
+		}
 		if !rc.isValueUsed(value) {
 			break
 		}
@@ -1324,6 +1378,11 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		// Structured rendering handles phis and terminators.
 	default:
 		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignNameIfValue(instruction), instruction.String())
+	}
+	if value, ok := instruction.(ssa.Value); ok {
+		for _, store := range rc.memoryStoreExpressions(value) {
+			fmt.Fprintf(text, "%s%s\n", indent, store)
+		}
 	}
 }
 
@@ -1376,9 +1435,6 @@ func valueUsedSeen(value ssa.Value, seen map[int64]bool) bool {
 	for _, user := range node.GetUsers() {
 		switch typed := user.(type) {
 		case *ssa.BinOp:
-			if typed.Op == ssa.OpStore {
-				return true
-			}
 			if binaryFoldsAway(typed) {
 				continue
 			}
@@ -1386,9 +1442,6 @@ func valueUsedSeen(value ssa.Value, seen map[int64]bool) bool {
 				return true
 			}
 		case *ssa.UnOp:
-			if typed.Op == ssa.OpLoad || typed.Op == ssa.OpSpill {
-				return true
-			}
 			if valueUsedSeen(typed, seen) {
 				return true
 			}

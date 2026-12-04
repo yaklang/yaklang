@@ -218,8 +218,9 @@ func TestStructurerGuardFlatteningElseIfChainAndPointerInlining(t *testing.T) {
 	b.CurrentBlock = brA
 	addr := b.EmitBinOp(ssa.OpAdd, ptr, off16)
 	addr.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "ptr64"))
-	loaded := b.EmitUnOp(ssa.OpLoad, addr)
+	loaded := b.EmitUndefined("")
 	loaded.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "i64"))
+	ssa.RecordMemoryRead(loaded, addr, loaded.GetType(), false)
 	b.EmitReturn([]ssa.Value{loaded})
 
 	b.CurrentBlock = brB

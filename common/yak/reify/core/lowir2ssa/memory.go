@@ -159,11 +159,9 @@ func (c *converter) memoryInvalidatedAt(key string) bool {
 	return ok && !valid
 }
 
-// emitMemoryRead records a read whose slot holds no known value. The address is
-// the operand of the instruction, so the use chain carries the dependency: type
-// inference marks the address as a pointer and the source pass renders the
-// dereference from it.
-func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Operand, op ssa.UnaryOpcode) ssa.Value {
+// emitMemoryRead materializes a memory read as a native SSA value plus a
+// relational fact. It deliberately emits no OpLoad/OpSpill instruction.
+func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Operand, frameSpill bool) ssa.Value {
 	c.recordAddressPlace(address)
 	addressValue := c.values[address.Value]
 	if addressValue == nil || addressValue.IsUndefined() {
@@ -172,36 +170,15 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 		}
 		return c.builder.EmitUndefined("memory")
 	}
-	value := c.builder.EmitUnOp(op, addressValue)
-	if value == nil {
+	read := c.builder.EmitUndefined("memory")
+	if read == nil {
 		return nil
 	}
+	var typ ssa.Type
 	if len(instruction.Results) > 0 {
-		value.SetType(c.typeFor(instruction.Results[0].Type))
+		typ = c.typeFor(instruction.Results[0].Type)
+		read.SetType(typ)
 	}
-	return value
-}
-
-// emitMemoryWrite records a write outside the current frame. A write to the
-// current frame is an internal spill: the memory variable carries it to later
-// reads and nothing outside the function observes it. Both the address and the
-// stored value are operands, so the instruction stream keeps the write together
-// with everything it depends on.
-func (c *converter) emitMemoryWrite(instruction core.Instruction, address core.Operand, value ssa.Value) {
-	if value == nil || value.IsUndefined() || len(instruction.Operands) < 2 {
-		return
-	}
-	addressValue := c.operandValue(address)
-	if addressValue == nil || addressValue.IsUndefined() {
-		return
-	}
-	store := c.builder.EmitBinOp(ssa.OpStore, addressValue, value)
-	if store == nil {
-		return
-	}
-	typ := c.typeFor(instruction.Operands[1].Type)
-	if typ == nil || typ.String() == "any" {
-		typ = value.GetType()
-	}
-	store.SetType(typ)
+	ssa.RecordMemoryRead(read, addressValue, typ, frameSpill)
+	return read
 }
