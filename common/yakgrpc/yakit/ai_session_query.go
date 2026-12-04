@@ -106,26 +106,14 @@ func normalizeAISessionWorkSpaceIDs(ids []int64) []int64 {
 	return out
 }
 
-// applyAISessionWorkSpaceFilter matches the AI workspace bound when a session
-// started. The binding lives in ai_sessions_v1.start_params as protojson, and
-// protojson stores int64 as a quoted string, i.e. `"workSpaceId":"<id>"`. We
-// use LIKE for the same reason the im_source platform filter uses it (no schema
-// migration, portable across SQLite and MySQL). The quoted match keeps id 3
-// from matching 13 / 30 / 31. Legacy/unbound sessions never match because their
-// start_params does not carry the field.
+// applyAISessionWorkSpaceFilter matches ai_sessions_v1.work_space_id, the
+// session's workspace field.
 func applyAISessionWorkSpaceFilter(db *gorm.DB, workSpaceIDs []int64) *gorm.DB {
 	workSpaceIDs = normalizeAISessionWorkSpaceIDs(workSpaceIDs)
 	if len(workSpaceIDs) == 0 {
 		return db
 	}
-
-	wheres := make([]string, 0, len(workSpaceIDs))
-	args := make([]any, 0, len(workSpaceIDs))
-	for _, id := range workSpaceIDs {
-		wheres = append(wheres, "start_params LIKE ?")
-		args = append(args, fmt.Sprintf(`%%"workSpaceId":"%d"%%`, id))
-	}
-	return db.Where(strings.Join(wheres, " OR "), args...)
+	return bizhelper.ExactQueryInt64ArrayOr(db, "work_space_id", workSpaceIDs)
 }
 
 func FilterAISessionMeta(db *gorm.DB, filter *ypb.AISessionFilter) *gorm.DB {

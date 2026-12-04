@@ -2,6 +2,7 @@ package yakit
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -115,9 +116,8 @@ func TestQueryAISessionIDsForDelete_Platform(t *testing.T) {
 }
 
 // TestApplyAISessionWorkSpaceFilter verifies the workspace filter matches the
-// workSpaceId stored inside the start_params protojson. protojson quotes int64,
-// so the LIKE pattern must include the surrounding quotes to keep id 3 from
-// matching 13 / 30 / 31.
+// durable ai_sessions_v1.work_space_id column, so ids are compared exactly
+// (3 never matches 13 / 30 / 31) and sessions without a workspace never match.
 func TestApplyAISessionWorkSpaceFilter(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
@@ -126,13 +126,13 @@ func TestApplyAISessionWorkSpaceFilter(t *testing.T) {
 	ws1 := "ws-filter-1-" + uuid.NewString()
 	ws2 := "ws-filter-2-" + uuid.NewString()
 	ws13 := "ws-filter-13-" + uuid.NewString()
-	unbound := "ws-filter-unbound-" + uuid.NewString()
+	notBound := "ws-filter-not-bound-" + uuid.NewString()
 
 	for sid, ws := range map[string]int64{ws1: 1, ws2: 2, ws13: 13} {
-		_, err = CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		_, err = CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
 		require.NoError(t, err)
 	}
-	_, err = CreateOrUpdateAISessionMetaStartParams(db, unbound, &ypb.AIStartParams{})
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{}, time.Now())
 	require.NoError(t, err)
 
 	query := func(ids []int64) []string {
@@ -160,13 +160,13 @@ func TestQueryAISessionIDsForDelete_WorkSpace(t *testing.T) {
 	ws1ide := "wsq-1-ide-" + uuid.NewString()
 	ws2 := "wsq-2-" + uuid.NewString()
 	ws13 := "wsq-13-" + uuid.NewString()
-	unbound := "wsq-unbound-" + uuid.NewString()
+	notBound := "wsq-not-bound-" + uuid.NewString()
 
 	for sid, ws := range map[string]int64{ws1cli: 1, ws1ide: 1, ws2: 2, ws13: 13} {
-		_, err = CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		_, err = CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
 		require.NoError(t, err)
 	}
-	_, err = CreateOrUpdateAISessionMetaStartParams(db, unbound, &ypb.AIStartParams{})
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1cli).UpdateColumn("source", "cli").Error)
 	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1ide).UpdateColumn("source", "ide").Error)

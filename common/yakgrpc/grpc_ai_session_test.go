@@ -100,6 +100,30 @@ func TestServer_QueryAISession_Pagination(t *testing.T) {
 	require.Equal(t, sessionIDs[0], page3.GetData()[0].GetSessionID())
 }
 
+// TestServer_QueryAISession_WorkSpaceBinding verifies the workspace is a
+// first-class session field in the query response and is never serialized into
+// the session's start params.
+func TestServer_QueryAISession_WorkSpaceBinding(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	srv := &Server{projectDatabase: db}
+	sessionID := "query-workspace-" + uuid.NewString()
+	_, err = yakit.CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{WorkSpaceId: 42}, time.Now())
+	require.NoError(t, err)
+
+	resp, err := srv.QueryAISession(context.Background(), &ypb.QueryAISessionRequest{
+		Pagination: &ypb.Paging{Page: 1, Limit: 10},
+		Filter:     &ypb.AISessionFilter{Keyword: sessionID},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), resp.GetTotal())
+	require.EqualValues(t, 42, resp.GetData()[0].GetWorkSpaceId())
+	require.Zero(t, resp.GetData()[0].GetStartParams().GetWorkSpaceId(),
+		"start params must not carry the workspace binding")
+}
+
 func TestServer_GetAISessionCurrentResources(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
@@ -338,8 +362,8 @@ func newAISessionDeleteTestDB(t *testing.T) *gorm.DB {
 
 // TestServer_DeleteAISession_ByWorkSpace verifies deleting with WorkSpaceId
 // removes only the sessions bound to that workspace. Sessions bound to another
-// workspace (including a quoted-prefix collision such as 13) and unbound
-// sessions survive.
+// workspace (including a prefix collision such as 13) and sessions without a
+// workspace survive.
 func TestServer_DeleteAISession_ByWorkSpace(t *testing.T) {
 	db := newAISessionDeleteTestDB(t)
 	srv := &Server{projectDatabase: db}
@@ -351,13 +375,13 @@ func TestServer_DeleteAISession_ByWorkSpace(t *testing.T) {
 	ws1b := marker + "-ws1-b"
 	ws2 := marker + "-ws2"
 	ws13 := marker + "-ws13"
-	unbound := marker + "-unbound"
+	notBound := marker + "-not-bound"
 
 	for sid, ws := range map[string]int64{ws1a: 1, ws1b: 1, ws2: 2, ws13: 13} {
-		_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		_, err := yakit.CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
 		require.NoError(t, err)
 	}
-	_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, unbound, &ypb.AIStartParams{})
+	_, err := yakit.CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{}, time.Now())
 	require.NoError(t, err)
 
 	_, err = srv.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
@@ -374,7 +398,7 @@ func TestServer_DeleteAISession_ByWorkSpace(t *testing.T) {
 	for _, d := range resp.GetData() {
 		got = append(got, d.GetSessionID())
 	}
-	require.ElementsMatch(t, []string{ws2, ws13, unbound}, got)
+	require.ElementsMatch(t, []string{ws2, ws13, notBound}, got)
 }
 
 // TestServer_DeleteAISession_ByWorkSpace_AndSource verifies the workspace
@@ -391,7 +415,7 @@ func TestServer_DeleteAISession_ByWorkSpace_AndSource(t *testing.T) {
 	ws2 := marker + "-ws2"
 
 	for sid, ws := range map[string]int64{ws1cli: 1, ws1ide: 1, ws2: 2} {
-		_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		_, err := yakit.CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
 		require.NoError(t, err)
 	}
 	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1cli).UpdateColumn("source", "cli").Error)
@@ -428,7 +452,7 @@ func TestServer_DeleteAISession_ByWorkSpace_InvalidOnlyGuard(t *testing.T) {
 
 	marker := "ws-guard-del-" + uuid.NewString()
 	session := marker + "-s"
-	_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, session, &ypb.AIStartParams{WorkSpaceId: 1})
+	_, err := yakit.CreateOrUpdateAISessionMetaOnStart(db, session, &ypb.AIStartParams{WorkSpaceId: 1}, time.Now())
 	require.NoError(t, err)
 
 	_, err = srv.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
@@ -457,7 +481,7 @@ func TestServer_DeleteAISession_ByWorkSpace_DeleteAll(t *testing.T) {
 	ws1 := marker + "-ws1"
 	ws2 := marker + "-ws2"
 	for sid, ws := range map[string]int64{ws1: 1, ws2: 2} {
-		_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		_, err := yakit.CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
 		require.NoError(t, err)
 	}
 

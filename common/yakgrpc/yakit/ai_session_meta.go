@@ -83,7 +83,11 @@ func marshalAISessionStartParams(params *ypb.AIStartParams) (string, error) {
 	if params == nil {
 		return "", nil
 	}
-	raw, err := protojson.Marshal(params)
+	// The workspace binding lives in ai_sessions_v1.work_space_id. Persisting it
+	// in start_params as well would create a second, stale source of truth.
+	persisted := proto.Clone(params).(*ypb.AIStartParams)
+	persisted.WorkSpaceId = 0
+	raw, err := protojson.Marshal(persisted)
 	if err != nil {
 		return "", utils.Errorf("marshal ai start params failed: %v", err)
 	}
@@ -152,12 +156,6 @@ func CreateOrUpdateAISessionMetaOnStart(db *gorm.DB, sessionID string, params *y
 	if _, err := EnsureAISessionMeta(db, sessionID); err != nil {
 		return nil, err
 	}
-	// Workspace identity is immutable for one session. A reconnect or attach
-	// request must not overwrite an existing binding, even if it carries another
-	// WorkSpaceId; only an older session without a binding may establish one.
-	if cached, err := GetAISessionMetaStartParamsBySessionID(db, sessionID); err == nil && cached.GetWorkSpaceId() > 0 && params != nil {
-		params.WorkSpaceId = cached.GetWorkSpaceId()
-	}
 	raw, err := marshalAISessionStartParams(params)
 	if err != nil {
 		return nil, err
@@ -184,7 +182,30 @@ func CreateOrUpdateAISessionMetaOnStart(db *gorm.DB, sessionID string, params *y
 		UpdateColumns(updates).Error; err != nil {
 		return nil, err
 	}
+	// The session's workspace binding is a column, never the serialized params.
+	if err := BindAISessionWorkSpace(db, sessionID, params.GetWorkSpaceId()); err != nil {
+		return nil, err
+	}
 	return GetAISessionMetaBySessionID(db, sessionID)
+}
+
+// BindAISessionWorkSpace stores a session's workspace binding. The first
+// positive binding wins: reconnects and attach requests can never switch a
+// session that is already bound to a workspace.
+func BindAISessionWorkSpace(db *gorm.DB, sessionID string, workspaceID int64) error {
+	if db == nil {
+		return utils.Errorf("database is nil")
+	}
+	if workspaceID <= 0 {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return utils.Errorf("session_id is empty")
+	}
+	return db.Model(&schema.AISession{}).
+		Where("session_id = ?", sessionID).
+		UpdateColumn("work_space_id", gorm.Expr("CASE WHEN work_space_id > 0 THEN work_space_id ELSE ? END", workspaceID)).Error
 }
 
 func UpdateAISessionMetaLastUsedAt(db *gorm.DB, sessionID string, lastUsedAt time.Time) (int64, error) {
@@ -261,13 +282,10 @@ func MergeCachedAISessionStartParams(cached, request *ypb.AIStartParams) *ypb.AI
 	merged.TimelineSessionID = request.GetTimelineSessionID()
 	merged.McpServers = request.GetMcpServers()
 	merged.ForgeParams = request.GetForgeParams()
-	// Workspace identity is session-scoped. A cached binding always wins; a
-	// request can establish it only for an older session that has no binding yet.
-	if cached.GetWorkSpaceId() > 0 {
-		merged.WorkSpaceId = cached.GetWorkSpaceId()
-	} else {
-		merged.WorkSpaceId = request.GetWorkSpaceId()
-	}
+	// The workspace binding is a session column, not cached config. A request may
+	// still propose one for a session that has never started; the runtime keeps
+	// the durable binding when it already exists.
+	merged.WorkSpaceId = request.GetWorkSpaceId()
 	return merged
 }
 
@@ -283,8 +301,6 @@ func OverlayAISessionStartParams(base, patch *ypb.AIStartParams) *ypb.AIStartPar
 	}
 
 	next := proto.Clone(base).(*ypb.AIStartParams)
-	// WorkSpaceId is deliberately not overlaid: a running session cannot switch
-	// its workspace identity. Directory changes arrive through Timeline deltas.
 	if patch.ImageInput != nil {
 		next.ImageInput = proto.Clone(patch.ImageInput).(*ypb.AIImageInputConfig)
 	}

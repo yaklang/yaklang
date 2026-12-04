@@ -174,13 +174,6 @@ func ResolveSessionStartParams(db *gorm.DB, sessionID string, request *ypb.AISta
 		request = &ypb.AIStartParams{}
 	}
 	if !preferCached || db == nil || strings.TrimSpace(sessionID) == "" {
-		// Even when all other cached config is intentionally ignored, workspace
-		// identity remains sticky for an existing session.
-		if db != nil && strings.TrimSpace(sessionID) != "" {
-			if cached, err := yakit.GetAISessionMetaStartParamsBySessionID(db, sessionID); err == nil && cached.GetWorkSpaceId() > 0 {
-				request.WorkSpaceId = cached.GetWorkSpaceId()
-			}
-		}
 		return request, nil
 	}
 
