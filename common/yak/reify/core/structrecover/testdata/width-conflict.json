@@ -1,0 +1,43 @@
+{
+  "name": "width-conflict",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function mixed @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i32 = load v1 [read_memory]",
+    "  0x1002  v3:i64 = load v1 [read_memory]",
+    "  0x1003  v4:i64 = constant 0x10",
+    "  0x1004  v5:ptr64 = add v1, v4",
+    "  0x1005  v6:i32 = load v5 [read_memory]",
+    "  0x1006  v7:i32 = add v2, v6",
+    "  0x1007  return v7"
+  ],
+  "ssair": [
+    "; captured from lowir2ssa text"
+  ],
+  "source": [
+    "union { int32_t small; int64_t wide; };"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 16,
+            "size": 4,
+            "kind": "int"
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}
