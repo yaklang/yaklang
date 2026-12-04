@@ -12,7 +12,7 @@ desc(
 重定向目标来自请求参数。攻击者可以把用户带到外部站点。
 
 ### 检测方式
-请求来源流入 `redirect`。目标经过 `startswith` 校验，或者在重定向前被重新赋值（phi）时跳过。
+请求来源流入 `redirect`。目标经过 `startswith` 校验、通过 `url_for(...)` 站内路由构造，或者在重定向前被重新赋值（phi）时跳过。
 DESC
 	solution: <<<SOLUTION
 - 只允许站内相对路径。
@@ -22,7 +22,7 @@ SOLUTION
 )
 request.* as $src
 redirect(* as $arg)
-$arg?{!have: /phi\(/}?{!(<self><getUsers()>?{opcode: undefined && <name>?{have: /(?i)startswith/}})}?{<self> #{include: `* & $src`}->} as $hit
+$arg?{!have: /phi\(/}?{!have: /url_for/}?{!(<self><getUsers()>?{opcode: undefined && <name>?{have: /(?i)startswith/}})}?{<self> #{include: `* & $src`}->} as $hit
 alert $hit for {
 	level: "middle",
 	title: "数据流：Python redirect 使用请求数据",
@@ -66,6 +66,24 @@ def next_url():
     if not target.startswith("/") or target.startswith("//"):
         target = "/"
     return redirect(target)  # wb:sink id=sink
+
+@app.route("/health")
+def wb_health():
+    return "ok"
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
+NEG
+	'safefile://urlfor.py': <<<NEG
+import os
+from flask import Flask, redirect, request, url_for
+
+app = Flask(__name__)
+
+@app.route("/next")
+def next_url():
+    return redirect(url_for("login", next=request.args.get("next", "/")))  # wb:sink id=sink
 
 @app.route("/health")
 def wb_health():

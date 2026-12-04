@@ -20,7 +20,7 @@ log-forging
 
 ### 检测方式
 这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明出现了对应写法，不能单独证明数据来自外部输入。注释、字符串和文档中的相同文本也会命中。
-正则匹配 `LogInformation`、`LogWarning`、`LogError` 或 `LogDebug` 的参数括号里出现加号。使用占位符、括号内没有加号的调用不会命中。
+只匹配“至少一个操作数不是字符串字面量”的加号拼接。纯字面量之间的编译期常量折叠（`"a" + "b"`）、结构化日志占位符参数（`"...{User}..."`）不会命中。
 同一检查还有 ssa（数据流）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
 
 ### 参考
@@ -40,11 +40,18 @@ class Bad { void l(Microsoft.Extensions.Logging.ILogger log, string user) { log.
 
 POS
 	"safefile://ok.cs": <<<NEG
-class Ok { void l(Microsoft.Extensions.Logging.ILogger log) { log.LogInformation("login ok"); } }
+class Ok {
+  void l(Microsoft.Extensions.Logging.ILogger log) {
+    log.LogInformation("login ok");
+    log.LogWarning("constant" + "constant");
+    log.LogDebug("template " + "with " + "pieces");
+    log.LogInformation("user {User} logged in", "alice");
+  }
+}
 
 NEG
 )
-${*.cs}.pattern_regex(/Log(?:Information|Warning|Error|Debug)\s*\([^)]*\+/) as $hit
+${*.cs}.pattern_regex(/Log(?:Information|Warning|Error|Debug)\s*\([^)]*(?:[A-Za-z0-9_)\]]\s*\+\s*[A-Za-z_$("']|"\s*\+\s*[A-Za-z_$])/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "源码扫描：C# 日志拼接外部数据",

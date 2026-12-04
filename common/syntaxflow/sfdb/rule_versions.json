@@ -1076,8 +1076,8 @@
   {
     "rule_id": "ed4ad93d-071c-467f-b688-259938c261d9",
     "rule_name": "数据流：审计Java中Class.forName的不安全反射调用",
-    "hash": "d13683e59c5b75b96508d15cf89ea24e23b21551323421b8d9c3fc35f971aa41",
-    "version": "20261203.0001"
+    "hash": "06aeaf1f5e3a55a4f6fe77dc6d5f678469181b4e4b46397252d86e1da4033aba",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "faa71bd7-8156-4997-b0c3-aa53f6b71d5a",
@@ -3884,8 +3884,8 @@
   {
     "rule_id": "source-csharp-response-redirect",
     "rule_name": "源码匹配：检测 C# Response.Redirect",
-    "hash": "011ee0098a670e8cda399348a8d532b89331c90868b180fd87ac53625bc763f1",
-    "version": "20261109.0001"
+    "hash": "cf2ae651c31ec2fb7866357349fe20df31079e971d88444e952c87c80c7b21a2",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "source-csharp-sha1-create",
@@ -5072,8 +5072,8 @@
   {
     "rule_id": "source-csharp-log-concat",
     "rule_name": "源码匹配：C# 日志拼接外部数据",
-    "hash": "4f9e722b24cb94fceecd5306417b80efe5743bec35ad103865f9e2e6d36b1b3b",
-    "version": "20261109.0001"
+    "hash": "4b22884b426d4911a8c48d815fffa3dd274e76fae1d8d63d122bb8c5fda83a0f",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "source-csharp-regex-from-input",
@@ -5402,8 +5402,8 @@
   {
     "rule_id": "ssa-python-redirect-request",
     "rule_name": "数据流：Python redirect 使用请求数据",
-    "hash": "13054ca425c19af29d0e3f9f86ccc3244502722413dad97ed8863b78826e91e1",
-    "version": "20261109.0003"
+    "hash": "2b4e33d39cbc4828f2d1ac95459167ecfae17acf43bb6b229cda0a72f46366c9",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "ssa-python-response-header",
@@ -5780,8 +5780,8 @@
   {
     "rule_id": "6dad1845-3f01-42af-800a-4c8ca80f099a",
     "rule_name": "数据流：Python 批量赋值：请求体直接更新对象",
-    "hash": "c50f05c3fb64f1c8012c10bbe7135e788783b1b26f47da7bf11be0e6351d6953",
-    "version": "20261109.0002"
+    "hash": "33dc5fde05df23b55ee624a476c6046eec3d53c428f4f83fe846d15eee8ffbdf",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "6e35f78c-5131-463b-92fd-53e874152873",
