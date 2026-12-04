@@ -24,7 +24,7 @@ func populatedReport(t *testing.T, risks int) *Report {
 	report := NewReport(IRifyFullReportType, WithDataflowPath(true), WithFileContent(true))
 	report.SetProgramName("demo")
 	report.SetProgramLang(ssaconfig.JAVA)
-	report.SetBinaryCoverage([]ssaconfig.InputCoverage{{
+	report.SetCoverage([]ssaconfig.InputCoverage{{
 		Input:    "/tmp/sample.jar",
 		Language: string(ssaconfig.JAVA),
 		Scanned:  3,

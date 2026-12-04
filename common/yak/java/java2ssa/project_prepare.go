@@ -24,6 +24,7 @@ import (
 	jspparser "github.com/yaklang/yaklang/common/yak/java/jsp/parser"
 	tj "github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	tl "github.com/yaklang/yaklang/common/yak/templateLanguage"
 )
 
@@ -698,7 +699,7 @@ func (*SSABuilder) NeedsProjectPreparation(fsys fi.FileSystem, root string) bool
 // reader: that reader resolves the declaration scope of every member (anonymous
 // and enum bodies included). A plain zip view does not, and rejects classes
 // whose constant-specific bodies then cannot be folded back.
-func OpenArchiveCodeSource(local string, recursive bool) (fi.FileSystem, error) {
+func OpenArchiveCodeSource(local string, recursive bool, coverage *ssaconfig.InputCoverageCollector) (fi.FileSystem, error) {
 	jarFS, err := javaclassparser.NewJarFSFromLocalWithOptions(local, recursive)
 	if err != nil {
 		return nil, err
@@ -707,9 +708,13 @@ func OpenArchiveCodeSource(local string, recursive bool) (fi.FileSystem, error) 
 	// cannot recompile that spelling, instead of replacing the class with a
 	// failure comment.
 	jarFS.SetRetainUnprovedSource(true)
-	return filesys.NewUnifiedFS(jarFS,
+	base := filesys.NewUnifiedFS(jarFS,
 		filesys.WithUnifiedFsExtMap(".class", ".java"),
-	), nil
+	)
+	if coverage == nil {
+		return base, nil
+	}
+	return &archiveCoverageFS{FileSystem: base, jar: jarFS, coverage: coverage}, nil
 }
 
 // PrepareProject produces every Java source the compile will read, behind one

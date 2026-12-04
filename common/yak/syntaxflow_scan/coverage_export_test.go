@@ -119,7 +119,7 @@ func buildPartiallyReadableJar(t *testing.T) string {
 }
 
 func partialJarRule() string {
-	return `desc(mode: "ssa", language: java, title: "binary coverage hit")
+	return `desc(mode: "ssa", language: java, title: "input coverage hit")
 System.out.println(,* as $hit)
 alert $hit`
 }
@@ -137,18 +137,43 @@ func scanPartialJar(t *testing.T, jarPath string, reporter sfreport.IReport) syn
 	)
 	require.NoError(t, err)
 	require.True(t, result.Succeeded)
-	require.Len(t, result.BinaryCoverage, 1)
-	require.True(t, result.BinaryCoverage[0].Partial)
-	require.Equal(t, 1, result.BinaryCoverage[0].Scanned)
-	require.Equal(t, 1, result.BinaryCoverage[0].Excluded)
-	require.Equal(t, 1, result.BinaryCoverage[0].Failed)
+	require.Len(t, result.Coverage, 1)
+	require.True(t, result.Coverage[0].Partial)
+	require.Equal(t, 1, result.Coverage[0].Scanned)
+	require.Equal(t, 1, result.Coverage[0].Excluded)
+	require.Equal(t, 1, result.Coverage[0].Failed)
 	return result
 }
 
-// TestScanProjectExportsPartialBinaryCoverageToSarif reads the real exported
+func TestScanProjectReportsSourceCoverage(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "Simple.java"),
+		[]byte("public class Simple { int value = 1; }\n"), 0o644,
+	))
+
+	result, err := syntaxflow_scan.ScanProject(context.Background(),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+		ssaconfig.WithCodeSourceLocalFile(dir),
+		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
+		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+		ssaconfig.WithRuleInputRaw(partialJarRule()),
+	)
+	require.NoError(t, err)
+	require.True(t, result.Succeeded)
+	require.Len(t, result.Coverage, 1, "a default source scan also reports coverage")
+	coverage := result.Coverage[0]
+	require.Equal(t, dir, coverage.Input)
+	require.Equal(t, string(ssaconfig.JAVA), coverage.Language)
+	require.Equal(t, 1, coverage.Scanned, "the only source file is scanned")
+	require.Zero(t, coverage.Failed)
+	require.False(t, coverage.Partial)
+}
+
+// TestScanProjectExportsPartialCoverageToSarif reads the real exported
 // file. It proves a consumer that only receives the artifact can see both the
 // successful class findings and the partial coverage.
-func TestScanProjectExportsPartialBinaryCoverageToSarif(t *testing.T) {
+func TestScanProjectExportsPartialCoverageToSarif(t *testing.T) {
 	jarPath := buildPartiallyReadableJar(t)
 	reportPath := filepath.Join(t.TempDir(), "report.sarif")
 	file, err := os.Create(reportPath)
@@ -172,8 +197,8 @@ func TestScanProjectExportsPartialBinaryCoverageToSarif(t *testing.T) {
 	require.Len(t, document.Runs, 1)
 	require.NotEmpty(t, document.Runs[0].Results, "the good class must still produce findings")
 
-	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
-	require.True(t, ok, "exported SARIF must carry binary_coverage")
+	rawCoverage, ok := document.Runs[0].Properties["coverage"]
+	require.True(t, ok, "exported SARIF must carry coverage")
 	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
 	require.Len(t, coverage, 1)
@@ -184,10 +209,10 @@ func TestScanProjectExportsPartialBinaryCoverageToSarif(t *testing.T) {
 	require.Contains(t, strings.Join(coverage[0].Reasons, "\n"), "Broken")
 }
 
-// TestScanProjectExportsPartialBinaryCoverageToIRify reads the real IRify
+// TestScanProjectExportsPartialCoverageToIRify reads the real IRify
 // artifact. The same failed member and the same successful class results must
 // be visible there.
-func TestScanProjectExportsPartialBinaryCoverageToIRify(t *testing.T) {
+func TestScanProjectExportsPartialCoverageToIRify(t *testing.T) {
 	jarPath := buildPartiallyReadableJar(t)
 	reportPath := filepath.Join(t.TempDir(), "report.json")
 	file, err := os.Create(reportPath)
@@ -201,17 +226,17 @@ func TestScanProjectExportsPartialBinaryCoverageToIRify(t *testing.T) {
 	exported, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	var document struct {
-		BinaryCoverage []ssaconfig.InputCoverage  `json:"binary_coverage"`
-		Risks          map[string]json.RawMessage `json:"Risks"`
-		File           []struct{ Path string }    `json:"File"`
+		Coverage []ssaconfig.InputCoverage  `json:"coverage"`
+		Risks    map[string]json.RawMessage `json:"Risks"`
+		File     []struct{ Path string }    `json:"File"`
 	}
 	require.NoError(t, json.Unmarshal(exported, &document))
-	require.Len(t, document.BinaryCoverage, 1)
-	require.True(t, document.BinaryCoverage[0].Partial)
-	require.Equal(t, 1, document.BinaryCoverage[0].Scanned)
-	require.Equal(t, 1, document.BinaryCoverage[0].Excluded)
-	require.Equal(t, 1, document.BinaryCoverage[0].Failed)
-	require.Contains(t, strings.Join(document.BinaryCoverage[0].Reasons, "\n"), "Broken")
+	require.Len(t, document.Coverage, 1)
+	require.True(t, document.Coverage[0].Partial)
+	require.Equal(t, 1, document.Coverage[0].Scanned)
+	require.Equal(t, 1, document.Coverage[0].Excluded)
+	require.Equal(t, 1, document.Coverage[0].Failed)
+	require.Contains(t, strings.Join(document.Coverage[0].Reasons, "\n"), "Broken")
 	require.NotEmpty(t, document.Risks, "the good class must still produce findings")
 	var sawMain bool
 	for _, file := range document.File {
@@ -274,8 +299,8 @@ func scanMixedVersionJar(t *testing.T, jarPath string, reporter sfreport.IReport
 	)
 	require.NoError(t, err)
 	require.True(t, result.Succeeded)
-	require.Len(t, result.BinaryCoverage, 1)
-	coverage := result.BinaryCoverage[0]
+	require.Len(t, result.Coverage, 1)
+	coverage := result.Coverage[0]
 	require.True(t, coverage.Partial)
 	require.Equal(t, 1, coverage.Scanned, "only the supported class is scannable")
 	require.Equal(t, 0, coverage.Excluded)
@@ -313,8 +338,8 @@ func TestScanProjectExportsUnsupportedClassToSarif(t *testing.T) {
 	require.Len(t, document.Runs, 1)
 	require.NotEmpty(t, document.Runs[0].Results, "the supported class must still produce findings")
 
-	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
-	require.True(t, ok, "exported SARIF must carry binary_coverage")
+	rawCoverage, ok := document.Runs[0].Properties["coverage"]
+	require.True(t, ok, "exported SARIF must carry coverage")
 	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
 	require.Len(t, coverage, 1)
@@ -343,13 +368,13 @@ func TestScanProjectExportsUnsupportedClassToIRify(t *testing.T) {
 	exported, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	var document struct {
-		BinaryCoverage []ssaconfig.InputCoverage  `json:"binary_coverage"`
-		Risks          map[string]json.RawMessage `json:"Risks"`
-		File           []struct{ Path string }    `json:"File"`
+		Coverage []ssaconfig.InputCoverage  `json:"coverage"`
+		Risks    map[string]json.RawMessage `json:"Risks"`
+		File     []struct{ Path string }    `json:"File"`
 	}
 	require.NoError(t, json.Unmarshal(exported, &document))
-	require.Len(t, document.BinaryCoverage, 1)
-	coverage := document.BinaryCoverage[0]
+	require.Len(t, document.Coverage, 1)
+	coverage := document.Coverage[0]
 	require.True(t, coverage.Partial)
 	require.Equal(t, 1, coverage.Scanned)
 	require.Equal(t, 0, coverage.Excluded)
@@ -389,14 +414,14 @@ func scanArchiveDirectory(t *testing.T, dir string, reporter sfreport.IReport) s
 	)
 	require.NoError(t, err, "one successful input keeps the batch scan a success")
 	require.True(t, result.Succeeded)
-	require.Len(t, result.BinaryCoverage, 2, "both inputs must be reported")
+	require.Len(t, result.Coverage, 2, "both inputs must be reported")
 
-	good := coverageForInput(t, result.BinaryCoverage, "good.jar")
+	good := coverageForInput(t, result.Coverage, "good.jar")
 	require.False(t, good.Partial)
 	require.Equal(t, 1, good.Scanned)
 	require.Equal(t, 0, good.Failed)
 
-	bad := coverageForInput(t, result.BinaryCoverage, "modern-only.jar")
+	bad := coverageForInput(t, result.Coverage, "modern-only.jar")
 	require.True(t, bad.Partial, "an archive with no scannable source is partial")
 	require.Equal(t, 0, bad.Scanned)
 	require.Equal(t, 1, bad.Failed)
@@ -451,8 +476,8 @@ func TestScanProjectExportsFailedDirectoryArchiveToSarif(t *testing.T) {
 	require.Len(t, document.Runs, 1)
 	require.NotEmpty(t, document.Runs[0].Results, "the successful archive keeps its findings")
 
-	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
-	require.True(t, ok, "exported SARIF must carry binary_coverage")
+	rawCoverage, ok := document.Runs[0].Properties["coverage"]
+	require.True(t, ok, "exported SARIF must carry coverage")
 	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
 	require.Len(t, coverage, 2)
@@ -489,14 +514,14 @@ func TestScanProjectExportsFailedDirectoryArchiveToIRify(t *testing.T) {
 	exported, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	var document struct {
-		BinaryCoverage []ssaconfig.InputCoverage  `json:"binary_coverage"`
-		Risks          map[string]json.RawMessage `json:"Risks"`
-		File           []struct{ Path string }    `json:"File"`
+		Coverage []ssaconfig.InputCoverage  `json:"coverage"`
+		Risks    map[string]json.RawMessage `json:"Risks"`
+		File     []struct{ Path string }    `json:"File"`
 	}
 	require.NoError(t, json.Unmarshal(exported, &document))
-	require.Len(t, document.BinaryCoverage, 2)
+	require.Len(t, document.Coverage, 2)
 
-	failed := coverageForInput(t, document.BinaryCoverage, "modern-only.jar")
+	failed := coverageForInput(t, document.Coverage, "modern-only.jar")
 	require.Equal(t, 0, failed.Scanned)
 	require.Equal(t, 1, failed.Failed)
 	require.True(t, failed.Partial)

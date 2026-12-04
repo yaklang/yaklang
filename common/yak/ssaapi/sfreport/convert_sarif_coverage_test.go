@@ -12,10 +12,10 @@ import (
 // A downstream consumer only receives the exported SARIF document. Partial
 // archive coverage must therefore be readable from that document, not only
 // from the in-process scan result.
-func TestSarifReportExportsBinaryCoverage(t *testing.T) {
+func TestSarifReportExportsCoverage(t *testing.T) {
 	report, err := NewSarifReport()
 	require.NoError(t, err)
-	report.SetBinaryCoverage([]ssaconfig.InputCoverage{{
+	report.SetCoverage([]ssaconfig.InputCoverage{{
 		Input:    "/tmp/sample.jar",
 		Language: "java",
 		Scanned:  1,
@@ -36,8 +36,8 @@ func TestSarifReportExportsBinaryCoverage(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &document))
 	require.Len(t, document.Runs, 1)
-	raw, ok := document.Runs[0].Properties[sarifBinaryCoverageProperty]
-	require.True(t, ok, "exported SARIF must carry the binary coverage property")
+	raw, ok := document.Runs[0].Properties[sarifCoverageProperty]
+	require.True(t, ok, "exported SARIF must carry the input coverage property")
 
 	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(raw, &coverage))

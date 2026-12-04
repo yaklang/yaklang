@@ -95,8 +95,10 @@ func BuilderCreatorFor(language ssaconfig.Language) (ssa.CreateBuilder, bool) {
 	return frontends[0].Builder, true
 }
 
-// ArchiveCodeSourceOpener opens a code source that is itself an archive.
-type ArchiveCodeSourceOpener func(local string, recursive bool) (fi.FileSystem, error)
+// ArchiveCodeSourceOpener opens a code source that is itself an archive. The
+// coverage collector is optional: when set, the reader records each member it
+// reads so the compile can report per-input coverage.
+type ArchiveCodeSourceOpener func(local string, recursive bool, coverage *ssaconfig.InputCoverageCollector) (fi.FileSystem, error)
 
 // archiveCodeSourceOpeners is empty here: this build has no archive frontend.
 var archiveCodeSourceOpeners = map[ssaconfig.Language]ArchiveCodeSourceOpener{}

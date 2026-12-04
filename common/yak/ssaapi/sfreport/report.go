@@ -44,11 +44,10 @@ type Report struct {
 
 	ProgramName string             `json:"program_name"`
 	ProgramLang ssaconfig.Language `json:"program_lang"`
-	// BinaryCoverage records how much of each binary input produced a program.
-	// An archive whose member failed is partial: the classes that converted are
+	// Coverage records how much of each input produced a program.
+	// An input whose member failed is partial: the members that converted are
 	// still scanned, and the failed count and reasons say what was left out.
-	// Source scans leave it empty.
-	BinaryCoverage []ssaconfig.InputCoverage `json:"binary_coverage,omitempty"`
+	Coverage []ssaconfig.InputCoverage `json:"coverage,omitempty"`
 	// fileCountDerived and lineCountDerived mark counts computed from the
 	// accumulated File list because no scan snapshot supplied them. They do
 	// not override counts that came from a scan result.
@@ -116,15 +115,15 @@ func (r *Report) SetProgramLang(lang ssaconfig.Language) {
 	r.ProgramLang = lang
 }
 
-// SetBinaryCoverage stores the per-input binary coverage in the report
-// metadata so a reader of the exported document can tell a complete archive
-// from a partially materialized one.
-func (r *Report) SetBinaryCoverage(coverage []ssaconfig.InputCoverage) {
+// SetCoverage stores the per-input coverage in the report
+// metadata so a reader of the exported document can tell a complete input
+// from a partially read one.
+func (r *Report) SetCoverage(coverage []ssaconfig.InputCoverage) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	r.BinaryCoverage = append([]ssaconfig.InputCoverage(nil), coverage...)
+	r.Coverage = append([]ssaconfig.InputCoverage(nil), coverage...)
 	r.dirty = true
 	flush := r.writer != nil && r.shouldFlushLocked()
 	r.mu.Unlock()
