@@ -172,7 +172,25 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 - ELF 函数边界恢复：符号表、`.eh_frame`、`init/fini_array`、PLT、入口、递归下降和尾部扫描；边界来源写入 `ssair`/`source` 函数头。
 - PE 与 Mach-O 的函数边界来自格式元数据（`LC_FUNCTION_STARTS`、导出表、`.pdata`）、符号表与直接调用目标；`.eh_frame` 解析在 AMD64 与 ARM64 之间共用。
 - YakSSA → C：`ssa2source.Render` 调用默认的 `ssa2source/csource` 渲染器；输出结构体、命名局部变量和 `p->field`。`RenderText` 只保留为调试用文本。
+- 无调试信息结构体恢复：`core/structrecover` 只用内存访问事实重建字段偏移、宽度、指针与数组，`reify structs` 输出 JSON、表格或 C 声明。
 - 命令行只读检查，不执行输入。
+
+## 结构体恢复（无调试信息）
+
+`core/structrecover` 的流程分三段：
+
+1. **P1 确定性布局**：按基址对象分组访问，合并偏移与宽度，按形状签名跨对象合并。
+2. **P2 细化**：等步长字段折叠为数组，载入值被再次寻址的字段标记为指针，重叠布局标记为联合。
+3. **P3 命名**：默认按偏移命名；`LLMNamer` 只选择名字，不改布局。
+
+参考实现和论文：
+
+- OSPREY（IEEE S&P 2021）：事实 + 概率约束恢复变量与结构体。
+  <https://www.cs.purdue.edu/homes/ye203/pub/SP21.pdf>
+- TRex（USENIX Security 2025）：结构化类型、数组、联合与递归类型的约束推导。
+  <https://www.usenix.org/conference/usenixsecurity25/presentation/bosamiya>
+- TypeForge（IEEE S&P 2025）：先生成候选类型，再由 LLM 选择最佳声明。
+  <https://noobone123.github.io/papers/typeforge-sp25.pdf>
 
 ## 当前边界
 
@@ -195,5 +213,6 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 - [LowIR](docs/lowir.md)：具体表示、操作约束与效果。
 - [SSA](docs/ssa.md)：LowIR 到 YakSSA、C 源码和限制。
 - [命令](docs/cli.md)：命令、JSON、返回码与验证范围。
+- [结构体恢复](docs/structrecover.md)：无调试信息时的证据、P1/P2/P3 流程与参考论文。
 - [设计](docs/design.md)：算法、边界与取舍。
 - [评估报告](docs/evaluation-report.md)：多尺度与多架构实测评估、缺陷分析、性能优化与回归验证总结。

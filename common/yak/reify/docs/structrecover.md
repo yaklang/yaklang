@@ -1,0 +1,93 @@
+# 无调试信息的结构体恢复
+
+`core/structrecover` 从 LowIR 转换后产生的内存事实重建聚合布局。它不读取 DWARF，
+输入只有 SSA 值与 `MemFacts`。这条路径补的是 `ssa2source/csource` 的回退分支：
+没有调试信息时，成员访问只能写成 `*(int64_t *)(base + 8)`；恢复布局后可以得到
+字段边界、宽度、指针和数组信息。
+
+## 证据
+
+每条访问事实提供以下证据：
+
+| 证据 | 来源 | 用途 |
+| --- | --- | --- |
+| 对象 | `Program.ResolvePlaces` / `MemFacts` | 把访问归到同一起点 |
+| 字节偏移 | LowIR 常量加法、`place.Path`、`PtrOffset.ConstOffset` | 字段位置 |
+| 宽度 | SSA 值类型（`i8`/`i32`/`i64`/`ptr64`） | 字段大小 |
+| 读/写 | `MemOpLoad` / `MemOpStore` | 字段方向，低权重证据 |
+| 索引步长 | `MemOpIndexAddr` + `MemOpFlagIndexScaled` | 数组 |
+| 指针使用 | 载入值成为后续访问的基址 | 指针字段 |
+
+基址解析在 `resolveID` 中完成：常量偏移做加减，类型转换透明，Phi 要求所有入边
+一致；`load` 结果沿“槽 → 写入值”回溯。这样 `a->next` 这类“先载入指针、再在
+指针上取字段”的链能落到同一个对象上。
+
+## P1 确定性布局
+
+1. 按访问事实的基址对象分组。
+2. 同一偏移合并访问，宽度取众数。
+3. 排序、合并重叠区间；字节间隙保留。
+4. 按字段形状签名跨对象合并：形状相同视为同一类型，成员数累加。
+
+这一步只做可证明的判断，不做猜测。字段数不足 `MinFields` 的对象丢弃。
+
+## P2 约束与概率细化
+
+- **数组**：连续三个以上等宽、等步长的字段折叠为一个数组字段，记录 `Stride`
+  与 `Count`。
+- **指针**：载入值被当作地址使用时，来源字段标记为指针，并记录 `PointerTo`。
+- **递归类型**：指针目标与自身签名相同时标记 `Recursive`。
+- **联合/重叠**：重叠布局标记 `Union`，C 输出退化为字节区间。
+- **置信度**：`hits / (hits + conflicts)`；冲突来自宽度不一致或区间重叠。
+
+## P3 命名与类型选择
+
+`Namer` 有两个实现：
+
+- `HeuristicNamer`：`struct_<n>`、`field_<offset>`，稳定且离线可用。
+- `LLMNamer`：把候选布局编码成 JSON 交给模型，模型只返回名字；偏移、宽度和
+  字段边界全部保持恢复结果不变。测试用注入的 `ChatFunc`，不访问网络。
+
+`RenderC` 输出可编译的 C 声明，按真实偏移插入 `pad_<offset>` 字节数组。
+
+## 命令
+
+```sh
+reify structs ./a.out            # 表格：结构、字段、成员数、置信度
+reify structs --json ./a.out     # JSON，含 c_source
+reify structs --c ./a.out        # 只打印 C 声明
+reify structs --func walk ./a.out
+```
+
+## 测试
+
+`core/structrecover/testdata/*.json` 每个用例包含：
+
+```json
+{"name":"...", "lowir":[...], "ssair":[...], "source":[...],
+ "expected":{"structs":[{"fields":[{"offset":0,"size":4,"kind":"int"}],"members":1}]}}
+```
+
+测试解析 `lowir`，调用 `lowir2ssa.Convert`，再比对恢复结果。`ssair` 与 `source`
+保留为同一用例的可读上下文。
+
+## 已知边界
+
+- 栈上的聚合还没有并入主流程。帧槽既有标量也有结构体，当前版本跳过负偏移访问，
+  避免把相邻局部变量错误合并。
+- 指针目标靠“载入值被再次寻址”判定；经过多层复制或跨过程传递时会漏判。
+- 联合只记录重叠，不还原成员的精确偏移组合；C 输出使用字节区间。
+- 数组要求至少三次等步长访问；两元素数组会被当作两个标量字段。
+
+## 参考
+
+- Zhuo Zhang et al. *OSPREY: Recovery of Variable and Data Structure via
+  Probabilistic Analysis for Stripped Binary*. IEEE S&P 2021, pp. 813–832.
+  DOI `10.1109/SP40001.2021.00051`.
+  <https://www.cs.purdue.edu/homes/ye203/pub/SP21.pdf>
+- Jay Bosamiya, Maverick Woo, Bryan Parno. *TRex: Practical Type Reconstruction
+  for Binary Code*. USENIX Security 2025.
+  <https://www.usenix.org/conference/usenixsecurity25/presentation/bosamiya>
+- *TypeForge: Synthesizing and Selecting Best-Fit Composite Data Types for
+  Stripped Binaries*. IEEE S&P 2025.
+  <https://noobone123.github.io/papers/typeforge-sp25.pdf>

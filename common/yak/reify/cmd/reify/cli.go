@@ -104,6 +104,18 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Action: env.lift,
 		},
 		{
+			Name:      "structs",
+			Usage:     "Recover aggregate layouts from memory access facts",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Restrict recovery to one function"},
+				cli.BoolFlag{Name: "c", Usage: "Print C declarations instead of a table"},
+				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
+			},
+			Action: env.structs,
+		},
+		{
 			Name:      "save",
 			Usage:     "Lift a file to SSA and save the program to ssadb",
 			ArgsUsage: "<file>",
