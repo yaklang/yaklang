@@ -37,6 +37,22 @@ type LanguageFrontend struct {
 	LanguageBuilder
 }
 
+// RegisterLanguageFrontend adds a frontend for a language. The kind is part of
+// the registration, so one language can hold its source and artifact forms.
+// Registering the same kind twice replaces the earlier entry.
+func RegisterLanguageFrontend(language ssaconfig.Language, frontend LanguageBuilder) {
+	language = ssaconfig.CanonicalLanguage(language)
+	frontends := LanguageBuilderCreater[language]
+	for i := range frontends {
+		if frontends[i].Kind == frontend.Kind {
+			frontends[i] = frontend
+			LanguageBuilderCreater[language] = frontends
+			return
+		}
+	}
+	LanguageBuilderCreater[language] = append(frontends, frontend)
+}
+
 // LanguageFrontends lists the frontends of a kind ordered by language.
 func LanguageFrontends(kind LanguageKind) []LanguageFrontend {
 	languages := make([]ssaconfig.Language, 0, len(LanguageBuilderCreater))
