@@ -9,7 +9,6 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils/memedit"
-	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -49,7 +48,7 @@ type Report struct {
 	// An archive whose member failed is partial: the classes that converted are
 	// still scanned, and the failed count and reasons say what was left out.
 	// Source scans leave it empty.
-	BinaryCoverage []ssaapi.BinaryCoverage `json:"binary_coverage,omitempty"`
+	BinaryCoverage []ssaconfig.InputCoverage `json:"binary_coverage,omitempty"`
 	// fileCountDerived and lineCountDerived mark counts computed from the
 	// accumulated File list because no scan snapshot supplied them. They do
 	// not override counts that came from a scan result.
@@ -120,12 +119,12 @@ func (r *Report) SetProgramLang(lang ssaconfig.Language) {
 // SetBinaryCoverage stores the per-input binary coverage in the report
 // metadata so a reader of the exported document can tell a complete archive
 // from a partially materialized one.
-func (r *Report) SetBinaryCoverage(coverage []ssaapi.BinaryCoverage) {
+func (r *Report) SetBinaryCoverage(coverage []ssaconfig.InputCoverage) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	r.BinaryCoverage = append([]ssaapi.BinaryCoverage(nil), coverage...)
+	r.BinaryCoverage = append([]ssaconfig.InputCoverage(nil), coverage...)
 	r.dirty = true
 	flush := r.writer != nil && r.shouldFlushLocked()
 	r.mu.Unlock()

@@ -171,7 +171,7 @@ IRify格式有两种类型：
 ```plain
 {
   "input": "/tmp/sample.jar",                // 输入路径
-  "language": "java",                        // 该输入归属的语言
+  "language": "jar",                        // 处理该输入的前端语言
   "scanned": 12,                             // 成功转换（含降级）并参与扫描的成员数
   "excluded": 1,                             // 主动排除的成员数（例如 module-info）
   "failed": 1,                               // 未能产出可扫描源码的成员数

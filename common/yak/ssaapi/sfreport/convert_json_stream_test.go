@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -25,7 +24,7 @@ func populatedReport(t *testing.T, risks int) *Report {
 	report := NewReport(IRifyFullReportType, WithDataflowPath(true), WithFileContent(true))
 	report.SetProgramName("demo")
 	report.SetProgramLang(ssaconfig.JAVA)
-	report.SetBinaryCoverage([]ssaapi.BinaryCoverage{{
+	report.SetBinaryCoverage([]ssaconfig.InputCoverage{{
 		Input:    "/tmp/sample.jar",
 		Language: string(ssaconfig.JAVA),
 		Scanned:  3,

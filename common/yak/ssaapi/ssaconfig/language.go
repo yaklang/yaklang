@@ -13,20 +13,25 @@ func (l Language) String() string {
 }
 
 const (
-	Yak     Language = "yak"
-	PHP     Language = "php"
-	JAVA    Language = "java"
-	GO      Language = "golang"
-	C       Language = "c"
-	CPP     Language = "cpp"
-	TS      Language = "typescript"
-	PYTHON  Language = "python"
-	CSHARP  Language = "csharp"
-	BASH    Language = "bash"
-	LUA     Language = "lua"
-	RUST    Language = "rust"
-	KOTLIN  Language = "kotlin"
-	SCALA   Language = "scala"
+	Yak    Language = "yak"
+	PHP    Language = "php"
+	JAVA   Language = "java"
+	GO     Language = "golang"
+	C      Language = "c"
+	CPP    Language = "cpp"
+	TS     Language = "typescript"
+	PYTHON Language = "python"
+	CSHARP Language = "csharp"
+	BASH   Language = "bash"
+	LUA    Language = "lua"
+	RUST   Language = "rust"
+	KOTLIN Language = "kotlin"
+	SCALA  Language = "scala"
+	// BINARY and JAR are artifact frontends, not source languages. BINARY
+	// lifts native executables through reify; JAR decompiles jar/war/ear
+	// archives and hands the source tree to the Java frontend.
+	BINARY  Language = "binary"
+	JAR     Language = "jar"
 	General Language = "general"
 )
 

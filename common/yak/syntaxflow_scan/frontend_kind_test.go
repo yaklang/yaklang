@@ -20,7 +20,7 @@ import (
 // scan can be observed running a binary frontend that this build has none of.
 func registerBinaryStub(t *testing.T, compile func(ctx context.Context, target string) ([]*ssaapi.Program, error)) {
 	t.Helper()
-	registerBinaryStubWithCoverage(t, func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+	registerBinaryStubWithCoverage(t, func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 		programs, err := compile(ctx, target)
 		return programs, nil, err
 	})
@@ -28,12 +28,12 @@ func registerBinaryStub(t *testing.T, compile func(ctx context.Context, target s
 
 // registerBinaryStubWithCoverage is registerBinaryStub plus the coverage record
 // the scan is expected to persist.
-func registerBinaryStubWithCoverage(t *testing.T, compile func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error)) {
+func registerBinaryStubWithCoverage(t *testing.T, compile func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error)) {
 	t.Helper()
 	original := ssaapi.LanguageBuilderCreater[ssaconfig.PHP]
 	stub := ssaapi.LanguageBuilder{
 		Kind: ssaapi.LanguageKindBinary,
-		Compile: func(ctx context.Context, _ *ssaconfig.Config, target string, _ ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+		Compile: func(ctx context.Context, _ *ssaconfig.Config, target string, _ ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 			return compile(ctx, target)
 		},
 	}
@@ -78,12 +78,12 @@ func TestScanProjectLanguageKindAllSurvivesSourceFailure(t *testing.T) {
 
 func TestScanProjectRecordsPartialBinaryCoverage(t *testing.T) {
 	dir := t.TempDir()
-	registerBinaryStubWithCoverage(t, func(_ context.Context, target string) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+	registerBinaryStubWithCoverage(t, func(_ context.Context, target string) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 		require.Equal(t, dir, target)
 		prog, err := ssaapi.Parse("a = 1")
 		require.NoError(t, err)
 		prog.Program.Name = fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())
-		coverage := []ssaapi.BinaryCoverage{{
+		coverage := []ssaconfig.InputCoverage{{
 			Input:    target + "/lib.jar",
 			Language: "java",
 			Scanned:  2,

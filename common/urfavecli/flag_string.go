@@ -47,6 +47,18 @@ func (f StringFlag) GetValue() string {
 	return f.Value
 }
 
+// OptionalValue reports the value used when the flag is given without an
+// argument. A string flag opts in only by declaring a non-empty default; a
+// flag without one keeps requiring an argument. This makes a string flag
+// usable the same way as a bool flag: a bare --name takes the default instead
+// of consuming the next flag as its value.
+func (f StringFlag) OptionalValue() (string, bool) {
+	if f.Value == "" {
+		return "", false
+	}
+	return f.Value, true
+}
+
 // Apply populates the flag given the flag set and environment
 // Ignores errors
 func (f StringFlag) Apply(set *flag.FlagSet) {

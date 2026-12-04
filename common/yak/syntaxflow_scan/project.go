@@ -332,7 +332,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			}))
 
 			var jobPrograms []*ssaapi.Program
-			var jobCoverage []ssaapi.BinaryCoverage
+			var jobCoverage []ssaconfig.InputCoverage
 			var jobErr error
 			if job.isBinary() {
 				jobPrograms, jobCoverage, jobErr = job.Frontend.Compile(ctx, cfg.Config, job.Target, compileOpts...)

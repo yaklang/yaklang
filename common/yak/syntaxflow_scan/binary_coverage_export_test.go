@@ -174,7 +174,7 @@ func TestScanProjectExportsPartialBinaryCoverageToSarif(t *testing.T) {
 
 	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
 	require.True(t, ok, "exported SARIF must carry binary_coverage")
-	var coverage []ssaapi.BinaryCoverage
+	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
 	require.Len(t, coverage, 1)
 	require.True(t, coverage[0].Partial)
@@ -201,7 +201,7 @@ func TestScanProjectExportsPartialBinaryCoverageToIRify(t *testing.T) {
 	exported, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	var document struct {
-		BinaryCoverage []ssaapi.BinaryCoverage    `json:"binary_coverage"`
+		BinaryCoverage []ssaconfig.InputCoverage  `json:"binary_coverage"`
 		Risks          map[string]json.RawMessage `json:"Risks"`
 		File           []struct{ Path string }    `json:"File"`
 	}
@@ -315,7 +315,7 @@ func TestScanProjectExportsUnsupportedClassToSarif(t *testing.T) {
 
 	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
 	require.True(t, ok, "exported SARIF must carry binary_coverage")
-	var coverage []ssaapi.BinaryCoverage
+	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
 	require.Len(t, coverage, 1)
 	require.True(t, coverage[0].Partial)
@@ -343,7 +343,7 @@ func TestScanProjectExportsUnsupportedClassToIRify(t *testing.T) {
 	exported, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	var document struct {
-		BinaryCoverage []ssaapi.BinaryCoverage    `json:"binary_coverage"`
+		BinaryCoverage []ssaconfig.InputCoverage  `json:"binary_coverage"`
 		Risks          map[string]json.RawMessage `json:"Risks"`
 		File           []struct{ Path string }    `json:"File"`
 	}
@@ -406,7 +406,7 @@ func scanArchiveDirectory(t *testing.T, dir string, reporter sfreport.IReport) s
 	return result
 }
 
-func coverageForInput(t *testing.T, coverages []ssaapi.BinaryCoverage, base string) ssaapi.BinaryCoverage {
+func coverageForInput(t *testing.T, coverages []ssaconfig.InputCoverage, base string) ssaconfig.InputCoverage {
 	t.Helper()
 	for _, coverage := range coverages {
 		if filepath.Base(coverage.Input) == base {
@@ -414,7 +414,7 @@ func coverageForInput(t *testing.T, coverages []ssaapi.BinaryCoverage, base stri
 		}
 	}
 	t.Fatalf("no coverage record for %s in %+v", base, coverages)
-	return ssaapi.BinaryCoverage{}
+	return ssaconfig.InputCoverage{}
 }
 
 // TestScanProjectExportsFailedDirectoryArchiveToSarif proves the exported SARIF
@@ -453,7 +453,7 @@ func TestScanProjectExportsFailedDirectoryArchiveToSarif(t *testing.T) {
 
 	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
 	require.True(t, ok, "exported SARIF must carry binary_coverage")
-	var coverage []ssaapi.BinaryCoverage
+	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
 	require.Len(t, coverage, 2)
 
@@ -489,7 +489,7 @@ func TestScanProjectExportsFailedDirectoryArchiveToIRify(t *testing.T) {
 	exported, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
 	var document struct {
-		BinaryCoverage []ssaapi.BinaryCoverage    `json:"binary_coverage"`
+		BinaryCoverage []ssaconfig.InputCoverage  `json:"binary_coverage"`
 		Risks          map[string]json.RawMessage `json:"Risks"`
 		File           []struct{ Path string }    `json:"File"`
 	}

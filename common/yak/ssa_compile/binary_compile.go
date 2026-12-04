@@ -23,34 +23,36 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// The binary frontend covers inputs no language frontend reads. It is the
-// binary form of an existing language, not a new one:
+// The binary frontends cover inputs no source language frontend reads. They are
+// registered as their own artifact languages:
 //
-//   - C:     reify lifts the executable to LowIR, lowir2ssa builds SSA.
-//   - Java:  the archive is decompiled to a temporary Java source tree, and the
+//   - binary: reify lifts a native executable to LowIR, lowir2ssa builds SSA.
+//   - jar:    the archive is decompiled to a temporary Java source tree, and the
 //     Java language frontend compiles that tree. The decompiler is a
 //     preprocessing step here, not a branch inside java2ssa.
 //
 // Both produce ordinary SSA programs, so the scan, risk and persistence
 // pipelines need no special case.
 func init() {
-	ssaapi.RegisterBinaryFrontend(ssaconfig.C, ssaapi.LanguageBuilder{
+	ssaapi.LanguageBuilderCreater[ssaconfig.BINARY] = []ssaapi.LanguageBuilder{{
+		Kind:    ssaapi.LanguageKindBinary,
 		Compile: compileNativeBinaries,
 		Match:   matchNativeBinary,
-	})
-	ssaapi.RegisterBinaryFrontend(ssaconfig.JAVA, ssaapi.LanguageBuilder{
+	}}
+	ssaapi.LanguageBuilderCreater[ssaconfig.JAR] = []ssaapi.LanguageBuilder{{
+		Kind:    ssaapi.LanguageKindBinary,
 		Compile: compileJavaArchives,
 		Match:   matchJavaArchive,
-	})
+	}}
 }
 
 // compileNativeBinaries builds one program per native executable under target.
-func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 	return compileBinaryInputs(ctx, cfg, target, matchNativeBinary, buildNativeBinaryProgram, extra...)
 }
 
 // compileJavaArchives builds one program per jar/war/ear archive under target.
-func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 	return compileBinaryInputs(ctx, cfg, target, matchJavaArchive, buildJavaArchiveProgram, extra...)
 }
 
@@ -106,7 +108,7 @@ func matchNativeBinary(ctx context.Context, path string) (bool, error) {
 type preparedJavaArchive struct {
 	Dir      string
 	Cleanup  func()
-	Coverage ssaapi.BinaryCoverage
+	Coverage ssaconfig.InputCoverage
 }
 
 // prepareJavaArchive decompiles every class member into real .java files under
@@ -338,11 +340,12 @@ func diagnosticSummary(outcome javaclassparser.ClassDecompileOutcome) string {
 // newArchiveCoverage builds the structured record for one archive. Excluded
 // members are intentional (module descriptors); failed members are unexpected
 // read or decompile errors. A failed or degraded member makes the record
-// Partial while the successful classes stay in the program.
-func newArchiveCoverage(path string, stats javaMaterializeResult) ssaapi.BinaryCoverage {
-	return ssaapi.BinaryCoverage{
+// Partial while the successful classes stay in the program. The record names
+// the jar frontend that handled the input; the compiled program itself is Java.
+func newArchiveCoverage(path string, stats javaMaterializeResult) ssaconfig.InputCoverage {
+	return ssaconfig.InputCoverage{
 		Input:    path,
-		Language: string(ssaconfig.JAVA),
+		Language: string(ssaconfig.JAR),
 		Scanned:  stats.Written,
 		Excluded: stats.Excluded,
 		Failed:   len(stats.Failures),
@@ -383,9 +386,9 @@ func compileBinaryInputs(
 	cfg *ssaconfig.Config,
 	target string,
 	match func(ctx context.Context, path string) (bool, error),
-	build func(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error),
+	build func(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaconfig.InputCoverage, error),
 	extra ...ssaconfig.Option,
-) ([]*ssaapi.Program, []ssaapi.BinaryCoverage, error) {
+) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 	if cfg == nil {
 		return nil, nil, utils.Error("binary frontend: config is nil")
 	}
@@ -412,7 +415,7 @@ func compileBinaryInputs(
 
 	var (
 		programs  []*ssaapi.Program
-		coverages []ssaapi.BinaryCoverage
+		coverages []ssaconfig.InputCoverage
 		errs      error
 	)
 	usedNames := make(map[string]struct{}, len(inputs))
@@ -539,10 +542,10 @@ func binaryProgramName(base, target, input string, used map[string]struct{}) str
 	}
 }
 
-func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error) {
+func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaconfig.InputCoverage, error) {
 	prepared, err := prepareJavaArchive(ctx, path)
 	if err != nil {
-		var coverage *ssaapi.BinaryCoverage
+		var coverage *ssaconfig.InputCoverage
 		if prepared != nil {
 			// An archive with no scannable source still knows what it covered.
 			// The batch caller records that record next to the error.
@@ -578,7 +581,7 @@ func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, p
 // buildNativeBinaryProgram lifts the executable through reify and returns a
 // scan-ready program. The lift writes to the database cache unless the scan
 // asked for memory mode.
-func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, _ ...ssaconfig.Option) (*ssaapi.Program, *ssaapi.BinaryCoverage, error) {
+func buildNativeBinaryProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, _ ...ssaconfig.Option) (*ssaapi.Program, *ssaconfig.InputCoverage, error) {
 	memory := cfg.GetCompileMemory()
 	options := []reify.Option{
 		reify.WithMode(reify.ModeSSAIR),
