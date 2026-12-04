@@ -274,11 +274,9 @@ func TestMaterializeJavaSourcesKeepsScannedClassesOnMemberFailure(t *testing.T) 
 	require.Contains(t, strings.Join(coverage.Reasons, " "), "Broken.class")
 }
 
-// buildMixedClassVersionJar copies the fixture's supported class and adds a
-// sibling whose class-file version is newer than the decompiler supports. The
-// bytes are otherwise valid, so the archive lists and reads the entry; the
-// decompiler is the layer that rejects it.
-func buildMixedClassVersionJar(t *testing.T, unsupportedMajor uint16) string {
+// fixtureMainClass copies the fixture jar's Main.class bytes, the base for
+// every synthetic class member below.
+func fixtureMainClass(t *testing.T) []byte {
 	t.Helper()
 	fixture, err := zip.OpenReader(testJarPath)
 	require.NoError(t, err)
@@ -297,30 +295,68 @@ func buildMixedClassVersionJar(t *testing.T, unsupportedMajor uint16) string {
 	}
 	require.NotEmpty(t, mainClass)
 	require.GreaterOrEqual(t, len(mainClass), 8)
-	// Present the fixture as an ordinary Java 21 class (major 65), the newest
-	// version this decompiler supports, next to the unsupported sibling.
-	binary.BigEndian.PutUint16(mainClass[6:8], 65)
-	modernClass := append([]byte(nil), mainClass...)
-	binary.BigEndian.PutUint16(modernClass[6:8], unsupportedMajor)
+	return mainClass
+}
 
-	jarPath := filepath.Join(t.TempDir(), "mixed.jar")
-	file, err := os.Create(jarPath)
+// writeClassVersionJar writes the fixture class under each entry name with the
+// requested class-file major version, so a test controls which members the
+// decompiler accepts.
+func writeClassVersionJar(t *testing.T, path string, entries map[string]uint16) {
+	t.Helper()
+	mainClass := fixtureMainClass(t)
+	file, err := os.Create(path)
 	require.NoError(t, err)
 	writer := zip.NewWriter(file)
-
-	good, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Main.class", Method: zip.Deflate})
-	require.NoError(t, err)
-	_, err = good.Write(mainClass)
-	require.NoError(t, err)
-
-	modern, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Modern.class", Method: zip.Deflate})
-	require.NoError(t, err)
-	_, err = modern.Write(modernClass)
-	require.NoError(t, err)
-
+	for name, major := range entries {
+		data := append([]byte(nil), mainClass...)
+		binary.BigEndian.PutUint16(data[6:8], major)
+		entry, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
+		require.NoError(t, err)
+		_, err = entry.Write(data)
+		require.NoError(t, err)
+	}
 	require.NoError(t, writer.Close())
 	require.NoError(t, file.Close())
+}
+
+// buildMixedClassVersionJar copies the fixture's supported class and adds a
+// sibling whose class-file version is newer than the decompiler supports. The
+// bytes are otherwise valid, so the archive lists and reads the entry; the
+// decompiler is the layer that rejects it.
+func buildMixedClassVersionJar(t *testing.T, unsupportedMajor uint16) string {
+	t.Helper()
+	jarPath := filepath.Join(t.TempDir(), "mixed.jar")
+	// Present the fixture as an ordinary Java 21 class (major 65), the newest
+	// version this decompiler supports, next to the unsupported sibling.
+	writeClassVersionJar(t, jarPath, map[string]uint16{
+		"com/java/main/Main.class":   65,
+		"com/java/main/Modern.class": unsupportedMajor,
+	})
 	return jarPath
+}
+
+func TestPrepareJavaArchiveKeepsCoverageWhenNoClassIsSupported(t *testing.T) {
+	jarPath := filepath.Join(t.TempDir(), "modern-only.jar")
+	writeClassVersionJar(t, jarPath, map[string]uint16{
+		"com/java/main/Modern.class": 69,
+	})
+
+	prepared, err := prepareJavaArchive(context.Background(), jarPath)
+	require.Error(t, err, "a single unsupported archive keeps its original error")
+	require.NotNil(t, prepared, "the coverage record must survive the error")
+	require.Empty(t, prepared.Dir, "there is no source tree to scan")
+	require.Nil(t, prepared.Cleanup)
+
+	coverage := prepared.Coverage
+	require.Equal(t, jarPath, coverage.Input)
+	require.Equal(t, 0, coverage.Scanned)
+	require.Equal(t, 0, coverage.Excluded)
+	require.Equal(t, 1, coverage.Failed)
+	require.True(t, coverage.Partial)
+	reasons := strings.Join(coverage.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+	require.Contains(t, err.Error(), "produced no Java source")
 }
 
 func TestPrepareJavaArchiveTreatsUnsupportedClassAsFailure(t *testing.T) {
