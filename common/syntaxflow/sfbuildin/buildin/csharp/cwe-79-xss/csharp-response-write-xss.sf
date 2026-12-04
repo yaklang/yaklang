@@ -52,9 +52,13 @@ REFERENCE
 Response.Write as $sink
 Html.Raw as $sink
 
-$sink(* #{until: `* & $input`}->) as $high
+$sink(*<slice(start=1)> as $arg) as $sinkCall
+$arg?{<self> #{include: `* & $input`}->} as $taintedArg
+$taintedArg<getCall> as $call
+$sinkCall & $call as $candidate
+$candidate?{!<self><getActualParams>?{have: /(?i)(HtmlEncode|HtmlAttributeEncode|UrlEncode|JavaScriptStringEncode)/}} as $hit
 
-alert $high for {
+alert $hit for {
 	title: "C#/.NET XSS via Response.Write",
 	title_zh: "C#/.NET Response.Write 跨站脚本",
 	level: "middle",
@@ -86,4 +90,19 @@ class SafeWrite {
     }
 }
 SAFE
+	'safefile://safe_encoded_xss.cs': <<<SAFE_ENCODED
+using System.Web;
+using System.Net;
+
+public class Controller {
+    public void Handle(HttpRequest Request, HttpResponse Response) {
+        string q = Request.QueryString["msg"];
+        Response.Write(WebUtility.HtmlEncode(q));
+    }
+}
+SAFE_ENCODED
+	'safefile://safe_unused_request.cs': <<<SAFE_UNUSED
+using System.Web;
+class Page { public void Render(HttpRequest Request,HttpResponse Response){ Response.Write("ok"); } }
+SAFE_UNUSED
 )

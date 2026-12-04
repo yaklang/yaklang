@@ -20,8 +20,8 @@
   {
     "rule_id": "254bbfe6-c356-421e-a3e1-a6662e0abb7e",
     "rule_name": "数据流：审计C语言中的格式化字符串漏洞",
-    "hash": "b1823b2d90b2aaca2a5784ed97bc4132769afdb49dab33686968cd50375a18e6",
-    "version": "20261203.0001"
+    "hash": "9499edb9b98d57b9e6f218f4759f73e89bf4144ac52baa10c3504ed13126ebb5",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "a7f9c2e1-3b8d-4f6e-9c2a-1e5f8d3b7c9a",
@@ -74,8 +74,8 @@
   {
     "rule_id": "e9c7f2a4-1d8b-4e3f-9a6c-2b5e8d1f4a7c",
     "rule_name": "数据流：检测C语言开放重定向漏洞",
-    "hash": "0c0f0128cec10f0233ddb0c62b18109c49c44af3e87184e780b4fb6853f82c5a",
-    "version": "20261203.0001"
+    "hash": "08e7570ca70bcec9be2ea846a9abb6a5b0335d1d3be054ddc317a8e47d9618a2",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "e02361da-8cd0-4c3d-bcce-db14caabe70e",
@@ -86,8 +86,8 @@
   {
     "rule_id": "c8e1f4b2-9d3a-4c7e-8f2b-1a6d9e4c7b8f",
     "rule_name": "数据流：检测C语言Web应用XSS漏洞",
-    "hash": "617e085ee8ab70a69aed1fec7eab37736521250ea86524cca2f9830eb4ebc9e3",
-    "version": "20261203.0001"
+    "hash": "6b58c8044cb344ee42ab59c711fc4a37d16dc03802a8240faa07cd8aac8b7f6e",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "a83edb46-428e-481d-af2b-e5ac45db032e",
@@ -1294,12 +1294,6 @@
     "rule_name": "数据流：检测 Java MyBatis/iBatis XML Mapper 不安全(${...})参数",
     "hash": "1c488217885f5ecb6ceaf4fe9d6231f4543d67410f1a0c57bea61f268ccaf3b8",
     "version": "20261112.0001"
-  },
-  {
-    "rule_id": "b86d3bfb-98d4-437d-bf7b-d5c43e012425",
-    "rule_name": "数据流：检测Java SQL字符串拼接查询",
-    "hash": "6eeeff12df3d1b93579099f158cffcf77ea7eeccc3d189e0dca2661cf2b3be46",
-    "version": "20261203.0001"
   },
   {
     "rule_id": "cbf59495-e46c-45aa-9a10-e7c90559a17c",
@@ -3680,8 +3674,8 @@
   {
     "rule_id": "353125c8-5cc7-4d67-99a5-0406727f6d51",
     "rule_name": "数据流：检测 C#/.NET Response.Write 跨站脚本",
-    "hash": "18bb7c820f1176c0244bbe816c159da99145a96da84f46259f6a6ebcf68e6a85",
-    "version": "20261112.0001"
+    "hash": "52c74288d9a870bc1ff87a4e8e35d9dab19d557f7206eaa59570ced19c84e676",
+    "version": "20261204.0003"
   },
   {
     "rule_id": "449e1b9b-15ff-47f2-860c-3ef3e5d1d917",
@@ -3703,9 +3697,9 @@
   },
   {
     "rule_id": "56a180fd-117a-482a-9737-0ed7ca53fe2d",
-    "rule_name": "结构匹配：检测 C#/.NET Razor 表单缺少防伪令牌",
-    "hash": "180a6589c71a6e493f3ac899a60de73885d70b0135231cd213de844ba96bbdc0",
-    "version": "20261109.0001"
+    "rule_name": "源码匹配：检测 C#/.NET Razor 表单缺少防伪令牌",
+    "hash": "255e790b0a803447b9c2af594e5421332d7fc0d8c9ae7ce985fef3f041e6a2a6",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "5ebe88e5-0d49-4121-b1cc-13fb11b796ec",
@@ -3776,14 +3770,14 @@
   {
     "rule_id": "acd5bdca-2638-4666-8ba6-26de044069e2",
     "rule_name": "数据流：检测 C#/.NET HttpClient/WebRequest SSRF",
-    "hash": "30da7327cd9fb4b01380f0ca37fb10f96d945b45d5f63491d82ab53dd4d373dd",
-    "version": "20261112.0001"
+    "hash": "ef5bcc4b0dfbd1f8cb03b011b410ff2c5005273b9e4e28ebd4620aadaaabce5c",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "aee62728-fdcb-43c3-ba6d-7905b5d077a2",
-    "rule_name": "结构匹配：检测 C#/.NET MVC HttpPost 缺少防伪令牌",
-    "hash": "4eebee8c7ac59806b86e355f74f1dd96e1a1f96d870f40e7548cc89a3d3a804d",
-    "version": "20261109.0001"
+    "rule_name": "源码匹配：检测 C#/.NET MVC HttpPost 缺少防伪令牌",
+    "hash": "b42570619399155ff967ea75989fdb42c60c40f79045090b9bad6848640c3a12",
+    "version": "20261204.0001"
   },
   {
     "rule_id": "da905652-125a-4adf-a400-221f1ec3b7f5",

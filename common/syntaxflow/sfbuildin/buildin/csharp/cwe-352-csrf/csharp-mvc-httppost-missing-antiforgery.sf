@@ -1,11 +1,10 @@
 desc(
-	mode: "struct"
 	mode: source
-	title: "结构匹配：Check C#/.NET MVC HttpPost Missing AntiForgery Token"
-	title_zh: "结构匹配：检测 C#/.NET MVC HttpPost 缺少防伪令牌"
+	title: "源码匹配：Check C#/.NET MVC HttpPost Missing AntiForgery Token"
+	title_zh: "源码匹配：检测 C#/.NET MVC HttpPost 缺少防伪令牌"
 	type: audit
 	level: "middle"
-	language: csharp
+	language: general
 	risk: "csrf"
 	desc: <<<DESC
 ### 漏洞描述
@@ -50,7 +49,7 @@ REFERENCE
 	rule_id: "aee62728-fdcb-43c3-ba6d-7905b5d077a2"
 )
 
-${*.cs}.pattern_regex(/\[Http(Post|Put|Delete|Patch)\s*\]/) as $hit
+${*.cs}.pattern_regex(/(?s)\[Http(Post|Put|Delete|Patch)\s*\](?:(?!\[ValidateAntiForgeryToken\s*\]).)*?\)/) as $hit
 
 alert $hit for {
 	title: "C#/.NET MVC HttpPost missing antiforgery",
@@ -85,4 +84,15 @@ public class UserController : Controller {
     }
 }
 SAFE
+	'safefile://safe_post_csrf.cs': <<<SAFE_POST
+using Microsoft.AspNetCore.Mvc;
+
+public class UserController : Controller {
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public IActionResult Save(string name) {
+        return Ok();
+    }
+}
+SAFE_POST
 )
