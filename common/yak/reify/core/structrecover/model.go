@@ -90,6 +90,19 @@ func (s *Struct) Signature() string {
 	return key
 }
 
+// layoutKey identifies a layout by offsets and sizes only. Pointer evidence is
+// merged across instances before the kind is finalized.
+func (s *Struct) layoutKey() string {
+	if s == nil {
+		return ""
+	}
+	key := ""
+	for _, field := range s.Fields {
+		key += fmt.Sprintf("%d:%d;", field.Offset, field.Size)
+	}
+	return key
+}
+
 // clone returns a copy that callers may refine without touching the evidence.
 func (s *Struct) clone() *Struct {
 	if s == nil {
