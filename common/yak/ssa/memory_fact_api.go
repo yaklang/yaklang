@@ -5,19 +5,6 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-func nextMemoryOpOrdinal(store *MemFactStore, siteID int64, kind ssadb.MemOpKind) int64 {
-	if store == nil || siteID <= 0 {
-		return 0
-	}
-	var ordinal int64
-	for _, op := range store.OpsBySite(siteID) {
-		if op != nil && ssadb.MemOpKind(op.OpKind) == kind {
-			ordinal++
-		}
-	}
-	return ordinal
-}
-
 // RecordMemoryRead records a load from address at site. The site value is the
 // SSA value that stands for the loaded contents; no OpLoad instruction is
 // emitted. frameSpill marks an uninitialized stack-frame read.
@@ -52,7 +39,7 @@ func RecordMemoryRead(site, address Value, typ Type, frameSpill bool, anchors ..
 		BlockID:    blockID,
 		InstOrder:  instOrder,
 		OpKind:     int64(ssadb.MemOpLoad),
-		ArgOrdinal: nextMemoryOpOrdinal(store, site.GetId(), ssadb.MemOpLoad),
+		ArgOrdinal: store.NextOpOrdinal(site.GetId(), ssadb.MemOpLoad),
 		TargetID:   address.GetId(),
 		ByteWidth:  width,
 		TypeID:     typeIDOf(prog, typ),
@@ -103,7 +90,7 @@ func RecordMemoryWrite(site, address, value Value, typ Type, anchors ...Value) {
 		BlockID:    blockID,
 		InstOrder:  instOrder,
 		OpKind:     int64(ssadb.MemOpStore),
-		ArgOrdinal: nextMemoryOpOrdinal(store, site.GetId(), ssadb.MemOpStore),
+		ArgOrdinal: store.NextOpOrdinal(site.GetId(), ssadb.MemOpStore),
 		TargetID:   address.GetId(),
 		AuxValueID: valID,
 		ByteWidth:  width,

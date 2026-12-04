@@ -22,6 +22,11 @@ type memOpKey struct {
 	argOrdinal int64
 }
 
+type memOpOrdinalKey struct {
+	siteID int64
+	opKind int64
+}
+
 type memStoreKey struct {
 	objectID int64
 	key      string
@@ -47,6 +52,11 @@ type MemFactStore struct {
 	objects map[int64]*ssadb.IrMemObject
 	ops     map[memOpKey]*ssadb.IrMemOp
 	edges   map[aliasEdgeKey]*ssadb.IrAliasEdge
+
+	// opOrdinals mirrors the next free ArgOrdinal per (site, kind). It lets
+	// RecordMemoryRead/Write allocate an ordinal in O(1) without scanning
+	// pending rows or querying SQLite.
+	opOrdinals map[memOpOrdinalKey]int64
 
 	// Secondary indexes maintained only in ProgramCacheMemory mode for O(1) lookups.
 	memIndexDirty bool
@@ -305,6 +315,24 @@ func (s *MemFactStore) AddObjectFlags(objectID int64, flags ssadb.MemObjectFlags
 	})
 }
 
+// NextOpOrdinal returns the next free ArgOrdinal for (siteID, kind). It only
+// touches the in-memory counter, so callers never trigger a fact-index rebuild
+// or a database query while recording an access.
+func (s *MemFactStore) NextOpOrdinal(siteID int64, kind ssadb.MemOpKind) int64 {
+	if s == nil || siteID <= 0 {
+		return 0
+	}
+	key := memOpOrdinalKey{siteID: siteID, opKind: int64(kind)}
+	s.mu.Lock()
+	if s.opOrdinals == nil {
+		s.opOrdinals = make(map[memOpOrdinalKey]int64, 32)
+	}
+	next := s.opOrdinals[key]
+	s.opOrdinals[key] = next + 1
+	s.mu.Unlock()
+	return next
+}
+
 // RecordOp inserts or updates one memory operation fact.
 func (s *MemFactStore) RecordOp(row ssadb.IrMemOp) {
 	if s == nil || row.SiteID <= 0 || row.OpKind <= 0 {
@@ -315,6 +343,13 @@ func (s *MemFactStore) RecordOp(row ssadb.IrMemOp) {
 	s.mu.Lock()
 	if s.ops == nil {
 		s.ops = make(map[memOpKey]*ssadb.IrMemOp)
+	}
+	if s.opOrdinals == nil {
+		s.opOrdinals = make(map[memOpOrdinalKey]int64, 32)
+	}
+	ordinalKey := memOpOrdinalKey{siteID: row.SiteID, opKind: row.OpKind}
+	if row.ArgOrdinal >= s.opOrdinals[ordinalKey] {
+		s.opOrdinals[ordinalKey] = row.ArgOrdinal + 1
 	}
 	copied := row
 	s.ops[key] = &copied
