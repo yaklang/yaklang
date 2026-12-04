@@ -3,6 +3,7 @@ package pass
 import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // MarkVoidReturns turns internal functions whose return value is not
@@ -126,15 +127,17 @@ func weakReturnValue(value ssa.Value) bool {
 		}
 		break
 	}
+	// A memory-read value is Undefined in the IR but is not a void return.
+	// Only a frame-spill read, which never reached caller-visible memory, is.
+	if prog := value.GetProgram(); prog != nil {
+		for _, op := range prog.MemFacts().OpsBySite(value.GetId()) {
+			if op != nil && op.OpKind == int64(ssadb.MemOpLoad) {
+				return ssadb.MemOpFlags(op.Flags)&ssadb.MemOpFlagFrameSpill != 0
+			}
+		}
+	}
 	if _, ok := ssa.ToUndefined(value); ok {
 		return true
-	}
-	// A spill reads the current frame, which is the lifter's own scratch space.
-	// The value never reached memory the caller can see, so it is not a
-	// source-level return value. A load through a pointer is different: it reads
-	// program memory and stands for the dereference the source wrote.
-	if read, ok := ssa.ToUnOp(value); ok && read != nil {
-		return read.Op == ssa.OpSpill
 	}
 	return false
 }

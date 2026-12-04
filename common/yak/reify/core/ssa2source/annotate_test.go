@@ -70,13 +70,15 @@ func TestAnnotateArtifactGoStringPairsStoresAndPackedASCII(t *testing.T) {
 	slot8 := b.EmitBinOp(ssa.OpAdd, box, off8)
 	slot8.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "ptr64"))
 	len2 := b.EmitConstInst(int64(4))
-	storeLen := b.EmitBinOp(ssa.OpStore, slot8, len2)
+	storeLen := b.EmitUndefined("")
 	storeLen.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "i64"))
+	ssa.RecordMemoryWrite(storeLen, slot8, len2, storeLen.GetType())
 
 	strPtr2 := b.EmitConstInst(int64(0x40100c)) // "ZZZZ"
 	strPtr2.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "ptr64"))
-	storePtr := b.EmitBinOp(ssa.OpStore, box, strPtr2)
+	storePtr := b.EmitUndefined("")
 	storePtr.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "ptr64"))
+	ssa.RecordMemoryWrite(storePtr, box, strPtr2, storePtr.GetType())
 
 	b.EmitReturn([]ssa.Value{cmp})
 	fn.Finish()

@@ -8,6 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // AnnotateAddresses adds string and symbol comments to address constants. It
@@ -170,18 +171,38 @@ func annotateBlockSemanticPatterns(function *ssa.Function, block *ssa.BasicBlock
 			switch typed.Op {
 			case ssa.OpEq, ssa.OpNotEq:
 				annotatePackedASCIIComparison(typed, artifact)
-			case ssa.OpStore:
-				baseID, off := decomposeAddressExpr(typed, typed.X)
-				rec := storeRecord{inst: typed, baseID: baseID, offset: off}
-				if addrConst, addr, ok := unwrapAddressConstInst(typed, typed.Y); ok {
-					rec.addr = addrConst
+			}
+		}
+	}
+
+	prog := function.GetProgram()
+	if prog != nil {
+		for _, op := range prog.MemFacts().OpsByKinds(ssadb.MemOpStore) {
+			if op == nil || op.BlockID != block.GetId() {
+				continue
+			}
+			baseID, off := decomposeAddressValue(prog, op.TargetID)
+			rec := storeRecord{baseID: baseID, offset: off}
+			val, _ := valueByID(prog, op.AuxValueID)
+			if c, ok := ssa.ToConstInst(val); ok && c != nil {
+				if addr, ok := addressConstant(c); ok {
+					rec.addr = c
 					rec.addrV = addr
-				} else if v, ok := unwrapSmallIntConst(typed, typed.Y); ok {
-					rec.intVal = v
+					if addr <= 128 {
+						rec.intVal = int64(addr)
+						rec.hasInt = true
+					}
+				} else if n, ok := signedIntegerConstantValue(c); ok {
+					rec.intVal = n
 					rec.hasInt = true
 				}
-				stores = append(stores, rec)
+			} else if val != nil {
+				if n, ok := signedIntegerConstantValue(val); ok {
+					rec.intVal = n
+					rec.hasInt = true
+				}
 			}
+			stores = append(stores, rec)
 		}
 	}
 
@@ -374,6 +395,79 @@ func constUint64(constant *ssa.ConstInst) (uint64, bool) {
 		return uint64(value), true
 	case int:
 		return uint64(value), true
+	default:
+		return 0, false
+	}
+}
+
+func valueByID(prog *ssa.Program, id int64) (ssa.Value, bool) {
+	if prog == nil || prog.Cache == nil {
+		return nil, false
+	}
+	return ssa.GetEx[ssa.Value](prog.Cache, ssa.ToValue, id)
+}
+
+func decomposeAddressValue(prog *ssa.Program, id int64) (int64, int64) {
+	offset := int64(0)
+	cur := id
+	for depth := 0; depth < 6; depth++ {
+		val, ok := valueByID(prog, cur)
+		if !ok || val == nil {
+			return cur, offset
+		}
+		if cast, isCast := ssa.ToTypeCast(val); isCast && cast != nil {
+			cur = cast.Value
+			continue
+		}
+		if bin, isBin := val.(*ssa.BinOp); isBin && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+			yVal, _ := valueByID(prog, bin.Y)
+			if delta, okConst := signedIntegerConstantValue(yVal); okConst {
+				if bin.Op == ssa.OpSub {
+					delta = -delta
+				}
+				offset += delta
+				cur = bin.X
+				continue
+			}
+		}
+		return rootValueIDValue(prog, cur), offset
+	}
+	return rootValueIDValue(prog, cur), offset
+}
+
+func rootValueIDValue(prog *ssa.Program, id int64) int64 {
+	for depth := 0; depth < 6; depth++ {
+		val, ok := valueByID(prog, id)
+		if !ok || val == nil {
+			return id
+		}
+		if cast, isCast := ssa.ToTypeCast(val); isCast && cast != nil {
+			id = cast.Value
+			continue
+		}
+		if bin, isBin := val.(*ssa.BinOp); isBin && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+			id = bin.X
+			continue
+		}
+		return id
+	}
+	return id
+}
+
+func signedIntegerConstantValue(v ssa.Value) (int64, bool) {
+	c, ok := ssa.ToConstInst(v)
+	if !ok || c == nil {
+		return 0, false
+	}
+	switch value := c.GetRawValue().(type) {
+	case int64:
+		return value, true
+	case uint64:
+		return int64(value), true
+	case int:
+		return int64(value), true
+	case uint32:
+		return int64(value), true
 	default:
 		return 0, false
 	}

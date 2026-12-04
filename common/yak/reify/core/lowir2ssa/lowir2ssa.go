@@ -1661,7 +1661,7 @@ func (c *converter) placeKeyOf(place ssa.ResolvedPlace) string {
 	return ""
 }
 
-func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value) {
+func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, anchor ssa.Value) {
 	address := c.operandValue(operand)
 	if address == nil || value == nil {
 		return
@@ -1670,7 +1670,7 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value) {
 	if len(places) == 0 {
 		return
 	}
-	funcID, blockID, instOrder := ssa.InstructionCoordinates(value)
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(anchor)
 	width := ssa.ComputeTypeByteWidth(value.GetType())
 	for _, place := range places {
 		key := c.placeKeyOf(place)
@@ -1701,26 +1701,6 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value) {
 		SrcID:     value.GetId(),
 		EdgeKind:  int64(ssadb.AliasEdgeIndirectStore),
 		ByteWidth: width,
-	})
-}
-
-func (c *converter) recordLoadFact(instruction core.Instruction, value ssa.Value) {
-	if value == nil || len(instruction.Operands) == 0 {
-		return
-	}
-	address := c.operandValue(instruction.Operands[0])
-	if address == nil {
-		return
-	}
-	funcID, blockID, instOrder := ssa.InstructionCoordinates(value)
-	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
-		SiteID:    value.GetId(),
-		FuncID:    funcID,
-		BlockID:   blockID,
-		InstOrder: instOrder,
-		OpKind:    int64(ssadb.MemOpLoad),
-		TargetID:  address.GetId(),
-		ByteWidth: ssa.ComputeTypeByteWidth(value.GetType()),
 	})
 }
 
@@ -1811,14 +1791,14 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			}
 		}
 		if value := variable.GetValue(); value != nil {
-			c.recordLoadFact(instruction, value)
+			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
 			return
 		}
 	}
 	if !c.memoryInvalidatedAt(key) {
 		if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
-			c.recordLoadFact(instruction, value)
+			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
 			return
 		}
@@ -1826,12 +1806,8 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	// A slot inside the current frame holds the lifter's own scratch space, so a
 	// read of a slot no write filled is a spill that lost its value. Memory
 	// outside the frame belongs to the program and the read stands on its own.
-	op := ssa.UnaryOpcode(ssa.OpLoad)
-	if c.classifyMemorySlot(key, address) == memorySlotFrame {
-		op = ssa.OpSpill
-	}
-	read := c.emitMemoryRead(instruction, address, op)
-	c.recordLoadFact(instruction, read)
+	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame
+	read := c.emitMemoryRead(instruction, address, frameSpill)
 	c.setResult(instruction, read)
 }
 
@@ -1854,10 +1830,7 @@ func (c *converter) emitStore(instruction core.Instruction) {
 		c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
 	}
 	c.recordMemoryStore(key, address)
-	c.recordStoreFact(address, value)
-	if c.classifyMemorySlot(key, address) != memorySlotFrame {
-		c.emitMemoryWrite(instruction, address, value)
-	}
+	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
 	c.markHeaderStore("mem:" + key)
 }
 
