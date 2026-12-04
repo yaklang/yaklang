@@ -2,6 +2,7 @@ package yakgrpc
 
 import (
 	"context"
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
@@ -40,6 +41,11 @@ func (s *Server) GetKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.GetKe
 }
 
 func (s *Server) SetKey(ctx context.Context, req *ypb.SetKeyRequest) (*ypb.Empty, error) {
+	if req.GetKey() == aicommon.BashGuardRegexRulesStorageKey {
+		if err := aicommon.ValidateBashGuardRegexRules(req.GetValue()); err != nil {
+			return nil, utils.Wrapf(err, "invalid command security rules")
+		}
+	}
 	if req.GetTTL() > 0 {
 		err := yakit.SetKeyWithTTL(s.GetProfileDatabase(), req.GetKey(), req.GetValue(), int(req.GetTTL()))
 		if err != nil {
@@ -53,6 +59,9 @@ func (s *Server) SetKey(ctx context.Context, req *ypb.SetKeyRequest) (*ypb.Empty
 	}
 	if req.GetKey() == consts.HTTPFlowListInlineMaxContentLengthKey {
 		yakit.ApplyHTTPFlowListInlineMaxContentLength(req.GetValue())
+	}
+	if req.GetKey() == aicommon.BashGuardRegexRulesStorageKey {
+		aicommon.InvalidateBashGuardRegexRulesCache()
 	}
 	return &ypb.Empty{}, nil
 }
