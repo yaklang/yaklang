@@ -134,6 +134,16 @@ func (p *Program) IsFromDatabase() bool {
 	return p.comeFromDatabase
 }
 
+// MemoryFactsCoverage reports whether the program carries the relational
+// memory facts required by lifetime/OOB rules. A legacy database program is
+// explicitly uncovered and must be recompiled.
+func (p *Program) MemoryFactsCoverage() (bool, string) {
+	if p == nil || p.Program == nil {
+		return false, "program is nil"
+	}
+	return p.Program.MemoryFactsCoverage()
+}
+
 func (p *Program) GetProgramName() string {
 	if p == nil || p.Program == nil {
 		return ""

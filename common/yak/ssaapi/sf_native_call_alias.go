@@ -23,6 +23,9 @@ func nativeCallPointsTo(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Native
 	if err != nil || prog == nil || prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), utils.Errorf("pointsTo: no program context: %v", err)
 	}
+	if ok, reason := prog.MemoryFactsCoverage(); !ok {
+		return false, sfvm.NewEmptyValues(), memoryFactsUnavailableError("pointsTo", reason)
+	}
 	targetSeeds, targetSpecified := resolveLifetimeTargetSeeds(frame, params)
 	seeds := collectSSAValues(vs)
 	if targetSpecified {
@@ -45,6 +48,9 @@ func nativeCallAliases(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeC
 	prog, err := fetchProgram(vs)
 	if err != nil || prog == nil || prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), utils.Errorf("aliases: no program context: %v", err)
+	}
+	if ok, reason := prog.MemoryFactsCoverage(); !ok {
+		return false, sfvm.NewEmptyValues(), memoryFactsUnavailableError("aliases", reason)
 	}
 	seeds := collectSSAValues(vs)
 	against, specified := resolveLifetimeTargetSeeds(frame, params)
