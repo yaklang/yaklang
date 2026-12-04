@@ -143,6 +143,7 @@ type singleFileBuilder struct {
 	callableDeclOrder    int
 	stableTempCounter    int
 	stableAnonClassSeq   int
+	pendingLoopLabel     string
 }
 
 // forkForLazyBuild gives a deferred task its own mutable frontend state. A

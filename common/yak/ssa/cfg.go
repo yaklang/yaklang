@@ -881,9 +881,10 @@ func (t *GotoBuilder) Finish() func() {
 }
 
 type LabelBlockBuilder struct {
-	builder   *FunctionBuilder
-	enter     *BasicBlock
-	labelName string
+	builder          *FunctionBuilder
+	enter            *BasicBlock
+	labelName        string
+	mergeFallthrough bool
 
 	labelBlock func()
 }
@@ -896,6 +897,13 @@ func (b *FunctionBuilder) CreateLabelBlockBuilder(labelName string) *LabelBlockB
 	}
 }
 
+// SetMergeFallthrough controls whether a normal fallthrough out of the labeled
+// statement is merged alongside explicit `break <label>` exits at the label
+// join block.
+func (t *LabelBlockBuilder) SetMergeFallthrough(v bool) {
+	t.mergeFallthrough = v
+}
+
 // SetLabelBlock : Label block (LabelBlockBuilder should always have a label block)
 func (t *LabelBlockBuilder) SetLabelBlock(f func()) {
 	t.labelBlock = f
@@ -905,6 +913,14 @@ func (t *LabelBlockBuilder) Finish() {
 	builder := t.builder
 	enterBlock := t.enter
 	scope := enterBlock.ScopeTable
+	if utils.IsNil(scope) {
+		enterBlock.restoreScopeIfMissing()
+		scope = enterBlock.ScopeTable
+	}
+	if utils.IsNil(scope) {
+		log.Errorf("build label block: current block %v has no ScopeTable, skip label (%s)", enterBlock.GetName(), builder.builderDebugContext())
+		return
+	}
 	labeledBlock := builder.NewBasicBlockNotAddBlocks(fmt.Sprintf("%s-%s", LabelBlock, t.labelName))
 	done := builder.NewBasicBlockNotAddBlocks(fmt.Sprintf("%s-%s", LabelDone, t.labelName))
 
@@ -922,10 +938,14 @@ func (t *LabelBlockBuilder) Finish() {
 			t.labelBlock()
 			builder.PopTarget()
 		}
+		builder.DeleteLabel(t.labelName)
+		if t.mergeFallthrough && !builder.IsBlockFinish() && len(labelBlockBuilder.MergeToEnd) > 0 {
+			labelBlockBuilder.Break(builder.CurrentBlock.ScopeTable)
+		}
 		return builder.CurrentBlock.ScopeTable
 	})
 
-	doneScope := labelBlockBuilder.Build(generatePhi(builder, labeledBlock, enterBlock))
+	doneScope := labelBlockBuilder.Build(generatePhi(builder, done, enterBlock))
 
 	done.SetScope(doneScope)
 	builder.EmitJump(done)

@@ -876,6 +876,9 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 	defer recoverRange()
 	y.AppendBlockRange()
 
+	pendingLabel := y.pendingLoopLabel
+	y.pendingLoopLabel = ""
+
 	switch ret := raw.(type) {
 	case *javaparser.BlockLabelStatementContext:
 		y.VisitBlock(ret.Block())
@@ -904,7 +907,7 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 	case *javaparser.ForStatementContext:
 		//处理 for 语句
 		if ret.ForControl() != nil {
-			loop := y.VisitForControl(ret.ForControl())
+			loop := y.visitForControlWithLabel(ret.ForControl(), pendingLabel)
 			//设置循环体
 			loop.SetBody(func() {
 				if state := ret.BlockOrState(); state != nil {
@@ -915,7 +918,7 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		}
 	case *javaparser.WhileStatementContext:
 		// 处理 while 语句
-		loop := y.CreateLoopBuilder()
+		loop := y.createLoopBuilder(pendingLabel)
 		parExpr := ret.ParExpression().(*javaparser.ParExpressionContext)
 
 		if parExpr != nil {
@@ -936,7 +939,7 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		loop.Finish()
 	case *javaparser.DoWhileStatementContext:
 		// 处理 do while 语句
-		loop := y.CreateLoopBuilder()
+		loop := y.createLoopBuilder(pendingLabel)
 
 		loop.SetCondition(
 			func() ssa.Value {
@@ -1075,14 +1078,20 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		// 处理 throw 语句
 	case *javaparser.BreakStatementContext:
 		// 处理 break 语句
-		// todo break使用标签
-		if !y.Break() {
+		if id := ret.Identifier(); id != nil {
+			if !y.BreakWithLabelName(id.GetText()) && !y.Break() {
+				log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedBreakStmt())
+			}
+		} else if !y.Break() {
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedBreakStmt())
 		}
 	case *javaparser.ContinueStatementContext:
 		// 处理 continue 语句
-		// todo continue使用标签
-		if !y.Continue() {
+		if id := ret.Identifier(); id != nil {
+			if !y.ContinueWithLabelName(id.GetText()) && !y.Continue() {
+				log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedContinueStmt())
+			}
+		} else if !y.Continue() {
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedContinueStmt())
 		}
 	case *javaparser.YieldStatementContext:
@@ -1095,7 +1104,28 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		// 处理 switch 箭头语句
 		_ = y.VisitSwitchExpression(ret.SwitchExpression(), false)
 	case *javaparser.IdentifierLabelStatementContext:
-		// 处理标识符标签语句
+		// 处理标识符标签语句（如 SWITCH_1: switch (...) / LOOP_1: do { ... } while (...);）
+		stmt := ret.Statement()
+		if stmt == nil {
+			return
+		}
+		labelName := ""
+		if id := ret.Identifier(); id != nil {
+			labelName = id.GetText()
+		}
+		if labelName == "" {
+			y.VisitStatement(stmt)
+			return
+		}
+		label := y.CreateLabelBlockBuilder(labelName)
+		label.SetMergeFallthrough(true)
+		label.SetLabelBlock(func() {
+			prev := y.pendingLoopLabel
+			y.pendingLoopLabel = labelName
+			defer func() { y.pendingLoopLabel = prev }()
+			y.VisitStatement(stmt)
+		})
+		label.Finish()
 	}
 }
 
@@ -1292,7 +1322,18 @@ func (y *singleFileBuilder) VisitStatementList(raw javaparser.IStatementListCont
 	}
 }
 
+func (y *singleFileBuilder) createLoopBuilder(labelName string) *ssa.LoopBuilder {
+	if labelName != "" {
+		return y.CreateLoopBuilderWithLabelName(labelName)
+	}
+	return y.CreateLoopBuilder()
+}
+
 func (y *singleFileBuilder) VisitForControl(raw javaparser.IForControlContext) *ssa.LoopBuilder {
+	return y.visitForControlWithLabel(raw, "")
+}
+
+func (y *singleFileBuilder) visitForControlWithLabel(raw javaparser.IForControlContext, labelName string) *ssa.LoopBuilder {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
 	}
@@ -1304,7 +1345,7 @@ func (y *singleFileBuilder) VisitForControl(raw javaparser.IForControlContext) *
 		return nil
 	}
 
-	loop := y.CreateLoopBuilder()
+	loop := y.createLoopBuilder(labelName)
 	if i.EnhancedForControl() != nil {
 		//处理增强for循环形式(for each)
 		enhanced := i.EnhancedForControl().(*javaparser.EnhancedForControlContext)
