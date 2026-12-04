@@ -14,10 +14,10 @@
   ],
   "ssair": [
     "trailing",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<i64> t1 = <i64> 1",
-    "ret <i64> 1",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci64\u003e t1 = \u003ci64\u003e 1",
+    "\tret \u003ci64\u003e 1",
     ""
   ],
   "source": [

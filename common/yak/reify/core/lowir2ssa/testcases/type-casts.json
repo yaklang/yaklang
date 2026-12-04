@@ -15,16 +15,16 @@
     ""
   ],
   "ssair": [
-    "convert <i64> (1) arg0",
-    "type: () -> ptr64",
-    "entry_0: (<nil condition>)",
-    "<i8> t2    = type_cast[i8] <i64> arg0",
-    "<i32> t3   = type_cast[i32] <i8> t2",
-    "<int32> t4 = type_cast[int32] <i32> t3",
-    "<int64> t5 = type_cast[int64] <int32> t4",
-    "<ptr64> t6 = type_cast[ptr64] <int64> t5",
-    "<any> t7   = call <ptr64> t6 () binding[] member[]",
-    "ret <ptr64> t6",
+    "convert \u003ci64\u003e (1) arg0",
+    "type: () -\u003e ptr64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci8\u003e t2    = type_cast[i8] \u003ci64\u003e arg0",
+    "\t\u003ci32\u003e t3   = type_cast[i32] \u003ci8\u003e t2",
+    "\t\u003cint32\u003e t4 = type_cast[int32] \u003ci32\u003e t3",
+    "\t\u003cint64\u003e t5 = type_cast[int64] \u003cint32\u003e t4",
+    "\t\u003cptr64\u003e t6 = type_cast[ptr64] \u003cint64\u003e t5",
+    "\t\u003cany\u003e t7   = call \u003cptr64\u003e t6 () binding[] member[]",
+    "\tret \u003cptr64\u003e t6",
     ""
   ],
   "source": [

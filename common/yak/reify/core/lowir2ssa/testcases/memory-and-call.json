@@ -16,21 +16,17 @@
   "ssair": [
     "extern helper",
     "sub_0x4000",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<ptr64> t1 = <ptr64> 16",
-    "<i64> t2   = load <ptr64> 16",
-    "<i64> t3   = <ptr64> 16 store <i64> t2",
-    "<i64> t4   = call <any> helper () binding[] member[]",
-    "ret <i64> t4",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003cptr64\u003e t1 = \u003cptr64\u003e 16",
+    "\t\u003ci64\u003e t2   = call \u003cany\u003e helper () binding[] member[]",
+    "\tret \u003ci64\u003e t2",
     ""
   ],
   "source": [
     "uint64_t sub_0x4000(void) {",
-    "    v2 = *(uint64_t *)(0x10);",
-    "    *(uint64_t *)(0x10) = v2;",
-    "    v4 = helper();",
-    "    return v4;",
+    "    v3 = helper();",
+    "    return v3;",
     "}",
     "",
     ""
