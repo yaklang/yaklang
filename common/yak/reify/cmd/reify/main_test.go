@@ -723,3 +723,35 @@ func stagingProgramCount(t *testing.T, db *gorm.DB) int {
 	require.NoError(t, db.Raw(`SELECT count(*) FROM "`+ssadb.TableIrPrograms+`" WHERE program_name LIKE 'reify-staging-%'`).Row().Scan(&count))
 	return count
 }
+
+func TestCLIRecoversStructs(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "pair.c")
+	code := "struct pair { int first; int second; };\n" +
+		"int sum(struct pair *p) { p->second = 2; return p->first + p->second; }\n" +
+		"int main(void) { struct pair p = {1, 2}; return sum(&p); }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "pair")
+	if output, err := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-o", binary, source).CombinedOutput(); err != nil {
+		t.Skipf("cannot build example: %v\n%s", err, output)
+	}
+	status, out, errOut := runCLI("structs", "--json", binary)
+	if status != 0 || errOut != "" {
+		t.Fatalf("structs: %d %s", status, errOut)
+	}
+	var report structsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Structs) == 0 {
+		t.Fatalf("no structures recovered:\n%s", out)
+	}
+	if !strings.Contains(report.CSource, "struct struct_") {
+		t.Fatalf("C declarations are missing:\n%s", report.CSource)
+	}
+}
