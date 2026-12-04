@@ -1,0 +1,13 @@
+// The Go test writes a deterministic pcap with one DNS response and passes
+// its path. Reading the file must decode the packet and deliver one protocol
+// event; a missing pcapx module or a pruned decoder yields zero.
+path = os.Getenv("SSA2LLVM_PCAP_FILE")
+assert path != "", "missing pcap file path"
+count = 0
+err = pcapx.OpenPcapFile(path, pcapx.pcap_onProtocolMessage(func(event) {
+    count = count + 1
+    println(event.Protocol)
+    println(event.Status)
+}))
+die(err)
+println(count)

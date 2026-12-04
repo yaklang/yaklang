@@ -48,7 +48,7 @@ var All = []Tier{
 	},
 	{
 		Name:    "net",
-		Modules: []string{"cli", "codec", "http", "os", "poc", "yakit"},
+		Modules: []string{"cli", "codec", "http", "os", "pcapx", "poc", "yakit"},
 	},
 	{
 		Name:    "staticanalyze",
