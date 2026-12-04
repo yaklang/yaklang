@@ -3,6 +3,7 @@ package aireact
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 	"github.com/yaklang/yaklang/common/ai/aispec"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -31,9 +33,21 @@ func TestMainPromptPlacesImagesAtTimelinePosition(t *testing.T) {
 	require.NoError(t, err)
 
 	var captured string
+	imageStates := make(chan string, 16)
 	react, err := NewTestReAct(
 		aicommon.WithWorkdir(t.TempDir()),
 		aicommon.WithDisableCreateDBRuntime(true),
+		aicommon.WithEventHandler(func(event *schema.AiOutputEvent) {
+			if event.NodeId != "image_context" {
+				return
+			}
+			var payload map[string]any
+			if json.Unmarshal([]byte(event.Content), &payload) == nil {
+				if state, ok := payload["state"].(string); ok {
+					imageStates <- state
+				}
+			}
+		}),
 		aicommon.WithImageInput(&ypb.AIImageInputConfig{Mode: "native"}),
 		aicommon.WithAIAutoRetry(1),
 		aicommon.WithAITransactionAutoRetry(1),
@@ -68,6 +82,28 @@ func TestMainPromptPlacesImagesAtTimelinePosition(t *testing.T) {
 	defer cancel()
 	require.NoError(t, loop.Execute("image-projection", ctx, "inspect the screenshot"))
 	require.NotEmpty(t, captured)
+
+	seenStates := map[string]bool{}
+	deadline := time.After(2 * time.Second)
+	for !seenStates["attached"] {
+		select {
+		case state := <-imageStates:
+			seenStates[state] = true
+		case <-deadline:
+			t.Fatal("timed out waiting for attached timeline image event")
+		}
+	}
+	for {
+		select {
+		case state := <-imageStates:
+			seenStates[state] = true
+			continue
+		default:
+		}
+		break
+	}
+	require.True(t, seenStates["attached"])
+	require.False(t, seenStates["read"], "image discovery is a timeline event, not a per-model-call event")
 
 	marker := aiprojection.ImageMarker(img.ID)
 	require.Contains(t, captured, marker)
