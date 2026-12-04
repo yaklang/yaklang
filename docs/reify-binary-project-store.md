@@ -242,6 +242,10 @@ fmt.Println(view.Assembly.Text, view.LowIR.InstructionCount, view.CacheHit)
 
 ## 8. 实测（2026-11-30，SATA 数据盘 `/mnt/data`）
 
+这些数字在 rebase 到 `feature/ssa/memory-analysis` 之前测得（基线 `46cebb735c`）。
+rebase 后 `/bin/ls` 的汇编索引与 LowIR 文本逐行比对不变；源码文本会随 SSA 变化。
+因此缓存键升到 `loader-2` / `analyzer-2`，旧库的派生层会重建。
+
 样本：
 
 | 样本 | 大小 | 符号 | 函数 | 导入（元数据） | 库大小 | 导入峰值 RSS |
