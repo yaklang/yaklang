@@ -165,7 +165,7 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	}
 	reqs := map[string]any{
 		"id":               ep.GetId(),
-		"selectors":        ToolUseReviewSuggestions,
+		"selectors":        toolUseReviewSelectors(securityNeedsReview),
 		"tool":             tool.Name,
 		"tool_description": tool.Description,
 		"params":           invokeParams,
@@ -179,7 +179,6 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	if securityNeedsReview {
 		reqs["reason"] = verdictLabel(securityAction)
 		reqs["prompt"] = securityRuleReviewPrompt(*securityVerdict, tool.Name, invokeParams)
-		reqs["options"] = securityRuleReviewOptions()
 	}
 	ep.SetReviewMaterials(reqs)
 
