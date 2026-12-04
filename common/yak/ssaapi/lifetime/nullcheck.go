@@ -1,6 +1,8 @@
 package lifetime
 
 import (
+	"context"
+
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -22,37 +24,21 @@ func FindNullChecks(prog *ssa.Program) []ssa.Value {
 		seen[v.GetId()] = struct{}{}
 		out = append(out, v)
 	}
-	prog.EachFunction(func(fn *ssa.Function) {
-		if fn == nil {
-			return
+	for _, inst := range ssa.MatchInstructionByOpcodes(context.Background(), prog, ssa.SSAOpcodeIf) {
+		ifInst, ok := ssa.ToIfInstruction(resolveInstruction(inst))
+		if !ok || ifInst == nil {
+			continue
 		}
-		defer func() { _ = recover() }()
-		for _, bid := range fn.Blocks {
-			b, ok := fn.GetBasicBlockByID(bid)
-			if !ok || b == nil {
-				continue
-			}
-			for _, iid := range b.Insts {
-				inst, ok := b.GetInstructionById(iid)
-				if !ok || inst == nil {
-					continue
-				}
-				ifInst, ok := ssa.ToIfInstruction(resolveInstruction(inst))
-				if !ok || ifInst == nil {
-					continue
-				}
-				cond, ok := ifInst.GetValueById(ifInst.Cond)
-				if !ok || cond == nil {
-					continue
-				}
-				target, _ := resolveNullCheckTarget(cond)
-				if target == nil || target.GetId() <= 0 {
-					continue
-				}
-				add(cond)
-			}
+		cond, ok := ifInst.GetValueById(ifInst.Cond)
+		if !ok || cond == nil {
+			continue
 		}
-	})
+		target, _ := resolveNullCheckTarget(cond)
+		if target == nil || target.GetId() <= 0 {
+			continue
+		}
+		add(cond)
+	}
 	return out
 }
 

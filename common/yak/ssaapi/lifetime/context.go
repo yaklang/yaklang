@@ -15,17 +15,20 @@ type programState struct {
 	reg  *registry
 	prog *ssa.Program
 
-	indexOnce       sync.Once
-	byID            map[int64]*ssa.Function
-	byName          map[string][]*ssa.Function // exact name and basename keys
-	callsOnce       sync.Once
-	callersByCallee map[int64][]int64 // callee id -> caller function ids
+	indexOnce        sync.Once
+	byID             map[int64]*ssa.Function
+	byName           map[string][]*ssa.Function // exact name and basename keys
+	callsOnce        sync.Once
+	callersByCallee  map[int64][]int64 // callee id -> caller function ids
+	callBlocksByFunc map[int64][]int64 // caller function id -> call block ids
 
 	summaryOnce sync.Once
 	summaries   *calleeSummaries
 
-	sizeArgsOnce sync.Once
-	sizeArgs     map[int64]map[int]int64 // callee function -> param index -> unique constant
+	sizeArgsOnce  sync.Once
+	sizeArgs      map[int64]map[int]int64 // callee function -> param index -> unique constant
+	indexArgsOnce sync.Once
+	indexArgs     map[int64]map[int]int64 // callee function -> param index -> unique index constant
 
 	uafOnce     sync.Once
 	uafFindings []*Finding
@@ -104,6 +107,7 @@ func (st *programState) ensureCallers(prog *ssa.Program) {
 	st.callsOnce.Do(func() {
 		st.ensureIndex(prog)
 		st.callersByCallee = make(map[int64][]int64)
+		st.callBlocksByFunc = make(map[int64][]int64)
 		// Query call rows directly; do not materialize every function body just
 		// to discover the small subset of functions that contain calls.
 		for _, inst := range ssa.MatchInstructionByOpcodes(context.Background(), prog, ssa.SSAOpcodeCall) {
@@ -116,6 +120,9 @@ func (st *programState) ensureCallers(prog *ssa.Program) {
 				continue
 			}
 			fid := caller.GetId()
+			if block := call.GetBlock(); block != nil {
+				st.callBlocksByFunc[fid] = append(st.callBlocksByFunc[fid], block.GetId())
+			}
 			for _, callee := range resolveCalleeFuncIDs(call) {
 				st.callersByCallee[callee] = append(st.callersByCallee[callee], fid)
 			}
@@ -125,8 +132,7 @@ func (st *programState) ensureCallers(prog *ssa.Program) {
 
 // ensureSizeArgs resolves constant sizes passed to allocator wrappers. An
 // allocation inside a callee often records the callee's size parameter rather
-// than a literal. Scanning only callers of those callees keeps this pass out of
-// unrelated functions.
+// than a literal.
 func (st *programState) ensureSizeArgs(prog *ssa.Program) {
 	if st == nil || prog == nil {
 		return
@@ -142,114 +148,146 @@ func (st *programState) ensureSizeArgs(prog *ssa.Program) {
 			if obj == nil || obj.SizeValueID <= 0 {
 				continue
 			}
-			value := resolveInstructionValue(prog, obj.SizeValueID)
-			param, ok := value.(*ssa.Parameter)
-			if !ok || param == nil {
-				continue
-			}
-			fn := param.GetFunc()
-			if fn == nil || fn.GetId() <= 0 {
-				continue
-			}
-			index := -1
-			for i, id := range fn.Params {
-				if id == param.GetId() {
-					index = i
-					break
-				}
-			}
-			if index < 0 {
-				continue
-			}
-			if targets[fn.GetId()] == nil {
-				targets[fn.GetId()] = make(map[int]struct{})
-			}
-			targets[fn.GetId()][index] = struct{}{}
+			addConstParamTarget(prog, targets, obj.SizeValueID)
 		}
-		if len(targets) == 0 {
+		st.sizeArgs = st.collectConstArgs(prog, targets)
+	})
+}
+
+// ensureIndexArgs resolves constant array indices passed through function
+// parameters. It uses the same unique-argument rule as allocator sizes.
+func (st *programState) ensureIndexArgs(prog *ssa.Program) {
+	if st == nil || prog == nil {
+		return
+	}
+	st.indexArgsOnce.Do(func() {
+		st.indexArgs = make(map[int64]map[int]int64)
+		store := prog.MemFacts()
+		if store == nil {
 			return
 		}
-		st.ensureCallers(prog)
-		// Collect one constant per (callee, param). A call with an unknown or
-		// different argument makes that param unusable: a single capacity cannot
-		// describe all call sites.
-		seen := make(map[int64]map[int]map[int64]struct{})
-		for calleeID := range targets {
-			seen[calleeID] = make(map[int]map[int64]struct{})
-			for index := range targets[calleeID] {
-				seen[calleeID][index] = make(map[int64]struct{})
+		targets := make(map[int64]map[int]struct{})
+		for _, op := range store.OpsByKinds(ssadb.MemOpIndexAddr, ssadb.MemOpPtrOffset) {
+			if op == nil || op.AuxValueID <= 0 {
+				continue
 			}
+			addConstParamTarget(prog, targets, op.AuxValueID)
 		}
-		unknown := make(map[int64]map[int]bool)
-		for calleeID := range targets {
-			unknown[calleeID] = make(map[int]bool)
+		st.indexArgs = st.collectConstArgs(prog, targets)
+	})
+}
+
+func addConstParamTarget(prog *ssa.Program, targets map[int64]map[int]struct{}, valueID int64) {
+	value := resolveInstructionValue(prog, valueID)
+	param, ok := value.(*ssa.Parameter)
+	if !ok || param == nil {
+		return
+	}
+	fn := param.GetFunc()
+	if fn == nil || fn.GetId() <= 0 {
+		return
+	}
+	index := -1
+	for i, id := range fn.Params {
+		if id == param.GetId() {
+			index = i
+			break
 		}
-		visited := make(map[int64]struct{})
-		for calleeID := range targets {
-			for _, callerID := range st.callersByCallee[calleeID] {
-				if _, ok := visited[callerID]; ok {
+	}
+	if index < 0 {
+		return
+	}
+	if targets[fn.GetId()] == nil {
+		targets[fn.GetId()] = make(map[int]struct{})
+	}
+	targets[fn.GetId()][index] = struct{}{}
+}
+
+// collectConstArgs scans only callers of target callees. A parameter keeps a
+// constant only when every call passes the same constant and no unknown value.
+func (st *programState) collectConstArgs(prog *ssa.Program, targets map[int64]map[int]struct{}) map[int64]map[int]int64 {
+	result := make(map[int64]map[int]int64)
+	if len(targets) == 0 {
+		return result
+	}
+	st.ensureCallers(prog)
+	seen := make(map[int64]map[int]map[int64]struct{})
+	for calleeID := range targets {
+		seen[calleeID] = make(map[int]map[int64]struct{})
+		for index := range targets[calleeID] {
+			seen[calleeID][index] = make(map[int64]struct{})
+		}
+	}
+	unknown := make(map[int64]map[int]bool)
+	for calleeID := range targets {
+		unknown[calleeID] = make(map[int]bool)
+	}
+	visited := make(map[int64]struct{})
+	for calleeID := range targets {
+		for _, callerID := range st.callersByCallee[calleeID] {
+			if _, ok := visited[callerID]; ok {
+				continue
+			}
+			visited[callerID] = struct{}{}
+			fn := st.funcByID(callerID)
+			if fn == nil {
+				continue
+			}
+			for _, bid := range fn.Blocks {
+				block, ok := fn.GetBasicBlockByID(bid)
+				if !ok || block == nil {
 					continue
 				}
-				visited[callerID] = struct{}{}
-				fn := st.funcByID(callerID)
-				if fn == nil {
-					continue
-				}
-				for _, bid := range fn.Blocks {
-					block, ok := fn.GetBasicBlockByID(bid)
-					if !ok || block == nil {
+				for _, iid := range block.Insts {
+					inst, ok := block.GetInstructionById(iid)
+					if !ok || inst == nil {
 						continue
 					}
-					for _, iid := range block.Insts {
-						inst, ok := block.GetInstructionById(iid)
-						if !ok || inst == nil {
+					call, ok := ssa.ToCall(resolveInstruction(inst))
+					if !ok || call == nil {
+						continue
+					}
+					for _, calledID := range resolveCalleeFuncIDs(call) {
+						params := targets[calledID]
+						if len(params) == 0 {
 							continue
 						}
-						call, ok := ssa.ToCall(resolveInstruction(inst))
-						if !ok || call == nil {
-							continue
-						}
-						for _, calledID := range resolveCalleeFuncIDs(call) {
-							params := targets[calledID]
-							if len(params) == 0 {
+						for index := range params {
+							if index >= len(call.Args) {
+								unknown[calledID][index] = true
 								continue
 							}
-							for index := range params {
-								if index >= len(call.Args) {
-									unknown[calledID][index] = true
-									continue
-								}
-								arg, ok := call.GetValueById(call.Args[index])
-								if !ok || arg == nil {
-									unknown[calledID][index] = true
-									continue
-								}
-								if n, ok := ssa.EvalConstIntValue(arg); ok && n >= 0 {
-									seen[calledID][index][n] = struct{}{}
-								} else {
-									unknown[calledID][index] = true
-								}
+							arg, ok := call.GetValueById(call.Args[index])
+							if !ok || arg == nil {
+								unknown[calledID][index] = true
+								continue
+							}
+							if n, ok := ssa.EvalConstIntValue(arg); ok && n >= 0 {
+								seen[calledID][index][n] = struct{}{}
+							} else {
+								unknown[calledID][index] = true
 							}
 						}
 					}
 				}
 			}
 		}
-		for calleeID, params := range targets {
-			values := make(map[int]int64)
-			for index := range params {
-				if unknown[calleeID][index] || len(seen[calleeID][index]) != 1 {
-					continue
-				}
-				for n := range seen[calleeID][index] {
-					values[index] = n
-				}
+	}
+	for calleeID, params := range targets {
+		values := make(map[int]int64)
+		for index := range params {
+			if unknown[calleeID][index] || len(seen[calleeID][index]) != 1 {
+				continue
 			}
-			if len(values) > 0 {
-				st.sizeArgs[calleeID] = values
+			for n := range seen[calleeID][index] {
+				values[index] = n
 			}
 		}
-	})
+		if len(values) > 0 {
+			result[calleeID] = values
+		}
+	}
+	return result
 }
 
 // resolveSizeValue returns a constant size, following one function parameter
@@ -291,6 +329,69 @@ func (st *programState) resolveSizeValueDepth(prog *ssa.Program, id int64, depth
 		return n, ok
 	case *ssa.Call:
 		return st.resolveCallSize(prog, v, depth+1)
+	}
+	return 0, false
+}
+
+// resolveIndexValue follows a constant index through loads, phis, and unique
+// constant call arguments. It is deliberately narrower than a general range
+// analysis: only a single proven constant is accepted.
+func (st *programState) resolveIndexValue(prog *ssa.Program, id int64) (int64, bool) {
+	return st.resolveIndexValueDepth(prog, id, 0)
+}
+
+func (st *programState) resolveIndexValueDepth(prog *ssa.Program, id int64, depth int) (int64, bool) {
+	if depth > 4 {
+		return 0, false
+	}
+	value := resolveInstructionValue(prog, id)
+	if value == nil {
+		return 0, false
+	}
+	if n, ok := ssa.EvalConstIntValue(value); ok {
+		return n, true
+	}
+	switch v := value.(type) {
+	case *ssa.Parameter:
+		fn := v.GetFunc()
+		if fn == nil {
+			return 0, false
+		}
+		st.ensureIndexArgs(prog)
+		index := -1
+		for i, pid := range fn.Params {
+			if pid == v.GetId() {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return 0, false
+		}
+		n, ok := st.indexArgs[fn.GetId()][index]
+		return n, ok
+	case *ssa.Phi:
+		values := v.GetValues()
+		if len(values) == 0 {
+			return 0, false
+		}
+		var result int64
+		for i, edge := range values {
+			n, ok := st.resolveIndexValueDepth(prog, edge.GetId(), depth+1)
+			if !ok {
+				return 0, false
+			}
+			if i == 0 {
+				result = n
+			} else if n != result {
+				return 0, false
+			}
+		}
+		return result, true
+	case *ssa.UnOp:
+		if v.Op == ssa.OpLoad && v.Reaching > 0 {
+			return st.resolveIndexValueDepth(prog, v.Reaching, depth+1)
+		}
 	}
 	return 0, false
 }
@@ -381,7 +482,7 @@ func (st *programState) ensureSummaries(prog *ssa.Program) *calleeSummaries {
 	}
 	st.summaryOnce.Do(func() {
 		st.ensureIndex(prog)
-		st.summaries = buildCalleeSummaries(prog, st.reg)
+		st.summaries = buildCalleeSummaries(prog, st)
 	})
 	return st.summaries
 }

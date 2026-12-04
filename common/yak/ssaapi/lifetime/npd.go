@@ -141,22 +141,28 @@ func FindNPDUses(prog *ssa.Program) []*Finding {
 		}
 		// Null dereferences need a load or a deref fact. Drive the per-function
 		// worklist from those anchors instead of scanning every function.
-		seenFuncs := make(map[int64]struct{})
+		fs := make(map[int64]*ssa.Function)
+		anchors := make(map[int64]map[int64]struct{})
 		for _, op := range reg.store.OpsByKinds(ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref) {
 			if op == nil || op.FuncID <= 0 {
 				continue
 			}
-			if _, ok := seenFuncs[op.FuncID]; ok {
-				continue
-			}
-			seenFuncs[op.FuncID] = struct{}{}
 			fn := st.funcByID(op.FuncID)
 			if fn == nil {
 				continue
 			}
+			fs[op.FuncID] = fn
+			if anchors[op.FuncID] == nil {
+				anchors[op.FuncID] = make(map[int64]struct{})
+			}
+			if op.BlockID > 0 {
+				anchors[op.FuncID][op.BlockID] = struct{}{}
+			}
+		}
+		for fid, fn := range fs {
 			func() {
 				defer func() { _ = recover() }()
-				for _, f := range analyzeFunctionNPD(fn, reg) {
+				for _, f := range analyzeFunctionNPD(fn, reg, anchors[fid]) {
 					add(f)
 				}
 			}()
@@ -187,25 +193,18 @@ func FindNPDUsesRelated(prog *ssa.Program, seeds []ssa.Value) []*Finding {
 	return out
 }
 
-func analyzeFunctionNPD(fn *ssa.Function, reg *registry) []*Finding {
+func analyzeFunctionNPD(fn *ssa.Function, reg *registry, anchorBlocks map[int64]struct{}) []*Finding {
 	if fn == nil || len(fn.Blocks) == 0 {
 		return nil
 	}
 	allocs := discoverAllocs(fn, reg)
 
-	blocks := make([]*ssa.BasicBlock, 0, len(fn.Blocks))
-	blockIndex := make(map[int64]int)
-	for _, bid := range fn.Blocks {
-		b, ok := fn.GetBasicBlockByID(bid)
-		if !ok || b == nil {
-			continue
-		}
-		blockIndex[b.GetId()] = len(blocks)
-		blocks = append(blocks, b)
-	}
-	if len(blocks) == 0 {
+	view := buildCFGView(fn, anchorBlocks, false)
+	if view == nil {
 		return nil
 	}
+	blocks := view.blocks
+	blockIndex := view.index
 
 	inState := make([]*npdState, len(blocks))
 	outState := make([]*npdState, len(blocks))
@@ -214,9 +213,9 @@ func analyzeFunctionNPD(fn *ssa.Function, reg *registry) []*Finding {
 		outState[i] = newNPDState()
 	}
 
-	entryID := fn.EnterBlock
-	if entryID <= 0 && len(fn.Blocks) > 0 {
-		entryID = fn.Blocks[0]
+	entryID := int64(0)
+	if view.entry >= 0 && view.entry < len(blocks) {
+		entryID = blocks[view.entry].GetId()
 	}
 	// Params stay Unknown — do not assume they are null (conservative).
 

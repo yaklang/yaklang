@@ -199,25 +199,32 @@ func FindUAFUses(prog *ssa.Program) []*Finding {
 		// Use, free and double-free findings all need a memory access or a
 		// lifetime effect. Drive the per-function worklist from those facts.
 		seenFuncs := make(map[int64]struct{})
-		addFunction := func(fn *ssa.Function) {
+		anchorBlocks := make(map[int64]map[int64]struct{})
+		addAnchor := func(fid, blockID int64) {
+			if fid <= 0 || blockID <= 0 {
+				return
+			}
+			if anchorBlocks[fid] == nil {
+				anchorBlocks[fid] = make(map[int64]struct{})
+			}
+			anchorBlocks[fid][blockID] = struct{}{}
+		}
+		funcs := make(map[int64]*ssa.Function)
+		addFunction := func(fn *ssa.Function, blockID int64) {
 			if fn == nil || fn.GetId() <= 0 {
 				return
 			}
-			if _, ok := seenFuncs[fn.GetId()]; ok {
-				return
+			fid := fn.GetId()
+			seenFuncs[fid] = struct{}{}
+			funcs[fid] = fn
+			if blockID > 0 {
+				addAnchor(fid, blockID)
 			}
-			seenFuncs[fn.GetId()] = struct{}{}
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						// LazyInstruction.Self during DB-loaded programs may panic on
-						// closed save channels; skip that function rather than abort all.
-					}
-				}()
-				for _, f := range analyzeFunction(fn, reg, sum.freeParams, sum.freeDerefParams, sum.derefParams) {
-					add(f)
-				}
-			}()
+			// Calls in an anchored function can consume a freed pointer even when
+			// the call itself has no memory fact row.
+			for _, callBlockID := range st.callBlocksByFunc[fid] {
+				addAnchor(fid, callBlockID)
+			}
 		}
 		for _, op := range reg.store.OpsByKinds(
 			ssadb.MemOpFree, ssadb.MemOpRealloc, ssadb.MemOpMove, ssadb.MemOpDeref,
@@ -226,20 +233,43 @@ func FindUAFUses(prog *ssa.Program) []*Finding {
 			if op == nil || op.FuncID <= 0 {
 				continue
 			}
-			addFunction(st.funcByID(op.FuncID))
+			addFunction(st.funcByID(op.FuncID), op.BlockID)
 		}
 		// A caller that only invokes a free wrapper has no free or deref fact of
-		// its own. Add callers of summarized free functions so double-free still
-		// reaches the call site.
-		for cid := range sum.freeParams {
-			for _, callerID := range st.callersByCallee[cid] {
-				addFunction(st.funcByID(callerID))
+		// its own. Add the call blocks of summarized free functions so
+		// double-free still reaches the call site.
+		addCallers := func(summary map[int64]map[int]struct{}) {
+			for cid := range summary {
+				for _, callerID := range st.callersByCallee[cid] {
+					fn := st.funcByID(callerID)
+					if fn == nil {
+						continue
+					}
+					blocks := st.callBlocksByFunc[callerID]
+					if len(blocks) == 0 {
+						addFunction(fn, 0)
+						continue
+					}
+					for _, blockID := range blocks {
+						addFunction(fn, blockID)
+					}
+				}
 			}
 		}
-		for cid := range sum.freeDerefParams {
-			for _, callerID := range st.callersByCallee[cid] {
-				addFunction(st.funcByID(callerID))
-			}
+		addCallers(sum.freeParams)
+		addCallers(sum.freeDerefParams)
+		for fid, fn := range funcs {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						// LazyInstruction.Self during DB-loaded programs may panic on
+						// closed save channels; skip that function rather than abort all.
+					}
+				}()
+				for _, f := range analyzeFunction(fn, reg, sum.freeParams, sum.freeDerefParams, sum.derefParams, anchorBlocks[fid]) {
+					add(f)
+				}
+			}()
 		}
 		st.uafFindings = findings
 	})
@@ -318,26 +348,19 @@ func entryStateFor(fn *ssa.Function) *pathState {
 	return st
 }
 
-func analyzeFunction(fn *ssa.Function, reg *registry, freeParams, freeDerefParams, derefParams map[int64]map[int]struct{}) []*Finding {
+func analyzeFunction(fn *ssa.Function, reg *registry, freeParams, freeDerefParams, derefParams map[int64]map[int]struct{}, anchorBlocks map[int64]struct{}) []*Finding {
 	if fn == nil || len(fn.Blocks) == 0 {
 		return nil
 	}
 	allocs := discoverAllocs(fn, reg)
 	entrySeed := entryStateFor(fn)
 
-	blocks := make([]*ssa.BasicBlock, 0, len(fn.Blocks))
-	blockIndex := make(map[int64]int)
-	for _, bid := range fn.Blocks {
-		b, ok := fn.GetBasicBlockByID(bid)
-		if !ok || b == nil {
-			continue
-		}
-		blockIndex[b.GetId()] = len(blocks)
-		blocks = append(blocks, b)
-	}
-	if len(blocks) == 0 {
+	view := buildCFGView(fn, anchorBlocks, false)
+	if view == nil {
 		return nil
 	}
+	blocks := view.blocks
+	blockIndex := view.index
 
 	inState := make([]*pathState, len(blocks))
 	outState := make([]*pathState, len(blocks))
@@ -346,14 +369,14 @@ func analyzeFunction(fn *ssa.Function, reg *registry, freeParams, freeDerefParam
 		outState[i] = newPathState()
 	}
 
-	entryID := fn.EnterBlock
-	if entryID <= 0 && len(fn.Blocks) > 0 {
-		entryID = fn.Blocks[0]
+	entryID := int64(0)
+	if view.entry >= 0 && view.entry < len(blocks) {
+		entryID = blocks[view.entry].GetId()
 	}
 
 	// True worklist: process a block when enqueued; re-enqueue successors only
-	// when that block's OUT changes. Seed with all blocks so unreachable /
-	// odd CFG regions still get one pass (matches prior full-iteration semantics).
+	// when that block's OUT changes. The view contains only blocks that can
+	// reach an anchored memory operation, plus their predecessor closure.
 	work := make([]int, 0, len(blocks))
 	inWork := make([]bool, len(blocks))
 	enqueue := func(i int) {
