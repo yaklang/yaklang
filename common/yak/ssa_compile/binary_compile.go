@@ -3,6 +3,7 @@ package ssa_compile
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -137,28 +138,28 @@ func prepareJavaArchive(ctx context.Context, path string) (*preparedJavaArchive,
 	if err != nil {
 		return nil, utils.Wrapf(err, "create Java decompile directory")
 	}
-	written, excluded, failures, err := materializeJavaSources(ctx, expanded, dir)
-	coverage := newArchiveCoverage(path, written, excluded, failures)
+	stats, err := materializeJavaSources(ctx, expanded, jarFS, dir)
+	coverage := newArchiveCoverage(path, stats)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, utils.Wrapf(err, "decompile Java archive %s", path)
 	}
-	if written == 0 {
+	if stats.Written == 0 {
 		_ = os.RemoveAll(dir)
 		return nil, utils.Errorf(
 			"Java archive %s produced no Java source (failed: %d, excluded: %d, reasons: %s)",
-			path, len(failures), excluded, summarizeFailures(failures),
+			path, len(stats.Failures), stats.Excluded, summarizeFailures(stats.Reasons()),
 		)
 	}
 	// A partial archive still scans its successful members; the counts and the
 	// reasons travel with the prepared tree so the scan record can say so.
 	if coverage.Partial {
 		log.Warnf(
-			"[binary-kind] decompiled Java archive %s partially: scanned=%d excluded=%d failed=%d reasons=%s",
-			path, written, excluded, len(failures), summarizeFailures(failures),
+			"[binary-kind] decompiled Java archive %s partially: scanned=%d degraded=%d excluded=%d failed=%d reasons=%s",
+			path, stats.Written, stats.Degraded, stats.Excluded, len(stats.Failures), summarizeFailures(stats.Reasons()),
 		)
 	} else {
-		log.Infof("[binary-kind] decompiled Java archive %s: java=%d excluded=%d dir=%s", path, written, excluded, dir)
+		log.Infof("[binary-kind] decompiled Java archive %s: java=%d excluded=%d dir=%s", path, stats.Written, stats.Excluded, dir)
 	}
 	return &preparedJavaArchive{
 		Dir:      dir,
@@ -171,13 +172,44 @@ func prepareJavaArchive(ctx context.Context, path string) (*preparedJavaArchive,
 	}, nil
 }
 
+// classOutcomeReader is the typed class-entry boundary of an archive. The
+// plain filesystem read returns only Source, so a fallback comment would look
+// like a successful decompile; keeping the outcome preserves the status and
+// diagnostics the coverage record needs.
+type classOutcomeReader interface {
+	ReadClassOutcome(name string) (javaclassparser.ClassDecompileOutcome, error)
+}
+
+// javaMaterializeResult counts what the archive materializer produced.
+//
+// Written members have real Java source and are scanned, including members
+// whose source is degraded (Partial status). Failures produced no source at
+// all, so they are not scanned. Excluded members were skipped on purpose and
+// do not make the archive partial; degraded members do.
+type javaMaterializeResult struct {
+	Written  int
+	Degraded int
+	Excluded int
+	Failures []string
+	Warnings []string
+}
+
+// Reasons returns every reason the archive is not a clean full scan.
+func (r javaMaterializeResult) Reasons() []string {
+	reasons := make([]string, 0, len(r.Failures)+len(r.Warnings))
+	reasons = append(reasons, r.Failures...)
+	reasons = append(reasons, r.Warnings...)
+	return reasons
+}
+
 // materializeJavaSources writes every decompiled class as a .java file. It
-// returns how many files were written, how many members were intentionally
-// excluded (module descriptors), and the unexpected failures with their
-// reasons. A failed member does not stop the others: the successful classes are
-// still written and the reasons are reported as partial coverage.
-func materializeJavaSources(ctx context.Context, fsys fi.FileSystem, dir string) (written, excluded int, failures []string, err error) {
-	err = filesys.Recursive(".",
+// returns how many files were written, how many were degraded, how many members
+// were intentionally excluded (module descriptors), and the unexpected failures
+// with their reasons. A failed member does not stop the others: the successful
+// classes are still written and the reasons are reported as partial coverage.
+func materializeJavaSources(ctx context.Context, fsys fi.FileSystem, outcomes classOutcomeReader, dir string) (javaMaterializeResult, error) {
+	var result javaMaterializeResult
+	err := filesys.Recursive(".",
 		filesys.WithFileSystem(fsys),
 		filesys.WithContext(ctx),
 		filesys.WithFileStat(func(name string, info os.FileInfo) error {
@@ -188,51 +220,134 @@ func materializeJavaSources(ctx context.Context, fsys fi.FileSystem, dir string)
 				return nil
 			}
 			if isJavaModuleDescriptor(name) {
-				excluded++
+				result.Excluded++
 				return nil
 			}
-			source, readErr := fsys.ReadFile(name)
+			outcome, memberName, readErr := readJavaMember(fsys, outcomes, name)
 			if readErr != nil {
-				failures = append(failures, name+": "+readErr.Error())
+				result.Failures = append(result.Failures, memberName+": "+readErr.Error())
 				return nil
 			}
+			switch outcome.Status {
+			case javaclassparser.ClassDecompileFallback:
+				// A fallback is a diagnostic comment, not a class body. Writing
+				// it would make the Java frontend count an empty member as a
+				// successful scan.
+				result.Failures = append(result.Failures, fallbackReason(memberName, outcome))
+				return nil
+			case javaclassparser.ClassDecompilePartial:
+				// The source is usable but some members are stubs. It is
+				// scanned, and the archive must still be reported as partial.
+				result.Degraded++
+				result.Warnings = append(result.Warnings, degradedReason(memberName, outcome))
+			}
+			source := outcome.Source
 			if len(bytes.TrimSpace(source)) == 0 {
-				failures = append(failures, name+": decompiled to empty source")
+				result.Failures = append(result.Failures, memberName+": decompiled to empty source")
 				return nil
 			}
-			rel := strings.TrimSuffix(name, filepath.Ext(name)) + ".java"
+			rel := strings.TrimSuffix(memberName, filepath.Ext(memberName)) + ".java"
 			target, pathErr := safeJoin(dir, rel)
 			if pathErr != nil {
-				failures = append(failures, name+": "+pathErr.Error())
+				result.Failures = append(result.Failures, memberName+": "+pathErr.Error())
 				return nil
 			}
 			if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
-				failures = append(failures, name+": "+mkErr.Error())
+				result.Failures = append(result.Failures, memberName+": "+mkErr.Error())
 				return nil
 			}
 			if wErr := os.WriteFile(target, source, 0o644); wErr != nil {
-				failures = append(failures, name+": "+wErr.Error())
+				result.Failures = append(result.Failures, memberName+": "+wErr.Error())
 				return nil
 			}
-			written++
+			result.Written++
 			return nil
 		}))
-	return written, excluded, failures, err
+	return result, err
+}
+
+// readJavaMember reads one member through the typed outcome when the archive
+// exposes it. The walk sees virtual .java names. A real .java member wins, as
+// it does in the unified archive filesystem; otherwise the virtual name maps
+// back to the .class entry the decompiler owns. The returned name is the
+// archive member the outcome belongs to, which is what coverage reasons should
+// mention.
+func readJavaMember(fsys fi.FileSystem, outcomes classOutcomeReader, name string) (javaclassparser.ClassDecompileOutcome, string, error) {
+	if outcomes != nil {
+		candidates := []string{name}
+		if strings.EqualFold(filepath.Ext(name), ".java") {
+			candidates = []string{name, strings.TrimSuffix(name, filepath.Ext(name)) + ".class"}
+		}
+		for _, candidate := range candidates {
+			outcome, err := outcomes.ReadClassOutcome(candidate)
+			if err == nil {
+				return outcome, candidate, nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return javaclassparser.ClassDecompileOutcome{}, candidate, err
+			}
+		}
+	}
+	source, err := fsys.ReadFile(name)
+	if err != nil {
+		return javaclassparser.ClassDecompileOutcome{}, name, err
+	}
+	return javaclassparser.ClassDecompileOutcome{Source: source, Status: javaclassparser.ClassDecompileComplete}, name, nil
+}
+
+// fallbackReason names the member and the diagnostics that made the decompiler
+// return a non-scannable comment.
+func fallbackReason(name string, outcome javaclassparser.ClassDecompileOutcome) string {
+	detail := diagnosticSummary(outcome)
+	if detail == "" {
+		detail = "decompiler returned a fallback comment"
+	}
+	return name + ": " + detail
+}
+
+// degradedReason explains why a written member is partial without counting it
+// as a failure.
+func degradedReason(name string, outcome javaclassparser.ClassDecompileOutcome) string {
+	detail := diagnosticSummary(outcome)
+	if detail == "" {
+		if len(outcome.StubMethods) > 0 {
+			detail = fmt.Sprintf("%d stub methods", len(outcome.StubMethods))
+		} else {
+			detail = "partial decompile"
+		}
+	}
+	return name + ": decompiled partially: " + detail
+}
+
+func diagnosticSummary(outcome javaclassparser.ClassDecompileOutcome) string {
+	parts := make([]string, 0, len(outcome.Diagnostics))
+	for _, diagnostic := range outcome.Diagnostics {
+		switch {
+		case diagnostic.Code == "":
+			parts = append(parts, diagnostic.Message)
+		case strings.HasPrefix(diagnostic.Message, diagnostic.Code+":"):
+			// Some diagnostics already carry their code in the message.
+			parts = append(parts, diagnostic.Message)
+		default:
+			parts = append(parts, diagnostic.Code+": "+diagnostic.Message)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // newArchiveCoverage builds the structured record for one archive. Excluded
 // members are intentional (module descriptors); failed members are unexpected
-// read or decompile errors. A failed member makes the record Partial while the
-// successful classes stay in the program.
-func newArchiveCoverage(path string, written, excluded int, failures []string) ssaapi.BinaryCoverage {
+// read or decompile errors. A failed or degraded member makes the record
+// Partial while the successful classes stay in the program.
+func newArchiveCoverage(path string, stats javaMaterializeResult) ssaapi.BinaryCoverage {
 	return ssaapi.BinaryCoverage{
 		Input:    path,
 		Language: string(ssaconfig.JAVA),
-		Scanned:  written,
-		Excluded: excluded,
-		Failed:   len(failures),
-		Reasons:  failures,
-		Partial:  len(failures) > 0,
+		Scanned:  stats.Written,
+		Excluded: stats.Excluded,
+		Failed:   len(stats.Failures),
+		Reasons:  stats.Reasons(),
+		Partial:  len(stats.Failures) > 0 || stats.Degraded > 0,
 	}
 }
 
