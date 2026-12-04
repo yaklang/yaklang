@@ -11,12 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/yak/yaklib"
-	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
-	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"google.golang.org/protobuf/proto"
 )
 
 // 429 处理设计
@@ -273,100 +268,9 @@ func (c *Config) handle429RateLimitContext(ctx context.Context, rsp *AIResponse)
 		kindLabel = "generic"
 	}
 
-	// 额度耗尽时先尝试换成用户自己的 Key。换成了就立刻用新 Key 重试，先不提示 429。
-	// 没换成，或者这次请求本来就不是额度耗尽，仍走原来的通知和等待。
-	if notifyType == notify429TypeQuotaExceeded && c.replaceFreeUserAPIKey(ctx) {
-		if ctx.Err() != nil {
-			return true, false, true
-		}
-		if rsp != nil {
-			rsp.retryWithRefreshedAPIKey = true
-		}
-		return true, true, false
-	}
 	c.emit429Notify(notifyType, msg, waitDuration, source, kindLabel)
 	done := c.wait429(ctx, waitDuration)
 	return true, shouldRetry, done
-}
-
-const onlineLoginTokenKey = "token-online"
-
-// loadOnlineLoginToken 读取登录时 SetKey 写入 profile 库的 token。
-var loadOnlineLoginToken = func() string {
-	return strings.TrimSpace(yakit.Get(onlineLoginTokenKey))
-}
-
-// replaceFreeUserAPIKey 在额度耗尽时用已保存的登录 token 调用 GetAIApiKeyByOnline，
-// 只替换仍为内置 free-user 的配置。同一配置只查询一次。
-// 返回 true 表示配置里的 Key 已经换成新值，调用方可以立刻重试。
-// 或其他错误都返回 false，调用方保持原来的流程。
-func (c *Config) replaceFreeUserAPIKey(ctx context.Context) (replaced bool) {
-	defer func() { _ = recover() }()
-	if c == nil || (ctx != nil && ctx.Err() != nil) {
-		return false
-	}
-	token := loadOnlineLoginToken()
-	if token == "" {
-		return false
-	}
-	c.freeUserKeyFallbackOnce.Do(func() {
-		defer func() { _ = recover() }()
-		queryCtx := ctx
-		if queryCtx == nil {
-			queryCtx = context.Background()
-		}
-		queryCtx, cancel := context.WithTimeout(queryCtx, 10*time.Second)
-		defer cancel()
-		replace := c.freeUserKeyFallback
-		if replace == nil {
-			replace = replaceBuiltinFreeUserAPIKeyFromToken
-		}
-		apiKey, err := replace(queryCtx, token)
-		if err != nil {
-			log.Debugf("builtin free-user api key replacement skipped: %v", err)
-			return
-		}
-		apiKey = strings.TrimSpace(apiKey)
-		if apiKey == "" {
-			return
-		}
-		c.syncPrimaryModelAPIKey(apiKey)
-		replaced = true
-	})
-	return replaced
-}
-
-func (c *Config) syncPrimaryModelAPIKey(apiKey string) {
-	if c == nil || strings.TrimSpace(apiKey) == "" || c.primaryModelContextConfig == nil {
-		return
-	}
-	if !yakit.IsBuiltinFreeUserModel(c.primaryModelContextConfig) {
-		return
-	}
-	cloned := proto.Clone(c.primaryModelContextConfig).(*ypb.AIModelConfig)
-	cloned.Provider.APIKey = apiKey
-	c.primaryModelContextConfig = cloned
-}
-
-func replaceBuiltinFreeUserAPIKeyFromToken(ctx context.Context, token string) (string, error) {
-	db := consts.GetGormProfileDatabase()
-	needsReplacement, err := yakit.HasBuiltinFreeUserAPIKey(db)
-	if err != nil || !needsReplacement {
-		return "", err
-	}
-	apiKey, err := yaklib.NewOnlineClient(consts.GetOnlineBaseUrl()).GetAIApiKeyByOnline(ctx, token)
-	if err != nil {
-		return "", err
-	}
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return "", nil
-	}
-	changed, err := yakit.ReplaceBuiltinFreeUserAPIKey(db, apiKey)
-	if err != nil || !changed {
-		return "", err
-	}
-	return apiKey, nil
 }
 
 // extract429Message 从 429 响应体提取用户可见的错误信息。

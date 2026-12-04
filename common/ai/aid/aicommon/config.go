@@ -173,15 +173,10 @@ type Config struct {
 	// session id
 	PersistentSessionId string
 	// SessionSource is persisted to ai_sessions_v1.source (e.g. ide, cli).
-	SessionSource           string
-	freeUserKeyFallbackOnce sync.Once
-	// freeUserKeyFallback 返回替换后的 API Key。空字符串表示没有替换。
-	freeUserKeyFallback func(context.Context, string) (string, error)
-	// freeUserKeyRetryCallback 仅供测试替换“用新 Key 重建回调”。
-	freeUserKeyRetryCallback func(consts.ModelTier) AICallbackType
-	SessionTitle             string
-	SessionPromptState       *SessionPromptState
-	ImageInput               *ypb.AIImageInputConfig
+	SessionSource      string
+	SessionTitle       string
+	SessionPromptState *SessionPromptState
+	ImageInput         *ypb.AIImageInputConfig
 
 	// memory triage id
 	MemoryTriageId string

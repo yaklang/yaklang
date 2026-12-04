@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 )
 
@@ -216,7 +215,6 @@ func TestHandle429_Generic429_WaitsWhenContextAlive(t *testing.T) {
 	defer cancel()
 
 	cfg := newTestConfigForHandle429(ctx)
-	cfg.freeUserKeyFallback = func(context.Context, string) (string, error) { return "", nil }
 	var waits []time.Duration
 	require.NoError(t, WithAIRetryWaitFunc(func(ctx context.Context, delay time.Duration) error {
 		waits = append(waits, delay)
@@ -423,39 +421,4 @@ func TestHandle429_NotifyNodeIdIsEnglishEnum(t *testing.T) {
 		require.Equal(t, "额度耗尽", i18n.Zh)
 		require.Equal(t, "Quota Exceeded", i18n.En)
 	})
-}
-
-func TestWrapper_ReplacedFreeUserKeyRetriesWithoutNotify(t *testing.T) {
-	originalToken := loadOnlineLoginToken
-	t.Cleanup(func() { loadOnlineLoginToken = originalToken })
-	loadOnlineLoginToken = func() string { return "login-token" }
-
-	cfg, snapshot := newTestConfigForHandle429WithEvents(context.Background())
-	cfg.KeyValueConfig = NewKeyValueConfig()
-	cfg.freeUserKeyFallback = func(context.Context, string) (string, error) {
-		return "paid-key", nil
-	}
-	var keys []string
-	first := AICallbackType(func(AICallerConfigIf, *AIRequest) (*AIResponse, error) {
-		keys = append(keys, "old")
-		return make429ResponseWithBody(nil, `{"error":{"message":"token exhausted"}}`), nil
-	})
-	cfg.freeUserKeyRetryCallback = func(consts.ModelTier) AICallbackType {
-		return func(AICallerConfigIf, *AIRequest) (*AIResponse, error) {
-			keys = append(keys, "new")
-			rsp := make200Response()
-			rsp.Close()
-			return rsp, nil
-		}
-	}
-
-	rsp, err := cfg.wrapper(first, consts.TierIntelligent)(cfg, NewAIRequest("hello", WithAIRequest_DetachCheckpoint()))
-	require.NoError(t, err)
-	require.NotNil(t, rsp)
-	require.Equal(t, []string{"old", "new"}, keys)
-	require.Equal(t, 200, rsp.GetHTTPStatusCode())
-	cfg.Emitter.WaitForStream()
-	for _, event := range snapshot() {
-		require.NotEqual(t, schema.EVENT_TYPE_NOTIFY, event.Type)
-	}
 }

@@ -171,13 +171,6 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 				rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
 				if is429, shouldRetry, done := c.handle429RateLimitContext(requestCtx, rsp); is429 {
 					err = ensure429CallbackError(rsp, err)
-					if next, refresh := c.retryWithReplacedFreeUserKey(rsp, tier, i); refresh {
-						i = next
-						if done {
-							return nil, requestCtx.Err()
-						}
-						continue
-					}
 					if done {
 						return nil, requestCtx.Err()
 					}
@@ -267,13 +260,6 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 			rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
 			if is429, shouldRetry, done := c.handle429RateLimitContext(requestCtx, rsp); is429 {
 				err = ensure429CallbackError(rsp, err)
-				if next, refresh := c.retryWithReplacedFreeUserKey(rsp, tier, i); refresh {
-					i = next
-					if done {
-						return nil, requestCtx.Err()
-					}
-					continue
-				}
 				if done {
 					return nil, requestCtx.Err()
 				}
@@ -465,38 +451,6 @@ func waitOrigAIResponseCallback(c *Config, origRsp *AIResponse) bool {
 		return true
 	}
 	return waitOrigAIResponseCallbackContext(c.Ctx, origRsp)
-}
-
-// retryWithReplacedFreeUserKey 在内置 free-user 已换成新 Key 时，让本次请求改走新回调。
-// 没有替换成功时返回 false，调用方继续原来的 429 处理。
-func (c *Config) retryWithReplacedFreeUserKey(rsp *AIResponse, tier consts.ModelTier, current AICallbackType) (AICallbackType, bool) {
-	if c == nil || rsp == nil || !rsp.retryWithRefreshedAPIKey {
-		return current, false
-	}
-	if next := c.callbackAfterFreeUserKeyReplace(tier); next != nil {
-		return next, true
-	}
-	return current, true
-}
-
-func (c *Config) callbackAfterFreeUserKeyReplace(tier consts.ModelTier) AICallbackType {
-	if c == nil {
-		return nil
-	}
-	if c.freeUserKeyRetryCallback != nil {
-		return c.freeUserKeyRetryCallback(tier)
-	}
-	config, err := resolveTierModelConfig(tier, c.IsSingleAIModelMode())
-	if err != nil {
-		log.Debugf("refresh tier callback after free-user key replacement skipped: %v", err)
-		return nil
-	}
-	callback, err := CreateCallbackFromConfigWithExtraOpts(config, extractUserUsageCallbackOpts(c)...)
-	if err != nil {
-		log.Debugf("refresh tier callback after free-user key replacement skipped: %v", err)
-		return nil
-	}
-	return callback
 }
 
 func waitOrigAIResponseCallbackContext(ctx context.Context, origRsp *AIResponse) bool {
