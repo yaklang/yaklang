@@ -222,6 +222,10 @@ type TimelinePromptOptions struct {
 	// PromoteUserInput is opt-in for main context construction. Helper and
 	// parameter prompts retain typed user records in their ordinary history.
 	PromoteUserInput bool
+	// ImageMarkers emits position-preserving image placeholders for the main
+	// loop. The projection layer expands them into image content parts; helper
+	// prompts and dumps keep the marker-free rendering.
+	ImageMarkers bool
 	// UserInputOnly supplies exact user context, skill guidance and session evidence to
 	// lightweight loops; ordinary execution history uses a separate recent window.
 	UserInputOnly bool
@@ -292,10 +296,7 @@ func (timeline *Timeline) renderTimelinePromptLocked(options TimelinePromptOptio
 	if limited {
 		rawBlocks = capOpenTimelineBlocks(rawBlocks, through)
 	}
-	promptBlocks := projectTimelineRenderableBlocksForPrompt(rawBlocks)
-	if options.IncludeLatestModelReplay {
-		promptBlocks = projectTimelineRenderableBlocksForPromptWithLatestModelReplay(rawBlocks)
-	}
+	promptBlocks := projectTimelineRenderableBlocksForPromptWithOptions(rawBlocks, options.IncludeLatestModelReplay, options.ImageMarkers)
 	if options.ExcludeToolCache {
 		visible := make(TimelineRenderableBlocks, 0, len(promptBlocks))
 		for _, block := range promptBlocks {

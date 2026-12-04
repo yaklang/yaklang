@@ -18,6 +18,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/ytoken"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 type Timeline struct {
@@ -474,12 +475,72 @@ func (m *Timeline) pushTimelineItem(ts int64, id int64, item *TimelineItem, noti
 	m.OrderInsertTs(ts, item)
 
 	m.emitTimelineItemAsync(item)
+	m.emitTimelineImagesAsync(item)
 	m.collectItemInputCallbackLocked(notifications, item)
 }
 
 func (m *Timeline) emitTimelineItemAsync(item *TimelineItem) {
 	if m.config != nil {
 		emitTimelineItemAsync(m.config.GetEmitter(), item)
+	}
+}
+
+// emitTimelineImagesAsync is the UI-facing image event. It fires once, when an
+// image-bearing item enters Timeline, and never during prompt preparation or a
+// model call. Reusing the same image in later requests therefore does not emit
+// duplicate image cards.
+func (m *Timeline) emitTimelineImagesAsync(item *TimelineItem) {
+	if m == nil || m.config == nil || item == nil {
+		return
+	}
+	emitter := m.config.GetEmitter()
+	if emitter == nil {
+		return
+	}
+	payload := timelineImageEventPayload(item)
+	if payload == nil {
+		return
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Warnf("Timeline image async emit panic recovered: %v", r)
+			}
+		}()
+		_, _ = emitter.EmitJSON(schema.EVENT_TYPE_STRUCTURED, "image_context", payload)
+	}()
+}
+
+func timelineImageEventPayload(item *TimelineItem) map[string]any {
+	refs := timelineItemImages(item)
+	if len(refs) == 0 {
+		return nil
+	}
+	images := make([]map[string]any, 0, len(refs))
+	for _, ref := range refs {
+		if ref.Image == nil || ref.Image.ID == "" {
+			continue
+		}
+		images = append(images, map[string]any{
+			"image_id":           ref.Image.ID,
+			"mime_type":          ref.Image.MIMEType,
+			"width":              ref.Image.Width,
+			"height":             ref.Image.Height,
+			"size_bytes":         ref.Image.SizeBytes,
+			"sha256":             ref.Image.SHA256,
+			"path":               ref.Image.Path,
+			"source":             ref.Image.Source,
+			"failed_tool_result": ref.FailedToolResult,
+		})
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	return map[string]any{
+		"state":            "attached",
+		"timeline_item_id": item.GetID(),
+		"history_id":       item.historyID,
+		"images":           images,
 	}
 }
 

@@ -283,6 +283,11 @@ type ChatBaseContext struct {
 	// CorrelationID comes from the pre-send hijack hook. ChatBase copies it
 	// to ChatUsage.MirrorCorrelationID before invoking the usage callback.
 	CorrelationID string
+
+	// SkipImageMerge means the hijack hook already placed image content parts
+	// inside RawMessages. ChatBase must not append gateway ImageUrls again.
+	// Videos are never placed by the projection hook, so this is image-only.
+	SkipImageMerge bool
 }
 
 type ChatBaseOption func(c *ChatBaseContext)
@@ -550,6 +555,9 @@ func ChatBase(url string, model string, msg string, chatOpts ...ChatBaseOption) 
 		hookInput = serializeRawMessagesForHook(ctx.RawMessages)
 	}
 	hijackResult := dispatchChatBaseHijackHooks(model, hookInput)
+	if hijackResult != nil {
+		ctx.SkipImageMerge = len(ctx.RawMessages) == 0 && hijackResult.ImagesPlaced && len(ctx.VideoUrls) == 0
+	}
 	if len(ctx.RawMessages) == 0 && hijackResult != nil && hijackResult.IsHijacked && len(hijackResult.Messages) > 0 {
 		ctx.RawMessages = hijackResult.Messages
 		if len(hijackResult.Tools) > 0 {
@@ -822,11 +830,11 @@ func chatBaseChatCompletions(url string, model string, msg string, ctx *ChatBase
 	// 关键词: chatBaseChatCompletions RawMessages 分支, messages 完整透传
 	if len(ctx.RawMessages) > 0 {
 		msgs = append(msgs, ctx.RawMessages...)
-		if len(ctx.ImageUrls) > 0 || len(ctx.VideoUrls) > 0 {
+		if (len(ctx.ImageUrls) > 0 || len(ctx.VideoUrls) > 0) && !ctx.SkipImageMerge {
 			msgs, hasVideos, hasImages = mergeRawMessagesWithGatewayMedia(msgs, msg, ctx)
 		} else {
-			hasImages = false
-			hasVideos = false
+			hasImages = len(ctx.ImageUrls) > 0
+			hasVideos = len(ctx.VideoUrls) > 0
 		}
 	} else if !hasImages && !hasVideos {
 		msgs = append(msgs, NewUserChatDetail(msg))
@@ -903,7 +911,7 @@ func chatBaseResponses(url string, model string, msg string, ctx *ChatBaseContex
 	var input any
 	if len(ctx.RawMessages) > 0 {
 		rmsgs := append([]ChatDetail(nil), ctx.RawMessages...)
-		if len(ctx.ImageUrls) > 0 || len(ctx.VideoUrls) > 0 {
+		if (len(ctx.ImageUrls) > 0 || len(ctx.VideoUrls) > 0) && !ctx.SkipImageMerge {
 			rmsgs, _, _ = mergeRawMessagesWithGatewayMedia(rmsgs, msg, ctx)
 		}
 		input = convertChatDetailsToResponsesInput(rmsgs)
@@ -1052,6 +1060,16 @@ func responsesTextType(role string) string {
 	return "input_text"
 }
 
+func chatContentMediaURL(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	if m := utils.InterfaceToGeneralMap(v); m != nil {
+		return utils.MapGetString(m, "url")
+	}
+	return ""
+}
+
 func buildResponsesMessageItem(role string, m ChatDetail) map[string]any {
 	textType := responsesTextType(role)
 	var content []map[string]any
@@ -1073,9 +1091,10 @@ func buildResponsesMessageItem(role string, m ChatDetail) map[string]any {
 					"text": c.Text,
 				})
 			case "image_url":
+				url := chatContentMediaURL(c.ImageUrl)
 				content = append(content, map[string]any{
 					"type":      "input_image",
-					"image_url": c.ImageUrl,
+					"image_url": url,
 				})
 			case "video_url":
 				content = append(content, map[string]any{
