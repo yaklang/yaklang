@@ -36,7 +36,9 @@ type LanguageBuilder struct {
 // members that produced scannable source, including degraded ones. Failed
 // counts members that produced none, such as a class file version the
 // decompiler rejects and replaces with a comment. Excluded counts intentional
-// skips. Partial is true when any member failed or was degraded.
+// skips. Partial is true when any member failed or was degraded. An input that
+// yields no scannable source still returns a record with Scanned 0, so a batch
+// scan can name every input it attempted.
 type BinaryCoverage struct {
 	Input    string   `json:"input"`
 	Language string   `json:"language"`

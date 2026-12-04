@@ -183,6 +183,7 @@ IRify格式有两种类型：
 `excluded` 与 `failed` 分开计数：主动排除项不是转换失败。
 反编译只返回 fallback 注释的成员不计入 `scanned`，而是计入 `failed` 并在 `reasons` 说明。
 降级（partial）源码仍计入 `scanned` 并参与扫描，但会让 `partial` 为 true，原因同样写入 `reasons`。
+零源码的输入仍产生一条记录（`scanned=0`、`partial=true`）；批量扫描中它不会因编译错误而从报告消失。
 字段也写入 `irify_report_schema.json`。
 
 SARIF 报告将同一数组放在 `runs[].properties.binary_coverage`。读取制品的下游无需解析日志即可判断完整或部分扫描。
