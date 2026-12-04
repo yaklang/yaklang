@@ -12,6 +12,10 @@ on:
         description: 'Also run the native Yak algorithm and tool tests (ssa2llvm_yak_e2e)'
         type: boolean
         default: false
+      checkout_ref:
+        description: 'Ref to test; leave empty for the dispatched branch, set main for a base comparison'
+        type: string
+        default: ''
 
 jobs:
   test:
@@ -32,7 +36,9 @@ jobs:
     - name: Check out code
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.event.pull_request.head.sha }}
+        # A manual dispatch has no pull request head. checkout_ref lets the same
+        # job run a base ref (main) with the same runner and archive build.
+        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
 
     - name: Set up Go
       uses: actions/setup-go@v5
