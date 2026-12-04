@@ -113,7 +113,7 @@
                 },
                 "language": {
                     "type": "string",
-                    "description": "该输入归属的编程语言。"
+                    "description": "处理该输入的前端语言（例如 jar）。"
                 },
                 "scanned": {
                     "type": "integer",

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // A downstream consumer only receives the exported SARIF document. Partial
@@ -15,7 +15,7 @@ import (
 func TestSarifReportExportsBinaryCoverage(t *testing.T) {
 	report, err := NewSarifReport()
 	require.NoError(t, err)
-	report.SetBinaryCoverage([]ssaapi.BinaryCoverage{{
+	report.SetBinaryCoverage([]ssaconfig.InputCoverage{{
 		Input:    "/tmp/sample.jar",
 		Language: "java",
 		Scanned:  1,
@@ -39,7 +39,7 @@ func TestSarifReportExportsBinaryCoverage(t *testing.T) {
 	raw, ok := document.Runs[0].Properties[sarifBinaryCoverageProperty]
 	require.True(t, ok, "exported SARIF must carry the binary coverage property")
 
-	var coverage []ssaapi.BinaryCoverage
+	var coverage []ssaconfig.InputCoverage
 	require.NoError(t, json.Unmarshal(raw, &coverage))
 	require.Len(t, coverage, 1)
 	require.Equal(t, "/tmp/sample.jar", coverage[0].Input)

@@ -88,12 +88,11 @@ var LanguageBuilderCreater = map[ssaconfig.Language][]LanguageBuilder{
 // BuilderCreatorFor returns the source frontend factory for a language. This
 // build only registers the yak and bash frontends.
 func BuilderCreatorFor(language ssaconfig.Language) (ssa.CreateBuilder, bool) {
-	for _, frontend := range LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)] {
-		if frontend.Kind == LanguageKindSource && frontend.Builder != nil {
-			return frontend.Builder, true
-		}
+	frontends := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
+	if len(frontends) == 0 || frontends[0].Builder == nil {
+		return nil, false
 	}
-	return nil, false
+	return frontends[0].Builder, true
 }
 
 // ArchiveCodeSourceOpener opens a code source that is itself an archive.

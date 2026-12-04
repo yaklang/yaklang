@@ -178,12 +178,12 @@ type stageOutcomeRecorder struct {
 	scale              compileScale
 	sourceStatistics   any
 	compileDiagnostics map[ProductStage]ssa.CompileDiagnostics
-	binaryCoverage     []ssaapi.BinaryCoverage
+	binaryCoverage     []ssaconfig.InputCoverage
 }
 
 // observeBinaryCoverage records how much of each binary input produced a
 // program. Partial inputs keep their scanned classes and carry the reasons.
-func (r *stageOutcomeRecorder) observeBinaryCoverage(coverage []ssaapi.BinaryCoverage) {
+func (r *stageOutcomeRecorder) observeBinaryCoverage(coverage []ssaconfig.InputCoverage) {
 	if r == nil || len(coverage) == 0 {
 		return
 	}
@@ -193,13 +193,13 @@ func (r *stageOutcomeRecorder) observeBinaryCoverage(coverage []ssaapi.BinaryCov
 }
 
 // BinaryCoverage returns a copy of the recorded binary coverage.
-func (r *stageOutcomeRecorder) BinaryCoverage() []ssaapi.BinaryCoverage {
+func (r *stageOutcomeRecorder) BinaryCoverage() []ssaconfig.InputCoverage {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]ssaapi.BinaryCoverage(nil), r.binaryCoverage...)
+	return append([]ssaconfig.InputCoverage(nil), r.binaryCoverage...)
 }
 
 // stageMetrics accumulates what one stage actually did while it ran.
@@ -489,7 +489,7 @@ type ProjectResult struct {
 	// BinaryCoverage reports per-input binary coverage. An archive whose member
 	// failed is Partial: the scanned classes are still in the result and the
 	// failed count and reasons say what was left out.
-	BinaryCoverage []ssaapi.BinaryCoverage `json:"binary_coverage,omitempty"`
+	BinaryCoverage []ssaconfig.InputCoverage `json:"binary_coverage,omitempty"`
 }
 
 // LanguageProgramsJSON returns the language→program mapping as a JSON object.

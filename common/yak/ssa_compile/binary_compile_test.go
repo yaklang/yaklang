@@ -124,11 +124,44 @@ func TestPrepareJavaArchiveDecompilesToDirectory(t *testing.T) {
 	require.False(t, prepared.Coverage.Partial)
 	require.Equal(t, len(javaFiles), prepared.Coverage.Scanned)
 	require.Equal(t, 0, prepared.Coverage.Failed)
+	require.Equal(t, string(ssaconfig.JAR), prepared.Coverage.Language,
+		"coverage names the artifact frontend that handled the input")
 
 	dir := prepared.Dir
 	prepared.Cleanup()
 	_, statErr := os.Stat(dir)
 	require.True(t, os.IsNotExist(statErr), "cleanup removes the temporary tree")
+}
+
+// The artifact frontends register under their own language ids with the binary
+// kind. C and Java keep one source entry each; registration does not append to
+// the language it decompiles or lifts to.
+func TestBinaryFrontendsRegisterArtifactLanguages(t *testing.T) {
+	for _, language := range []ssaconfig.Language{ssaconfig.BINARY, ssaconfig.JAR} {
+		frontends := ssaapi.LanguageBuilderCreater[language]
+		require.Len(t, frontends, 1, "%s must register one frontend", language)
+		require.Equal(t, ssaapi.LanguageKindBinary, frontends[0].Kind)
+		require.NotNil(t, frontends[0].Compile, "%s must register a compiler", language)
+		require.NotNil(t, frontends[0].Match, "%s must register a matcher", language)
+	}
+
+	require.Len(t, ssaapi.LanguageBuilderCreater[ssaconfig.C], 1,
+		"native compilation must not append a frontend to C")
+	require.Len(t, ssaapi.LanguageBuilderCreater[ssaconfig.JAVA], 1,
+		"archive decompilation must not append a frontend to Java")
+
+	binaryFrontends := ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary)
+	require.Len(t, binaryFrontends, 2)
+	require.Equal(t, ssaconfig.BINARY, binaryFrontends[0].Language)
+	require.Equal(t, ssaconfig.JAR, binaryFrontends[1].Language)
+
+	builder, ok := ssaapi.BuilderCreatorFor(ssaconfig.JAVA)
+	require.True(t, ok, "Java keeps its source builder")
+	require.NotNil(t, builder)
+	_, ok = ssaapi.BuilderCreatorFor(ssaconfig.BINARY)
+	require.False(t, ok, "an artifact frontend has no source builder")
+	_, ok = ssaapi.BuilderCreatorFor(ssaconfig.JAR)
+	require.False(t, ok, "an artifact frontend has no source builder")
 }
 
 func TestDiscoverBinaryInputsFromDirectory(t *testing.T) {
