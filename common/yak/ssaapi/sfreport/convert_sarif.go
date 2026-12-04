@@ -152,22 +152,22 @@ func NewSarifReport() (*SarifReport, error) {
 
 var _ IReport = (*SarifReport)(nil)
 
-// sarifBinaryCoverageProperty is the run property that carries per-input
-// binary coverage. SARIF reserves "properties" for tool-defined metadata, so
-// a reader of the exported log can tell a partial archive from a complete one
+// sarifCoverageProperty is the run property that carries per-input
+// input coverage. SARIF reserves "properties" for tool-defined metadata, so
+// a reader of the exported log can tell a partial input from a complete one
 // without parsing logs.
-const sarifBinaryCoverageProperty = "binary_coverage"
+const sarifCoverageProperty = "coverage"
 
-// SetBinaryCoverage stores per-input binary coverage on the run. It is part of
+// SetCoverage stores per-input coverage on the run. It is part of
 // the exported SARIF document, not only the in-process scan result.
-func (r *SarifReport) SetBinaryCoverage(coverage []ssaconfig.InputCoverage) {
+func (r *SarifReport) SetCoverage(coverage []ssaconfig.InputCoverage) {
 	if r == nil || r.run == nil {
 		return
 	}
 	if r.run.Properties == nil {
 		r.run.Properties = sarif.Properties{}
 	}
-	r.run.Properties[sarifBinaryCoverageProperty] = append([]ssaconfig.InputCoverage(nil), coverage...)
+	r.run.Properties[sarifCoverageProperty] = append([]ssaconfig.InputCoverage(nil), coverage...)
 }
 
 // AddSyntaxFlowResult folds one SyntaxFlow result (one rule) into the run and

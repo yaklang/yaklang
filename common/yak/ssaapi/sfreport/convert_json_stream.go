@@ -155,9 +155,9 @@ func (r *Report) writeJSONDocument(w io.Writer) error {
 	s.field("report_time", r.ReportTime)
 	s.field("program_name", r.ProgramName)
 	s.field("program_lang", r.ProgramLang)
-	if r.BinaryCoverage != nil {
-		s.array("binary_coverage", len(r.BinaryCoverage), false, func(i int) any {
-			return r.BinaryCoverage[i]
+	if r.Coverage != nil {
+		s.array("coverage", len(r.Coverage), false, func(i int) any {
+			return r.Coverage[i]
 		})
 		s.raw(",\n")
 	}

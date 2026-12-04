@@ -391,25 +391,26 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			var jobErr error
 			if job.isBinary() {
 				jobPrograms, jobCoverage, jobErr = job.Frontend.Compile(compileCtx, cfg.Config, job.Target, compileOpts...)
-				recorder.observeBinaryCoverage(jobCoverage)
-				publishBinaryCoverage(cfg, recorder)
-				for _, coverage := range jobCoverage {
-					if !coverage.Partial {
-						continue
-					}
-					// The scanned classes stay in the result; this warns that the
-					// input was only partially read and why.
-					log.Warnf(
-						"[code-scan] %s: partial input %s: scanned=%d excluded=%d failed=%d reasons=%v",
-						job.label(), coverage.Input, coverage.Scanned, coverage.Excluded, coverage.Failed, coverage.Reasons,
-					)
-				}
 			} else {
 				var prog *ssaapi.Program
 				prog, jobErr = compileProductProject(compileCtx, job.Config, compileOpts...)
 				if prog != nil {
 					jobPrograms = []*ssaapi.Program{prog}
 				}
+				jobCoverage = coverageFromPrograms(jobCoverageInput(job), jobPrograms)
+			}
+			recorder.observeCoverage(jobCoverage)
+			publishCoverage(cfg, recorder)
+			for _, coverage := range jobCoverage {
+				if !coverage.Partial {
+					continue
+				}
+				// Scanned members stay in the result; this warns that the input
+				// was only partially read and why.
+				log.Warnf(
+					"[code-scan] %s: partial input %s: scanned=%d excluded=%d failed=%d reasons=%v",
+					job.label(), coverage.Input, coverage.Scanned, coverage.Excluded, coverage.Failed, coverage.Reasons,
+				)
 			}
 			if !sourceReady {
 				if isSourceCollectError(jobErr) {
@@ -556,7 +557,7 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 	// Each stage already saved a snapshot on its way out; this final save is the
 	// authoritative one and also covers a run whose stages were skipped or
 	// failed before saving anything.
-	publishBinaryCoverage(cfg, recorder)
+	publishCoverage(cfg, recorder)
 	saveProjectReport(cfg)
 
 	result := ProjectResult{
@@ -572,7 +573,7 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 		result.TotalBytes = scale.TotalBytes
 		result.TotalLines = scale.TotalLines
 		result.SourceStatistics = recorder.SourceStatistics()
-		result.BinaryCoverage = recorder.BinaryCoverage()
+		result.Coverage = recorder.Coverage()
 	}
 	if cfg.allLanguages == ssaapi.LanguageKindSource || cfg.allLanguages == ssaapi.LanguageKindAll {
 		result.LanguagePrograms = make(map[string]string)
@@ -890,19 +891,60 @@ func structRuleProcessInfo(prog *ssaapi.Program) *RuleProcessInfoList {
 	return info
 }
 
-// publishBinaryCoverage copies the recorded binary coverage into the reporter.
+// jobCoverageInput names the source path a job covers. A binary job carries
+// the original target; a source job reads the collected code source.
+func jobCoverageInput(job projectCompileJob) string {
+	if job.Target != "" {
+		return job.Target
+	}
+	if job.Config != nil {
+		if local := job.Config.GetCodeSourceLocalFileOrURL(); local != "" {
+			return local
+		}
+	}
+	return ""
+}
+
+// coverageFromPrograms reports how many files one source compile read and how
+// many failed. The compile diagnostics carry the failure examples.
+func coverageFromPrograms(input string, programs []*ssaapi.Program) []ssaconfig.InputCoverage {
+	coverage := make([]ssaconfig.InputCoverage, 0, len(programs))
+	for _, program := range programs {
+		if program == nil || program.Program == nil {
+			continue
+		}
+		diagnostic := program.Program.CompileDiagnostics()
+		failed := diagnostic.ASTErrors + diagnostic.FileErrors +
+			diagnostic.PreHandlerErrors + diagnostic.ConfigErrors
+		reasons := make([]string, 0, len(diagnostic.Examples))
+		for _, example := range diagnostic.Examples {
+			reasons = append(reasons, fmt.Sprintf("%s: %s: %s", example.Kind, example.File, example.Message))
+		}
+		coverage = append(coverage, ssaconfig.InputCoverage{
+			Input:    input,
+			Language: string(program.GetLanguage()),
+			Scanned:  len(program.Program.FileList),
+			Failed:   failed,
+			Reasons:  reasons,
+			Partial:  diagnostic.Incomplete(),
+		})
+	}
+	return coverage
+}
+
+// publishCoverage copies the recorded input coverage into the reporter.
 // Every snapshot written after this call carries it, including the final one,
 // so a reader of the exported SARIF or IRify document can tell a partial
 // archive from a complete scan.
-func publishBinaryCoverage(cfg *Config, recorder *stageOutcomeRecorder) {
+func publishCoverage(cfg *Config, recorder *stageOutcomeRecorder) {
 	if cfg == nil || cfg.Reporter == nil || recorder == nil {
 		return
 	}
-	coverage := recorder.BinaryCoverage()
+	coverage := recorder.Coverage()
 	if len(coverage) == 0 {
 		return
 	}
-	cfg.Reporter.SetBinaryCoverage(coverage)
+	cfg.Reporter.SetCoverage(coverage)
 }
 
 // saveProjectReport writes the report the stages of this project scan have

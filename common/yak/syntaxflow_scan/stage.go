@@ -178,28 +178,28 @@ type stageOutcomeRecorder struct {
 	scale              compileScale
 	sourceStatistics   any
 	compileDiagnostics map[ProductStage]ssa.CompileDiagnostics
-	binaryCoverage     []ssaconfig.InputCoverage
+	coverage           []ssaconfig.InputCoverage
 }
 
-// observeBinaryCoverage records how much of each binary input produced a
+// observeCoverage records how much of each input produced a
 // program. Partial inputs keep their scanned classes and carry the reasons.
-func (r *stageOutcomeRecorder) observeBinaryCoverage(coverage []ssaconfig.InputCoverage) {
+func (r *stageOutcomeRecorder) observeCoverage(coverage []ssaconfig.InputCoverage) {
 	if r == nil || len(coverage) == 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.binaryCoverage = append(r.binaryCoverage, coverage...)
+	r.coverage = append(r.coverage, coverage...)
 }
 
-// BinaryCoverage returns a copy of the recorded binary coverage.
-func (r *stageOutcomeRecorder) BinaryCoverage() []ssaconfig.InputCoverage {
+// Coverage returns a copy of the recorded input coverage.
+func (r *stageOutcomeRecorder) Coverage() []ssaconfig.InputCoverage {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]ssaconfig.InputCoverage(nil), r.binaryCoverage...)
+	return append([]ssaconfig.InputCoverage(nil), r.coverage...)
 }
 
 // stageMetrics accumulates what one stage actually did while it ran.
@@ -486,10 +486,10 @@ type ProjectResult struct {
 	TotalBytes       int64 `json:"total_bytes,omitempty"`
 	TotalLines       int64 `json:"total_lines,omitempty"`
 	SourceStatistics any   `json:"source_statistics,omitempty"`
-	// BinaryCoverage reports per-input binary coverage. An archive whose member
+	// Coverage reports per-input coverage. An archive whose member
 	// failed is Partial: the scanned classes are still in the result and the
 	// failed count and reasons say what was left out.
-	BinaryCoverage []ssaconfig.InputCoverage `json:"binary_coverage,omitempty"`
+	Coverage []ssaconfig.InputCoverage `json:"coverage,omitempty"`
 }
 
 // LanguageProgramsJSON returns the language→program mapping as a JSON object.

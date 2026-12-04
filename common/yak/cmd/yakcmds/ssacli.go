@@ -1908,14 +1908,14 @@ Frontends default to source languages only. --all-language all also compiles bin
 				outcome.Stage.DisplayName(), outcome.Stage, outcome.Status,
 				outcome.DurationMs, outcome.RuleCount, outcome.RiskCount)
 		}
-		// A partial archive keeps its scanned classes; this line says how much
+		// A partial input keeps its scanned members; this line says how much
 		// was read so a complete run is distinguishable from a partial one.
-		for _, coverage := range projectResult.BinaryCoverage {
+		for _, coverage := range projectResult.Coverage {
 			status := "complete"
 			if coverage.Partial {
 				status = "partial"
 			}
-			log.Infof("[code-scan] binary input %s (%s) coverage=%s scanned=%d excluded=%d failed=%d",
+			log.Infof("[code-scan] input %s (%s) coverage=%s scanned=%d excluded=%d failed=%d",
 				coverage.Input, coverage.Language, status, coverage.Scanned, coverage.Excluded, coverage.Failed)
 		}
 		return nil
