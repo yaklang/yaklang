@@ -67,6 +67,11 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		return l.selectInstruction(ins)
 	}
 
+	if normalize(name) == "or" && len(arguments) == 3 && arguments[1] == arguments[2] {
+		// or rA, rS, rS is the canonical register move on PowerPC. Keeping it
+		// as a bitwise OR makes every later address look like a value it is not.
+		return l.moveRegister(ins, arguments[0], arguments[1])
+	}
 	kind, ok := binaryOpcode(name)
 	if !ok {
 		return 0, false
@@ -753,4 +758,19 @@ func unconditionalBranch(ins instruction, name string) bool {
 		return true
 	}
 	return false
+}
+
+// moveRegister copies one register into another. It is the or rA, rS, rS form
+// and the architected register move.
+func (l *lifter) moveRegister(ins instruction, destination, source ppc64asm.Arg) (core.ValueID, bool) {
+	name, ok := l.destinationName(destination)
+	if !ok {
+		return 0, false
+	}
+	value, ok := l.readOperand(ins, source)
+	if !ok {
+		return 0, false
+	}
+	l.writeRegister(ins.address, name, l.profile.Bits, value)
+	return value, true
 }

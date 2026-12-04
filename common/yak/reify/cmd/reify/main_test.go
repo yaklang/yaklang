@@ -360,7 +360,7 @@ lift_entry:
 		fragment string
 	}{
 		{"ssair", "Scope: amd64 SSair", "ret"},
-		{"source", "Scope: amd64 source", "return 0x2a;"},
+		{"source", "Scope: amd64 source (C)", "0x2aULL"},
 	} {
 		code, out, errOut := runCLI("lift", "--mode", tc.mode, "--func", "lift_entry", path)
 		if code != 0 || errOut != "" {

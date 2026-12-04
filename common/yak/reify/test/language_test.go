@@ -231,7 +231,7 @@ func TestGoGenericInstanceNamesDriveLift(t *testing.T) {
 						if err != nil {
 							t.Fatalf("lift %q: %v", name, err)
 						}
-						if result.Functions != 1 || !strings.Contains(result.Source, tc.display+"(") {
+						if result.Functions != 1 || !strings.Contains(result.Source, "reify_"+cIdentifier(tc.display)+"(") {
 							result.Close()
 							t.Fatalf("lift %q did not use the display name:\n%s", name, result.Source)
 						}
@@ -290,4 +290,18 @@ func TestRustBinaryIdentifyDemangleAndLift(t *testing.T) {
 	if !strings.Contains(result.Source, "rust_hello::add(") {
 		t.Fatalf("direct call target was not demangled:\n%s", result.Source)
 	}
+}
+
+// cIdentifier mirrors the C renderer's name sanitizing so tests can look up
+// the emitted spelling of a demangled symbol.
+func cIdentifier(name string) string {
+	var b strings.Builder
+	for index, r := range name {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (index > 0 && r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

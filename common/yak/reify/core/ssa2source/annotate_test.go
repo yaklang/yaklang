@@ -84,7 +84,7 @@ func TestAnnotateArtifactGoStringPairsStoresAndPackedASCII(t *testing.T) {
 	fn.Finish()
 
 	ssa2source.AnnotateArtifact(prog, artifact)
-	out, err := ssa2source.Render(context.Background(), prog)
+	out, err := ssa2source.RenderText(context.Background(), prog)
 	if err != nil {
 		t.Fatal(err)
 	}
