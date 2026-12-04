@@ -895,8 +895,11 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 		return
 	}
 	ssadb.PreloadIrCodesByIdsFast(ssadb.GetDB(), s.program.Name, ids)
-	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
-	_ = ssadb.PreloadOffsetsByValueIDs(ssadb.GetDB(), applicationProgramName(s.program), ids)
+	// Read mode only reaches this function. The read preload skips values that
+	// are already cached and records empty snapshots, so the per-instruction
+	// relation preloads collapse into the first batch. Failure leaves the
+	// per-variable fallback intact.
+	_ = ssadb.PreloadOffsetsByValueIDsForRead(ssadb.GetDB(), applicationProgramName(s.program), ids)
 	cache := ssadb.GetIrCodeCache(s.program.Name)
 	for _, id := range ids {
 		if id <= 0 {
