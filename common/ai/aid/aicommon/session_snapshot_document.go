@@ -567,7 +567,7 @@ func (s *sessionSnapshotDocumentStore) buildCumulativeExecutionLocked(c *Config,
 	result.ToolCallTotal = result.ToolCallSuccess + result.ToolCallFailed
 	result.ModifiedFileCount = len(s.document.Accounting.ModifiedFiles)
 	result.FileOperations = fileOperations
-	result.FileOperationCount = countSessionSnapshotFileOperationPaths(fileOperations)
+	result.FileOperationCount = len(fileOperations)
 	result.FileOperationsTruncated = fileOperationsTruncated
 	if db := c.GetDB(); db != nil {
 		runtimeIDs := make([]string, 0, len(s.document.Accounting.RuntimeTasks))

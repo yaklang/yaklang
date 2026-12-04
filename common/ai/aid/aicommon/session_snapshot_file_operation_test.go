@@ -16,9 +16,9 @@ func TestSessionSnapshotFileOperation_AggregatesReadAndWrite(t *testing.T) {
 
 	require.True(t, cfg.RecordSessionSnapshotFileRead("/tmp/a.txt"))
 	require.True(t, cfg.RecordSessionSnapshotFileRead("/tmp/a.txt"))
-	_, ok := cfg.RecordSessionSnapshotFileEdit("/tmp/a.txt", 1111, 333, false, false)
+	ok := cfg.RecordSessionSnapshotFileEdit("/tmp/a.txt", 1111, 333, false, false)
 	require.True(t, ok)
-	_, ok = cfg.RecordSessionSnapshotFileEdit("/tmp/a.txt", 20, 5, false, false)
+	ok = cfg.RecordSessionSnapshotFileEdit("/tmp/a.txt", 20, 5, false, false)
 	require.True(t, ok)
 
 	execution := cfg.BuildSessionSnapshotExecution(nil)
@@ -61,7 +61,7 @@ func TestSessionSnapshotFileOperation_WriteSurvivesReadFlood(t *testing.T) {
 		cfg.RecordSessionSnapshotFileRead(fmt.Sprintf("/tmp/read-%03d.txt", index))
 	}
 
-	_, ok := cfg.RecordSessionSnapshotFileEdit("/tmp/edit.txt", 7, 2, false, false)
+	ok := cfg.RecordSessionSnapshotFileEdit("/tmp/edit.txt", 7, 2, false, false)
 	require.True(t, ok)
 
 	execution := cfg.BuildSessionSnapshotExecution(nil)
@@ -79,7 +79,7 @@ func TestSessionSnapshotFileOperation_WriteSurvivesReadFlood(t *testing.T) {
 func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	cfg := NewConfig(context.Background(), WithDisableAutoSkills(true))
 
-	NotifySessionSnapshotFileAction(cfg, "runtime-read", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-read", &sessionSnapshotFileAction{
 		Path:   "/tmp/read.txt",
 		Action: SessionSnapshotFileOperationRead,
 	})
@@ -87,7 +87,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 1, execution.FileOperationCount)
 	require.Equal(t, 1, execution.FileOperations[0].ReadCount)
 
-	NotifySessionSnapshotFileAction(cfg, "runtime-write", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-write", &sessionSnapshotFileAction{
 		Path:         "/tmp/write.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		AddedLines:   7,
@@ -105,7 +105,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 2, byPath["/tmp/write.txt"].RemovedLines)
 
 	// Directory events are ignored by the notifier.
-	NotifySessionSnapshotFileAction(cfg, "runtime-dir", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-dir", &sessionSnapshotFileAction{
 		Path:   "/tmp",
 		Action: SessionSnapshotFileOperationWrite,
 		IsDir:  true,
@@ -114,7 +114,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 2, execution.FileOperationCount)
 
 	// No-op writes with line stats are skipped.
-	NotifySessionSnapshotFileAction(cfg, "runtime-noop", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-noop", &sessionSnapshotFileAction{
 		Path:         "/tmp/write.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		HasLineStats: true,
@@ -127,7 +127,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 1, byPath["/tmp/write.txt"].WriteCount)
 
 	// Legacy write actions without line stats still count the write.
-	NotifySessionSnapshotFileAction(cfg, "runtime-legacy", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-legacy", &sessionSnapshotFileAction{
 		Path:   "/tmp/legacy.txt",
 		Action: SessionSnapshotFileOperationWrite,
 	})
@@ -282,7 +282,7 @@ func TestSessionSnapshotFileOperation_MaterializesPerTaskAndSession(t *testing.T
 	task1 := NewStatefulTaskBase("file-op-task-1", "first", context.Background(), nil, true)
 	BeginSessionSnapshotExecutionForTask(cfg, task1, startedAt)
 	cfg.RecordSessionSnapshotFileRead("/tmp/a.txt")
-	_, ok := cfg.RecordSessionSnapshotFileEdit("/tmp/a.txt", 20, 5, false, false)
+	ok := cfg.RecordSessionSnapshotFileEdit("/tmp/a.txt", 20, 5, false, false)
 	require.True(t, ok)
 	first := cfg.MaterializeSessionSnapshot(task1, &SessionSnapshot{
 		Execution: cfg.BuildSessionSnapshotExecution(task1),
@@ -294,7 +294,7 @@ func TestSessionSnapshotFileOperation_MaterializesPerTaskAndSession(t *testing.T
 
 	task2 := NewStatefulTaskBase("file-op-task-2", "second", context.Background(), nil, true)
 	BeginSessionSnapshotExecutionForTask(cfg, task2, startedAt.Add(time.Minute))
-	_, ok = cfg.RecordSessionSnapshotFileEdit("/tmp/b.txt", 100, 0, false, false)
+	ok = cfg.RecordSessionSnapshotFileEdit("/tmp/b.txt", 100, 0, false, false)
 	require.True(t, ok)
 	second := cfg.MaterializeSessionSnapshot(task2, &SessionSnapshot{
 		Execution: cfg.BuildSessionSnapshotExecution(task2),
@@ -318,14 +318,14 @@ func TestSessionSnapshotFileAction_WriteEmitsSingleEvent(t *testing.T) {
 	})
 	cfg := NewConfig(context.Background(), WithDisableAutoSkills(true), WithEmitter(emitter))
 
-	NotifySessionSnapshotFileAction(cfg, "runtime-1", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-1", &sessionSnapshotFileAction{
 		Path:         "/tmp/demo.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		AddedLines:   2,
 		RemovedLines: 1,
 		HasLineStats: true,
 	})
-	NotifySessionSnapshotFileAction(cfg, "runtime-1", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "runtime-1", &sessionSnapshotFileAction{
 		Path:         "/tmp/demo.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		AddedLines:   1,
