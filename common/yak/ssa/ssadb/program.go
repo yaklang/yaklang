@@ -63,6 +63,12 @@ type IrProgram struct {
 	// 1: new (only exists in this program, or for Layer1, all files are new)
 	FileHashMap StringMap `json:"file_hash_map" gorm:"type:text"`
 
+	// MemFactsVersion is the memory-fact schema version written by the SSA
+	// compiler. It stays 0 for programs compiled before the relational fact
+	// tables existed; those programs must be recompiled before lifetime
+	// analyses can run.
+	MemFactsVersion int `json:"mem_facts_version" gorm:"not null,default:0"`
+
 	// overlay information
 	// IsOverlay: if this is an overlay program (contains multiple layers)
 	IsOverlay bool `json:"is_overlay" gorm:"index"`
@@ -115,6 +121,18 @@ func CreateProgram(name, version string, kind ProgramKind) *IrProgram {
 		return nil
 	}
 	return out
+}
+
+// MarkProgramMemoryFactsVersion records that the program was compiled with the
+// current relational memory-fact schema. It is written only after the fact
+// store has been flushed successfully.
+func MarkProgramMemoryFactsVersion(db *gorm.DB, programName string) error {
+	if db == nil || programName == "" {
+		return nil
+	}
+	return db.Model(&IrProgram{}).
+		Where("program_name = ?", programName).
+		Update("mem_facts_version", MemFactsSchemaVersion).Error
 }
 
 func GetLibrary(name, version string) (*IrProgram, error) {

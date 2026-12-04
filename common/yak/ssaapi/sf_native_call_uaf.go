@@ -242,6 +242,10 @@ func attachFallbackCallPredecessor(prog *Program, frame *sfvm.SFFrame, label str
 	}
 }
 
+func memoryFactsUnavailableError(opName, reason string) error {
+	return utils.Wrapf(sfvm.CriticalError, "%s: %s", opName, reason)
+}
+
 func runLifetimeNativeCall(
 	vs sfvm.Values,
 	frame *sfvm.SFFrame,
@@ -253,6 +257,9 @@ func runLifetimeNativeCall(
 	prog, err := fetchProgram(vs)
 	if err != nil || prog == nil || prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), utils.Errorf("%s: no program context: %v", opName, err)
+	}
+	if ok, reason := prog.MemoryFactsCoverage(); !ok {
+		return false, sfvm.NewEmptyValues(), memoryFactsUnavailableError(opName, reason)
 	}
 
 	targetSeeds, targetSpecified := resolveLifetimeTargetSeeds(frame, params)

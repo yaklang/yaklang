@@ -46,17 +46,17 @@ func nativeCallDoubleFree(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nati
 }
 
 func nativeCallHeapAlloc(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, "heapAlloc",
+	return runLifetimeQueryNativeCall(vs, frame, params, "heapAlloc", true,
 		lifetime.ListHeapAllocs, lifetime.ListHeapAllocsRelated)
 }
 
 func nativeCallFreeCall(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, "freeCall",
+	return runLifetimeQueryNativeCall(vs, frame, params, "freeCall", true,
 		lifetime.ListFreeCalls, lifetime.ListFreeCallsRelated)
 }
 
 func nativeCallDerefSite(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, "derefSite",
+	return runLifetimeQueryNativeCall(vs, frame, params, "derefSite", true,
 		lifetime.ListDerefSites, lifetime.ListDerefSitesRelated)
 }
 
@@ -68,12 +68,18 @@ func runLifetimeQueryNativeCall(
 	frame *sfvm.SFFrame,
 	params *sfvm.NativeCallActualParams,
 	opName string,
+	requireFacts bool,
 	listAll lifetimeListFn,
 	listRelated lifetimeListRelatedFn,
 ) (bool, sfvm.Values, error) {
 	prog, err := fetchProgram(vs)
 	if err != nil || prog == nil || prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), utils.Errorf("%s: no program context: %v", opName, err)
+	}
+	if requireFacts {
+		if ok, reason := prog.MemoryFactsCoverage(); !ok {
+			return false, sfvm.NewEmptyValues(), memoryFactsUnavailableError(opName, reason)
+		}
 	}
 
 	targetSeeds, targetSpecified := resolveLifetimeTargetSeeds(frame, params)

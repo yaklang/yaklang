@@ -111,3 +111,73 @@ int release(void) { int *q = (int *)malloc(4); free(q); return 0; }`
 	require.NotSame(t, compiled[0].Program, loaded.Program)
 	require.ElementsMatch(t, want, check(loaded))
 }
+
+// TestLegacyProgramMemoryFactsCoverage covers the upgrade path for programs
+// persisted before ir_mem_* tables and their schema version existed. A direct
+// rescan must report the program as uncovered, while recompiling the same
+// source must produce facts and findings.
+func TestLegacyProgramMemoryFactsCoverage(t *testing.T) {
+	const source = `void f(void) {
+    int values[3] = {0, 0, 0};
+    values[4] = 9;
+}`
+	compile := func(name string) *ssaapi.Program {
+		t.Helper()
+		fs := filesys.NewVirtualFs()
+		fs.AddFile("/proj/legacy-oob.c", source)
+		progs, err := ssaapi.ParseProjectWithFS(fs,
+			ssaapi.WithLanguage(ssaconfig.C),
+			ssaapi.WithProgramName(name),
+			ssaconfig.WithCompileConcurrency(1),
+		)
+		require.NoError(t, err)
+		require.NotEmpty(t, progs)
+		return progs[0]
+	}
+
+	legacyName := uuid.NewString()
+	recompiledName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), legacyName)
+	defer ssadb.DeleteProgram(ssadb.GetDB(), recompiledName)
+	defer ssaapi.ProgramCache.Remove(legacyName)
+	defer ssaapi.ProgramCache.Remove(recompiledName)
+
+	legacy := compile(legacyName)
+	ok, reason := legacy.MemoryFactsCoverage()
+	require.True(t, ok, reason)
+	var marker ssadb.IrProgram
+	require.NoError(t, ssadb.GetDB().Where("program_name = ?", legacyName).First(&marker).Error)
+	require.Equal(t, ssadb.MemFactsSchemaVersion, marker.MemFactsVersion)
+
+	// Simulate a program written by an older engine: the IR remains, but the
+	// fact tables and version marker do not exist.
+	db := ssadb.GetDB()
+	require.NoError(t, db.Model(&ssadb.IrProgram{}).
+		Where("program_name = ?", legacyName).
+		Update("mem_facts_version", 0).Error)
+	for _, model := range []any{
+		&ssadb.IrMemObject{},
+		&ssadb.IrMemOp{},
+		&ssadb.IrAliasEdge{},
+	} {
+		require.NoError(t, db.Where("program_name = ?", legacyName).Delete(model).Error)
+	}
+	ssaapi.ProgramCache.Remove(legacyName)
+
+	loaded, err := ssaapi.FromDatabase(legacyName)
+	require.NoError(t, err)
+	require.NotNil(t, loaded)
+	ok, reason = loaded.MemoryFactsCoverage()
+	require.False(t, ok, "legacy program without facts must be reported as uncovered")
+	require.Contains(t, reason, "recompile")
+	_, err = loaded.SyntaxFlowWithError(`*<oob()> as $hit`)
+	require.Error(t, err, "a fact-dependent rule must not silently return an empty result")
+	require.Contains(t, err.Error(), "recompile")
+
+	recompiled := compile(recompiledName)
+	ok, reason = recompiled.MemoryFactsCoverage()
+	require.True(t, ok, reason)
+	result, err := recompiled.SyntaxFlowWithError(`*<oob()> as $hit`)
+	require.NoError(t, err)
+	require.Positive(t, result.GetValues("hit").Len(), "recompiled program must produce the OOB finding")
+}

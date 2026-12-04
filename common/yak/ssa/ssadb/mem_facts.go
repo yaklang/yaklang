@@ -9,6 +9,12 @@ import (
 const (
 	irMemBatchChunk = 500
 
+	// MemFactsSchemaVersion is bumped when the relational memory-fact tables
+	// change in a way that requires recompilation. Programs without this
+	// version (or with an older one) are reported as uncovered instead of
+	// silently returning empty analysis results.
+	MemFactsSchemaVersion = 1
+
 	uxIrMemObjectsProgObj  = "ux_ir_mem_objects_prog_obj"
 	idxIrMemObjectsKind    = "idx_ir_mem_objects_prog_kind"
 	idxIrMemObjectsFunc    = "idx_ir_mem_objects_prog_func"
