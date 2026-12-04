@@ -549,7 +549,16 @@ func (c *Compiler) memberPhiReadsContainer(val ssa.Value) bool {
 	if !ok || phi == nil || !phi.IsMember() || phi.GetObject() == nil || phi.GetKey() == nil {
 		return false
 	}
-	return phi.GetFunc() != nil && phi.GetBlock() != nil
+	if phi.GetFunc() == nil || phi.GetBlock() == nil {
+		return false
+	}
+	// setMemberCallRelationship(edge, key, member) with member == key leaves the
+	// value paired with itself. That is not a field read of a container: taking
+	// the value as its own key would recurse forever. Resolve it as a plain phi.
+	if _, key := c.firstOwnerObjectKey(phi); key != nil && key.GetId() == phi.GetId() {
+		return false
+	}
+	return true
 }
 
 // memberReadPhiContainer resolves a phi the front end built by merging the

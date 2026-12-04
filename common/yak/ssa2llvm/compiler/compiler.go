@@ -25,6 +25,12 @@ type Compiler struct {
 	// a re-entrant read through the cross-function hook cannot loop.
 	sideEffectInProgress map[int64]struct{}
 
+	// dynamicMemberReadInFlight breaks cycles where a member's key resolves
+	// back to the same member. Member-call propagation can leave a loop
+	// variable paired with itself as the key; evaluating that key would
+	// re-enter this same read forever.
+	dynamicMemberReadInFlight map[int64]struct{}
+
 	// Values maps YakSSA Value IDs to LLVM Values.
 	// This is critical because YakSSA uses int64 IDs for all SSA values.
 	Values map[int64]llvm.Value
