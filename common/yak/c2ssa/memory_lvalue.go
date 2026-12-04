@@ -184,8 +184,35 @@ func (b *astbuilder) copyStruct(value ssa.Value) ssa.Value {
 	}
 	copy.SetType(value.GetType())
 	ssa.MarkObjectFact(copy, ssadb.MemObjectAggregate, -1, 0, 0)
-	b.snapshotMembers(copy, reachingObject(value), typ)
+	b.snapshotMembers(copy, b.aggregateSnapshotSource(reachingObject(value)), typ)
 	return copy
+}
+
+// aggregateSnapshotSource resolves a call result to the aggregate value the
+// callee actually returned. Member bindings of a call result are not copied
+// into the call instruction, so snapshotting the call value alone loses the
+// fields (for example `struct t a = f(); a.c`).
+func (b *astbuilder) aggregateSnapshotSource(value ssa.Value) ssa.Value {
+	if utils.IsNil(value) {
+		return value
+	}
+	call, ok := ssa.ToCall(value)
+	if !ok || call == nil || call.Method <= 0 {
+		return value
+	}
+	method, ok := call.GetValueById(call.Method)
+	if !ok || method == nil {
+		return value
+	}
+	fn, ok := ssa.ToFunction(method)
+	if !ok || fn == nil {
+		return value
+	}
+	results := fn.ReturnValue()
+	if len(results) == 0 || results[0] == nil {
+		return value
+	}
+	return results[0]
 }
 
 // An aggregate copy owns its nested structs and arrays, but not the objects
@@ -193,6 +220,9 @@ func (b *astbuilder) copyStruct(value ssa.Value) ssa.Value {
 // after the snapshot; never attach a writable nested source object to the copy.
 func (b *astbuilder) snapshotMembers(dst, src ssa.Value, typ *ssa.ObjectType) {
 	members := ssa.GetLastWinsMemberPairs(src)
+	if len(members) == 0 {
+		members = b.memberPairsFromFacts(src)
+	}
 	for i, pair := range members {
 		field := typ.GetField(pair.Key)
 		if typ.Kind == ssa.SliceTypeKind {
@@ -221,4 +251,43 @@ func (b *astbuilder) snapshotMembers(dst, src ssa.Value, typ *ssa.ObjectType) {
 		}
 	}
 	ssa.SetMemberPairs(dst, members)
+}
+
+// memberPairsFromFacts rebuilds member bindings for an aggregate whose fields
+// were written through the memory-fact channel and therefore have no SSA
+// member pairs (for example a struct returned from another function).
+func (b *astbuilder) memberPairsFromFacts(src ssa.Value) []ssa.MemberPair {
+	if utils.IsNil(src) {
+		return nil
+	}
+	prog := b.GetProgram()
+	if prog == nil {
+		return nil
+	}
+	var pairs []ssa.MemberPair
+	for _, edge := range prog.MemFacts().AliasEdgesBySrc(src.GetId()) {
+		if edge == nil || ssadb.AliasEdgeKind(edge.EdgeKind) != ssadb.AliasEdgeFieldAddr || edge.FieldKey == "" {
+			continue
+		}
+		var stored ssa.Value
+		for _, op := range prog.MemFacts().OpsByTarget(edge.DstID) {
+			if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
+				continue
+			}
+			if value, ok := prog.GetInstructionById(op.AuxValueID); ok {
+				if v, ok := value.(ssa.Value); ok && v != nil {
+					stored = v
+				}
+			}
+		}
+		if stored == nil {
+			continue
+		}
+		key := b.EmitConstInst(edge.FieldKey)
+		if key == nil {
+			continue
+		}
+		pairs = append(pairs, ssa.MemberPair{Key: key, Member: stored})
+	}
+	return pairs
 }

@@ -274,8 +274,17 @@ func (b *astbuilder) materializeStarLoad(ptr ssa.Value) ssa.Value {
 	if loaded == nil {
 		return nil
 	}
-	ssa.RecordMemoryRead(loaded, ptr, loaded.GetType(), false, b.EmitConstInst(int64(0)))
-	ssa.MarkDeref(loaded, ptr)
+	site := loaded
+	if cIsNullishConst(loaded) {
+		// Keep the dereference site distinct from the null constant: NPD
+		// scans value uses, and a null constant alone is not a use.
+		if synthetic := b.EmitUndefined("deref"); synthetic != nil {
+			synthetic.SetType(loaded.GetType())
+			site = synthetic
+		}
+	}
+	ssa.RecordMemoryRead(site, ptr, loaded.GetType(), false, b.EmitConstInst(int64(0)))
+	ssa.MarkDeref(site, ptr)
 	return loaded
 }
 
