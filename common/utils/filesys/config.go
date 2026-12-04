@@ -52,6 +52,12 @@ type (
 		// File extension filters
 		includeExts []string // Include only files with these extensions (e.g., [".yak", ".fs"])
 		excludeExts []string // Exclude files with these extensions
+
+		// filterSystemMetadata drops macOS system metadata entries (.DS_Store,
+		// ._*, .Spotlight-V100, ...) while walking. Off by default so Recursive
+		// keeps its long-standing behaviour; callers that build a user-facing
+		// tree (the file monitor) opt in via WithFilterSystemMetadata.
+		filterSystemMetadata bool
 	}
 )
 
@@ -165,6 +171,15 @@ func WithEmbedFS(f embed.FS) Option {
 func WithDirWalkEnd(handle func(path string) error) Option {
 	return func(config *Config) {
 		config.onDirWalkEnd = handle
+	}
+}
+
+// WithFilterSystemMetadata makes Recursive skip macOS system metadata entries
+// (.DS_Store, AppleDouble ._*, .Spotlight-V100, .Trashes, ...). The rule itself
+// lives in system_metadata.go; see ShowSystemMetadataEnv for the escape hatch.
+func WithFilterSystemMetadata() Option {
+	return func(config *Config) {
+		config.filterSystemMetadata = true
 	}
 }
 
