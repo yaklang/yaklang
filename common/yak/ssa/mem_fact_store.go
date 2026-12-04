@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"fmt"
 	"sort"
 	"sync"
 
@@ -114,6 +115,36 @@ func (p *Program) MemFacts() *MemFactStore {
 		p.fallbackMemFacts = newMemFactStore(ProgramCacheMemory, p.Name, nil)
 	})
 	return p.fallbackMemFacts
+}
+
+// MemoryFactsCoverage reports whether this program was compiled with the
+// current relational memory-fact schema. Programs loaded from an older
+// database have no fact rows and no version marker; callers must treat that
+// as uncovered instead of as a normal empty result.
+func (p *Program) MemoryFactsCoverage() (bool, string) {
+	if p == nil {
+		return false, "program is nil"
+	}
+	switch p.DatabaseKind {
+	case ProgramCacheMemory, ProgramCacheDBWrite:
+		// Facts are resident in the compiler process, even before the final
+		// metadata update. The scan path uses DBRead after reload.
+		return true, ""
+	case ProgramCacheDBRead:
+		ir := p.irProgram
+		if ir == nil {
+			return false, "program metadata is unavailable"
+		}
+		if ir.MemFactsVersion <= 0 {
+			return false, fmt.Sprintf("program %q was compiled before memory-facts v%d; recompile it", p.Name, ssadb.MemFactsSchemaVersion)
+		}
+		if ir.MemFactsVersion < ssadb.MemFactsSchemaVersion {
+			return false, fmt.Sprintf("program %q uses memory-facts v%d, current schema is v%d; recompile it", p.Name, ir.MemFactsVersion, ssadb.MemFactsSchemaVersion)
+		}
+		return true, ""
+	default:
+		return false, fmt.Sprintf("program %q has unsupported cache kind %d", p.Name, p.DatabaseKind)
+	}
 }
 
 // GetAnalysisState lazily creates one analysis cache bound to this fact store.

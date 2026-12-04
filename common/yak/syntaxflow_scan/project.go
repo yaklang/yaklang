@@ -923,6 +923,15 @@ func loadNamedPrograms(cfg *Config) error {
 			return utils.Wrapf(err, "load program %s", name)
 		}
 		if prog != nil {
+			available, reason := prog.MemoryFactsCoverage()
+			if reporter, ok := cfg.Reporter.(interface {
+				SetMemoryFactsCoverage(string, bool, string)
+			}); ok {
+				reporter.SetMemoryFactsCoverage(name, available, reason)
+			}
+			if !available {
+				return utils.Errorf("program %s: memory-fact analyses unavailable: %s", name, reason)
+			}
 			cfg.Programs = append(cfg.Programs, prog)
 		}
 	}

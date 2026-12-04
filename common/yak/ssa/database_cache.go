@@ -371,6 +371,14 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 		},
 	}
 	err := c.diagnosticsTrackErr("ssa.ProgramCache.SaveToDatabase", steps...)
+	if err == nil && c.memFacts != nil {
+		if markErr := ssadb.MarkProgramMemoryFactsVersion(c.db, progName); markErr != nil {
+			// A missing marker is safe: the program is reported as uncovered and
+			// the user is asked to recompile. Do not turn a successful IR save
+			// into a failed compile because metadata lags behind the facts.
+			log.Errorf("[ssa-ir-cache-save] program=%s mark memory-facts version failed: %v", progName, markErr)
+		}
+	}
 
 	// Final barrier log (v3 §A.5): mid_flush_coverage and final_pressure_reduction
 	finalStats := InstructionPersistStats{}

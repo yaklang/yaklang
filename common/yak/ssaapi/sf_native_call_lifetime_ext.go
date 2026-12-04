@@ -51,6 +51,6 @@ func nativeCallMemLeak(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeC
 }
 
 func nativeCallNullCheck(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, NativeCall_NullCheck,
+	return runLifetimeQueryNativeCall(vs, frame, params, NativeCall_NullCheck, false,
 		lifetime.FindNullChecks, lifetime.FindNullChecksRelated)
 }
