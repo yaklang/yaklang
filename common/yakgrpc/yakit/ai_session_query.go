@@ -87,6 +87,47 @@ func applyAISessionPlatformFilter(db *gorm.DB, platforms []string) *gorm.DB {
 	return db.Where(strings.Join(wheres, " OR "), args...)
 }
 
+// normalizeAISessionWorkSpaceIDs drops non-positive ids and de-duplicates the
+// remainder so an all-invalid filter cannot pass the "at least one filter
+// condition is required" guard as a non-empty but ineffective condition.
+func normalizeAISessionWorkSpaceIDs(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// applyAISessionWorkSpaceFilter matches the AI workspace bound when a session
+// started. The binding lives in ai_sessions_v1.start_params as protojson, and
+// protojson stores int64 as a quoted string, i.e. `"workSpaceId":"<id>"`. We
+// use LIKE for the same reason the im_source platform filter uses it (no schema
+// migration, portable across SQLite and MySQL). The quoted match keeps id 3
+// from matching 13 / 30 / 31. Legacy/unbound sessions never match because their
+// start_params does not carry the field.
+func applyAISessionWorkSpaceFilter(db *gorm.DB, workSpaceIDs []int64) *gorm.DB {
+	workSpaceIDs = normalizeAISessionWorkSpaceIDs(workSpaceIDs)
+	if len(workSpaceIDs) == 0 {
+		return db
+	}
+
+	wheres := make([]string, 0, len(workSpaceIDs))
+	args := make([]any, 0, len(workSpaceIDs))
+	for _, id := range workSpaceIDs {
+		wheres = append(wheres, "start_params LIKE ?")
+		args = append(args, fmt.Sprintf(`%%"workSpaceId":"%d"%%`, id))
+	}
+	return db.Where(strings.Join(wheres, " OR "), args...)
+}
+
 func FilterAISessionMeta(db *gorm.DB, filter *ypb.AISessionFilter) *gorm.DB {
 	db = db.Model(&schema.AISession{})
 	if filter == nil {
@@ -181,7 +222,11 @@ func QueryAISessionIDsForDelete(db *gorm.DB, filter *ypb.DeleteAISessionFilter, 
 		if len(filter.GetPlatform()) > 0 {
 			query = applyAISessionPlatformFilter(query, filter.GetPlatform())
 		}
-		if len(sessionIDs) == 0 && filter.GetAfterTimestamp() <= 0 && filter.GetBeforeTimestamp() <= 0 && len(sources) == 0 && len(platforms) == 0 {
+		workSpaceIDs := normalizeAISessionWorkSpaceIDs(filter.GetWorkSpaceId())
+		if len(workSpaceIDs) > 0 {
+			query = applyAISessionWorkSpaceFilter(query, workSpaceIDs)
+		}
+		if len(sessionIDs) == 0 && filter.GetAfterTimestamp() <= 0 && filter.GetBeforeTimestamp() <= 0 && len(sources) == 0 && len(platforms) == 0 && len(workSpaceIDs) == 0 {
 			return nil, utils.Errorf("at least one filter condition is required")
 		}
 	}

@@ -113,3 +113,82 @@ func TestQueryAISessionIDsForDelete_Platform(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{dingtalk}, ids)
 }
+
+// TestApplyAISessionWorkSpaceFilter verifies the workspace filter matches the
+// workSpaceId stored inside the start_params protojson. protojson quotes int64,
+// so the LIKE pattern must include the surrounding quotes to keep id 3 from
+// matching 13 / 30 / 31.
+func TestApplyAISessionWorkSpaceFilter(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	ws1 := "ws-filter-1-" + uuid.NewString()
+	ws2 := "ws-filter-2-" + uuid.NewString()
+	ws13 := "ws-filter-13-" + uuid.NewString()
+	unbound := "ws-filter-unbound-" + uuid.NewString()
+
+	for sid, ws := range map[string]int64{ws1: 1, ws2: 2, ws13: 13} {
+		_, err = CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		require.NoError(t, err)
+	}
+	_, err = CreateOrUpdateAISessionMetaStartParams(db, unbound, &ypb.AIStartParams{})
+	require.NoError(t, err)
+
+	query := func(ids []int64) []string {
+		var got []string
+		q := applyAISessionWorkSpaceFilter(db.Model(&schema.AISession{}), ids)
+		require.NoError(t, q.Pluck("session_id", &got).Error)
+		return got
+	}
+
+	require.ElementsMatch(t, []string{ws1}, query([]int64{1}))
+	require.ElementsMatch(t, []string{ws1, ws2}, query([]int64{1, 2, 1}))
+	require.ElementsMatch(t, []string{ws13}, query([]int64{13}))
+	require.Empty(t, query([]int64{3}))
+}
+
+// TestQueryAISessionIDsForDelete_WorkSpace verifies deletion lookup by
+// workspace, the AND combination with another condition, and the guard that an
+// all-invalid workspace filter cannot silently select every session.
+func TestQueryAISessionIDsForDelete_WorkSpace(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	ws1cli := "wsq-1-cli-" + uuid.NewString()
+	ws1ide := "wsq-1-ide-" + uuid.NewString()
+	ws2 := "wsq-2-" + uuid.NewString()
+	ws13 := "wsq-13-" + uuid.NewString()
+	unbound := "wsq-unbound-" + uuid.NewString()
+
+	for sid, ws := range map[string]int64{ws1cli: 1, ws1ide: 1, ws2: 2, ws13: 13} {
+		_, err = CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		require.NoError(t, err)
+	}
+	_, err = CreateOrUpdateAISessionMetaStartParams(db, unbound, &ypb.AIStartParams{})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1cli).UpdateColumn("source", "cli").Error)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1ide).UpdateColumn("source", "ide").Error)
+
+	ids, err := QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{
+		WorkSpaceId: []int64{1},
+	}, false)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{ws1cli, ws1ide}, ids)
+
+	// Workspace AND Source: only the ws1 session with source=cli matches.
+	ids, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{
+		WorkSpaceId: []int64{1},
+		Source:      []string{"cli"},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{ws1cli}, ids)
+
+	// Invalid-only workspace ids must not become delete-everything.
+	_, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{
+		WorkSpaceId: []int64{0, -1},
+	}, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "at least one filter condition is required")
+}
