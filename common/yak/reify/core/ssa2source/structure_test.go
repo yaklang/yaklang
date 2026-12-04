@@ -57,7 +57,7 @@ func TestStructurerLargeDiamondCFGPerformance(t *testing.T) {
 	fn.Finish()
 
 	start := time.Now()
-	src, err := Render(context.Background(), prog)
+	src, err := RenderText(context.Background(), prog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestSingleBlockSelfLoopNoBodyDuplication(t *testing.T) {
 	b.EmitReturn([]ssa.Value{next})
 	fn.Finish()
 
-	src, err := Render(context.Background(), program)
+	src, err := RenderText(context.Background(), program)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestStructurerGuardFlatteningElseIfChainAndPointerInlining(t *testing.T) {
 	b.EmitReturn([]ssa.Value{three})
 	fn.Finish()
 
-	src, err := Render(context.Background(), program)
+	src, err := RenderText(context.Background(), program)
 	if err != nil {
 		t.Fatal(err)
 	}

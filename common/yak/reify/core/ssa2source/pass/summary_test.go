@@ -56,7 +56,7 @@ block b3 @ 0x3000
 		t.Fatal(err)
 	}
 	pass.ApplyDefault(convWhole.Program, stringAt)
-	wantSource, err := ssa2source.Render(context.Background(), convWhole.Program)
+	wantSource, err := ssa2source.RenderText(context.Background(), convWhole.Program)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ block b3 @ 0x3000
 	if err := summary.ApplyFunctions(funcs, stringAt); err != nil {
 		t.Fatal(err)
 	}
-	gotSource, err := ssa2source.Render(context.Background(), convPass2.Program)
+	gotSource, err := ssa2source.RenderText(context.Background(), convPass2.Program)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ block b3 @ 0x3000
 				t.Error(err)
 				return
 			}
-			if _, err := ssa2source.Render(context.Background(), convConcurrent.Program); err != nil {
+			if _, err := ssa2source.RenderText(context.Background(), convConcurrent.Program); err != nil {
 				t.Error(err)
 			}
 		}()

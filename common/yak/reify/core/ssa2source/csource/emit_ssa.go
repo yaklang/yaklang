@@ -1268,12 +1268,14 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 
 func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
 	if effect.Width > 0 {
+		// Effect widths are in bits; the type helpers take a byte size.
+		bytes := int64((effect.Width + 7) / 8)
 		if effect.Signed {
-			return signedType(int64(effect.Width))
+			return signedType(bytes)
 		}
-		return unsignedType(int64(effect.Width))
+		return unsignedType(bytes)
 	}
-	return unsignedType(int64(e.p.pointerSize * 8))
+	return unsignedType(e.p.pointerSize)
 }
 
 // ----- types and constants --------------------------------------------------
@@ -1598,7 +1600,16 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 		// A memory read is an undefined value too, but the load effect assigns
 		// it, so its name is the address the C code holds.
 		if e.loadResultIDs[value.GetId()] {
-			return addressInfo{raw: e.valueName(value.GetId())}
+			info := addressInfo{raw: e.valueName(value.GetId())}
+			// Keep the slot the value was loaded from. A cast such as
+			// (int64_t)node then still resolves node->field by the slot type.
+			if effect := e.loadResults[value.GetId()]; effect != nil && effect.Address != nil {
+				if slot := e.analyze(effect.Address, depth+1); slot.local != nil && slot.local.Local.Type != nil {
+					info.base = slot.local.Name
+					info.baseType = slot.local.Local.Type
+				}
+			}
+			return info
 		}
 		return addressInfo{raw: "0"}
 	}
@@ -1696,6 +1707,11 @@ func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
 	for _, local := range e.locals {
 		if local.Name == name || local.Local.Name == name {
 			return local
+		}
+	}
+	for _, param := range e.params {
+		if param.Name == name && param.Type != nil {
+			return &ssaLocal{Name: name, Local: param}
 		}
 	}
 	return nil

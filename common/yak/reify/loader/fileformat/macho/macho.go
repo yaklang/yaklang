@@ -211,6 +211,7 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 			})
 		}
 	}
+	image.Relocations = append(image.Relocations, machoCodeRelocations(file, image.Sections)...)
 	if entry == nil {
 		diagnostics = append(diagnostics, core.Diagnostic{
 			Code:    "entry-point-unavailable",
@@ -218,6 +219,49 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 		})
 	}
 	return image, target, hints, diagnostics, dwarfSections(file), nil
+}
+
+// machoCodeRelocations records the relocations that rewrite an executable
+// section. Before linking a branch displacement is zero, so the call site keeps
+// the symbol name instead of an address the consumer cannot decode.
+func machoCodeRelocations(file *macho.File, sections []core.Section) []core.Relocation {
+	if file.Symtab == nil || len(file.Symtab.Syms) == 0 {
+		return nil
+	}
+	var result []core.Relocation
+	for index, section := range file.Sections {
+		if index >= len(sections) || len(section.Relocs) == 0 {
+			continue
+		}
+		if section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) == 0 {
+			continue
+		}
+		base := sections[index].VirtualAddress
+		for _, relocation := range section.Relocs {
+			if !relocation.Extern || relocation.Scattered {
+				continue
+			}
+			position := int(relocation.Value)
+			if position < 0 || position >= len(file.Symtab.Syms) {
+				continue
+			}
+			symbol := file.Symtab.Syms[position]
+			name := strings.TrimPrefix(symbol.Name, "_")
+			if name == "" {
+				continue
+			}
+			value := uint64(0)
+			if symbol.Sect != 0 {
+				value = symbol.Value
+			}
+			result = append(result, core.Relocation{
+				Address: base + uint64(relocation.Addr),
+				Value:   value,
+				Symbol:  name,
+			})
+		}
+	}
+	return result
 }
 
 // dwarfSections collects the __debug_* sections. The object file stores DWARF

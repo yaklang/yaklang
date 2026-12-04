@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -1167,9 +1166,6 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		return
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	if os.Getenv("REIFY_DEBUG_CALL") != "" {
-		fmt.Fprintf(os.Stderr, "call@%x opargs=%d arguments=%v names=%v\n", instruction.Address, len(args), c.arguments, c.argumentRegisters())
-	}
 	args = append(args, c.captureArguments()...)
 	if c.facts.Registers.StackArguments {
 		// The arguments are the values the caller stored just before the call,

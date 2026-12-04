@@ -29,6 +29,8 @@ func (c *converter) lowerIntrinsic(name string, instruction core.Instruction) (s
 		return c.lowerX86Div(instruction, true, true)
 	case "arm64.ubfx", "arm64.ubfiz", "arm64.sbfx", "arm64.sbfiz":
 		return c.lowerARM64Bitfield(name, instruction)
+	case "ppc.rldic", "ppc.rldicr", "ppc.rldicl":
+		return c.lowerPPCRotate(name, instruction)
 	default:
 		return nil, false
 	}
@@ -454,4 +456,73 @@ func (c *converter) lowerARM64Bitfield(name string, instruction core.Instruction
 		return sv, sv != nil
 	}
 	return nil, false
+}
+
+// lowerPPCRotate folds the constant rotate-and-mask instructions. The ppc
+// prologue and address arithmetic use rldic/rldicr/rldicl to scale stack
+// offsets, so an opaque marker turns every frame address into a string add.
+// The mask numbers bits from the most significant one, as the ISA does.
+func (c *converter) lowerPPCRotate(name string, instruction core.Instruction) (ssa.Value, bool) {
+	if len(instruction.Operands) < 4 {
+		return nil, false
+	}
+	bits := c.intrinsicBits(instruction)
+	if bits == 0 || bits > 64 || bits&(bits-1) != 0 {
+		return nil, false
+	}
+	val := c.operandValue(instruction.Operands[1])
+	shiftVal := c.operandValue(instruction.Operands[2])
+	boundVal := c.operandValue(instruction.Operands[3])
+	if val == nil || val.IsUndefined() || shiftVal == nil || boundVal == nil {
+		return nil, false
+	}
+	shiftConst, okShift := ssa.ToConstInst(shiftVal)
+	boundConst, okBound := ssa.ToConstInst(boundVal)
+	if !okShift || !okBound {
+		return nil, false
+	}
+	shiftInt, okShiftInt := constInteger(shiftConst)
+	boundInt, okBoundInt := constInteger(boundConst)
+	if !okShiftInt || !okBoundInt || shiftInt < 0 || boundInt < 0 {
+		return nil, false
+	}
+	shift := uint64(shiftInt) % uint64(bits)
+	bound := uint64(boundInt)
+	if bound >= uint64(bits) {
+		return nil, false
+	}
+	var first, last uint64
+	switch strings.TrimPrefix(name, "ppc.") {
+	case "rldicr":
+		first, last = 0, bound
+	case "rldicl":
+		first, last = bound, uint64(bits)-1
+	case "rldic":
+		first, last = bound, uint64(bits)-1-shift
+	default:
+		return nil, false
+	}
+	if first > last || last >= uint64(bits) {
+		return nil, false
+	}
+	utype := integerType(bits)
+	ssaUType := c.typeFor(utype)
+	rotated, ok := c.emitRotate(val, c.emitConstTyped(shift, ssaUType), bits, true)
+	if !ok || rotated == nil {
+		return nil, false
+	}
+	width := last - first + 1
+	var mask uint64
+	if width >= 64 {
+		mask = ^uint64(0)
+	} else {
+		mask = ((uint64(1) << width) - 1) << (uint64(bits) - 1 - last)
+	}
+	if bits < 64 {
+		mask &= (uint64(1) << bits) - 1
+	}
+	if mask == 0 {
+		return c.emitConstTyped(0, ssaUType), true
+	}
+	return c.typedBinOp(ssa.OpAnd, rotated, c.emitConstTyped(mask, ssaUType), utype), true
 }
