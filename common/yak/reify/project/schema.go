@@ -12,12 +12,12 @@ const SchemaVersion = 1
 // AnalyzerVersion keys derived layers (assembly, LowIR, rendered source). A
 // project invalidates those layers whenever this value or LoaderVersion
 // changes; the base metadata stays readable.
-const AnalyzerVersion = "reify-project-analyzer-1"
+const AnalyzerVersion = "reify-project-analyzer-2"
 
 // LoaderVersion keys the base metadata extracted from the binary. It is
 // recorded next to AnalyzerVersion so a derived-layer invalidation can also
 // tell whether base metadata came from an older loader.
-const LoaderVersion = "reify-project-loader-1"
+const LoaderVersion = "reify-project-loader-2"
 
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS project_info (
