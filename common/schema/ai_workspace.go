@@ -39,8 +39,7 @@ func (a *AIWorkSpace) AfterDelete(tx *gorm.DB) error {
 	return nil
 }
 
-// GetDirectories decodes the stored directory list. Plain paths are accepted
-// for rows created before multiple directories were supported.
+// GetDirectories decodes the stored directory list.
 func (a *AIWorkSpace) GetDirectories() []string {
 	if a == nil {
 		return nil
@@ -51,10 +50,10 @@ func (a *AIWorkSpace) GetDirectories() []string {
 	}
 
 	var directories []string
-	if err := json.Unmarshal([]byte(raw), &directories); err == nil {
-		return directories
+	if err := json.Unmarshal([]byte(raw), &directories); err != nil {
+		return nil
 	}
-	return []string{raw}
+	return directories
 }
 
 func (a *AIWorkSpace) SetDirectories(directories []string) {

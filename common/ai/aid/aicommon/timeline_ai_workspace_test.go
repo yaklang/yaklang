@@ -12,7 +12,6 @@ func newAIWorkSpaceTestSnapshot(id int64, name string, directories ...string) *A
 		ID:          id,
 		Name:        name,
 		Directories: directories,
-		Revision:    1,
 	})
 }
 

@@ -41,13 +41,6 @@ func WithAIWorkSpaceMonitorDB(db func() *gorm.DB) ConfigOption {
 	}
 }
 
-func (c *Config) GetAIWorkSpaceID() int64 {
-	if c == nil {
-		return 0
-	}
-	return c.AIWorkSpaceID
-}
-
 // StartAIWorkSpaceMonitor attaches a GORM-hook-backed monitor to this config.
 // It loads the current workspace once, then reloads it when the profile DB
 // reports a committed AI workspace write. Starting twice is a no-op. All
@@ -158,7 +151,6 @@ func (c *Config) refreshAIWorkSpaceFromDB(dbProvider func() *gorm.DB) {
 		ID:          int64(workspace.ID),
 		Name:        workspace.Name,
 		Directories: workspace.GetDirectories(),
-		Revision:    workspace.UpdatedAt.UnixMilli(),
 	}
 	if c.Timeline.ApplyAIWorkSpaceSnapshot(c.AcquireId(), snapshot) {
 		c.saveAIWorkSpaceTimeline()
