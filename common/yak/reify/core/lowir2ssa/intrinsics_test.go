@@ -22,7 +22,7 @@ func convertAndRender(t *testing.T, irText string) (string, string, *ssa.Program
 		t.Fatal(err)
 	}
 	ssair := Text(res.Program)
-	src, err := ssa2source.Render(context.Background(), res.Program)
+	src, err := ssa2source.RenderText(context.Background(), res.Program)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +161,34 @@ block b3 @ 0x1030
 	}
 	if !strings.Contains(src, "while (") {
 		t.Fatalf("single-block self-loop lost while:\n%s", src)
+	}
+}
+
+const ppc64Header = `target: linux/ppc64 (64-bit, big-endian)
+frame: sp=r1 fp=r31 flags=cr saved=r31 growth=-1
+registers: naming=plain width=64 flags=cr flags_width=32 args=r3,r4,r5,r6,r7,r8 return=r3
+`
+
+func TestLowerPPCRotateIntrinsics(t *testing.T) {
+	irText := ppc64Header + `function rot_test @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %r4
+  0x1001  v2:i8 = constant 0x3
+  0x1002  v3:i8 = constant 0x3c
+  0x1003  v4:i64 = intrinsic @ppc.rldicr, v1, v2, v3
+  0x1004  v5:i8 = constant 0x4
+  0x1005  v6:i8 = constant 0x3b
+  0x1006  v7:i64 = intrinsic @ppc.rldic, v1, v5, v6
+  0x1007  v8:i64 = add v4, v7
+  0x1008  return v8`
+	ssair, src, _ := convertAndRender(t, irText)
+	for _, opaque := range []string{"ppc.rldicr", "ppc.rldic"} {
+		if strings.Contains(ssair, opaque) || strings.Contains(src, opaque) {
+			t.Fatalf("%s remained opaque:\n%s\n%s", opaque, ssair, src)
+		}
+	}
+	// rldicr(v, 3, 60) is v << 3; rldic(v, 4, 59) is (v << 4) & 0x...fff0.
+	if !strings.Contains(src, "0x3") {
+		t.Fatalf("rotate constants are missing:\n%s", src)
 	}
 }
