@@ -97,7 +97,7 @@
     "$defs": {
         "binaryCoverage": {
             "type": "object",
-            "description": "一个二进制输入的覆盖记录。scanned 为成功转换的成员数，excluded 为主动排除的成员数（如 module-info），failed 为转换失败的成员数。",
+            "description": "一个二进制输入的覆盖记录。scanned 为成功转换（含降级）并参与扫描的成员数，excluded 为主动排除的成员数（如 module-info），failed 为未能产出可扫描源码的成员数。",
             "required": [
                 "input",
                 "language",
@@ -117,7 +117,7 @@
                 },
                 "scanned": {
                     "type": "integer",
-                    "description": "成功转换并参与扫描的成员数。"
+                    "description": "成功转换（含降级）并参与扫描的成员数；只返回 fallback 注释的成员不计入。"
                 },
                 "excluded": {
                     "type": "integer",
@@ -125,18 +125,18 @@
                 },
                 "failed": {
                     "type": "integer",
-                    "description": "转换失败、未能参与扫描的成员数。"
+                    "description": "未能产出可扫描源码、因而未参与扫描的成员数（读取/转换失败或只有 fallback 注释）。"
                 },
                 "reasons": {
                     "type": "array",
-                    "description": "失败成员及其原因，便于定位遗漏内容。",
+                    "description": "失败成员及降级成员的说明，便于定位遗漏或降级内容。",
                     "items": {
                         "type": "string"
                     }
                 },
                 "partial": {
                     "type": "boolean",
-                    "description": "为 true 表示该输入只完成了部分覆盖，成功成员的结果仍然保留在报告中。"
+                    "description": "为 true 表示该输入有失败或降级成员，只完成了部分覆盖；成功成员的结果仍然保留在报告中。"
                 }
             }
         },

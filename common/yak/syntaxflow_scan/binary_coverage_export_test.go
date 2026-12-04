@@ -3,6 +3,7 @@ package syntaxflow_scan_test
 import (
 	"archive/zip"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,7 +27,7 @@ import (
 // filesystem can list but not read, and module-info.class, which the compiler
 // excludes on purpose. Scanning this jar must keep the good class and report
 // the failed and excluded members separately.
-func buildPartiallyReadableJar(t *testing.T) string {
+func readFixtureMainClass(t *testing.T) []byte {
 	t.Helper()
 	fixture, err := ssatest.GetJarFile()
 	require.NoError(t, err)
@@ -46,6 +47,12 @@ func buildPartiallyReadableJar(t *testing.T) string {
 		require.NoError(t, reader.Close())
 	}
 	require.NotEmpty(t, mainClass)
+	return mainClass
+}
+
+func buildPartiallyReadableJar(t *testing.T) string {
+	t.Helper()
+	mainClass := readFixtureMainClass(t)
 
 	jarPath := filepath.Join(t.TempDir(), "partial.jar")
 	out, err := os.Create(jarPath)
@@ -213,4 +220,149 @@ func TestScanProjectExportsPartialBinaryCoverageToIRify(t *testing.T) {
 		}
 	}
 	require.True(t, sawMain, "the successfully converted class must remain in File")
+}
+
+// buildMixedClassVersionJar keeps the supported class and adds a sibling whose
+// class-file version the decompiler rejects. Reading the member succeeds; the
+// decompiler returns a fallback comment, which must not be counted as a
+// scannable class.
+func buildMixedClassVersionJar(t *testing.T, unsupportedMajor uint16) string {
+	t.Helper()
+	mainClass := readFixtureMainClass(t)
+	require.GreaterOrEqual(t, len(mainClass), 8)
+	// Present the fixture as an ordinary Java 21 class (major 65), the newest
+	// version this decompiler supports, next to the unsupported sibling.
+	binary.BigEndian.PutUint16(mainClass[6:8], 65)
+	modernClass := append([]byte(nil), mainClass...)
+	binary.BigEndian.PutUint16(modernClass[6:8], unsupportedMajor)
+
+	jarPath := filepath.Join(t.TempDir(), "mixed.jar")
+	file, err := os.Create(jarPath)
+	require.NoError(t, err)
+	writer := zip.NewWriter(file)
+
+	good, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Main.class", Method: zip.Deflate})
+	require.NoError(t, err)
+	_, err = good.Write(mainClass)
+	require.NoError(t, err)
+
+	modern, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Modern.class", Method: zip.Deflate})
+	require.NoError(t, err)
+	_, err = modern.Write(modernClass)
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+	require.NoError(t, file.Close())
+	return jarPath
+}
+
+func scanMixedVersionJar(t *testing.T, jarPath string, reporter sfreport.IReport) syntaxflow_scan.ProjectResult {
+	t.Helper()
+	result, err := syntaxflow_scan.ScanProject(context.Background(),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+		ssaconfig.WithCodeSourceLocalFile(jarPath),
+		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
+		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithReporter(reporter),
+		ssaconfig.WithRuleInputRaw(partialJarRule()),
+	)
+	require.NoError(t, err)
+	require.True(t, result.Succeeded)
+	require.Len(t, result.BinaryCoverage, 1)
+	coverage := result.BinaryCoverage[0]
+	require.True(t, coverage.Partial)
+	require.Equal(t, 1, coverage.Scanned, "only the supported class is scannable")
+	require.Equal(t, 0, coverage.Excluded)
+	require.Equal(t, 1, coverage.Failed, "the unsupported class must not count as scanned")
+	reasons := strings.Join(coverage.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+	return result
+}
+
+// TestScanProjectExportsUnsupportedClassToSarif proves the exported SARIF
+// keeps the supported class findings and marks the archive partial because a
+// newer class compiled to a fallback comment only.
+func TestScanProjectExportsUnsupportedClassToSarif(t *testing.T) {
+	jarPath := buildMixedClassVersionJar(t, 69) // Java 25; JavaJive v0.8.2 supports up to Java 21 (65).
+	reportPath := filepath.Join(t.TempDir(), "report.sarif")
+	file, err := os.Create(reportPath)
+	require.NoError(t, err)
+	reporter, err := sfreport.NewSarifReport()
+	require.NoError(t, err)
+	require.NoError(t, reporter.SetWriter(file))
+
+	scanMixedVersionJar(t, jarPath, reporter)
+	require.NoError(t, file.Close())
+
+	exported, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var document struct {
+		Runs []struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+			Results    []json.RawMessage          `json:"results"`
+		} `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal(exported, &document))
+	require.Len(t, document.Runs, 1)
+	require.NotEmpty(t, document.Runs[0].Results, "the supported class must still produce findings")
+
+	rawCoverage, ok := document.Runs[0].Properties["binary_coverage"]
+	require.True(t, ok, "exported SARIF must carry binary_coverage")
+	var coverage []ssaapi.BinaryCoverage
+	require.NoError(t, json.Unmarshal(rawCoverage, &coverage))
+	require.Len(t, coverage, 1)
+	require.True(t, coverage[0].Partial)
+	require.Equal(t, 1, coverage[0].Scanned)
+	require.Equal(t, 0, coverage[0].Excluded)
+	require.Equal(t, 1, coverage[0].Failed)
+	reasons := strings.Join(coverage[0].Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+}
+
+// TestScanProjectExportsUnsupportedClassToIRify checks the same boundary in
+// the exported IRify document.
+func TestScanProjectExportsUnsupportedClassToIRify(t *testing.T) {
+	jarPath := buildMixedClassVersionJar(t, 69)
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	file, err := os.Create(reportPath)
+	require.NoError(t, err)
+	reporter := sfreport.NewReport(sfreport.IRifyReportType)
+	require.NoError(t, reporter.SetWriter(file))
+
+	scanMixedVersionJar(t, jarPath, reporter)
+	require.NoError(t, file.Close())
+
+	exported, err := os.ReadFile(reportPath)
+	require.NoError(t, err)
+	var document struct {
+		BinaryCoverage []ssaapi.BinaryCoverage    `json:"binary_coverage"`
+		Risks          map[string]json.RawMessage `json:"Risks"`
+		File           []struct{ Path string }    `json:"File"`
+	}
+	require.NoError(t, json.Unmarshal(exported, &document))
+	require.Len(t, document.BinaryCoverage, 1)
+	coverage := document.BinaryCoverage[0]
+	require.True(t, coverage.Partial)
+	require.Equal(t, 1, coverage.Scanned)
+	require.Equal(t, 0, coverage.Excluded)
+	require.Equal(t, 1, coverage.Failed)
+	reasons := strings.Join(coverage.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+	require.NotEmpty(t, document.Risks, "the supported class must still produce findings")
+
+	var sawMain, sawModern bool
+	for _, file := range document.File {
+		if strings.Contains(file.Path, "Main") {
+			sawMain = true
+		}
+		if strings.Contains(file.Path, "Modern") {
+			sawModern = true
+		}
+	}
+	require.True(t, sawMain, "the successfully converted class must remain in File")
+	require.False(t, sawModern, "a fallback comment must not be materialized as source")
 }

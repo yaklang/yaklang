@@ -1,15 +1,18 @@
 package ssa_compile
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	javaclassparser "github.com/yaklang/javajive/classparser"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -248,13 +251,14 @@ func TestMaterializeJavaSourcesKeepsScannedClassesOnMemberFailure(t *testing.T) 
 	}
 	dir := t.TempDir()
 
-	written, excluded, failures, err := materializeJavaSources(context.Background(), failing, dir)
+	stats, err := materializeJavaSources(context.Background(), failing, nil, dir)
 	require.NoError(t, err)
-	require.Equal(t, 1, written, "the readable class is still converted")
-	require.Equal(t, 1, excluded, "module-info is counted separately")
-	require.Len(t, failures, 1)
-	require.Contains(t, failures[0], "Broken.class")
-	require.Contains(t, failures[0], "class conversion failed")
+	require.Equal(t, 1, stats.Written, "the readable class is still converted")
+	require.Equal(t, 0, stats.Degraded)
+	require.Equal(t, 1, stats.Excluded, "module-info is counted separately")
+	require.Len(t, stats.Failures, 1)
+	require.Contains(t, stats.Failures[0], "Broken.class")
+	require.Contains(t, stats.Failures[0], "class conversion failed")
 
 	source, readErr := os.ReadFile(filepath.Join(dir, "pkg", "Good.java"))
 	require.NoError(t, readErr)
@@ -262,10 +266,138 @@ func TestMaterializeJavaSourcesKeepsScannedClassesOnMemberFailure(t *testing.T) 
 	_, statErr := os.Stat(filepath.Join(dir, "pkg", "Broken.java"))
 	require.True(t, os.IsNotExist(statErr))
 
-	coverage := newArchiveCoverage("lib.jar", written, excluded, failures)
+	coverage := newArchiveCoverage("lib.jar", stats)
 	require.True(t, coverage.Partial)
 	require.Equal(t, 1, coverage.Scanned)
 	require.Equal(t, 1, coverage.Excluded)
 	require.Equal(t, 1, coverage.Failed)
 	require.Contains(t, strings.Join(coverage.Reasons, " "), "Broken.class")
+}
+
+// buildMixedClassVersionJar copies the fixture's supported class and adds a
+// sibling whose class-file version is newer than the decompiler supports. The
+// bytes are otherwise valid, so the archive lists and reads the entry; the
+// decompiler is the layer that rejects it.
+func buildMixedClassVersionJar(t *testing.T, unsupportedMajor uint16) string {
+	t.Helper()
+	fixture, err := zip.OpenReader(testJarPath)
+	require.NoError(t, err)
+	defer fixture.Close()
+
+	var mainClass []byte
+	for _, file := range fixture.File {
+		if file.Name != "com/java/main/Main.class" {
+			continue
+		}
+		reader, err := file.Open()
+		require.NoError(t, err)
+		mainClass, err = io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NoError(t, reader.Close())
+	}
+	require.NotEmpty(t, mainClass)
+	require.GreaterOrEqual(t, len(mainClass), 8)
+	// Present the fixture as an ordinary Java 21 class (major 65), the newest
+	// version this decompiler supports, next to the unsupported sibling.
+	binary.BigEndian.PutUint16(mainClass[6:8], 65)
+	modernClass := append([]byte(nil), mainClass...)
+	binary.BigEndian.PutUint16(modernClass[6:8], unsupportedMajor)
+
+	jarPath := filepath.Join(t.TempDir(), "mixed.jar")
+	file, err := os.Create(jarPath)
+	require.NoError(t, err)
+	writer := zip.NewWriter(file)
+
+	good, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Main.class", Method: zip.Deflate})
+	require.NoError(t, err)
+	_, err = good.Write(mainClass)
+	require.NoError(t, err)
+
+	modern, err := writer.CreateHeader(&zip.FileHeader{Name: "com/java/main/Modern.class", Method: zip.Deflate})
+	require.NoError(t, err)
+	_, err = modern.Write(modernClass)
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+	require.NoError(t, file.Close())
+	return jarPath
+}
+
+func TestPrepareJavaArchiveTreatsUnsupportedClassAsFailure(t *testing.T) {
+	jarPath := buildMixedClassVersionJar(t, 69) // Java 25; the decompiler supports up to Java 21 (65).
+
+	prepared, err := prepareJavaArchive(context.Background(), jarPath)
+	require.NoError(t, err)
+	require.NotNil(t, prepared)
+	t.Cleanup(prepared.Cleanup)
+
+	require.Equal(t, 1, prepared.Coverage.Scanned, "only the supported class produced scannable source")
+	require.Equal(t, 0, prepared.Coverage.Excluded)
+	require.Equal(t, 1, prepared.Coverage.Failed, "the unsupported class is not a successful scan member")
+	require.True(t, prepared.Coverage.Partial)
+	reasons := strings.Join(prepared.Coverage.Reasons, "\n")
+	require.Contains(t, reasons, "Modern.class")
+	require.Contains(t, strings.ToLower(reasons), "unsupported")
+
+	require.True(t, fileExists(t, filepath.Join(prepared.Dir, "com", "java", "main", "Main.java")))
+	_, statErr := os.Stat(filepath.Join(prepared.Dir, "com", "java", "main", "Modern.java"))
+	require.True(t, os.IsNotExist(statErr), "a fallback comment is not scannable source")
+}
+
+// partialOutcomeFS returns a degraded outcome for one named member and complete
+// outcomes for the rest.
+type partialOutcomeFS struct {
+	fi.FileSystem
+	name    string
+	outcome javaclassparser.ClassDecompileOutcome
+}
+
+func (f partialOutcomeFS) ReadClassOutcome(name string) (javaclassparser.ClassDecompileOutcome, error) {
+	if name == f.name {
+		return f.outcome, nil
+	}
+	source, err := f.ReadFile(name)
+	if err != nil {
+		return javaclassparser.ClassDecompileOutcome{}, err
+	}
+	return javaclassparser.ClassDecompileOutcome{
+		Source: source,
+		Status: javaclassparser.ClassDecompileComplete,
+	}, nil
+}
+
+func TestMaterializeJavaSourcesCountsDegradedSourceAsPartial(t *testing.T) {
+	archive := filesys.NewVirtualFs()
+	archive.AddFile("pkg/Good.class", "public class Good { int value = 1; }\n")
+	archive.AddFile("pkg/Partial.class", "public class Partial { int value = 2; }\n")
+	archive.AddFile("module-info.class", "module sample {}")
+
+	reader := partialOutcomeFS{
+		FileSystem: archive,
+		name:       "pkg/Partial.class",
+		outcome: javaclassparser.ClassDecompileOutcome{
+			Source:      []byte("public class Partial { int value = 2; }\n"),
+			Status:      javaclassparser.ClassDecompilePartial,
+			StubMethods: []string{"missing"},
+		},
+	}
+	dir := t.TempDir()
+
+	stats, err := materializeJavaSources(context.Background(), archive, reader, dir)
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.Written, "degraded source is still scannable")
+	require.Equal(t, 1, stats.Degraded)
+	require.Equal(t, 1, stats.Excluded)
+	require.Empty(t, stats.Failures)
+	require.Contains(t, strings.Join(stats.Warnings, "\n"), "Partial.class")
+
+	coverage := newArchiveCoverage("lib.jar", stats)
+	require.True(t, coverage.Partial, "a degraded member makes the archive partial")
+	require.Equal(t, 2, coverage.Scanned)
+	require.Equal(t, 0, coverage.Failed)
+	require.Equal(t, 1, coverage.Excluded)
+	require.Contains(t, strings.Join(coverage.Reasons, "\n"), "decompiled partially")
+
+	require.True(t, fileExists(t, filepath.Join(dir, "pkg", "Good.java")))
+	require.True(t, fileExists(t, filepath.Join(dir, "pkg", "Partial.java")))
 }
