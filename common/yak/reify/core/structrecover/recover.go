@@ -534,18 +534,14 @@ func (r *recovery) build() []*Struct {
 	merged := make(map[string]*Struct)
 	var order []string
 	for _, candidate := range candidates {
-		key := candidate.Signature()
+		key := candidate.layoutKey()
 		existing := merged[key]
 		if existing == nil {
 			merged[key] = candidate
 			order = append(order, key)
 			continue
 		}
-		existing.Members = append(existing.Members, candidate.Members...)
-		existing.Hits += candidate.Hits
-		existing.Conflicts += candidate.Conflicts
-		existing.Confidence = confidence(existing.Hits, existing.Conflicts)
-		existing.Score = score(existing)
+		mergeEvidence(existing, candidate)
 	}
 	result := make([]*Struct, 0, len(order))
 	for _, key := range order {
@@ -559,6 +555,38 @@ func (r *recovery) build() []*Struct {
 		return result[i].Members[0] < result[j].Members[0]
 	})
 	return result
+}
+
+// mergeEvidence folds a second instance into the first. Pointer and array
+// evidence wins over a plain integer guess, because one instance saw the use
+// the other did not.
+func mergeEvidence(into, from *Struct) {
+	into.Members = append(into.Members, from.Members...)
+	into.Hits += from.Hits
+	into.Conflicts += from.Conflicts
+	for index := range into.Fields {
+		if index >= len(from.Fields) {
+			break
+		}
+		field := &into.Fields[index]
+		other := from.Fields[index]
+		field.Read = field.Read || other.Read
+		field.Write = field.Write || other.Write
+		field.Hits += other.Hits
+		switch {
+		case other.Kind == KindPointer:
+			field.Kind = KindPointer
+			if field.PointerTo == 0 {
+				field.PointerTo = other.PointerTo
+			}
+		case other.Kind == KindArray && field.Kind != KindArray:
+			field.Kind = KindArray
+			field.Stride = other.Stride
+			field.Count = other.Count
+		}
+	}
+	into.Confidence = confidence(into.Hits, into.Conflicts)
+	into.Score = score(into)
 }
 
 func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef]int64) *Struct {
