@@ -74,6 +74,9 @@ const (
 	MemOpFlagOffsetKnown MemOpFlags = 1 << iota
 	MemOpFlagIndexScaled
 	MemOpFlagIsWrite
+	// MemOpFlagFrameSpill marks an uninitialized stack-frame read. It replaces
+	// the old ssa.OpSpill instruction without adding IR rows.
+	MemOpFlagFrameSpill
 )
 
 // AliasEdgeKind classifies a supplementary memory/pointer edge not already
@@ -128,6 +131,7 @@ type IrMemOp struct {
 	AuxValueID  int64  `json:"aux_value_id" gorm:"not null"`
 	ConstOffset int64  `json:"const_offset" gorm:"not null"`
 	ByteWidth   int64  `json:"byte_width" gorm:"not null"`
+	TypeID      int64  `json:"type_id" gorm:"not null"`
 	Flags       int64  `json:"flags" gorm:"not null"`
 }
 
