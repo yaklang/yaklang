@@ -74,8 +74,7 @@ const (
 	MemOpFlagOffsetKnown MemOpFlags = 1 << iota
 	MemOpFlagIndexScaled
 	MemOpFlagIsWrite
-	// MemOpFlagFrameSpill marks an uninitialized stack-frame read. It replaces
-	// the old ssa.OpSpill instruction without adding IR rows.
+	// MemOpFlagFrameSpill marks an uninitialized stack-frame read.
 	MemOpFlagFrameSpill
 )
 
