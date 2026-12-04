@@ -128,19 +128,12 @@ func analyzeFunctionLeak(fn *ssa.Function, reg *registry, freeParams, freeDerefP
 	// Empty entry: do NOT seed formals as Alive for leak (avoids reporting params).
 	entrySeed := newPathState()
 
-	blocks := make([]*ssa.BasicBlock, 0, len(fn.Blocks))
-	blockIndex := make(map[int64]int)
-	for _, bid := range fn.Blocks {
-		b, ok := fn.GetBasicBlockByID(bid)
-		if !ok || b == nil {
-			continue
-		}
-		blockIndex[b.GetId()] = len(blocks)
-		blocks = append(blocks, b)
-	}
-	if len(blocks) == 0 {
+	view := buildCFGView(fn, nil, true)
+	if view == nil {
 		return nil
 	}
+	blocks := view.blocks
+	blockIndex := view.index
 
 	inState := make([]*pathState, len(blocks))
 	outState := make([]*pathState, len(blocks))
@@ -149,9 +142,9 @@ func analyzeFunctionLeak(fn *ssa.Function, reg *registry, freeParams, freeDerefP
 		outState[i] = newPathState()
 	}
 
-	entryID := fn.EnterBlock
-	if entryID <= 0 && len(fn.Blocks) > 0 {
-		entryID = fn.Blocks[0]
+	entryID := int64(0)
+	if view.entry >= 0 && view.entry < len(blocks) {
+		entryID = blocks[view.entry].GetId()
 	}
 
 	work := make([]int, 0, len(blocks))
@@ -163,8 +156,12 @@ func analyzeFunctionLeak(fn *ssa.Function, reg *registry, freeParams, freeDerefP
 		inWork[i] = true
 		work = append(work, i)
 	}
-	for i := range blocks {
-		enqueue(i)
+	if view.entry >= 0 {
+		enqueue(view.entry)
+	} else {
+		for i := range blocks {
+			enqueue(i)
+		}
 	}
 
 	maxIter := len(blocks)*8 + 8

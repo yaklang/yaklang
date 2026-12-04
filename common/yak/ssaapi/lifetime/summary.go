@@ -1,7 +1,10 @@
 package lifetime
 
 import (
+	"context"
+
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // calleeSummaries aggregates interprocedural formal-parameter effects:
@@ -43,11 +46,16 @@ type summaryCall struct {
 	isFree  bool
 }
 
-// buildCalleeSummaries scans each function once for direct free / free-* /
-// deref effects, then propagates through the call graph with a worklist.
-func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
+// buildCalleeSummaries derives direct free/deref effects from relational facts,
+// then propagates them through the call graph. Only functions that own a
+// lifecycle fact, or that contain a call, are materialized.
+func buildCalleeSummaries(prog *ssa.Program, st *programState) *calleeSummaries {
 	out := emptyCalleeSummaries()
-	if prog == nil {
+	if prog == nil || st == nil {
+		return out
+	}
+	store := prog.MemFacts()
+	if store == nil {
 		return out
 	}
 
@@ -65,108 +73,95 @@ func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
 		}
 	}
 
+	aliasesCache := make(map[int64]map[int64]int)
+	aliasesFor := func(fn *ssa.Function) map[int64]int {
+		if fn == nil {
+			return nil
+		}
+		if aliases, ok := aliasesCache[fn.GetId()]; ok {
+			return aliases
+		}
+		aliases := collectParamAliases(fn)
+		aliasesCache[fn.GetId()] = aliases
+		return aliases
+	}
+	getFunction := func(id int64) *ssa.Function {
+		if id <= 0 {
+			return nil
+		}
+		return st.funcByID(id)
+	}
+
+	// Pass 1: direct effects come from the fact rows emitted by the frontend.
+	// Load/Store targets are pointer dereferences; field projections also emit
+	// a Deref row, so this covers all languages using the shared EmitLoad /
+	// EmitStore / EmitFieldAddr path.
+	for _, op := range store.OpsByKinds(
+		ssadb.MemOpFree, ssadb.MemOpRealloc, ssadb.MemOpMove,
+		ssadb.MemOpDeref, ssadb.MemOpDerefBase, ssadb.MemOpLoad, ssadb.MemOpStore,
+	) {
+		if op == nil || op.FuncID <= 0 || op.TargetID <= 0 {
+			continue
+		}
+		fn := getFunction(op.FuncID)
+		if fn == nil {
+			continue
+		}
+		aliases := aliasesFor(fn)
+		av := resolveProgValue(prog, op.TargetID)
+		if av == nil {
+			continue
+		}
+		switch ssadb.MemOpKind(op.OpKind) {
+		case ssadb.MemOpDeref, ssadb.MemOpDerefBase, ssadb.MemOpLoad, ssadb.MemOpStore:
+			if len(aliases) > 0 {
+				markDeref(aliases, ensureIdxMap(out.derefParams, fn.GetId()), av)
+			}
+		case ssadb.MemOpFree, ssadb.MemOpRealloc, ssadb.MemOpMove:
+			idx, throughStar, hit := classifyFreeArg(av, aliases)
+			if !hit {
+				continue
+			}
+			if throughStar {
+				ensureIdxMap(out.freeDerefParams, fn.GetId())[idx] = struct{}{}
+			} else {
+				ensureIdxMap(out.freeParams, fn.GetId())[idx] = struct{}{}
+			}
+		}
+	}
+
 	callsByFunc := make(map[int64][]summaryCall)
 	callers := make(map[int64][]int64)
 	functions := make(map[int64]*ssa.Function)
 
-	// Pass 1: direct effects per function and one call-graph edge set.
-	prog.EachFunction(func(fn *ssa.Function) {
-		if fn == nil {
-			return
+	// Pass 2: collect call edges without materializing every function body.
+	for _, inst := range ssa.MatchInstructionByOpcodes(context.Background(), prog, ssa.SSAOpcodeCall) {
+		call, ok := ssa.ToCall(resolveInstruction(inst))
+		if !ok || call == nil {
+			continue
 		}
-		defer func() { _ = recover() }()
+		fn := call.GetFunc()
+		if fn == nil || fn.GetId() <= 0 {
+			continue
+		}
 		fid := fn.GetId()
 		functions[fid] = fn
-		aliases := collectParamAliases(fn)
-		freed := ensureIdxMap(out.freeParams, fid)
-		freedStar := ensureIdxMap(out.freeDerefParams, fid)
-		deref := ensureIdxMap(out.derefParams, fid)
-
-		for _, bid := range fn.Blocks {
-			b, ok := fn.GetBasicBlockByID(bid)
-			if !ok || b == nil {
-				continue
-			}
-			// Phis + Insts for deref; Insts only for free (matches old builders).
-			for _, iid := range append(append([]int64{}, b.Phis...), b.Insts...) {
-				inst, ok := b.GetInstructionById(iid)
-				if !ok || inst == nil {
-					continue
-				}
-				inst = resolveInstruction(inst)
-				v, ok := inst.(ssa.Value)
-				if !ok || v == nil {
-					continue
-				}
-				if len(aliases) > 0 {
-					if v.IsMember() && !isUndefinedValue(v) {
-						markDeref(aliases, deref, v.GetObject())
-					}
-					if ptr := starDerefPointer(v); ptr != nil {
-						markDeref(aliases, deref, ptr)
-					}
-					if ptr := registeredDerefPointer(v, reg); ptr != nil {
-						markDeref(aliases, deref, ptr)
-					}
-				}
-			}
-			for _, iid := range b.Insts {
-				inst, ok := b.GetInstructionById(iid)
-				if !ok || inst == nil {
-					continue
-				}
-				inst = resolveInstruction(inst)
-				call, ok := ssa.ToCall(inst)
-				if !ok || call == nil {
-					continue
-				}
-				callees := resolveCalleeFuncIDs(call)
-				isFree := isFreeCall(call, reg)
-				if len(callees) > 0 {
-					callsByFunc[fid] = append(callsByFunc[fid], summaryCall{
-						call:    call,
-						callees: callees,
-						isFree:  isFree,
-					})
-					for _, cid := range callees {
-						callers[cid] = append(callers[cid], fid)
-					}
-				}
-				if !isFree {
-					continue
-				}
-				argIDs := append([]int64(nil), call.Args...)
-				if reg != nil {
-					if ks := reg.killArgs(call.GetId()); len(ks) > 0 {
-						argIDs = ks
-					}
-				}
-				for _, aid := range argIDs {
-					if idx, ok := aliases[aid]; ok {
-						freed[idx] = struct{}{}
-					} else if av, ok := call.GetValueById(aid); ok && av != nil {
-						if p, ok := ssa.ToParameter(av); ok && p != nil && !p.IsFreeValue {
-							freed[p.FormalParameterIndex] = struct{}{}
-						}
-					}
-					av, ok := call.GetValueById(aid)
-					if !ok || av == nil {
-						continue
-					}
-					if idx, throughStar, hit := classifyFreeArg(av, aliases); hit && throughStar {
-						freedStar[idx] = struct{}{}
-					}
-				}
-			}
+		callees := resolveCalleeFuncIDs(call)
+		if len(callees) == 0 {
+			continue
 		}
-		pruneEmpty(out.freeParams, fid)
-		pruneEmpty(out.freeDerefParams, fid)
-		pruneEmpty(out.derefParams, fid)
-	})
+		callsByFunc[fid] = append(callsByFunc[fid], summaryCall{
+			call:    call,
+			callees: callees,
+			isFree:  isFreeCall(call, st.reg),
+		})
+		for _, cid := range callees {
+			callers[cid] = append(callers[cid], fid)
+		}
+	}
 
-	// Pass 2: worklist over the call graph. A caller is revisited only when a
-	// callee summary changed, so the fixpoint no longer scans the whole program
-	// once per round.
+	// Pass 3: worklist over the call graph. A caller is revisited only when a
+	// callee summary changed.
 	queue := make([]int64, 0, len(callsByFunc))
 	queued := make(map[int64]bool, len(callsByFunc))
 	enqueue := func(fid int64) {
@@ -187,7 +182,7 @@ func buildCalleeSummaries(prog *ssa.Program, reg *registry) *calleeSummaries {
 		if fn == nil {
 			continue
 		}
-		aliases := collectParamAliases(fn)
+		aliases := aliasesFor(fn)
 		freed := ensureIdxMap(out.freeParams, fid)
 		freedStar := ensureIdxMap(out.freeDerefParams, fid)
 		deref := ensureIdxMap(out.derefParams, fid)
