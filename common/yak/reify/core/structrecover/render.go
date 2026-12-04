@@ -1,0 +1,139 @@
+package structrecover
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// RenderC renders recovered layouts as C declarations. Missing names are filled
+// by the deterministic namer first, so the output is always valid C.
+func RenderC(structs []*Struct) string {
+	_ = HeuristicNamer{}.Name(context.Background(), structs)
+	var out strings.Builder
+	out.WriteString("/* Recovered from memory access facts. Offsets are exact; names are inferred. */\n")
+	names := structNames(structs)
+	for _, candidate := range structs {
+		name := candidate.Name
+		if name == "" {
+			name = "struct_unknown"
+		}
+		fmt.Fprintf(&out, "\nstruct %s {\n", name)
+		renderFields(&out, candidate, names)
+		out.WriteString("};\n")
+	}
+	return out.String()
+}
+
+func structNames(structs []*Struct) map[int64]string {
+	result := make(map[int64]string)
+	for _, candidate := range structs {
+		for _, member := range candidate.Members {
+			result[member] = candidate.Name
+		}
+	}
+	return result
+}
+
+type fieldSpan struct {
+	offset int64
+	size   int64
+	fields []Field
+}
+
+// renderFields emits each field at its exact offset, inserting byte padding for
+// gaps. Fields that overlap share one byte span and are reported as a comment,
+// because C cannot place two members at the same address without a union.
+func renderFields(out *strings.Builder, candidate *Struct, names map[int64]string) {
+	fields := append([]Field(nil), candidate.Fields...)
+	sort.SliceStable(fields, func(i, j int) bool { return fields[i].Offset < fields[j].Offset })
+	position := int64(0)
+	for index := 0; index < len(fields); {
+		field := fields[index]
+		if field.Offset > position {
+			fmt.Fprintf(out, "    uint8_t pad_%d[%d];\n", position, field.Offset-position)
+			position = field.Offset
+		}
+		end := field.End()
+		group := []Field{field}
+		next := index + 1
+		for next < len(fields) && fields[next].Offset < end {
+			group = append(group, fields[next])
+			if fields[next].End() > end {
+				end = fields[next].End()
+			}
+			next++
+		}
+		if len(group) > 1 {
+			comment := make([]string, 0, len(group))
+			for _, member := range group {
+				comment = append(comment, fmt.Sprintf("%d:%s", member.Offset, CTypeOf(member)))
+			}
+			fmt.Fprintf(out, "    uint8_t raw_%d[%d]; /* union: %s */\n", field.Offset, end-field.Offset, strings.Join(comment, ", "))
+		} else {
+			renderField(out, field, names)
+		}
+		position = end
+		index = next
+	}
+}
+
+func renderField(out *strings.Builder, field Field, names map[int64]string) {
+	name := field.Name
+	if name == "" {
+		name = fmt.Sprintf("field_%d", field.Offset)
+	}
+	switch field.Kind {
+	case KindPointer:
+		target := names[field.PointerTo]
+		if target != "" {
+			fmt.Fprintf(out, "    struct %s *%s;\n", target, name)
+			return
+		}
+		fmt.Fprintf(out, "    void *%s;\n", name)
+	case KindArray:
+		count := field.Count
+		if count <= 0 {
+			count = 1
+		}
+		fmt.Fprintf(out, "    %s %s[%d];\n", scalarType(field.Size), name, count)
+	default:
+		fmt.Fprintf(out, "    %s %s;\n", scalarType(field.Size), name)
+	}
+}
+
+// CTypeOf is the C spelling of one recovered field, used in comments and by
+// callers that build their own declarations.
+func CTypeOf(field Field) string {
+	switch field.Kind {
+	case KindPointer:
+		return "void *"
+	case KindArray:
+		count := field.Count
+		if count <= 0 {
+			count = 1
+		}
+		return fmt.Sprintf("%s[%d]", scalarType(field.Size), count)
+	default:
+		return scalarType(field.Size)
+	}
+}
+
+func scalarType(size int64) string {
+	switch size {
+	case 1:
+		return "int8_t"
+	case 2:
+		return "int16_t"
+	case 4:
+		return "int32_t"
+	case 8:
+		return "int64_t"
+	default:
+		if size <= 0 {
+			size = 8
+		}
+		return fmt.Sprintf("uint8_t /* %d bytes */", size)
+	}
+}
