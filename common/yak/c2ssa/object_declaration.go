@@ -69,5 +69,5 @@ func (b *astbuilder) declareFileObject(spec cparser.IDeclarationSpecifierContext
 	} else {
 		obj.initial = b.GetDefaultValue(typ)
 	}
-	b.EmitStore(obj.address, obj.initial)
+	ssa.RecordMemoryWrite(obj.initial, obj.address, obj.initial, typ, b.EmitConstInst(int64(0)))
 }
