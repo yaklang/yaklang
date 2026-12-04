@@ -171,6 +171,18 @@ UNSAFE
 package org.learn;
 import java.util.ArrayList;
 public class DemoForClassName {
+    static class NativeLoader extends ClassLoader {
+        @Override
+        protected String findLibrary(String libname) {
+            String nativeDir = "/tmp/native";
+            java.io.File dllFile = new java.io.File(nativeDir, "lib" + libname + ".so");
+            return dllFile.getAbsolutePath();
+        }
+        @Override
+        public String toString() {
+            return "loader:" + getClass().getName() + "/" + System.getProperty("user.dir");
+        }
+    }
     private static void demoCreateThread(String userInput) throws ClassNotFoundException,
             IllegalAccessException, InstantiationException, InterruptedException {
         Class<?> loadClass = Class.forName("org.my.MyThread");

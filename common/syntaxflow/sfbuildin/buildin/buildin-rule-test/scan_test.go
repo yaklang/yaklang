@@ -77,6 +77,10 @@ func TestSourceRuleFalsePositiveFixes(t *testing.T) {
 		filepath.Join("..", "c", "cwe-319-cleartext", "c-cleartext-transmission.sf"),
 		// C# JSON 注入：只匹配带 "key": 的 JSON 结构，排除异常消息/文案/版本号拼接
 		filepath.Join("..", "csharp", "cwe-111-json-injection", "csharp-json-injection.sf"),
+		// C# 日志拼接：只报非字面量操作数，排除纯常量折叠
+		filepath.Join("..", "csharp", "cwe-117-log-forging", "source-csharp-log-concat.sf"),
+		// C# Response.Redirect：剥离注释/cref/枚举文本
+		filepath.Join("..", "csharp", "cwe-601-open-redirect", "source-csharp-response-redirect.sf"),
 		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-variable-expansion.sf"),
 		filepath.Join("..", "bash", "unsafe-shell-expansion", "bash-unquoted-command-substitution.sf"),
 		filepath.Join("..", "general", "insecure-api", "unquoted-variable-expansion-in-command.sf"),
@@ -115,6 +119,12 @@ func TestBuiltinRuleOverMatchFixes(t *testing.T) {
 		filepath.Join("..", "java", "cwe-15-setting-manipulation", "ssa-java-system-set-property.sf"),
 		// 会话登出：signOut 是修复动作，不作为告警点
 		filepath.Join("..", "java", "cwe-613-insufficient-session-expiration", "java-insufficient-session-expiration.sf"),
+		// Class.forName：只报真实反射汇点，ClassLoader 文件路径/toString 不报
+		filepath.Join("..", "java", "cwe-470-reflection-call-security", "java-reflection-for-class-unsafe.sf"),
+		// Python redirect：url_for 站内路由视为安全
+		filepath.Join("..", "python", "cwe-601-open-redirect", "python-redirect-request.sf"),
+		// Python 批量赋值：排除 hashlib/headers/client_kwargs 的 update
+		filepath.Join("..", "python", "cwe-915-mass-assignment", "python-mass-assignment.sf"),
 		// Java 配置密码：只读 Spring 配置文件，排除 i18n/占位符
 		filepath.Join("..", "java", "cwe-287-improper-authentication", "java-improper-password-config.sf"),
 		// JSP EL：只报告请求可控作用域

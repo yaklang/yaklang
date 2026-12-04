@@ -80,4 +80,17 @@ def wb_health():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
 NEG
+	'safefile://nonorm.py': <<<NEG
+import hashlib
+
+def hash_it(data):
+    h = hashlib.md5()
+    h.update(data.encode("utf-8"))
+    return h.hexdigest()
+
+def merge(headers, conn_extra_options, client_kwargs):
+    headers.update(conn_extra_options)
+    client_kwargs.update({"timeout": 10})
+    return headers, client_kwargs
+NEG
 )
