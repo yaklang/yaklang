@@ -91,6 +91,37 @@ func TestProjectCompileJobsBinaryClaimsFileTarget(t *testing.T) {
 	require.False(t, request.Source, "a binary frontend claims the file")
 }
 
+func TestResolveProjectFrontendRequestWithoutBinaryFrontendKeepsSource(t *testing.T) {
+	// The CLI links ssa_compile, so artifact frontends are normally present.
+	// A library build can omit it; removing the registrations reproduces that.
+	saved := make(map[ssaconfig.Language][]ssaapi.LanguageBuilder)
+	for _, language := range []ssaconfig.Language{ssaconfig.BINARY, ssaconfig.JAR} {
+		saved[language] = ssaapi.LanguageBuilderCreater[language]
+		delete(ssaapi.LanguageBuilderCreater, language)
+	}
+	t.Cleanup(func() {
+		for language, frontends := range saved {
+			if frontends != nil {
+				ssaapi.LanguageBuilderCreater[language] = frontends
+			}
+		}
+	})
+	require.Empty(t, ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary))
+
+	target := t.TempDir()
+	combined := newTestProjectConfig(t, target, WithAllLanguages(ssaapi.LanguageKindAll))
+	request, err := resolveProjectFrontendRequest(context.Background(), combined)
+	require.NoError(t, err)
+	require.True(t, request.Source)
+	require.False(t, request.Binary, "a combined request keeps the source scan")
+
+	binaryOnly := newTestProjectConfig(t, target, WithAllLanguages(ssaapi.LanguageKindBinary))
+	request, err = resolveProjectFrontendRequest(context.Background(), binaryOnly)
+	require.NoError(t, err)
+	require.False(t, request.Source)
+	require.False(t, request.Binary)
+}
+
 func TestResolveProjectFrontendRequestUnknownKind(t *testing.T) {
 	cfg := newTestProjectConfig(t, t.TempDir(), WithAllLanguages(ssaapi.LanguageKind("bogus")))
 	_, err := resolveProjectFrontendRequest(context.Background(), cfg)
