@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -71,4 +73,17 @@ println(a[2])
 	_, _, ir, err := compileToIRFromCodeWithExternBindings(code, "yak", nil)
 	require.NoError(t, err)
 	require.Contains(t, ir, "call i64 @yak_runtime_get_field")
+}
+
+// A loop variable that the body assigns back (`i = 4; continue`) can be paired
+// with itself as its own member key by member-call propagation. Treating that
+// pair as a container read asked for the element at key i while evaluating i,
+// and the read re-entered itself until the compiler ran out of stack. The
+// script below is the smallest mustpass file that hit it.
+func TestPhiLowering_SelfKeyedLoopVariableDoesNotRecurse(t *testing.T) {
+	code, err := os.ReadFile(filepath.Join("..", "..", "yaktest", "mustpass", "files", "forloopvar_go122.yak"))
+	require.NoError(t, err)
+	_, _, ir, err := compileToIRFromCodeWithExternBindings(string(code), "yak", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, ir)
 }

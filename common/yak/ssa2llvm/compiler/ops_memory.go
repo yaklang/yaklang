@@ -624,6 +624,19 @@ func (c *Compiler) dynamicMemberReadValue(contextInst ssa.Instruction, val ssa.V
 	if !c.memberDynamicReadReady(contextInst, val) {
 		return llvm.ConstInt(c.LLVMCtx.Int64Type(), 0, false), nil
 	}
+	// A key that resolves back to the member itself cannot be evaluated: the
+	// front end's member-call propagation can pair a loop variable with itself
+	// as key. Return the placeholder word instead of recursing until the
+	// compiler runs out of stack.
+	if c.dynamicMemberReadInFlight == nil {
+		c.dynamicMemberReadInFlight = make(map[int64]struct{})
+	}
+	valID := val.GetId()
+	if _, busy := c.dynamicMemberReadInFlight[valID]; busy {
+		return llvm.ConstInt(c.LLVMCtx.Int64Type(), 0, false), nil
+	}
+	c.dynamicMemberReadInFlight[valID] = struct{}{}
+	defer delete(c.dynamicMemberReadInFlight, valID)
 	obj, key := c.firstOwnerObjectKey(val)
 	if nameObj := c.memberObjectFromValueName(val); nameObj != nil && (obj == nil || nameObj.GetId() != obj.GetId()) {
 		obj = nameObj
