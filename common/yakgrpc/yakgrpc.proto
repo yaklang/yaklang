@@ -2527,6 +2527,9 @@ message AISessionFilter {
   // 按 IM 平台筛选（如 feishu / dingtalk），仅当 Source 含 "im" 时有意义；
   // 匹配 ai_sessions_v1.im_source JSON 内的 platform 字段。
   repeated string Platform = 4;
+  // 按会话绑定的 AI 工作空间筛选（OR，与其他条件 AND 组合）；
+  // 匹配 ai_sessions_v1.work_space_id 列。未启动过的会话该列为 0，不会命中。
+  repeated int64 WorkSpaceId = 5;
 }
 
 message AISession {

@@ -12375,7 +12375,10 @@ type AISessionFilter struct {
 	Source []string `protobuf:"bytes,3,rep,name=Source,proto3" json:"Source,omitempty"`
 	// 按 IM 平台筛选（如 feishu / dingtalk），仅当 Source 含 "im" 时有意义；
 	// 匹配 ai_sessions_v1.im_source JSON 内的 platform 字段。
-	Platform      []string `protobuf:"bytes,4,rep,name=Platform,proto3" json:"Platform,omitempty"`
+	Platform []string `protobuf:"bytes,4,rep,name=Platform,proto3" json:"Platform,omitempty"`
+	// 按会话绑定的 AI 工作空间筛选（OR，与其他条件 AND 组合）；
+	// 匹配 ai_sessions_v1.work_space_id 列。未启动过的会话该列为 0，不会命中。
+	WorkSpaceId   []int64 `protobuf:"varint,5,rep,packed,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12434,6 +12437,13 @@ func (x *AISessionFilter) GetSource() []string {
 func (x *AISessionFilter) GetPlatform() []string {
 	if x != nil {
 		return x.Platform
+	}
+	return nil
+}
+
+func (x *AISessionFilter) GetWorkSpaceId() []int64 {
+	if x != nil {
+		return x.WorkSpaceId
 	}
 	return nil
 }
@@ -84627,12 +84637,13 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x10\n" +
 	"\x03Seq\x18\x03 \x01(\x03R\x03Seq\x12\x1c\n" +
 	"\tUserInput\x18\x04 \x01(\tR\tUserInput\x12\x1c\n" +
-	"\tForgeName\x18\x05 \x01(\tR\tForgeName\"}\n" +
+	"\tForgeName\x18\x05 \x01(\tR\tForgeName\"\x9f\x01\n" +
 	"\x0fAISessionFilter\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x03(\tR\tSessionID\x12\x18\n" +
 	"\aKeyword\x18\x02 \x01(\tR\aKeyword\x12\x16\n" +
 	"\x06Source\x18\x03 \x03(\tR\x06Source\x12\x1a\n" +
-	"\bPlatform\x18\x04 \x03(\tR\bPlatform\"\xca\x03\n" +
+	"\bPlatform\x18\x04 \x03(\tR\bPlatform\x12 \n" +
+	"\vWorkSpaceId\x18\x05 \x03(\x03R\vWorkSpaceId\"\xca\x03\n" +
 	"\tAISession\x12\x0e\n" +
 	"\x02Id\x18\x01 \x01(\x03R\x02Id\x12\x1c\n" +
 	"\tSessionID\x18\x02 \x01(\tR\tSessionID\x12\x14\n" +
