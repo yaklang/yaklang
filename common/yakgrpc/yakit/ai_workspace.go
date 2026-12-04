@@ -182,6 +182,9 @@ func DeleteAIWorkSpaceByIDs(db *gorm.DB, ids []int64) (int64, error) {
 	return result.RowsAffected, nil
 }
 
+// DeleteAIWorkSpace removes workspace rows by filter without touching AI
+// sessions. It is the entry point for callers that only manage the workspace
+// table; session-aware callers resolve the ids and cascade explicitly.
 func DeleteAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) (int64, error) {
 	ids, err := QueryAIWorkSpaceIDsForDelete(db, filter)
 	if err != nil {
@@ -243,7 +246,7 @@ func EnsureDefaultAIWorkSpace(db *gorm.DB) (*schema.AIWorkSpace, error) {
 		// fails; tools can report the real filesystem error later.
 		_ = err
 	}
-	return EnsureAIWorkSpace(db, DefaultAIWorkSpaceName, []string{directory})
+	return ensureAIWorkSpace(db, DefaultAIWorkSpaceName, []string{directory})
 }
 
 // ResolveAISessionWorkSpaceID returns the workspace a session must run in.
@@ -288,10 +291,10 @@ func ensureDefaultAIWorkSpaceID(profileDB *gorm.DB) int64 {
 	return int64(workspace.ID)
 }
 
-// EnsureAIWorkSpace returns the named workspace, creating it with the supplied
+// ensureAIWorkSpace returns the named workspace, creating it with the supplied
 // directories when absent. Name uniqueness is enforced by both the DB index and
 // the retry path, so concurrent session starts converge on one row.
-func EnsureAIWorkSpace(db *gorm.DB, name string, directories []string) (*schema.AIWorkSpace, error) {
+func ensureAIWorkSpace(db *gorm.DB, name string, directories []string) (*schema.AIWorkSpace, error) {
 	if db == nil {
 		return nil, utils.Error("database is nil")
 	}

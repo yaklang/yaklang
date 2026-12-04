@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 )
 
 // TimelinePromotedKindAIWorkSpace is the Timeline control kind for the
@@ -23,7 +22,6 @@ type AIWorkSpaceSnapshot struct {
 	ID          int64    `json:"id"`
 	Name        string   `json:"name"`
 	Directories []string `json:"directories"`
-	Revision    int64    `json:"revision,omitempty"`
 }
 
 // NormalizeAIWorkSpaceSnapshot trims and de-duplicates a snapshot and returns
@@ -35,9 +33,8 @@ func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot 
 	}
 	name := strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(in.Name))
 	out := &AIWorkSpaceSnapshot{
-		ID:       in.ID,
-		Name:     strings.Join(strings.Fields(name), " "),
-		Revision: in.Revision,
+		ID:   in.ID,
+		Name: strings.Join(strings.Fields(name), " "),
 	}
 	seen := make(map[string]struct{}, len(in.Directories))
 	for _, directory := range in.Directories {
@@ -54,9 +51,6 @@ func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot 
 	sort.Strings(out.Directories)
 	if out.Name == "" || len(out.Directories) == 0 {
 		return nil
-	}
-	if out.Revision <= 0 {
-		out.Revision = time.Now().UnixMilli()
 	}
 	return out
 }
@@ -97,7 +91,6 @@ type aiWorkSpaceTimelinePayload struct {
 	WorkspaceID int64    `json:"workspace_id"`
 	Name        string   `json:"name"`
 	Directories []string `json:"directories"`
-	Revision    int64    `json:"revision,omitempty"`
 
 	Initial     bool     `json:"initial,omitempty"`
 	Added       []string `json:"added,omitempty"`
@@ -153,7 +146,6 @@ func (m *Timeline) CurrentAIWorkSpaceSnapshot() *AIWorkSpaceSnapshot {
 				ID:          payload.WorkspaceID,
 				Name:        payload.Name,
 				Directories: append([]string(nil), payload.Directories...),
-				Revision:    payload.Revision,
 			}
 		case TimelinePromotedOperationDelete:
 			current = nil
@@ -192,7 +184,6 @@ func (m *Timeline) ApplyAIWorkSpaceSnapshot(timelineID int64, snapshot *AIWorkSp
 		WorkspaceID: snapshot.ID,
 		Name:        snapshot.Name,
 		Directories: append([]string(nil), snapshot.Directories...),
-		Revision:    snapshot.Revision,
 		Initial:     current == nil,
 	}
 	if current != nil {
@@ -381,16 +372,6 @@ func renderPromotedAIWorkSpaceContent(state *TimelinePromotedState) string {
 		}
 	}
 	return strings.Join(blocks, "\n\n")
-}
-
-// RenderAIWorkSpaceForPrompt returns the frozen clean workspace block.
-func (m *Timeline) RenderAIWorkSpaceForPrompt() string {
-	if m == nil {
-		return ""
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return renderPromotedAIWorkSpaceContent(m.promotedState)
 }
 
 // compactAIWorkSpaceItemsLocked keeps only the newest journal item per

@@ -42,19 +42,7 @@ func TestReActSessionRuntimeKeepsExistingWorkSpaceBinding(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	runtime := New(func() *gorm.DB { return projectDB }, WithProfileDatabase(func() *gorm.DB { return profileDB })).(*reActSessionRuntime)
-	options := []aicommon.ConfigOption{
-		aicommon.WithMemoryTriage(aimem.NewMockMemoryTriage()),
-		aicommon.WithDisallowMCPServers(true),
-		aicommon.WithDisableSessionTitleGeneration(true),
-		aicommon.WithDisableIntentRecognition(true),
-		aicommon.WithDisablePerception(true),
-		aicommon.WithDisableAutoSkills(true),
-		aicommon.WithGenerateReport(false),
-		aicommon.WithDisableDynamicPlanning(true),
-		aicommon.WithPeriodicVerificationInterval(0),
-		aicommon.WithDisableIncreaseIteration(true),
-		aicommon.WithDisableToolUse(true),
-	}
+	options := aiWorkSpaceTestReActOptions()
 	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
 		TimelineSessionID:    sessionID,
 		WorkSpaceId:          999,
@@ -64,7 +52,7 @@ func TestReActSessionRuntimeKeepsExistingWorkSpaceBinding(t *testing.T) {
 	t.Cleanup(func() { _ = connection.Close() })
 
 	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	require.EqualValues(t, bound.ID, cfg.GetAIWorkSpaceID(), "the durable binding must win over a reconnect request")
+	require.EqualValues(t, bound.ID, cfg.AIWorkSpaceID, "the durable binding must win over a reconnect request")
 
 	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
 	require.NoError(t, err)
@@ -88,19 +76,7 @@ func TestReActSessionRuntimeProvidesProfileDBToWorkspaceMonitor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	runtime := New(func() *gorm.DB { return projectDB }, WithProfileDatabase(func() *gorm.DB { return profileDB })).(*reActSessionRuntime)
-	options := []aicommon.ConfigOption{
-		aicommon.WithMemoryTriage(aimem.NewMockMemoryTriage()),
-		aicommon.WithDisallowMCPServers(true),
-		aicommon.WithDisableSessionTitleGeneration(true),
-		aicommon.WithDisableIntentRecognition(true),
-		aicommon.WithDisablePerception(true),
-		aicommon.WithDisableAutoSkills(true),
-		aicommon.WithGenerateReport(false),
-		aicommon.WithDisableDynamicPlanning(true),
-		aicommon.WithPeriodicVerificationInterval(0),
-		aicommon.WithDisableIncreaseIteration(true),
-		aicommon.WithDisableToolUse(true),
-	}
+	options := aiWorkSpaceTestReActOptions()
 	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
 		TimelineSessionID:    "runtime-ai-workspace-monitor",
 		WorkSpaceId:          int64(workspace.ID),
@@ -149,19 +125,7 @@ func TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	runtime := New(func() *gorm.DB { return projectDB }, WithProfileDatabase(func() *gorm.DB { return profileDB })).(*reActSessionRuntime)
-	options := []aicommon.ConfigOption{
-		aicommon.WithMemoryTriage(aimem.NewMockMemoryTriage()),
-		aicommon.WithDisallowMCPServers(true),
-		aicommon.WithDisableSessionTitleGeneration(true),
-		aicommon.WithDisableIntentRecognition(true),
-		aicommon.WithDisablePerception(true),
-		aicommon.WithDisableAutoSkills(true),
-		aicommon.WithGenerateReport(false),
-		aicommon.WithDisableDynamicPlanning(true),
-		aicommon.WithPeriodicVerificationInterval(0),
-		aicommon.WithDisableIncreaseIteration(true),
-		aicommon.WithDisableToolUse(true),
-	}
+	options := aiWorkSpaceTestReActOptions()
 
 	sessionID := "runtime-default-workspace-" + uuid.NewString()
 	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
@@ -172,7 +136,7 @@ func TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart(t *testing.T) {
 	t.Cleanup(func() { _ = connection.Close() })
 
 	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	defaultID := cfg.GetAIWorkSpaceID()
+	defaultID := cfg.AIWorkSpaceID
 	require.Greater(t, defaultID, int64(0), "a session without a workspace must fall back to the default workspace")
 
 	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
@@ -211,7 +175,33 @@ func TestReActSessionRuntimeIgnoresStartParamsForExistingSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	runtime := New(func() *gorm.DB { return projectDB }, WithProfileDatabase(func() *gorm.DB { return profileDB })).(*reActSessionRuntime)
-	options := []aicommon.ConfigOption{
+	options := aiWorkSpaceTestReActOptions()
+	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
+		TimelineSessionID:    sessionID,
+		WorkSpaceId:          999,
+		DisableAISearchForge: true,
+	}}, nil, false, options...)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = connection.Close() })
+
+	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
+	defaultID := cfg.AIWorkSpaceID
+	require.Greater(t, defaultID, int64(0), "an existing session must bind the default workspace")
+	require.NotEqualValues(t, 999, defaultID, "start params must not bind an existing session")
+
+	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
+	require.NoError(t, err)
+	require.EqualValues(t, defaultID, meta.WorkSpaceID)
+
+	var workspace schema.AIWorkSpace
+	require.NoError(t, profileDB.Where("id = ?", defaultID).First(&workspace).Error)
+	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
+}
+
+// aiWorkSpaceTestReActOptions keeps the runtime tests on the same lightweight
+// ReAct configuration so each test only expresses its workspace scenario.
+func aiWorkSpaceTestReActOptions() []aicommon.ConfigOption {
+	return []aicommon.ConfigOption{
 		aicommon.WithMemoryTriage(aimem.NewMockMemoryTriage()),
 		aicommon.WithDisallowMCPServers(true),
 		aicommon.WithDisableSessionTitleGeneration(true),
@@ -224,24 +214,4 @@ func TestReActSessionRuntimeIgnoresStartParamsForExistingSession(t *testing.T) {
 		aicommon.WithDisableIncreaseIteration(true),
 		aicommon.WithDisableToolUse(true),
 	}
-	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
-		TimelineSessionID:    sessionID,
-		WorkSpaceId:          999,
-		DisableAISearchForge: true,
-	}}, nil, false, options...)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = connection.Close() })
-
-	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	defaultID := cfg.GetAIWorkSpaceID()
-	require.Greater(t, defaultID, int64(0), "an existing session must bind the default workspace")
-	require.NotEqualValues(t, 999, defaultID, "start params must not bind an existing session")
-
-	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
-	require.NoError(t, err)
-	require.EqualValues(t, defaultID, meta.WorkSpaceID)
-
-	var workspace schema.AIWorkSpace
-	require.NoError(t, profileDB.Where("id = ?", defaultID).First(&workspace).Error)
-	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
 }

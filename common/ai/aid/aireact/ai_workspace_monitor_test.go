@@ -93,8 +93,8 @@ func TestNewReActBindsDefaultAIWorkSpace(t *testing.T) {
 	})
 
 	cfg := react.GetConfig().(*aicommon.Config)
-	require.Greater(t, cfg.GetAIWorkSpaceID(), int64(0))
-	workspace, err := yakit.GetAIWorkSpaceByID(db, cfg.GetAIWorkSpaceID())
+	require.Greater(t, cfg.AIWorkSpaceID, int64(0))
+	workspace, err := yakit.GetAIWorkSpaceByID(db, cfg.AIWorkSpaceID)
 	require.NoError(t, err)
 	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
 	expectedDir := filepath.Join(consts.GetDefaultYakitBaseDir(), yakit.DefaultAIWorkSpaceDirName)

@@ -2416,7 +2416,7 @@ message AIStartParams {
   // The durable binding is the AISession.WorkSpaceId column; an existing
   // session ignores this field, and it is never persisted into start_params.
   // When omitted the new session binds to the default workspace.
-  int64 WorkSpaceId = 60;
+  int64 WorkSpaceId = 57;
 }
 
 message AIExecutionStrategy {
