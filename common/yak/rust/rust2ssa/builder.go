@@ -43,6 +43,12 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.RUST
 }
 
+// GetRuleLanguages confines a Rust project to the Rust rule set; general rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.RUST}
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }

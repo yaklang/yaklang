@@ -31,6 +31,12 @@ type structScanState struct {
 	// language is the compile language used to narrow rules before the scan
 	// starts; an empty value means the language is unknown.
 	language ssaconfig.Language
+	// ruleLanguages is the language allowlist the scan's rule filter selected
+	// explicitly (for example the c and cpp groups). Empty means the filter
+	// named no language; matching then falls back to the frontend's declared
+	// rule languages (C++ declares C), which is what lets a C++ project include
+	// C rules without ignoring language wholesale.
+	ruleLanguages map[ssaconfig.Language]struct{}
 	// ruleLoader is owned when ensureStructScan allocates it for a standalone
 	// compile. WithStructRuleLoader replaces that pointer with the product
 	// scan's preparation loader; the compile then borrows it.
@@ -142,6 +148,7 @@ func (c *Config) prepareStructScan(plan *UnitPlan) error {
 		return err
 	}
 	s.language = c.structScanLanguage()
+	s.ruleLanguages = c.GetRuleFilterLanguageSet()
 	s.filterLanguage(s.language, c.GetScanIgnoreLanguage())
 	if len(s.rules) == 0 {
 		log.Warnf("[struct_scan] no struct rules loaded")
@@ -166,6 +173,30 @@ func (c *Config) structScanLanguage() ssaconfig.Language {
 	return ""
 }
 
+// ruleLanguageSelected reports whether the rule's language is allowed for a
+// program/unit compiled as language. An explicit filter selection wins; without
+// one, the frontend's declared rule languages apply (C++ declares C), so a C++
+// program runs C rules by default. The language argument is the unit language
+// when the unit knows it, otherwise the program language.
+func (s *structScanState) ruleLanguageSelected(rule *schema.SyntaxFlowRule, language ssaconfig.Language) bool {
+	if s == nil || rule == nil {
+		return false
+	}
+	allowed := s.ruleLanguages
+	if len(allowed) == 0 {
+		if language == "" {
+			return false
+		}
+		allowed = RuleLanguagesFor(language)
+	}
+	ruleLanguage := ssaconfig.CanonicalLanguage(ssaconfig.Language(rule.Language))
+	if ruleLanguage == "" {
+		return false
+	}
+	_, ok := allowed[ruleLanguage]
+	return ok
+}
+
 // Match the normal scan manager's language selection. Unknown/mixed-language
 // programs retain all rules; source-mode filtering is handled separately.
 func (s *structScanState) filterLanguage(language ssaconfig.Language, ignore bool) {
@@ -174,7 +205,9 @@ func (s *structScanState) filterLanguage(language ssaconfig.Language, ignore boo
 	}
 	rules := make([]*schema.SyntaxFlowRule, 0, len(s.rules))
 	for _, rule := range s.rules {
-		if rule != nil && (rule.Language == ssaconfig.General || ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language)) {
+		if rule != nil && (rule.Language == ssaconfig.General ||
+			ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language) ||
+			s.ruleLanguageSelected(rule, language)) {
 			rules = append(rules, rule)
 		}
 	}
@@ -204,7 +237,9 @@ func (s *structScanState) rulesForUnit(unit *ssa.CompileUnit, programLanguage ss
 		if rule == nil {
 			continue
 		}
-		if rule.Language == "" || rule.Language == ssaconfig.General || ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language) {
+		if rule.Language == "" || rule.Language == ssaconfig.General ||
+			ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language) ||
+			s.ruleLanguageSelected(rule, language) {
 			rules = append(rules, rule)
 		}
 	}
@@ -710,6 +745,7 @@ func (p *Program) ScanProgramStruct(opts ...ssaconfig.Option) error {
 		return err
 	}
 	s.language = p.GetLanguage()
+	s.ruleLanguages = cfg.GetRuleFilterLanguageSet()
 	s.filterLanguage(s.language, cfg.GetScanIgnoreLanguage())
 	if len(s.rules) == 0 {
 		log.Warnf("[struct_scan] no struct rules loaded for program %s", p.GetProgramName())

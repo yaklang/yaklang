@@ -43,6 +43,12 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.SCALA
 }
 
+// GetRuleLanguages confines a Scala project to the Scala rule set; general
+// rules run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.SCALA}
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }

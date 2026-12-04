@@ -117,6 +117,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.JAVA
 }
 
+// GetRuleLanguages confines a Java project to the Java rule set; general rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.JAVA}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

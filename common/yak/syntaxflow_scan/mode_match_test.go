@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -74,6 +75,75 @@ func TestDeterministicRuleSkip(t *testing.T) {
 	require.False(t, skip, "source rules stay language-agnostic and are not pre-skipped")
 	_, skip = deterministicRuleSkip(false, nil, prog)
 	require.False(t, skip)
+}
+
+// TestDeterministicRuleSkipWithSelectedLanguages covers the configuration-driven
+// language selection: the language named by the rule filter runs even when it
+// differs from the compiled program's language.
+func TestDeterministicRuleSkipWithSelectedLanguages(t *testing.T) {
+	prog, err := ssaapi.Parse("a = 1")
+	require.NoError(t, err)
+	require.False(t, ssaconfig.SameLanguage(prog.GetLanguage(), ssaconfig.JAVA))
+
+	javaRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.JAVA, RuleName: "java"}
+
+	reason, skip := deterministicRuleSkipWithLanguages(false, nil, javaRule, prog)
+	require.True(t, skip)
+	require.Equal(t, "skipped: language mismatch", reason)
+
+	reason, skip = deterministicRuleSkipWithLanguages(false,
+		map[ssaconfig.Language]struct{}{ssaconfig.CPP: {}}, javaRule, prog)
+	require.True(t, skip, "an unrelated selected language does not admit the rule")
+	require.Equal(t, "skipped: language mismatch", reason)
+
+	_, skip = deterministicRuleSkipWithLanguages(false,
+		map[ssaconfig.Language]struct{}{ssaconfig.JAVA: {}}, javaRule, prog)
+	require.False(t, skip, "an explicitly selected language admits its rules")
+}
+
+func TestScanManagerSelectedRuleLanguages(t *testing.T) {
+	cfg, err := NewConfig(ssaconfig.WithRuleFilter(&ypb.SyntaxFlowRuleFilter{
+		GroupNames: []string{"c", "cpp", "general"},
+	}))
+	require.NoError(t, err)
+	m := &scanManager{Config: cfg}
+	require.Equal(t, map[ssaconfig.Language]struct{}{ssaconfig.C: {}, ssaconfig.CPP: {}},
+		m.selectedRuleLanguages())
+}
+
+// TestDeterministicRuleSkipUsesFrontendRuleLanguages covers the no-filter
+// default: a C++ program runs C rules because the C++ frontend declares them,
+// while an unrelated language is still skipped.
+func TestDeterministicRuleSkipUsesFrontendRuleLanguages(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("main.cpp", `int main() { return 0; }`)
+	progs, err := ssaapi.ParseProjectWithFS(vf, ssaapi.WithLanguage(ssaconfig.CPP), ssaapi.WithMemory())
+	require.NoError(t, err)
+	require.Len(t, progs, 1)
+	cppProg := progs[0]
+
+	cRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.C, RuleName: "c"}
+	_, skip := deterministicRuleSkip(false, cRule, cppProg)
+	require.False(t, skip, "a C++ program runs the C rules its frontend declares")
+
+	cppRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.CPP, RuleName: "cpp"}
+	_, skip = deterministicRuleSkip(false, cppRule, cppProg)
+	require.False(t, skip)
+
+	javaRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.JAVA, RuleName: "java"}
+	reason, skip := deterministicRuleSkip(false, javaRule, cppProg)
+	require.True(t, skip)
+	require.Equal(t, "skipped: language mismatch", reason)
+
+	// General rules are independent of the frontend declaration: every language
+	// runs them.
+	generalRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.General, RuleName: "general"}
+	_, skip = deterministicRuleSkip(false, generalRule, cppProg)
+	require.False(t, skip, "general rules run on a C++ program")
+	yakProg, err := ssaapi.Parse("a = 1")
+	require.NoError(t, err)
+	_, skip = deterministicRuleSkip(false, generalRule, yakProg)
+	require.False(t, skip, "general rules run on a Yak program")
 }
 
 func TestRuleFilterModesInfersFromTargets(t *testing.T) {

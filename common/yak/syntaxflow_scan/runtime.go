@@ -110,7 +110,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 			// Mode and language mismatches are known before the rule starts. Count
 			// them in the same task index, but do not spend a worker or a task-row
 			// write on each one. The scan's terminal SaveTask persists the totals.
-			if reason, skip := deterministicRuleSkip(m.ignoreLanguage(), rule, target); skip {
+			if reason, skip := deterministicRuleSkipWithLanguages(m.ignoreLanguage(), m.selectedRuleLanguages(), rule, target); skip {
 				m.skipRule(queryTargetName(target), rule.RuleName, reason)
 				continue
 			}
@@ -192,10 +192,30 @@ func (m *scanManager) ignoreLanguage() bool {
 	return m != nil && m.Config != nil && m.Config.GetScanIgnoreLanguage()
 }
 
+// selectedRuleLanguages is the language allowlist named by the scan's rule
+// filter. It lets an explicit C/C++ group selection run those rules regardless
+// of the compiled program's own language.
+func (m *scanManager) selectedRuleLanguages() map[ssaconfig.Language]struct{} {
+	if m == nil || m.Config == nil {
+		return nil
+	}
+	return m.Config.GetRuleFilterLanguageSet()
+}
+
 // deterministicRuleSkip reports mismatches that do not depend on other rules
 // having already run. Struct-already-ran stays in Query so a rule can observe
 // work finished by an earlier worker.
 func deterministicRuleSkip(ignoreLanguage bool, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
+	return deterministicRuleSkipWithLanguages(ignoreLanguage, nil, rule, target)
+}
+
+// deterministicRuleSkipWithLanguages adds the scan's selected language
+// allowlist to the normal program-language equality check. A rule runs when its
+// language matches the target, when the rule is general, when the scan ignores
+// languages, or when the rule's language is allowed. When the filter selected no
+// language, the allowlist comes from the target's frontend, so a C++ program
+// runs its own C++ rules and the C rules the C++ frontend declares.
+func deterministicRuleSkipWithLanguages(ignoreLanguage bool, selected map[ssaconfig.Language]struct{}, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
 	if rule == nil || target == nil {
 		return "", false
 	}
@@ -203,15 +223,41 @@ func deterministicRuleSkip(ignoreLanguage bool, rule *schema.SyntaxFlowRule, tar
 		return "skipped: target-mode mismatch", true
 	}
 	if !ignoreLanguage && !rule.IsSourceMode() && rule.Language != ssaconfig.General &&
-		!ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), target.GetLanguage()) {
+		!ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), target.GetLanguage()) &&
+		!ruleLanguageSelected(ruleLanguageAllowlist(selected, target), rule.Language) {
 		return "skipped: language mismatch", true
 	}
 	return "", false
 }
 
+// ruleLanguageAllowlist is the explicit rule-filter selection when it named a
+// language. Otherwise it is the target frontend's declared rule languages
+// (C++ declares C), which is what makes the C/C++ split work without a filter.
+func ruleLanguageAllowlist(selected map[ssaconfig.Language]struct{}, target ssaapi.SyntaxFlowQueryInstance) map[ssaconfig.Language]struct{} {
+	if len(selected) > 0 {
+		return selected
+	}
+	if target == nil {
+		return nil
+	}
+	return ssaapi.RuleLanguagesFor(target.GetLanguage())
+}
+
+func ruleLanguageSelected(selected map[ssaconfig.Language]struct{}, ruleLanguage ssaconfig.Language) bool {
+	if len(selected) == 0 {
+		return false
+	}
+	language := ssaconfig.CanonicalLanguage(ruleLanguage)
+	if language == "" {
+		return false
+	}
+	_, ok := selected[language]
+	return ok
+}
+
 func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance, queryOptions ...ssaapi.QueryOption) {
 	targetName := queryTargetName(target)
-	if reason, skip := deterministicRuleSkip(m.ignoreLanguage(), rule, target); skip {
+	if reason, skip := deterministicRuleSkipWithLanguages(m.ignoreLanguage(), m.selectedRuleLanguages(), rule, target); skip {
 		m.skipRule(targetName, rule.RuleName, reason)
 		return
 	}

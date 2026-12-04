@@ -207,6 +207,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.GO
 }
 
+// GetRuleLanguages confines a Go project to the Go rule set; general rules run
+// independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.GO}
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

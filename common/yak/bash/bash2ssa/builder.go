@@ -40,6 +40,12 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.BASH
 }
 
+// GetRuleLanguages confines a Bash project to the Bash rule set; general rules
+// run independently for every language.
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.BASH}
+}
+
 func (*SSABuilder) FilterFile(path string) bool {
 	return isBashSourceFile(path)
 }
