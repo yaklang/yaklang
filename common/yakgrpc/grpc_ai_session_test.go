@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
@@ -318,6 +319,159 @@ func TestServer_DeleteAISession_ByPlatform(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), resp.GetTotal())
 	require.Equal(t, dingtalkSession, resp.GetData()[0].GetSessionID())
+}
+
+func newAISessionDeleteTestDB(t *testing.T) *gorm.DB {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&schema.AISession{},
+		&schema.AIAgentRuntime{},
+		&schema.AiCheckpoint{},
+		&schema.AiOutputEvent{},
+		&schema.AiProcessAndAiEvent{},
+		&schema.AISessionPlanAndExec{},
+		&schema.AITrajectory{},
+	).Error)
+	return db
+}
+
+// TestServer_DeleteAISession_ByWorkSpace verifies deleting with WorkSpaceId
+// removes only the sessions bound to that workspace. Sessions bound to another
+// workspace (including a quoted-prefix collision such as 13) and unbound
+// sessions survive.
+func TestServer_DeleteAISession_ByWorkSpace(t *testing.T) {
+	db := newAISessionDeleteTestDB(t)
+	srv := &Server{projectDatabase: db}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	marker := "ws-del-" + uuid.NewString()
+	ws1a := marker + "-ws1-a"
+	ws1b := marker + "-ws1-b"
+	ws2 := marker + "-ws2"
+	ws13 := marker + "-ws13"
+	unbound := marker + "-unbound"
+
+	for sid, ws := range map[string]int64{ws1a: 1, ws1b: 1, ws2: 2, ws13: 13} {
+		_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		require.NoError(t, err)
+	}
+	_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, unbound, &ypb.AIStartParams{})
+	require.NoError(t, err)
+
+	_, err = srv.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
+		Filter: &ypb.DeleteAISessionFilter{WorkSpaceId: []int64{1}},
+	})
+	require.NoError(t, err)
+
+	resp, err := srv.QueryAISession(ctx, &ypb.QueryAISessionRequest{
+		Filter: &ypb.AISessionFilter{Keyword: marker},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), resp.GetTotal())
+	var got []string
+	for _, d := range resp.GetData() {
+		got = append(got, d.GetSessionID())
+	}
+	require.ElementsMatch(t, []string{ws2, ws13, unbound}, got)
+}
+
+// TestServer_DeleteAISession_ByWorkSpace_AndSource verifies the workspace
+// filter is AND-combined with the other delete filter conditions.
+func TestServer_DeleteAISession_ByWorkSpace_AndSource(t *testing.T) {
+	db := newAISessionDeleteTestDB(t)
+	srv := &Server{projectDatabase: db}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	marker := "ws-and-del-" + uuid.NewString()
+	ws1cli := marker + "-ws1-cli"
+	ws1ide := marker + "-ws1-ide"
+	ws2 := marker + "-ws2"
+
+	for sid, ws := range map[string]int64{ws1cli: 1, ws1ide: 1, ws2: 2} {
+		_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1cli).UpdateColumn("source", "cli").Error)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1ide).UpdateColumn("source", "ide").Error)
+
+	_, err := srv.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
+		Filter: &ypb.DeleteAISessionFilter{
+			WorkSpaceId: []int64{1},
+			Source:      []string{"cli"},
+		},
+	})
+	require.NoError(t, err)
+
+	resp, err := srv.QueryAISession(ctx, &ypb.QueryAISessionRequest{
+		Filter: &ypb.AISessionFilter{Keyword: marker},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), resp.GetTotal())
+	var got []string
+	for _, d := range resp.GetData() {
+		got = append(got, d.GetSessionID())
+	}
+	require.ElementsMatch(t, []string{ws1ide, ws2}, got)
+}
+
+// TestServer_DeleteAISession_ByWorkSpace_InvalidOnlyGuard verifies an
+// all-invalid workspace filter still fails the "at least one filter condition
+// is required" guard instead of silently becoming delete-everything.
+func TestServer_DeleteAISession_ByWorkSpace_InvalidOnlyGuard(t *testing.T) {
+	db := newAISessionDeleteTestDB(t)
+	srv := &Server{projectDatabase: db}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	marker := "ws-guard-del-" + uuid.NewString()
+	session := marker + "-s"
+	_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, session, &ypb.AIStartParams{WorkSpaceId: 1})
+	require.NoError(t, err)
+
+	_, err = srv.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
+		Filter: &ypb.DeleteAISessionFilter{WorkSpaceId: []int64{0, -1}},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "at least one filter condition is required")
+
+	resp, err := srv.QueryAISession(ctx, &ypb.QueryAISessionRequest{
+		Filter: &ypb.AISessionFilter{Keyword: marker},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), resp.GetTotal())
+	require.Equal(t, session, resp.GetData()[0].GetSessionID())
+}
+
+// TestServer_DeleteAISession_ByWorkSpace_DeleteAll verifies DeleteAll still
+// ignores the workspace filter and removes every session.
+func TestServer_DeleteAISession_ByWorkSpace_DeleteAll(t *testing.T) {
+	db := newAISessionDeleteTestDB(t)
+	srv := &Server{projectDatabase: db}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	marker := "ws-all-del-" + uuid.NewString()
+	ws1 := marker + "-ws1"
+	ws2 := marker + "-ws2"
+	for sid, ws := range map[string]int64{ws1: 1, ws2: 2} {
+		_, err := yakit.CreateOrUpdateAISessionMetaStartParams(db, sid, &ypb.AIStartParams{WorkSpaceId: ws})
+		require.NoError(t, err)
+	}
+
+	_, err := srv.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
+		DeleteAll: true,
+		Filter:    &ypb.DeleteAISessionFilter{WorkSpaceId: []int64{1}},
+	})
+	require.NoError(t, err)
+
+	resp, err := srv.QueryAISession(ctx, &ypb.QueryAISessionRequest{
+		Filter: &ypb.AISessionFilter{Keyword: marker},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), resp.GetTotal())
 }
 
 // UpdateAISessionIMMeta 写入后，QueryAISession 应能返回 IMSourceMeta，

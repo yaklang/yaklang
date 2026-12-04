@@ -2592,6 +2592,9 @@ message DeleteAISessionFilter {
   // 按 IM 平台删除（如 feishu / dingtalk），仅当 Source 含 "im" 时有意义；
   // 匹配 ai_sessions_v1.im_source JSON 内的 platform 字段。
   repeated string Platform = 5;
+  // 删除绑定到指定 AI 工作空间的会话（OR，可与 SessionID / 时间范围 AND 组合）；
+  // 匹配会话启动时绑定的 WorkSpaceId，历史/未绑定的会话永不匹配。
+  repeated int64 WorkSpaceId = 6;
 }
 
 message DeleteAISessionRequest {
