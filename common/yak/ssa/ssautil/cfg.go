@@ -232,6 +232,62 @@ func (l *LoopStmt[T]) Build(
 	return end
 }
 
+// BuildPostTest builds a post-tested (do-while) LoopStmt where the body executes
+// before the condition is evaluated at the latch:
+//
+//	header -> body [spin phi(header, latch)] -> latch [phi(body?, continues)] -> (true: body | false: exit)
+//
+// When fellThrough is true, the body's normal exit enters the latch alongside
+// any explicit continue edges.
+func (l *LoopStmt[T]) BuildPostTest(
+	fellThrough bool,
+	SpinHandler SpinHandle[T],
+	mergeLatch MergeHandle[T],
+	mergeEnd MergeHandle[T],
+) ScopedVersionedTableIF[T] {
+	latchReachable := fellThrough || len(l.MergeToLatch) > 0
+	var latch ScopedVersionedTableIF[T]
+	if latchReachable {
+		latch = l.condition.CreateShadowScope()
+		switch {
+		case fellThrough && len(l.MergeToLatch) == 0:
+			latch.CoverBy(l.body)
+		case fellThrough:
+			sources := make([]ScopedVersionedTableIF[T], 0, len(l.MergeToLatch)+1)
+			sources = append(sources, l.MergeToLatch...)
+			sources = append(sources, l.body)
+			latch.Merge(false, true, mergeLatch, sources...)
+		default:
+			latch.Merge(false, true, mergeLatch, l.MergeToLatch...)
+		}
+		if l.ThirdBuilder != nil {
+			l.ThirdBuilder(latch)
+		}
+		l.condition.Spin(l.header, latch, SpinHandler)
+	} else {
+		l.condition.Spin(l.header, l.header, SpinHandler)
+	}
+
+	end := l.global.CreateShadowScope()
+	l.header.CoverBy(l.condition)
+	end.CoverBy(l.header)
+	if latchReachable {
+		if len(l.MergeToEnd) > 0 {
+			exits := make([]ScopedVersionedTableIF[T], 0, len(l.MergeToEnd)+1)
+			exits = append(exits, l.MergeToEnd...)
+			exits = append(exits, latch)
+			end.Merge(false, true, mergeEnd, exits...)
+		} else {
+			l.header.CoverBy(latch)
+			end.CoverBy(l.header)
+		}
+	} else if len(l.MergeToEnd) > 0 {
+		end.Merge(false, true, mergeEnd, l.MergeToEnd...)
+	}
+
+	return end
+}
+
 type TryStmt[T versionedValue] struct {
 	global       ScopedVersionedTableIF[T]
 	tryBody      ScopedVersionedTableIF[T]

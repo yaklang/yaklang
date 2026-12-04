@@ -661,7 +661,9 @@ func TestJavaBasic_Variable_While(t *testing.T) {
 		} while (i < 10);
 		println(i);`, []string{
 			"phi(i)[0,add(i, 1)]",
-			"phi(i)[0,add(i, 1)]",
+			// Post-tested do-while executes the body at least once before exit,
+			// so the post-loop value is always the post-increment result.
+			"add(phi(i)[0,add(i, 1)], 1)",
 		}, t)
 	})
 }

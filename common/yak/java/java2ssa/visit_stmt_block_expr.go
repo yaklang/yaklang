@@ -938,20 +938,24 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		})
 		loop.Finish()
 	case *javaparser.DoWhileStatementContext:
-		// 处理 do while 语句
+		// 处理 do while 语句（后测循环：首次必进入循环体，自然落尾与 continue 均在 latch 处求值真实条件）
 		loop := y.createLoopBuilder(pendingLabel)
-
-		loop.SetCondition(
-			func() ssa.Value {
+		loop.SetPostTest(true)
+		loop.SetCondition(func() ssa.Value {
+			parExprs, _ := ret.ParExpressionList().(*javaparser.ParExpressionListContext)
+			if parExprs == nil {
 				return y.EmitConstInst(true)
-			})
-		parExprs := ret.ParExpressionList().(*javaparser.ParExpressionListContext)
-		if parExprs != nil {
+			}
 			exprs := parExprs.ExpressionList()
-			loop.SetThird(func() []ssa.Value {
-				return y.VisitExpressionList(exprs)
-			})
-		}
+			if exprs == nil {
+				return y.EmitConstInst(true)
+			}
+			vals := y.VisitExpressionList(exprs)
+			if len(vals) == 0 || utils.IsNil(vals[len(vals)-1]) {
+				return y.EmitConstInst(true)
+			}
+			return vals[len(vals)-1]
+		})
 
 		loop.SetBody(func() {
 			// Java allows a single statement as the do-while body: `do x++;
