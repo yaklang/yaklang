@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -79,7 +81,9 @@ func TestGRPCMUSTPASS_AIWorkSpace_BaseCRUD(t *testing.T) {
 	})
 	require.Error(t, err)
 
-	deleted, err := client.DeleteAIWorkSpace(ctx, &ypb.AIWorkSpaceFilter{Id: []int64{created.GetCreateID()}})
+	deleted, err := client.DeleteAIWorkSpace(ctx, &ypb.DeleteAIWorkSpaceRequest{
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{created.GetCreateID()}},
+	})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), deleted.GetEffectRows())
 
@@ -94,4 +98,109 @@ func TestGRPCMUSTPASS_AIWorkSpace_BaseCRUD(t *testing.T) {
 		_, err = os.Stat(dir)
 		require.NoError(t, err)
 	}
+}
+
+func createAIWorkSpaceForDeleteTest(t *testing.T, client ypb.YakClient, ctx context.Context, name string) int64 {
+	t.Helper()
+	resp, err := client.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{
+		Name:        name,
+		Directories: []string{t.TempDir()},
+	})
+	require.NoError(t, err)
+	return resp.GetCreateID()
+}
+
+func TestGRPCMUSTPASS_AIWorkSpace_DeleteCascadesSessions(t *testing.T) {
+	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	marker := "ws-cascade-" + uuid.NewString()
+	workSpaceID := createAIWorkSpaceForDeleteTest(t, client, ctx, marker+"-target")
+	otherWorkSpaceID := createAIWorkSpaceForDeleteTest(t, client, ctx, marker+"-other")
+
+	projectDB := server.GetProjectDatabase()
+	bind := func(sessionID string, wsID int64) {
+		_, err := yakit.CreateOrUpdateAISessionMetaOnStart(projectDB, sessionID, &ypb.AIStartParams{WorkSpaceId: wsID}, time.Now())
+		require.NoError(t, err)
+	}
+	targetA := marker + "-session-a"
+	targetB := marker + "-session-b"
+	otherSession := marker + "-session-other"
+	unboundSession := marker + "-session-unbound"
+	bind(targetA, workSpaceID)
+	bind(targetB, workSpaceID)
+	bind(otherSession, otherWorkSpaceID)
+	_, err = yakit.CreateOrUpdateAISessionMetaOnStart(projectDB, unboundSession, &ypb.AIStartParams{}, time.Now())
+	require.NoError(t, err)
+
+	sessionExists := func(sessionID string) bool {
+		_, sessions, err := yakit.QueryAISessionMetaPaging(projectDB, &ypb.AISessionFilter{SessionID: []string{sessionID}}, nil)
+		require.NoError(t, err)
+		return len(sessions) > 0
+	}
+
+	// Cascade is the default: deleting the workspace removes its sessions.
+	_, err = client.DeleteAIWorkSpace(ctx, &ypb.DeleteAIWorkSpaceRequest{
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{workSpaceID}},
+	})
+	require.NoError(t, err)
+
+	require.False(t, sessionExists(targetA), "session bound to the deleted workspace must be removed")
+	require.False(t, sessionExists(targetB), "session bound to the deleted workspace must be removed")
+	require.True(t, sessionExists(otherSession), "session bound to another workspace must stay")
+	require.True(t, sessionExists(unboundSession), "unbound session must stay")
+
+	afterDelete, err := client.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{workSpaceID}},
+	})
+	require.NoError(t, err)
+	require.Empty(t, afterDelete.GetData())
+}
+
+func TestGRPCMUSTPASS_AIWorkSpace_DeleteKeepsSessions(t *testing.T) {
+	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	marker := "ws-keep-" + uuid.NewString()
+	workSpaceID := createAIWorkSpaceForDeleteTest(t, client, ctx, marker)
+	sessionID := marker + "-session"
+	projectDB := server.GetProjectDatabase()
+	_, err = yakit.CreateOrUpdateAISessionMetaOnStart(projectDB, sessionID, &ypb.AIStartParams{WorkSpaceId: workSpaceID}, time.Now())
+	require.NoError(t, err)
+
+	_, err = client.DeleteAIWorkSpace(ctx, &ypb.DeleteAIWorkSpaceRequest{
+		Filter:         &ypb.AIWorkSpaceFilter{Id: []int64{workSpaceID}},
+		KeepAISessions: true,
+	})
+	require.NoError(t, err)
+
+	_, sessions, err := yakit.QueryAISessionMetaPaging(projectDB, &ypb.AISessionFilter{SessionID: []string{sessionID}}, nil)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1, "KeepAISessions must leave bound sessions untouched")
+}
+
+func TestGRPCMUSTPASS_AIWorkSpace_DeleteRejectsDefault(t *testing.T) {
+	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	defaultWorkspace, err := yakit.EnsureDefaultAIWorkSpace(server.GetProfileDatabase())
+	require.NoError(t, err)
+
+	_, err = client.DeleteAIWorkSpace(ctx, &ypb.DeleteAIWorkSpaceRequest{
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{int64(defaultWorkspace.ID)}},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "default")
+
+	stillThere, err := client.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{int64(defaultWorkspace.ID)}},
+	})
+	require.NoError(t, err)
+	require.Len(t, stillThere.GetData(), 1, "default workspace must survive a rejected delete")
 }

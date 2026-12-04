@@ -1168,7 +1168,9 @@ service Yak {
   // AI workspace CRUD
   rpc CreateAIWorkSpace(AIWorkSpace) returns (DbOperateMessage);
   rpc UpdateAIWorkSpace(AIWorkSpace) returns (DbOperateMessage);
-  rpc DeleteAIWorkSpace(AIWorkSpaceFilter) returns (DbOperateMessage);
+  // Deleting the reserved "default" workspace is rejected. Sessions bound to
+  // the removed workspaces are deleted too unless KeepAISessions is true.
+  rpc DeleteAIWorkSpace(DeleteAIWorkSpaceRequest) returns (DbOperateMessage);
   rpc QueryAIWorkSpace(QueryAIWorkSpaceRequest) returns (QueryAIWorkSpaceResponse);
 }
 
@@ -11120,4 +11122,11 @@ message QueryAIWorkSpaceResponse {
   Paging Pagination = 1;
   repeated AIWorkSpace Data = 2;
   int64 Total = 3;
+}
+
+message DeleteAIWorkSpaceRequest {
+  AIWorkSpaceFilter Filter = 1;
+  // KeepAISessions keeps the AI sessions bound to the removed workspaces.
+  // Defaults to false: those sessions are deleted together with the workspace.
+  bool KeepAISessions = 2;
 }

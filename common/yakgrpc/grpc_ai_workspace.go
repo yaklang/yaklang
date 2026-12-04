@@ -44,8 +44,24 @@ func (s *Server) UpdateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*
 	}, nil
 }
 
-func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpaceFilter) (*ypb.DbOperateMessage, error) {
-	count, err := yakit.DeleteAIWorkSpace(s.GetProfileDatabase(), req)
+func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpaceRequest) (*ypb.DbOperateMessage, error) {
+	workspaceIDs, err := yakit.QueryAIWorkSpaceIDsForDelete(s.GetProfileDatabase(), req.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+
+	// Deleting a workspace cascades to its sessions by default. Reuse the
+	// DeleteAISession flow so quiesce, schedule cancellation, workdir/memory
+	// cleanup and runtime/event removal stay in one place.
+	if len(workspaceIDs) > 0 && !req.GetKeepAISessions() {
+		if _, err := s.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
+			Filter: &ypb.DeleteAISessionFilter{WorkSpaceId: workspaceIDs},
+		}); err != nil {
+			return nil, utils.Errorf("delete AI sessions bound to the AI workspaces failed: %s", err)
+		}
+	}
+
+	count, err := yakit.DeleteAIWorkSpaceByIDs(s.GetProfileDatabase(), workspaceIDs)
 	if err != nil {
 		return nil, err
 	}

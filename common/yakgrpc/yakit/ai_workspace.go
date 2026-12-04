@@ -133,12 +133,61 @@ func FilterAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) *gorm.DB {
 	return db
 }
 
-func DeleteAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) (int64, error) {
-	db = FilterAIWorkSpace(db, filter)
-	if db = db.Unscoped().Delete(&schema.AIWorkSpace{}); db.Error != nil {
-		return 0, utils.Errorf("delete AI workspace failed: %s", db.Error)
+// QueryAIWorkSpaceIDsForDelete resolves a delete filter to workspace ids and
+// rejects filters that match the reserved default workspace.
+func QueryAIWorkSpaceIDsForDelete(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) ([]int64, error) {
+	if db == nil {
+		return nil, utils.Error("database is nil")
 	}
-	return db.RowsAffected, nil
+
+	var workspaces []schema.AIWorkSpace
+	if err := FilterAIWorkSpace(db, filter).Find(&workspaces).Error; err != nil {
+		return nil, utils.Errorf("query AI workspace for delete failed: %s", err)
+	}
+
+	ids := make([]int64, 0, len(workspaces))
+	for _, workspace := range workspaces {
+		if workspace.Name == DefaultAIWorkSpaceName {
+			return nil, utils.Errorf("AI workspace %q is the default workspace and cannot be deleted", workspace.Name)
+		}
+		ids = append(ids, int64(workspace.ID))
+	}
+	return ids, nil
+}
+
+// DeleteAIWorkSpaceByIDs hard-deletes the given workspace rows. The default
+// workspace is always protected, even if the caller resolved ids earlier.
+func DeleteAIWorkSpaceByIDs(db *gorm.DB, ids []int64) (int64, error) {
+	if db == nil {
+		return 0, utils.Error("database is nil")
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	var defaultCount int64
+	if err := db.Model(&schema.AIWorkSpace{}).
+		Where("id IN (?) AND name = ?", ids, DefaultAIWorkSpaceName).
+		Count(&defaultCount).Error; err != nil {
+		return 0, utils.Errorf("validate AI workspace delete failed: %s", err)
+	}
+	if defaultCount > 0 {
+		return 0, utils.Errorf("AI workspace %q is the default workspace and cannot be deleted", DefaultAIWorkSpaceName)
+	}
+
+	result := db.Unscoped().Where("id IN (?)", ids).Delete(&schema.AIWorkSpace{})
+	if result.Error != nil {
+		return 0, utils.Errorf("delete AI workspace failed: %s", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+func DeleteAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) (int64, error) {
+	ids, err := QueryAIWorkSpaceIDsForDelete(db, filter)
+	if err != nil {
+		return 0, err
+	}
+	return DeleteAIWorkSpaceByIDs(db, ids)
 }
 
 func QueryAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter, paging *ypb.Paging) (*bizhelper.Paginator, []*schema.AIWorkSpace, error) {

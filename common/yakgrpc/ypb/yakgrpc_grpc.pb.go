@@ -1593,7 +1593,9 @@ type YakClient interface {
 	// AI workspace CRUD
 	CreateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
-	DeleteAIWorkSpace(ctx context.Context, in *AIWorkSpaceFilter, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	// Deleting the reserved "default" workspace is rejected. Sessions bound to
+	// the removed workspaces are deleted too unless KeepAISessions is true.
+	DeleteAIWorkSpace(ctx context.Context, in *DeleteAIWorkSpaceRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	QueryAIWorkSpace(ctx context.Context, in *QueryAIWorkSpaceRequest, opts ...grpc.CallOption) (*QueryAIWorkSpaceResponse, error)
 }
 
@@ -9462,7 +9464,7 @@ func (c *yakClient) UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts
 	return out, nil
 }
 
-func (c *yakClient) DeleteAIWorkSpace(ctx context.Context, in *AIWorkSpaceFilter, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+func (c *yakClient) DeleteAIWorkSpace(ctx context.Context, in *DeleteAIWorkSpaceRequest, opts ...grpc.CallOption) (*DbOperateMessage, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DbOperateMessage)
 	err := c.cc.Invoke(ctx, Yak_DeleteAIWorkSpace_FullMethodName, in, out, cOpts...)
@@ -10368,7 +10370,9 @@ type YakServer interface {
 	// AI workspace CRUD
 	CreateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
 	UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
-	DeleteAIWorkSpace(context.Context, *AIWorkSpaceFilter) (*DbOperateMessage, error)
+	// Deleting the reserved "default" workspace is rejected. Sessions bound to
+	// the removed workspaces are deleted too unless KeepAISessions is true.
+	DeleteAIWorkSpace(context.Context, *DeleteAIWorkSpaceRequest) (*DbOperateMessage, error)
 	QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error)
 	mustEmbedUnimplementedYakServer()
 }
@@ -12432,7 +12436,7 @@ func (UnimplementedYakServer) CreateAIWorkSpace(context.Context, *AIWorkSpace) (
 func (UnimplementedYakServer) UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateAIWorkSpace not implemented")
 }
-func (UnimplementedYakServer) DeleteAIWorkSpace(context.Context, *AIWorkSpaceFilter) (*DbOperateMessage, error) {
+func (UnimplementedYakServer) DeleteAIWorkSpace(context.Context, *DeleteAIWorkSpaceRequest) (*DbOperateMessage, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteAIWorkSpace not implemented")
 }
 func (UnimplementedYakServer) QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error) {
@@ -23825,7 +23829,7 @@ func _Yak_UpdateAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec fu
 }
 
 func _Yak_DeleteAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AIWorkSpaceFilter)
+	in := new(DeleteAIWorkSpaceRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -23837,7 +23841,7 @@ func _Yak_DeleteAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec fu
 		FullMethod: Yak_DeleteAIWorkSpace_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(YakServer).DeleteAIWorkSpace(ctx, req.(*AIWorkSpaceFilter))
+		return srv.(YakServer).DeleteAIWorkSpace(ctx, req.(*DeleteAIWorkSpaceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
