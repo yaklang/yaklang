@@ -170,10 +170,11 @@ var moduleGroupDeps = []struct {
 	{"poc", []string{"cli", "sharednet"}},
 	{"http", []string{"cli", "poc", "sharednet"}},
 	{"cli", []string{"sharednet"}},
-	// pcapx reads packets through bin-parser inspectors and the netstack
-	// sniffers. Both are split groups, so a pcapx script has to keep them or
-	// the archive pruner redirects those calls to a stub.
-	{"pcapx", []string{"bin", "netstack"}},
+	// pcapx reads pcap files through common/bin-parser and its TLS/HTTP
+	// helpers, whose packages elfsplit places in the sharednet group. It needs
+	// no yaklib module besides that group: the capture code does not call
+	// binx or netstack_exports, only those packages' lower-level libraries.
+	{"pcapx", []string{"sharednet"}},
 	{"ssa", []string{"cli", "poc", "ssafront", "sharednet", "ai"}},
 	// The ai/liteforge/sandbox/rag/dyn/hook modules share the common/yak
 	// monolith and the common/ai subtree, whose package init functions

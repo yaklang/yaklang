@@ -4,7 +4,7 @@
 
 ## 运行
 
-从仓库根目录运行。前置条件和 ssa2llvm CI 相同：已安装构建依赖，Go 工具链已打运行时补丁，已生成嵌入资源。算法和 codec 用 `core` 层，HTTP 用 `net` 层。已有这两层时不需要下载依赖、启动外部服务或授予抓包权限。
+从仓库根目录运行。前置条件和 ssa2llvm CI 相同：已安装构建依赖，Go 工具链已打运行时补丁，已生成嵌入资源。算法和 codec 用 `core` 层，HTTP 与 pcapx 用 `net` 层。已有这两层时不需要下载依赖、启动外部服务或授予抓包权限；pcap 用例只读测试进程生成的 pcap 文件。
 
 ```sh
 bash scripts/ssa-test.sh -tags ssa2llvm_yak_e2e -count=1 -v \
@@ -61,7 +61,7 @@ CI 默认不运行这组测试。手动触发 `ssa2llvm-test` 时把输入 `yak_
 | `core` | `codec.EncodeBase64` / `DecodeBase64`、`codec.EncodeToHex` / `DecodeHex` | 分别比较编码输出 `eWFr`、`79616b` 和解码后的 `yak` |
 | `core` | `codec.AESECBEncrypt` / `AESECBDecrypt` | 对公开测试输入比较 AES-128-ECB 密文，再检查解密明文；短密钥必须返回错误 |
 | `net` | `os.Getenv`、`poc.Post`、`poc.body`、`poc.header`、`poc.timeout`、`poc.noRedirect`、`poc.save`、`poc.GetStatusCodeFromResponse`、`poc.GetHTTPPacketBody` | Go 服务核对方法、路径、请求头；Yak 从真实回包读取 201 和服务端回显的请求体 |
-| `staticanalyze` | `pcapx.OpenPcapFile`、`pcapx.CompileDisplayFilter` 等被动读取接口 | 模块已注册到 `staticanalyze` 层；本组未跑离线抓包 fixture，见下节 |
+| `net` | `pcapx.OpenPcapFile`、`pcapx.pcap_onProtocolMessage` | 测试生成固定的单包 DNS 回包 pcap，Yak 读文件并在回调里打印协议与状态；断言 `dns`、`decoded`、事件数 `1` |
 
 AES 使用 PKCS#7 填充和固定测试密钥。只做加解密接口的回归测试。可独立核对密文：
 
@@ -70,16 +70,23 @@ printf %s yak | openssl enc -aes-128-ecb -K 30313233343536373839616263646566 | o
 # 3b 84 a2 fd 51 a2 b4 3c a3 ae ef e2 8c 1d 03 90
 ```
 
-### pcapx 为什么在 staticanalyze 层
+### pcapx 为什么在 net 层
 
-`pcapx` 是被动读取与离线分析（`OpenPcapFile`、显示过滤器、协议解码），不需要项目数据库。但它的实现经 `common/bin-parser` 调用 Java 类解析器和 netstack 嗅探器。把 `pcapx` 放进 `net` 层，每个只用 `http`/`poc` 的脚本的归档都会带上 Java 前端。因此 `pcapx` 与 `bin`、`netstack`、`pcapdb` 一起放在 `staticanalyze` 层。
+`pcapx` 读取 pcap/pcapng 文件并解码协议，属于网络能力，因此放在 `net` 层。只有 `pcapdb` 留在 `staticanalyze` 层，因为它需要项目数据库。
+
+AOT 构建保持 Yak 的完整功能：`common/mutate` 的 `yso:*` 标签和 `common/yserx` 的 `java.Decompile` 在 LLVM 模式下照常注册。因此 net 归档经 `common/bin-parser` 和 `common/poc` 间接包含 JavaJive。这是接受的代价：本分支优先保证功能完整和测试通过，不优化归档体积。
+
+`java` 模块本身仍只在 `staticanalyze` 层。只调用 `http`、`poc` 或 `pcapx` 的脚本选择 net 层，不注册 `java` 导出表，但归档里会带上 JavaJive 的代码。
+
+验证：
 
 ```sh
 go run ./common/yak/ssa2llvm/cmd/tiers select pcapx
+# net
+
+go run ./common/yak/ssa2llvm/cmd/tiers select java
 # staticanalyze
 ```
-
-`pcapdb` 额外依赖项目数据库，同样只在 `staticanalyze` 层。本组未提交离线 pcap fixture：本地只构建了 `core` 层，`staticanalyze` 归档需在发布构建中生成。替代用例 `http_post` 验证回环发包和回包解析。
 
 ## 层选择
 
