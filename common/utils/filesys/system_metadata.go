@@ -2,9 +2,7 @@ package filesys
 
 import (
 	"io/fs"
-	"os"
 	"strings"
-	"sync/atomic"
 )
 
 // macOS Finder hides a handful of bookkeeping entries that its own helpers
@@ -36,34 +34,7 @@ var macOSSystemMetadataNames = map[string]struct{}{
 // `._foo.txt` is metadata attached to `foo.txt`, not a file the user created.
 var macOSSystemMetadataPrefixes = []string{"._"}
 
-// ShowSystemMetadataEnv restores the old behaviour when set to 1/true/yes/on:
-// system metadata entries are listed and monitored again. It exists for users
-// who genuinely want to inspect .DS_Store & friends.
-const ShowSystemMetadataEnv = "YAK_FILESYS_SHOW_SYSTEM_METADATA"
-
-var showSystemMetadata atomic.Bool
-
-func init() {
-	showSystemMetadata.Store(parseShowSystemMetadataEnv(os.Getenv(ShowSystemMetadataEnv)))
-}
-
-func parseShowSystemMetadataEnv(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
-// ShowSystemMetadata reports whether the default hiding is disabled.
-func ShowSystemMetadata() bool { return showSystemMetadata.Load() }
-
-// SetShowSystemMetadata overrides the default hiding at runtime. Primarily for
-// tests and for callers that own their own UI switch.
-func SetShowSystemMetadata(show bool) { showSystemMetadata.Store(show) }
-
 // IsSystemMetadataName reports whether name is a macOS system metadata entry.
-// It is a pure pattern match and ignores ShowSystemMetadata.
 func IsSystemMetadataName(name string) bool {
 	if name == "" {
 		return false
@@ -79,26 +50,16 @@ func IsSystemMetadataName(name string) bool {
 	return false
 }
 
-// ShouldHideSystemMetadata reports whether name must be dropped from a listing
-// or a monitor snapshot right now. It combines the rule with the runtime switch,
-// so callers only need this single call.
-func ShouldHideSystemMetadata(name string) bool {
-	if ShowSystemMetadata() {
-		return false
-	}
-	return IsSystemMetadataName(name)
-}
-
 // FilterSystemMetadataEntries returns entries with macOS system metadata
 // removed. The input slice is never mutated; the original is returned untouched
-// when nothing has to be dropped or when ShowSystemMetadata is on.
+// when there is nothing to filter.
 func FilterSystemMetadataEntries(entries []fs.DirEntry) []fs.DirEntry {
-	if len(entries) == 0 || ShowSystemMetadata() {
+	if len(entries) == 0 {
 		return entries
 	}
 	filtered := make([]fs.DirEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry != nil && ShouldHideSystemMetadata(entry.Name()) {
+		if entry != nil && IsSystemMetadataName(entry.Name()) {
 			continue
 		}
 		filtered = append(filtered, entry)

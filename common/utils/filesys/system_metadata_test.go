@@ -46,25 +46,10 @@ func TestIsSystemMetadataName(t *testing.T) {
 	}
 }
 
-func TestShouldHideSystemMetadataToggle(t *testing.T) {
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
-	require.True(t, filesys.ShouldHideSystemMetadata(".DS_Store"))
-	require.False(t, filesys.ShouldHideSystemMetadata(".git"))
-
-	filesys.SetShowSystemMetadata(true)
-	require.False(t, filesys.ShouldHideSystemMetadata(".DS_Store"))
-	require.True(t, filesys.IsSystemMetadataName(".DS_Store"), "IsSystemMetadataName is a pure match and ignores the switch")
-}
-
 func TestFilterSystemMetadataEntries(t *testing.T) {
 	root := seedMetadataDir(t)
 	all := listNames(t, root)
 	require.Contains(t, all, ".DS_Store")
-
-	filesys.SetShowSystemMetadata(false)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
 
 	entries, err := os.ReadDir(root)
 	require.NoError(t, err)
@@ -188,17 +173,6 @@ func TestGetCurrentFileTreeHidesSystemMetadata(t *testing.T) {
 	require.Equal(t, []string{"helper.go"}, subBaseNames(sub))
 }
 
-func TestGetCurrentFileTreeShowsSystemMetadataWhenEnabled(t *testing.T) {
-	root := seedMetadataDir(t)
-	filesys.SetShowSystemMetadata(true)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
-	tree, err := filesys.GetCurrentFileTree(root)
-	require.NoError(t, err)
-	require.Contains(t, subBaseNames(tree), ".DS_Store")
-	require.Contains(t, subBaseNames(tree), "._main.go")
-}
-
 func TestWatchPathHidesSystemMetadataEvents(t *testing.T) {
 	root := seedMetadataDir(t)
 
@@ -247,41 +221,6 @@ func TestWatchPathHidesSystemMetadataEvents(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatalf("timed out waiting for monitor events, got %v", created)
-		}
-	}
-}
-
-func TestWatchPathShowsSystemMetadataEventsWhenEnabled(t *testing.T) {
-	root := seedMetadataDir(t)
-	filesys.SetShowSystemMetadata(true)
-	t.Cleanup(func() { filesys.SetShowSystemMetadata(false) })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	events := make(chan *filesys.EventSet, 32)
-	monitor, err := filesys.WatchPath(ctx, root, func(set *filesys.EventSet) {
-		select {
-		case events <- set:
-		default:
-		}
-	}, filesys.WithPollInterval(150*time.Millisecond))
-	require.NoError(t, err)
-	defer monitor.CancelFunc()
-
-	require.NoError(t, os.WriteFile(filepath.Join(root, "._brand_new.go"), []byte("junk"), 0o644))
-
-	deadline := time.After(8 * time.Second)
-	for {
-		select {
-		case set := <-events:
-			for _, e := range set.CreateEvents {
-				if filepath.Base(e.Path) == "._brand_new.go" {
-					return
-				}
-			}
-		case <-deadline:
-			t.Fatal("timed out waiting for ._ event while system metadata is enabled")
 		}
 	}
 }
