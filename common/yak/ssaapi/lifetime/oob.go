@@ -240,7 +240,13 @@ func oobAccesses(prog *ssa.Program, op *ssadb.IrMemOp) []oobAccess {
 			if op.AuxValueID <= 0 {
 				return nil
 			}
-			index, ok := ssa.EvalConstIntValue(resolveInstructionValue(prog, op.AuxValueID))
+			var index int64
+			var ok bool
+			if st := getState(prog); st != nil {
+				index, ok = st.resolveIndexValue(prog, op.AuxValueID)
+			} else {
+				index, ok = ssa.EvalConstIntValue(resolveInstructionValue(prog, op.AuxValueID))
+			}
 			if !ok {
 				return nil
 			}
