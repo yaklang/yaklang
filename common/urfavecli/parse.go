@@ -7,6 +7,7 @@ import (
 
 type iterativeParser interface {
 	newFlagSet() (*flag.FlagSet, error)
+	flags() []Flag
 	useShortOptionHandling() bool
 	ignoreUnknownFlags() bool
 }
@@ -18,6 +19,7 @@ type iterativeParser interface {
 // Pass `shellComplete` to continue parsing options on failure during shell
 // completion when, the user-supplied options may be incomplete.
 func parseIter(set *flag.FlagSet, ip iterativeParser, args []string, shellComplete bool) error {
+	args = normalizeOptionalStringFlags(ip.flags(), args)
 	for {
 		err := set.Parse(args)
 		if (!ip.useShortOptionHandling() && !ip.ignoreUnknownFlags()) || err == nil {
@@ -87,6 +89,34 @@ func parseIter(set *flag.FlagSet, ip iterativeParser, args []string, shellComple
 		}
 		*set = *newSet
 	}
+}
+
+// normalizeOptionalStringFlags fills in the default of a string flag that was
+// given without an argument. A string flag opts in by declaring a non-empty
+// default; without that, the standard flag parser would consume the next flag
+// as this flag's value.
+func normalizeOptionalStringFlags(flags []Flag, args []string) []string {
+	normalized := append([]string(nil), args...)
+	changed := false
+	for i, arg := range normalized {
+		if arg == "--" {
+			// Operands after the delimiter are never flags.
+			break
+		}
+		if !argIsFlag(flags, arg) || strings.Contains(arg, "=") {
+			continue
+		}
+		fallback, ok := optionalValueForFlag(flags, arg)
+		if !ok || !flagHasNoValue(normalized, i) {
+			continue
+		}
+		normalized[i] = arg + "=" + fallback
+		changed = true
+	}
+	if !changed {
+		return args
+	}
+	return normalized
 }
 
 func splitShortOptions(set *flag.FlagSet, arg string) []string {

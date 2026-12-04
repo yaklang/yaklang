@@ -6,6 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 type IReport interface {
@@ -15,7 +16,7 @@ type IReport interface {
 	// SetBinaryCoverage records per-input binary coverage in the report
 	// metadata. An archive with failed members is Partial but still keeps the
 	// classes that converted.
-	SetBinaryCoverage(coverage []ssaapi.BinaryCoverage)
+	SetBinaryCoverage(coverage []ssaconfig.InputCoverage)
 	SetWriter(writer io.Writer) error
 	Save() error
 }

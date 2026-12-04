@@ -1498,8 +1498,8 @@ Frontends default to source languages only. --all-language all also compiles bin
 		},
 		cli.StringFlag{
 			Name:  "all-language",
-			Value: "",
-			Usage: "compile every supported language once and scan each program; optional value: all (source languages and binaries: native executables, jar/war/ear) or binary (binaries only); omitted means source; mutually exclusive with --language/-l",
+			Value: "source",
+			Usage: "compile every supported language once and scan each program; optional value: source (default), all (source languages and binaries: native executables, jar/war/ear) or binary (binaries only); omitted keeps the configured language; mutually exclusive with --language/-l",
 		},
 
 		cli.BoolFlag{

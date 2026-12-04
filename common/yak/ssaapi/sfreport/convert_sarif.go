@@ -15,6 +15,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
@@ -159,14 +160,14 @@ const sarifBinaryCoverageProperty = "binary_coverage"
 
 // SetBinaryCoverage stores per-input binary coverage on the run. It is part of
 // the exported SARIF document, not only the in-process scan result.
-func (r *SarifReport) SetBinaryCoverage(coverage []ssaapi.BinaryCoverage) {
+func (r *SarifReport) SetBinaryCoverage(coverage []ssaconfig.InputCoverage) {
 	if r == nil || r.run == nil {
 		return
 	}
 	if r.run.Properties == nil {
 		r.run.Properties = sarif.Properties{}
 	}
-	r.run.Properties[sarifBinaryCoverageProperty] = append([]ssaapi.BinaryCoverage(nil), coverage...)
+	r.run.Properties[sarifBinaryCoverageProperty] = append([]ssaconfig.InputCoverage(nil), coverage...)
 }
 
 // AddSyntaxFlowResult folds one SyntaxFlow result (one rule) into the run and

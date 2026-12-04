@@ -25,8 +25,8 @@ import (
 )
 
 // LanguageBuilderCreater lists the frontends of every language. Each language
-// has one source entry here; ssa_compile appends the binary form of the
-// languages it can lift or decompile.
+// has one entry here; ssa_compile registers the binary and jar artifact
+// frontends under their own language ids.
 var LanguageBuilderCreater = map[ssaconfig.Language][]LanguageBuilder{
 	ssaconfig.Yak:    {{Kind: LanguageKindSource, Builder: yak2ssa.CreateBuilder}},
 	ssaconfig.PHP:    {{Kind: LanguageKindSource, Builder: php2ssa.CreateBuilder}},
@@ -45,14 +45,15 @@ var LanguageBuilderCreater = map[ssaconfig.Language][]LanguageBuilder{
 }
 
 // BuilderCreatorFor returns the source frontend factory for a language. Aliases
-// are resolved first, so js and ts both select the typescript builder.
+// are resolved first, so js and ts both select the typescript builder. Each
+// language registers one frontend; the kind is metadata for the frontend fan-out
+// and does not change which builder is selected.
 func BuilderCreatorFor(language ssaconfig.Language) (ssa.CreateBuilder, bool) {
-	for _, frontend := range LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)] {
-		if frontend.Kind == LanguageKindSource && frontend.Builder != nil {
-			return frontend.Builder, true
-		}
+	frontends := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
+	if len(frontends) == 0 || frontends[0].Builder == nil {
+		return nil, false
 	}
-	return nil, false
+	return frontends[0].Builder, true
 }
 
 // ArchiveCodeSourceOpener opens a code source that is itself an archive.
