@@ -367,6 +367,55 @@ func markLifecycleOp(site Value, kind ssadb.MemOpKind, args ...Value) {
 	}
 }
 
+// markMemberDeref records a member access rooted at a formal parameter. It is
+// a summary-only fact: OOB must not treat the base as the accessed element.
+func markMemberDeref(site, object Value) {
+	if utils.IsNil(site) || utils.IsNil(object) || site.GetId() <= 0 || object.GetId() <= 0 {
+		return
+	}
+	if !parameterRootedValue(object) {
+		return
+	}
+	prog := site.GetProgram()
+	if prog == nil {
+		prog = object.GetProgram()
+	}
+	if prog == nil {
+		return
+	}
+	funcID, blockID, instOrder := instCoordinates(site)
+	prog.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:    site.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpDerefBase),
+		TargetID:  object.GetId(),
+		ByteWidth: ComputeTypeByteWidth(object.GetType()),
+	})
+}
+
+func parameterRootedValue(v Value) bool {
+	if utils.IsNil(v) {
+		return false
+	}
+	seen := make(map[int64]struct{})
+	for depth := 0; v != nil && depth < 6; depth++ {
+		if _, ok := seen[v.GetId()]; ok {
+			return false
+		}
+		seen[v.GetId()] = struct{}{}
+		if p, ok := ToParameter(v); ok && p != nil && !p.IsFreeValue {
+			return true
+		}
+		if !v.IsMember() {
+			return false
+		}
+		v = v.GetObject()
+	}
+	return false
+}
+
 // MarkDeref records an explicit pointer dereference site.
 func MarkDeref(site, ptr Value) {
 	if utils.IsNil(site) || utils.IsNil(ptr) || site.GetId() <= 0 || ptr.GetId() <= 0 {
@@ -592,6 +641,17 @@ func recordFieldAddrFact(addr, base, key Value, elemTyp Type) {
 		return
 	}
 	funcID, blockID, instOrder := instCoordinates(addr)
+	// A field projection dereferences its base pointer. Keep this in a
+	// summary-only kind so OOB does not treat the base as the accessed element.
+	prog.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:    addr.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpDerefBase),
+		TargetID:  base.GetId(),
+		ByteWidth: ComputeTypeByteWidth(base.GetType()),
+	})
 	targetTyp := targetObjectType(base)
 	layout := ComputeTypeByteLayout(targetTyp)
 
