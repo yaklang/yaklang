@@ -96,7 +96,12 @@ func GetCurrentFileTree(path string) (*FileNode, error) {
 	}
 
 	// init file info map
-	err = Recursive(path, WithStat(onStat), WithDirWalkEnd(onWalkEnd))
+	//
+	// The monitor's snapshot is a user-facing tree, so macOS system metadata is
+	// dropped here once, at the source: every event is a diff between two
+	// snapshots (CompareFileTree), so filtering the snapshot also filters
+	// CreateEvents / DeleteEvents / ChangeEvents.
+	err = Recursive(path, WithStat(onStat), WithDirWalkEnd(onWalkEnd), WithFilterSystemMetadata())
 	if err != nil {
 		return nil, utils.Errorf("failed to watch path: %s", err)
 	}
