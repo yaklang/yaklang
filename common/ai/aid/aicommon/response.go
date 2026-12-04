@@ -116,6 +116,10 @@ type AIResponse struct {
 	// asyncState tracks AIChatToAICallbackType goroutine completion (SetError + Close).
 	// TeeAIResponse shares the same pointer so WaitForCallbackDone works on tee'd responses.
 	asyncState *aiResponseAsyncState
+
+	// retryWithRefreshedAPIKey 表示这次 429 已经换成用户自己的 Key，
+	// 调用方应立刻用新回调重试，并且先不要发出 429 通知。
+	retryWithRefreshedAPIKey bool
 }
 
 type aiResponseAsyncState struct {
