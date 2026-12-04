@@ -115,7 +115,7 @@ func TestServer_QueryAISession_WorkSpaceBinding(t *testing.T) {
 
 	resp, err := srv.QueryAISession(context.Background(), &ypb.QueryAISessionRequest{
 		Pagination: &ypb.Paging{Page: 1, Limit: 10},
-		Filter:     &ypb.AISessionFilter{Keyword: sessionID},
+		Filter:     &ypb.AISessionFilter{Keyword: sessionID, WorkSpaceId: []int64{42}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), resp.GetTotal())

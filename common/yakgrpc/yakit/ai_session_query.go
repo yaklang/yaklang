@@ -132,6 +132,7 @@ func FilterAISessionMeta(db *gorm.DB, filter *ypb.AISessionFilter) *gorm.DB {
 	if len(filter.GetPlatform()) > 0 {
 		db = applyAISessionPlatformFilter(db, filter.GetPlatform())
 	}
+	db = applyAISessionWorkSpaceFilter(db, filter.GetWorkSpaceId())
 	return db
 }
 
