@@ -34,6 +34,11 @@ const (
 	RUBY    Language = "ruby"
 	R       Language = "r"
 	FORTRAN Language = "fortran"
+	// BINARY and JAR are artifact frontends, not source languages. BINARY
+	// lifts native executables through reify; JAR decompiles jar/war/ear
+	// archives and hands the source tree to the Java frontend.
+	BINARY  Language = "binary"
+	JAR     Language = "jar"
 	General Language = "general"
 )
 

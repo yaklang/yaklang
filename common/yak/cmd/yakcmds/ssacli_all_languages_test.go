@@ -44,6 +44,15 @@ func TestCodeScanAllLanguageKindConflictsWithExplicitLanguage(t *testing.T) {
 	}
 }
 
+// A bare --all-language must parse as its default without swallowing the next
+// flag; the missing target error proves flag parsing reached the command.
+func TestCodeScanAllLanguageBareFlagParses(t *testing.T) {
+	err := runCodeScan(t, "yak", "code-scan", "--all-language",
+		"--debug", filepath.Join(t.TempDir(), "debug"))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "flag needs an argument")
+}
+
 func TestNormalizeAllLanguageFlag(t *testing.T) {
 	cases := []struct {
 		name string
