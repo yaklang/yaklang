@@ -8,7 +8,7 @@ desc(
 	risk: "sql-injection"
 	cwe: "CWE-89"
 	rule_id: "746fdb55-f824-4633-a6f4-4d71fb471ea3"
-	desc: "### Request-controlled SQL text\nInput from an HTTP request reaches SQL text passed to a MySQL or PDO query API."
+	desc: "### Request-controlled SQL text\nInput reaches the SQL statement passed to a MySQL, SQLite or PDO query API."
 	solution: "### Bind values with prepared statements\nKeep SQL syntax fixed and bind request values through the driver. Select dynamic identifiers from a fixed allowlist."
 	alert_min: 1
 	"file://query.php": <<<PHP
@@ -38,12 +38,31 @@ $id = intval($_GET['id']);
 $sort = filter_var($_GET['sort'], FILTER_UNSAFE_RAW);
 mysql_query('SELECT * FROM items WHERE id = ' . $id . ' ORDER BY ' . $sort);
 PHP
+	"file://unquoted.php": <<<PHP
+<?php
+$id = mysqli_real_escape_string($connection, $_POST['id']);
+$connection->query("SELECT * FROM items WHERE id = $id");
+PHP
 )
+
+/^(?:mysql_query|mysql_db_query|mysqli_(?:(?:multi_|real_)?query|(?:stmt_)?prepare|execute_query)|sqlite_(?:query|unbuffered_query|array_query|exec)|exec|prepare|query|querySingle|multi_query|real_query|execute_query|whereRaw|orWhereRaw|havingRaw|orHavingRaw|selectRaw|orderByRaw|groupByRaw|select|selectOne|selectResultSets|cursor|statement|unprepared|insert|update|delete)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
 
 mysql_query(*<slice(index=0)> as $query)
 mysql_db_query(*<slice(index=1)> as $query)
 /^mysqli_(?:(?:multi_|real_)?query|(?:stmt_)?prepare|execute_query)$/(*<slice(index=1)> as $query)
-./^(exec|prepare|query|multi_query|real_query|execute_query)$/?{<getObject><fullTypeName>?{have: /(?i)(?:^|[^a-z0-9_])(?:PDO|mysqli)(?:$|[^a-z0-9_])/}}(*<slice(index=1)> as $query)
+./^(exec|prepare|query|querySingle|multi_query|real_query|execute_query)$/?{<self><getObject><fullTypeName>?{have: /(?i)\b(?:PDO|mysqli|SQLite3)\b/}}(*<slice(index=1)> as $query)
+
+// An SQL statement in the query argument also identifies untyped connections.
+./^(exec|prepare|query|querySingle|multi_query|real_query|execute_query)$/(*<slice(index=1)> as $candidate)
+./^(exec|prepare|query|querySingle|multi_query|real_query|execute_query)$/(*<slice(index=0)> as $candidate)
+/^sqlite_(?:query|unbuffered_query|array_query|exec)$/(*<slice(start=0)> as $candidate)
+$candidate?{<self><string>?{have: /(?i)["']\s*(?:select|insert\s+into|update|delete\s+from|replace\s+into|with|create\s+table|alter\s+table|drop\s+table)\s+/}} as $query
+
+// Laravel's raw query builder methods accept SQL fragments followed by bindings.
+./^(?:whereRaw|orWhereRaw|havingRaw|orHavingRaw|selectRaw|orderByRaw|groupByRaw)$/(*<slice(index=0)> as $query)
+./^(?:select|selectOne|selectResultSets|cursor|statement|unprepared|insert|update|delete)$/()?{<self><getCallee>?{have: /\bDB\./}} as $facade
+$facade #{hook: '*<getActualParams><slice(index=0)> as $query', until: '*'}->
 
 // Follow a formal query argument through a database wrapper.
 $query?{opcode: param} as $formalQuery
@@ -52,14 +71,27 @@ $formalQuery<getFunc>?{<self><getFormalParams><slice(index=1)> & $formalQuery} a
 $firstArgWrappers(*<slice(index=0)> as $query)
 $secondArgWrappers(*<slice(index=1)> as $query)
 
-<include('php-param')> as $input
-<include('php-tp-all-extern-variable-param-source')> as $input
+<include('php-injection-input')> as $sources
 <include('php-numeric-value')> as $sanitized
-/^(?:mysql|mysqli)_(?:real_)?escape_string$/() as $sanitized
-.quote?{<getObject><fullTypeName>?{have: /(?i)(?:^|[^a-z0-9_])PDO(?:$|[^a-z0-9_])/}}() as $sanitized
+<include('php-restricted-text')> as $sanitized
+.quote?{<self><getObject><fullTypeName>?{have: /(?i)\bPDO\b/}}() as $sanitized
 
-$query?{!opcode: const && <self> #{
-	until: `* & $input`,
-	exclude: `*?{(* & $sanitized) || (opcode: typecast && <string>?{have: /^castType\(number,/})}`,
-}->} as $hit
+// MySQL escaping only applies to a single-quoted value consumed by MySQL.
+/^(?:mysql|mysqli)_(?:real_)?escape_string$/() as $escaped
+mysql_query(*<slice(index=0)> as $mysqlQuery)
+mysql_db_query(*<slice(index=1)> as $mysqlQuery)
+/^mysqli_(?:(?:multi_|real_)?query|(?:stmt_)?prepare|execute_query)$/(*<slice(index=1)> as $mysqlQuery)
+./^(exec|prepare|query|multi_query|real_query|execute_query)$/?{<self><getObject><fullTypeName>?{have: /(?i)\bmysqli\b/}}(*<slice(index=1)> as $mysqlQuery)
+$mysqlQuery<include('php-sql-quoted-expression')> as $quoted
+$query - $quoted as $unquoted
+
+$unquoted?{!opcode: const}?{<self> #{
+	until: `* & $sources`,
+	exclude: `* & $sanitized`,
+}->} as $potential
+$quoted?{!opcode: const}?{<self> #{
+	until: `* & $sources`,
+	exclude: `*?{(* & $sanitized) || (* & $escaped)}`,
+}->} as $potential
+$potential - $validated as $hit
 alert $hit

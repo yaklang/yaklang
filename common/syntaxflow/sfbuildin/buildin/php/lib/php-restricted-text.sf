@@ -1,0 +1,22 @@
+desc(
+	mode: "ssa"
+	language: "php"
+	title: "PHP text restricted to syntax-neutral characters"
+	type: lib
+	level: "info"
+	lib: "php-restricted-text"
+	desc: "### Restricted output alphabets\nRecognize hexadecimal digests and removal of characters outside an ASCII alphanumeric allowlist."
+	solution: "### Keep values separate from syntax\nUse the target API's parameter binding or context-specific encoding."
+)
+
+// The optional binary flag must be absent or false for a hexadecimal digest.
+/^(?:md5|sha1|hash|hash_hmac)$/() as $digest
+/^(?:md5|sha1)$/()?{<self><getActualParams><slice(index=1)>?{!have: /^(?i:false|0)$/}} as $binary
+hash()?{<self><getActualParams><slice(index=2)>?{!have: /^(?i:false|0)$/}} as $binary
+hash_hmac()?{<self><getActualParams><slice(index=3)>?{!have: /^(?i:false|0)$/}} as $binary
+$digest - $binary as $output
+
+preg_replace()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^\/\[\^(?:[A-Za-z0-9_]|a-z|A-Z|0-9)+\]([+*])?\/i?$/}}?{<self><getActualParams><slice(index=1)>?{opcode: const}?{have: /^(?:"")?$/}} as $output
+preg_replace()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^\/\\W[+*]?\/[is]*$/}}?{<self><getActualParams><slice(index=1)>?{opcode: const}?{have: /^(?:"")?$/}} as $output
+
+alert $output for {name: "output"}

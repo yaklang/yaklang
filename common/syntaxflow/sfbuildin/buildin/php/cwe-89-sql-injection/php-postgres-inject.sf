@@ -16,6 +16,7 @@ desc(
 $id = $_GET['id'];
 pg_query($db, 'SELECT * FROM items WHERE id = ' . $id);
 pg_query('SELECT * FROM items WHERE id = ' . $id);
+pg_query($db, 'SELECT * FROM items WHERE id = ' . pg_escape_string($db, $id));
 PHP
 	"safefile://bound.php": <<<PHP
 <?php
@@ -27,26 +28,37 @@ pg_query($db, "SELECT * FROM items WHERE name = '" . pg_escape_string($db, $_GET
 PHP
 )
 
+/^(?:pg_query|pg_exec|pg_send_query|pg_prepare|pg_send_prepare|pg_query_params|pg_send_query_params)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
+
 // The optional connection changes the position of the SQL text.
 /^(?:pg_query|pg_exec|pg_send_query)$/() as $direct
-$direct<getActualParams><slice(index=1)> as $query
-$direct?{!(<getActualParams><slice(index=1)>)}<getActualParams><slice(index=0)> as $query
+$direct #{hook: '*<getActualParams><slice(index=1)> as $query', until: '*'}->
+$direct?{!(<self><getActualParams><slice(index=1)>)} #{hook: '*<getActualParams><slice(index=0)> as $query', until: '*'}->
 
 /^(?:pg_prepare|pg_send_prepare)$/() as $prepare
-$prepare<getActualParams><slice(index=2)> as $query
-$prepare?{!(<getActualParams><slice(index=2)>)}<getActualParams><slice(index=1)> as $query
+$prepare #{hook: '*<getActualParams><slice(index=2)> as $query', until: '*'}->
+$prepare?{!(<self><getActualParams><slice(index=2)>)} #{hook: '*<getActualParams><slice(index=1)> as $query', until: '*'}->
 
 /^(?:pg_query_params|pg_send_query_params)$/() as $parameterized
-$parameterized?{<getActualParams><slice(index=2)>}<getActualParams><slice(index=1)> as $query
-$parameterized?{!(<getActualParams><slice(index=2)>)}<getActualParams><slice(index=0)> as $query
+$parameterized?{<self><getActualParams><slice(index=2)>} #{hook: '*<getActualParams><slice(index=1)> as $query', until: '*'}->
+$parameterized?{!(<self><getActualParams><slice(index=2)>)} #{hook: '*<getActualParams><slice(index=0)> as $query', until: '*'}->
 
-<include('php-param')> as $input
-<include('php-tp-all-extern-variable-param-source')> as $input
+<include('php-injection-input')> as $sources
 <include('php-numeric-value')> as $sanitized
-/^pg_escape_(?:string|literal|identifier)$/() as $sanitized
+<include('php-restricted-text')> as $sanitized
+/^pg_escape_(?:literal|identifier)$/() as $sanitized
+pg_escape_string() as $escaped
+$query<include('php-sql-quoted-expression')> as $quoted
+$query - $quoted as $unquoted
 
-$query?{!opcode: const && <self> #{
-	until: `* & $input`,
+$unquoted?{!opcode: const}?{<self> #{
+	until: `* & $sources`,
 	exclude: `* & $sanitized`,
-}->} as $hit
+}->} as $potential
+$quoted?{!opcode: const}?{<self> #{
+	until: `* & $sources`,
+	exclude: `*?{(* & $sanitized) || (* & $escaped)}`,
+}->} as $potential
+$potential - $validated as $hit
 alert $hit

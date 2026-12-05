@@ -58,15 +58,25 @@ SOLUTION
 REFERENCE
 )
 
-<include('php-param')> as $extraValue;
-<include('php-tp-all-extern-variable-param-source')> as $extraValue
+/^(?:echo|print|print_r|printf|vprintf|exit|die|var_dump|var_export)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
+
+<include('php-injection-input')> as $sources
+/^(?:exec|system|shell_exec)$/() as $processOutput
+$sources - $processOutput as $extraValue
 <include('php-xss-method')> as $method;
 htmlspecialchars() as $escaped;
 htmlentities() as $escaped;
+filter_var()?{<self><getActualParams><slice(index=1)>?{have: /\bFILTER_SANITIZE_(?:FULL_)?SPECIAL_CHARS\b|^(?:515|522)$/}} as $escaped
+filter_input()?{<self><getActualParams><slice(index=2)>?{have: /\bFILTER_SANITIZE_(?:FULL_)?SPECIAL_CHARS\b|^(?:515|522)$/}} as $escaped
 <include('php-numeric-value')> as $escaped;
+<include('php-restricted-text')> as $escaped;
 <include('php-filter-function')>?{opcode: add} as $escaped;
 
 $method(* as $param);
+/^(?:printf|vprintf)$/() as $formatCalls
+$formatCalls - $escaped as $dynamicFormat
+$dynamicFormat #{hook: '*<getActualParams> as $param', until: '*'}->
 // Collect writes to the template output buffer. Its phi nodes also depend on
 // the conditions that select a write, even when every write is constant.
 html?{!opcode: phi} as $param
@@ -74,7 +84,8 @@ html?{!opcode: phi} as $param
 $param #{
     until: `* & $extraValue`,
     exclude: `* & $escaped`,
-}-> as $high;
+}-> as $potential
+$potential - $validated as $high
 
 alert $high for {
 	level: "high",

@@ -13,8 +13,12 @@ desc(
 
 <include('php-param')> as $input
 <include('php-tp-all-extern-variable-param-source')> as $input
+<include('php-numeric-value')> as $numeric
 include() as $includes
-$includes?{<self><getActualParams><slice(index=0)> #{until: '* & $input'}->} as $hit
+$includes?{<self><getActualParams><slice(index=0)> #{
+	until: '* & $input',
+	exclude: '* & $numeric',
+}->} as $hit
 alert $hit
 
 desc(

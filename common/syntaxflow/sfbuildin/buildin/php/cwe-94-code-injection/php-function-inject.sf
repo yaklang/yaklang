@@ -23,15 +23,18 @@ $convert = function ($value) { return intval($value); };
 PHP
 )
 
-<include('php-param')> as $input
-<include('php-tp-all-extern-variable-param-source')> as $input
+/^(?:create_function|assert)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
+
+<include('php-injection-input')> as $sources
 <include('php-numeric-value')> as $numeric
 create_function(* as $code)
 assert(*<slice(index=0)> as $assertion)
 $assertion?{!(opcode: eq || opcode: neq || opcode: gt || opcode: lt || opcode: gteq || opcode: lteq || opcode: "and" || opcode: "or" || opcode: "not")} as $code
 
 $code?{<self> #{
-	until: '* & $input',
+	until: '* & $sources',
 	exclude: '* & $numeric',
-}->} as $hit
+}->} as $potential
+$potential - $validated as $hit
 alert $hit

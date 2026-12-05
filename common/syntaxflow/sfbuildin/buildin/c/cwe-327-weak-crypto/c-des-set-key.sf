@@ -44,8 +44,12 @@ POS
 void ok(void) { int n = 1; }
 
 NEG
+	"file://cipher.c": <<<POS
+#include <openssl/evp.h>
+const EVP_CIPHER *legacy_cipher(void) { return EVP_rc4(); }
+POS
 )
-/^DES_(?:set_key(?:_checked|_unchecked)?|ecb_encrypt|cbc_encrypt|ncbc_encrypt)$/() as $call
+/^(?:DES_(?:set_key(?:_checked|_unchecked)?|ecb_encrypt|cbc_encrypt|ncbc_encrypt)|RC4(?:_set_key)?|EVP_(?:des_(?:ecb|cbc|cfb(?:1|8|64)?|ofb)|rc4(?:_40|_hmac_md5)?|aes_(?:128|192|256)_ecb))$/() as $call
 alert $call for {
 	level: "middle",
 	title: "结构扫描：C DES_set_key",

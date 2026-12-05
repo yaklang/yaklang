@@ -24,29 +24,46 @@ $filter = '(uid=' . ldap_escape($user, '', LDAP_ESCAPE_FILTER) . ')';
 $base = 'cn=' . ldap_escape($user, '', LDAP_ESCAPE_DN) . ',dc=example,dc=org';
 ldap_search($conn, $base, $filter);
 ldap_list($conn, $base, '(uid=' . intval($_GET['id']) . ')');
+$id = $_GET['id'];
+if (ctype_digit($id)) {
+    ldap_search($conn, $base, '(uid=' . $id . ')');
+}
+$name = $_GET['name'];
+if (settype($name, 'integer')) {
+    ldap_search($conn, $base, '(uid=' . $name . ')');
+}
 PHP
 )
+
+/^ldap_(?:search|list|read|add|delete|compare|modify|mod_add|mod_del|mod_replace|rename)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
 
  /^ldap_(?:search|list|read)$/(*<slice(index=2)> as $filter)
  /^ldap_(?:search|list|read|add|delete|compare|modify|mod_add|mod_del|mod_replace|rename)$/(*<slice(index=1)> as $dn)
 
-<include('php-param')> as $input
-<include('php-tp-all-extern-variable-param-source')> as $input
+<include('php-injection-input')> as $sources
 <include('php-numeric-value')> as $numeric
+<include('php-restricted-text')> as $numeric
 
 ldap_escape() as $escaped
-$escaped?{<self><getActualParams><slice(index=1)>?{!opcode: const || !have: /^(?:"")?$/}} as $partialEscape
-$escaped?{<self><getActualParams><slice(index=2)>?{have: /LDAP_ESCAPE_DN|^2$/}} as $dnEscape
-$escaped?{<self><getActualParams><slice(index=2)>?{have: /LDAP_ESCAPE_FILTER|^1$/}} as $filterEscape
-$escaped - $partialEscape - $dnEscape + $numeric as $filterSafe
-$escaped - $partialEscape - $filterEscape + $numeric as $dnSafe
+$escaped?{<self><getActualParams><slice(index=1)>?{!have: /^(?:"")?$/}} as $partialEscape
+$escaped?{<self><getActualParams><slice(index=2)>?{have: /\bLDAP_ESCAPE_DN\b|^2$/}} as $dnEscape
+$escaped?{<self><getActualParams><slice(index=2)>?{have: /\bLDAP_ESCAPE_FILTER\b|^1$/}} as $filterEscape
+$escaped?{!(<self><getActualParams><slice(index=2)>)} as $allEscape
+$escaped?{<self><getActualParams><slice(index=2)>?{have: /^(?:0|3)$/}} as $allEscape
+rawurlencode() as $allEscape
+$allEscape + $filterEscape - $partialEscape + $numeric as $filterSafe
+$allEscape + $dnEscape - $partialEscape + $numeric as $dnSafe
+urlencode() as $filterSafe
+preg_replace()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^\/\[\^(?:[A-Za-z0-9_ .]|a-z|A-Z|0-9|\\[ -])+-?\][+*]?\/i?$/}}?{<self><getActualParams><slice(index=1)>?{opcode: const}?{have: /^(?:"")?$/}} as $filterSafe
 
 $filter?{<self> #{
-	until: `* & $input`,
+	until: `* & $sources`,
 	exclude: `* & $filterSafe`,
-}->} as $hit
+}->} as $potential
 $dn?{<self> #{
-	until: `* & $input`,
+	until: `* & $sources`,
 	exclude: `* & $dnSafe`,
-}->} as $hit
+}->} as $potential
+$potential - $validated as $hit
 alert $hit

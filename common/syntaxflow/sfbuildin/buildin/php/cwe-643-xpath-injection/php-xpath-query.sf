@@ -26,15 +26,19 @@ $db->query('SELECT * FROM items ORDER BY ' . $_GET['sort']);
 PHP
 )
 
-<include('php-param')> as $input
-<include('php-tp-all-extern-variable-param-source')> as $input
-<include('php-numeric-value')> as $numeric
+/^(?:query|evaluate|xpath)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
 
-./^(query|evaluate)$/?{<getObject><fullTypeName>?{have: /(?i)\bDOMXPath\b/}}(*<slice(index=1)> as $query)
+<include('php-injection-input')> as $sources
+<include('php-numeric-value')> as $numeric
+<include('php-restricted-text')> as $numeric
+
+./^(query|evaluate)$/?{<self><getObject><fullTypeName>?{have: /(?i)\bDOMXPath\b/}}(*<slice(index=1)> as $query)
 .xpath(*<slice(index=1)> as $query)
 
 $query?{<self> #{
-	until: '* & $input',
+	until: '* & $sources',
 	exclude: '* & $numeric',
-}->} as $hit
+}->} as $potential
+$potential - $validated as $hit
 alert $hit

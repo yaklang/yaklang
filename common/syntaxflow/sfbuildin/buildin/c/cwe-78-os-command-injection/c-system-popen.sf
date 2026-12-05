@@ -13,21 +13,67 @@ desc(
 	alert_min: 1
 	"file://command.c": <<<C
 #include <stdlib.h>
-int main(int argc, char **argv) {
-    if (argc > 1) return system(argv[1]);
-    return 0;
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    char value[32], copy[32], command[64];
+    if (!fgets(value, sizeof(value), stdin)) return 1;
+    strcpy(copy, value);
+    snprintf(command, sizeof(command), "printf %%s %s", copy);
+    return system(command);
 }
 C
 	"safefile://fixed.c": <<<C
 #include <stdlib.h>
-int main(void) {
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
     const char *shell_command = "printf '%s\n' ready";
+    if (argc > 1) {
+        char formatted[64];
+        snprintf(formatted, sizeof(formatted), "printf %%s %d", atoi(argv[1]));
+        return system(formatted);
+    }
     return system(shell_command);
+}
+C
+	"safefile://selected.c": <<<C
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    const char *requested = argv[1];
+    const char *program = requested;
+    if (strcmp(requested, "/bin/true") != 0 && strcmp(requested, "/bin/false") != 0) program = "/bin/true";
+    return system(program);
 }
 C
 )
 
 <include('c-user-input')> as $input
 /^(?:system|_wsystem|popen|_popen|_wpopen)$/(*<slice(index=0)> as $command)
-$command?{<self> #{until: '* & $input'}->} as $hit
+/^(?:system|_wsystem|popen|_popen|_wpopen)$/() as $shellCall
+
+// The selected executable is either an exact allowlist member or a fixed default.
+$shellCall<sourceCode(context=2)><regexp(<<<ALLOWLIST
+(?mx)
+\A[ \t]*(?:const\s+)?char(?:\s+const)?\s*\*\s*([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*;\s*\r?\n
+[ \t]*if\s*\(\s*strcmp\s*\(\s*\2\s*,\s*"[^"\\\r\n]*"\s*\)\s*!=\s*0
+(?:\s*&&\s*strcmp\s*\(\s*\2\s*,\s*"[^"\\\r\n]*"\s*\)\s*!=\s*0)*
+\s*\)\s*\1\s*=\s*"[^"\\\r\n]*"\s*;\s*\r?\n
+[ \t]*(?:return\s+|[^;\r\n]*?=\s*)?(?:system|popen)\s*\(\s*\1\s*[,)]
+ALLOWLIST
+)><getPredecessors(depth=2)>?{opcode: call} as $fixedSelection
+$fixedSelection #{hook: '*?{opcode: call}<getActualParams><slice(index=0)> as $allowlisted', until: '*'}->
+
+// exec passes arguments literally unless the executable interprets a command string.
+/^(?:execl|execlp|execle)$/()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^(?:.*[\/\\])?(?:sh|bash|dash|ksh|zsh|ash)$/}}?{<self><getActualParams><slice(index=2)>?{opcode: const}?{have: /^-[a-z]*c[a-z]*$/}} as $shell
+$shell #{hook: '*<getActualParams><slice(index=3)> as $command', until: '*'}->
+
+/^(?:atoi|atol|atoll|strtol|strtoll|strtoul|strtoull|strtod|strtof|strtold)$/() as $number
+$command - $allowlisted as $unchecked
+$unchecked?{<self> #{
+	until: '* & $input',
+	exclude: '* & $number',
+}->} as $hit
 alert $hit

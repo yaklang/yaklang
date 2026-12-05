@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	title: "数据流：Check C Path Traversal Vulnerability"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk: "path-traversal"
 	cwe: "CWE-22"
@@ -77,15 +77,25 @@ REFERENCE
 )
 
 <include('c-user-input')> as $user_input;
-<include('c-file-path')> as $file_path;
+// Limit vulnerability findings to operations that open, read or modify the path.
+/^(?:fopen|freopen|open|creat|chmod|chown|unlink|remove|readlink|utime)$/(*<slice(index=0)> as $path)
+/^(?:rename|link|symlink)$/(*<slice(index=0)> as $path)
+/^(?:rename|link|symlink|openat|unlinkat)$/(*<slice(index=1)> as $path)
 
-$file_path & $user_input as $low
+// Canonicalizing an input alone does not confine it to an expected directory.
+strncmp(*<slice(index=0)> as $compared)
+strncmp(*<slice(index=1)> as $compared)
+realpath(*<slice(index=1)> as $canonical)
+$compared & $canonical as $checked
 
-// 经过路径校验（is_safe_path）或规范化（realpath）和前缀比较的值不再受控
-is_safe_path(* #-> as $checked);
-realpath(* #-> as $checked);
-strncmp(* #-> as $checked);
-$low - $checked as $unguarded;
+// A CLI can take an arbitrary file path as an explicit operand. A path
+// assembled from that operand still needs confinement to its intended root.
+<include('c-cli-arguments')> as $cliArguments
+$path?{!opcode:sideeffect}?{<self> #{until: '* & $cliArguments'}->} as $cliOperand
+$cliOperand?{<self> #{until: '* & $user_input', exclude: '* & $cliArguments'}->} as $alsoExternal
+$cliOperand - $alsoExternal as $standaloneOperand
+$path - $checked - $standaloneOperand as $unchecked
+$unchecked?{!opcode: const}?{<self> #{until: '* & $user_input'}->} as $unguarded
 
 alert $unguarded for {
 	level: "middle",

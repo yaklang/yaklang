@@ -84,8 +84,7 @@ SOLUTION
 REFERENCE
 )
 
-<include('php-param')> as $request
-<include('php-tp-all-extern-variable-param-source')> as $request
+<include('php-injection-input')> as $request
 unserialize() as $calls
 $calls?{<self><getActualParams><slice(index=0)> #{until: '* & $request'}->} as $tainted
 alert $tainted
