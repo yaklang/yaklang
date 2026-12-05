@@ -58,8 +58,8 @@ func (b *singleFileBuilder) visitDecoratorCall(dec pythonparser.IDecoratorContex
 	if callee == nil {
 		return nil
 	}
-	if arglist := decCtx.Arglist(); arglist != nil {
-		args := b.VisitArglist(arglist)
+	if decCtx.OPEN_PAREN() != nil {
+		args := b.VisitArglist(decCtx.Arglist())
 		if isRouteDecorator(decCtx.Dotted_name()) && handler != nil {
 			args = append([]ssa.Value{handler}, args...)
 		}
@@ -75,10 +75,13 @@ func (b *singleFileBuilder) applyDecorators(decorators []pythonparser.IDecorator
 	if target == nil || len(decorators) == 0 {
 		return target
 	}
-	handler := target
+	evaluated := make([]ssa.Value, len(decorators))
+	for i, dec := range decorators {
+		evaluated[i] = b.visitDecoratorCall(dec, target)
+	}
 	result := target
-	for i := len(decorators) - 1; i >= 0; i-- {
-		decCall := b.visitDecoratorCall(decorators[i], handler)
+	for i := len(evaluated) - 1; i >= 0; i-- {
+		decCall := evaluated[i]
 		if decCall == nil {
 			continue
 		}

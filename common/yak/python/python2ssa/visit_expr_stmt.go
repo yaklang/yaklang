@@ -222,7 +222,7 @@ func (b *singleFileBuilder) assignToTarget(target assignTarget, value ssa.Value)
 		// value (defs publish via syncPythonVirtualModuleExport already —
 		// plain assignments had no equivalent, leaving them invisible to
 		// bindImportedName until the whole project finished).
-		if b.Function != nil && b.Function.IsMain() {
+		if b.Function != nil && b.Function.IsMain() && !strings.HasPrefix(target.varName, "$") {
 			b.syncPythonVirtualModuleExport(target.varName, value.GetType(), value)
 		}
 	}
@@ -1371,35 +1371,27 @@ func (b *singleFileBuilder) extractAssignTargetFromExpr(raw pythonparser.IExprCo
 
 	if lastTrailer.DOT() != nil && lastTrailer.Name() != nil {
 		attrName := lastTrailer.Name().GetText()
-		syntheticName := attrName
-		if objName := obj.GetName(); objName != "" {
-			syntheticName = objName + "." + attrName
-		}
-		if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.FunctionTypeKind {
-			return assignTarget{varName: syntheticName}
-		}
-		if obj.GetType() != nil {
-			switch obj.GetType().GetTypeKind() {
-			case ssa.SliceTypeKind, ssa.TupleTypeKind:
+		if args, ok := lastTrailer.Arguments().(*pythonparser.ArgumentsContext); ok && args.OPEN_BRACKET() != nil {
+			obj = b.ReadMemberCallValue(b.ensureDynamicObjectType(obj), b.EmitConstInst(attrName))
+		} else {
+			syntheticName := attrName
+			if objName := obj.GetName(); objName != "" {
+				syntheticName = objName + "." + attrName
+			}
+			if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.FunctionTypeKind {
 				return assignTarget{varName: syntheticName}
 			}
-		}
-		if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.ClassBluePrintTypeKind {
-			if blueprint, ok := ssa.ToBluePrintType(obj.GetType()); ok && !b.hasBlueprintMemberOrMethod(blueprint, attrName) {
-				return assignTarget{varName: syntheticName}
+			if obj.GetType() != nil {
+				switch obj.GetType().GetTypeKind() {
+				case ssa.SliceTypeKind, ssa.TupleTypeKind:
+					return assignTarget{varName: syntheticName}
+				}
 			}
-		}
-		if b.shouldUseDynamicMemberFallback(obj) {
-			// Do not flatten to varName "self.conn": reads use ParameterMember / PeekValue
-			// (ReadMemberCallValue); a synthetic global name breaks dataflow to self.conn.cursor().
+			b.ensureBlueprintMember(obj, attrName)
 			obj = b.ensureDynamicObjectType(obj)
 			key := b.EmitConstInst(attrName)
 			return assignTarget{memberVar: b.CreateMemberCallVariable(obj, key)}
 		}
-		b.ensureBlueprintMember(obj, attrName)
-		obj = b.ensureDynamicObjectType(obj)
-		key := b.EmitConstInst(attrName)
-		return assignTarget{memberVar: b.CreateMemberCallVariable(obj, key)}
 	}
 
 	if arguments := lastTrailer.Arguments(); arguments != nil {
@@ -1423,6 +1415,7 @@ func (b *singleFileBuilder) extractAssignTargetFromExpr(raw pythonparser.IExprCo
 											}
 										}
 									}
+									idxValue = b.sequenceIndex(obj, idxValue)
 									obj = b.ensureDynamicObjectType(obj)
 									return assignTarget{memberVar: b.CreateMemberCallVariable(obj, idxValue)}
 								}

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	pythonparser "github.com/yaklang/yaklang/common/yak/python/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -76,222 +77,6 @@ func (b *singleFileBuilder) extractStaticIterableItems(value ssa.Value) ([]ssa.V
 	return nil, false
 }
 
-func collectStaticComprehensionIfs(raw pythonparser.IComp_iterContext) ([]*pythonparser.TestContext, bool) {
-	if raw == nil {
-		return nil, true
-	}
-	iterCtx, ok := raw.(*pythonparser.Comp_iterContext)
-	if !ok || iterCtx == nil {
-		return nil, false
-	}
-	if iterCtx.Comp_for() != nil {
-		return nil, false
-	}
-	testCtx, ok := iterCtx.Test().(*pythonparser.TestContext)
-	if !ok || testCtx == nil {
-		return nil, false
-	}
-	rest, ok := collectStaticComprehensionIfs(iterCtx.Comp_iter())
-	if !ok {
-		return nil, false
-	}
-	return append([]*pythonparser.TestContext{testCtx}, rest...), true
-}
-
-func staticComprehensionFilterPass(value ssa.Value) bool {
-	constant, ok := value.(*ssa.ConstInst)
-	if !ok || constant == nil {
-		return false
-	}
-	switch {
-	case constant.IsBoolean():
-		return constant.Boolean()
-	case constant.IsNumber():
-		return constant.Number() != 0
-	case constant.IsString():
-		return constant.VarString() != ""
-	}
-	return false
-}
-
-type staticComprehensionPlan struct {
-	targets []loopAssignTarget
-	items   []ssa.Value
-	filters []*pythonparser.TestContext
-}
-
-func (b *singleFileBuilder) prepareStaticComprehension(compFor *pythonparser.Comp_forContext) (*staticComprehensionPlan, bool) {
-	if compFor == nil {
-		return nil, false
-	}
-	targets := b.extractLoopTargets(compFor.Exprlist())
-	if len(targets) == 0 {
-		return nil, false
-	}
-	logicalTest, ok := compFor.Logical_test().(*pythonparser.Logical_testContext)
-	if !ok || logicalTest == nil {
-		return nil, false
-	}
-	iterableValue, ok := b.VisitLogicalTest(logicalTest).(ssa.Value)
-	if !ok || iterableValue == nil {
-		return nil, false
-	}
-	items, ok := b.extractStaticIterableItems(iterableValue)
-	if !ok {
-		return nil, false
-	}
-	filters, ok := collectStaticComprehensionIfs(compFor.Comp_iter())
-	if !ok {
-		return nil, false
-	}
-	return &staticComprehensionPlan{targets: targets, items: items, filters: filters}, true
-}
-
-func (b *singleFileBuilder) evaluateStaticComprehension(plan *staticComprehensionPlan, build func() (ssa.Value, bool)) ([]ssa.Value, bool) {
-	if plan == nil {
-		return nil, false
-	}
-	results := make([]ssa.Value, 0, len(plan.items))
-	for _, item := range plan.items {
-		b.assignLoopTargets(plan.targets, item)
-		include := true
-		for _, filter := range plan.filters {
-			filterValue, ok := b.VisitTest(filter).(ssa.Value)
-			if !ok || filterValue == nil {
-				return nil, false
-			}
-			if !staticComprehensionFilterPass(filterValue) {
-				include = false
-				break
-			}
-		}
-		if !include {
-			continue
-		}
-		resultValue, ok := build()
-		if !ok || resultValue == nil {
-			return nil, false
-		}
-		results = append(results, resultValue)
-	}
-	return results, true
-}
-
-func (b *singleFileBuilder) buildStaticComprehensionValues(raw *pythonparser.Testlist_compContext) ([]ssa.Value, bool) {
-	if raw == nil || raw.Comp_for() == nil {
-		return nil, false
-	}
-	tests := raw.AllTest()
-	if len(tests) != 1 {
-		return nil, false
-	}
-	bodyTest, ok := tests[0].(*pythonparser.TestContext)
-	if !ok || bodyTest == nil {
-		return nil, false
-	}
-	compFor, ok := raw.Comp_for().(*pythonparser.Comp_forContext)
-	if !ok || compFor == nil {
-		return nil, false
-	}
-	plan, ok := b.prepareStaticComprehension(compFor)
-	if !ok {
-		return nil, false
-	}
-	return b.evaluateStaticComprehension(plan, func() (ssa.Value, bool) {
-		resultValue, ok := b.VisitTest(bodyTest).(ssa.Value)
-		return resultValue, ok
-	})
-}
-
-func (b *singleFileBuilder) buildStaticListComprehension(raw *pythonparser.Testlist_compContext) ssa.Value {
-	results, ok := b.buildStaticComprehensionValues(raw)
-	if !ok {
-		return nil
-	}
-	return b.buildSliceValueFromValues(results)
-}
-
-func (b *singleFileBuilder) buildStaticDictComprehension(raw *pythonparser.DictorsetmakerContext) ssa.Value {
-	if raw == nil || raw.Comp_for() == nil {
-		return nil
-	}
-	tests := raw.AllTest()
-	if len(tests) != 2 {
-		return nil
-	}
-	keyTest, ok := tests[0].(*pythonparser.TestContext)
-	if !ok || keyTest == nil {
-		return nil
-	}
-	valueTest, ok := tests[1].(*pythonparser.TestContext)
-	if !ok || valueTest == nil {
-		return nil
-	}
-	compFor, ok := raw.Comp_for().(*pythonparser.Comp_forContext)
-	if !ok || compFor == nil {
-		return nil
-	}
-	plan, ok := b.prepareStaticComprehension(compFor)
-	if !ok {
-		return nil
-	}
-
-	type dictEntry struct {
-		key   ssa.Value
-		value ssa.Value
-	}
-	entries := make([]dictEntry, 0, len(plan.items))
-	indexByKey := make(map[string]int)
-	for _, item := range plan.items {
-		b.assignLoopTargets(plan.targets, item)
-		include := true
-		for _, filter := range plan.filters {
-			filterValue, ok := b.VisitTest(filter).(ssa.Value)
-			if !ok || filterValue == nil {
-				return nil
-			}
-			if !staticComprehensionFilterPass(filterValue) {
-				include = false
-				break
-			}
-		}
-		if !include {
-			continue
-		}
-		keyValue, ok := b.VisitTest(keyTest).(ssa.Value)
-		if !ok || keyValue == nil {
-			return nil
-		}
-		valueValue, ok := b.VisitTest(valueTest).(ssa.Value)
-		if !ok || valueValue == nil {
-			return nil
-		}
-		signature := staticValueSortKey(keyValue)
-		if index, exists := indexByKey[signature]; exists {
-			entries[index] = dictEntry{key: keyValue, value: valueValue}
-			continue
-		}
-		indexByKey[signature] = len(entries)
-		entries = append(entries, dictEntry{key: keyValue, value: valueValue})
-	}
-
-	sort.Slice(entries, func(i, j int) bool {
-		return staticValueSortKey(entries[i].key) < staticValueSortKey(entries[j].key)
-	})
-
-	keyValues := make([]ssa.Value, 0, len(entries))
-	for _, entry := range entries {
-		keyValues = append(keyValues, entry.key)
-	}
-
-	dict := b.EmitMakeBuildWithType(ssa.NewMapType(inferLiteralMapKeyType(keyValues), ssa.CreateAnyType()), nil, nil)
-	for _, entry := range entries {
-		member := b.CreateMemberCallVariable(dict, entry.key)
-		b.AssignVariable(member, entry.value)
-	}
-	return dict
-}
-
 // VisitTest visits a test node.
 // This handles expressions.
 func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{} {
@@ -301,6 +86,10 @@ func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{}
 
 	recoverRange := b.SetRange(raw)
 	defer recoverRange()
+
+	if raw.LAMBDA() != nil {
+		return b.lambda(raw)
+	}
 
 	if raw.COLON_ASSIGN() != nil {
 		tests := raw.AllTest()
@@ -431,6 +220,30 @@ func (b *singleFileBuilder) VisitComparison(raw *pythonparser.ComparisonContext)
 			}
 
 			if left != nil && right != nil {
+				if raw.IN() != nil || raw.IS() != nil {
+					var result ssa.Value
+					if raw.IN() != nil {
+						haystack, hk := constStringValue(right)
+						needle, nk := constStringValue(left)
+						if hk && nk {
+							result = b.EmitConstInst(strings.Contains(haystack, needle))
+						} else {
+							result = b.EmitCall(b.NewCall(b.newDynamicPlaceholder("operator.contains"), []ssa.Value{right, left}))
+						}
+					} else {
+						a, ak := ssa.ReachingConstant(left)
+						c, ck := ssa.ReachingConstant(right)
+						if ak && ck && (a.GetRawValue() == nil || c.GetRawValue() == nil || a.IsBoolean() || c.IsBoolean()) {
+							result = b.EmitConstInst(a.GetRawValue() == nil && c.GetRawValue() == nil || a.IsBoolean() && c.IsBoolean() && a.Boolean() == c.Boolean())
+						} else {
+							result = b.EmitCall(b.NewCall(b.newDynamicPlaceholder("operator.is_"), []ssa.Value{left, right}))
+						}
+					}
+					if raw.NOT() != nil {
+						return b.EmitUnOp(ssa.OpNot, result)
+					}
+					return result
+				}
 				var op ssa.BinaryOpcode
 				switch {
 				case raw.LESS_THAN() != nil:
@@ -595,6 +408,11 @@ func (b *singleFileBuilder) emitBinaryOp(opType int, left, right ssa.Value) ssa.
 	case pythonparser.PythonParserDIV:
 		op = ssa.OpDiv
 	case pythonparser.PythonParserMOD:
+		if text, ok := constStringValue(left); ok {
+			if value := b.percentFormat(text, right); value != nil {
+				return value
+			}
+		}
 		op = ssa.OpMod
 	case pythonparser.PythonParserIDIV:
 		return b.EmitBinOpWithConstantFold(ssa.OpDiv, left, right, foldPythonFloorDivision)
@@ -667,9 +485,7 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		if testlist := raw.Testlist_comp(); testlist != nil {
 			if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok {
 				if tlc.Comp_for() != nil {
-					if value := b.buildStaticListComprehension(tlc); value != nil {
-						return value
-					}
+					return b.comprehension(tlc.Comp_for(), nil, tlc.Test(0))
 				}
 				elemValues := make([]ssa.Value, 0)
 				for _, t := range tlc.AllTest() {
@@ -679,28 +495,15 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 						}
 					}
 				}
-				elemType := ssa.CreateAnyType()
-				if len(elemValues) > 0 {
-					if c, ok := elemValues[0].(*ssa.ConstInst); ok && c.IsNumber() {
-						elemType = ssa.CreateNumberType()
-					}
-				}
-				sliceType := ssa.NewSliceType(elemType)
-				lst := b.EmitMakeBuildWithType(sliceType, b.EmitConstInst(int64(len(elemValues))), b.EmitConstInst(int64(len(elemValues))))
-				for idx, val := range elemValues {
-					idxConst := b.EmitConstInst(int64(idx))
-					member := b.CreateMemberCallVariable(lst, idxConst)
-					b.AssignVariable(member, val)
-				}
-				return lst
+				return b.pythonList(elemValues)
 			}
 		}
-		return b.buildSliceValueFromValues(nil)
+		return b.pythonList(nil)
 	} else if raw.OPEN_BRACE() != nil && raw.CLOSE_BRACE() != nil {
 		// dict / set literal
 		if dsm := raw.Dictorsetmaker(); dsm != nil {
 			if dsCtx, ok := dsm.(*pythonparser.DictorsetmakerContext); ok {
-				if !strings.Contains(dsCtx.GetText(), ":") {
+				if len(dsCtx.AllCOLON()) == 0 {
 					if testlist := dsCtx.Testlist_comp(); testlist != nil {
 						if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok && tlc != nil && tlc.Comp_for() == nil {
 							elemValues := make([]ssa.Value, 0, len(tlc.AllTest()))
@@ -727,7 +530,8 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 							return b.buildSliceValueFromValues(elemValues)
 						}
 						if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok && tlc != nil && tlc.Comp_for() != nil {
-							if values, ok := b.buildStaticComprehensionValues(tlc); ok {
+							items := b.comprehension(tlc.Comp_for(), nil, tlc.Test(0))
+							if values, ok := b.extractStaticSequenceValues(items); ok {
 								seen := make(map[string]struct{})
 								filtered := make([]ssa.Value, 0, len(values))
 								for _, value := range values {
@@ -743,16 +547,15 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 								})
 								return b.buildSliceValueFromValues(filtered)
 							}
+							return items
 						}
 					}
 				}
-				if dsCtx.Comp_for() != nil && strings.Contains(dsCtx.GetText(), ":") {
-					if value := b.buildStaticDictComprehension(dsCtx); value != nil {
-						return value
-					}
+				if dsCtx.Comp_for() != nil && len(dsCtx.AllCOLON()) > 0 {
+					return b.comprehension(dsCtx.Comp_for(), dsCtx.Test(0), dsCtx.Test(1))
 				}
 				tests := dsCtx.AllTest()
-				if len(tests) >= 2 && strings.Contains(dsCtx.GetText(), ":") {
+				if len(tests) >= 2 && len(dsCtx.AllCOLON()) > 0 {
 					keyValues := make([]ssa.Value, 0, len(tests)/2)
 					literalEntries := make([]struct {
 						key ssa.Value
@@ -849,6 +652,9 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 	defer recoverRange()
 
 	name := raw.GetText()
+	if local := b.comprehensionNames[name]; local != "" {
+		return b.ReadValue(local)
+	}
 	if name == "" {
 		return nil
 	}
@@ -891,7 +697,7 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 		return modExport
 	}
 	switch name {
-	case "isinstance", "issubclass", "bool", "bytes", "dict", "float", "int", "list", "object", "set", "str", "tuple", "type":
+	case "getattr", "setattr", "len", "isinstance", "issubclass", "bool", "bytes", "dict", "float", "int", "list", "object", "set", "str", "tuple", "type":
 		// Builtin types and type predicates are available even when the
 		// caller has no binding for them. Preserve a real shadowing binding.
 		if value := b.PeekValue(name); value != nil {
@@ -982,24 +788,16 @@ func (b *singleFileBuilder) VisitString(raw *pythonparser.AtomContext) interface
 	recoverRange := b.SetRange(raw)
 	defer recoverRange()
 
-	// Get all string tokens
-	strTokens := raw.AllSTRING()
-	if len(strTokens) == 0 {
-		return nil
-	}
-
-	// Concatenate all string tokens
-	var result string
-	for _, token := range strTokens {
-		text := token.GetText()
-		// Remove quotes from string literals
-		if len(text) >= 2 {
-			text = text[1 : len(text)-1]
+	var result ssa.Value
+	for _, node := range raw.AllSTRING() {
+		part := b.stringLiteral(node.GetSymbol())
+		if result == nil {
+			result = part
+		} else {
+			result = b.EmitBinOp(ssa.OpAdd, result, part)
 		}
-		result += text
 	}
-
-	return b.EmitConstInst(result)
+	return result
 }
 
 // VisitTrailer visits a trailer node.
@@ -1017,8 +815,21 @@ func (b *singleFileBuilder) VisitTrailer(raw *pythonparser.TrailerContext, obj s
 	if name := raw.Name(); name != nil {
 		if nameCtx, ok := name.(*pythonparser.NameContext); ok {
 			attrName := nameCtx.GetText()
+			if args, ok := raw.Arguments().(*pythonparser.ArgumentsContext); ok && args.OPEN_BRACKET() != nil {
+				member := b.ReadMemberCallValue(b.ensureDynamicObjectType(obj), b.EmitConstInst(attrName))
+				return b.VisitArguments(args, member)
+			}
+			if method := b.instanceMethod(obj, attrName); method != nil {
+				if args, ok := raw.Arguments().(*pythonparser.ArgumentsContext); ok {
+					return b.VisitArguments(args, method)
+				}
+				return method
+			}
 			if arguments := raw.Arguments(); arguments != nil {
 				if argCtx, ok := arguments.(*pythonparser.ArgumentsContext); ok {
+					if value, handled := b.builtinMethod(obj, attrName, argCtx); handled {
+						return value
+					}
 					if argCtx.Arglist() == nil && obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.MapTypeKind {
 						switch attrName {
 						case "keys":
@@ -1051,39 +862,7 @@ func (b *singleFileBuilder) VisitTrailer(raw *pythonparser.TrailerContext, obj s
 							}
 						}
 					}
-					if rawString, ok := constStringValue(obj); ok {
-						switch attrName {
-						case "partition":
-							var separator string
-							if arglist := argCtx.Arglist(); arglist != nil {
-								args := b.VisitArglist(arglist)
-								if len(args) == 1 {
-									if argString, ok := constStringValue(args[0]); ok {
-										separator = argString
-									}
-								}
-							}
-							if separator != "" {
-								before, after, found := strings.Cut(rawString, separator)
-								if !found {
-									return b.buildSliceValueFromValues([]ssa.Value{
-										b.EmitConstInst(rawString),
-										b.EmitConstInst(""),
-										b.EmitConstInst(""),
-									})
-								}
-								return b.buildSliceValueFromValues([]ssa.Value{
-									b.EmitConstInst(before),
-									b.EmitConstInst(separator),
-									b.EmitConstInst(after),
-								})
-							}
-						case "isidentifier":
-							if argCtx.Arglist() == nil {
-								return b.EmitConstInst(isIdentifierString(rawString))
-							}
-						}
-					}
+
 				}
 			}
 			if obj.GetType() != nil {
@@ -1095,7 +874,8 @@ func (b *singleFileBuilder) VisitTrailer(raw *pythonparser.TrailerContext, obj s
 					}
 					if arguments := raw.Arguments(); arguments != nil {
 						if argCtx, ok := arguments.(*pythonparser.ArgumentsContext); ok {
-							return b.VisitArguments(argCtx, b.newDynamicPlaceholder(syntheticName))
+							args := b.VisitArglist(argCtx.Arglist())
+							return b.EmitCall(b.NewCall(b.newDynamicPlaceholder(syntheticName), append([]ssa.Value{obj}, args...)))
 						}
 					}
 					return b.newDynamicPlaceholder(syntheticName)
@@ -1151,9 +931,6 @@ func (b *singleFileBuilder) VisitTrailer(raw *pythonparser.TrailerContext, obj s
 				}
 			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.ClassBluePrintTypeKind {
-				if blueprint, ok := ssa.ToBluePrintType(obj.GetType()); ok && !b.hasBlueprintMemberOrMethod(blueprint, attrName) {
-					return b.newDynamicPlaceholder(syntheticName)
-				}
 				b.ensureBlueprintMember(obj, attrName)
 				obj = b.ensureDynamicObjectType(obj)
 				return b.ensureDynamicValueType(b.ReadMemberCallValue(obj, memberKey))
@@ -1196,15 +973,14 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 			subs := sl.AllSubscript()
 			if len(subs) > 0 {
 				if sub, ok := subs[0].(*pythonparser.SubscriptContext); ok {
+					if sub.COLON() != nil {
+						return b.pythonSlice(obj, sub)
+					}
 					if test := sub.Test(0); test != nil {
 						if testCtx, ok := test.(*pythonparser.TestContext); ok {
 							if idxVal, ok := b.VisitTest(testCtx).(ssa.Value); ok {
-								if b.shouldUseDynamicMemberFallback(obj) {
-									syntheticName := obj.GetName()
-									if syntheticName == "" {
-										syntheticName = "item"
-									}
-									return b.newDynamicPlaceholder(syntheticName + "[" + idxVal.String() + "]")
+								if value := b.literalIndex(obj, idxVal); value != nil {
+									return value
 								}
 								if obj.GetType() != nil {
 									switch obj.GetType().GetTypeKind() {
@@ -1218,6 +994,7 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 										}
 									}
 								}
+								idxVal = b.sequenceIndex(obj, idxVal)
 								obj = b.ensureDynamicObjectType(obj)
 								return b.ensureDynamicValueType(b.ReadMemberCallValue(obj, idxVal))
 							}
@@ -1229,10 +1006,42 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		return obj
 	}
 
-	// Collect call arguments
-	var args []ssa.Value
-	if arglist := raw.Arglist(); arglist != nil {
-		args = b.VisitArglist(arglist)
+	actual := b.callArguments(raw.Arglist())
+	args := actual.values()
+	if obj.GetOpcode() == ssa.SSAOpcodeUndefined && obj.GetName() == "len" && len(args) == 1 {
+		if text, ok := constStringValue(args[0]); ok {
+			return b.EmitConstInst(int64(utf8.RuneCountInString(text)))
+		}
+		if _, ok := ssa.ToMake(args[0]); ok {
+			if size := b.PeekValueInThisFunction(listLengthName(args[0])); size != nil {
+				return size
+			}
+		}
+	}
+	if obj.GetOpcode() == ssa.SSAOpcodeUndefined && len(args) >= 2 {
+		if attr, known := constStringValue(args[1]); known {
+			switch {
+			case obj.GetName() == "getattr" && (len(args) == 2 || len(args) == 3):
+				if v := b.ReadMemberCallValueByName(args[0], attr); v != nil {
+					return v
+				}
+				if method := b.instanceMethod(args[0], attr); method != nil {
+					return method
+				}
+				if len(args) == 2 {
+					return b.ReadMemberCallValue(b.ensureDynamicObjectType(args[0]), args[1])
+				}
+			case obj.GetName() == "setattr" && len(args) == 3:
+				b.ensureBlueprintMember(args[0], attr)
+				b.AssignVariable(b.CreateMemberCallVariable(b.ensureDynamicObjectType(args[0]), args[1]), args[2])
+				return b.EmitConstInstNil()
+			}
+		}
+	}
+	if obj.GetOpcode() == ssa.SSAOpcodeUndefined && obj.GetName() == "isinstance" && len(args) == 2 {
+		if value := b.constantInstanceCheck(args[0], args[1]); value != nil {
+			return value
+		}
 	}
 
 	// hasattr(self, "__setup__") is a common Python guard before dynamic method
@@ -1248,23 +1057,23 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		}
 	}
 
-	// Class instantiation: prepend an Undefined $self placeholder so constructor
-	// formal-parameter indices align with call-site arguments.
-	// Avoid ClassConstructor to prevent spurious destructor generation (Python has no __del__).
-	if blueprint, ok := ssa.ToBluePrintType(obj.GetType()); ok {
+	// Allocate at the call site so initializer writes and subsequent method
+	// reads refer to the same instance.
+	if blueprint, ok := ssa.ToBluePrintType(obj.GetType()); ok && obj == blueprint.Container() {
 		b.ensureBlueprintConstructorSlot(blueprint)
-		selfPlaceholder := b.EmitUndefined(blueprint.Name)
-		selfPlaceholder.SetType(blueprint)
-		callArgs := append([]ssa.Value{selfPlaceholder}, args...)
-		return b.ClassConstructorWithoutDeferDestructor(blueprint, callArgs)
+		instance := b.EmitMakeWithoutType(nil, nil)
+		instance.SetType(blueprint)
+		ctor := blueprint.GetMagicMethod(ssa.Constructor, b.FunctionBuilder)
+		if ctor != nil {
+			b.EmitCall(b.boundCall(ctor, actual, instance))
+		}
+		return instance
 	}
 
-	for index := range args {
-		args[index] = b.normalizePythonCallArgument(args[index])
+	for i, a := range actual {
+		actual[i].value = b.normalizePythonCallArgument(a.value)
 	}
-
-	// Regular function or method call
-	call := b.NewCall(obj, args)
+	call := b.boundCall(obj, actual, nil)
 	return b.ensureDynamicValueType(b.EmitCall(call))
 }
 
@@ -1325,23 +1134,6 @@ func (b *singleFileBuilder) VisitArgument(raw *pythonparser.ArgumentContext) int
 	if test := raw.Test(0); test != nil {
 		if testCtx, ok := test.(*pythonparser.TestContext); ok {
 			return b.VisitTest(testCtx)
-		}
-	}
-
-	// Handle *args or **kwargs: (POWER | STAR) test
-	if star := raw.STAR(); star != nil {
-		// *args
-		if test := raw.Test(0); test != nil {
-			if testCtx, ok := test.(*pythonparser.TestContext); ok {
-				return b.VisitTest(testCtx)
-			}
-		}
-	} else if power := raw.POWER(); power != nil {
-		// **kwargs
-		if test := raw.Test(0); test != nil {
-			if testCtx, ok := test.(*pythonparser.TestContext); ok {
-				return b.VisitTest(testCtx)
-			}
 		}
 	}
 

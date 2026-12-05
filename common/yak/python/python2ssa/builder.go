@@ -200,6 +200,10 @@ type singleFileBuilder struct {
 	wildcardImportPackages []string
 	tryControls            []*tryControl
 	conditionalValues      uint64
+	comprehensionNames     map[string]string
+	signatures             map[*ssa.Function][]pythonParameter
+	skeletonDefaults       map[pythonparser.IStmtContext][]pythonDefault
+	skeletonStmt           pythonparser.IStmtContext
 	// topLevelFuncShells maps each module-level funcdef AST node to its SSA function shell,
 	// pre-created before bodies are built so later-defined callees resolve in earlier defs.
 	topLevelFuncShells map[*pythonparser.FuncdefContext]*ssa.Function
@@ -637,9 +641,7 @@ func (b *singleFileBuilder) normalizePythonCallArgument(value ssa.Value) ssa.Val
 		ssa.MapTypeKind,
 		ssa.TupleTypeKind:
 		return value
-	case ssa.ClassBluePrintTypeKind,
-		ssa.FunctionTypeKind:
-		value.SetType(ssa.CreateAnyType())
+	case ssa.ClassBluePrintTypeKind, ssa.FunctionTypeKind:
 		return value
 	}
 

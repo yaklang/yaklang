@@ -173,6 +173,9 @@ func (b *singleFileBuilder) extractStaticSequenceValues(value ssa.Value) ([]ssa.
 	if !ok || lenValue == nil {
 		return nil, false
 	}
+	if size := b.PeekValueInThisFunction(listLengthName(value)); size != nil {
+		lenValue = size
+	}
 	lengthConst, ok := lenValue.(*ssa.ConstInst)
 	if !ok || !lengthConst.IsNumber() {
 		return nil, false
@@ -1734,6 +1737,15 @@ func (b *singleFileBuilder) VisitWithStmt(raw *pythonparser.With_stmtContext) in
 		if !ok || value == nil {
 			continue
 		}
+		if _, ok := ssa.ToBluePrintType(value.GetType()); ok {
+			method := "__enter__"
+			if raw.ASYNC() != nil {
+				method = "__aenter__"
+			}
+			if bound := b.instanceMethod(value, method); bound != nil {
+				value = b.EmitCall(b.NewCall(bound, nil))
+			}
+		}
 		if expr := itemCtx.Expr(); expr != nil {
 			target := b.extractAssignTargetFromExpr(expr)
 			if target.String() != "" {
@@ -1947,6 +1959,7 @@ func (b *singleFileBuilder) VisitFuncdef(raw pythonparser.IFuncdefContext) inter
 		newFunc = b.NewFunc(funcName)
 	}
 
+	b.recordSignature(newFunc, funcdef.Typedargslist())
 	if b.PreHandler() {
 		store := b.StoreFunctionBuilder()
 		params := ssa.DetachAST(funcdef.Typedargslist())
@@ -2082,7 +2095,6 @@ func collectParamNames(paramsCtx *pythonparser.TypedargslistContext) []string {
 
 // registerParam strips the leading "*"/"**" prefix and registers the name as an SSA parameter.
 func (b *singleFileBuilder) registerParam(name string, typ ...ssa.Type) {
-	rawName := name
 	clean := strings.TrimLeft(name, "*")
 	if clean != "" {
 		param := b.NewParam(clean)
@@ -2093,16 +2105,22 @@ func (b *singleFileBuilder) registerParam(name string, typ ...ssa.Type) {
 			case param.GetType() == nil:
 				param.SetType(ssa.CreateAnyType())
 			}
-		}
-		if strings.HasPrefix(rawName, "**") {
-			// Keep the formal parameter for call-argument alignment, but bind the
-			// in-function variable to a dynamic object so kwargs.pop()/kwargs["k"]
-			// style real-project code does not collapse into a scalar positional value.
-			placeholder := b.newDynamicPlaceholder(clean)
-			if placeholder != nil {
-				b.AssignVariable(b.CreateVariable(clean), placeholder)
+			for _, p := range b.signatures[b.Function] {
+				if p.name != clean {
+					continue
+				}
+				if p.defaultValue != nil {
+					param.SetDefault(p.defaultValue)
+				}
+				if p.star || p.doubleStar {
+					pack := b.BuildFreeValue(packedName(clean))
+					pack.SetDefault(param)
+					b.AssignVariable(b.CreateLocalVariable(clean), pack)
+				}
+				break
 			}
 		}
+
 	}
 }
 
