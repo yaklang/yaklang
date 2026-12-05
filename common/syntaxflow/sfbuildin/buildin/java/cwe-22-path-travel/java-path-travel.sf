@@ -98,13 +98,16 @@ Files./^(readAllBytes|readAllLines|readString|readAttributes|readSymbolicLink|li
 Files./^(move|createLink|createSymbolicLink)$/(, * as $path, * as $path,) as $transferCall;
 Files.copy(, *?{<typeName>?{have: /(^|\.)Path$/}} as $path, *?{<typeName>?{have: /(^|\.)Path$/}} as $path,) as $transferCall;
 /^(java\.io\.)?PrintWriter$/(, *?{<typeName>?{have: /(^|\.)(String|File)$/}} as $path,) as $writer;
-check $path;
+$path?{!opcode: const} as $dynamicPath;
+check $dynamicPath;
 
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
+check $source;
 ./^(getCanonicalFile|getCanonicalPath|toRealPath)$/() as $canonical;
 $source + $canonical as $boundary;
-$path?{!opcode: const}?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
+$dynamicPath?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
+check $tainted;
 $streamCtor?{<getActualParams><slice(index=1)> & $tainted} as $streamHit;
 $fileCtor?{<getActualParams><slice(start=1)> & $tainted}?{!(<getUsers> & $streamHit)} as $fileHit;
 $nioCall?{<getActualParams><slice(index=1)> & $tainted} as $nioHit;

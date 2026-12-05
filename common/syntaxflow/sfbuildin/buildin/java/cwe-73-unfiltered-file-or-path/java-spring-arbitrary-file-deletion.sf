@@ -92,7 +92,9 @@ NEG
 )
 
 <include("java-spring-mvc-param")>  as $source;
-<include("java-delete-filename-sink")> as $sink;
+check $source;
+<include("java-delete-filename-sink")>?{!opcode: const} as $sink;
+check $sink;
 
 $sink #{
     include:`* & $source`,

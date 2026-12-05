@@ -103,7 +103,8 @@ REFERENCE
 .getOutputStream?{<getObject><typeName>?{have: /(^|\.)(HttpServletResponse|ServletResponse)(Wrapper)?$/}}() as $out;
 $out./^(print|println|write)$/(*<slice(index=1)> as $arg) as $call;
 $out./^(printf|format)$/(*<slice(start=1)> as $arg) as $call;
-check $call;
+$arg?{!opcode: const} as $dynamicArg;
+check $dynamicArg;
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $servlet;
 // A cookie constructed for the response does not get its name or value from HTTP.
@@ -114,19 +115,20 @@ $localNames() as $outgoingCookieFields;
 $localValues() as $outgoingCookieFields;
 $servlet - $outgoingCookieFields as $servletInput;
 $servletInput as $source;
+check $source;
 // Stop at an encoder as well as at a source to avoid traversing sanitized output.
 ./^(escapeHtml[34]?|escapeXml(?:10|11)?|htmlEscape|forHtml\w*|forJavaScript\w*|encodeForHTML\w*)$/() as $encoded;
 .getSession?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $serverSessions;
-$source + $encoded + $outgoingCookieFields + $serverSessions as $boundary;
 // Follow the relevant constructor input when a response reads a locally created cookie.
 $localNames?{<getObject><getActualParams><slice(index=1)> & $source}() as $source;
 $localValues?{<getObject><getActualParams><slice(index=2)> & $source}() as $source;
 $source + $encoded + $outgoingCookieFields + $serverSessions as $boundary;
 // An external String.toCharArray call stores the text in its receiver.
-$arg?{<getCallee><name>?{have: /(^|\.)toCharArray$/}} as $chars;
-$arg - $chars as $direct;
-$direct?{!opcode: const}?{<self> #{depth: 28, until: `* & $boundary`}-> & $source} as $tainted;
+$dynamicArg?{<getCallee><name>?{have: /(^|\.)toCharArray$/}} as $chars;
+$dynamicArg - $chars as $direct;
+$direct?{<self> #{depth: 28, until: `* & $boundary`}-> & $source} as $tainted;
 $chars?{<getActualParams><slice(index=0)>?{!opcode: const}?{<self> #{depth: 48, until: `* & $boundary`}-> & $source}} as $tainted;
+check $tainted;
 $call?{<getActualParams><slice(start=1)> & $tainted} as $mid;
 
 alert $mid for {
