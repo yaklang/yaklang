@@ -20,7 +20,7 @@ XML 里的数据会被越权读出。表达式如果还能调用扩展函数，�
 
 ### 检测方式
 这条规则使用 ssa 模式，只保留非常量、且不是当前函数参数的实参。常量字符串不告警。实参如果只是函数形参，也不会命中。
-匹配名为 `xpath` 的调用，而且实参不是常量，也不是形参。常量表达式不告警。
+只检查 `xpath`、`XPath` 和 `elementpath.select` 的表达式实参。常量表达式和独立的变量绑定不告警。
 同一检查还有 source（源码正则）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
 
 ### 参考
@@ -46,7 +46,13 @@ def ok(tree):
 
 NEG
 )
-xpath(*?{!opcode: const && !opcode: param} as $dyn) as $call
+.xpath()<getCallee> as $xpathMethods
+// Python SSA prepends the receiver for object methods, but not parameter members.
+$xpathMethods?{<getObject> && !opcode: paramMember}(*<slice(index=1)> as $expression)
+$xpathMethods?{!(<getObject> && !opcode: paramMember)}(*<slice(index=0)> as $expression)
+etree.XPath(*<slice(index=0)> as $expression)
+elementpath.select(*<slice(index=1)> as $expression)
+$expression?{!opcode: const && !opcode: param} as $dyn
 alert $dyn for {
 	level: "middle",
 	title: "数据流：Python XPath 拼接",
@@ -54,3 +60,28 @@ alert $dyn for {
 	message: "数据流：Python XPath 拼接",
 	risk: "xpath-injection",
 }
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://elementpath_query.py": <<<CASE
+import elementpath
+
+def select_users(tree, request):
+    name = request.args.get("name")
+    return elementpath.select(tree, "//user[@name='" + name + "']")
+CASE
+	"safefile://bound_xpath.py": <<<CASE
+import elementpath
+from lxml import etree
+
+def select_users(tree, request):
+    name = request.args.get("name")
+    tree.xpath("//user[@name=$name]", name=name)
+    parsed = etree.parse("users.xml")
+    query = f"//user[@name=$name]"
+    parsed.xpath(query, name=name)
+    parsed.xpath("//users/" + "user")
+    return elementpath.select(tree, query, variables={"name": name})
+CASE
+)

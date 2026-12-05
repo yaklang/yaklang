@@ -47,6 +47,9 @@ REFERENCE
 	cwe: 611
 )
 
+__dependency__.*xlsx*streamer*.version as $ver;
+check $ver;
+
 <include('java-spring-mvc-param')> as $entry;
 <include('java-servlet-param')> as $entry;
 
@@ -97,7 +100,6 @@ StreamingReader.builder().open(untrustedInput); // 直接解析用户输入流
 DESC
 }
 
-__dependency__.*xlsx*streamer*.version as $ver;
 $ver in (,1.2.0] as $vuln_xlsx;
 
 check $vuln_xlsx

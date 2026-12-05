@@ -3,7 +3,7 @@ desc(
 	title: "数据流：Check PHP FTP Information Exposure Vulnerability"
 	title_zh: "数据流：检测PHP FTP信息泄露漏洞"
 	risk: "information-exposure"
-	type: vul
+	type: vuln
 	level: "low"
 	desc: <<<DESC
 ### 漏洞描述

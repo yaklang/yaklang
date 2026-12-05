@@ -96,16 +96,11 @@ REFERENCE
 g"SELECT*" as $sqlConst;
 g"select*" as $sqlConst;
 
-// 检测 SQL 字符串被传入到了某一个执行函数中，执行函数符合常见的 SQL 执行命名规范
-$sqlConst -{
-    until: `*?{opcode: call && <getCallee><name>?{have: /(?i)(query)|(execut)|(insert)|(native)|(update)/}}`
-}-> as $sink
-check $sink;
-
-// 检测 SQL 字符串是否被 add 操作拼接，add 操作是字符串拼接的常见操作
-// 这里虽然会不全面，但是可以作为一个案例，可以支持更多规则来实现这个细节检测
-$sqlConst?{* #>?{opcode: add}<var(op)> || *->?{opcode: add}<var(op)>};
-check $op;
+// Require the concatenation itself to reach a SQL argument.
+$sqlConst -{until: `*?{opcode: call && <getCallee><name>?{have: /(?i)(query|execut|prepareStatement|insert|update)/}}`}-> as $sink;
+$sink?{<getActualParams><slice(index=1)><var(query)>};
+$query #{until: `*?{opcode: add}`}-> as $concat;
+$concat?{<self> #{until: `* & $sqlConst`}->}?{<self> #{until: `*?{opcode: call,param,phi,undefined}`}->} as $op;
 
 alert $op for {
 	level: "middle",
@@ -388,4 +383,19 @@ public class SafeMyBatisExample {
     }
 }
 CODE
+)
+
+desc(
+	lang: java
+	"safefile://ConstantSql.java": <<<CASE
+import java.sql.*;
+class ConstantSql {
+    void query(Statement stmt, Connection connection, String name) throws SQLException {
+        stmt.executeQuery("SELECT name " + "FROM users");
+        PreparedStatement ps = connection.prepareStatement("SELECT name FROM users " + "WHERE name = ?");
+        ps.setString(1, name);
+        ps.executeQuery();
+    }
+}
+CASE
 )

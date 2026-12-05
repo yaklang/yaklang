@@ -13,7 +13,7 @@ desc(
 Web 请求参数经 `+`、f-string 等方式拼接进 SQL 文本后交给数据库执行。攻击者可注入 `' OR '1'='1` 等片段改变查询语义。
 
 ### 检测方式
-先定位包含 `SELECT ... FROM` 的字符串常量，再沿其使用边找到字符串拼接结果，并确认拼接结果可达 Flask/Django 请求参数。参数化查询（`?`、`%s` 占位符 + 参数元组）不经过字符串拼接，不告警。
+定位 SQL 字符串拼接以及 DB-API 调用的查询参数，再追踪查询文本中的请求数据。独立的占位符绑定参数不会作为查询文本参与追踪。
 
 ### 风险类型
 sql-injection
@@ -34,19 +34,26 @@ REFERENCE
 	alert_min: 1
 )
 
-request.args.get(* as $src)
-request.form.get(* as $src)
-request.values.get(* as $src)
-request.GET.get(* as $src)
-request.POST.get(* as $src)
-request.get_json(* as $src)
+request.args.get() as $src;
+request.form.get() as $src;
+request.form.getlist() as $src;
+request.values.get() as $src;
+request.GET.get() as $src;
+request.POST.get() as $src;
+request.cookies.get() as $src;
+request.get_json() as $src;
+request.cookies.* as $src;
 
-*?{have: /(?i)select\s+.+?\s+from/} as $const
-$const<getUsers()>?{opcode: add} as $query
-$query?{<self> #{include: <<<CODE
-* & $src as $__next__
-CODE
-}->} as $hit
+*?{opcode: const && have: /(?i)\bselect\s+.+?\s+from\b/} as $const;
+$const<getUsers()>?{opcode: add} as $concat;
+<include('python-db-cursor-execute')>(*<slice(index=1)> as $query);
+// Python SSA represents f-strings as constants. Inspect the SQL argument’s
+// source spelling to distinguish interpolation from a fixed query literal.
+$query?{opcode: const}<sourceCode>?{have: /(?i)\bf["']\s*(select|insert|update|delete|with)\b[^\r\n]*\{[a-z_]/} as $interpolated;
+$concat + $query as $query;
+$query?{!opcode: const}?{<self> #{until: `* & $src`}->} as $hit;
+
+$hit + $interpolated as $hit;
 
 alert $hit for {
 	level: "high",
@@ -74,4 +81,28 @@ def users():
     query = "SELECT id, name FROM users WHERE name = ?"
     return query, (name,)
 SAFE
+)
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://fstring_sql.py": <<<CASE
+import sqlite3
+from flask import request
+
+def users():
+    name = request.form.get("name", "")
+    cursor = sqlite3.connect(":memory:").cursor()
+    sql = f"SELECT id FROM users WHERE name = '{name}'"
+    return cursor.execute(sql)
+CASE
+	"safefile://bound_sql.py": <<<CASE
+import sqlite3
+from flask import request
+
+def users():
+    name = request.form.get("name", "")
+    cursor = sqlite3.connect(":memory:").cursor()
+    return cursor.execute("SELECT id FROM users WHERE name = ?", (name,))
+CASE
 )

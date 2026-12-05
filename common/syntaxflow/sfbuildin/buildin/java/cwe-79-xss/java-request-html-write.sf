@@ -12,7 +12,7 @@ desc(
 请求参数拼进 HTML 后写入 `Writer.write`。参数里的标签会被浏览器执行。
 
 ### 检测方式
-`getParameter` 来源流入 `write` 的拼接参数；路径上出现 `replace`/`escape`/`encode` 时跳过。
+从响应输出追踪到请求参数，包括 `write` 的拼接参数和 `printf`、`format` 的格式化参数。路径上的转义调用会终止追踪。
 
 ### 参考
 - [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
@@ -24,9 +24,17 @@ SOLUTION
 	alert_min: 1
 	rule_id: "22cfc2fd-15cb-43e8-9e3e-4b7083057fe5"
 )
-*.getParameter(* as $src)
-*.write(* as $arg)
-$arg?{opcode: add}?{<self> #{include: `* & $src`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)(replace|escape|encode)/}}`}->} as $hit
+getWriter().write(*<slice(index=1)>?{opcode: add} as $arg);
+.getWriter?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse$/}}() as $out;
+.getOutputStream?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse$/}}() as $out;
+$out.printf(*<slice(start=1)> as $arg);
+$out.format(*<slice(start=1)> as $arg);
+$arg?{!opcode: const} as $dynamic;
+$dynamic #{
+    until: `*?{opcode: call && <getCallee><name>?{have: /(?:^|\.)(getParameter(?:Values|Map|Names)?|getHeader(?:s|Names)?|getCookies|getQueryString)$/}}`,
+    exclude: `*?{opcode: call && <getCallee><name>?{have: /(?i)(replace|escape|encode|forHtml)/}}`,
+}-> as $hit;
+
 alert $hit for {
 	level: "high",
 	title: "Java XSS: request parameter written to HTTP response",
@@ -372,4 +380,24 @@ public class WbSastJavaXssSafe {
 
 }
 NEG
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://PrintfServlet.java": <<<CASE
+class PrintfServlet {
+    void output(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse resp) throws Exception {
+        resp.getWriter().printf("<p>%s</p>", req.getParameter("name"));
+    }
+}
+CASE
+	"safefile://PrintfConstant.java": <<<CASE
+class PrintfConstant {
+    void output(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse resp) throws Exception {
+        req.getParameter("name");
+        resp.getWriter().format("<p>%s</p>", "static");
+    }
+}
+CASE
 )
