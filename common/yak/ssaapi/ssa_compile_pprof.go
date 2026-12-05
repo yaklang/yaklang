@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // Environment knobs for opt-in SSA compile GC overrides. Large-project parsing
@@ -29,44 +30,68 @@ const (
 
 var ssaCompileGCMu sync.Mutex
 
-var largeUnitMemoryLimits struct {
+var compileUnitMemoryLimits struct {
 	sync.Mutex
 	baseline int64
-	users    int
+	active   map[int64]int
 }
 
-// constrainLargeCompileUnit applies a scoped Go heap budget to DB compiles
-// whose largest package exceeds the file limit of the batch planner.
-func (c *Config) constrainLargeCompileUnit(batches []compileUnitExecutionBatch) func() {
+// constrainCompileUnits scopes the soft Go heap budget to the compile. A
+// caller's explicit memory limit takes precedence over the defaults.
+func (c *Config) constrainCompileUnits(batches []compileUnitExecutionBatch) func() {
 	if c.GetCompileMemory() || compileMemoryLimitBlockedByEnv() ||
 		(c.SSACompile != nil && c.SSACompile.MemoryLimit > 0) {
 		return nil
 	}
-	for _, batch := range batches {
-		if batch.files <= defaultCompileUnitBatchMaxFiles {
-			continue
-		}
-		const budget = int64(3328 << 20)
-		largeUnitMemoryLimits.Lock()
-		if largeUnitMemoryLimits.users == 0 {
-			current := debug.SetMemoryLimit(-1)
-			largeUnitMemoryLimits.baseline = current
-			if current > budget {
-				debug.SetMemoryLimit(budget)
-			}
-		}
-		largeUnitMemoryLimits.users++
-		largeUnitMemoryLimits.Unlock()
-		return func() {
-			largeUnitMemoryLimits.Lock()
-			defer largeUnitMemoryLimits.Unlock()
-			largeUnitMemoryLimits.users--
-			if largeUnitMemoryLimits.users == 0 {
-				debug.SetMemoryLimit(largeUnitMemoryLimits.baseline)
-			}
+	var budget int64
+	if size := c.GetCompileProjectBytes(); size > 0 && size <= 2<<20 {
+		switch c.GetLanguage() {
+		case ssaconfig.C:
+			budget = 324 << 20
+		case ssaconfig.CSHARP:
+			budget = 240 << 20
 		}
 	}
-	return nil
+	for _, batch := range batches {
+		if batch.files > defaultCompileUnitBatchMaxFiles {
+			budget = 3328 << 20
+			break
+		}
+	}
+	if budget == 0 {
+		return nil
+	}
+	compileUnitMemoryLimits.Lock()
+	if len(compileUnitMemoryLimits.active) == 0 {
+		compileUnitMemoryLimits.baseline = debug.SetMemoryLimit(-1)
+		compileUnitMemoryLimits.active = make(map[int64]int)
+	}
+	compileUnitMemoryLimits.active[budget]++
+	updateCompileUnitMemoryLimit()
+	compileUnitMemoryLimits.Unlock()
+	return func() {
+		compileUnitMemoryLimits.Lock()
+		defer compileUnitMemoryLimits.Unlock()
+		compileUnitMemoryLimits.active[budget]--
+		if compileUnitMemoryLimits.active[budget] == 0 {
+			delete(compileUnitMemoryLimits.active, budget)
+		}
+		updateCompileUnitMemoryLimit()
+	}
+}
+
+func updateCompileUnitMemoryLimit() {
+	var largest int64
+	for budget := range compileUnitMemoryLimits.active {
+		if budget > largest {
+			largest = budget
+		}
+	}
+	limit := compileUnitMemoryLimits.baseline
+	if largest > 0 && largest < limit {
+		limit = largest
+	}
+	debug.SetMemoryLimit(limit)
 }
 
 // Automatic large-project tuning must not replace an explicit environment or

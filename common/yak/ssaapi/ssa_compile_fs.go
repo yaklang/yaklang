@@ -380,7 +380,7 @@ func (c *Config) parseProjectWithFSUnits(
 			len(plan.Units), len(plan.Edges), len(plan.Order), len(batches), compileUnitLegacyEnv)
 		return c.parseProjectWithFSLegacy(sourceFilesystem, processCallback)
 	}
-	if restoreLimit := c.constrainLargeCompileUnit(batches); restoreLimit != nil {
+	if restoreLimit := c.constrainCompileUnits(batches); restoreLimit != nil {
 		defer restoreLimit()
 	}
 	c.Config.SetCompileUnitSplit(false)

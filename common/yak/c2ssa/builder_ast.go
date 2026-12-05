@@ -1,4 +1,4 @@
-﻿package c2ssa
+package c2ssa
 
 import (
 	"strconv"
@@ -191,9 +191,9 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 		b.AssignVariable(variable, newFunc)
 	}
 	store := b.StoreFunctionBuilder()
-	capturedDecl := decl
-	capturedDL := dl
-	capturedBody := body
+	capturedDecl := ssa.DetachAST(decl)
+	capturedDL := ssa.DetachAST(dl)
+	capturedBody := ssa.DetachAST(body)
 	log.Debugf("add function funcName = %s", funcName)
 	newFunc.AddLazyBuilder(func() {
 		log.Debugf("build function funcName = %s", funcName)

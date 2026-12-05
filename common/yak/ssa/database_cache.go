@@ -403,9 +403,8 @@ func (c *ProgramCache) FlushCompileUnit(unitKey string) {
 	// and mutations. Batch cleanup persists them through FlushAuxSavers,
 	// which also hands source payloads to their background saver.
 	//
-	// The instruction saver is asynchronous: this method only enqueues the
-	// selected instructions. The completion callback above is the only place
-	// that reports post-persist residency and heap values.
+	// The instruction saver writes asynchronously. Large flushes wait for
+	// each full wave to settle before admitting the next wave.
 	c.diagnosticsTrack("ssa.ProgramCache.FlushCompileUnit",
 		func() error {
 			if c.instructions != nil {

@@ -513,35 +513,28 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	// another. Keep them in the same SQLite transactions and let the
 	// database insert into its identity index in key order.
 	slices.Sort(ids)
-	// Reserve every selected ID before enqueueing it. Unlike MarkDirty's
-	// persistLimit path, MarkDirtyAsync must not reject the overflow and
-	// silently leave ordinary instructions resident until final Close.
-	for _, id := range ids {
-		s.reserveID(id)
+	// Keep admission bounded for a large package. MarkDirtyAsync guarantees
+	// each admitted key is queued even if it exceeds the TTL spill limit.
+	// Earlier waves settle before we admit more, so the saver can release
+	// those instructions without competing with millions of queued requests.
+	const maxSpillQueue = 4 * maxInstructionFlushRows
+	for len(ids) != 0 {
+		n := min(len(ids), maxSpillQueue)
+		wave := ids[:n]
+		ids = ids[n:]
+		for _, id := range wave {
+			s.reserveID(id)
+		}
+		s.writer.MarkDirtyAsync(wave, utils.EvictionReasonCapacityReached)
+		if len(ids) == 0 {
+			s.writer.AsyncDrainKeysAndShrink(wave, onComplete)
+			return
+		}
+		if err := s.writer.Barrier(); err != nil {
+			log.Errorf("flush instruction spill wave: %v", err)
+			return
+		}
 	}
-	// Use MarkDirtyAsync (async, no backpressure) instead of FlushKeys (sync).
-	// MarkDirtyAsync enqueues keys for background persistence and returns
-	// immediately — the compile thread is never blocked by serialization or
-	// DB writes. The saver goroutine drains the pipeline and evicts each
-	// saved entry via FinishPersist -> delete(c.data, key), so memory is
-	// released asynchronously while compilation continues.
-	//
-	// FlushKeys was synchronous (Wait for all saves to complete), blocking
-	// compilation during DB writes. MarkDirty (with backpressure) also
-	// blocked when PendingCount exceeded persistLimit. MarkDirtyAsync has
-	// no such blocking — SaveToDatabase's Barrier drains the pipeline.
-	s.writer.MarkDirtyAsync(ids, utils.EvictionReasonCapacityReached)
-	// Asynchronously drain the persist pipeline (wait for saves to finish,
-	// evict saved entries via FinishPersist -> delete) and shrink the map.
-	// This runs in the background so compilation is never blocked, but memory
-	// is actually reclaimed shortly after the flush returns. Without this,
-	// entries stay resident (resident_after == resident_before) and memory
-	// only drops at SaveToDatabase — the Hadoop 21GB peak.
-	// Batch-scoped async drain: wait only for THIS flush's keys to settle so
-	// the callback reports a truthful resident_after and the map shrinks as
-	// soon as this unit's instructions are evicted, even when later units have
-	// already enqueued more work.
-	s.writer.AsyncDrainKeysAndShrink(ids, onComplete)
 }
 
 func (s *instructionStore) GetAllResident() map[int64]Instruction {

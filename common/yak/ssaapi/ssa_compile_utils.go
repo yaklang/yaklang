@@ -249,7 +249,7 @@ func (c *Config) resolveASTBuildWindow(concurrency int) astBuildWindowDecision {
 	case ssaconfig.C:
 		decision.window = clampASTBuildWindow(2, concurrency)
 	case ssaconfig.CSHARP:
-		decision.window = clampASTBuildWindow(3, concurrency)
+		decision.window = clampASTBuildWindow(2, concurrency)
 	}
 	if !decision.largeProject {
 		return decision
@@ -340,7 +340,7 @@ func (c *Config) resolveCompileProjectGCPercent(totalMemory int64) compileProjec
 	}
 	decision.percent = defaultLargeProjectGC
 	switch c.GetLanguage() {
-	case ssaconfig.C, ssaconfig.CSHARP:
+	case ssaconfig.C:
 		decision.percent = 25
 	case ssaconfig.JAVA:
 		decision.percent = 40
