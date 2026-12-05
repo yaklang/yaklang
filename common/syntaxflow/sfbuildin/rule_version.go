@@ -108,6 +108,7 @@ func orderByBaseline(ruleInfos []sfdb.RuleInfo, baselineOrder []string) []sfdb.R
 // RuleId/RuleName/Hash that the database import path would produce, without
 // touching a database.
 func buildRuleInfoFromLocalFile(rootDir, filePath, content string) (*sfdb.RuleInfo, error) {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
 	rule, err := sfdb.CheckSyntaxFlowRuleContent(content)
 	if err != nil {
 		return nil, utils.Wrapf(err, "parse rule %s failed", filePath)

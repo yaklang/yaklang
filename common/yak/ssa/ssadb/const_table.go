@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 // Const storage.
@@ -227,6 +228,34 @@ func InternIrConst(program string, kind IrConstKind, text string) int64 {
 	return GetIrConstPool(program).Intern(kind, text)
 }
 
+const irConstTransactionKey = "ssa:ir-const-transaction"
+
+// WithIrCodeTransaction publishes interned consts only after the IR rows and
+// their const pool rows have both committed. A rolled back attempt requeues
+// the same consts before a retry can write instructions that refer to them.
+func WithIrCodeTransaction(db *gorm.DB, write func(*gorm.DB) error) error {
+	var written constTransaction
+	defer func() { written.finish(false) }()
+	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
+		written.finish(false)
+		written = make(constTransaction)
+		return write(tx.Set(irConstTransactionKey, written))
+	})
+	if err == nil {
+		written.finish(true)
+	}
+	return err
+}
+
+type constTransaction map[*IrConstPool]map[int64]*IrConst
+
+func (written constTransaction) finish(committed bool) {
+	for pool, rows := range written {
+		pool.finishFlush(rows, committed)
+		delete(written, pool)
+	}
+}
+
 // Intern records one constant value and returns its pool id.
 func (p *IrConstPool) Intern(kind IrConstKind, text string) int64 {
 	if p == nil {
@@ -271,8 +300,20 @@ func (p *IrConstPool) Flush(db *gorm.DB) error {
 	}
 	p.mu.Lock()
 	pending := p.pending
-	p.pending = make(map[int64]*IrConst, len(pending))
+	p.pending = nil
 	p.mu.Unlock()
+	if len(pending) == 0 {
+		return nil
+	}
+	var written constTransaction
+	if value, ok := db.Get(irConstTransactionKey); ok {
+		written, _ = value.(constTransaction)
+		for id := range pending {
+			if _, exists := written[p][id]; exists {
+				delete(pending, id)
+			}
+		}
+	}
 	if len(pending) == 0 {
 		return nil
 	}
@@ -281,24 +322,36 @@ func (p *IrConstPool) Flush(db *gorm.DB) error {
 		rows = append(rows, row)
 	}
 	if err := db.New().SaveInBatches(rows, irConstBatchChunk, "program_name", "const_id").Error; err != nil {
-		// Put the rows back: the caller's transaction may be retried, and a
-		// silent drop would leave ir_codes rows pointing at nothing. A value
-		// interned again meanwhile already has its entry; keep that one.
-		p.mu.Lock()
-		for id, row := range pending {
-			if _, queued := p.pending[id]; !queued {
-				p.pending[id] = row
-			}
-		}
-		p.mu.Unlock()
+		p.finishFlush(pending, false)
 		return err
 	}
-	p.mu.Lock()
-	for id := range pending {
-		p.seen[id] = struct{}{}
+	if written == nil {
+		p.finishFlush(pending, true)
+	} else if previous := written[p]; previous == nil {
+		written[p] = pending
+	} else {
+		for id, row := range pending {
+			previous[id] = row
+		}
 	}
-	p.mu.Unlock()
 	return nil
+}
+
+func (p *IrConstPool) finishFlush(rows map[int64]*IrConst, committed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if committed {
+		for id := range rows {
+			p.seen[id] = struct{}{}
+			delete(p.pending, id)
+		}
+	} else if p.pending == nil {
+		p.pending = rows
+	} else {
+		for id, row := range rows {
+			p.pending[id] = row
+		}
+	}
 }
 
 // flushIrConstPools writes the values a program's instructions interned. The

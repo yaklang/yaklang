@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -408,7 +409,7 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		if progAPI != nil {
 			programName = strings.TrimSpace(progAPI.GetProgramName())
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) {
 			s.noteRule(rule, programName, start, end, 0, err)
 			s.addErr(utils.Wrapf(err, "struct scan %s rule %s", unit.Key, rule.RuleName))
 			log.Warnf("[struct_scan-rule] unit=%q program=%q rule=%q status=failed duration=%s duration_ms=%d alerts=0 risks=0 error=%q",
@@ -418,6 +419,13 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		if res != nil {
 			s.publish(res)
 			found = append(found, res)
+		}
+		if err != nil {
+			riskCount := int64(res.RiskCount())
+			s.noteRule(rule, programName, start, end, riskCount, err)
+			log.Warnf("[struct_scan-rule] unit=%q program=%q rule=%q status=partial duration=%s duration_ms=%d risks=%d error=%q",
+				unit.Key, programName, rule.RuleName, ruleDuration, ruleDuration.Milliseconds(), riskCount, err.Error())
+		} else if res != nil {
 			s.ranHashes = append(s.ranHashes, ruleContentHash(rule))
 			riskCount := int64(res.RiskCount())
 			s.noteRule(rule, programName, start, end, riskCount, nil)

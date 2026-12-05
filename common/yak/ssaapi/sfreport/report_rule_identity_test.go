@@ -44,3 +44,28 @@ func TestSarifReportKeepsRulesWithSharedAlertTitleApart(t *testing.T) {
 	require.Equal(t, "marker-amber", *report.run.Results[0].RuleID)
 	require.Equal(t, "marker-violet", *report.run.Results[1].RuleID)
 }
+
+func TestSarifReportPreservesRiskRuleTags(t *testing.T) {
+	report, err := NewSarifReport()
+	require.NoError(t, err)
+	require.NoError(t, report.ApplyRiskUpdate(schema.RiskUpdateItem{
+		Mode: schema.RiskUpdateCreate,
+		Risk: &schema.SSARisk{
+			Hash: "risk", FromRule: "tagged-rule",
+			RiskType: "category|first",
+			Tags:     "first | second || cwe-79 | security",
+			CWE:      schema.StringArray{"CWE-79", "89", "cwe-20|CWE-89"},
+		},
+	}))
+	require.Len(t, report.driver.Rules, 1)
+	require.Equal(t, []string{"security", "tagged-rule", "category", "first", "second", "CWE-79", "CWE-89", "CWE-20"},
+		report.driver.Rules[0].Properties["tags"])
+}
+
+func TestSarifRuleTagsPreservesRuleMetadata(t *testing.T) {
+	rule := &schema.SyntaxFlowRule{
+		RuleName: "rule", Tag: "first|second|first|CWE-79",
+		CWE: schema.StringArray{"cwe-79", "CWE-89"},
+	}
+	require.Equal(t, []string{"security", "rule", "first", "second", "CWE-79", "CWE-89"}, sarifRuleTags(rule, nil))
+}

@@ -1967,6 +1967,9 @@ func (b *builder) VisitExpression(node *ast.Expression, isLval bool) (*ssa.Varia
 		return nil, b.VisitNewExpression(node.AsNewExpression())
 	case ast.KindParenthesizedExpression:
 		return nil, b.VisitParenthesizedExpression(node.AsParenthesizedExpression())
+	case ast.KindAsExpression:
+		// Type assertions are erased at runtime. Keep the asserted value's flow.
+		return b.VisitExpression(node.AsAsExpression().Expression, isLval)
 	case ast.KindFunctionExpression:
 		return nil, b.VisitFunctionExpression(node.AsFunctionExpression())
 	case ast.KindArrowFunction:
@@ -3288,17 +3291,25 @@ func (b *builder) VisitTemplateExpression(node *ast.TemplateExpression) ssa.Valu
 	// 处理每个 TemplateSpan：${expr} + literal
 	if node.TemplateSpans != nil {
 		for _, spanNode := range node.TemplateSpans.Nodes {
+			span := spanNode.AsTemplateSpan()
 			// 1. 表达式部分
-			exprVal := b.VisitRightValueExpression(spanNode.AsTemplateSpan().Expression)
-			exprStr := b.EmitTypeCast(exprVal, ssa.CreateStringType())
-			result = b.EmitBinOp(ssa.OpAdd, result, exprStr)
+			exprVal := b.VisitRightValueExpression(span.Expression)
+			if b.IsBlockFinish() {
+				return result
+			}
+			if utils.IsNil(exprVal) {
+				exprVal = b.EmitUndefined("")
+			}
+			if exprStr := b.EmitTypeCast(exprVal, ssa.CreateStringType()); exprStr != nil {
+				result = b.EmitBinOp(ssa.OpAdd, result, exprStr)
+			}
 
 			// 2. 字符串字面量部分（tail 或 middle）
-			if spanNode.AsTemplateSpan().Literal != nil {
-				text := getRawTemplateText(spanNode.AsTemplateSpan().Literal)
+			if span.Literal != nil {
+				text := getRawTemplateText(span.Literal)
 				unescaped := unescapeTemplate(text)
 				// TS前端解析出的TemplateSpan包含一个空的TemplateTail其中的Text和RawText都为空
-				if spanNode.AsTemplateSpan().Literal.Kind == ast.KindTemplateTail && unescaped == "" {
+				if span.Literal.Kind == ast.KindTemplateTail && unescaped == "" {
 					continue
 				}
 				result = b.EmitBinOp(ssa.OpAdd, result, b.EmitConstInst(unescaped))

@@ -15,6 +15,17 @@ var (
 	two  = NewConsts("2")
 )
 
+func TestReadVariableWithDetachedOwner(t *testing.T) {
+	parent := NewRootVersionedTable[value]("", NewVersioned[value])
+	detached := parent.CreateVariable("detached", true)
+	parent.AssignVariable(detached, one)
+	detached.SetScope(nil)
+	BuildSyntaxBlock[value](parent, func(child ScopedVersionedTableIF[value]) ScopedVersionedTableIF[value] {
+		assert.Same(t, detached, child.ReadVariable("detached"))
+		return child
+	})
+}
+
 func writeVariable(scope ScopedVersionedTableIF[value], name string, value value) {
 	v := scope.CreateVariable(name, false)
 	scope.AssignVariable(v, value)

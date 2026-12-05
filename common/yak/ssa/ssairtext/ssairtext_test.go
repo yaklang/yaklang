@@ -16,7 +16,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.TrimRight(string(data), "\n")
+	text := strings.TrimRight(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	program, err := Parse(text)
 	if err != nil {
 		t.Fatal(err)

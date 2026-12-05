@@ -85,8 +85,11 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 	case ".json":
 		saveExtraFile(path)
 		if fileSystem.Base(path) == "tsconfig.json" {
-			err := prog.ParseProjectConfig([]byte(editor.GetSourceCode()), path, ssa.PROJECT_CONFIG_JSON)
-			return err
+			config, err := normalizeTSConfig(editor.GetSourceCode())
+			if err != nil {
+				return err
+			}
+			return prog.ParseProjectConfig(config, path, ssa.PROJECT_CONFIG_JSON)
 		}
 	default:
 		saveExtraFile(path)

@@ -2,6 +2,7 @@ package sfvm
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
@@ -9,6 +10,9 @@ import (
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 	"github.com/yaklang/yaklang/common/utils/omap"
 )
+
+// ErrRuleWorkLimitExceeded indicates that a rule exhausted its fanout budget.
+var ErrRuleWorkLimitExceeded = errors.New("rule work limit exceeded")
 
 func NewConfig(opts ...Option) *Config {
 	c := &Config{
@@ -153,7 +157,7 @@ func (c *Config) BailCheck() error {
 	default:
 	}
 	if c.EnterWork() {
-		return utils.Errorf("work budget exceeded")
+		return ErrRuleWorkLimitExceeded
 	}
 	return nil
 }

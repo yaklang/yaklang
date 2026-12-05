@@ -266,7 +266,10 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	}
 	var workBudget *sfvm.RuleWorkBudget
 	if workLimit > 0 {
-		workBudget = sfvm.NewRuleWorkBudget(workLimit, ruleCancel)
+		ctx, cancelWork := context.WithCancelCause(ruleCtx)
+		defer cancelWork(nil)
+		ruleCtx = ctx
+		workBudget = sfvm.NewRuleWorkBudget(workLimit, func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
 	}
 
 	// 将查询逻辑包装到函数中
@@ -315,9 +318,9 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 
 		// Detect a per-rule budget bail. A parent scan cancellation is not a
 		// rule-timeout event, so check the cancellation cause instead of treating
-		// every non-nil ruleCtx.Err() as a timeout. workBudget.Exceeded() covers
-		// the work-budget case even when ruleTimeout==0.
-		bailedByWork := workBudget != nil && workBudget.Exceeded()
+		// every non-nil ruleCtx.Err() as a timeout.
+		bailedByWork := workBudget != nil && (errors.Is(context.Cause(ruleCtx), sfvm.ErrRuleWorkLimitExceeded) ||
+			errors.Is(err, sfvm.ErrRuleWorkLimitExceeded))
 		bailedByTimeout := ruleTimeout > 0 && errors.Is(context.Cause(ruleCtx), context.DeadlineExceeded)
 		bailedByBudget := bailedByWork || bailedByTimeout
 		bailReason := ""

@@ -54,7 +54,7 @@ func TestBuiltinRuleUpgradeMetadata(t *testing.T) {
 }
 
 // A readable but partial/stale gzip archive must not pass by validating only
-// the files it happens to contain. Compare the complete set and exact bytes.
+// the files it happens to contain. Compare the complete set and canonical bytes.
 func TestBuiltinRiskEmbeddedParity(t *testing.T) {
 	// init() has already opened the embedded filesystem; byte parity needs no
 	// rule compilation or database synchronization.
@@ -71,7 +71,7 @@ func TestBuiltinRiskEmbeddedParity(t *testing.T) {
 		if _, exists := embedded[name]; exists {
 			t.Errorf("duplicate embedded rule path: %s", name)
 		}
-		embedded[name] = raw
+		embedded[name] = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 		return nil
 	}))
 	if err != nil {
@@ -88,7 +88,7 @@ func TestBuiltinRiskEmbeddedParity(t *testing.T) {
 			return err
 		}
 		name := strings.TrimPrefix(filepath.ToSlash(path), "buildin/")
-		if value, ok := embedded[name]; !ok || !bytes.Equal(value, raw) {
+		if value, ok := embedded[name]; !ok || !bytes.Equal(value, bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))) {
 			t.Errorf("missing or stale embedded rule: %s", name)
 		}
 		delete(embedded, name)
@@ -100,5 +100,5 @@ func TestBuiltinRiskEmbeddedParity(t *testing.T) {
 	if count == 0 || len(embedded) > 0 {
 		t.Fatalf("source count=%d, unexpected embedded paths=%d", count, len(embedded))
 	}
-	t.Logf("all %d embedded rules match the checkout byte-for-byte", count)
+	t.Logf("all %d embedded rules match the LF-normalized checkout", count)
 }

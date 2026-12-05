@@ -112,6 +112,7 @@ func buildSSARisk(
 		Severity:      rule.Severity,
 		CVE:           rule.CVE,
 		CWE:           rule.CWE,
+		Tags:          rule.Tag,
 
 		FromRule:    stableRiskRuleName(rule),
 		IsPotential: false,

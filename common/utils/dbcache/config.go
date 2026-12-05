@@ -26,6 +26,7 @@ type config struct {
 	// type assertion happens once, where the type is still known.
 	saveByteBudget int
 	saveByteSize   func(any) int
+	marshalLimit   int
 
 	// context
 	ctx context.Context
@@ -118,6 +119,15 @@ func WithPersistLimit(limit int) Option {
 			limit = 0
 		}
 		c.persistLimit = limit
+	}
+}
+
+// WithMarshalLimit limits the number of serialized records that can be in
+// flight across the marshal workers and saver. Pending keys can still be queued
+// asynchronously without allocating their serialized payloads.
+func WithMarshalLimit(limit int) Option {
+	return func(c *config) {
+		c.marshalLimit = limit
 	}
 }
 

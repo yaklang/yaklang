@@ -260,6 +260,7 @@ func TestTypeStoreFlushFileDBKeepsIndexIntegrity(t *testing.T) {
 
 	db, err := gorm.Open("sqlite3", dbPath)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoError(t, db.AutoMigrate(&ssadb.IrType{}).Error)
 	require.NoError(t, ssadb.EnsureIrTypeIndexesForTest(db))
 

@@ -93,7 +93,7 @@ func CreateEmbedFSHash(f embed.FS, opts ...Option) (string, error) {
 		if err != nil {
 			return err
 		}
-		hash := codec.Sha256(result)
+		hash := hashFSFile(s, result)
 		hashes = append(hashes, hash)
 		return nil
 	}))
@@ -136,7 +136,7 @@ func CreateLocalFSHash(dir string, opts ...Option) (string, error) {
 		if err != nil {
 			return err
 		}
-		hashes = append(hashes, codec.Sha256(result))
+		hashes = append(hashes, hashFSFile(s, result))
 		return nil
 	}))
 	allOpts = append(allOpts, opts...)
@@ -151,6 +151,15 @@ func CreateLocalFSHash(dir string, opts ...Option) (string, error) {
 
 	sort.Strings(hashes)
 	return codec.Sha256([]byte(strings.Join(hashes, "|"))), nil
+}
+
+func hashFSFile(name string, data []byte) string {
+	// SyntaxFlow rule fingerprints use the repository's LF line endings.
+	// A Windows checkout can supply CRLF even for files embedded by Go.
+	if filepath.Ext(name) == ".sf" && bytes.Contains(data, []byte("\r\n")) {
+		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	}
+	return codec.Sha256(data)
 }
 
 // local FileSystem

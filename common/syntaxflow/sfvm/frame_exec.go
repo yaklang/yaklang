@@ -59,7 +59,7 @@ func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator Val
 		return err
 	}
 
-	val, err := RunValueOperatorPipeline(element, ValuePipelineOptions{Frame: frame}, func(operator ValueOperator) (Values, error) {
+	val, err := frame.runTraversalPipeline(element, "", func(operator ValueOperator) (Values, error) {
 		return operator.GetCalled()
 	})
 	if err != nil {
@@ -77,7 +77,7 @@ func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator Val
 				}
 				visited[key] = struct{}{}
 
-				fields, err := RunValueOperatorPipeline(ValuesOf(operator), ValuePipelineOptions{Frame: frame}, func(vo ValueOperator) (Values, error) {
+				fields, err := frame.runTraversalPipeline(ValuesOf(operator), "", func(vo ValueOperator) (Values, error) {
 					return vo.GetFields()
 				})
 				if err != nil {
@@ -115,7 +115,7 @@ func recursiveDeepChain(frame *SFFrame, element Values, handle func(operator Val
 		}
 	}
 
-	val, err = RunValueOperatorPipeline(element, ValuePipelineOptions{Frame: frame}, func(operator ValueOperator) (Values, error) {
+	val, err = frame.runTraversalPipeline(element, "", func(operator ValueOperator) (Values, error) {
 		return operator.GetFields()
 	})
 	if err != nil {
@@ -789,7 +789,7 @@ func (s *SFFrame) execValueFilter(i *SFI) (bool, error) {
 		if trackErr := s.track("value-op:GetCalled", func() error {
 			done := s.startValueOpTiming("GetCalled")
 			defer done()
-			results, err = s.runValueOperatorPipeline(value, "", func(vo ValueOperator) (Values, error) {
+			results, err = s.runTraversalPipeline(value, "", func(vo ValueOperator) (Values, error) {
 				return vo.GetCalled()
 			})
 			return err
@@ -820,7 +820,7 @@ func (s *SFFrame) execValueFilter(i *SFI) (bool, error) {
 		if trackErr := s.track("value-op:GetCallActualParams", func() error {
 			done := s.startValueOpTiming("GetCallActualParams")
 			defer done()
-			results, err = s.runValueOperatorPipeline(value, "", func(vo ValueOperator) (Values, error) {
+			results, err = s.runTraversalPipeline(value, "", func(vo ValueOperator) (Values, error) {
 				return vo.GetCallActualParams(i.UnaryInt, i.UnaryBool)
 			})
 			return err
@@ -851,7 +851,7 @@ func (s *SFFrame) execValueFilter(i *SFI) (bool, error) {
 		if trackErr := s.track("value-op:GetSyntaxFlowUse", func() error {
 			done := s.startValueOpTiming("GetSyntaxFlowUse")
 			defer done()
-			vals, err = s.runValueOperatorPipeline(value, "getUser", func(vo ValueOperator) (Values, error) {
+			vals, err = s.runTraversalPipeline(value, "getUser", func(vo ValueOperator) (Values, error) {
 				return vo.GetSyntaxFlowUse()
 			})
 			return err
@@ -905,7 +905,7 @@ func (s *SFFrame) execValueFilter(i *SFI) (bool, error) {
 		if trackErr := s.track("value-op:GetSyntaxFlowDef", func() error {
 			done := s.startValueOpTiming("GetSyntaxFlowDef")
 			defer done()
-			vals, err = s.runValueOperatorPipeline(value, "", func(vo ValueOperator) (Values, error) {
+			vals, err = s.runTraversalPipeline(value, "", func(vo ValueOperator) (Values, error) {
 				return vo.GetSyntaxFlowDef()
 			})
 			return err

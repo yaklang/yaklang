@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/consts"
@@ -556,9 +557,10 @@ func sarifSecuritySeverityFor(severity schema.SyntaxFlowSeverity) string {
 	return "5.0"
 }
 
-// sarifRuleTags mirrors what the previous report path attached: a plain
-// "security" tag plus the rule identity. GitHub's SARIF parser rejects tags
-// that are not strings, so every entry is coerced.
+var sarifCWENumber = regexp.MustCompile("(?i)^(?:CWE-)?([0-9]+)$")
+
+// sarifRuleTags preserves the first occurrence of each tag and canonicalizes
+// CWE identifiers shared by rule metadata and risk metadata.
 func sarifRuleTags(rule *schema.SyntaxFlowRule, risk *schema.SSARisk) []string {
 	seen := map[string]struct{}{}
 	tags := make([]string, 0, 4)
@@ -573,12 +575,33 @@ func sarifRuleTags(rule *schema.SyntaxFlowRule, risk *schema.SSARisk) []string {
 		seen[value] = struct{}{}
 		tags = append(tags, value)
 	}
+	addTags := func(raw string) {
+		for _, tag := range strings.Split(raw, "|") {
+			tag = strings.TrimSpace(tag)
+			if len(tag) > 4 && strings.EqualFold(tag[:4], "CWE-") && sarifCWENumber.MatchString(tag) {
+				tag = "CWE-" + tag[4:]
+			}
+			add(tag)
+		}
+	}
+	addCWEs := func(cwes schema.StringArray) {
+		for _, raw := range cwes {
+			for _, cwe := range strings.Split(raw, "|") {
+				if parts := sarifCWENumber.FindStringSubmatch(strings.TrimSpace(cwe)); parts != nil {
+					add("CWE-" + parts[1])
+				}
+			}
+		}
+	}
 
 	add("security")
 	add(rule.RuleName)
-	add(rule.Tag)
+	addTags(rule.Tag)
+	addCWEs(rule.CWE)
 	if risk != nil {
-		add(risk.RiskType)
+		addTags(risk.RiskType)
+		addTags(risk.Tags)
+		addCWEs(risk.CWE)
 	}
 	return tags
 }

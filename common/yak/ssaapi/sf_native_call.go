@@ -513,7 +513,7 @@ func init() {
 		if err != nil {
 			return false, nil, err
 		}
-		return true, result, nil
+		return true, filterSFVMValuesByStructBound(structBoundFromConfig(frame.GetConfig()), result), nil
 	}), nc_desc("获取实际参数"))
 	registerNativeCall(NativeCall_GetUsers, nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
 		requestedDepth := params.GetInt(0, "depth")

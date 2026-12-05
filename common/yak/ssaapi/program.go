@@ -47,11 +47,6 @@ type Program struct {
 	// reads it; tests assert it moved between rules.
 	InterRuleResetCount int64
 
-	// structBound is stamped for the duration of a mode=struct query so
-	// *Value graph ops (GetCalled / GetUsers) can filter without sfvm.Config.
-	structBound      *structBound
-	structScanActive bool
-
 	// structBoundCache keeps one immutable path filter per compile unit.
 	// A struct query used to rebuild the unit's file-path set for every rule,
 	// which made the same map live once per concurrent query.

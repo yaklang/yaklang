@@ -148,6 +148,7 @@ func (l *CSharpLexerBase) NextToken() antlr.Token {
 		return tok
 	}
 
+	l.skipInitialBOM()
 	tok := l.BaseLexer.NextToken()
 
 	if tok.GetChannel() == CSharpLexerDIRECTIVE {
@@ -172,6 +173,21 @@ func (l *CSharpLexerBase) NextToken() antlr.Token {
 	}
 
 	return tok
+}
+
+func (l *CSharpLexerBase) GetAllTokens() []antlr.Token {
+	// The base method uses its own NextToken. The compile-unit pre-scan uses
+	// that raw token stream, so handle the encoding marker here as well.
+	l.skipInitialBOM()
+	return l.BaseLexer.GetAllTokens()
+}
+
+func (l *CSharpLexerBase) skipInitialBOM() {
+	// Consume with the active interpreter to retain original stream offsets
+	// and columns, including with an ATN cache.
+	if input := l.GetInputStream(); input.Index() == 0 && input.LA(1) == '\uFEFF' {
+		l.Interpreter.Consume(input)
+	}
 }
 
 // -------------------------------------------------------------------------

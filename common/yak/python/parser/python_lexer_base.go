@@ -112,6 +112,11 @@ func (p *PythonLexerBase) NextToken() antlr.Token {
 		}
 	}
 
+	if next := p.fStringToken(); next != nil {
+		p.wasLineJoin = false
+		return next
+	}
+
 	// Get the next regular token from the base lexer.
 	// This may trigger HandleNewLine/HandleSpaces which add synthetic tokens to the buffer.
 	next := p.BaseLexer.NextToken()
