@@ -1520,8 +1520,8 @@
   {
     "rule_id": "a258e671-339e-4d8f-af91-e2493a4e91dd",
     "rule_name": "审计Java Servlet用户输入",
-    "hash": "a6d81e8136008b44c013110ef8f9e13376442f285003529ac7ec16c042ea1f78",
-    "version": "20261205.0003"
+    "hash": "1e3abd58fb0baf42b78ea25862c12c916cede36b060b98350710fae730491462",
+    "version": "20261205.0004"
   },
   {
     "rule_id": "1314089e-e030-4436-89d2-2aabe2758683",
@@ -1676,8 +1676,8 @@
   {
     "rule_id": "7138efeb-bd0b-4dd1-a728-a5d84c3bfa61",
     "rule_name": "数据流：检测PHP不安全的文件上传漏洞",
-    "hash": "475c34be88f4625ce7b0d8a2dbcb13df9684e113ee2de8c0a09ed07b05e83097",
-    "version": "20261205.0002"
+    "hash": "1cddd876fd11198bbef51139e5d35ac9f8c1f8a97fa1a20bf8c0db546ae8d7f9",
+    "version": "20261205.0003"
   },
   {
     "rule_id": "1265a300-b3a3-4f8f-acac-731ec80c5906",
@@ -5162,8 +5162,8 @@
   {
     "rule_id": "ssa-python-redirect-request",
     "rule_name": "数据流：Python redirect 使用请求数据",
-    "hash": "4d759dfb009f7720cbb1205b27d713ee206daf271cec8b8f1505d437db99881c",
-    "version": "20261205.0003"
+    "hash": "531ff25fda3a5fd5402701145d5b4a003ea79349aa2a924ffffd4e4f60023dcc",
+    "version": "20261205.0004"
   },
   {
     "rule_id": "ssa-python-response-header",
@@ -6008,8 +6008,8 @@
   {
     "rule_id": "source-c-integer-overflow-allocation",
     "rule_name": "源码匹配：C 整数溢出导致分配不足",
-    "hash": "2890324c2e55100c6f8acf9ffd37d9714ed06449877939453fb6a537f0a18add",
-    "version": "20261205.0002"
+    "hash": "6ed56e4b4d3ee9bc731a5684bf3836046d5e776e50556f4c11ddc04260d953ef",
+    "version": "20261205.0003"
   },
   {
     "rule_id": "source-c-toctou",
@@ -7453,9 +7453,9 @@
   },
   {
     "rule_id": "71fd5e1e-8057-40d0-8295-8f9b9dd82c45",
-    "rule_name": "C automatic local read before initialization",
-    "hash": "e55060229b6cb5087e087815019fe5645e8143b74cdd9e3d2cba2b90426aa96c",
-    "version": "20261205.0001"
+    "rule_name": "C 自动局部变量未初始化即读取",
+    "hash": "b3504e77bd4cf03c06d6d19c99c401a09e00c369c4316a7805910d27e64a2cb5",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "79c9747e-4d07-4bf1-a194-c86dd8f2b770",
@@ -7465,27 +7465,27 @@
   },
   {
     "rule_id": "818ab4d1-a1c1-4e5f-846a-7110f0c3ffdc",
-    "rule_name": "C consecutive releases of the same pointer",
-    "hash": "e530d5b03ccf0c2a4e3dfc986558f9355b7a6ff915b7e84986ea8934465c45c6",
-    "version": "20261205.0001"
+    "rule_name": "C 连续重复释放同一指针",
+    "hash": "fbb86c64ef15411611b424044fde13ee822e3ad35f607ae391e3951304308ee0",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "89d477e6-6a9f-4daf-863a-34d5185235e9",
-    "rule_name": "C dereference immediately after null pointer initialization",
-    "hash": "e4868f6751e72acc4f637b3326bcba37102c308f8ff2cc2772e67906f0d7b0dc",
-    "version": "20261205.0001"
+    "rule_name": "C 空指针初始化后立即解引用",
+    "hash": "b9c83052d35153182e15fed8da05c1179d325dc5824d6d1d21595b72bac6d6d1",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "99e2224f-dfd4-48d5-9504-ec0707b72e7f",
-    "rule_name": "C loop overwrites an unreleased allocation",
-    "hash": "c26d2fe7a544e91e9b6fd45d295b9ee18d866b294a53f43229f8a82511838880",
-    "version": "20261205.0001"
+    "rule_name": "C 循环覆盖未释放的动态内存分配",
+    "hash": "16941b9171796e86825c122fc0ae4a1a8e029931693297be3738d736b9d990f3",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "a4c6e719-f87c-4421-89a7-407c41140929",
-    "rule_name": "C array write at its declared element count",
-    "hash": "fd0086bf25b60b2fc092a66f32d5ce1f2ec492496711913f565302011da6a27c",
-    "version": "20261205.0001"
+    "rule_name": "C 数组按声明元素个数越界写入",
+    "hash": "113fdb6ea6cec44aa655a21a8594869ceb555ab9f6cdce8726c8b2ea7b4f6cfa",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "b559b3c5-2830-4e97-b9c6-19e720b71285",
@@ -7495,9 +7495,9 @@
   },
   {
     "rule_id": "d43fff73-d48c-4601-b0f5-a6c0b6b9e183",
-    "rule_name": "C inclusive loop writes past a calloc allocation",
-    "hash": "35b5c4d8d0c7b8c06b95dff41c4da1f79a99ca81c43f9d21ca7d4d763da7082a",
-    "version": "20261205.0001"
+    "rule_name": "C 闭区间循环越界写入 calloc 缓冲区",
+    "hash": "65e48630b5c50d48c661cdca61896d6b81fab6eab787671a234d63a50d20a534",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "dbacbf20-85b6-42ee-a50f-d30126f10a25",
@@ -7550,8 +7550,8 @@
   {
     "rule_id": "ssa-java-message-digest-properties",
     "rule_name": "Java MessageDigest 使用配置中的弱摘要算法",
-    "hash": "25bb0bc2410ba3458ce6ae47a13a365d40a6fc08bb18d59d60339648e4cc2813",
-    "version": "20261205.0001"
+    "hash": "7d31fe8b00f4512d80acad30d463e768c229bad418a6a49d23fcf9d1a01b72c7",
+    "version": "20261205.0002"
   },
   {
     "rule_id": "ssa-java-request-sql-injection",

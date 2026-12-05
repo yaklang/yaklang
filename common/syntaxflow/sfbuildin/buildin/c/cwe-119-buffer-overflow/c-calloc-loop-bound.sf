@@ -2,6 +2,7 @@ desc(
 	mode: "source"
 	language: "c"
 	title: "C inclusive loop writes past a calloc allocation"
+	title_zh: "C 闭区间循环越界写入 calloc 缓冲区"
 	type: vuln
 	level: "high"
 	risk: "buffer-overflow"

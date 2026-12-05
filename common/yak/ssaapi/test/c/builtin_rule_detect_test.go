@@ -294,8 +294,8 @@ func TestC_BuiltinRules_MetadataAndOWASPClassification(t *testing.T) {
 	// out of the OWASP groups so `owasp-web` does not pretend to cover them.
 	memorySafetyCWEs := map[string]bool{
 		"CWE-119": true, "CWE-120": true, "CWE-121": true, "CWE-134": true,
-		"CWE-190": true, "CWE-367": true, "CWE-401": true, "CWE-416": true,
-		"CWE-476": true,
+		"CWE-190": true, "CWE-367": true, "CWE-401": true, "CWE-415": true,
+		"CWE-416": true, "CWE-457": true, "CWE-476": true, "CWE-787": true,
 	}
 	// These CWE families are represented by OWASP Top 10 categories.
 	owaspCWEs := map[string]bool{

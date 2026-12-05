@@ -2,6 +2,7 @@ desc(
 	mode: "source"
 	language: "c"
 	title: "C array write at its declared element count"
+	title_zh: "C 数组按声明元素个数越界写入"
 	type: vuln
 	level: "high"
 	risk: "buffer-overflow"

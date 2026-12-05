@@ -107,7 +107,7 @@ _FILES as $upload
 _FILES.* as $upload
 _FILES.*.* as $upload
 move_uploaded_file() as $moves
-$moves?{<self><getActualParams><slice(index=1)> #{until: '* & $upload'}->} as $high
+$moves?{<self><getActualParams><slice(index=1)> #{until: '* & $upload', exclude: '*?{<getUsers>?{<getCallee><name>?{have: /^in_array$/}}}'}->} as $high
 
 // basename strips directory components but preserves the supplied filename.
 <include('php-param')> as $params

@@ -61,7 +61,7 @@ NEG
 )
 
 // Match multiplication of two variable sizes before the allocation call.
-${/\.(?:c|h)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\(\s*(?:[^,();]+,\s*)?\(?\s*(?!sizeof\b)[A-Za-z_]\w*\s*\*\s*(?!sizeof\b)[A-Za-z_]\w*\s*\)?\s*(?=[,)])/) as $hit
+${/\.(?:c|h)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\(\s*(?:[^,();]+,\s*)?\(?\s*(?:(?!sizeof\b)[A-Za-z_]\w*\s*\*\s*(?!sizeof\b)(?:[A-Za-z_]\w*|[2-9]|[1-9]\d+)|(?:[2-9]|[1-9]\d+)\s*\*\s*(?!sizeof\b)[A-Za-z_]\w*)\s*\)?\s*(?=[,)])/) as $hit
 alert $hit for {
 	level: "high",
 	title: "源码扫描：C 整数溢出导致分配不足",

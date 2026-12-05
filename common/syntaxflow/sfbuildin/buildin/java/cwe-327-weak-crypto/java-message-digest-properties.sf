@@ -20,6 +20,7 @@ SOLUTION
 
 ${*.properties}.regexp(/(?im)^[A-Za-z0-9_.-]+[ \t]*[:=][ \t]*(?:MD[245]|SHA(?:-?1)?)[ \t]*\r?$/) as $weakProperty;
 $weakProperty<regexp("^[A-Za-z0-9_.-]+")> as $weakKey;
+check $weakKey;
 
 // Only the restricted property identifier is substituted into the query.
 <fuzztag(<<<LOOKUP
@@ -54,6 +55,7 @@ class WeakHash {
 POS
 	"file://digest.properties": <<<CONFIG
 digest.mode=MD5
+digest.strong=SHA-256
 CONFIG
 	"safefile://StrongHash.java": <<<NEG
 import java.security.MessageDigest;
@@ -61,11 +63,8 @@ import java.util.Properties;
 
 class StrongHash {
     MessageDigest digest(Properties config) throws Exception {
-        return MessageDigest.getInstance(config.getProperty("digest.mode", "SHA-512"));
+        return MessageDigest.getInstance(config.getProperty("digest.strong", "SHA-512"));
     }
 }
 NEG
-	"safefile://digest.properties": <<<CONFIG
-digest.mode=SHA-256
-CONFIG
 )

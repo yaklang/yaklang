@@ -2,6 +2,7 @@ desc(
 	mode: "source"
 	language: "c"
 	title: "C loop overwrites an unreleased allocation"
+	title_zh: "C 循环覆盖未释放的动态内存分配"
 	type: vuln
 	level: "middle"
 	risk: "memory-leak"

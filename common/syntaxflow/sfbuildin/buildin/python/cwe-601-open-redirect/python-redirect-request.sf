@@ -32,7 +32,7 @@ $source + $local as $stop;
 $parsed<sourceCode(context=6)>?{have: /\bif[ \t]+\w+\.netloc[ \t]+not[ \t]+in[ \t]+\[["'][a-zA-Z0-9.-]+["'](?:[ \t]*,[ \t]*["'][a-zA-Z0-9.-]+["'])*\][ \t]+or[ \t]+\w+\.scheme[ \t]*!=[ \t]*["']https["'][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $allowlisted;
 $arg?{<getUsers> & $allowlisted} as $validated;
 $arg - $validated as $candidate;
-$candidate?{!opcode: const}?{!(<getUsers>?{<name>?{have: /(^|\.)startswith$/}})}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
+$candidate?{!opcode: const}?{!(<getUsers>?{<name>?{have: /(^|\.)startswith$/}})}?{<self> #{depth_max: 14, until: `* & $stop`, exclude: `*?{<getUsers>?{<name>?{have: /(^|\.)startswith$/}}}`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 
 alert $hit for {

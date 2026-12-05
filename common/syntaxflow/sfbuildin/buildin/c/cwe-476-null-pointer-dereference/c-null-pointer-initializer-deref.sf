@@ -2,6 +2,7 @@ desc(
 	mode: "source"
 	language: "c"
 	title: "C dereference immediately after null pointer initialization"
+	title_zh: "C 空指针初始化后立即解引用"
 	type: vuln
 	level: "high"
 	risk: "null-dereference"

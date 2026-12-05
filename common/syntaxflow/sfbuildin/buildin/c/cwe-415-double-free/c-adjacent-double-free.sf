@@ -2,6 +2,7 @@ desc(
 	mode: "source"
 	language: "c"
 	title: "C consecutive releases of the same pointer"
+	title_zh: "C 连续重复释放同一指针"
 	type: vuln
 	level: "high"
 	risk: "use-after-free"

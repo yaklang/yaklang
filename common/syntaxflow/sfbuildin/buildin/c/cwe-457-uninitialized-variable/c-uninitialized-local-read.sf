@@ -2,6 +2,7 @@ desc(
 	mode: "source"
 	language: "c"
 	title: "C automatic local read before initialization"
+	title_zh: "C 自动局部变量未初始化即读取"
 	type: vuln
 	level: "middle"
 	risk: "unsafe-implementation"
