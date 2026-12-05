@@ -2,8 +2,8 @@ package yakcmds
 
 import (
 	"fmt"
-	"github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"github.com/yaklang/yaklang/common/yso"
 	"os"
@@ -65,9 +65,55 @@ yak yso -b CommonsCollections2 SpringEcho "cmd:whoami,position:header"
 			Name:  "output,o",
 			Usage: "输出payload到指定文件",
 		},
+		cli.StringFlag{
+			Name:  "lang,l",
+			Value: "java",
+			Usage: "payload语言: java(默认) / php / python / pickle / dotnet",
+		},
+		cli.BoolFlag{
+			Name:  "list",
+			Usage: "列出该语言支持的链/函数及参数签名",
+		},
 	}
 	command.Action = func(c *cli.Context) {
 		args := c.Args()
+		// 不带任何参数时给出总览 + Java 列表，而不是直接报 "gadget name is required"。
+		if !c.Bool("list") && len(args) == 0 {
+			if langFlag := c.String("lang"); langFlag != "" && langFlag != "java" {
+				if err := listLangGadgets(langFlag); err != nil {
+					log.Error(err)
+				}
+				return
+			}
+			printYsoOverview()
+			return
+		}
+		if c.Bool("list") {
+			if lang := c.String("lang"); lang == "" || lang == "java" {
+				listJavaGadgets()
+				return
+			}
+			if err := listLangGadgets(c.String("lang")); err != nil {
+				log.Error(err)
+			}
+			return
+		}
+		// 非 Java 语言走各自的生成器命名空间：yak yso --lang php LaravelRCE1 system id
+		if lang := c.String("lang"); lang != "" && lang != "java" {
+			name := args.Get(0)
+			if name == "" {
+				log.Errorf("gadget name is required")
+				return
+			}
+			var rest []string
+			for i := 1; i < len(args); i++ {
+				rest = append(rest, args.Get(i))
+			}
+			if err := runLangGadget(lang, name, rest, c.String("output"), c.Bool("base64")); err != nil {
+				log.Error(err)
+			}
+			return
+		}
 		gadget := args.Get(0)
 		typ := args.Get(1)
 		param := args.Get(2)

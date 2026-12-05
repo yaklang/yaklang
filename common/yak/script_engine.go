@@ -68,6 +68,9 @@ import (
 	"github.com/yaklang/yaklang/common/crawlerx"
 	"github.com/yaklang/yaklang/common/cve"
 	"github.com/yaklang/yaklang/common/facades"
+	"github.com/yaklang/yaklang/common/gadget/dotnet"
+	"github.com/yaklang/yaklang/common/gadget/php"
+	"github.com/yaklang/yaklang/common/gadget/pickle"
 	"github.com/yaklang/yaklang/common/iiop"
 	"github.com/yaklang/yaklang/common/ja3"
 	"github.com/yaklang/yaklang/common/log"
@@ -278,6 +281,11 @@ func initYaklangLib() {
 
 	// java 反序列化生成
 	yaklang.Import("yso", yso.Exports)
+	yaklang.Import("php", php.Exports)
+	yaklang.Import("pickle", pickle.Exports)
+	// python 是 pickle 的正式命名空间名，pickle 保留为兼容别名
+	yaklang.Import("python", pickle.Exports)
+	yaklang.Import("dotnet", dotnet.Exports)
 	yaklang.Import("facades", facades.FacadesExports)
 
 	// t3反序列化利用
