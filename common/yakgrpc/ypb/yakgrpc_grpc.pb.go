@@ -572,6 +572,7 @@ const (
 	Yak_QueryAIEvent_FullMethodName                               = "/ypb.Yak/QueryAIEvent"
 	Yak_DeleteAIEvent_FullMethodName                              = "/ypb.Yak/DeleteAIEvent"
 	Yak_QueryAISession_FullMethodName                             = "/ypb.Yak/QueryAISession"
+	Yak_QueryAICommandRuleHit_FullMethodName                      = "/ypb.Yak/QueryAICommandRuleHit"
 	Yak_UpdateAISessionTitle_FullMethodName                       = "/ypb.Yak/UpdateAISessionTitle"
 	Yak_UpdateAISessionIMMeta_FullMethodName                      = "/ypb.Yak/UpdateAISessionIMMeta"
 	Yak_DeleteAISession_FullMethodName                            = "/ypb.Yak/DeleteAISession"
@@ -1425,6 +1426,7 @@ type YakClient interface {
 	QueryAIEvent(ctx context.Context, in *AIEventQueryRequest, opts ...grpc.CallOption) (*AIEventQueryResponse, error)
 	DeleteAIEvent(ctx context.Context, in *AIEventDeleteRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	QueryAISession(ctx context.Context, in *QueryAISessionRequest, opts ...grpc.CallOption) (*QueryAISessionResponse, error)
+	QueryAICommandRuleHit(ctx context.Context, in *QueryAICommandRuleHitRequest, opts ...grpc.CallOption) (*QueryAICommandRuleHitResponse, error)
 	UpdateAISessionTitle(ctx context.Context, in *UpdateAISessionTitleRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	UpdateAISessionIMMeta(ctx context.Context, in *UpdateAISessionIMMetaRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	DeleteAISession(ctx context.Context, in *DeleteAISessionRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
@@ -7956,6 +7958,16 @@ func (c *yakClient) QueryAISession(ctx context.Context, in *QueryAISessionReques
 	return out, nil
 }
 
+func (c *yakClient) QueryAICommandRuleHit(ctx context.Context, in *QueryAICommandRuleHitRequest, opts ...grpc.CallOption) (*QueryAICommandRuleHitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryAICommandRuleHitResponse)
+	err := c.cc.Invoke(ctx, Yak_QueryAICommandRuleHit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *yakClient) UpdateAISessionTitle(ctx context.Context, in *UpdateAISessionTitleRequest, opts ...grpc.CallOption) (*DbOperateMessage, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DbOperateMessage)
@@ -10202,6 +10214,7 @@ type YakServer interface {
 	QueryAIEvent(context.Context, *AIEventQueryRequest) (*AIEventQueryResponse, error)
 	DeleteAIEvent(context.Context, *AIEventDeleteRequest) (*DbOperateMessage, error)
 	QueryAISession(context.Context, *QueryAISessionRequest) (*QueryAISessionResponse, error)
+	QueryAICommandRuleHit(context.Context, *QueryAICommandRuleHitRequest) (*QueryAICommandRuleHitResponse, error)
 	UpdateAISessionTitle(context.Context, *UpdateAISessionTitleRequest) (*DbOperateMessage, error)
 	UpdateAISessionIMMeta(context.Context, *UpdateAISessionIMMetaRequest) (*DbOperateMessage, error)
 	DeleteAISession(context.Context, *DeleteAISessionRequest) (*DbOperateMessage, error)
@@ -12042,6 +12055,9 @@ func (UnimplementedYakServer) DeleteAIEvent(context.Context, *AIEventDeleteReque
 }
 func (UnimplementedYakServer) QueryAISession(context.Context, *QueryAISessionRequest) (*QueryAISessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method QueryAISession not implemented")
+}
+func (UnimplementedYakServer) QueryAICommandRuleHit(context.Context, *QueryAICommandRuleHitRequest) (*QueryAICommandRuleHitResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method QueryAICommandRuleHit not implemented")
 }
 func (UnimplementedYakServer) UpdateAISessionTitle(context.Context, *UpdateAISessionTitleRequest) (*DbOperateMessage, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateAISessionTitle not implemented")
@@ -21650,6 +21666,24 @@ func _Yak_QueryAISession_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_QueryAICommandRuleHit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryAICommandRuleHitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).QueryAICommandRuleHit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_QueryAICommandRuleHit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).QueryAICommandRuleHit(ctx, req.(*QueryAICommandRuleHitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Yak_UpdateAISessionTitle_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(UpdateAISessionTitleRequest)
 	if err := dec(in); err != nil {
@@ -25678,6 +25712,10 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "QueryAISession",
 			Handler:    _Yak_QueryAISession_Handler,
+		},
+		{
+			MethodName: "QueryAICommandRuleHit",
+			Handler:    _Yak_QueryAICommandRuleHit_Handler,
 		},
 		{
 			MethodName: "UpdateAISessionTitle",
