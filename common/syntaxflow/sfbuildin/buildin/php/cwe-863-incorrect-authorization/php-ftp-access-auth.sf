@@ -381,7 +381,8 @@ DESC
 }
 desc(
 	lang: "php"
-	alert_min: 3
+	alert_min: 5
+	alert_mid: 3
 	alert_low: 2
 	"file:///unsafe.php": <<<TEXT
 <?php
@@ -406,6 +407,17 @@ function createDir() {
 
 function sanitizeInput($input) {
     return preg_replace('/\.\.\//', '', $input); // 未处理URL编码路径
+}
+
+// 低风险案例（经过内置过滤函数处理，仍需复核上下文是否适用FTP路径）
+function deleteFileFiltered() {
+    $target = strip_tags($_GET['target']);
+    ftp_delete($ftp_conn, $target);
+}
+
+function changeDirFiltered() {
+    $subdir = addslashes($_POST['subdir']);
+    ftp_chdir($ftp_conn, $subdir);
 }
 ?>
 TEXT
