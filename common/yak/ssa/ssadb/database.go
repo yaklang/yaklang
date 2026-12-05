@@ -112,7 +112,7 @@ func patchIrCodeIndex(db *gorm.DB) {
 		{Name: "idx_ir_name_pool_program_name_name", Table: TableIrNamePool, Columns: []string{"program_name", "name"}},
 	}
 
-	for _, spec := range indexSpecs {
+	for _, spec := range append(indexSpecs, irSearchIndexes()...) {
 		if err := EnsureIndex(db, spec); err != nil {
 			log.Warnf("failed to add index %s: %v", spec.Name, err)
 		}
@@ -478,9 +478,7 @@ var redundantIRIndexes = []struct{ table, index string }{
 	// GetScope is the only scope_name reader and it is dead code
 	// (GetScopeFromIrScopeName returns "not implemented").
 	{TableIrIndices, "idx_ir_indices_v1_scope_name"},
-	// applyMatchCondition builds an OR over variable_id/class_id/field_id,
-	// but yieldFromIrIndex always adds program_name, so the planner uses
-	// idx_ir_indices_program_value for every production query.
+	// Scoped covering indexes serve these name lookups.
 	{TableIrIndices, "idx_ir_indices_v1_variable_id"},
 	{TableIrIndices, "idx_ir_indices_v1_class_id"},
 	{TableIrIndices, "idx_ir_indices_v1_field_id"},

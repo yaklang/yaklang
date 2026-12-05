@@ -77,16 +77,7 @@ func nativeGetIrCodeItemByIdErr(db *gorm.DB, progName string, id int64) (*IrCode
 	if db == nil || id < 0 {
 		return nil, nil
 	}
-	columns := `SELECT id, created_at, updated_at, deleted_at, code_id, program_name, version, ` +
-		`source_code_start_offset, source_code_end_offset, source_code_hash, opcode, opcode_name, opcode_operator, ` +
-		`name, verbose_name, short_verbose_name, ` + QuoteIdent(db, "string") + `, readable_name, readable_name_short, ` +
-		`current_block, current_function, is_function, formal_args, free_values, member_call_args, ` +
-		`side_effects, is_variadic, return_codes, is_external, code_blocks, enter_block, exit_block, defer_block, ` +
-		`children_function, parent_function, is_block, pred_block, succ_block, phis, has_defs, users, occulatation, ` +
-		`is_object, object_members, object_member_pairs, is_object_member, object_parent, object_key, object_owner_pairs, ` +
-		`masked_codes, is_masked, variable, program_compile_hash, type_id, point, pointer, extra_information, const_type, const_id ` +
-		`FROM ` + QuoteIdent(db, TableIrCodes) + ` `
-	q := columns + `WHERE code_id = ? AND program_name = ? AND deleted_at IS NULL LIMIT 1`
+	q := "SELECT " + nativeIrCodeColumnsFor(db) + " FROM " + QuoteIdent(db, TableIrCodes) + " WHERE code_id = ? AND program_name = ? AND deleted_at IS NULL LIMIT 1"
 	args := []any{id, progName}
 	started := time.Now()
 	ctx, cancel := nativeQueryContext(context.Background())
@@ -116,7 +107,7 @@ func nativeGetIrCodeItemByIdErr(db *gorm.DB, progName string, id int64) (*IrCode
 		&ir.IsObject, &ir.ObjectMembers, &ir.ObjectMemberPairs, &ir.IsObjectMember,
 		&ir.ObjectParent, &ir.ObjectKey, &ir.ObjectOwnerPairs,
 		&ir.MaskedCodes, &ir.IsMasked, &ir.Variable, &ir.ProgramCompileHash,
-		&ir.TypeID, &ir.Point, &ir.Pointer, &ir.ExtraInformation, &ir.ConstType, &ir.ConstID,
+		&ir.TypeID, &ir.Point, &ir.Pointer, &ir.ExtraInformation, &ir.ConstType, &ir.ConstID, &ir.StorageFlags,
 	)
 	if err != nil {
 		logNativeSQL(bound, time.Since(started), err)
@@ -130,6 +121,7 @@ func nativeGetIrCodeItemByIdErr(db *gorm.DB, progName string, id int64) (*IrCode
 	}
 	RecordDBRead(time.Since(started), false)
 	logNativeSQL(bound, time.Since(started), nil)
+	ir.expandStoredFields()
 	ir.CreatedAt = createdAt
 	ir.UpdatedAt = updatedAt
 	if deletedAt.Valid {
@@ -149,7 +141,7 @@ const nativeIrCodeColumns = `id, created_at, updated_at, deleted_at, code_id, pr
 	`side_effects, is_variadic, return_codes, is_external, code_blocks, enter_block, exit_block, defer_block, ` +
 	`children_function, parent_function, is_block, pred_block, succ_block, phis, has_defs, users, occulatation, ` +
 	`is_object, object_members, object_member_pairs, is_object_member, object_parent, object_key, object_owner_pairs, ` +
-	`masked_codes, is_masked, variable, program_compile_hash, type_id, point, pointer, extra_information, const_type, const_id`
+	`masked_codes, is_masked, variable, program_compile_hash, type_id, point, pointer, extra_information, const_type, const_id, COALESCE(storage_flags,0)`
 
 // nativeIrCodeColumnsFor renders the shared column list for db. "string" is
 // the only identifier that needs dialect-specific quoting: it is a keyword in
@@ -244,7 +236,7 @@ func nativeGetIrCodesByIds(db *gorm.DB, progName string, ids []int64) ([]*IrCode
 				&ir.IsObject, &ir.ObjectMembers, &ir.ObjectMemberPairs, &ir.IsObjectMember,
 				&ir.ObjectParent, &ir.ObjectKey, &ir.ObjectOwnerPairs,
 				&ir.MaskedCodes, &ir.IsMasked, &ir.Variable, &ir.ProgramCompileHash,
-				&ir.TypeID, &ir.Point, &ir.Pointer, &ir.ExtraInformation, &ir.ConstType, &ir.ConstID,
+				&ir.TypeID, &ir.Point, &ir.Pointer, &ir.ExtraInformation, &ir.ConstType, &ir.ConstID, &ir.StorageFlags,
 			); err != nil {
 				rows.Close()
 				cancel()
@@ -252,6 +244,7 @@ func nativeGetIrCodesByIds(db *gorm.DB, progName string, ids []int64) ([]*IrCode
 				logNativeSQL(q, time.Since(started), err)
 				return nil, err
 			}
+			ir.expandStoredFields()
 			ir.CreatedAt = createdAt
 			ir.UpdatedAt = updatedAt
 			if deletedAt.Valid {

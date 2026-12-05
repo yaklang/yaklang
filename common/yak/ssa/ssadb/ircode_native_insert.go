@@ -32,7 +32,7 @@ var irCodeInsertColumns = []string{
 	"object_parent", "object_key", "object_owner_pairs",
 	"masked_codes", "is_masked", "variable",
 	"program_compile_hash", "type_id", "point", "pointer",
-	"extra_information", "const_type", "const_id",
+	"extra_information", "const_type", "const_id", "storage_flags",
 }
 
 // nativeInsertIrCodes inserts new IR rows with one multi-row INSERT per chunk.
@@ -122,7 +122,7 @@ func writeNativeIrCodes(db *gorm.DB, items []*IrCode, batchSize int, sqlite, ups
 			// Match the GORM BeforeSave sanitization on all dialects.
 			sanitizeStructStringsForPG(item)
 			args = appendModelTimes(args, &item.Model, now, sqlite, upsert)
-			args = appendIrCodeInsertArgs(args, item)
+			args = appendIrCodeInsertArgs(args, item, sqlite)
 		}
 		rowCount := len(args) / width
 		if rowCount == 0 {
@@ -260,12 +260,16 @@ func scalarSQLiteIrCodeArg(value any) any {
 	return value
 }
 
-func appendIrCodeInsertArgs(args []interface{}, item *IrCode) []interface{} {
+func appendIrCodeInsertArgs(args []interface{}, item *IrCode, sqlite bool) []interface{} {
+	opName, short, extra, flags := item.OpcodeName, item.ShortVerboseName, item.ExtraInformation, int64(0)
+	if sqlite {
+		opName, short, extra, flags = item.storedFields()
+	}
 	args = append(args,
 		item.CodeID, item.ProgramName, item.Version,
 		item.SourceCodeStartOffset, item.SourceCodeEndOffset, item.SourceCodeHash,
-		item.Opcode, item.OpcodeName, item.OpcodeOperator,
-		item.Name, item.VerboseName, item.ShortVerboseName, item.String, item.ReadableName,
+		item.Opcode, opName, item.OpcodeOperator,
+		item.Name, item.VerboseName, short, item.String, item.ReadableName,
 		item.ReadableNameShort, item.CurrentBlock, item.CurrentFunction,
 		item.IsFunction, item.FormalArgs, item.FreeValues, item.MemberCallArgs,
 		item.SideEffects, item.IsVariadic, item.ReturnCodes, item.IsExternal,
@@ -277,7 +281,7 @@ func appendIrCodeInsertArgs(args []interface{}, item *IrCode) []interface{} {
 		item.ObjectParent, item.ObjectKey, item.ObjectOwnerPairs,
 		item.MaskedCodes, item.IsMasked, item.Variable,
 		item.ProgramCompileHash, item.TypeID, item.Point, item.Pointer,
-		item.ExtraInformation, item.ConstType, item.ConstID,
+		extra, item.ConstType, item.ConstID, flags,
 	)
 	return args
 }

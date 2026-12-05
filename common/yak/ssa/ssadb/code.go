@@ -109,6 +109,8 @@ type IrCode struct {
 	ExtraInformation string `json:"extra_information" gorm:"type:text"`
 
 	ConstType string `json:"const_type"`
+	// StorageFlags identifies derived fields in native SQLite rows. Zero denotes the legacy representation.
+	StorageFlags int64 `json:"-"`
 }
 
 func (*IrCode) TableName() string {

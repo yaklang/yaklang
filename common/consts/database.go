@@ -1,7 +1,9 @@
 package consts
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	stdlog "log"
 	"net/url"
@@ -102,12 +104,35 @@ func applySQLiteConnectionPragmas(conn *sqlite3.SQLiteConn, options databaseOpen
 		}
 	}
 	if options.sqliteWALAutocheckpointSet {
-		_, err := conn.Exec(fmt.Sprintf("PRAGMA wal_autocheckpoint = %d;", options.sqliteWALAutocheckpoint), nil)
+		// The SSA profile was sized in 4 KiB pages. Preserve its byte budget
+		// across pooled connections to databases with different page sizes.
+		rows, err := conn.Query("PRAGMA page_size", nil)
+		if err != nil {
+			return err
+		}
+		var value [1]driver.Value
+		err = rows.Next(value[:])
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		pageSize, ok := value[0].(int64)
+		if !ok || pageSize <= 0 {
+			return fmt.Errorf("unexpected SQLite page size %v", value[0])
+		}
+		_, err = conn.Exec(fmt.Sprintf("PRAGMA wal_autocheckpoint = %d;", checkpointPages(options.sqliteWALAutocheckpoint, int(pageSize))), nil)
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func checkpointPages(pages, pageSize int) int {
+	if pages <= 0 {
+		return pages
+	}
+	return max(1, int(int64(pages)*4096/int64(pageSize)))
 }
 
 func DeleteDatabaseFile(path string) error {
@@ -337,8 +362,30 @@ func configureAndOptimizeDBWithOptions(drive string, db *gorm.DB, options databa
 		}
 		db.Exec("PRAGMA synchronous = " + syncMode + ";")
 		// db.Exec("PRAGMA locking_mode = EXCLUSIVE;")
-		// set journal_mode for write speed
-		db.Exec("PRAGMA journal_mode = WAL;")
+		// SQLite fixes the page size when it initializes the WAL database.
+		// Both pragmas must reach the same physical connection.
+		ctx := context.Background()
+		if conn, err := db.DB().Conn(ctx); err == nil {
+			var pages int
+			if err := conn.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err == nil && pages == 0 {
+				if _, err := conn.ExecContext(ctx, "PRAGMA page_size = 16384"); err != nil {
+					log.Warnf("set initial SQLite page size: %v", err)
+				}
+			}
+			if _, err := conn.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+				log.Warnf("set SQLite journal mode: %v", err)
+			}
+			if options.sqliteWALAutocheckpointSet {
+				var pageSize int
+				if err := conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err == nil && pageSize > 0 {
+					_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA wal_autocheckpoint=%d", checkpointPages(options.sqliteWALAutocheckpoint, pageSize)))
+					if err != nil {
+						log.Warnf("set SQLite checkpoint interval: %v", err)
+					}
+				}
+			}
+			conn.Close()
+		}
 		db.Exec("PRAGMA temp_store = MEMORY;")
 		if options.sqliteCacheKiB > 0 {
 			db.Exec(fmt.Sprintf("PRAGMA cache_size = %d;", -options.sqliteCacheKiB))

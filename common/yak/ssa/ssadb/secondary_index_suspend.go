@@ -175,6 +175,24 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 		}
 	}
 	log.Infof("restored %d secondary IR indexes in %s", len(ddls), time.Since(started))
+	// Bound sampling on SQLite versions predating the automatic limit in
+	// PRAGMA optimize. Keep this advisory step on the DDL connection.
+	started = time.Now()
+	var previousLimit int
+	if err := conn.QueryRowContext(ctx, "PRAGMA analysis_limit").Scan(&previousLimit); err == nil {
+		if _, err := conn.ExecContext(ctx, "PRAGMA analysis_limit=400"); err == nil {
+			statsCtx, cancel := context.WithTimeout(ctx, 450*time.Millisecond)
+			_, err = conn.ExecContext(statsCtx, "PRAGMA optimize")
+			cancel()
+			if err != nil {
+				log.Warnf("optimize SQLite indexes: %v", err)
+			}
+			if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA analysis_limit=%d", previousLimit)); err != nil {
+				log.Warnf("restore SQLite analysis limit: %v", err)
+			}
+			log.Infof("SQLite index statistics in %s", time.Since(started))
+		}
+	}
 	invalidateConstLookupIndexHint()
 	return nil
 }

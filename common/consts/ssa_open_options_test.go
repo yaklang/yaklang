@@ -66,7 +66,7 @@ func TestSSADatabaseOpenOptions(t *testing.T) {
 		err = conn.QueryRowContext(ctx, "PRAGMA wal_autocheckpoint").Scan(&checkpoint)
 		conn.Close()
 		require.NoError(t, err)
-		require.Equal(t, 100000, checkpoint, "connection %d checkpoint", i)
+		require.Equal(t, 25000, checkpoint, "connection %d checkpoint", i)
 	}
 }
 

@@ -2,6 +2,9 @@ package ssadb
 
 import (
 	"context"
+	"database/sql"
+	"slices"
+	"strings"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
@@ -17,6 +20,10 @@ func readInstructionIDs(ctx context.Context, db *gorm.DB, column string) ([]int6
 	if err != nil {
 		return nil, err
 	}
+	return scanInstructionIDs(ctx, rows)
+}
+
+func scanInstructionIDs(ctx context.Context, rows *sql.Rows) ([]int64, error) {
 	defer rows.Close()
 	var ids []int64
 	var id int64
@@ -44,36 +51,6 @@ func YieldIrCode(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCo
 		return emptyIrCodeChan()
 	}
 	return yieldIrCodes(ctx, progName, ids)
-}
-
-func yieldFromIrIndex(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
-	db = db.Model(&IrIndex{}).Where(TableIrIndices+".program_name = ?", progName)
-	return yieldFromIrIndexWithFileFilter(db, ctx, progName, nil, FileFilterNone)
-}
-
-func yieldFromIrIndexWithFileFilter(db *gorm.DB, ctx context.Context, progName string, files []string, mode FileFilterMode) <-chan *IrCode {
-	ids, err := readInstructionIDs(ctx, db, "DISTINCT "+TableIrIndices+".value_id")
-	if err != nil {
-		reportQueryError(ctx, err)
-		log.Errorf("failed to get matched ids: %v", err)
-		return emptyIrCodeChan()
-	}
-	if len(ids) == 0 {
-		return emptyIrCodeChan()
-	}
-	rows := yieldIrCodes(ctx, progName, ids)
-	if mode == FileFilterNone {
-		return rows
-	}
-	return FilterIrCodeChan(ctx, rows, files, mode, progName)
-}
-
-func yieldFromIrIndexWithExcludeFiles(DB *gorm.DB, ctx context.Context, progName string, excludeFiles []string) <-chan *IrCode {
-	return yieldFromIrIndexWithFileFilter(DB, ctx, progName, excludeFiles, FileFilterExclude)
-}
-
-func yieldFromIrIndexWithIncludeFiles(DB *gorm.DB, ctx context.Context, progName string, includeFiles []string) <-chan *IrCode {
-	return yieldFromIrIndexWithFileFilter(DB, ctx, progName, includeFiles, FileFilterInclude)
 }
 
 func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrCode {
@@ -222,50 +199,105 @@ func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName str
 		return filterLoaded(yieldIrCodes(ctx, progName, ids))
 	}
 
-	query, hasCandidates := applyMatchCondition(db.Model(&IrIndex{}), progName, cache, matchMod, compareMode, value)
-	if !hasCandidates {
-		// The name pool has already proved the result empty. Do not acquire a
-		// database connection to execute SELECT ... WHERE 1 = 0 per rule.
+	names := cache.GetIDsByPattern(value, compareMode)
+	if len(names) == 0 {
 		return emptyIrCodeChan()
 	}
-
-	if len(includeFiles) > 0 {
-		return yieldFromIrIndexWithIncludeFiles(query, ctx, progName, includeFiles)
+	ids, err := lookupSymbolIDs(ctx, db, progName, matchMod, names)
+	if err != nil {
+		reportQueryError(ctx, err)
+		log.Errorf("failed to get matched ids: %v", err)
+		return emptyIrCodeChan()
 	}
-	if len(excludeFiles) > 0 {
-		return yieldFromIrIndexWithExcludeFiles(query, ctx, progName, excludeFiles)
-	}
-	return yieldFromIrIndex(query, ctx, progName)
+	return filterLoaded(yieldIrCodes(ctx, progName, ids))
 }
 
-func applyMatchCondition(db *gorm.DB, progName string, cache *NameCache, mod MatchMode, compareMode CompareMode, value string) (*gorm.DB, bool) {
-	matchName := mod&NameMatch != 0
-	matchField := mod&KeyMatch != 0
-	if !matchName && !matchField {
-		matchName = true
+func symbolFields(mod MatchMode) []string {
+	if mod&KeyMatch == 0 {
+		return []string{"variable_id", "class_id"}
 	}
+	if mod&NameMatch == 0 {
+		return []string{"field_id"}
+	}
+	return []string{"variable_id", "class_id", "field_id"}
+}
 
-	ids := cache.GetIDsByPattern(value, compareMode)
-	if len(ids) == 0 {
-		return db, false
+// Keep caller-supplied filters and transaction ownership. For scopes with
+// ordering, pagination or grouping, apply them once to the complete match.
+func lookupSymbolIDs(ctx context.Context, db *gorm.DB, program string, mod MatchMode, names []int64) ([]int64, error) {
+	fields := symbolFields(mod)
+	base := db.Model(&IrIndex{}).Where(TableIrIndices+".program_name = ?", program)
+	if base.Error != nil {
+		return nil, base.Error
 	}
-
-	fields := []string{}
-	if matchName {
-		fields = append(fields, "variable_id", "class_id")
-	}
-	if matchField {
-		fields = append(fields, "field_id")
-	}
-
-	if len(fields) > 0 {
-		uids := make([]uint64, len(ids))
-		for i, id := range ids {
-			uids[i] = uint64(id)
+	scope := base.NewScope(&IrIndex{})
+	scope.InstanceSet("skip_bindvar", true)
+	condition := strings.TrimSpace(scope.CombinedConditionSql())
+	upper := strings.ToUpper(condition)
+	for _, clause := range []string{" ORDER BY ", " LIMIT ", " OFFSET ", " GROUP BY ", " HAVING ", " JOIN "} {
+		if strings.Contains(" "+upper+" ", clause) {
+			predicates := make([]string, 0, len(fields))
+			var args []any
+			for _, field := range fields {
+				predicates = append(predicates, field+" IN (?)")
+				args = append(args, names)
+			}
+			return readInstructionIDs(ctx, base.Where(strings.Join(predicates, " OR "), args...), "DISTINCT "+TableIrIndices+".value_id")
 		}
-		return bizhelper.ExactQueryMultipleUInt64ArrayOr(db, fields, uids), true
 	}
-	return db, true
+	// Each UNION arm binds its own list. Keep individual IN lists below
+	// backend limits and collapse duplicates across chunks.
+	var result []int64
+	const chunkSize = 256
+	for start := 0; start < len(names); start += chunkSize {
+		chunk := names[start:min(start+chunkSize, len(names))]
+		query, args := symbolLookupSQL(scope.QuotedTableName(), condition, scope.SQLVars, fields, chunk)
+		rows, err := nativeQueryContextDB(db, ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := scanInstructionIDs(ctx, rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, ids...)
+	}
+	if len(names) > chunkSize {
+		slices.Sort(result)
+		result = slices.Compact(result)
+	}
+	return result, nil
+}
+
+func symbolLookupSQL(table, condition string, scopeArgs []any, fields []string, names []int64) (string, []any) {
+	placeholders := strings.Repeat("?,", len(names)-1) + "?"
+	// ID zero represents the empty name. A regex can match it, including
+	// explicit zero foreign keys in legacy rows. Never discard those rows.
+	hasZero := slices.Contains(names, int64(0))
+	selectID := "SELECT value_id FROM "
+	if len(fields) == 1 {
+		selectID = "SELECT DISTINCT value_id FROM "
+		if len(names) > 1 {
+			// Across several field IDs the program/value index can supply
+			// DISTINCT order only by visiting every row in the program.
+			// Unary plus preserves the ID but prevents that ordering shortcut.
+			selectID = "SELECT DISTINCT +value_id FROM "
+		}
+	}
+	branches := make([]string, 0, len(fields))
+	var args []any
+	for _, column := range fields {
+		q := selectID + table + " " + condition + " AND "
+		if !hasZero {
+			q += column + " IS NOT NULL AND " + column + " <> 0 AND "
+		}
+		branches = append(branches, q+column+" IN ("+placeholders+")")
+		args = append(args, scopeArgs...)
+		for _, name := range names {
+			args = append(args, name)
+		}
+	}
+	return strings.Join(branches, " UNION "), args
 }
 
 func SearchIrCodeByOpcodes(db *gorm.DB, ctx context.Context, progName string, opcodes ...int) <-chan *IrCode {

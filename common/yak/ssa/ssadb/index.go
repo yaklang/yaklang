@@ -31,6 +31,27 @@ type IrIndex struct {
 	VersionID int64 `json:"version_id"`
 }
 
+// Exclude soft-deleted entries as well as absent names so a normal symbol
+// lookup can answer the entire query from a single index leaf.
+func irSearchIndexes() []IndexSpec {
+	specs := []IndexSpec{
+		{Name: "idx_ir_indices_scope_version", Table: TableIrIndices, Columns: []string{"program_name", "scope_name", "variable_id", "version_id"}, Where: "scope_name <> ''"},
+		{Name: "idx_ir_sources_folder_file", Table: TableIrSources, Columns: []string{"folder_path", "file_name"}},
+	}
+	for _, entry := range []struct{ name, column string }{
+		{"idx_ir_indices_program_var_val", "variable_id"},
+		{"idx_ir_indices_program_class_val", "class_id"},
+		{"idx_ir_indices_program_field_val", "field_id"},
+	} {
+		specs = append(specs, IndexSpec{Name: entry.name, Table: TableIrIndices,
+			// SQLite still reads deleted_at to check visibility on versions that
+			// do not substitute partial-index predicates during code generation.
+			Columns: []string{"program_name", entry.column, "value_id", "deleted_at"},
+			Where:   entry.column + " IS NOT NULL AND " + entry.column + " <> 0 AND deleted_at IS NULL"})
+	}
+	return specs
+}
+
 func (i *IrIndex) TableName() string {
 	return TableIrIndices
 }
@@ -72,6 +93,19 @@ type IrVariable struct {
 	VersionID    int64
 }
 
+func scopeLookupSQL(partial bool) string {
+	var outer, inner string
+	if partial {
+		outer = " AND scope_name <> ''"
+		inner = " AND sub.scope_name <> ''"
+	}
+	return `SELECT variable_id, value_id, version_id FROM ` + TableIrIndices + ` WHERE program_name = ? AND scope_name = ?` + outer + ` AND deleted_at IS NULL AND version_id = (
+	SELECT max(sub.version_id) FROM ` + TableIrIndices + ` AS sub
+	WHERE sub.variable_id = ` + TableIrIndices + `.variable_id
+	  AND sub.scope_name = ` + TableIrIndices + `.scope_name
+	  AND sub.program_name = ` + TableIrIndices + `.program_name` + inner + ")"
+}
+
 func GetScope(programName, scopeName string, cache *NameCache) ([]IrVariable, error) {
 	db := GetDB()
 	if db == nil {
@@ -89,15 +123,7 @@ func GetScope(programName, scopeName string, cache *NameCache) ([]IrVariable, er
 	}
 	var results []result
 
-	err := db.Model(&IrIndex{}).
-		Select("variable_id, value_id, version_id").
-		Where("program_name = ? AND scope_name = ? AND deleted_at IS NULL", programName, scopeName).
-		Where(`version_id = (
-			SELECT max(sub.version_id) FROM ` + TableIrIndices + ` AS sub
-			WHERE sub.variable_id = ` + TableIrIndices + `.variable_id
-			  AND sub.scope_name = ` + TableIrIndices + `.scope_name
-			  AND sub.program_name = ` + TableIrIndices + `.program_name
-		)`).Scan(&results).Error
+	err := db.Raw(scopeLookupSQL(supportsPartialIndex(dialectOf(db))), programName, scopeName).Scan(&results).Error
 
 	if err != nil {
 		return nil, err
