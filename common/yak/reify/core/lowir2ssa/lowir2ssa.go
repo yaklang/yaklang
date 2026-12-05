@@ -14,6 +14,7 @@ import (
 	"math"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -198,6 +199,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		memoryValid:     make(map[string]bool),
 		memoryKind:      make(map[string]memorySlotKind),
 		frameValues:     make(map[ssa.Value]bool),
+		stackArgParams:  make(map[int64]ssa.Value),
 		spDerived:       make(map[ssa.Value]bool),
 		frameDerived:    make(map[ssa.Value]bool),
 		diagnostics:     make([]core.Diagnostic, 0),
@@ -329,6 +331,13 @@ type converter struct {
 	memoryCurrent map[string]ssa.Value
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
+	// frameParam is the entry stack pointer. A positive frame offset is a
+	// cdecl argument; the load becomes a parameter of the recovered function.
+	frameParam ssa.Value
+	// stackArgParams maps a positive frame offset to its argument parameter.
+	stackArgParams map[int64]ssa.Value
+	// stackParamStart is the first parameter created for a stack argument.
+	stackParamStart int
 	// frameValues marks the values read from a frame register, which a prologue
 	// saves but never passes as an argument.
 	frameValues map[ssa.Value]bool
@@ -426,6 +435,7 @@ func (c *converter) convertFunction(function core.Function) error {
 		c.convertedBlocks[block.ID] = true
 	}
 	c.fillMergePhis()
+	c.sortStackParams()
 	ssaFunction.Finish()
 	if c.machine != nil {
 		pointer := c.pointer
@@ -482,6 +492,9 @@ func (c *converter) resetFunctionState() {
 	c.memoryCurrent = resetMap(c.memoryCurrent)
 	c.stackStores = c.stackStores[:0]
 	c.frameValues = resetMap(c.frameValues)
+	c.stackArgParams = resetMap(c.stackArgParams)
+	c.frameParam = nil
+	c.stackParamStart = 0
 	c.spDerived = resetMap(c.spDerived)
 	c.frameDerived = resetMap(c.frameDerived)
 	c.anchor = nil
@@ -606,6 +619,9 @@ func (c *converter) bindParameters() {
 		}
 		parameter.SetType(c.typeFor(integerType(64)))
 		c.assignRegister(name, parameter)
+		if parameterName == "frame" {
+			c.frameParam = parameter
+		}
 	}
 	// A function may know its own address at entry. Binding it lets a PowerPC
 	// callee compute its TOC pointer, which is what turns a TOC-relative access
@@ -633,6 +649,7 @@ func (c *converter) bindParameters() {
 		ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
 		c.assignRegister(name, parameter)
 	}
+	c.stackParamStart = len(c.function.Params)
 }
 
 // entryRegisters lists the frame registers that start with ABI-defined values.
@@ -1835,6 +1852,14 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		return
 	}
 	c.recordAddressPlace(instruction.Operands[0])
+	// A cdecl argument lives at a positive frame offset. Reading it is reading
+	// the parameter, not the caller's stack memory.
+	if index, ok := c.stackArgumentIndex(instruction.Operands[0]); ok {
+		parameter := c.stackArgumentParam(index)
+		c.setResult(instruction, parameter)
+		c.recordLoad(instruction, parameter)
+		return
+	}
 	// A load from a table of addresses is the address it holds. The target stores
 	// its globals that way, so resolving the table entry is what turns a symbolic
 	// chain into a nameable object.
@@ -1897,6 +1922,108 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	read := c.emitMemoryRead(instruction, address, frameSpill)
 	c.setResult(instruction, read)
 	c.recordLoad(instruction, read)
+}
+
+// stackArgumentIndex reports the cdecl argument slot a frame-relative address
+// names. The return address occupies offset 0, so arguments start at one
+// pointer width.
+func (c *converter) stackArgumentIndex(address core.Operand) (int64, bool) {
+	if !c.facts.Registers.StackArguments || c.frameParam == nil || c.pointer < 4 {
+		// 16-bit cdecl has no fixed argument width, so a positive offset does
+		// not name an argument slot.
+		return 0, false
+	}
+	value := c.operandValue(address)
+	offset, ok := c.frameOffsetValue(value, 0)
+	if !ok || offset < c.pointer || c.pointer <= 0 {
+		return 0, false
+	}
+	if (offset-c.pointer)%c.pointer != 0 {
+		return 0, false
+	}
+	return (offset - c.pointer) / c.pointer, true
+}
+
+// frameOffsetValue resolves an SSA value to a byte offset from the entry stack
+// pointer. Casts and copies are transparent; a constant add or subtract shifts
+// the offset.
+func (c *converter) frameOffsetValue(value ssa.Value, depth int) (int64, bool) {
+	if value == nil || depth > 12 {
+		return 0, false
+	}
+	if c.frameParam != nil && value.GetId() == c.frameParam.GetId() {
+		return 0, true
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		inner, _ := c.function.GetValueById(cast.Value)
+		return c.frameOffsetValue(inner, depth+1)
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		left, _ := c.function.GetValueById(binop.X)
+		right, _ := c.function.GetValueById(binop.Y)
+		if base, ok := c.frameOffsetValue(left, depth+1); ok {
+			if delta, ok := constIntegerValue(right); ok {
+				if binop.Op == ssa.OpSub {
+					delta = -delta
+				}
+				if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
+					return base + delta, true
+				}
+			}
+		}
+		if binop.Op == ssa.OpAdd {
+			if base, ok := c.frameOffsetValue(right, depth+1); ok {
+				if delta, ok := constIntegerValue(left); ok {
+					return base + delta, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+func constIntegerValue(value ssa.Value) (int64, bool) {
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return 0, false
+	}
+	return constInteger(constant)
+}
+
+// stackArgumentParam creates the parameter for one cdecl argument slot. The
+// caller of a later stack argument still names the earlier ones, so the
+// parameters are sorted by slot before the function is finished.
+func (c *converter) stackArgumentParam(index int64) ssa.Value {
+	if parameter, ok := c.stackArgParams[index]; ok {
+		return parameter
+	}
+	current := c.builder.CurrentBlock
+	c.builder.CurrentBlock = c.entry
+	parameter := ssa.NewParam(fmt.Sprintf("arg%d", index), false, c.builder)
+	c.builder.CurrentBlock = current
+	if parameter == nil {
+		return nil
+	}
+	parameter.FormalParameterIndex = int(index)
+	c.function.Params = append(c.function.Params, parameter.GetId())
+	ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
+	c.stackArgParams[index] = parameter
+	return parameter
+}
+
+func (c *converter) sortStackParams() {
+	if c.stackParamStart <= 0 || c.stackParamStart >= len(c.function.Params) {
+		return
+	}
+	params := c.function.Params[c.stackParamStart:]
+	sort.SliceStable(params, func(i, j int) bool {
+		left, _ := c.function.GetValueById(params[i])
+		right, _ := c.function.GetValueById(params[j])
+		if left == nil || right == nil {
+			return false
+		}
+		return left.(*ssa.Parameter).FormalParameterIndex < right.(*ssa.Parameter).FormalParameterIndex
+	})
 }
 
 func (c *converter) emitStore(instruction core.Instruction) {
