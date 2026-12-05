@@ -79,6 +79,25 @@ alert $hit`,
 	require.Equal(t, baseline, actual, "risks, source paths, ranges and fragments must remain identical")
 }
 
+func TestSourceSearchEligibilityUsesActualExtensions(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		exts map[string]struct{}
+		want bool
+	}{
+		{`${*.cshtml}.pattern_regex(/form/)`, map[string]struct{}{".ts": {}}, false},
+		{`${*.cshtml}.pattern_regex(/form/)`, map[string]struct{}{".ts": {}, ".cshtml": {}}, true},
+		{`${*.xml}.pattern_regex(/mapper/)`, map[string]struct{}{".java": {}, ".xml": {}}, true},
+		{`${*}.pattern_regex(/secret/)`, map[string]struct{}{".java": {}}, true},
+		{`${*.cshtml}.pattern_regex(/form/) as $a
+${*.ts}.pattern_regex(/secret/) as $b`, map[string]struct{}{".ts": {}}, true},
+	} {
+		frame, err := sfvm.CompileRule("desc(mode: source, language: general)\n" + tc.body)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, hasSourceSearch(frame, tc.exts), tc.body)
+	}
+}
+
 func TestStartScan_SourceRuntimeBatchedBranches(t *testing.T) {
 	var count int
 	err := StartScan(context.Background(),

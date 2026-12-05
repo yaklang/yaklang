@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
+	"sync"
+	"time"
 
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/utils/yakunquote"
@@ -42,8 +45,23 @@ func (v *Value) MergeProvenanceFrom(source sfvm.ValueOperator) {
 		return
 	}
 
-	for _, pred := range other.Predecessors {
-		v.Predecessors = utils.AppendSliceItemWhenNotExists(v.Predecessors, pred)
+	if len(other.Predecessors) > 0 && v != other {
+		if len(v.Predecessors)+len(other.Predecessors) < 32 {
+			for _, pred := range other.Predecessors {
+				v.Predecessors = utils.AppendSliceItemWhenNotExists(v.Predecessors, pred)
+			}
+		} else {
+			seen := make(map[*PredecessorValue]struct{}, len(v.Predecessors))
+			for _, pred := range v.Predecessors {
+				seen[pred] = struct{}{}
+			}
+			for _, pred := range other.Predecessors {
+				if _, exists := seen[pred]; !exists {
+					v.Predecessors = append(v.Predecessors, pred)
+					seen[pred] = struct{}{}
+				}
+			}
+		}
 	}
 	if other.EffectOn != nil {
 		other.EffectOn.ForEach(func(_ int64, effect *Value) bool {
@@ -145,16 +163,20 @@ func (v *Value) ExactMatch(ctx context.Context, mod ssadb.MatchMode, want string
 }
 
 func (v *Value) GlobMatch(ctx context.Context, mod ssadb.MatchMode, g string) (bool, sfvm.Values, error) {
-	value := _SearchValue(v, mod, func(s string) bool {
-		return glob.MustCompile(g).Match(s)
-	}, sfvm.WithAnalysisContext_Label("search-glob:"+g))
+	matcher, err := glob.Compile(g)
+	if err != nil {
+		return false, nil, err
+	}
+	value := _SearchValue(v, mod, matcher.Match, sfvm.WithAnalysisContext_Label("search-glob:"+g))
 	return len(value) > 0, ToSFVMValues(value), nil
 }
 
 func (v *Value) RegexpMatch(ctx context.Context, mod ssadb.MatchMode, re string) (bool, sfvm.Values, error) {
-	value := _SearchValue(v, mod, func(s string) bool {
-		return regexp.MustCompile(re).MatchString(s)
-	}, sfvm.WithAnalysisContext_Label("search-regexp:"+re))
+	matcher, err := regexp.Compile(re)
+	if err != nil {
+		return false, nil, err
+	}
+	value := _SearchValue(v, mod, matcher.MatchString, sfvm.WithAnalysisContext_Label("search-regexp:"+re))
 	return len(value) > 0, ToSFVMValues(value), nil
 }
 
@@ -165,7 +187,26 @@ func (v *Value) CompareString(items *sfvm.StringComparator) (sfvm.Values, []bool
 
 	names := getValueNames(v)
 	names = append(names, yakunquote.TryUnquote(v.String()))
+	// The VM shares a comparator across all candidate values. Its regex
+	// condition otherwise recompiles the same pattern for every instruction.
+	if len(items.Conditions) == 1 && items.Conditions[0] != nil &&
+		items.Conditions[0].FilterMode == sfvm.RegexpConditionFilter &&
+		(items.MatchMode == sfvm.MatchHave || items.MatchMode == sfvm.MatchHaveAny) {
+		re := valueRegexp(items.Conditions[0].Pattern)
+		return sfvm.ValuesOf(v), []bool{re != nil && slices.ContainsFunc(names, re.MatchString)}
+	}
 	return sfvm.ValuesOf(v), []bool{items.Matches(names...)}
+}
+
+var valueRegexps = utils.NewCacheEx[*regexp.Regexp](utils.WithCacheCapacity(256))
+
+func valueRegexp(pattern string) *regexp.Regexp {
+	if re, ok := valueRegexps.Get(pattern); ok {
+		return re
+	}
+	re, _ := regexp.Compile(pattern)
+	valueRegexps.Set(pattern, re)
+	return re
 }
 
 func (v *Value) CompareConst(comparator *sfvm.ConstComparator) bool {
@@ -292,6 +333,39 @@ func (v *Value) ListIndex(i int) (sfvm.ValueOperator, error) {
 	return nil, utils.Errorf("ssa.Value %v cannot call by slice, like v[%v]", v.String(), i)
 }
 
+type predecessorKey struct {
+	id   int64
+	info sfvm.AnalysisContext
+}
+
+type predecessorIndex struct {
+	mu        sync.Mutex
+	head      *PredecessorValue
+	length    int
+	positions map[predecessorKey]int
+}
+
+// Scans typically revisit a handful of high fan-in nodes. Bound both the
+// number of indexed nodes and the number of positions per node. Expiration
+// releases the graphs even when no subsequent rule touches the cache.
+const predecessorIndexLimit = 65536
+
+var predecessorIndexes = utils.NewCacheExWithKey[*Value, *predecessorIndex](utils.WithCacheCapacity(16), utils.WithCacheTTL(2*time.Second))
+
+func (idx *predecessorIndex) syncEdges(edges []*PredecessorValue) {
+	if idx.positions == nil || idx.length > len(edges) || idx.head != edges[0] {
+		idx.positions = make(map[predecessorKey]int)
+		idx.head = edges[0]
+		idx.length = 0
+	}
+	for ; idx.length < min(len(edges), predecessorIndexLimit); idx.length++ {
+		p := edges[idx.length]
+		if p != nil && p.Node != nil {
+			idx.positions[predecessorKey{p.Node.GetId(), p.Info}] = idx.length
+		}
+	}
+}
+
 func (v *Value) AppendPredecessor(operator sfvm.ValueOperator, opts ...sfvm.AnalysisContextOption) error {
 	result, ok := operator.(*Value)
 	if !ok {
@@ -305,39 +379,28 @@ func (v *Value) AppendPredecessor(operator sfvm.ValueOperator, opts ...sfvm.Anal
 	for _, opt := range opts {
 		opt(&ctx)
 	}
-	// The dedup scan is O(len(Predecessors)) per append, so appending N distinct
-	// nodes to one value is O(N^2) ValueCompare calls. On a large project a single
-	// <typeName> const-value can collect thousands of distinct callers (each a
-	// distinct node, so the scan never finds a match — pure waste), which made
-	// heavy rules spend hours in one AppendPredecessor and hang the scan (see
-	// pprof: AppendPredecessor/ValueCompare dominated). Cap the scan: when a value
-	// already has many predecessors, skip the linear dedup and just append. Dups
-	// beyond the cap are redundant (not incorrect), and this bounds AppendPredecessor
-	// to O(predecessorDedupCap) instead of O(N).
-	const predecessorDedupCap = 256
-	if len(v.Predecessors) <= predecessorDedupCap {
-		for _, pred := range v.Predecessors {
-			if pred == nil || pred.Node == nil {
-				continue
-			}
-			if !ValueCompare(pred.Node, result) {
-				continue
-			}
-			// Info is now a value type (never nil). A predecessor with the default
-			// context {Step:-1, Label:""} matches a new default context.
-			if pred.Info.Label == ctx.Label && pred.Info.Step == ctx.Step {
-				return nil
-			}
+	matches := func(pred *PredecessorValue) bool {
+		return pred != nil && pred.Node != nil && pred.Info == ctx && ValueCompare(pred.Node, result)
+	}
+	edges := v.Predecessors
+	if len(edges) >= 32 && result != nil {
+		idx, _ := predecessorIndexes.GetOrLoad(v, func() (*predecessorIndex, error) { return &predecessorIndex{}, nil })
+		idx.mu.Lock()
+		defer idx.mu.Unlock()
+		idx.syncEdges(edges)
+		if pos, ok := idx.positions[predecessorKey{result.GetId(), ctx}]; ok && matches(edges[pos]) {
+			return nil
+		}
+		// Small lists historically also deduplicated pointer/reference aliases.
+		// On large lists scan only the overflow beyond the bounded exact index.
+		if len(edges) > 256 {
+			edges = edges[idx.length:]
 		}
 	}
-	// "Predecessors too many" used to fire a log.Warnf (fmt.Sprintf + IO) on EVERY
-	// append past 30 — for a <typeName> value with thousands of callers that was
-	// thousands of warnings, and the Warnf Sprintf was ~44% of AppendPredecessor's
-	// allocation (AppendPredecessor was ~12% of all allocs). Only log the transition
-	// into the "too many" regime (31) so a pathological value is reported once, not
-	// once per append.
-	if len(v.Predecessors) == 31 {
-		log.Warnf("Value %s Predecessors too many (>=31), further appends skip dedup", v.StringWithRange())
+	for _, pred := range edges {
+		if matches(pred) {
+			return nil
+		}
 	}
 	v.Predecessors = append(v.Predecessors, &PredecessorValue{Node: result, Info: ctx})
 	return nil

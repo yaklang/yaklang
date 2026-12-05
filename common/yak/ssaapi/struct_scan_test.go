@@ -525,6 +525,19 @@ func TestStructRulesForUnitFiltersByUnitLanguage(t *testing.T) {
 	require.Len(t, s.rulesForUnit(javaUnit, "", true), 4, "ignore-language keeps every rule")
 }
 
+func TestStructLanguageGroupsPreserveMixedUnits(t *testing.T) {
+	js := &schema.SyntaxFlowRule{Language: "js"}
+	cs := &schema.SyntaxFlowRule{Language: ssaconfig.CSHARP}
+	general := &schema.SyntaxFlowRule{Language: ssaconfig.General}
+	s := &structScanState{language: ssaconfig.TS, rules: []*schema.SyntaxFlowRule{js, general, cs}}
+	tsUnit := &ssa.CompileUnit{Language: ssaconfig.TS}
+	csUnit := &ssa.CompileUnit{Language: ssaconfig.CSHARP}
+	s.filterUnitLanguages([]*ssa.CompileUnit{tsUnit, csUnit}, false)
+	require.Equal(t, []*schema.SyntaxFlowRule{js, general}, s.rulesForUnit(tsUnit, "", false))
+	require.Equal(t, []*schema.SyntaxFlowRule{general, cs}, s.rulesForUnit(csUnit, "", false))
+	require.Len(t, s.rulesForUnit(tsUnit, "", true), 3)
+}
+
 // TestStructScanCountsReportsRisksNotResultObjects guards the stage metrics:
 // StructScanCounts must return the alert count, not len(results). One rule
 // execution always produces a result object, so an empty target used to report

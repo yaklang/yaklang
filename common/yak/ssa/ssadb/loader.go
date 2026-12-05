@@ -10,41 +10,62 @@ import (
 	"github.com/yaklang/yaklang/common/utils/glob"
 )
 
-func YieldIrCode(DB *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
-	var ids []int64
-	query := DB
-	if query == nil {
-		query = GetDB()
+// Read just the projected IDs. GORM's Pluck builds a reflected value and
+// grows a reflected slice for each row, including large opcode buckets.
+func readInstructionIDs(ctx context.Context, db *gorm.DB, column string) ([]int64, error) {
+	rows, err := db.Select(column).Rows()
+	if err != nil {
+		return nil, err
 	}
-	query = query.Model(&IrCode{}).Where(TableIrCodes+".program_name = ?", progName)
-	if err := query.Pluck(TableIrCodes+".code_id", &ids).Error; err != nil {
+	defer rows.Close()
+	var ids []int64
+	var id int64
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func YieldIrCode(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
+	if db == nil {
+		db = GetDB()
+	}
+	query := db.Model(&IrCode{}).Where(TableIrCodes+".program_name = ?", progName)
+	ids, err := readInstructionIDs(ctx, query, TableIrCodes+".code_id")
+	if err != nil {
+		reportQueryError(ctx, err)
 		log.Errorf("failed to get ids: %v", err)
 		return emptyIrCodeChan()
 	}
 	return yieldIrCodes(ctx, progName, ids)
 }
 
-func yieldFromIrIndex(DB *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
-	var ids []int64
-	if err := DB.Model(&IrIndex{}).Where(TableIrIndices+".program_name = ?", progName).Pluck("DISTINCT "+TableIrIndices+".value_id", &ids).Error; err != nil {
-		log.Errorf("failed to get ids from index: %v", err)
-		return emptyIrCodeChan()
-	}
-	return yieldIrCodes(ctx, progName, ids)
+func yieldFromIrIndex(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
+	db = db.Model(&IrIndex{}).Where(TableIrIndices+".program_name = ?", progName)
+	return yieldFromIrIndexWithFileFilter(db, ctx, progName, nil, FileFilterNone)
 }
 
-// yieldFromIrIndexWithFileFilter plucks matched value_ids then filters by file path in memory.
-func yieldFromIrIndexWithFileFilter(DB *gorm.DB, ctx context.Context, progName string, files []string, mode FileFilterMode) <-chan *IrCode {
-	var matchedIds []int64
-	distinctIrIndicesValueID := "DISTINCT " + TableIrIndices + ".value_id"
-	if err := DB.Pluck(distinctIrIndicesValueID, &matchedIds).Error; err != nil {
+func yieldFromIrIndexWithFileFilter(db *gorm.DB, ctx context.Context, progName string, files []string, mode FileFilterMode) <-chan *IrCode {
+	ids, err := readInstructionIDs(ctx, db, "DISTINCT "+TableIrIndices+".value_id")
+	if err != nil {
+		reportQueryError(ctx, err)
 		log.Errorf("failed to get matched ids: %v", err)
 		return emptyIrCodeChan()
 	}
-	if len(matchedIds) == 0 {
+	if len(ids) == 0 {
 		return emptyIrCodeChan()
 	}
-	return FilterIrCodeChan(ctx, yieldIrCodes(ctx, progName, matchedIds), files, mode, progName)
+	rows := yieldIrCodes(ctx, progName, ids)
+	if mode == FileFilterNone {
+		return rows
+	}
+	return FilterIrCodeChan(ctx, rows, files, mode, progName)
 }
 
 func yieldFromIrIndexWithExcludeFiles(DB *gorm.DB, ctx context.Context, progName string, excludeFiles []string) <-chan *IrCode {
@@ -62,14 +83,31 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 		_ = diagnostics.TrackLow("ssadb.yieldIrCodes", func() error {
 			idsToLoad := make([]int64, 0, len(ids))
 			cache := GetIrCodeCache(progName)
+			var cached []*IrCode
 			for _, id := range ids {
 				if ir, ok := cache.Get(id); ok {
-					outC.SafeFeed(ir)
+					cached = append(cached, ir)
 				} else {
 					idsToLoad = append(idsToLoad, id)
 				}
 			}
-			if len(idsToLoad) == 0 {
+			feed := func(rows []*IrCode) {
+				for len(rows) > 0 && ctx.Err() == nil {
+					n := min(len(rows), 256)
+					batch := rows[:n]
+					if len(ids) >= 16 {
+						preloadYieldRelations(progName, batch)
+					}
+					for _, ir := range batch {
+						if ir != nil {
+							outC.SafeFeed(ir)
+						}
+					}
+					rows = rows[n:]
+				}
+			}
+			feed(cached)
+			if len(idsToLoad) == 0 || ctx.Err() != nil {
 				return nil
 			}
 
@@ -84,29 +122,50 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 				ch := bizhelper.FastPagination[*IrCode](ctx, db, nil,
 					bizhelper.WithFastPaginator_IDs(idsToLoad), bizhelper.WithFastPaginator_IndexField("code_id"),
 				)
-				var fallback []*IrCode
+				irs = nil
 				for ir := range ch {
-					cache.Set(ir.CodeID, ir)
-					fallback = append(fallback, ir)
+					irs = append(irs, ir)
 				}
-				warmIrConstValues(GetDB(), progName, fallback)
-				for _, ir := range fallback {
-					outC.SafeFeed(ir)
-				}
-				return nil
+				warmIrConstValues(GetDB(), progName, irs)
 			}
 			for _, ir := range irs {
 				if ir == nil {
 					continue
 				}
 				cache.Set(ir.CodeID, ir)
-				outC.SafeFeed(ir)
 			}
+			feed(irs)
 			return nil
 		})
 	}()
 
 	return outC.OutputChannel()
+}
+
+// Warm one hop before publishing the roots. Lazy instruction decoding can
+// then resolve keys, members and owners from the same raw-row cache.
+func preloadYieldRelations(program string, roots []*IrCode) {
+	var related, offsets []int64
+	addPair := func(a, b int64) {
+		related = append(related, a, b)
+	}
+	for _, ir := range roots {
+		if ir == nil {
+			continue
+		}
+		if len(ir.Variable) > 0 {
+			offsets = append(offsets, ir.CodeID)
+		}
+		ir.ObjectMemberPairs.ForEach(addPair)
+		ir.ObjectMembers.ForEach(addPair)
+		ir.ObjectOwnerPairs.ForEach(addPair)
+		if ir.ObjectParent > 0 || ir.ObjectKey > 0 {
+			addPair(ir.ObjectParent, ir.ObjectKey)
+		}
+	}
+	db := GetDB()
+	PreloadIrCodesByIdsFast(db, program, related)
+	_ = PreloadOffsetsByValueIDsForRead(db, program, append(offsets, related...))
 }
 
 func SearchVariable(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string) <-chan *IrCode {

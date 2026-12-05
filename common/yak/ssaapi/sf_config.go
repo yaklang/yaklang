@@ -1,6 +1,7 @@
 package ssaapi
 
 import (
+	"context"
 	"os"
 	"regexp"
 	"strconv"
@@ -10,7 +11,17 @@ import (
 
 	sf "github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+type pureUntilContextKey struct{}
+
+// WithScanUntilPredicates enables direct predicate evaluation for scan
+// queries that have no per-binding capture callbacks. Interactive queries
+// can observe even the anonymous result of an until subquery.
+func WithScanUntilPredicates(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pureUntilContextKey{}, true)
+}
 
 // dataflowFilterShapes lists the sub-rule texts fastPathMatch can evaluate
 // directly from a symbol id set, in the order resolveFastPath checks them. Any
@@ -94,7 +105,8 @@ type checkItem struct {
 	// frame is nil for a simple include/exclude that fastPathMatch can always
 	// evaluate from symbol ids. Such an item never runs the sub-query/clearup
 	// path, so check() treats a nil frame as "no fallback available".
-	frame *sf.SFFrame
+	frame          *sf.SFFrame
+	untilPredicate func(*Value) bool
 	// fastKind/fastIDs pin the filter shape and the symbol id set on first use.
 	// fastPathMatch then runs a switch plus one set lookup instead of
 	// re-parsing the rule text and re-resolving the symbol on every path.
@@ -229,6 +241,10 @@ func (c *sfCheck) AppendItems(items ...*sf.RecursiveConfigItem) {
 				}
 				continue
 			}
+			if ctx := c.config.GetContext(); item.Key == sf.RecursiveConfig_Until && ctx != nil && ctx.Value(pureUntilContextKey{}) == true &&
+				!c.config.StrictMatch && len(c.config.RuntimeOptions) == 0 {
+				ci.untilPredicate = compileUntilPredicate(ci.frame)
+			}
 		}
 		switch item.Key {
 		case sf.RecursiveConfig_Include, sf.RecursiveConfig_Exclude:
@@ -248,6 +264,50 @@ func (c *sfCheck) AppendItems(items ...*sf.RecursiveConfigItem) {
 			c.ensureOriginalSnapshot()
 		}
 	}
+}
+
+// Recognize the compiler's single filter statement. Captures, nested
+// operations and hooks require the VM's result and merge side effects.
+func compileUntilPredicate(frame *sf.SFFrame) func(*Value) bool {
+	codes := frame.Codes
+	shape := [...]sf.SFVMOpCode{sf.OpEnterStatement, sf.OpCheckStackTop,
+		sf.OpEnterStatement, sf.OpAnchorScopeStart, sf.OpCompareOpcode, sf.OpCondition,
+		sf.OpAnchorScopeEnd, sf.OpExitStatement, sf.OpPop, sf.OpExitStatement}
+	if len(codes) != len(shape) {
+		return nil
+	}
+	for i, op := range shape {
+		if i == 4 || (i == 8 && codes[i].OpCode == sf.OpUpdateRef && codes[i].UnaryStr == sf.RecursiveMagicVariable) {
+			continue
+		}
+		if codes[i].OpCode != op {
+			return nil
+		}
+	}
+	code := codes[4]
+	if len(code.Values) != 1 {
+		return nil
+	}
+	switch code.OpCode {
+	case sf.OpCompareOpcode:
+		opcode, ok := sf.ParseSSAOpcodeFromSyntaxFlowName(code.Values[0])
+		if ok {
+			return func(v *Value) bool { return v.getOpcode() == opcode }
+		}
+		if code.Values[0] == "add" || code.Values[0] == "+" {
+			return func(v *Value) bool { return v.GetBinaryOperator() == ssa.OpAdd }
+		}
+	case sf.OpCompareString:
+		if len(code.MultiOperator) == 1 && sf.ValidConditionFilter(code.MultiOperator[0]) == sf.ExactConditionFilter {
+			comparator := sf.NewStringComparator(sf.ValidStringMatchMode(code.UnaryInt), nil)
+			comparator.AddCondition(code.Values[0], sf.ExactConditionFilter)
+			return func(v *Value) bool {
+				_, mask := v.CompareString(comparator)
+				return mask[0]
+			}
+		}
+	}
+	return nil
 }
 
 // compiledFrame returns a compiled *sf.SFFrame for the given sub-rule text,
@@ -362,6 +422,17 @@ func (r *sfCheck) check(
 	var cacheKey string
 	var keyComputed bool
 	for _, it := range items {
+		if it.untilPredicate != nil && r.beforeMergeHook == nil && len(path) == 1 {
+			if r.config.GetContext().Err() != nil {
+				return
+			}
+			if v, ok := path[0].(*Value); ok && v != nil {
+				if !fn(it.Key, it.untilPredicate(v)) {
+					return
+				}
+				continue
+			}
+		}
 		if match, ok := r.fastPathMatch(it, path); ok {
 			if !fn(it.Key, match) {
 				return

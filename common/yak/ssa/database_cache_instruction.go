@@ -903,14 +903,23 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 	if s == nil || s.mode != ProgramCacheDBRead || s.program == nil || s.reader == nil || len(ids) == 0 {
 		return
 	}
-	ssadb.PreloadIrCodesByIdsFast(ssadb.GetDB(), s.program.Name, ids)
-	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
-	_ = ssadb.PreloadOffsetsByValueIDs(ssadb.GetDB(), applicationProgramName(s.program), ids)
-	cache := ssadb.GetIrCodeCache(s.program.Name)
+	var missing []int64
 	for _, id := range ids {
-		if id <= 0 {
-			continue
+		if id > 0 {
+			if _, ok := s.reader.GetResident(id); !ok {
+				missing = append(missing, id)
+			}
 		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	db := ssadb.GetDB()
+	ssadb.PreloadIrCodesByIdsFast(db, s.program.Name, missing)
+	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
+	_ = ssadb.PreloadOffsetsByValueIDsForRead(db, applicationProgramName(s.program), missing)
+	cache := ssadb.GetIrCodeCache(s.program.Name)
+	for _, id := range missing {
 		if _, ok := s.reader.GetResident(id); ok {
 			continue
 		}

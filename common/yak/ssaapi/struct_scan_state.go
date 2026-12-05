@@ -25,10 +25,11 @@ import (
 // structScanState holds compile-unit rule frames, budgets and timing. It is
 // compiler state, not a second scan runtime: findings go to the scan callback.
 type structScanState struct {
-	enableBuiltin bool
-	extraDirs     []string
-	extraRaw      []string
-	rules         []*schema.SyntaxFlowRule
+	enableBuiltin   bool
+	extraDirs       []string
+	extraRaw        []string
+	rules           []*schema.SyntaxFlowRule
+	rulesByLanguage map[ssaconfig.Language][]*schema.SyntaxFlowRule
 	// language is the compile language used to narrow rules before the scan
 	// starts; an empty value means the language is unknown.
 	language ssaconfig.Language
@@ -49,7 +50,7 @@ type structScanState struct {
 	saveReady  bool
 	saveToDB   bool
 	saves      sync.WaitGroup
-	ranHashes  []string
+	ranHashes  map[string]struct{}
 	ruleStats  map[string]*structRuleStat
 	skipped    bool
 	skipReason string
@@ -143,7 +144,13 @@ func (c *Config) prepareStructScan(plan *UnitPlan) error {
 		return err
 	}
 	s.language = c.structScanLanguage()
-	s.filterLanguage(s.language, c.GetScanIgnoreLanguage())
+	var units []*ssa.CompileUnit
+	if plan != nil {
+		for _, unit := range plan.Units {
+			units = append(units, unit)
+		}
+	}
+	s.filterUnitLanguages(units, c.GetScanIgnoreLanguage())
 	if len(s.rules) == 0 {
 		log.Warnf("[struct_scan] no struct rules loaded")
 	}
@@ -170,16 +177,29 @@ func (c *Config) structScanLanguage() ssaconfig.Language {
 // Match the normal scan manager's language selection. Unknown/mixed-language
 // programs retain all rules; source-mode filtering is handled separately.
 func (s *structScanState) filterLanguage(language ssaconfig.Language, ignore bool) {
+	s.rulesByLanguage = nil
 	if ignore || language == "" || language == ssaconfig.General {
 		return
 	}
 	rules := make([]*schema.SyntaxFlowRule, 0, len(s.rules))
 	for _, rule := range s.rules {
-		if rule != nil && (rule.Language == ssaconfig.General || ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language)) {
+		if rule != nil && (rule.Language == "" || rule.Language == ssaconfig.General || ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language)) {
 			rules = append(rules, rule)
 		}
 	}
 	s.rules = rules
+}
+
+// A secondary frontend can own units inside the primary project. Keep
+// their rules available until rulesForUnit selects the actual unit.
+func (s *structScanState) filterUnitLanguages(units []*ssa.CompileUnit, ignore bool) {
+	for _, unit := range units {
+		if unit != nil && unit.Language != "" && !ssaconfig.SameLanguage(unit.Language, s.language) {
+			s.rulesByLanguage = nil
+			return
+		}
+	}
+	s.filterLanguage(s.language, ignore)
 }
 
 // rulesForUnit narrows the scan's rules to the unit's language. A project
@@ -200,6 +220,12 @@ func (s *structScanState) rulesForUnit(unit *ssa.CompileUnit, programLanguage ss
 	if ignore || language == "" || language == ssaconfig.General {
 		return s.rules
 	}
+	language = ssaconfig.CanonicalLanguage(language)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rules, ok := s.rulesByLanguage[language]; ok {
+		return rules
+	}
 	rules := make([]*schema.SyntaxFlowRule, 0, len(s.rules))
 	for _, rule := range s.rules {
 		if rule == nil {
@@ -209,6 +235,10 @@ func (s *structScanState) rulesForUnit(unit *ssa.CompileUnit, programLanguage ss
 			rules = append(rules, rule)
 		}
 	}
+	if s.rulesByLanguage == nil {
+		s.rulesByLanguage = make(map[ssaconfig.Language][]*schema.SyntaxFlowRule)
+	}
+	s.rulesByLanguage[language] = rules
 	return rules
 }
 
@@ -358,6 +388,10 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 	if progAPI.config != nil && progAPI.config.ctx != nil {
 		compileCtx = progAPI.config.ctx
 	}
+	rules := s.rulesForUnit(unit, progAPI.GetLanguage(), progAPI.config.GetScanIgnoreLanguage())
+	if len(rules) == 0 {
+		return
+	}
 	target := NewStructQueryTarget(progAPI, unit, nil)
 	var found []*SyntaxFlowResult
 	defer func() {
@@ -373,7 +407,7 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		target.opcodeIndex = make(map[ssa.Opcode][]ssa.Instruction)
 		target.residentIndex = index
 	}
-	for _, rule := range s.rulesForUnit(unit, progAPI.GetLanguage(), progAPI.config.GetScanIgnoreLanguage()) {
+	for _, rule := range rules {
 		if rule == nil {
 			continue
 		}
@@ -429,7 +463,12 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 			log.Warnf("[struct_scan-rule] unit=%q program=%q rule=%q status=partial duration=%s duration_ms=%d risks=%d error=%q",
 				unit.Key, programName, rule.RuleName, ruleDuration, ruleDuration.Milliseconds(), riskCount, err.Error())
 		} else if res != nil {
-			s.ranHashes = append(s.ranHashes, ruleContentHash(rule))
+			s.mu.Lock()
+			if s.ranHashes == nil {
+				s.ranHashes = make(map[string]struct{})
+			}
+			s.ranHashes[ruleContentHash(rule)] = struct{}{}
+			s.mu.Unlock()
 			riskCount := int64(res.RiskCount())
 			s.noteRule(rule, programName, start, end, riskCount, nil)
 			alerts := len(res.GetAlertVariables())
@@ -552,13 +591,11 @@ func (p *Program) StructRulesAlreadyRan(rule *schema.SyntaxFlowRule) bool {
 	if p == nil || p.config == nil || p.config.structScan == nil || rule == nil {
 		return false
 	}
-	h := ruleContentHash(rule)
-	for _, ran := range p.config.structScan.ranHashes {
-		if ran == h {
-			return true
-		}
-	}
-	return false
+	s := p.config.structScan
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ran := s.ranHashes[ruleContentHash(rule)]
+	return ran
 }
 
 func (p *Program) StructScanErrors() []error {
@@ -721,12 +758,12 @@ func (p *Program) ScanProgramStruct(opts ...ssaconfig.Option) error {
 		return err
 	}
 	s.language = p.GetLanguage()
-	s.filterLanguage(s.language, cfg.GetScanIgnoreLanguage())
+	units := programStructUnits(p)
+	s.filterUnitLanguages(units, cfg.GetScanIgnoreLanguage())
 	if len(s.rules) == 0 {
 		log.Warnf("[struct_scan] no struct rules loaded for program %s", p.GetProgramName())
 		return nil
 	}
-	units := programStructUnits(p)
 	if len(units) == 0 {
 		log.Warnf("[struct_scan] program %s has no application/library unit", p.GetProgramName())
 		return nil
