@@ -191,7 +191,8 @@ type Config struct {
 	// DiscardIR releases LowIR function bodies right after SSA conversion so
 	// callers that only query SSA do not retain both IR layers simultaneously.
 	DiscardIR bool
-	// SkipText skips SSAIR/Source text rendering when callers only query Program.
+	// SkipText skips LowIR/SSAIR/source text rendering in Lift and LiftStream.
+	// --summary uses it when the caller only needs counts and diagnostics.
 	SkipText bool
 	// SkipSymbols opens an image without its symbol table. A caller that only
 	// reads sections and bytes does not pay for .symtab/.dynsym.
@@ -360,7 +361,8 @@ func WithDiscardIR() Option {
 	return func(config *Config) { config.DiscardIR = true }
 }
 
-// WithSkipText skips SSAIR and source text rendering in Lift.
+// WithSkipText skips LowIR, SSAIR and source text rendering. Counts and
+// diagnostics are still produced.
 func WithSkipText() Option {
 	return func(config *Config) { config.SkipText = true }
 }
