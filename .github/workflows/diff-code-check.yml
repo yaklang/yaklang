@@ -376,9 +376,36 @@ jobs:
           # automationDetails、sha256 ruleId，且 markdown 不渲染）。
           # Stream performance output instead of retaining it in a shell
           # variable. Preserve both scanner and log-writer failures.
+          EXCLUDE_FILES="**/vendor/**,vendor/**,**/third_party/**,**/*_generated.go,**/classes/**,**/target/**,**include/**,**caches/**,**cache/**,**tmp/**,**alipay/**,**includes/**,**temp/**,**zh_cn/**,**zh_en/**,**plugins/**,**PHPExcel/**,**/tests/**,**/test/**,*.pb.go,*_test.go,**vulinbox/**"
+          # Exclude ANTLR-generated parser/lexer Go files (analogous to *_generated.go / *.pb.go)
+          # so multi-megabyte generated state machines do not OOM the runner in --memory mode.
+          if [ -d fs-artifact ]; then
+            ANTLR_GEN=$(python3 - <<'PYANTLR'
+          from pathlib import Path
+          import re
+          root = Path("fs-artifact")
+          pats = []
+          for p in sorted(root.rglob("*.go")):
+              try:
+                  with p.open("r", encoding="utf-8", errors="ignore") as f:
+                      first = f.readline()
+              except OSError:
+                  continue
+              if re.match(r"^// Code generated .* by ANTLR .* DO NOT EDIT\.", first):
+                  rel = p.relative_to(root).as_posix()
+                  pats.append(rel)
+                  pats.append(f"**/{rel}")
+          print(",".join(pats))
+          PYANTLR
+            )
+            if [ -n "$ANTLR_GEN" ]; then
+              echo "Excluding ANTLR-generated files: $ANTLR_GEN"
+              EXCLUDE_FILES="${EXCLUDE_FILES},${ANTLR_GEN}"
+            fi
+          fi
           SCAN_LOG="$RUNNER_TEMP/diff-code-scan.log"
           set +e
-          yak code-scan -t ./fs.zip -l golang --rule-keyword golang --format sarif -o results --memory --file-perf-log --rule-perf-log --exclude-file **/vendor/**,vendor/**,**/third_party/**,**/*_generated.go,**/classes/**,**/target/**,**include/**,**caches/**,**cache/**,**tmp/**,**alipay/**,**includes/**,**temp/**,**zh_cn/**,**zh_en/**,**plugins/**,**PHPExcel/**,**/tests/**,**/test/**,*.pb.go,*_test.go,**vulinbox/** 2>&1 | tee "$SCAN_LOG"
+          yak code-scan -t ./fs.zip -l golang --rule-keyword golang --format sarif -o results --memory --file-perf-log --rule-perf-log --exclude-file "$EXCLUDE_FILES" 2>&1 | tee "$SCAN_LOG"
           SCAN_STATUSES=("${PIPESTATUS[@]}")
           set -e
           if [ "${SCAN_STATUSES[1]}" -ne 0 ]; then
