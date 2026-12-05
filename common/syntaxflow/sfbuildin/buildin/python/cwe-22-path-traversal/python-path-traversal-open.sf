@@ -37,27 +37,17 @@ REFERENCE
 	alert_min: 1
 )
 
-request.args.get() as $src;
-request.form.get() as $src;
-request.form.getlist() as $src;
-request.values.get() as $src;
-request.GET.get() as $src;
-request.POST.get() as $src;
-request.cookies.get() as $src;
-request.get_json() as $src;
-request.cookies.* as $src;
-
-open(*<slice(index=0)> as $arg);
-codecs.open(*<slice(index=0)> as $arg);
-pathlib.Path(*<slice(index=0)> as $arg);
-Path(*<slice(index=0)> as $arg);
-$arg?{<self> #{include: <<<CODE
-* & $src as $__next__
-CODE
-}->}?{!(<self> #{include: <<<CODE
-*?{opcode: call && (<self><getCallee>?{have: /(?i)(resolve|realpath|abspath)/})} as $__next__
-CODE
-}->)} as $hit
+<include('python-user-input')> as $source;
+open(*<slice(index=0)> as $arg) as $open;
+codecs.open(*<slice(index=0)> as $arg) as $open;
+io.open(*<slice(index=0)> as $arg) as $open;
+Path(*<slice(index=0)> as $path) as $constructor;
+pathlib.Path(*<slice(index=0)> as $path) as $constructor;
+$path as $arg;
+$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)(basename|secure_filename|resolve|realpath)$/}}`}->} as $tainted;
+$open?{<getActualParams><slice(index=0)> & $tainted} as $fileHit;
+$constructor?{<getActualParams><slice(index=0)> & $tainted} as $pathHit;
+$fileHit + $pathHit as $hit;
 
 alert $hit for {
 	level: "high",

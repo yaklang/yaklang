@@ -1,0 +1,57 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python request data used as XPath expression"
+	title_zh: "Python 请求数据进入 XPath 表达式"
+	type: vuln
+	level: "middle"
+	rule_id: "struct-python-xpath-query"
+	risk: "xpath-injection"
+	cwe: "CWE-643"
+	desc: <<<DESC
+### Risk
+An XML query interprets an untrusted string as an XPath expression.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Keep the XPath expression fixed and bind values as XPath variables where supported.
+SOLUTION
+)
+
+<include('python-user-input')> as $source;
+.xpath()<getCallee> as $xpath;
+$xpath?{<getObject> && !opcode: paramMember}(*<slice(index=1)> as $arg) as $methodCall;
+$xpath?{!(<getObject> && !opcode: paramMember)}(*<slice(index=0)> as $arg) as $bareCall;
+lxml.etree.XPath(*<slice(index=0)> as $arg) as $bareCall;
+etree.XPath(*<slice(index=0)> as $arg) as $bareCall;
+elementpath.select(*<slice(index=1)> as $arg) as $methodCall;
+$arg?{<self> #{include: `* & $source`}->} as $tainted;
+
+$methodCall?{<getActualParams><slice(index=1)> & $tainted} as $hit;
+$bareCall?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request data used as XPath expression",
+	title_zh: "Python 请求数据进入 XPath 表达式",
+	risk: "xpath-injection",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from lxml import etree
+from flask import request
+
+def find(root):
+    return root.xpath("//user[@id='" + request.args.get("id") + "']")
+POS
+	"safefile://Negative.py": <<<NEG
+from lxml import etree
+from flask import request
+
+def find(root):
+    return root.xpath("//user[@id=$id]", id=request.args.get("id"))
+NEG
+)

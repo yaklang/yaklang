@@ -88,64 +88,27 @@ SOLUTION
 	reference: <<<REFERENCE
 [CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')](https://cwe.mitre.org/data/definitions/78.html)
 REFERENCE
+	cwe: "CWE-78"
+	level: "middle"
 )
 
-// ======================== Rule Body ========================
-
-<include('java-servlet-param')> as $source;
 <include('java-spring-mvc-param')> as $source;
-check $source;
+<include('java-servlet-param')> as $source;
+Runtime.getRuntime().exec(*<slice(index=1)> as $arg) as $call;
+.exec?{<getObject><typeName>?{have: /(^|\.)Runtime$/}}(*<slice(index=1)> as $arg) as $call;
+<include('java-command-exec-sink')> as $processArg;
+$processArg as $arg;
+$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /^encodeForOS$/}}`}->} as $tainted;
+$call?{<getActualParams><slice(index=1)> & $tainted} as $runtimeHit;
+$tainted & $processArg as $processHit;
+$runtimeHit + $processHit as $hit;
 
-<include('java-runtime-exec-sink')> as $sink;
-<include('java-command-exec-sink')> as $sink;
-check $sink;
-
-$sink #{
-    until: "* & $source"
-}-> as $controlled_source_site 
-
-$controlled_source_site<dataflow(
-    exclude: "*?{(opcode: call) && !(* & $source)}"
-)> as $high_source_site 
-
-
-alert $high_source_site for {
-	title: "Java Command Injection Vulnerability Was Detected",
-	title_zh: "检测到Java命令注入漏洞",
+alert $hit for {
 	level: "middle",
-	message: "发现Java代码中存在命令注入漏洞，并且数据流中间没有进行任何过滤。",
-	risk: "command-injection",
-	name: "high_source_site",
-}
-
-
-$controlled_source_site - $high_source_site as $normal_source_side 
-
-alert $normal_source_side for {
-	message: "发现Java代码存在命令注入漏洞，数据流中存在过滤",
-	title: "Java Command Injection Vulnerability Was Detected",
-	title_zh: "检测到Java命令注入漏洞",
-	level: "middle",
-	name: "normal_source_side",
+	title: "Java request data reaches command execution",
+	title_zh: "Java 请求数据进入命令执行",
 	risk: "command-injection",
 }
-
-
-$controlled_source_site<getPredecessors()>  as $controlled_sink_site 
-$sink - $controlled_sink_site as $low_risk_sink 
-
-
-alert $low_risk_sink for {
-	title_zh: "检测Java Servlet和SpringMVC中的命令注入漏洞",
-	level: "low",
-	message: "发现Java代码中可能存在命令注入，但并没有发现参数可控。",
-	title: "Check Java Command Injection from Servlet and SpringMVC",
-	risk: "command-injection",
-	name: "low_risk_sink",
-}
-
-
-// ======================== Test Cases ========================
 
 desc(
 	language: java

@@ -1,0 +1,48 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python request data written to Flask session"
+	title_zh: "Python 请求数据写入 Flask 会话"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-flask-session-request"
+	risk: "access-control"
+	cwe: "CWE-501"
+	desc: <<<DESC
+### Risk
+A Flask session assignment copies untrusted request data into session state.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Validate client-supplied session values and derive authorization state on the server.
+SOLUTION
+)
+
+<include('python-user-input')> as $source;
+flask.session as $sessionValue;
+$sessionValue?{<self> #{include: `* & $source`}->} as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request data written to Flask session",
+	title_zh: "Python 请求数据写入 Flask 会话",
+	risk: "access-control",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+import flask
+
+def save():
+    flask.session["account"] = flask.request.form.get("account")
+POS
+	"safefile://Negative.py": <<<NEG
+import flask
+
+def save():
+    supplied = flask.request.form.get("account")
+    flask.session["account"] = "fixed"
+NEG
+)

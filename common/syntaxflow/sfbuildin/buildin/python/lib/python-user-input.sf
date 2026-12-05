@@ -18,32 +18,81 @@ REFERENCE
 	rule_id: "f1a2b3c4-d5e6-7890-abcd-ef1111111111"
 )
 
-request.args.get as $output
-request.form.get as $output
-request.get_json as $output
-request.values.get as $output
-request.cookies.get as $output
-request.headers.get as $output
-request.POST.get as $output
-request.GET.get as $output
-*.args.get as $output
-*.form.get as $output
-*.get_json as $output
-*.values.get as $output
-*.cookies.get as $output
-*.headers.get as $output
-*.POST.get as $output
-*.GET.get as $output
-input as $output
-sys.argv as $output
+// Match collection access on the Flask or Django request, including indexing.
+request./^(args|form|values|cookies|headers|GET|POST|FILES|query_params|query_string|data|json|body|stream)$/ as $output;
+flask.request./^(args|form|values|cookies|headers|query_string|data|json|stream)$/ as $output;
+request.get_json() as $output;
+request.get_data() as $output;
+flask.request.get_json() as $output;
+flask.request.get_data() as $output;
+request.args.get() as $output;
+request.args.getlist() as $output;
+request.args.get_all() as $output;
+request.args.keys() as $output;
+request.form.get() as $output;
+request.form.getlist() as $output;
+request.form.get_all() as $output;
+request.form.keys() as $output;
+request.values.get() as $output;
+request.values.getlist() as $output;
+request.values.get_all() as $output;
+request.values.keys() as $output;
+request.headers.get() as $output;
+request.headers.getlist() as $output;
+request.headers.get_all() as $output;
+request.headers.keys() as $output;
+request.cookies.get() as $output;
+request.cookies.getlist() as $output;
+request.cookies.get_all() as $output;
+request.cookies.keys() as $output;
+request.GET.get() as $output;
+request.GET.getlist() as $output;
+request.GET.get_all() as $output;
+request.GET.keys() as $output;
+request.POST.get() as $output;
+request.POST.getlist() as $output;
+request.POST.get_all() as $output;
+request.POST.keys() as $output;
+request.query_params.get() as $output;
+request.query_params.getlist() as $output;
+request.query_params.get_all() as $output;
+request.query_params.keys() as $output;
+flask.request.args.get() as $output;
+flask.request.args.getlist() as $output;
+flask.request.args.get_all() as $output;
+flask.request.args.keys() as $output;
+flask.request.form.get() as $output;
+flask.request.form.getlist() as $output;
+flask.request.form.get_all() as $output;
+flask.request.form.keys() as $output;
+flask.request.values.get() as $output;
+flask.request.values.getlist() as $output;
+flask.request.values.get_all() as $output;
+flask.request.values.keys() as $output;
+flask.request.headers.get() as $output;
+flask.request.headers.getlist() as $output;
+flask.request.headers.get_all() as $output;
+flask.request.headers.keys() as $output;
+flask.request.cookies.get() as $output;
+flask.request.cookies.getlist() as $output;
+flask.request.cookies.get_all() as $output;
+flask.request.cookies.keys() as $output;
+input() as $output;
+sys.argv as $output;
 
+request as $request;
+flask.request as $request;
+.request_wrapper()?{<getActualParams><slice(index=0)> & $request} as $wrapped;
+$wrapped.get_form_parameter() as $output;
+$wrapped.get_query_parameter() as $output;
+$wrapped.get_header_parameter() as $output;
+$wrapped.get_cookie_parameter() as $output;
 alert $output for {
 	title: "User input source",
 	title_zh: "用户输入点",
 	level: "info",
 	type: "audit",
 	risk: "input-validation",
-	message: "可能存在用户可控的输入来源。",
 	name: "output",
 }
 

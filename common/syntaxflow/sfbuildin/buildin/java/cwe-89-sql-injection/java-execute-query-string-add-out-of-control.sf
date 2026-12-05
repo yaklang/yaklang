@@ -102,7 +102,13 @@ $prepAdd + $prepAppendDirect as $prepIndirect
 
 $directly + $indirectly + $prepIndirect as $vuln
 
-alert $vuln for {
+<include('java-spring-mvc-param')> as $source;
+<include('java-servlet-param')> as $source;
+$vuln?{<self> #{include: `* & $source`}->} as $webFlow;
+$vuln - $webFlow as $audit;
+alert $audit for {
+	type: "audit",
+
 	level: "middle",
 	title: "Java SQL Injection Vulnerability Was Detected",
 	title_zh: "检测到Java SQL注入漏洞",

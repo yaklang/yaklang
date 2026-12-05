@@ -1,0 +1,71 @@
+desc(
+	mode: "ssa"
+	language: "java"
+	title: "Java MessageDigest uses a weak configured algorithm"
+	title_zh: "Java MessageDigest 使用配置中的弱摘要算法"
+	type: vuln
+	level: "middle"
+	rule_id: "ssa-java-message-digest-properties"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-328"
+	desc: <<<DESC
+### Risk
+A Java properties entry selects MD2, MD4, MD5, or SHA-1 for MessageDigest.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Configure a modern hash such as SHA-256 or SHA-512 for security-sensitive hashing.
+SOLUTION
+)
+
+${*.properties}.regexp(/(?im)^[A-Za-z0-9_.-]+[ \t]*[:=][ \t]*(?:MD[245]|SHA(?:-?1)?)[ \t]*\r?$/) as $weakProperty;
+$weakProperty<regexp("^[A-Za-z0-9_.-]+")> as $weakKey;
+
+// Only the restricted property identifier is substituted into the query.
+<fuzztag(<<<LOOKUP
+.getProperty()?{<getCallee><getObject><typeName>?{have: /(^|\.)Properties$/}}?{<getActualParams><slice(index=1)>?{opcode: const && have: /^\Q{{weakKey()}}\E$/}} as $weakConfiguration;
+LOOKUP
+)> as $keyQuery;
+$keyQuery<eval>;
+
+MessageDigest.getInstance(*<slice(index=1)> as $algorithm) as $factory;
+$algorithm?{<self> #{include: `* & $weakConfiguration`}->} as $weakAlgorithm;
+$factory?{<getActualParams><slice(index=1)> & $weakAlgorithm} as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Java MessageDigest uses a weak configured algorithm",
+	title_zh: "Java MessageDigest 使用配置中的弱摘要算法",
+	risk: "weak-cryptographic-algorithm",
+}
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://WeakHash.java": <<<POS
+import java.security.MessageDigest;
+import java.util.Properties;
+
+class WeakHash {
+    MessageDigest digest(Properties config) throws Exception {
+        return MessageDigest.getInstance(config.getProperty("digest.mode", "SHA-512"));
+    }
+}
+POS
+	"file://digest.properties": <<<CONFIG
+digest.mode=MD5
+CONFIG
+	"safefile://StrongHash.java": <<<NEG
+import java.security.MessageDigest;
+import java.util.Properties;
+
+class StrongHash {
+    MessageDigest digest(Properties config) throws Exception {
+        return MessageDigest.getInstance(config.getProperty("digest.mode", "SHA-512"));
+    }
+}
+NEG
+	"safefile://digest.properties": <<<CONFIG
+digest.mode=SHA-256
+CONFIG
+)

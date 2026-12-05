@@ -3,8 +3,8 @@ desc(
 	language: "general"
 	title: "源码匹配：检测到未使用 defusedxml"
 	title_zh: "源码匹配：检测到未使用 defusedxml"
-	type: vuln
-	level: "middle"
+	type: audit
+	level: "info"
 	rule_id: "source-insecure-api-use-defused-xml"
 	risk: "xxe"
 	desc: <<<DESC
@@ -38,7 +38,8 @@ NEG
 
 ${*.py}.pattern_regex(/(?:import\s+xml)/) as $hit
 alert $hit for {
-	level: "middle",
+	level: "info",
+	type: "audit",
 	title: "检测到未使用 defusedxml",
 	title_zh: "检测到未使用 defusedxml",
 	message: "检测到未使用 defusedxml",

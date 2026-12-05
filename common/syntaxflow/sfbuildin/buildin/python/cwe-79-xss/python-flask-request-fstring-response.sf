@@ -1,0 +1,84 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Flask response interpolates unescaped request data"
+	title_zh: "Flask 响应插入未转义的请求数据"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-flask-request-fstring-response"
+	risk: "xss"
+	cwe: "CWE-79"
+	desc: <<<DESC
+### Risk
+A Flask route interpolates a local request value into its response without HTML escaping. The rule follows direct bindings and simple aliases.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Render input through an autoescaping template or escape it before interpolation in a response.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<EXPRESSION
+(?mx)
+
+^(?<route>[ \t]*)@[^\r\n]+\.(?:route|get|post)\([^\r\n]+\r?\n
+\k<route>def[^\r\n]+\r?\n
+(?:\k<route>[ \t]+(?:[A-Za-z_]\w*[ \t]*=[ \t]*(?:["'][^\r\n]*["']|[\w.]+\.request_wrapper\((?:flask\.)?request\))
+   |import[ \t]+[\w.]+)[ \t]*\r?\n|[ \t]*\r?\n){0,8}
+(?<indent>\k<route>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+(?:\k<indent>(?!\k<raw>[ \t]*=|(?(alias)\k<alias>|\k<raw>)[ \t]*=)
+   [A-Za-z_]\w*[ \t]*=[ \t]*["'][^\r\n]*\r?\n)?
+\k<indent>\K
+(?:return[ \t]+|(?<response>[A-Za-z_]\w*)[ \t]*\+=[ \t]*\([ \t]*\r?\n\k<indent>[ \t]+)
+f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+(?(response)[^\r\n]*\r?\n\k<indent>\)[ \t]*\r?\n[ \t\r\n]*\k<indent>return[ \t]+\k<response>\b)
+EXPRESSION
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Flask response interpolates unescaped request data",
+	title_zh: "Flask 响应插入未转义的请求数据",
+	risk: "xss",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from flask import Flask, request
+app = Flask(__name__)
+@app.route("/greet")
+def greet():
+    name = request.form.get("name")
+    return f"Hello {name}"
+POS
+	"safefile://Negative.py": <<<NEG
+from flask import Flask, request
+from html import escape
+app = Flask(__name__)
+@app.route("/greet")
+def greet():
+    name = request.form.get("name")
+    return f"Hello {escape(name)}"
+NEG
+)

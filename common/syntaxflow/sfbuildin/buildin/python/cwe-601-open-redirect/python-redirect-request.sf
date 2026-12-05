@@ -20,24 +20,17 @@ DESC
 SOLUTION
 	alert_min: 1
 )
-request.* as $src
-request.args.get() as $src;
-request.form.get() as $src;
-request.form.getlist() as $src;
-request.values.get() as $src;
-request.GET.get() as $src;
-request.POST.get() as $src;
-request.cookies.get() as $src;
-request.get_json() as $src;
-request.cookies.* as $src;
 
-redirect(*<slice(index=0)> as $arg)
-flask.redirect(*<slice(index=0)> as $arg)
-$arg?{!have: /phi\(/}?{!have: /url_for/}?{!(<self><getUsers()>?{opcode: undefined && <name>?{have: /(?i)startswith/}})}?{<self> #{include: `* & $src`}->} as $hit
+<include('python-user-input')> as $source;
+redirect(*<slice(index=0)> as $arg) as $call;
+flask.redirect(*<slice(index=0)> as $arg) as $call;
+$arg?{!(<getUsers>?{<name>?{have: /(^|\.)startswith$/}})}?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)url_for$/}}`}->} as $tainted;
+$call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+
 alert $hit for {
 	level: "middle",
-	title: "数据流：Python redirect 使用请求数据",
-	title_zh: "数据流：Python redirect 使用请求数据",
+	title: "Python request data used as redirect target",
+	title_zh: "Python 请求数据用作重定向目标",
 	risk: "open-redirect",
 }
 

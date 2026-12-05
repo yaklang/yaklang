@@ -1,0 +1,78 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Python request value interpolated into XPath"
+	title_zh: "Python 请求数据插入 XPath 表达式"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-request-fstring-xpath"
+	risk: "xpath-injection"
+	cwe: "CWE-643"
+	desc: <<<DESC
+### Risk
+A request value reaches the sink through a direct local interpolation. The Python SSA frontend stores f-strings as literals.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Keep the XPath expression fixed and use XPath variable bindings.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<EXPRESSION
+(?mx)
+^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+(?:\k<indent>try:[ \t]*\r?\n(?=\k<indent>(?<extra>[ \t]+)))?
+(?:\k<indent>(?(extra)\k<extra>)[A-Za-z_]\w*[ \t]*=[ \t]*(?:open|[\w.]+\.parse)\([^\r\n]*\r?\n|\k<indent>(?(extra)\k<extra>)import[ \t]+[\w.]+\r?\n){0,3}
+\k<indent>(?(extra)\k<extra>)(?<query>[A-Za-z_]\w*)[ \t]*=[ \t]*f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}[^\r\n]*\r?\n
+(?:[ \t]*\r?\n){0,3}
+\k<indent>(?(extra)\k<extra>)(?:[A-Za-z_]\w*[ \t]*=[ \t]*|return[ \t]+)?
+\K(?:(?:lxml\.)?etree\.XPath\([ \t]*\k<query>\b|elementpath\.select\([^,\r\n]+,[ \t]*\k<query>\b)
+EXPRESSION
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request value interpolated into XPath",
+	title_zh: "Python 请求数据插入 XPath 表达式",
+	risk: "xpath-injection",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from flask import request
+from lxml import etree
+def search(root):
+    name = request.args.get("name")
+    query = f"//user[@name='{name}']"
+    return etree.XPath(query)(root)
+POS
+	"safefile://Negative.py": <<<NEG
+from flask import request
+from lxml import etree
+def search(root):
+    name = request.args.get("name")
+    query = "//user[@name=$name]"
+    return etree.XPath(query)(root, name=name)
+NEG
+)

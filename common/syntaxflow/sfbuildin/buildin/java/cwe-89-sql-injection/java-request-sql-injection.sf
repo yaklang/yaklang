@@ -1,0 +1,59 @@
+desc(
+	mode: "ssa"
+	language: "java"
+	title: "Java request data used as SQL statement"
+	title_zh: "Java 请求数据进入 SQL 语句"
+	type: vuln
+	level: "high"
+	rule_id: "ssa-java-request-sql-injection"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### Risk
+A JDBC or Spring JDBC call interprets request data as part of a SQL statement.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Use a parameterized statement and bind request values separately.
+SOLUTION
+)
+
+<include('java-spring-mvc-param')> as $source;
+<include('java-servlet-param')> as $source;
+/^(execute|executeQuery|executeUpdate|executeLargeUpdate|addBatch)$/?{<getObject><typeName>?{have: /(^|\.)(Statement|PreparedStatement|CallableStatement)$/}}(*<slice(index=1)> as $arg) as $call;
+/^(prepareStatement|prepareCall)$/?{<getObject><typeName>?{have: /(^|\.)Connection$/}}(*<slice(index=1)> as $arg) as $call;
+/^(query|queryForObject|queryForList|queryForMap|queryForRowSet|update|batchUpdate|execute)$/?{<getObject><typeName>?{have: /(^|\.)(JdbcTemplate|JdbcOperations|NamedParameterJdbcTemplate|NamedParameterJdbcOperations)$/}}(*<slice(index=1)> as $arg) as $call;
+$arg?{<self> #{include: `* & $source`}->} as $tainted;
+$call?{<getActualParams><slice(index=1)> & $tainted} as $hit;
+
+alert $hit for {
+	level: "high",
+	title: "Java request data used as SQL statement",
+	title_zh: "Java 请求数据进入 SQL 语句",
+	risk: "sql-injection",
+}
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://Positive.java": <<<POS
+import java.sql.*;
+import javax.servlet.http.HttpServletRequest;
+class Query {
+    void get(Statement stmt, HttpServletRequest request) throws SQLException {
+        stmt.executeQuery("SELECT name FROM users WHERE id=" + request.getParameter("id"));
+    }
+}
+POS
+	"safefile://Negative.java": <<<NEG
+import java.sql.*;
+import javax.servlet.http.HttpServletRequest;
+class Query {
+    void get(Connection conn, HttpServletRequest request) throws SQLException {
+        PreparedStatement stmt = conn.prepareStatement("SELECT name FROM users WHERE id=?");
+        stmt.setString(1, request.getParameter("id"));
+        stmt.executeQuery();
+    }
+}
+NEG
+)

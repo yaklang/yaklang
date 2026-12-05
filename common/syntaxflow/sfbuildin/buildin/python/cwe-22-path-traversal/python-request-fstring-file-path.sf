@@ -1,0 +1,79 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Python request data interpolated into file path"
+	title_zh: "Python 请求数据被插入文件路径"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-request-fstring-file-path"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### Risk
+A local request value is interpolated directly into a file path. This check covers simple f-string bindings that the Python SSA frontend stores as string literals.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Resolve a user-facing identifier to an allowed path and validate that the final path stays inside the intended directory.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<EXPRESSION
+(?mx)
+^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+(?:\k<indent>try:[ \t]*\r?\n\k<indent>[ \t]+|\k<indent>)
+(?:[A-Za-z_]\w*[ \t]*=[ \t]*)?(?:return[ \t]+)?
+\K(?:open|codecs\.open|io\.open)\([ \t]*f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+EXPRESSION
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request data interpolated into file path",
+	title_zh: "Python 请求数据被插入文件路径",
+	risk: "path-traversal",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from flask import request
+def read():
+    name = request.args.get("name")
+    path = name
+
+    import codecs
+
+    try:
+        return codecs.open(f"/data/{path}", "r")
+    except OSError:
+        return None
+POS
+	"safefile://Negative.py": <<<NEG
+from flask import request
+def read():
+    name = request.args.get("name")
+    path = "default.txt"
+    return open(f"/data/{path}", "r")
+NEG
+)

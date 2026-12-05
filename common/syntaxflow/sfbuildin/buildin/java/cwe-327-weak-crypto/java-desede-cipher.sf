@@ -1,5 +1,5 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "java"
 	title: "结构匹配：Java DESede Cipher"
 	title_zh: "结构匹配：Java 3DES 加密"
@@ -52,7 +52,13 @@ class S {
 NEG
 )
 
-Cipher.getInstance?(, *?{opcode: const && have: /^(DESede|TripleDES)($|\/)/},) as $call
+
+Cipher.getInstance(*<slice(index=1)> as $algorithm) as $factory;
+$algorithm?{<self> #{
+    include: `*?{opcode: const && have: /(?i)^(DESede|TripleDES|3DES)($|\/)/}`,
+    exclude: `*?{opcode: call && !<getCallee><name>?{have: /(^|\.)getProperty$/}}`,
+}->} as $weakAlgorithm;
+$factory?{<getActualParams><slice(index=1)> & $weakAlgorithm} as $call;
 alert $call for {
 	level: "middle",
 	title: "Struct scan: Java DESede Cipher",

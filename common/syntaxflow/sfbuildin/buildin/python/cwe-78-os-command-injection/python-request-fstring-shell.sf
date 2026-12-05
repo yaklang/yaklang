@@ -1,0 +1,84 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Python request data interpolated into a shell command"
+	title_zh: "Python 请求数据插入 shell 命令"
+	type: vuln
+	level: "high"
+	rule_id: "source-python-request-fstring-shell"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### Risk
+An f-string interpolates a local request value into a shell command. The Python SSA frontend stores f-strings as literals.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Invoke a fixed executable without a shell and pass validated arguments separately.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<COMMAND
+(?mx)
+^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+
+\k<indent>(?:[A-Za-z_]\w*[ \t]*=[ \t]*|return[ \t]+)?
+\K
+(?:
+   os\.(?:system|popen)\([ \t]*f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+ | subprocess\.(?:run|Popen|call|check_call|check_output)\([ \t]*
+   (?:
+      f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}[^\r\n]*?,[ \t]*shell[ \t]*=[ \t]*True\b
+    | \[[ \t]*["'](?:[\w./-]*\/)?(?:sh|bash|dash|ksh|zsh|cmd(?:\.exe)?)["'][ \t]*,
+          [ \t]*["'](?:-c|\/c)["'][ \t]*,[ \t]*f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+   )
+)
+COMMAND
+) as $hit;
+
+alert $hit for {
+	level: "high",
+	title: "Python request data interpolated into a shell command",
+	title_zh: "Python 请求数据插入 shell 命令",
+	risk: "command-injection",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from flask import request
+import subprocess
+
+def run():
+    value = request.form.get("name")
+    return subprocess.run(["/bin/sh", "-c", f"process {value}"])
+POS
+	"safefile://Negative.py": <<<NEG
+from flask import request
+import subprocess
+
+def run():
+    value = request.form.get("name")
+    return subprocess.run(["process", f"{value}"])
+NEG
+)

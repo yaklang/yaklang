@@ -1,8 +1,8 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "java"
-	title: "结构匹配：Java 会话写入请求参数"
-	title_zh: "结构匹配：Java 会话写入请求参数"
+	title: "数据流：Java 会话写入请求参数"
+	title_zh: "数据流：Java 会话写入请求参数"
 	type: vuln
 	level: "middle"
 	rule_id: "ssa-java-session-set-request"
@@ -19,8 +19,7 @@ access-control
 后续鉴权和业务逻辑会读到攻击者写入的会话属性，可能越权，或者被带到外部站点。
 
 ### 检测方式
-结构模式检查 HTTP 会话的 `setAttribute` 和 `putValue` 调用，包括 `getSession()` 返回的会话。检查属性名和写入的值，常量和方法形参不告警。
-同一检查还有 source（源码正则）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
+跟踪 Servlet 和 Spring 的请求数据进入 HTTP 会话的属性名或属性值。
 
 ### 参考
 - [CWE-501：信任边界违背](https://cwe.mitre.org/data/definitions/501.html)
@@ -43,16 +42,22 @@ class Ok { void s(javax.servlet.http.HttpSession session) { session.setAttribute
 
 NEG
 )
+
+<include('java-spring-mvc-param')> as $source;
+<include('java-servlet-param')> as $source;
 /^(setAttribute|putValue)$/ as $attributeMethods
 $attributeMethods?{<getObject><fullTypeName>?{have: /^(?:javax|jakarta)\.servlet\.http\.HttpSession$/}} as $sessionMethods
-getSession()?{<getCallee><getObject><fullTypeName>?{have: /^(?:javax|jakarta)\.servlet\.http\.HttpServletRequest$/}} as $requestSessions
+*.getSession()?{<getCallee><getObject><fullTypeName>?{have: /^(?:javax|jakarta)\.servlet\.http\.HttpServletRequest$/}} as $requestSessions
 $attributeMethods?{<getObject> & $requestSessions} as $sessionMethods
-$sessionMethods(,*?{!opcode: const && !opcode: param} as $dyn)
-alert $dyn for {
+
+$sessionMethods(*<slice(start=1)> as $arg) as $call;
+$arg?{<self> #{include: `* & $source`}->} as $tainted;
+$call?{<getActualParams><slice(start=1)> & $tainted} as $hit;
+
+alert $hit for {
 	level: "middle",
-	title: "数据流：Java 会话写入请求参数",
-	title_zh: "数据流：Java 会话写入请求参数",
-	message: "数据流：Java 会话写入请求参数",
+	title: "Java request data written to HTTP session",
+	title_zh: "Java 请求数据写入会话",
 	risk: "access-control",
 }
 

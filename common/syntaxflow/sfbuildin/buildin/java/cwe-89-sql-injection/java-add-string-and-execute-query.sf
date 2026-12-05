@@ -91,6 +91,8 @@ SOLUTION
 [OWASP SQL Injection](https://owasp.org/www-community/attacks/SQL_Injection)
 [CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')](https://cwe.mitre.org/data/definitions/89.html)
 REFERENCE
+	type: audit
+	level: "middle"
 )
 
 g"SELECT*" as $sqlConst;
@@ -102,7 +104,11 @@ $sink?{<getActualParams><slice(index=1)><var(query)>};
 $query #{until: `*?{opcode: add}`}-> as $concat;
 $concat?{<self> #{until: `* & $sqlConst`}->}?{<self> #{until: `*?{opcode: call,param,phi,undefined}`}->} as $op;
 
-alert $op for {
+<include('java-servlet-param')> as $httpInput;
+<include('java-spring-mvc-param')> as $httpInput;
+$op?{<self> #{include: `* & $httpInput`}->} as $httpExpression;
+$op - $httpExpression as $audit;
+alert $audit for {
 	level: "middle",
 	type: "audit",
 	title: "Java SQL Statement Concatenation Vulnerability Was Detected",

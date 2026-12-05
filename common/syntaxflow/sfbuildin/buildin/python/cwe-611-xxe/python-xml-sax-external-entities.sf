@@ -1,0 +1,101 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python SAX enables external entities for request XML"
+	title_zh: "Python SAX 启用外部实体解析请求 XML"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-xml-sax"
+	risk: "xxe"
+	cwe: "CWE-611"
+	desc: <<<DESC
+### Risk
+A SAX parser configured to resolve external general entities receives XML from an untrusted request.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Keep external entity resolution disabled and use a hardened XML parser for untrusted XML.
+SOLUTION
+)
+
+<include('python-user-input')> as $source;
+.setFeature() as $feature;
+$feature<sourceCode>?{have: /(?:\bfeature_external_ges\b|external-general-entities["'])\s*,\s*True\s*\)/}<getPredecessors> as $enabled;
+$feature<sourceCode>?{have: /(?:\bfeature_external_ges\b|external-general-entities["'])\s*,\s*False\s*\)/}<getPredecessors> as $disabled;
+$enabled<getActualParams><slice(index=0)> as $enabledParser;
+$disabled<getActualParams><slice(index=0)> as $disabledParser;
+$enabledParser - $disabledParser as $unsafeParser;
+xml.dom.minidom.parseString(*<slice(index=0)> as $arg) as $domParse;
+xml.dom.minidom.parse(*<slice(index=0)> as $arg) as $domParse;
+$unsafeParser.parse(*<slice(index=1)> as $arg) as $saxParse;
+$arg?{<self> #{include: `* & $source`}->} as $tainted;
+
+$domParse?{<getActualParams><slice(index=1)> & $unsafeParser}?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+$saxParse?{<getActualParams><slice(index=1)> & $tainted} as $hit;
+
+// The frontend can omit the external-feature argument for unresolved module
+// members. Require a local request binding and a single configured parser.
+${*.py}.pattern_regex(<<<EXTERNAL
+(?mx)
+^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+
+(?:\k<indent>try:[ \t]*\r?\n(?=\k<indent>(?<extra>[ \t]+)))?
+\k<indent>(?(extra)\k<extra>)(?<parser>[A-Za-z_]\w*)[ \t]*=[ \t]*xml\.sax\.make_parser\([^\r\n]*\r?\n
+(?:\k<indent>(?(extra)\k<extra>)\#[^\r\n]*\r?\n|[ \t]*\r?\n){0,3}
+\k<indent>(?(extra)\k<extra>)\k<parser>\.setFeature\([ \t]*(?:xml\.sax\.)?handler\.feature_external_ges,[ \t]*True[ \t]*\)[ \t]*\r?\n
+(?:[ \t]*\r?\n){0,3}
+\k<indent>(?(extra)\k<extra>)(?:[A-Za-z_]\w*[ \t]*=[ \t]*|return[ \t]+)?
+\Kxml\.dom\.minidom\.parseString\([ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*,[ \t]*\k<parser>\b
+EXTERNAL
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python SAX enables external entities for request XML",
+	title_zh: "Python SAX 启用外部实体解析请求 XML",
+	risk: "xxe",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+import xml.dom.minidom
+import xml.sax
+from flask import request
+
+def parse():
+    parser = xml.sax.make_parser()
+    parser.setFeature(xml.sax.handler.feature_external_ges, True)
+    return xml.dom.minidom.parseString(request.get_data(), parser)
+POS
+	"safefile://Negative.py": <<<NEG
+import xml.dom.minidom
+import xml.sax
+from flask import request
+
+def parse():
+    parser = xml.sax.make_parser()
+    parser.setFeature(xml.sax.handler.feature_external_ges, False)
+    return xml.dom.minidom.parseString(request.get_data(), parser)
+NEG
+)

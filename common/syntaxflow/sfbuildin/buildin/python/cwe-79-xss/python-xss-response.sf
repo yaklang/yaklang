@@ -1,0 +1,61 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python Flask response contains unescaped request data"
+	title_zh: "Flask 响应包含未转义的请求数据"
+	type: vuln
+	level: "middle"
+	rule_id: "af8f2ca0-0cf3-418c-8bf6-d59a1c80e767"
+	risk: "xss"
+	cwe: "CWE-79"
+	desc: <<<DESC
+### Risk
+An HTTP response contains request data that can be interpreted as HTML.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Render input through an autoescaping template or escape it for the HTML context.
+SOLUTION
+)
+
+<include('python-user-input')> as $source;
+make_response(*<slice(index=0)> as $arg) as $response;
+flask.make_response(*<slice(index=0)> as $arg) as $response;
+Response(*<slice(index=0)> as $arg) as $response;
+flask.Response(*<slice(index=0)> as $arg) as $response;
+$source<getFunc> as $sourceFunction;
+$sourceFunction<sourceCode(context=2)>?{have: /@[^\r\n]+\.(route|get|post|put|patch)\s*\(/}<getPredecessors> as $route;
+$route<getReturns> as $routeReturn;
+$response + $routeReturn as $sink;
+$sink?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)(escape|escape_for_html|render_template|jsonify|redirect)$/}}`}->} as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python Flask response contains unescaped request data",
+	title_zh: "Flask 响应包含未转义的请求数据",
+	risk: "xss",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from flask import Flask, request
+
+app = Flask(__name__)
+
+@app.route("/hello")
+def hello():
+    return "<h1>" + request.args.get("name") + "</h1>"
+POS
+	"safefile://Negative.py": <<<NEG
+from html import escape
+from flask import Flask, request
+
+app = Flask(__name__)
+
+@app.route("/hello")
+def hello():
+    return "<h1>" + escape(request.args.get("name")) + "</h1>"
+NEG
+)

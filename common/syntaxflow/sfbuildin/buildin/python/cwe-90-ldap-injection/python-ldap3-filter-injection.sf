@@ -1,0 +1,56 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python request data used as LDAP search filter"
+	title_zh: "Python 请求数据进入 LDAP 查询过滤器"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-ldap3-filter-concat"
+	risk: "ldap-injection"
+	cwe: "CWE-90"
+	desc: <<<DESC
+### Risk
+An LDAP search interprets an unescaped request value as a filter expression.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Escape assertion values with ldap3.utils.conv.escape_filter_chars before constructing a filter.
+SOLUTION
+)
+
+<include('python-user-input')> as $source;
+ldap3.Connection() as $ldapConnection;
+.get_connection()?{<getCallee><name>?{have: /(^|\.)ldap\.get_connection$/}} as $ldapConnection;
+.search()<getCallee>?{<getObject> & $ldapConnection} as $search;
+$search(*<slice(index=2)> as $arg) as $call;
+$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)escape_filter_chars$/}}`}->} as $tainted;
+$call?{<getActualParams><slice(index=2)> & $tainted} as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request data used as LDAP search filter",
+	title_zh: "Python 请求数据进入 LDAP 查询过滤器",
+	risk: "ldap-injection",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+import ldap3
+from flask import request
+
+def lookup(server):
+    conn = ldap3.Connection(server)
+    return conn.search("dc=example", "(uid=" + request.args.get("uid") + ")")
+POS
+	"safefile://Negative.py": <<<NEG
+import ldap3
+from flask import request
+from ldap3.utils.conv import escape_filter_chars
+
+def lookup(server):
+    conn = ldap3.Connection(server)
+    return conn.search("dc=example", "(uid=" + escape_filter_chars(request.args.get("uid")) + ")")
+NEG
+)

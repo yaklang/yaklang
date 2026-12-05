@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Python request data used as Flask session key"
+	title_zh: "Python 请求数据用作 Flask 会话键"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-flask-session-request-key"
+	risk: "access-control"
+	cwe: "CWE-501"
+	desc: <<<DESC
+### Risk
+A request value becomes the key of a Flask session assignment. The assignment frontend may omit subscript keys in SSA.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Use fixed session keys and validate any client-supplied values before storing them.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<EXPRESSION
+(?mx)
+^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+\k<indent>\Kflask\.session\[[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*\][ \t]*=(?!=)
+EXPRESSION
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request data used as Flask session key",
+	title_zh: "Python 请求数据用作 Flask 会话键",
+	risk: "access-control",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+import flask
+def update():
+    key = flask.request.args.get("key")
+    flask.session[key] = "enabled"
+POS
+	"safefile://Negative.py": <<<NEG
+import flask
+def update():
+    key = flask.request.args.get("key")
+    flask.session["feature"] = "enabled"
+NEG
+)
