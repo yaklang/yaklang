@@ -187,7 +187,7 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 	// with a word the loop has not written yet. This check sits before the
 	// cache on purpose; a stored slot would otherwise answer every later use
 	// with the first iteration's element.
-	if pm, ok := valObj.(*ssa.ParameterMember); ok && c.parameterMemberReadIsDynamic(pm) {
+	if pm, ok := valObj.(*ssa.ParameterMember); ok && sameFunctionAsContext(contextInst, pm) && c.parameterMemberReadIsDynamic(pm) {
 		if err := c.compileDynamicParameterMemberRead(contextInst, pm); err != nil {
 			return llvm.Value{}, err
 		}
@@ -202,7 +202,7 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 	// member, and the edge order of that merge can disagree with the CFG. The
 	// container itself is mutated through set_field, so reading the field at the
 	// use site yields the value of the last iteration instead of an edge token.
-	if phi, ok := valObj.(*ssa.Phi); ok && c.memberPhiReadsContainer(phi) {
+	if phi, ok := valObj.(*ssa.Phi); ok && sameFunctionAsContext(contextInst, phi) && c.memberPhiReadsContainer(phi) {
 		if err := c.compileDynamicMemberValue(contextInst, phi); err != nil {
 			return llvm.Value{}, err
 		}
@@ -217,7 +217,7 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 	// edges are placeholders such as `#5[2]` and `#24[2]`. At the use site the
 	// loop-carried object holds the last write, so index that container instead
 	// of merging the placeholders.
-	if phi, ok := valObj.(*ssa.Phi); ok {
+	if phi, ok := valObj.(*ssa.Phi); ok && sameFunctionAsContext(contextInst, phi) {
 		if obj, key, ok := c.memberReadPhiContainer(phi); ok {
 			if err := c.compileMemberReadPhi(contextInst, phi, obj, key); err != nil {
 				return llvm.Value{}, err
@@ -536,6 +536,46 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 	// This usually means we are referencing an instruction that hasn't been compiled yet
 	// (back-edge or dependency order issue) or not implemented.
 	return llvm.Value{}, fmt.Errorf("getValue: value %d (%T) not found (dependency missing?)", id, valObj)
+}
+
+// memberPhiSkipsResolution keeps the use-site container read for member values
+// that live in a mutable object with a stable place (loops over a slice or a
+// map literal). A member phi whose object is a call result has no container to
+// re-read: skipping it left the phi slot uninitialised, and project detection
+// read the JSON result's file_count as a pointer. Such phis resolve normally.
+func (c *Compiler) memberPhiSkipsResolution(inst *ssa.Phi) bool {
+	if inst == nil {
+		return false
+	}
+	if c.memberReadPhiNeedsContainer(inst) {
+		return true
+	}
+	if !c.memberPhiReadsContainer(inst) {
+		return false
+	}
+	if obj := inst.GetObject(); obj != nil {
+		if _, isCall := obj.(*ssa.Call); isCall {
+			return false
+		}
+	}
+	return true
+}
+
+// sameFunctionAsContext keeps the use-site member re-reads inside the function
+// that owns the value. A closure can reference a phi or captured parameter of
+// its parent function; re-reading that container in the closure context uses
+// the wrong frame and produced garbage values (project detection read a
+// pointer as file_count).
+func sameFunctionAsContext(contextInst ssa.Instruction, val ssa.Value) bool {
+	if contextInst == nil || val == nil {
+		return true
+	}
+	ctxFn := contextInst.GetFunc()
+	valFn := val.GetFunc()
+	if ctxFn == nil || valFn == nil {
+		return true
+	}
+	return ctxFn.GetId() == valFn.GetId()
 }
 
 // memberPhiReadsContainer reports a phi that merges a member value
