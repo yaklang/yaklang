@@ -46,5 +46,5 @@ func (c *Compiler) isDynamicMemberValueID(id int64) bool {
 	if !ok || val == nil {
 		return false
 	}
-	return c.shouldReadMemberValueDynamically(val, id)
+	return c.shouldReadMemberValueDynamically(val, id) || c.memberPhiReadsContainer(val) || c.memberReadPhiNeedsContainer(val)
 }

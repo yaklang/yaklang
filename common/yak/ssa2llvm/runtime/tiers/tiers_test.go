@@ -95,3 +95,39 @@ func TestLargestCoversEveryTier(t *testing.T) {
 		}
 	}
 }
+
+// TestPcapxShipsWithNet pins where packet capture lives. Reading a pcap file
+// and decoding its protocols is a network capability, so a script that only
+// uses pcapx selects the net tier. AOT builds keep the full Yak API, so the
+// net archive still carries JavaJive through common/yserx and common/mutate;
+// that size cost is accepted in exchange for complete runtime behavior. pcapdb
+// still needs the project database and stays in staticanalyze.
+func TestPcapxShipsWithNet(t *testing.T) {
+	core, ok := Lookup("core")
+	if !ok {
+		t.Fatal("tier core missing")
+	}
+	if core.Covers([]string{"pcapx"}) {
+		t.Error("core must not carry pcapx")
+	}
+	net, ok := Lookup("net")
+	if !ok {
+		t.Fatal("tier net missing")
+	}
+	if !net.Covers([]string{"pcapx"}) {
+		t.Error("net must carry pcapx")
+	}
+	if net.Covers([]string{"pcapdb"}) {
+		t.Error("net must not carry pcapdb: it needs the project database")
+	}
+	if !Largest().Covers([]string{"pcapdb"}) {
+		t.Errorf("largest tier %q must carry pcapdb", Largest().Name)
+	}
+	got, err := Select([]string{"pcapx"})
+	if err != nil {
+		t.Fatalf("Select(pcapx): %v", err)
+	}
+	if got.Name != "net" {
+		t.Errorf("Select(pcapx) = %q, want net", got.Name)
+	}
+}

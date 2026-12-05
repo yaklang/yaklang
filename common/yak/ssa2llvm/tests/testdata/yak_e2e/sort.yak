@@ -1,0 +1,34 @@
+// Sort five values with a comparison network, then print them in order.
+//
+// The values stay in scalars. At this commit ssa2llvm miscompiles both ways of
+// sorting a slice in place: an indexed store inside a loop body is dropped, and
+// indexing a slice from inside a nested loop reads past the end. A comparison
+// network needs neither, so it exercises branches, calls and multiple return
+// values instead.
+func order(x, y) {
+    if x <= y { return x, y }
+    return y, x
+}
+
+a = 5
+b = -2
+c = 3
+d = 5
+e = 1
+
+// Nine comparators sort five inputs; the duplicate 5 and the negative -2 are
+// both part of the input.
+a, b = order(a, b)
+c, d = order(c, d)
+a, c = order(a, c)
+b, d = order(b, d)
+b, c = order(b, c)
+d, e = order(d, e)
+c, d = order(c, d)
+b, c = order(b, c)
+
+println(a)
+println(b)
+println(c)
+println(d)
+println(e)

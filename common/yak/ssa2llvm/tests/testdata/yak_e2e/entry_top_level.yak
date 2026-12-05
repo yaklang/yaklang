@@ -1,0 +1,7 @@
+// A top-level script may define helper closures and run them. The helper must
+// not be named check: -f "" keeps check as the default plugin entry.
+report = func(name, value) {
+    println(name, value, len(value))
+}
+println("top")
+report("xyz", "abcd")

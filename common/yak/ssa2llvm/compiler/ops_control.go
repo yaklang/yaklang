@@ -570,6 +570,13 @@ func (c *Compiler) resolvePhi(inst *ssa.Phi) error {
 	}
 	phiID := inst.GetId()
 	c.ensureValueSlot(phiID)
+	if c.memberPhiReadsContainer(inst) || c.memberReadPhiNeedsContainer(inst) {
+		// The container is the source of truth. Merge edges of a member phi can
+		// be misordered against the CFG or name deleted values, and resolving
+		// them here would evaluate a member read that the use site discards
+		// (or panic on an index the pre-loop object does not have).
+		return nil
+	}
 
 	block := inst.GetBlock()
 	if block == nil {

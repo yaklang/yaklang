@@ -1,0 +1,21 @@
+func search(values, target) {
+    lo = 0
+    hi = len(values) - 1
+    for lo <= hi {
+        mid = lo + (hi-lo)/2
+        if values[mid] == target { return mid }
+        if values[mid] < target {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return -1
+}
+
+values = [-3, 2, 6, 8, 11]
+println(search(values, -3))
+println(search(values, 11))
+println(search(values, 8))
+println(search(values, 5))
+println(search([], 2))

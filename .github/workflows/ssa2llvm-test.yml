@@ -6,6 +6,16 @@ on:
     paths:
       - 'common/yak/ssa2llvm/**'
       - '.github/workflows/ssa2llvm-test.yml'
+  workflow_dispatch:
+    inputs:
+      yak_e2e:
+        description: 'Also run the native Yak algorithm and tool tests (ssa2llvm_yak_e2e)'
+        type: boolean
+        default: false
+      checkout_ref:
+        description: 'Ref to test; leave empty for the dispatched branch, set main for a base comparison'
+        type: string
+        default: ''
 
 jobs:
   test:
@@ -26,7 +36,9 @@ jobs:
     - name: Check out code
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.event.pull_request.head.sha }}
+        # A manual dispatch has no pull request head. checkout_ref lets the same
+        # job run a base ref (main) with the same runner and archive build.
+        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
 
     - name: Set up Go
       uses: actions/setup-go@v5
@@ -87,6 +99,11 @@ jobs:
         # the same 117 scripts.
         rest_skip='^(TestMustPass_SSA2LLVM_AllScripts|TestRuntime_ShadowLifecycle|TestCorePlugin_CompileAll|TestArtifactPruning_DualEvidence|TestCorePluginBaseYakPluginsCompileToIR|TestCorePlugin_RunSSADetectProject|TestCorePluginSSADetectPrunedRuntimeDependencies)$'
 
+        # The native Yak end-to-end group is opt-in (manual dispatch only). It
+        # compiles real .yak files to native executables and needs the tier
+        # ladder build_cli.sh already produced, so it costs minutes per script.
+        e2e='^(TestYakAOTAlgorithms|TestYakAOTTools)$'
+
         run_group() {
           group=$1
           shift
@@ -104,4 +121,8 @@ jobs:
           -run "$heavy" ./common/yak/ssa2llvm/tests ./common/yak/ssa2llvm/compiler || status=1
         run_group rest -p 1 -count=1 -timeout 55m -v \
           -skip "$rest_skip" ./common/yak/ssa2llvm/... || status=1
+        if [ "${{ inputs.yak_e2e }}" = "true" ]; then
+          run_group yak_e2e -tags ssa2llvm_yak_e2e -p 1 -count=1 -timeout 25m -v \
+            -run "$e2e" ./common/yak/ssa2llvm/tests || status=1
+        fi
         exit "$status"
