@@ -371,6 +371,14 @@ func (b *singleFileBuilder) readMember(obj ssa.Value, name string, wantMethod bo
 	var v ssa.Value
 	if wantMethod {
 		v = b.ReadMemberCallMethod(obj, key)
+		if name == "Format" && !utils.IsNil(v) && v.IsUndefined() {
+			if bp, ok := ssa.ToBluePrintType(obj.GetType()); ok && bp.Name == "System.String" {
+				// All framework overloads return string, including those with
+				// an IFormatProvider or a params array. Keep the call operands.
+				anyType := ssa.CreateAnyType()
+				v.SetType(ssa.NewFunctionTypeDefine(name, []ssa.Type{anyType, ssa.NewSliceType(anyType)}, []ssa.Type{ssa.CreateStringType()}, true))
+			}
+		}
 	} else {
 		v = b.ReadMemberCallMethodOrValue(obj, key)
 	}

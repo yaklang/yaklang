@@ -219,8 +219,17 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 			if !ok || objt == nil {
 				return getUndefinedObj()
 			}
+			var lastExplicit ssa.Value
+			var explicitPos int
 			obj = b.InterfaceAddFieldBuild(len(kvs),
 				func(i int) ssa.Value {
+					if key := kvs[i].key; key != nil {
+						lastExplicit, explicitPos = key, i
+						return key
+					}
+					if lastExplicit != nil {
+						return b.EmitBinOp(ssa.OpAdd, lastExplicit, b.EmitConstInst(i-explicitPos))
+					}
 					return b.EmitConstInst(i)
 				},
 				func(i int) ssa.Value {

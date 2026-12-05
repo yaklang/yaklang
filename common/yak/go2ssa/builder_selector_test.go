@@ -7,6 +7,23 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func TestInterfaceRequiresEveryPromotedMethod(t *testing.T) {
+	iface := ssa.NewInterfaceType("Pair", "")
+	inner := ssa.NewStructType()
+	outer := ssa.NewStructType()
+	outer.AnonymousField["Inner"] = inner
+	for _, name := range []string{"Read", "Close"} {
+		iface.AddMethod(name, ssa.NewFunctionWithType(name, nil))
+	}
+	inner.AddMethod("Read", ssa.NewFunctionWithType("Read", nil))
+	require.False(t, hasGoInterfaceMethods(outer, iface))
+	inner.AddMethod("Close", ssa.NewFunctionWithType("Close", nil))
+	require.True(t, hasGoInterfaceMethods(outer, iface))
+	require.Equal(t, []string{"Inner", "Read"}, resolveGoFieldSelector(outer, "Read").path)
+	outer.AddField(ssa.NewConst("Read"), ssa.CreateNumberType())
+	require.False(t, hasGoInterfaceMethods(outer, iface))
+}
+
 func TestResolveGoEmbeddedFieldCycle(t *testing.T) {
 	model := ssa.NewStructType()
 	model.AddField(ssa.NewConst("ID"), ssa.CreateNumberType())

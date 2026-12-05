@@ -45,7 +45,8 @@ func initHandler(fb *ssa.FunctionBuilder) {
 
 type builder struct {
 	*ssa.FunctionBuilder
-	sourceFile *ast.SourceFile
+	sourceFile     *ast.SourceFile
+	shortCircuited *ast.Node
 
 	useStrict         bool
 	contextLabelStack []string

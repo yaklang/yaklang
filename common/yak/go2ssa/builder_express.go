@@ -2,6 +2,7 @@ package go2ssa
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/yaklang/yaklang/common/utils"
 
@@ -279,7 +280,11 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				}
 				return rightv, nil
 			}
-			rightv = b.EmitCall(b.NewCall(rv, args))
+			call := b.EmitCall(b.NewCall(rv, args))
+			rightv = call
+			if selector, ok := exp.PrimaryExpr().(*gol.PrimaryExprContext); ok && selector.DOT() != nil && selector.IDENTIFIER() != nil && call != nil {
+				rightv = b.goBuilderCall(call, selector.IDENTIFIER().GetText(), args)
+			}
 			return rightv, leftv
 		}
 
@@ -354,6 +359,44 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 		}
 	}
 	return rightv, leftv
+}
+
+// A strings.Builder keeps its content on the receiver. Its write methods'
+// ordinary return values (byte count and error) remain the original calls.
+func (b *astbuilder) goBuilderCall(call *ssa.Call, method string, args []ssa.Value) ssa.Value {
+	switch method {
+	case "WriteString", "Write", "WriteByte", "WriteRune", "Reset", "String":
+	default:
+		return call
+	}
+	if len(call.Args) != len(args)+1 {
+		return call
+	}
+	receiver, ok := call.GetValueById(call.Args[0])
+	if !ok || utils.IsNil(receiver) || receiver.GetType() == nil || !slices.Contains(receiver.GetType().GetFullTypeNames(), "strings/Builder") {
+		return call
+	}
+	key := b.EmitConstInstPlaceholder("@contents")
+	switch method {
+	case "Reset":
+		b.AssignVariable(b.CreateMemberCallVariable(receiver, key), b.EmitConstInst(""))
+	case "String":
+		call.SetType(ssa.CreateStringType())
+		if content := b.ReadMemberCallValueByName(receiver, "@contents"); !utils.IsNil(content) {
+			return content
+		}
+	default:
+		if len(args) == 1 {
+			content := b.ReadMemberCallValue(receiver, key)
+			part := args[0]
+			if method != "WriteString" {
+				part = b.EmitTypeCast(part, ssa.CreateStringType())
+			}
+			next := b.EmitBinOp(ssa.OpAdd, content, part)
+			b.AssignVariable(b.CreateMemberCallVariable(receiver, key), next)
+		}
+	}
+	return call
 }
 
 func (b *astbuilder) buildMethodExpression(exp *gol.MethodExprContext, IslValue bool) (ssa.Value, *ssa.Variable) {
@@ -527,9 +570,17 @@ func (b *astbuilder) buildOperandNameR(name *gol.OperandNameContext) ssa.Value {
 		}
 
 		if c, ok := b.CheckSpecialValueByStr(text); ok {
+			if shadow := ssa.ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, text); shadow != nil && !utils.IsNil(shadow.GetValue()) {
+				return shadow.GetValue()
+			}
+			if _, boolean := c.(bool); boolean {
+				if global := b.GetGlobalVariableR(text); !utils.IsNil(global) {
+					return global
+				}
+				return b.EmitConstInst(c)
+			}
 			return b.EmitConstInstPlaceholder(c)
 		}
-
 		if v := b.PeekValue(text); !utils.IsNil(v) {
 			if p, ok := ssa.ToParameter(v); ok && p.IsFreeValue {
 				if ex := checkExternLib(); ex != nil {

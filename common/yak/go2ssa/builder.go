@@ -356,13 +356,23 @@ type PackageInfo struct {
 	Pos  ssa.CanStartStopToken
 }
 
-func (b *astbuilder) SwitchFunctionBuilder(s *ssa.StoredFunctionBuilder) func() {
+type storedGoBuilder struct {
+	*ssa.StoredFunctionBuilder
+	declarationRange *memedit.Range
+}
+
+func (b *astbuilder) StoreFunctionBuilder() storedGoBuilder {
+	return storedGoBuilder{b.FunctionBuilder.StoreFunctionBuilder(), b.CurrentRange}
+}
+
+func (b *astbuilder) SwitchFunctionBuilder(s storedGoBuilder) func() {
 	previous := b.FunctionBuilder
 	execution := s.NewExecutionBuilder()
 	if execution == nil {
 		return func() {}
 	}
 	b.FunctionBuilder = execution
+	execution.CurrentRange = s.declarationRange
 	return func() {
 		s.CommitExecutionBuilder(execution)
 		b.FunctionBuilder = previous

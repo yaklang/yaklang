@@ -190,6 +190,11 @@ func (b *singleFileBuilder) VisitInterpolatedString(raw csharpparser.IInterpolat
 		}
 		if result == nil {
 			result = v
+			// Start concatenation in the string domain even when the
+			// first two holes are numeric or the only part is a parameter.
+			if v.GetType() == nil || v.GetType().GetTypeKind() != ssa.StringTypeKind {
+				result = b.EmitTypeCast(v, ssa.CreateStringType())
+			}
 			return
 		}
 		result = b.EmitBinOp(ssa.OpAdd, result, v)
@@ -211,7 +216,7 @@ func (b *singleFileBuilder) VisitInterpolatedString(raw csharpparser.IInterpolat
 		return b.EmitConstInst("")
 	}
 	if result.GetType() == nil || result.GetType().GetTypeKind() != ssa.StringTypeKind {
-		result.SetType(ssa.CreateStringType())
+		return b.EmitTypeCast(result, ssa.CreateStringType())
 	}
 	return result
 }
