@@ -639,8 +639,7 @@ post_decrement_expression
 
 // Source: §12.8.17.2.1 General
 object_creation_expression
-    : 'new' type_ '(' argument_list? ')' object_or_collection_initializer?
-    | 'new' type_ object_or_collection_initializer
+    : 'new' type_ ('(' argument_list? ')' object_or_collection_initializer? | object_or_collection_initializer)
     ;
 
 object_or_collection_initializer
@@ -650,8 +649,7 @@ object_or_collection_initializer
 
 // Source: §12.8.17.2.2 Object initializers
 object_initializer
-    : '{' member_initializer_list? '}'
-    | '{' member_initializer_list ',' '}'
+    : '{' (member_initializer_list ','?)? '}'
     ;
 
 member_initializer_list
@@ -674,8 +672,7 @@ initializer_value
 
 // Source: §12.8.17.2.3 Collection initializers
 collection_initializer
-    : '{' element_initializer_list '}'
-    | '{' element_initializer_list ',' '}'
+    : '{' element_initializer_list ','? '}'
     ;
 
 element_initializer_list
@@ -697,8 +694,7 @@ anonymous_object_creation_expression
     ;
 
 anonymous_object_initializer
-    : '{' member_declarator_list? '}'
-    | '{' member_declarator_list ',' '}'
+    : '{' (member_declarator_list ','?)? '}'
     ;
 
 member_declarator_list

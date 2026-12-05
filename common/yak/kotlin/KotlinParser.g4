@@ -20,6 +20,9 @@ options {
     tokenVocab = KotlinLexer;
 }
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 kotlinFile
     : shebangLine? NL* fileAnnotation* packageHeader importList topLevelObject* EOF
     ;
@@ -421,8 +424,7 @@ annotatedLambda
     ;
 
 valueArguments
-    : '(' NL* ')'
-    | '(' NL* valueArgument (NL* ',' NL* valueArgument)* NL* ','? ')'
+    : '(' NL* (valueArgument (NL* ',' NL* valueArgument)* NL* ','?)? ')'
     ;
 
 typeArguments

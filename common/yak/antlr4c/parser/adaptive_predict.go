@@ -2,6 +2,39 @@ package c
 
 import "github.com/yaklang/antlr/v4"
 
+// A function-like macro can expand to a complete statement. Accept a missing
+// semicolon at a statement boundary while leaving ordinary calls to the
+// expression-statement alternative.
+func (p *CParser) macroStatementBeforeBoundary() bool {
+	input := p.GetTokenStream()
+	if input.LA(1) != CParserIdentifier || input.LA(2) != CParserLeftParen {
+		return false
+	}
+	depth := 1
+	for i := 3; i <= 128; i++ {
+		switch input.LA(i) {
+		case CParserLeftParen:
+			depth++
+		case CParserRightParen:
+			depth--
+			if depth == 0 {
+				next := input.LT(i + 1)
+				switch next.GetTokenType() {
+				case CParserRightBrace, CParserElse, CParserCase, CParserDefault:
+					return true
+				case CParserIdentifier:
+					// Consecutive statement macros can each supply their own semicolon.
+					return next.GetLine() > input.LT(i).GetLine()
+				}
+				return false
+			}
+		case antlr.TokenEOF:
+			return false
+		}
+	}
+	return false
+}
+
 // SetFastPrediction enables bounded lookahead for SLL passes that cancel on error.
 func (p *CParser) SetFastPrediction(enabled bool) { p.disableFastPrediction = !enabled }
 
@@ -21,7 +54,12 @@ func (p *CParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStrea
 			case CParserStringLiteral:
 				return 3
 			case CParserIdentifier:
-				if input.LA(2) != CParserLeftParen {
+				switch input.LA(2) {
+				case CParserStringLiteral:
+					return 3
+				case CParserLeftParen:
+					// The identifier can start a macro call.
+				default:
 					return 1
 				}
 			}
@@ -43,7 +81,7 @@ func (p *CParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStrea
 				return 2
 			}
 		}
-	case 364:
+	case 371:
 		if state.GetRuleIndex() == CParserRULE_statement && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 12 {
 			switch input.LA(1) {
 			case CParserLeftBrace:
@@ -58,13 +96,32 @@ func (p *CParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStrea
 				return 9
 			}
 		}
-	case 405:
+	case 418:
 		if state.GetRuleIndex() == CParserRULE_blockItem && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 3 {
 			switch input.LA(1) {
-			case CParserIf, CParserSwitch, CParserWhile, CParserFor, CParserDo, CParserBreak, CParserContinue, CParserReturn, CParserGoto, CParserLeftBrace:
+			case CParserIf, CParserSwitch, CParserWhile, CParserFor, CParserDo, CParserBreak, CParserContinue, CParserReturn, CParserGoto, CParserLeftBrace, CParserAsm:
 				return 2
 			case CParserTypedef, CParserStatic, CParserExtern, CParserConst, CParserInt, CParserChar, CParserVoid, CParserStruct, CParserUnsigned, CParserSigned, CParserShort, CParserLong, CParserFloat, CParserDouble, CParserUnion, CParserEnum:
 				return 3
+			case CParserIdentifier:
+				switch input.LA(2) {
+				case CParserAssign, CParserPlusPlus, CParserMinusMinus, CParserColon:
+					return 2
+				}
+			}
+		}
+	case 478:
+		if state.GetRuleIndex() == CParserRULE_externalDeclaration && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 7 {
+			// A simple typed declarator with punctuation cannot be a standalone
+			// specifier or an unexpanded top-level macro.
+			switch input.LA(1) {
+			case CParserInt, CParserChar, CParserVoid, CParserFloat, CParserDouble, CParserBool:
+				if input.LA(2) == CParserIdentifier {
+					switch input.LA(3) {
+					case CParserLeftParen, CParserLeftBracket, CParserAssign, CParserSemi:
+						return 1
+					}
+				}
 			}
 		}
 	}

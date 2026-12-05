@@ -2,19 +2,25 @@ package kotlinparser
 
 import "github.com/yaklang/antlr/v4"
 
-// SetFastPrediction enables bounded lookahead for SLL passes that cancel on error.
+// SetFastPrediction enables bounded lookahead at selected grammar decisions.
 func (p *KotlinParser) SetFastPrediction(enabled bool) { p.disableFastPrediction = !enabled }
 
 func (p *KotlinParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStream, decision int, ctx antlr.ParserRuleContext) int {
 	interpreter := p.GetInterpreter()
-	strategy, ok := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
-	if p.disableFastPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL || !ok || !strategy.BailsOnSyntaxError() {
+	mode := interpreter.GetPredictionMode()
+	if p.disableFastPrediction || (mode != antlr.PredictionModeLL && mode != antlr.PredictionModeSLL) {
 		return interpreter.AdaptivePredict(base, input, decision, ctx)
+	}
+	if mode == antlr.PredictionModeSLL {
+		strategy, ok := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
+		if !ok || !strategy.BailsOnSyntaxError() {
+			return interpreter.AdaptivePredict(base, input, decision, ctx)
+		}
 	}
 	state := p.GetATN().DecisionToState[decision]
 	switch decision {
 	case 32:
-		if state.GetRuleIndex() == KotlinParserRULE_classDeclaration && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 3 {
+		if mode == antlr.PredictionModeSLL && state.GetRuleIndex() == KotlinParserRULE_classDeclaration && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 3 {
 			if inDeclarationList(ctx) {
 				i := skipNewlines(input, 1)
 				if i != 0 && input.LA(i) == KotlinParserLCURL && classMemberPrefix(input, i+1) {
@@ -34,9 +40,20 @@ func (p *KotlinParser) AdaptivePredict(base *antlr.BaseParser, input antlr.Token
 			}
 		}
 	case 131:
-		if state.GetRuleIndex() == KotlinParserRULE_objectDeclaration && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 2 {
+		if mode == antlr.PredictionModeSLL && state.GetRuleIndex() == KotlinParserRULE_objectDeclaration && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 2 {
 			if inDeclarationList(ctx) {
 				if i := skipNewlines(input, 1); i != 0 && input.LA(i) == KotlinParserLCURL {
+					return 1
+				}
+			}
+		}
+	case 308:
+		if state.GetRuleIndex() == KotlinParserRULE_postfixUnaryExpression && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 2 {
+			// A one-token primary followed by a closing delimiter or comma
+			// cannot have a postfix suffix. Keep the original alternative.
+			if input.LA(1) == KotlinParserIdentifier {
+				switch input.LA(2) {
+				case KotlinParserRPAREN, KotlinParserRCURL, KotlinParserRSQUARE, KotlinParserCOMMA:
 					return 1
 				}
 			}
@@ -69,8 +86,8 @@ func skipNewlines(input antlr.TokenStream, i int) int {
 }
 
 // Both classBody and enumClassBody start with a brace. A hard declaration
-// keyword cannot be an enum entry's simpleIdentifier. A leading semicolon,
-// annotation, empty body or soft keyword alone leaves the decision to ANTLR.
+// keyword cannot be an enum entry's simpleIdentifier. The soft modifier
+// "fun" needs an additional token that only a function declaration accepts.
 func classMemberPrefix(input antlr.TokenStream, i int) bool {
 	i = skipNewlines(input, i)
 	if i == 0 {
@@ -86,6 +103,10 @@ func classMemberPrefix(input antlr.TokenStream, i int) bool {
 	switch input.LA(i) {
 	case KotlinParserVAL, KotlinParserVAR, KotlinParserCLASS, KotlinParserINTERFACE, KotlinParserOBJECT:
 		return true
+	case KotlinParserFUN:
+		return input.LA(i+1) == KotlinParserIdentifier && input.LA(i+2) == KotlinParserLPAREN &&
+			((input.LA(i+3) == KotlinParserIdentifier && input.LA(i+4) == KotlinParserCOLON) ||
+				(input.LA(i+3) == KotlinParserRPAREN && input.LA(i+4) == KotlinParserASSIGNMENT))
 	}
 	return false
 }

@@ -58,6 +58,9 @@ options {
     superClass = GoParserBase;
 }
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 sourceFile
     : ws* packageClause (ws* importDecl ws*)* (( methodDecl | functionDecl | declaration) ws*)* EOF
     ;
@@ -436,7 +439,7 @@ primaryExpr
     ;
 
 conversion
-    : type_ L_PAREN ws* expression ws* COMMA? ws* R_PAREN
+    : type_ L_PAREN ws* expression ws* (COMMA ws*)? R_PAREN
     ;
 
 operand
@@ -551,7 +554,7 @@ typeAssertion
     ;
 
 arguments
-    : L_PAREN ws* ((expressionList | type_ (COMMA ws* expressionList)?) ELLIPSIS? COMMA? ws*)? ws* R_PAREN
+    : L_PAREN ws* ((expressionList | type_ (COMMA ws* expressionList)?) ELLIPSIS? COMMA?)? ws* R_PAREN
     ;
 
 methodExpr

@@ -208,7 +208,7 @@ Alignof
     ;
 
 Atomic
-    : '_Atomic'
+    : '_Atomic' | 'redisAtomic'
     ;
 
 Bool
@@ -426,7 +426,7 @@ Ellipsis
 
 // --- Extensions ---
 Asm
-    : ('__asm' | '__asm__')
+    : 'asm' | '__asm' | '__asm__'
     ;
 
 Attribute__
@@ -494,7 +494,7 @@ Declspec
     ;
 
 Cdecl
-    : '__cdecl'
+    : '__cdecl' | 'CJSON_CDECL'
     ;
 
 Clrcall
@@ -726,11 +726,23 @@ LINE_COMMENT
     ;
 
 MultiLineMacro
-    : '#' (~[\n]*? '\\' '\r'? '\n')+ ~ [\n]+ -> channel (HIDDEN)
+    : '#' DirectiveChar* ('\\' '\r'? '\n' DirectiveChar*)+ [\\/]? -> channel(HIDDEN)
     ;
 
 Directive
-    : '#' ~ [\n]* -> channel (HIDDEN)
+    : '#' DirectiveChar* [\\/]? -> channel(HIDDEN)
+    ;
+
+// Comments are replaced with whitespace before preprocessing directives are
+// split into lines. A block comment may span the physical end of a directive.
+fragment DirectiveChar
+    : ~[\\/"'\r\n]
+    | '\\' ~[\r\n]
+    | '/' (~[*/\\"'\r\n] | StringLiteral | CharacterConstant)
+    | StringLiteral
+    | CharacterConstant
+    | BlockComment
+    | LineComment
     ;
 
 // ignore the following asm blocks:
@@ -741,7 +753,7 @@ Directive
     }
  */
 AsmBlock
-    : 'asm' ~'{'* '{' ~'}'* '}' -> channel(HIDDEN)
+    : 'asm' [ \t\r\n]* '{' ~'}'* '}' -> channel(HIDDEN)
     ;
 
 Whitespace
@@ -752,13 +764,8 @@ Newline
     : ('\r' '\n'? | '\n') -> channel(HIDDEN)
     ;
 
-// Block comment: matches /* ... */ including line continuations inside
-// Note: This must come before LineContinuation to prevent comments from being broken
-// The .*? pattern matches any character including backslash-newline sequences
-// We use a more explicit pattern to ensure it matches everything including backslash-newline
 BlockComment
-    // '*'+ '/' so `**/` closes the comment (extra stars before the terminator).
-    : '/*' (~[*] | '*'+ ~[/])* '*'+ '/' -> channel(HIDDEN)
+    : '/*' .*? '*/' -> channel(HIDDEN)
     ;
 
 LineComment

@@ -18,6 +18,7 @@ func TestAdaptivePrediction(t *testing.T) {
 		"fn f() -> Option<i32> { let x = 1; Some(x) }",
 		"fn f(x: i32) -> bool { (x as i64) < 4 }",
 		"fn f() { struct T; let x = foo::<T>(); }",
+		"#!/usr/bin/env rust-script\r\nfn f() {\r\n\tlet b = b\"hi\\\r\nthere\";\r\n\tlet x = (0.5f32, 1e2, 3.);\r\n\tconsume(x.0);\r\n}",
 	} {
 		antlrdifftest.Check(t, source, true, NewRustLexer, NewRustParser, (*RustParser).Crate)
 	}
