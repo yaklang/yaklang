@@ -198,6 +198,7 @@ func (s *MemFactStore) TransitionToDBRead() {
 	}
 	s.objects = nil
 	s.ops = nil
+	s.opOrdinals = nil
 	s.edges = nil
 	s.opsBySite = nil
 	s.opsByTarget = nil
