@@ -1022,7 +1022,7 @@ conditional_expression
 
 // Source: §12.21.1 General
 lambda_expression
-    : attributes? ('static' 'async'? | 'async' 'static'?)? return_type? anonymous_function_signature '=>' anonymous_function_body
+    : ('static' 'async'? | 'async' 'static'?)? anonymous_function_signature '=>' anonymous_function_body
     ;
 
 anonymous_method_expression
