@@ -19,9 +19,14 @@ SOLUTION
 )
 
 ${*.py}.pattern_regex(<<<EXPRESSION
-(?mx)
-^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
-   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?Jmx)
+^(?<indent>[ \t]+)(?:(?<initial>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n\k<indent>)?
+(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n[ \t\r\n]*\k<indent>)?
+(?(initial)(?(values)
+    if[ \t]+\k<values>:[ \t]*\r?\n\k<indent>[ \t]+(?<raw>\k<initial>)[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  | (?!))
+|
 (?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
 (?(values)
     (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
@@ -30,19 +35,76 @@ ${*.py}.pattern_regex(<<<EXPRESSION
     (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
     (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
     \([^\r\n]*?\)\)?
-  | [A-Za-z_]\w*\.get_(?:form|query|header|cookie)_parameter\([^\r\n]*?\)
+  | [A-Za-z_]\w*\.get_(?:(?:form|query|header|cookie)_parameter|the_parameter|the_value)\([^\r\n]*?\)
 )
-)[ \t]*\r?\n
+))[ \t]*\r?\n
 [ \t\r\n]*
 (?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
 [ \t\r\n]*
-(?:\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
-   (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n)?
+# Track local copies and reads from a freshly initialized mapping at the same key.
+(?:
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+    (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n
+  | \k<indent>(?<mapping>[A-Za-z_]\w*)[ \t]*=[ \t]*\{\}[ \t]*\r?\n
+    (?:\k<indent>\k<mapping>\[["'][\w.-]+["']\][ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n){0,4}
+    \k<indent>\k<mapping>\[["'](?<mapkey>[\w.-]+)["']\][ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+    (?:\k<indent>\k<mapping>\[(?!["']\k<mapkey>["'])["'][\w.-]+["']\][ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n){0,4}
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<mapping>\[["']\k<mapkey>["']\][ \t]*\r?\n
+  | \k<indent>import[ \t]+base64[ \t]*\r?\n
+    \k<indent>(?<encoded>[A-Za-z_]\w*)[ \t]*=[ \t]*base64\.b64encode\(\k<raw>\.encode\([^\r\n)]*\)\)[ \t]*\r?\n
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*base64\.b64decode\(\k<encoded>\)\.decode\([^\r\n)]*\)[ \t]*\r?\n
+  | # ConfigParser returns the value stored under the same section and option.
+    \k<indent>import[ \t]+configparser[ \t]*\r?\n[ \t\r\n]*
+    (?:\k<indent>[A-Za-z_]\w*[ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n)?
+    \k<indent>(?<config>[A-Za-z_]\w*)[ \t]*=[ \t]*configparser\.ConfigParser\(\)[ \t]*\r?\n
+    \k<indent>\k<config>\.add_section\(["'](?<section>[\w.-]+)["']\)[ \t]*\r?\n
+    (?:\k<indent>\k<config>\.set\(["']\k<section>["'],[ \t]*["'][\w.-]+["'],[ \t]*["'][^\r\n]*["']\)[ \t]*\r?\n){0,4}
+    \k<indent>\k<config>\.set\(["']\k<section>["'],[ \t]*["'](?<option>[\w.-]+)["'],[ \t]*\k<raw>\)[ \t]*\r?\n
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<config>\.get\(["']\k<section>["'],[ \t]*["']\k<option>["']\)[ \t]*\r?\n
+  | # A freshly initialized list can preserve request data through a known index.
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n
+    \k<indent>if[ \t]+\k<raw>[ \t]*:[ \t]*\r?\n
+    \k<indent>(?<inner>[ \t]+)(?<items>[A-Za-z_]\w*)[ \t]*=[ \t]*\[\][ \t]*\r?\n
+    \k<indent>\k<inner>\k<items>\.append\(["'][^\r\n]*["']\)[ \t]*\r?\n
+    \k<indent>\k<inner>\k<items>\.append\(\k<raw>\)[ \t]*\r?\n
+    (?:\k<indent>\k<inner>\k<items>\.append\(["'][^\r\n]*["']\)[ \t]*\r?\n){0,3}
+    \k<indent>\k<inner>\k<items>\.pop\(0\)[ \t]*\r?\n
+    \k<indent>\k<inner>\k<alias>[ \t]*=[ \t]*\k<items>\[0\][ \t]*\r?\n
+  | # A literal substring guard is feasible only when that substring is present.
+    (?=\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[^\r\n]+\r?\n
+       \k<indent>if[ \t]+["'](?<needle>[\w -]+)["'][ \t]+in[ \t]+\k<alias>[ \t]*:)
+    \k<indent>\k<alias>[ \t]*=[ \t]*["'][^"'\r\n]*\k<needle>[^"'\r\n]*["'][ \t]*\r?\n
+    \k<indent>if[^\r\n]+\r?\n
+    \k<indent>[ \t]+\k<alias>[ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+  | (?=\k<indent>(?<guard>[A-Za-z_]\w*)[ \t]*=[^\r\n]+\r?\n
+       \k<indent>if[ \t]+["'](?<excluded>[\w -]+)["'][ \t]+not[ \t]+in[ \t]+\k<guard>[ \t]*:)
+    \k<indent>\k<guard>[ \t]*=[ \t]*["'][^"'\r\n]*\k<excluded>[^"'\r\n]*["'][ \t]*\r?\n
+    \k<indent>if[^\r\n]+\r?\n
+    \k<indent>[ \t]+(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n
+    \k<indent>else:[ \t]*\r?\n\k<indent>[ \t]+\k<alias>[ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+)?
 (?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
-(?:\k<indent>try:[ \t]*\r?\n\k<indent>[ \t]+|\k<indent>)
-(?:[A-Za-z_]\w*[ \t]*=[ \t]*)?(?:return[ \t]+)?
-\K(?:open|codecs\.open|io\.open)\([ \t]*f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+(?:\k<indent>try:[ \t]*\r?\n(?=\k<indent>(?<extra>[ \t]+)))?
+(?:
+\k<indent>(?(extra)\k<extra>)
+(?:
+    (?:(?:with|return)[ \t]+|[A-Za-z_]\w*[ \t]*=[ \t]*)?
+    \K(?:open|(?:codecs|io|os)\.open)\([ \t]*
+  | (?<filepath>[A-Za-z_]\w*)[ \t]*=[ \t]*
+)
+f["'][^\r\n]*?(?<!\{)\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+(?(filepath)[^\r\n]*\r?\n\k<indent>(?(extra)\k<extra>)
+    (?:(?:with|return)[ \t]+|[A-Za-z_]\w*[ \t]*=[ \t]*)?
+    \K(?:open|(?:codecs|io|os)\.open)\([ \t]*\k<filepath>\b
+)
+  | \k<indent>(?(extra)\k<extra>)(?<root>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:pathlib\.)?Path\([^\r\n]*\)[ \t]*\r?\n
+    \k<indent>(?(extra)\k<extra>)(?<joined>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<root>
+    (?:[ \t]*/[ \t]*(?(alias)\k<alias>|\k<raw>)|\.joinpath\([ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*\))
+    [ \t]*\r?\n
+    (?:\k<indent>(?(extra)\k<extra>)(?![ \t]*\k<joined>[ \t]*=)[ \t]*[^\r\n]*\r?\n){0,2}?
+    \k<indent>(?(extra)\k<extra>)[ \t]*(?!\#)[^\r\n]*?\K\k<joined>\.(?:exists|is_file|is_dir|open|read_bytes|read_text|write_bytes|write_text)\(
+)
 EXPRESSION
 ) as $hit;
 

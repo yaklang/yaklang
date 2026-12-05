@@ -19,15 +19,15 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-.setFeature() as $feature;
+.setFeature(* as $parser,) as $feature;
 $feature<sourceCode>?{have: /(?:\bfeature_external_ges\b|external-general-entities["'])\s*,\s*True\s*\)/}<getPredecessors> as $enabled;
 $feature<sourceCode>?{have: /(?:\bfeature_external_ges\b|external-general-entities["'])\s*,\s*False\s*\)/}<getPredecessors> as $disabled;
-$enabled<getActualParams><slice(index=0)> as $enabledParser;
-$disabled<getActualParams><slice(index=0)> as $disabledParser;
+$parser?{<getUsers> & $enabled} as $enabledParser;
+$parser?{<getUsers> & $disabled} as $disabledParser;
 $enabledParser - $disabledParser as $unsafeParser;
-xml.dom.minidom.parseString(*<slice(index=0)> as $arg) as $domParse;
-xml.dom.minidom.parse(*<slice(index=0)> as $arg) as $domParse;
-$unsafeParser.parse(*<slice(index=1)> as $arg) as $saxParse;
+xml.dom.minidom.parseString(* as $arg,) as $domParse;
+xml.dom.minidom.parse(* as $arg,) as $domParse;
+$unsafeParser.parse(, * as $arg,) as $saxParse;
 $arg?{<self> #{include: `* & $source`}->} as $tainted;
 
 $domParse?{<getActualParams><slice(index=1)> & $unsafeParser}?{<getActualParams><slice(index=0)> & $tainted} as $hit;

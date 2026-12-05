@@ -19,21 +19,21 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-os.system(*<slice(index=0)> as $arg) as $direct;
-os.popen(*<slice(index=0)> as $arg) as $direct;
-asyncio.create_subprocess_shell(*<slice(index=0)> as $arg) as $direct;
-create_subprocess_shell(*<slice(index=0)> as $arg) as $direct;
-
-subprocess./^(run|Popen|call|check_call|check_output)$/() as $subprocess;
+os.system(* as $command,);
+os.popen(* as $command,);
+subprocess./^(run|Popen|call|check_call|check_output)$/(* as $subprocessArg,) as $subprocess;
 $subprocess<sourceCode>?{have: /\bshell\s*=\s*True\b/}<getPredecessors> as $implicitShell;
 $subprocess?{<getActualParams><slice(index=0)><getMembers>?{have: /^(?:(?:\/[^\/]+)*\/)?(?:sh|bash|dash|zsh|ksh|cmd(?:\.exe)?)$/} && <getActualParams><slice(index=0)><getMembers>?{have: /^(?:-c|\/c)$/}} as $explicitShell;
-$implicitShell<getActualParams><slice(index=0)> as $arg;
-$explicitShell<getActualParams><slice(index=0)> as $arg;
-$explicitShell<getActualParams><slice(index=0)><getMembers> as $shellWords;
-$shellWords as $arg;
-$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)shlex\.quote$/}}`}->} as $tainted;
-$direct + $implicitShell + $explicitShell as $shellCall;
-$shellCall?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+$implicitShell + $explicitShell as $shell;
+$subprocessArg?{<getUsers> & $shell} as $command;
+$subprocessArg?{<getUsers> & $explicitShell}<getMembers> as $command;
+
+shlex.quote() as $quoted;
+$source + $quoted as $stop;
+$command?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
+os.system?(* & $tainted, ) as $hit;
+os.popen?(* & $tainted, ) as $hit;
+$shell?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 $explicitShell?{<getActualParams><slice(index=0)><getMembers> & $tainted} as $hit;
 
 alert $hit for {

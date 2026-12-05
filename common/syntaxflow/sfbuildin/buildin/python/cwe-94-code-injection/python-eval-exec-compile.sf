@@ -19,8 +19,15 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-/^(eval|exec|compile)$/(*<slice(index=0)> as $arg) as $call;
-$arg?{<self> #{include: `* & $source`}->} as $tainted;
+/^(eval|exec|compile)$/(* as $arg,) as $call;
+// Both boundaries and the interior must be checked before accepting a
+// quoted value as a single string literal.
+.startswith() as $startCheck;
+.endswith() as $endCheck;
+$startCheck<sourceCode(context=5)>?{have: /\bif[ \t]+not[ \t]+\w+\.startswith\(\x27\\\x27\x27\)[ \t]+or[ \t]+not[ \t]+\w+\.endswith\(\x27\\\x27\x27\)[ \t]+or[ \t]+\x27\\\x27\x27[ \t]+in[ \t]+\w+\[1:-1\][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $rejectsUnquoted;
+$arg?{<getUsers> & $rejectsUnquoted && <getUsers> & $endCheck} as $quotedOnly;
+$arg - $quotedOnly as $candidate;
+$candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 
 alert $hit for {

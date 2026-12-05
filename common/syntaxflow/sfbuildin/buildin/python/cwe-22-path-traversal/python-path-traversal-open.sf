@@ -38,16 +38,29 @@ REFERENCE
 )
 
 <include('python-user-input')> as $source;
-open(*<slice(index=0)> as $arg) as $open;
-codecs.open(*<slice(index=0)> as $arg) as $open;
-io.open(*<slice(index=0)> as $arg) as $open;
-Path(*<slice(index=0)> as $path) as $constructor;
-pathlib.Path(*<slice(index=0)> as $path) as $constructor;
+open(* as $arg,) as $open;
+codecs.open(* as $arg,) as $open;
+io.open(* as $arg,) as $open;
+Path() as $pathRoot;
+pathlib.Path() as $pathRoot;
+$pathRoot<getUsers>?{opcode: div} as $joined;
+$pathRoot.joinpath() as $joined;
+./^(exists|is_file|is_dir|open|read_bytes|read_text|write_bytes|write_text)$/(* as $receiver,) as $pathOperation;
+$receiver & $joined as $arg;
+Path(* as $path,) as $constructor;
+pathlib.Path(* as $path,) as $constructor;
+os.open(* as $arg,) as $open;
+flask.send_file(* as $arg,) as $open;
+send_file(* as $arg,) as $open;
 $path as $arg;
-$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)(basename|secure_filename|resolve|realpath)$/}}`}->} as $tainted;
+./^(basename|secure_filename|resolve|realpath)$/() as $pathClean;
+/^(basename|secure_filename|resolve|realpath)$/() as $pathClean;
+$source + $pathClean as $stop;
+$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
 $open?{<getActualParams><slice(index=0)> & $tainted} as $fileHit;
 $constructor?{<getActualParams><slice(index=0)> & $tainted} as $pathHit;
-$fileHit + $pathHit as $hit;
+$pathOperation?{<getActualParams><slice(index=0)> & $joined & $tainted} as $joinedHit;
+$fileHit + $pathHit + $joinedHit as $hit;
 
 alert $hit for {
 	level: "high",

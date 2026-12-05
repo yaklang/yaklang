@@ -22,8 +22,11 @@ SOLUTION
 ldap3.Connection() as $ldapConnection;
 .get_connection()?{<getCallee><name>?{have: /(^|\.)ldap\.get_connection$/}} as $ldapConnection;
 .search()<getCallee>?{<getObject> & $ldapConnection} as $search;
-$search(*<slice(index=2)> as $arg) as $call;
-$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)escape_filter_chars$/}}`}->} as $tainted;
+$search(, , * as $arg,) as $call;
+escape_filter_chars() as $escaped;
+.escape_filter_chars() as $escaped;
+$source + $escaped as $stop;
+$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=2)> & $tainted} as $hit;
 
 alert $hit for {

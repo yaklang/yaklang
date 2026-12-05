@@ -20,7 +20,7 @@ SOLUTION
 	alert_min: 1
 	rule_id: "52d82bb3-9388-44fc-b9f2-4d97ccbef0cb"
 )
-${*.py}.pattern_regex(/\bresolve_entities\s*=\s*True\b/) as $hit
+${*.py}.pattern_regex(/\b(?:[A-Za-z_]\w*\.)*(?:XMLParser|XMLPullParser)\s*\([^)]{0,300}\b(?:resolve_entities|dtd_validation)\s*=\s*True\b/) as $hit
 alert $hit for {
 	level: "high",
 	title: "Python XML parser resolves external entities",

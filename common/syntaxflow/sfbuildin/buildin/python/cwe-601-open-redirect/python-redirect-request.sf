@@ -22,9 +22,17 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-redirect(*<slice(index=0)> as $arg) as $call;
-flask.redirect(*<slice(index=0)> as $arg) as $call;
-$arg?{!(<getUsers>?{<name>?{have: /(^|\.)startswith$/}})}?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)url_for$/}}`}->} as $tainted;
+redirect(* as $arg,) as $call;
+flask.redirect(* as $arg,) as $call;
+url_for() as $local;
+flask.url_for() as $local;
+$source + $local as $stop;
+// Recognize an allowlist that rejects both an unapproved authority and scheme.
+.urlparse()?{<getCallee><name>?{have: /(^|\.)urllib\.parse\.urlparse$/}} as $parsed;
+$parsed<sourceCode(context=6)>?{have: /\bif[ \t]+\w+\.netloc[ \t]+not[ \t]+in[ \t]+\[["'][a-zA-Z0-9.-]+["'](?:[ \t]*,[ \t]*["'][a-zA-Z0-9.-]+["'])*\][ \t]+or[ \t]+\w+\.scheme[ \t]*!=[ \t]*["']https["'][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $allowlisted;
+$arg?{<getUsers> & $allowlisted} as $validated;
+$arg - $validated as $candidate;
+$candidate?{!opcode: const}?{!(<getUsers>?{<name>?{have: /(^|\.)startswith$/}})}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 
 alert $hit for {

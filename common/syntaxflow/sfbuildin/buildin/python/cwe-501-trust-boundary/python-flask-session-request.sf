@@ -20,7 +20,8 @@ SOLUTION
 
 <include('python-user-input')> as $source;
 flask.session as $sessionValue;
-$sessionValue?{<self> #{include: `* & $source`}->} as $hit;
+.session<sourceCode>?{have: /\bflask\.session\[[^\r\n\]]+\][ \t]*=[^=]/}<getPredecessors> as $sessionValue;
+$sessionValue?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $hit;
 
 alert $hit for {
 	level: "middle",

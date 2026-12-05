@@ -20,12 +20,12 @@ SOLUTION
 
 <include('python-user-input')> as $source;
 .xpath()<getCallee> as $xpath;
-$xpath?{<getObject> && !opcode: paramMember}(*<slice(index=1)> as $arg) as $methodCall;
-$xpath?{!(<getObject> && !opcode: paramMember)}(*<slice(index=0)> as $arg) as $bareCall;
-lxml.etree.XPath(*<slice(index=0)> as $arg) as $bareCall;
-etree.XPath(*<slice(index=0)> as $arg) as $bareCall;
-elementpath.select(*<slice(index=1)> as $arg) as $methodCall;
-$arg?{<self> #{include: `* & $source`}->} as $tainted;
+$xpath?{<getObject> && !opcode: paramMember}(, * as $arg,) as $methodCall;
+$xpath?{!(<getObject> && !opcode: paramMember)}(* as $arg,) as $bareCall;
+lxml.etree.XPath(* as $arg,) as $bareCall;
+etree.XPath(* as $arg,) as $bareCall;
+elementpath.select(, * as $arg,) as $methodCall;
+$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 
 $methodCall?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 $bareCall?{<getActualParams><slice(index=0)> & $tainted} as $hit;

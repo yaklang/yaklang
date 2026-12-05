@@ -19,15 +19,23 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-make_response(*<slice(index=0)> as $arg) as $response;
-flask.make_response(*<slice(index=0)> as $arg) as $response;
-Response(*<slice(index=0)> as $arg) as $response;
-flask.Response(*<slice(index=0)> as $arg) as $response;
-$source<getFunc> as $sourceFunction;
-$sourceFunction<sourceCode(context=2)>?{have: /@[^\r\n]+\.(route|get|post|put|patch)\s*\(/}<getPredecessors> as $route;
-$route<getReturns> as $routeReturn;
-$response + $routeReturn as $sink;
-$sink?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /(^|\.)(escape|escape_for_html|render_template|jsonify|redirect)$/}}`}->} as $hit;
+make_response(* as $body,);
+flask.make_response(* as $body,);
+Response(* as $body,);
+flask.Response(* as $body,);
+// Walk local SSA uses up to the response body, stopping at HTML-safe outputs.
+/^(escape|escape_for_html|render_template|jsonify|redirect)$/() as $safe;
+./^(escape|escape_for_html|render_template|jsonify|redirect)$/() as $safe;
+$source<getUsers> - $safe as $direct;
+$direct<getUsers> - $safe as $derived;
+$derived<getUsers> - $safe as $nested;
+$nested<getUsers> - $safe as $composed;
+$source + $direct + $derived + $nested + $composed as $requestData;
+$requestData<getUsers>?{opcode: return}<getFunc><sourceCode(context=2)>?{have: /@[^\r\n]+\.(route|get|post|put|patch)\s*\(/}<getPredecessors> as $route;
+$route<getReturns> as $returned;
+
+$body + $returned as $candidate;
+$candidate?{!opcode: make} & $requestData as $hit;
 
 alert $hit for {
 	level: "middle",

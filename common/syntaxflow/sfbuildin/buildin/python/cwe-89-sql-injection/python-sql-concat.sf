@@ -34,26 +34,17 @@ REFERENCE
 	alert_min: 1
 )
 
-request.args.get() as $src;
-request.form.get() as $src;
-request.form.getlist() as $src;
-request.values.get() as $src;
-request.GET.get() as $src;
-request.POST.get() as $src;
-request.cookies.get() as $src;
-request.get_json() as $src;
-request.cookies.* as $src;
+<include('python-user-input')> as $source;
 
-*?{opcode: const && have: /(?i)\bselect\s+.+?\s+from\b/} as $const;
-$const<getUsers()>?{opcode: add} as $concat;
-<include('python-db-cursor-execute')>(*<slice(index=1)> as $query);
-// Python SSA represents f-strings as constants. Inspect the SQL argument’s
-// source spelling to distinguish interpolation from a fixed query literal.
-$query?{opcode: const}<sourceCode>?{have: /(?i)\bf["']\s*(select|insert|update|delete|with)\b[^\r\n]*\{[a-z_]/} as $interpolated;
-$concat + $query as $query;
-$query?{!opcode: const}?{<self> #{until: `* & $src`}->} as $hit;
-
-$hit + $interpolated as $hit;
+<const(r="(?i)\\bselect\\s+.+?\\s+from\\b")><getUsers>?{opcode: add} as $concat;
+.execute(, * as $query,);
+.executemany(, * as $query,);
+.executescript(, * as $query,);
+// Python SSA represents f-strings as constants. Inspect only the query
+// argument so placeholders and their independently bound values stay separate.
+$query?{opcode: const}<sourceCode>?{have: /(?i)\bf["']\s*(select|insert|update|delete|with)\b[^\r\n]*\{[a-z_]/}<getPredecessors> as $hit;
+$concat + $query as $candidate;
+$candidate?{!opcode: const}?{<self> #{depth_max: 8, until: `* & $source`}-> & $source} as $hit;
 
 alert $hit for {
 	level: "high",
