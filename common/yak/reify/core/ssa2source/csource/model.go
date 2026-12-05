@@ -650,7 +650,13 @@ func (l *dwarfLoader) convert(raw dwarf.Type, offset dwarf.Offset) *CType {
 		return &CType{Kind: TypePointer, Elem: l.convert(value.Type, 0), Size: int64(value.Size())}
 	case *dwarf.ArrayType:
 		elem := l.convert(value.Type, 0)
-		return &CType{Kind: TypeArray, Elem: elem, Len: value.Count, Size: int64(value.Size())}
+		count := value.Count
+		if count < 0 {
+			// A flexible array member reports -1. C accepts an incomplete
+			// array only as [], which the declaration emits for a zero count.
+			count = 0
+		}
+		return &CType{Kind: TypeArray, Elem: elem, Len: count, Size: int64(value.Size())}
 	case *dwarf.StructType:
 		return l.structType(value, offset)
 	case *dwarf.IntType:
@@ -725,11 +731,19 @@ func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *
 	def := &StructDef{Name: name, Size: int64(value.Size()), Union: value.Kind == "union", Offset: uint64(offset)}
 	l.model.Structs[name] = def
 	l.building[offset] = true
-	for index, field := range value.Field {
+	used := make(map[string]bool, len(value.Field))
+	for _, field := range value.Field {
 		fieldName := sanitize(field.Name)
-		if fieldName == "" {
-			fieldName = fmt.Sprintf("field_%d", index)
+		// Go blank fields share the name "_", which C rejects. Give every
+		// member a unique name so the declaration compiles.
+		if fieldName == "" || fieldName == "_" || used[fieldName] {
+			base := fmt.Sprintf("field_%d", field.ByteOffset)
+			fieldName = base
+			for suffix := 2; used[fieldName]; suffix++ {
+				fieldName = fmt.Sprintf("%s_%d", base, suffix)
+			}
 		}
+		used[fieldName] = true
 		fieldType := l.convert(field.Type, 0)
 		size := fieldType.Size
 		if size <= 0 {
@@ -747,6 +761,27 @@ func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *
 	return &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
 }
 
+var cReserved = map[string]bool{
+	"auto": true, "break": true, "case": true, "char": true, "const": true,
+	"continue": true, "default": true, "do": true, "double": true, "else": true,
+	"enum": true, "extern": true, "float": true, "for": true, "goto": true,
+	"if": true, "inline": true, "int": true, "long": true, "register": true,
+	"bool": true, "_IO_FILE": true, "_IO_marker": true,
+	"restrict": true, "return": true, "short": true, "signed": true, "sizeof": true,
+	"static": true, "struct": true, "switch": true, "typedef": true, "union": true,
+	"unsigned": true, "void": true, "volatile": true, "while": true,
+	"_Alignas": true, "_Alignof": true, "_Atomic": true, "_Bool": true,
+	"_Complex": true, "_Generic": true, "_Imaginary": true, "_Noreturn": true,
+	"_Static_assert": true, "_Thread_local": true,
+	"__func__": true, "__FUNCTION__": true, "__PRETTY_FUNCTION__": true,
+	"__VA_ARGS__": true,
+	// Macros from the included headers expand in a member declaration.
+	"EOF": true, "NULL": true, "BUFSIZ": true, "FILENAME_MAX": true,
+	"FOPEN_MAX": true, "TMP_MAX": true, "L_tmpnam": true, "SEEK_SET": true,
+	"SEEK_CUR": true, "SEEK_END": true, "EXIT_SUCCESS": true, "EXIT_FAILURE": true,
+	"RAND_MAX": true, "errno": true, "true": true, "false": true,
+}
+
 func sanitize(name string) string {
 	if name == "" {
 		return ""
@@ -761,6 +796,11 @@ func sanitize(name string) string {
 	}
 	result := b.String()
 	if result == "" || (result[0] >= '0' && result[0] <= '9') {
+		return "_" + result
+	}
+	if cReserved[result] {
+		// A tag or member cannot use a C keyword, and clang rejects __func__
+		// as a tag as well. A leading underscore keeps the name.
 		return "_" + result
 	}
 	return result
@@ -812,6 +852,7 @@ func (p *platform) fallbackExterns() map[string][]*Local {
 func (m *Model) finishOrder() {
 	visited := make(map[string]bool)
 	var visit func(name string)
+	var visitType func(typ *CType)
 	visit = func(name string) {
 		if visited[name] {
 			return
@@ -822,11 +863,22 @@ func (m *Model) finishOrder() {
 		}
 		visited[name] = true
 		for _, field := range def.Fields {
-			if field.Type != nil && field.Type.Kind == TypeStruct {
-				visit(field.Type.Name)
-			}
+			visitType(field.Type)
 		}
 		m.Order = append(m.Order, name)
+	}
+	// An array element must be complete before the array is declared. A pointer
+	// target may stay incomplete, which is what lets recursive types compile.
+	visitType = func(typ *CType) {
+		if typ == nil {
+			return
+		}
+		switch typ.Kind {
+		case TypeStruct:
+			visit(typ.Name)
+		case TypeArray:
+			visitType(typ.Elem)
+		}
 	}
 	for name := range m.Structs {
 		visit(name)
