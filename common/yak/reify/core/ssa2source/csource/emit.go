@@ -129,7 +129,35 @@ func (e *emitter) header() {
 	e.out.WriteString("#include <stddef.h>\n")
 	e.out.WriteString("#include <stdint.h>\n")
 	e.out.WriteString("#include <stdio.h>\n")
-	e.out.WriteString("#include <stdlib.h>\n")
+	// <stdlib.h> defines struct timeval, struct timespec and the pthread
+	// internals on glibc. A Go or C program that has its own type with one of
+	// those names would then redefine it. The generated code only needs the
+	// prototypes, so declare them here instead of including the header.
+	e.out.WriteString("void *malloc(size_t);\n")
+	e.out.WriteString("void *calloc(size_t, size_t);\n")
+	e.out.WriteString("void *realloc(void *, size_t);\n")
+	e.out.WriteString("void free(void *);\n")
+	e.out.WriteString("void abort(void) __attribute__((__noreturn__));\n")
+	e.out.WriteString("void exit(int) __attribute__((__noreturn__));\n")
+	e.out.WriteString("void _exit(int) __attribute__((__noreturn__));\n")
+	e.out.WriteString("long strtol(const char *, char **, int);\n")
+	e.out.WriteString("unsigned long strtoul(const char *, char **, int);\n")
+	e.out.WriteString("long long strtoll(const char *, char **, int);\n")
+	e.out.WriteString("unsigned long long strtoull(const char *, char **, int);\n")
+	e.out.WriteString("double strtod(const char *, char **);\n")
+	e.out.WriteString("float strtof(const char *, char **);\n")
+	e.out.WriteString("int atoi(const char *);\n")
+	e.out.WriteString("long atol(const char *);\n")
+	e.out.WriteString("long long atoll(const char *);\n")
+	e.out.WriteString("char *getenv(const char *);\n")
+	e.out.WriteString("int system(const char *);\n")
+	e.out.WriteString("void qsort(void *, size_t, size_t, int (*)(const void *, const void *));\n")
+	e.out.WriteString("void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));\n")
+	e.out.WriteString("int rand(void);\n")
+	e.out.WriteString("void srand(unsigned int);\n")
+	e.out.WriteString("int abs(int);\n")
+	e.out.WriteString("long labs(long);\n")
+	e.out.WriteString("long long llabs(long long);\n")
 	e.out.WriteString("#include <string.h>\n\n")
 	for _, name := range e.model.Order {
 		e.structDef(e.model.Structs[name])
@@ -180,6 +208,9 @@ func (e *emitter) externPrototypes() {
 					continue
 				}
 				if !validIdentifier(name) {
+					name = sanitize(name)
+				}
+				if seen[name] {
 					continue
 				}
 				seen[name] = true
