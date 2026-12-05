@@ -57,9 +57,23 @@ After receiving the endpoint and token, the agent checks the endpoint, describes
 
 The endpoint must be reachable from the Yak backend. If routing/NAT/firewall rules prevent inbound access, this direct IP/port mode will not work; an outbound authenticated channel or managed relay is a separate follow-up design.
 
+## Targets and container profiles
+
+Each collection manifest identifies the host target and operating system. The Windows host collector gathers processes, network state, services, scheduled tasks, selected startup registry keys, and bounded Windows Event Log records. The Linux host collector gathers processes, network state, persistence metadata, and system/authentication logs.
+
+On Linux, if the collector can access the Docker daemon, it inventories containers and classifies likely service profiles using image/name and exposed-port clues. It records the classification signal so the result is reviewable. The current profiles are:
+
+- **Web**: bounded tails of common Apache/Nginx access and error log paths; metadata and SHA-256 for executable-like files under a small allowlist of common upload directories. It does not collect file contents.
+- **MySQL/MariaDB, PostgreSQL, Redis, MongoDB**: bounded tails of common service log paths. It does not collect database contents, Redis keys/values, or credentials.
+- **Other/unknown**: generic Docker metadata and logs only.
+
+Container collection also records selected metadata (environment variables omitted), published ports and mounts, visible processes, writable-layer changes, Docker stdout/stderr logs (last 2,000 lines), and retained lifecycle events. Profile-specific logs are read with fixed read-only commands inside running containers; those commands briefly appear as container processes. If a container has no shell or the expected paths are absent, the profile may be incomplete and the collection error/evidence marks the gap. A profile match is heuristic, not proof of the container's actual purpose.
+
+This remains a point-in-time evidence collector, not continuous monitoring. Docker logs only returns records available through the configured logging driver; `docker diff` does not cover bind mounts or named-volume contents; lifecycle events may no longer be available after Docker daemon restart. The current service-specific profiles run on Linux Docker hosts; Windows collection is host-focused and does not yet inspect Windows-hosted Docker containers. Run with appropriate Docker daemon access. Logs, command lines, file paths, hashes, and request query strings may contain sensitive data; review before sharing.
+
 ## Use with the incident tracing agent
 
-In offline mode, upload the standalone `*.analysis_bundle.md` file printed by the executable to the AI Senso `事件调查溯源智能体` conversation, then describe the incident window and investigation question. Keep the ZIP/TAR.GZ archive as the original evidence package. The bundle includes text/CSV/JSON evidence up to 20 MiB of source data and marks any omitted files; upload omitted originals separately when needed. Upload only evidence you are authorized to share.
+In offline mode, upload the standalone `*.analysis_bundle.md` file printed by the executable to the AI Senso `事件调查溯源智能体` conversation, then describe the incident window and investigation question. Keep the ZIP/TAR.GZ archive as the original evidence package. The bundle includes text/CSV/TSV/JSON evidence up to 20 MiB of source data and marks any omitted files; upload omitted originals separately when needed. Upload only evidence you are authorized to share.
 
 ## Windows
 

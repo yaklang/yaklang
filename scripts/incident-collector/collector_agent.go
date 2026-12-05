@@ -31,7 +31,7 @@ import (
 var collectionScripts embed.FS
 
 const (
-	agentVersion      = "0.3.0"
+	agentVersion      = "0.4.0"
 	maxRequestBytes   = 4096
 	maxBundleBytes    = 64 << 20
 	maxConcurrentJobs = 1
@@ -173,8 +173,8 @@ func validateListenAddress(address string) error {
 		return fmt.Errorf("-listen must be an IP:port address: %w", err)
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !isPrivateOrLocalIP(ip) {
-		return errors.New("plain HTTP service can only listen on a private, loopback, or link-local IP address")
+	if ip == nil || (!ip.Equal(net.IPv4zero) && !isPrivateOrLocalIP(ip)) {
+		return errors.New("plain HTTP service can only listen on 0.0.0.0, a private, loopback, or link-local IP address")
 	}
 	return nil
 }
@@ -419,12 +419,20 @@ func (s *server) authorized(r *http.Request) bool {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	supportedTargets := []string{"windows_host"}
+	supportedContainerProfiles := []string{}
+	if runtime.GOOS == "linux" {
+		supportedTargets = []string{"linux_host", "linux_docker_containers"}
+		supportedContainerProfiles = []string{"web", "mysql", "postgres", "redis", "mongodb", "other"}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":           "ready",
-		"agent_version":    agentVersion,
-		"collector_os":     runtime.GOOS,
-		"collector_arch":   runtime.GOARCH,
-		"supported_action": "read_only_host_collection",
+		"status":                       "ready",
+		"agent_version":                agentVersion,
+		"collector_os":                 runtime.GOOS,
+		"collector_arch":               runtime.GOARCH,
+		"supported_action":             "read_only_host_and_container_collection",
+		"supported_targets":            supportedTargets,
+		"supported_container_profiles": supportedContainerProfiles,
 	})
 }
 
