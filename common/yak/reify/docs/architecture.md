@@ -299,6 +299,13 @@ PE 的入口和节地址由 ImageBase 加 RVA 得到；ELF 与 Mach-O 的地址�
 
 详细映射见 [SSA 文档](ssa.md)。
 
+`lowir2ssa/pass.DuplicateReturnBlocks` 在缺少 Phi 时把共享返回块复制到
+每个前驱。实现先建立 `BlockID -> 前驱` 索引，再用 FIFO worklist 处理级联，
+复杂度 `O(B + J)`（`B` 是块数，`J` 是无条件跳转边数）；旧实现每复制一个
+返回块都重扫全部块，最坏为 `O(B × E)`。该变换属于 tail duplication，参考
+LLVM `TailDuplication` 与 DBDS（CGO 2018）。大二进制实测见
+[性能与算法](performance.md)。
+
 ## 后续 source 重写
 
 当前 `ssa2source` 生成 C 源码，没有 AST；`RenderText` 只用于检查。后续如果需要
@@ -347,5 +354,9 @@ PE 的入口和节地址由 ImageBase 加 RVA 得到；ELF 与 Mach-O 的地址�
 - [Intel ENDBR32 指令](https://www.felixcloutier.com/x86/endbr32)
 - [Intel ENDBR64 指令](https://www.felixcloutier.com/x86/endbr64)
 - [LLVM LangRef](https://llvm.org/docs/LangRef.html)
+- [LLVM TailDuplication](https://github.com/llvm/llvm-project/blob/main/llvm/lib/CodeGen/TailDuplication.cpp)
+- [DBDS: Dominance-Based Duplication Simulation (CGO 2018)](https://research.jku.at/en/publications/dominance-based-duplication-simulation-dbds-code-duplication-to-e/)
+- [Braun et al., Simple and Efficient Construction of SSA (CC 2013)](https://publikationen.bibliothek.kit.edu/en/1000038481)
+- [Bauman et al., Superset Disassembly (NDSS 2018)](https://www.ndss-symposium.org/wp-content/uploads/2018/02/ndss2018_05A-4_Bauman_paper.pdf)
 
 [返回 README](../README.md)
