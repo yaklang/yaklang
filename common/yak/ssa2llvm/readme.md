@@ -159,3 +159,19 @@ go test ./common/yak/ssa2llvm/tests/ -run 'TestYakPluginType|TestYaklibSSA_|Test
 - `common/yak/ssa2llvm/runtime`：`libyak.a`、ABI 定义、Go runtime glue、embed 资源
 - `common/yak/ssa2llvm/tests`：从 IR 到最终二进制输出的集成测试
 - `common/yak/ssa2llvm/obfuscation`：SSA/LLVM obfuscator 注册与实现
+
+## Binary size
+
+`build_cli.sh` builds the core/net/staticanalyze ladder, then embeds one tier in
+the CLI. The default is the largest tier (staticanalyze), so the binary can
+compile any script offline. That archive is about 440 MB; the CLI's own code
+and embedded yaklang resources add another ~700 MB before stripping.
+
+- Release builds must use `build_cli.sh`; it passes `-ldflags '-s -w'`.
+  A plain `go build` keeps debug info and is about 1.3 GB.
+- To shrink the fallback, set `SSA2LLVM_EMBED_TIER=core` (or `net`). Ship
+  `build/tiers/` next to the binary: the compiler looks in
+  `SSA2LLVM_TIER_DIR`, `<exe-dir>/ssa2llvm-tiers/`, and
+  `$YAKIT_HOME/ssa2llvm/tiers/`.
+- Without the on-disk ladder, a script that needs a larger module set fails
+  with an explicit "embedded runtime has no yaklib module ..." error.
