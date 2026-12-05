@@ -146,6 +146,7 @@ type astbuilder struct {
 	specialValues  map[string]ssa.Value
 	specialTypes   map[string]ssa.Type
 	memberKeys     map[string]ssa.Value // interned field-name consts for this file build
+	loadAddress    map[int64]ssa.Value  // first load address by SSA site in this file build
 	fileObjects    map[string]*fileObject
 	typedefs       map[string]ssa.Type
 	pkgNameCurrent string
