@@ -78,7 +78,9 @@ func TestMemFactStoreMemoryAndDatabaseRoundTrip(t *testing.T) {
 
 			if mode == ProgramCacheDBWrite {
 				require.NoError(t, prog.Cache.SaveToDatabase())
+				require.NotEmpty(t, store.opOrdinals, "flushing must keep compiler ordinals")
 				prog.Cache.CloseWithoutSave()
+				require.Nil(t, store.opOrdinals, "the reader must not retain compiler ordinals")
 			}
 
 			obj, ok := store.GetObject(101)
