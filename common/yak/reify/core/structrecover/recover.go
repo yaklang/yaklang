@@ -957,8 +957,8 @@ func (r *recovery) samePointerDepths(left, right *Struct) bool {
 		if !ok || field.Kind != KindPointer || other.Kind != KindPointer {
 			continue
 		}
-		leftDepth := r.oneLevelPointerDepth(left.Members[0], field)
-		rightDepth := r.oneLevelPointerDepth(right.Members[0], other)
+		leftDepth := r.oneLevelPointerDepth(left, field.Offset)
+		rightDepth := r.oneLevelPointerDepth(right, other.Offset)
 		if leftDepth != 0 && rightDepth != 0 && leftDepth != rightDepth {
 			return false
 		}
@@ -969,16 +969,22 @@ func (r *recovery) samePointerDepths(left, right *Struct) bool {
 // oneLevelPointerDepth is 1 for a pointer to a scalar and 2 for a pointer to an
 // object that itself holds a pointer. The recursion stops after one level, so
 // a chain of nodes all reports the same depth.
-func (r *recovery) oneLevelPointerDepth(object int64, field Field) int {
-	if field.Kind != KindPointer {
-		return 0
+func (r *recovery) oneLevelPointerDepth(layout *Struct, offset int64) int {
+	// A merged layout collects several objects with the same shape. The field
+	// evidence may live on any of them, so every member contributes.
+	for _, member := range layout.Members {
+		if r.stringAddrs[fieldRef{base: member, offset: offset}] {
+			// A pointer whose bytes are read as text is one level deep.
+			return 1
+		}
 	}
-	ref := fieldRef{base: object, offset: field.Offset}
-	if r.stringAddrs[ref] {
-		// A pointer whose bytes are read as text is one level deep.
-		return 1
+	target := int64(0)
+	for _, member := range layout.Members {
+		if candidate := r.pointerTarget[fieldRef{base: member, offset: offset}]; candidate != 0 {
+			target = candidate
+			break
+		}
 	}
-	target := r.pointerTarget[ref]
 	if target == 0 {
 		// A null or unknown target says nothing about the depth.
 		return 0
