@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/coordinator"
@@ -23,6 +24,10 @@ import (
 type ForgeBlueprint struct {
 	Name              string
 	ResultActionNames []string
+
+	// Tags 是 forge 的稳定标识标签（如 senso-role:incident-responder），
+	// 供工具收口等策略匹配，避免依赖可变的 forge 名称。
+	Tags []string
 
 	// Plan
 	PlanMocker func(config *coordinator.Session) *coordinator.PlanResponse
@@ -68,6 +73,41 @@ func NewForgeBlueprint(name string, opts ...Option) *ForgeBlueprint {
 
 // Option 是一个函数类型，用于实现选项模式来配置ForgeBlueprint
 type Option func(*ForgeBlueprint)
+
+// ForgeRoleIncidentResponderTag 是「主机取证 / 事件响应」角色的稳定标签。
+// 工具收口等策略应匹配该标签而不是 forge 名字，避免改名后静默失效。
+const ForgeRoleIncidentResponderTag = "senso-role:incident-responder"
+
+// HasTag 判断 blueprint 是否声明了指定标签（忽略大小写与首尾空白）。
+// 用于替代对 forge 名称的硬编码判断：名称可能改，角色标签不会。
+func (f *ForgeBlueprint) HasTag(tag string) bool {
+	if f == nil {
+		return false
+	}
+	target := strings.ToLower(strings.TrimSpace(tag))
+	if target == "" {
+		return false
+	}
+	for _, item := range f.Tags {
+		if strings.ToLower(strings.TrimSpace(item)) == target {
+			return true
+		}
+	}
+	return false
+}
+
+// requiresToolScope 判断该 forge 是否必须把声明工具当作 allowlist。
+// 仅当角色标签命中且确实声明了工具时才生效：零工具 + 强制收窄会禁用所有能力。
+func (f *ForgeBlueprint) requiresToolScope() bool {
+	return f.HasTag(ForgeRoleIncidentResponderTag) && len(f.Tools) > 0
+}
+
+// WithTags 声明 blueprint 的标签，主要用于角色识别与策略匹配。
+func WithTags(tags ...string) Option {
+	return func(f *ForgeBlueprint) {
+		f.Tags = append(f.Tags, tags...)
+	}
+}
 
 // WithAIOptions 设置AI助手的配置选项
 func WithAIOptions(options ...aicommon.ConfigOption) Option {
@@ -311,6 +351,14 @@ func (f *ForgeBlueprint) coordinatorOptions(persistentPrompt string) []aicommon.
 		opts = append(opts, coordinator.WithPlanMocker(f.PlanMocker))
 	}
 	opts = append(opts, f.AIOptions...)
+	if f.requiresToolScope() {
+		// 主机取证类 forge 会接触采集端凭据与证据，必须把声明工具当作 allowlist。
+		// coordinator 默认启用全部工具，仅靠提示词约束不足；这里在工具管理层
+		// 直接收窄，do_http_request 等通用工具对该 forge 不可见。
+		opts = append(opts, WithToolScope(f.Tools...))
+	} else if f.HasTag(ForgeRoleIncidentResponderTag) {
+		log.Warnf("forge %q is tagged %q but declares no tools; tool scope is not applied", f.Name, ForgeRoleIncidentResponderTag)
+	}
 
 	return opts
 }
