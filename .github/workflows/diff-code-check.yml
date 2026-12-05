@@ -403,9 +403,37 @@ jobs:
               EXCLUDE_FILES="${EXCLUDE_FILES},${ANTLR_GEN}"
             fi
           fi
+          # Stage the checkout's current Go builtin + CI rules (excluding lib/) so rule fixes
+          # in the PR take effect immediately instead of relying on stale embedded rules in
+          # the pre-released yak binary (e.g. legacy full-DB wildcard scans that OOM runners).
+          RULES_DIR="$RUNNER_TEMP/diff-check-rules"
+          rm -rf "$RULES_DIR"
+          mkdir -p "$RULES_DIR"
+          python3 - "$RULES_DIR" <<'PYRULES'
+          from pathlib import Path
+          import shutil, sys
+          out = Path(sys.argv[1])
+          idx = 0
+          for src_root in (Path("common/syntaxflow/sfbuildin/buildin/golang"), Path("common/ssa_bootstrapping/ci_rule")):
+              if not src_root.exists():
+                  continue
+              for sf in sorted(src_root.rglob("*.sf")):
+                  if "lib" in sf.parts:
+                      continue
+                  shutil.copy2(sf, out / f"{idx:03d}_{sf.name}")
+                  idx += 1
+          for extra in (
+              Path("common/syntaxflow/sfbuildin/buildin/general/cwe-798-hardcoded-credentials/general-hardcoded-credentials.sf"),
+              Path("common/syntaxflow/sfbuildin/buildin/general/cwe-295-certificate-validation/source-ssh-ignore-host-key.sf"),
+          ):
+              if extra.exists():
+                  shutil.copy2(extra, out / f"{idx:03d}_{extra.name}")
+                  idx += 1
+          print(f"Staged {idx} Go + CI rules into {out}")
+          PYRULES
           SCAN_LOG="$RUNNER_TEMP/diff-code-scan.log"
           set +e
-          yak code-scan -t ./fs.zip -l golang --rule-keyword golang --format sarif -o results --memory --file-perf-log --rule-perf-log --exclude-file "$EXCLUDE_FILES" 2>&1 | tee "$SCAN_LOG"
+          yak code-scan -t ./fs.zip -l golang --syntaxflow "$RULES_DIR" --format sarif -o results --memory --file-perf-log --rule-perf-log --exclude-file "$EXCLUDE_FILES" 2>&1 | tee "$SCAN_LOG"
           SCAN_STATUSES=("${PIPESTATUS[@]}")
           set -e
           if [ "${SCAN_STATUSES[1]}" -ne 0 ]; then
