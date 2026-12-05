@@ -98,18 +98,18 @@ SOLUTION
 REFERENCE
 )
 
-// Start with the response-writer factory name. Checking every getWriter receiver
-// would force project-wide type expansion before any output is examined.
-<include('java-spring-mvc-param')> as $source;
-<include('java-servlet-param')> as $source;
-.getWriter?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse$/}}() as $out;
-.getOutputStream?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse$/}}() as $out;
+// Restrict the backward flow to writes on a servlet response.
+.getWriter?{<getObject><typeName>?{have: /(^|\.)(HttpServletResponse|ServletResponse)(Wrapper)?$/}}() as $out;
+.getOutputStream?{<getObject><typeName>?{have: /(^|\.)(HttpServletResponse|ServletResponse)(Wrapper)?$/}}() as $out;
 $out./^(print|println|write)$/(*<slice(index=1)> as $arg) as $call;
 $out./^(printf|format)$/(*<slice(start=1)> as $arg) as $call;
-$arg?{<self> #{
-    include: `* & $source`,
-    exclude: `*?{opcode: call && <getCallee><name>?{have: /(?:^|\.)(escapeHtml[34]?|escapeXml(?:10|11)?|htmlEscape|forHtml\w*|forJavaScript\w*|encodeForHTML\w*)$/}}`,
-}->} as $tainted;
+check $call;
+<include('java-spring-mvc-param')> as $source;
+<include('java-servlet-param')> as $source;
+// Stop at an encoder as well as at a source to avoid traversing sanitized output.
+./^(escapeHtml[34]?|escapeXml(?:10|11)?|htmlEscape|forHtml\w*|forJavaScript\w*|encodeForHTML\w*)$/() as $encoded;
+$source + $encoded as $boundary;
+$arg?{!opcode: const}?{<self> #{depth: 14, until: `* & $boundary`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(start=1)> & $tainted} as $mid;
 
 alert $mid for {

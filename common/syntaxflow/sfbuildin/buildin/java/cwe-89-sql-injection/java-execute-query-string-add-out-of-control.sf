@@ -57,55 +57,26 @@ User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
 SOLUTION
 )
 
-// ======================== Rule Body ========================
-
-// Match all SQL statement sinks that execute a tainted SQL string.
-// The glob execute* covers executeQuery, executeUpdate, execute and
-// executeLargeUpdate in one pattern. The createStatement() chain keeps
-// the match on java.sql.Statement, so non-SQL execute* calls don't match.
-.createStatement().execute*(,* as $params);
-
-// Connection.prepareStatement(String sql) is also a SQL injection sink
-// when the SQL string is concatenated from user input. Bare forwarding of
-// a formal parameter (JDBC wrappers / statement-cache lambdas) is not.
-.prepareStatement(,* as $prepParams);
-$params + $prepParams as $sinkArgs
+// Audit JDBC statements built from an unresolved caller parameter.
+.createStatement()./^(execute|executeQuery|executeUpdate|executeLargeUpdate|addBatch)$/(*<slice(index=1)> as $params);
+./^(prepareStatement|prepareCall)$/(*<slice(index=1)> as $prepParams);
+$params + $prepParams as $sinkArgs;
 check $sinkArgs;
 
-// Track StringBuilder.append chains that also feed the sink, so the
-// propagation covers both concatenation ("a" + x) and append builders.
-$params<getCallee>?{<name>?{have:toString}}<getObject>.append(,* as $appendParams)
-$prepParams<getCallee>?{<name>?{have:toString}}<getObject>.append(,* as $prepAppendParams)
+$params<getCallee>?{<name>?{have: toString}}<getObject>.append(*<slice(index=1)> as $appendParams);
+$prepParams<getCallee>?{<name>?{have: toString}}<getObject>.append(*<slice(index=1)> as $prepAppendParams);
 
-// $limited restricts taint to the sink function's own formal parameters,
-// avoiding false positives where a tainted value merely co-occurs with the
-// sink call instead of flowing into its SQL argument.
-$params<getFunc><getFormalParams> as $limited
-$prepParams<getFunc><getFormalParams> as $prepLimited
-
-$params + $appendParams as $params
-
-$params ?{opcode: param} as $directly
-$params ?{!opcode:param} #{include:<<<INCLUDE
-  *?{opcode:param && <self> & $limited}
-INCLUDE
-}-> as $indirectly
-
-// prepareStatement: only concatenation (opcode add) or StringBuilder.append,
-// not JDBC wrappers that forward a sql parameter / field (k.sql).
-$prepParams ?{opcode: add} #{include:<<<INCLUDE
-  *?{opcode:param && <self> & $prepLimited}
-INCLUDE
-}-> as $prepAdd
-$prepAppendParams ?{opcode: param} as $prepAppendDirect
-$prepAdd + $prepAppendDirect as $prepIndirect
-
-$directly + $indirectly + $prepIndirect as $vuln
+// Exclude the implicit receiver and servlet infrastructure parameters.
+$sinkArgs<getFunc><getFormalParams>?{opcode: param && !have: this}?{!<typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest|HttpServletResponse|ServletResponse|HttpSession|FilterChain)(Wrapper)?$/ || have: /^(byte|short|int|long|float|double)$/}} as $formal;
+$prepParams?{opcode: add} as $prepConcat;
+$params + $appendParams + $prepConcat + $prepAppendParams as $dynamicSql;
 
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-$vuln?{<self> #{include: `* & $source`}->} as $webFlow;
-$vuln - $webFlow as $audit;
+$dynamicSql?{!opcode: const}?{<self> #{until: `* & $source`}-> & $source} as $webFlow;
+$dynamicSql - $webFlow as $auditSql;
+$auditSql #{until: `* & $formal`}-> & $formal as $audit;
+
 alert $audit for {
 	type: "audit",
 	level: "middle",

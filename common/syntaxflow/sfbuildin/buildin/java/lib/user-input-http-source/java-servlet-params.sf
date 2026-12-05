@@ -105,48 +105,20 @@ SOLUTION
 REFERENCE
 )
 
-HttpServletRequest?{opcode:param}?{<typeName>?{have:'javax.servlet.http.HttpServletRequest'}} as $req
-/(do(Get|Post|Delete|Filter|[A-Z]\w+))|(service)/<getFormalParams>?{!have: this && opcode: param } as $req;
-$req.getParameter() as $directParam;
-$req -{
-  hook: `*.getParameter() as $indirectParam`
-}->;
-// Additional Servlet user-input APIs. The original rule only hooked
-// getParameter/getInputStream/getSession, which left many securibench-micro
-// cases (Aliasing6 getParameterValues, Basic35 getQueryString/getProtocol,
-// Basic31 getCookies, getHeader*) as false negatives: the downstream vuln
-// rules include `$source` but $source never matched, so no risk fired.
-// Each family is hooked both on the bound `$req` and on any receiver whose
-// declared type is HttpServletRequest, so interprocedural cases where the
-// request is passed in as a ServletRequest-typed parameter are still caught.
-$req.getParameterValues() as $paramValues;
-*.getParameterValues()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectParamValues;
-$req.getParameterMap() as $paramMap;
-*.getParameterMap()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectParamMap;
-$req.getParameterNames() as $paramNames;
-*.getParameterNames()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectParamNames;
-$req.getQueryString() as $queryString;
-*.getQueryString()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectQueryString;
-$req.getHeader() as $header;
-$req -{
-  hook: `*.getHeader() as $indirectHeader`
-}->;
-$req.getHeaders() as $headers;
-$req.getHeaderNames() as $headerNames;
-$req.getCookies() as $cookies;
-*.getCookies()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectCookies;
-$req.getProtocol() as $protocol;
-*.getProtocol()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectProtocol;
-$req.getScheme() as $scheme;
-*.getScheme()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectScheme;
-$req.getAuthType() as $authType;
-*.getAuthType()?{<getCallee><getObject><typeName>?{have:'HttpServletRequest'}} as $indirectAuthType;
-.getInputStream?{<getObject><typeName>?{have: *Http*Request*}}() as $getInputStream;
-.getSession?{<getObject><typeName>?{have: *Http*Request*}}() as $getSession;
-/^(getParameter|getParameterValues|getParameterMap|getParameterNames|getHeader|getHeaders|getHeaderNames|getCookies|getInputStream|getReader|getQueryString)$/?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest$/}}() as $httpInput;
-/^getValue$/?{<getObject><typeName>?{have: /(^|\.)(Cookie)$/}}() as $cookieValue;
-/^getTheParameter$/?{<getObject><typeName>?{have: /(^|\.)SeparateClassRequest$/}}() as $wrappedInput;
-$httpInput + $cookieValue + $wrappedInput + $directParam + $indirectParam + $paramValues + $indirectParamValues + $paramMap + $indirectParamMap + $paramNames + $indirectParamNames + $queryString + $indirectQueryString + $header + $indirectHeader + $headers + $headerNames + $cookies + $indirectCookies + $protocol + $indirectProtocol + $scheme + $indirectScheme + $authType + $indirectAuthType + $getInputStream + $getSession as $output;
+// Match extraction calls by receiver type, including requests passed to helpers.
+.getParameterValues?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $indirectParamValues;
+.getQueryString?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $indirectQueryString;
+/^(getParameter|getParameterMap|getParameterNames|getProtocol|getScheme)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
+/^(getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath|getSession)$/?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $httpInput;
+/^(getValue|getName)$/?{<getObject><typeName>?{have: /(^|\.)Cookie$/}}() as $cookieInput;
+// getTheValue returns a constant. These two methods read the delegated request.
+/^(getTheParameter|getTheCookie)$/?{<getObject><typeName>?{have: /(^|\.)SeparateClassRequest$/}}() as $wrappedInput;
+/^(getInputStream|getReader)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $requestBody;
+// A local request-body helper remains a source at its call sites.
+$requestBody<getFunc>?{<name>?{have: /(^|[.$])getRequestBody$/}} as $bodyReader;
+$bodyReader() as $wrappedInput;
+$httpInput + $indirectParamValues + $indirectQueryString + $cookieInput + $requestBody + $wrappedInput as $output;
+
 alert $output for {
 	title: "Audit Java Servlet User Input",
 	title_zh: "审计Java Servlet用户输入",

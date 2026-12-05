@@ -51,7 +51,7 @@ $attributeMethods?{<getObject><fullTypeName>?{have: /^(?:javax|jakarta)\.servlet
 $attributeMethods?{<getObject> & $requestSessions} as $sessionMethods
 
 $sessionMethods(*<slice(start=1)> as $arg) as $call;
-$arg?{<self> #{include: `* & $source`}->} as $tainted;
+$arg?{!opcode: const}?{<self> #{until: `* & $source`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(start=1)> & $tainted} as $hit;
 
 alert $hit for {

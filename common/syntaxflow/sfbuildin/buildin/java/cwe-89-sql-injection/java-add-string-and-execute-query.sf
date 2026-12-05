@@ -95,19 +95,19 @@ REFERENCE
 	level: "middle"
 )
 
+// Audit concatenation in query wrappers. JDBC and Spring JDBC have dedicated rules.
+./^(nativeQuery\w*|createNativeQuery|createQuery)$/(*<slice(index=1)> as $query);
+check $query;
 g"SELECT*" as $sqlConst;
 g"select*" as $sqlConst;
-
-// Require the concatenation itself to reach a SQL argument.
-$sqlConst -{until: `*?{opcode: call && <getCallee><name>?{have: /(?i)(query|execut|prepareStatement|insert|update)/}}`}-> as $sink;
-$sink?{<getActualParams><slice(index=1)><var(query)>};
-$query #{until: `*?{opcode: add}`}-> as $concat;
-$concat?{<self> #{until: `* & $sqlConst`}->}?{<self> #{until: `*?{opcode: call,param,phi,undefined}`}->} as $op;
-
+$query #{until: `*?{opcode: add}`}->?{opcode: add} as $concat;
+$concat<getFunc><getFormalParams>?{opcode: param && !have: this} as $formal;
+$concat?{<self> #{until: `* & $sqlConst`}-> & $sqlConst}?{<self> #{until: `* & $formal`}-> & $formal} as $op;
 <include('java-servlet-param')> as $httpInput;
 <include('java-spring-mvc-param')> as $httpInput;
-$op?{<self> #{include: `* & $httpInput`}->} as $httpExpression;
+$op?{<self> #{until: `* & $httpInput`}-> & $httpInput} as $httpExpression;
 $op - $httpExpression as $audit;
+
 alert $audit for {
 	level: "middle",
 	type: "audit",

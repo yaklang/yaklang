@@ -94,14 +94,34 @@ REFERENCE
 
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-Runtime.getRuntime().exec(*<slice(index=1)> as $arg) as $call;
-.exec?{<getObject><typeName>?{have: /(^|\.)Runtime$/}}(*<slice(index=1)> as $arg) as $call;
-<include('java-command-exec-sink')> as $processArg;
-$processArg as $arg;
-$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /^encodeForOS$/}}`}->} as $tainted;
-$call?{<getActualParams><slice(index=1)> & $tainted} as $runtimeHit;
-$tainted & $processArg as $processHit;
-$runtimeHit + $processHit as $hit;
+// Runtime.exec accepts a command and, in its two- and three-argument overloads,
+// an array of environment assignments supplied to the child process.
+Runtime.getRuntime().exec(*<slice(index=1)> as $runtimeArg) as $runtimeCall;
+Runtime.getRuntime().exec(*<slice(index=2)> as $runtimeArg);
+.exec?{<getObject><typeName>?{have: /(^|\.)Runtime$/}} as $runtimeExec;
+$runtimeExec(*<slice(index=1)> as $runtimeArg) as $runtimeCall;
+$runtimeExec(*<slice(index=2)> as $runtimeArg);
+/^(java\.lang\.)?ProcessBuilder$/(*<slice(start=1)> as $builderArg) as $builderCall;
+.command?{<getObject><typeName>?{have: /(^|\.)ProcessBuilder$/}}(*<slice(start=1)> as $builderArg) as $builderCall;
+// A command list may be populated after construction.
+$builderArg./^(add|addAll)$/(*<slice(start=1)> as $listElement);
+
+<include('java-command-exec-sink')> as $otherArg;
+$runtimeArg + $builderArg + $listElement + $otherArg as $arg;
+.encodeForOS() as $encoded;
+$source + $encoded as $boundary;
+$arg?{!opcode: const}?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
+
+$runtimeCall?{<getActualParams><slice(index=1)> & $tainted} as $runtimeHit;
+$runtimeCall?{<getActualParams><slice(index=2)> & $tainted} as $runtimeHit;
+$tainted as $controlledCommand;
+$builderArg?{./^(add|addAll)$/()?{<getActualParams><slice(start=1)> & $tainted}} as $controlledCommand;
+$builderCall?{<getActualParams><slice(start=1)> & $controlledCommand} as $builderHit;
+$runtimeHit<getActualParams> as $reportedArg;
+$builderHit<getActualParams> as $reportedArg;
+$otherArg & $tainted as $otherHit;
+$otherHit - $reportedArg as $remainingHit;
+$runtimeHit + $builderHit + $remainingHit as $hit;
 
 alert $hit for {
 	level: "middle",

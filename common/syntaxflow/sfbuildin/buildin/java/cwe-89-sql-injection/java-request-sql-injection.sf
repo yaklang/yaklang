@@ -18,12 +18,27 @@ Use a parameterized statement and bind request values separately.
 SOLUTION
 )
 
+/^(execute|executeQuery|executeUpdate|executeLargeUpdate|addBatch)$/?{<getObject><typeName>?{have: /(^|\.)(Statement|PreparedStatement|CallableStatement)$/}}(*<slice(index=1)> as $arg) as $call;
+.createStatement()./^(execute|executeQuery|executeUpdate|executeLargeUpdate|addBatch)$/(*<slice(index=1)> as $arg) as $call;
+/^(prepareStatement|prepareCall)$/?{<getObject><typeName>?{have: /(^|\.)Connection$/}}(*<slice(index=1)> as $arg) as $call;
+/^(query|queryForObject|queryForList|queryForMap|queryForRowSet|update|batchUpdate|execute)$/ as $springMethod;
+$springMethod?{<getObject><typeName>?{have: /(^|\.)(JdbcTemplate|JdbcOperations|NamedParameterJdbcTemplate|NamedParameterJdbcOperations)$/}}(*<slice(index=1)> as $arg) as $call;
+// Qualified static fields can lose their declared type in the Java SSA.
+/(?i)(^|\.)(jdbcTemplate|namedParameterJdbcTemplate)$/./^(query|queryForObject|queryForList|queryForMap|queryForRowSet|update|batchUpdate|execute)$/(*<slice(index=1)> as $arg) as $call;
+$springMethod?{<getObject><name>?{have: /(?i)(^|\.)(jdbcTemplate|namedParameterJdbcTemplate)$/}}(*<slice(index=1)> as $arg) as $call;
+check $call;
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-/^(execute|executeQuery|executeUpdate|executeLargeUpdate|addBatch)$/?{<getObject><typeName>?{have: /(^|\.)(Statement|PreparedStatement|CallableStatement)$/}}(*<slice(index=1)> as $arg) as $call;
-/^(prepareStatement|prepareCall)$/?{<getObject><typeName>?{have: /(^|\.)Connection$/}}(*<slice(index=1)> as $arg) as $call;
-/^(query|queryForObject|queryForList|queryForMap|queryForRowSet|update|batchUpdate|execute)$/?{<getObject><typeName>?{have: /(^|\.)(JdbcTemplate|JdbcOperations|NamedParameterJdbcTemplate|NamedParameterJdbcOperations)$/}}(*<slice(index=1)> as $arg) as $call;
-$arg?{<self> #{include: `* & $source`}->} as $tainted;
+
+// Stop the flow at numeric conversions, which cannot introduce SQL syntax.
+./^(parseByte|parseShort|parseInt|parseUnsignedInt|parseLong|parseUnsignedLong|parseFloat|parseDouble)$/() as $parsedNumber;
+// SeparateClassRequest.getTheValue returns a fixed string.
+.getTheValue?{<getObject><typeName>?{have: /^org\.owasp\.benchmark\.helpers\.SeparateClassRequest$/}}() as $constantWrapperValue;
+$source + $parsedNumber + $constantWrapperValue as $boundary;
+$arg?{!opcode: const}?{<self> #{
+    until: `* & $boundary`,
+    exclude: `*?{<typeName>?{have: /^(byte|short|int|long|float|double)$/}}`,
+}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 
 alert $hit for {

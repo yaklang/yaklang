@@ -62,8 +62,13 @@ REFERENCE
 
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-search?{<getObject><typeName>?{have: /(^|\.)(InitialDirContext|DirContext|InitialLdapContext|LdapContext)$/}}(*<slice(index=2)> as $arg) as $call;
-$arg?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /^(encodeForLDAP|escapeLdapFilter)$/}}`}->} as $tainted;
+.search?{<getObject><typeName>?{have: /(^|\.)(InitialDirContext|DirContext|InitialLdapContext|LdapContext)$/}} as $search;
+$search(*<slice(index=1)> as $arg) as $call;
+$search(*<slice(index=2)> as $arg);
+./^(encodeForLDAP|encodeForDN|escapeLdapFilter)$/() as $encoded;
+$source + $encoded as $boundary;
+$arg?{!opcode: const}?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
+$call?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 $call?{<getActualParams><slice(index=2)> & $tainted} as $hit;
 
 alert $hit for {

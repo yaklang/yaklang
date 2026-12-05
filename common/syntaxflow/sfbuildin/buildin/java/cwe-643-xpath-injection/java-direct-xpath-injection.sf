@@ -63,13 +63,12 @@ REFERENCE
 
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-/^(evaluate|compile|evaluateExpression)$/?{<getObject><typeName>?{have: /(^|\.)XPath$/}}(*<slice(index=1)> as $arg) as $call;
+/^(evaluate|compile|evaluateExpression)$/?{<getObject><typeName>?{have: /(^|\.)XPath$/ && !have: /(^|\.)XPathExpression$/}}(*<slice(index=1)> as $arg) as $call;
 .newXPath() as $xpath;
-$xpath./^(evaluate|compile|evaluateExpression)$/(*<slice(index=1)> as $arg) as $call;
-$arg?{<self> #{
-    include: `* & $source`,
-    exclude: `*?{opcode: call && <getCallee><name>?{have: /(^|\.)(escapeXPath|encodeForXPath|replace)$/}}`,
-}->} as $tainted;
+$xpath./^(evaluate|compile|evaluateExpression)$/?{<getObject> & $xpath}(*<slice(index=1)> as $arg) as $call;
+./^(escapeXPath|encodeForXPath)$/() as $encoded;
+.replace()?{<getActualParams><slice(index=1)>?{=="'"} && <getActualParams><slice(index=2)>?{=="''"}} as $encoded;
+$arg?{!opcode: const}?{<self> #{include: `* & $source`, exclude: `* & $encoded`}->} as $tainted;
 $call?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 
 alert $hit for {
