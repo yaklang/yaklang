@@ -96,7 +96,11 @@ func (r *recovery) markString(id int64, depth int) {
 			r.stringValues[id] = true
 		}
 	}
-	if addr, ok := r.resolveID(id, 0); ok && addr.offset >= 0 {
+	if ref, ok := r.siteField[id]; ok {
+		// The field that produced the value is the character pointer, even
+		// when the value itself resolves to its own object.
+		r.stringAddrs[ref] = true
+	} else if addr, ok := r.resolveID(id, 0); ok && addr.offset >= 0 {
 		r.stringAddrs[fieldRef{base: addr.base, offset: addr.offset}] = true
 	}
 	_, value := r.valueOf(id)
