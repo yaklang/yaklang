@@ -21,7 +21,18 @@ SOLUTION
 	alert_min: 1
 )
 request.* as $src
-redirect(* as $arg)
+request.args.get() as $src;
+request.form.get() as $src;
+request.form.getlist() as $src;
+request.values.get() as $src;
+request.GET.get() as $src;
+request.POST.get() as $src;
+request.cookies.get() as $src;
+request.get_json() as $src;
+request.cookies.* as $src;
+
+redirect(*<slice(index=0)> as $arg)
+flask.redirect(*<slice(index=0)> as $arg)
 $arg?{!have: /phi\(/}?{!have: /url_for/}?{!(<self><getUsers()>?{opcode: undefined && <name>?{have: /(?i)startswith/}})}?{<self> #{include: `* & $src`}->} as $hit
 alert $hit for {
 	level: "middle",
@@ -93,4 +104,22 @@ def wb_health():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
 NEG
+)
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://cookie_redirect.py": <<<CASE
+import flask
+
+def redirect_user():
+    return flask.redirect(flask.request.cookies.get("next", "/"))
+CASE
+	"safefile://fixed_redirect.py": <<<CASE
+import flask
+
+def redirect_user():
+    flask.request.cookies.get("next", "/")
+    return flask.redirect("/home")
+CASE
 )

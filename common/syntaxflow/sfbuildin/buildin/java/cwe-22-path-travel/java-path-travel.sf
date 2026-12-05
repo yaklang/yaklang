@@ -89,26 +89,24 @@ SOLUTION
 REFERENCE
 )
 
+<include('java-write-filename-sink')> as  $sink;
+<include('java-read-filename-sink')> as $sink;
+/^java\.io\.FileOutputStream$/(*<slice(index=1)> as $sink);
+check $sink;
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-<include('java-write-filename-sink')> as  $sink;
-<include('java-read-filename-sink')> as  $sink;
+.getParameter?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest$/}}() as $source;
+.getHeader?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest$/}}() as $source;
 
 $source as $sourceCfg;
 $sink?{<cfgGuards()>?{!opcode: return}} as $data
 
 $data #{
     include:`* & $source`,
-    exclude:`* ?{opcode:call}?{!<self> & $source}?{!<self> & $sink}`,
     exclude:`* ?{<cfgGuards(opcode: return)>}`,
 }-> as $path;
 
 $path?{*<cfgDominates(target: "$sourceCfg")>?{have: "true"}} as $high;
-
-$sink #{
-    include:`<self> & $source`,
-}->as $low;
-
 
 alert $high for {
 	desc: <<<DESC
@@ -485,4 +483,28 @@ public class WbSastJavaPathtraversalSafe {
 
 }
 NEG
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://ConstructorPath.java": <<<CASE
+class ConstructorPath {
+    void open(javax.servlet.http.HttpServletRequest request) throws Exception {
+        String name = java.net.URLDecoder.decode(request.getParameter("name"), "UTF-8");
+        new java.io.File(name).exists();
+        new java.io.FileInputStream(name).close();
+        new java.io.FileOutputStream(name).close();
+    }
+}
+CASE
+	"safefile://ConstantPath.java": <<<CASE
+class ConstantPath {
+    void open(javax.servlet.http.HttpServletRequest request) throws Exception {
+        request.getParameter("name");
+        new java.io.File("/var/data/static.txt").exists();
+        new java.io.FileInputStream("/var/data/static.txt").close();
+    }
+}
+CASE
 )

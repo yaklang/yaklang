@@ -39,7 +39,7 @@ class RndSafe {
 NEG
 )
 
-${*.java}.pattern_regex(/new\s+Random\s*\(/) as $hit
+${*.java}.pattern_regex(/\bnew\s+(?:java\s*\.\s*util\s*\.\s*)?Random\s*\(/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 Java java.util.Random",
@@ -47,3 +47,14 @@ alert $hit for {
 	message: "检测 Java java.util.Random",
 	risk: "weak-randomness",
 }
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://Qualified.java": <<<CASE
+class Qualified { long value() { return new java.util.Random().nextLong(); } }
+CASE
+	"safefile://Secure.java": <<<CASE
+class Secure { long value() { return new java.security.SecureRandom().nextLong(); } }
+CASE
+)

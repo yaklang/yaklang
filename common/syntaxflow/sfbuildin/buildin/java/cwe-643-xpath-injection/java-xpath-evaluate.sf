@@ -36,8 +36,17 @@ class S { void ok() { System.out.println("static-xpath"); } }
 NEG
 )
 
-XPath.evaluate as $call
-evaluate(* as $e) as $call
+// XPathExpression.evaluate takes the document; the expression is passed to compile.
+compile?{<getObject><typeName>?{have: /(^|\.)XPath$/}} as $compiler
+$compiler().evaluate() as $allCompiledEvaluations
+evaluate?{<getObject><typeName>?{have: /(^|\.)XPath$/}}() as $typedEvaluate
+$typedEvaluate - $allCompiledEvaluations as $directEvaluate
+$directEvaluate?{<getActualParams><slice(index=1)>?{!opcode: const}<var(query)>}
+
+$compiler(*<slice(index=1)>?{!opcode: const} as $expression)
+$expression<getUsers>?{opcode: call && <getCallee> & $compiler} as $compileCall
+$compileCall.evaluate() as $compiledCall
+$query + $compiledCall as $call
 alert $call for {
 	level: "middle",
 	title: "Struct scan: Java XPath.evaluate",
@@ -45,3 +54,32 @@ alert $call for {
 	message: "结构扫描：Java XPath.evaluate",
 	risk: "xpath-injection",
 }
+
+desc(
+	lang: java
+	"safefile://ConstantXPath.java": <<<CASE
+import javax.xml.xpath.XPath;
+class ConstantXPath {
+    void safe(XPath xp, Object doc, groovy.lang.GroovyShell shell, String input) throws Exception {
+        xp.evaluate("/users/user", doc);
+        xp.compile("/users/user").evaluate(doc);
+        shell.evaluate(input);
+    }
+}
+CASE
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://CompiledXPath.java": <<<POS
+import javax.xml.xpath.XPath;
+import javax.xml.xpath.XPathExpression;
+class CompiledXPath {
+    void run(XPath xpath, String expression, Object document) throws Exception {
+        XPathExpression compiled = xpath.compile(expression);
+        compiled.evaluate(document);
+    }
+}
+POS
+)

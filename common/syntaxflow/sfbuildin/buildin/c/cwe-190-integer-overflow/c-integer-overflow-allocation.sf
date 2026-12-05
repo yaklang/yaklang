@@ -20,7 +20,7 @@ integer-overflow
 
 ### 检测方式
 这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明分配大小参数里出现了乘法或加法，仍需确认操作数是否来自外部输入、是否做了上界检查。
-正则匹配 `malloc(`、`calloc(`、`realloc(` 的参数中出现 `*` 或 `+`。
+正则要求分配参数中的加法或乘法包含变量名，并跳过数字与 `sizeof(type)` 的组合。
 
 ### 参考
 - [CWE-190：Integer Overflow or Wraparound](https://cwe.mitre.org/data/definitions/190.html)
@@ -43,6 +43,8 @@ REFERENCE
 void bad(size_t n) {
     char *p = malloc(n * 2);
     char *q = realloc(p, n + 1);
+    int *items = malloc(n * sizeof(int));
+    char *more = malloc(sizeof(char) * n);
 }
 POS
 	"safefile://ok.c": <<<NEG
@@ -51,11 +53,16 @@ POS
 void ok(size_t n) {
     char *p = malloc(n);
     char *q = calloc(n, 1);
+    int *items = malloc(10 * sizeof(int));
+    char *bytes = malloc(5 * sizeof(char));
+    int *rows = calloc(2 * 4, sizeof(int));
+    char *more = realloc(p, 32 + 16);
 }
 NEG
 )
 
-${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(malloc|calloc|realloc)\s*\([^;]{0,400}(\*|\+)[^;]{0,400}\)/) as $hit
+${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\((?:[^();]|\([^();]*\))*?(?:\(\s*)?\b(?!sizeof\b)[A-Za-z_]\w*\s*[+*](?:[^();]|\([^();]*\))*?\)/) as $hit
+${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\((?:[^();]|\([^();]*\))*?[+*]\s*\(?\s*\b(?!sizeof\b)[A-Za-z_]\w*(?:[^();]|\([^();]*\))*?\)/) as $hit
 
 alert $hit for {
 	level: "high",

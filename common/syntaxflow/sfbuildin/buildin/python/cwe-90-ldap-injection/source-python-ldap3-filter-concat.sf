@@ -1,0 +1,52 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Source scan: Python ldap3 search filter interpolation"
+	title_zh: "源码匹配：Python ldap3 搜索过滤器拼接"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-ldap3-filter-concat"
+	risk: "ldap-injection"
+	cwe: "CWE-90"
+	desc: <<<DESC
+### Risk
+Interpolating a value into an LDAP search filter can let input change the filter structure. This source rule looks for ldap3 search filters built with interpolation or concatenation and for local variables holding those filters.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Use `ldap3.utils.conv.escape_filter_chars` for values inserted into LDAP filter assertions. Keep the filter structure fixed and validate any user-selected attribute names against an allowlist.
+SOLUTION
+	alert_min: 2
+	"file://search.py": <<<POS
+import ldap3
+from flask import request
+
+def search_users(conn: ldap3.Connection):
+    name = request.form.get("name", "")
+    search_filter = f"(uid={name})"
+    conn.search("ou=users", search_filter)
+
+def search_by_email(conn: ldap3.Connection):
+    email = request.form.get("email", "")
+    conn.search("ou=users", "(mail=" + email + ")")
+POS
+	"safefile://search.py": <<<NEG
+import ldap3
+from ldap3.utils.conv import escape_filter_chars
+from flask import request
+
+def search_users(conn: ldap3.Connection):
+    name = request.form.get("name", "")
+    conn.search("ou=users", "(uid=guest)")
+    conn.search("ou=users", "(uid=" + escape_filter_chars(name) + ")")
+NEG
+)
+
+${*.py}.pattern_regex(/(?m)\b(?:import\s+ldap3\b|from\s+ldap3\s+import\b)[\s\S]*?\.search\s*\(\s*[^,\r\n]+,\s*(?:f["'][^\r\n]*\{(?!escape_filter_chars\s*\()[^{}\r\n]+\}|["']\([^\r\n]*?["']\s*\+\s*(?!escape_filter_chars\s*\()(?=\w)\w+)/) as $hit
+${*.py}.pattern_regex(/(?m)\b(?:import\s+ldap3\b|from\s+ldap3\s+import\b)[\s\S]*?\b(\w+)\s*=\s*(?:f["']\([^\r\n]*\{(?!escape_filter_chars\s*\()[^{}\r\n]+\}|["']\([^\r\n]*?["']\s*\+\s*(?!escape_filter_chars\s*\()(?=\w)\w+)[^\r\n]*(?:\r?\n[^\r\n]*){1,8}?\.search\s*\(\s*[^,\r\n]+,\s*\1\s*[,)]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Dynamically constructed ldap3 search filter",
+	title_zh: "ldap3 搜索过滤器拼接",
+	risk: "ldap-injection",
+}

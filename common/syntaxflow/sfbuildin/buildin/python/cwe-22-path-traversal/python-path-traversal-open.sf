@@ -13,7 +13,7 @@ desc(
 请求参数进入 `open()` 的文件路径，且未经过规范化与根目录限制。攻击者可用 `../` 读取任意文件。
 
 ### 检测方式
-跟踪 Flask/Django 请求参数到 `open()` 的第一个参数。路径经过 `resolve`、`realpath`、`abspath` 处理时跳过。
+跟踪 Flask/Django 请求参数到 `open()`、`codecs.open()` 或 `pathlib.Path()` 的路径参数。路径经过 `resolve`、`realpath`、`abspath` 处理时跳过。
 
 ### 风险类型
 path-traversal
@@ -37,13 +37,20 @@ REFERENCE
 	alert_min: 1
 )
 
-request.args.get(* as $src)
-request.form.get(* as $src)
-request.values.get(* as $src)
-request.GET.get(* as $src)
-request.POST.get(* as $src)
+request.args.get() as $src;
+request.form.get() as $src;
+request.form.getlist() as $src;
+request.values.get() as $src;
+request.GET.get() as $src;
+request.POST.get() as $src;
+request.cookies.get() as $src;
+request.get_json() as $src;
+request.cookies.* as $src;
 
-open(* as $arg)
+open(*<slice(index=0)> as $arg);
+codecs.open(*<slice(index=0)> as $arg);
+pathlib.Path(*<slice(index=0)> as $arg);
+Path(*<slice(index=0)> as $arg);
 $arg?{<self> #{include: <<<CODE
 * & $src as $__next__
 CODE
@@ -82,4 +89,28 @@ def read_file():
         abort(404)
     return target.read_text()
 SAFE
+)
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://cookie_path.py": <<<CASE
+import codecs
+import pathlib
+from flask import request
+
+def read_file():
+    name = request.cookies.get("name", "")
+    choices = request.form.getlist("choices")
+    pathlib.Path(choices[0]).exists()
+    return codecs.open(name, "r").read()
+CASE
+	"safefile://fixed_path.py": <<<CASE
+import codecs
+from flask import request
+
+def read_file():
+    request.cookies.get("name", "")
+    return codecs.open("/var/data/default.txt", "r").read()
+CASE
 )

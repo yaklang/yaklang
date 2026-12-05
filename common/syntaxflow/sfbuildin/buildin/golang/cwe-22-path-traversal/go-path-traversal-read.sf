@@ -11,7 +11,7 @@ desc(
 请求参数和固定目录 `filepath.Join` 后直接读取。`../` 可以逃出目录。
 
 ### 检测方式
-`Get` 来源流入 `os.ReadFile`；路径经过 `filepath.Clean` 时跳过。
+`Get` 来源流入 `os.ReadFile`、`os.Open`、`os.WriteFile` 或 `os.Create` 的路径参数；路径经过 `filepath.Clean` 时跳过。
 DESC
 	solution: <<<SOLUTION
 - 用 `filepath.Clean` 规范化后校验 `strings.HasPrefix(target, root+separator)`。
@@ -20,8 +20,11 @@ SOLUTION
 	alert_min: 1
 	rule_id: "cf914a21-475f-4840-98af-65d845cbdef9"
 )
-*.Get(* as $src)
-os.ReadFile(* as $arg)
+*.Get() as $src
+os.ReadFile(*<slice(index=0)> as $arg);
+os.Open(*<slice(index=0)> as $arg);
+os.WriteFile(*<slice(index=0)> as $arg);
+os.Create(*<slice(index=0)> as $arg);
 $arg?{<self> #{include: `* & $src`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)Clean/}}`}->} as $hit
 alert $hit for {
 	level: "high",
@@ -100,4 +103,39 @@ func main() {
 	http.ListenAndServe(":"+port, mux)
 }
 NEG
+)
+
+desc(
+	lang: golang
+	alert_min: 1
+	"file://os_paths.go": <<<CASE
+package main
+
+import (
+    "net/http"
+    "os"
+)
+
+func paths(r *http.Request) {
+    name := r.URL.Query().Get("name")
+    os.Open(name)
+    os.WriteFile(name, []byte("data"), 0600)
+    os.Create(name)
+}
+CASE
+	"safefile://fixed_os_paths.go": <<<CASE
+package main
+
+import (
+    "net/http"
+    "os"
+)
+
+func fixedPaths(r *http.Request) {
+    value := r.URL.Query().Get("name")
+    os.Open("/var/data/read.txt")
+    os.WriteFile("/var/data/write.txt", []byte(value), 0600)
+    os.Create("/var/data/new.txt")
+}
+CASE
 )
