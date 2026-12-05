@@ -1,0 +1,51 @@
+{
+  "name": "nested-single-field",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function first @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:ptr64 = load v1 [read_memory]",
+    "  0x1002  v3:ptr64 = load v2 [read_memory]",
+    "  0x1003  v4:i64 = call @strlen, v3 [call]",
+    "  0x1004  return v4"
+  ],
+  "ssair": [
+    "; outer handle -> table of char pointers -> text"
+  ],
+  "source": [
+    "struct bundle { char **names; };",
+    "int first(struct bundle *b) { return (int)strlen(b->names[0]); }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "pointer",
+            "char_pointer": true,
+            "pointer_depth": 2
+          }
+        ],
+        "members": 1
+      },
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "pointer",
+            "char_pointer": true,
+            "pointer_depth": 1
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}
