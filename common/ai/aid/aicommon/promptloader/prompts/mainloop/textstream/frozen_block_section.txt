@@ -17,6 +17,11 @@
 * `{{ .Name }}`: {{ .Description }}
 {{ end }}
 > 此处为优先展示目录；完整能力范围可按需通过能力检索入口查询。
+
+## 工具路由硬性规则：终端取证采集
+- 目标为「采集器 / 终端取证 / 主机取证 / 溯源取证」端点时（默认端口 8765，或用户提供 64 位临时 token，或出现 /v1/health、/v1/jobs 接口），必须使用内置工具 `incident_collector`，不得用通用 HTTP 工具手搓协议。
+- 执行顺序：`require_tool` 加载 Schema → `directly_call_tool` 执行 `incident_collector`：operation=check_connection → start_collection（先向用户说明采集范围并取得确认，confirmed=true）→ get_status（轮询至 completed）→ fetch_bundle → cleanup_bundle。
+- 禁止用 `do_http_request` / `simple_crawler` 探测采集器路由、枚举接口或逐个头试鉴权；这类调用会被运行时直接拒绝并提示改用内置工具。
 {{ end }}
 
 {{ if .SkillInventory }}{{ .SkillInventory }}{{ end }}

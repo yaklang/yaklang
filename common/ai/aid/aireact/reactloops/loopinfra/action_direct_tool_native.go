@@ -78,6 +78,9 @@ func verifyNativeDirectTool(loop *reactloops.ReActLoop, action *aicommon.Action)
 	if valid, errors := tool.ValidateParams(params); !valid {
 		return directToolParameterError(loop, name, utils.Errorf("invalid arguments for %q: %s", name, strings.Join(errors, "; ")))
 	}
+	if err := reactloops.GuardCollectorToolCall(loop, name, params); err != nil {
+		return directToolParameterError(loop, name, err)
+	}
 	reactloops.MaybeWarnBashBeforeEdit(loop, name)
 	loop.SetActionExecutionValue(action, "directly_call_tool_name", name)
 	loop.SetActionExecutionValue(action, actionStateNativeDirectParams, params)

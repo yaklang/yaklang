@@ -451,6 +451,13 @@ var loopAction_directlyCallTool = &reactloops.LoopAction{
 			}
 			mergedBlockParams := aicommon.MergeActionAITagParams(action, params, getDirectlyCallToolParamNames(loop, toolName))
 
+			// 采集器取证端点只允许走内置 incident_collector，禁止通用 HTTP 工具手搓协议。
+			if err := reactloops.GuardCollectorToolCall(loop, name, params); err != nil {
+				reportStatus(err.Error())
+				finishProgress("[blocked] collector endpoint requires incident_collector")
+				return nil, false, tool, err
+			}
+
 			valid, validationErrors := tool.ValidateParams(params)
 			if !valid {
 				validationSummary := strings.Join(validationErrors, "; ")

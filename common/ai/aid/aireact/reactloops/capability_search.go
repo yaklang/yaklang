@@ -3,12 +3,14 @@ package reactloops
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiskillloader"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
@@ -471,6 +473,9 @@ func ParseCapabilityDetails(jsonStr string) []CapabilityDetail {
 
 func searchToolsAndForges(r aicommon.AIInvokeRuntime, loop *ReActLoop, query string, keywords []string, limit int, result *CapabilitySearchResult, markdown *strings.Builder) {
 	searchConfiguredIMSender(r, query, result, markdown)
+	// Go 注册的内置工具不在 profile DB 的 ai_yak_tools 索引里，BM25 查不到，
+	// 这里补一遍运行时工具匹配（与 searchConfiguredIMSender 同一动机）。
+	searchRuntimeBuiltinTools(r, query, keywords, limit, result, markdown)
 
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
@@ -596,6 +601,127 @@ func searchConfiguredIMSender(r aicommon.AIInvokeRuntime, query string, result *
 		CapabilityType: "tool",
 		Description:    description,
 	})
+}
+
+// searchRuntimeBuiltinTools makes Go-registered builtin tools discoverable.
+// capability search's BM25 index only covers persisted tool records in the
+// profile database; tools registered through buildinaitools (for example
+// incident_collector) live in the runtime tool manager and would otherwise be
+// invisible no matter how the user phrases the query.
+func searchRuntimeBuiltinTools(r aicommon.AIInvokeRuntime, query string, keywords []string, limit int, result *CapabilitySearchResult, markdown *strings.Builder) {
+	if r == nil || r.GetConfig() == nil || result == nil || markdown == nil {
+		return
+	}
+	manager := r.GetConfig().GetAiToolManager()
+	if manager == nil {
+		return
+	}
+	tools, err := manager.GetEnableTools()
+	if err != nil || len(tools) == 0 {
+		return
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+
+	matched := make(map[string]bool, len(result.MatchedToolNames))
+	for _, name := range result.MatchedToolNames {
+		matched[name] = true
+	}
+
+	type runtimeToolHit struct {
+		tool  *aitool.Tool
+		score int
+	}
+	var hits []runtimeToolHit
+	for _, tool := range tools {
+		if tool == nil || strings.TrimSpace(tool.Name) == "" || matched[tool.Name] {
+			continue
+		}
+		// MCP 工具由专用链路检索，避免重复。
+		if buildinaitools.IsMCPToolName(tool.Name) || buildinaitools.IsMCPRelatedToolName(tool.Name) {
+			continue
+		}
+		score := scoreRuntimeToolMatch(query, keywords, tool)
+		if score <= 0 {
+			continue
+		}
+		hits = append(hits, runtimeToolHit{tool: tool, score: score})
+	}
+	if len(hits) == 0 {
+		return
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		return hits[i].tool.Name < hits[j].tool.Name
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+
+	markdown.WriteString(fmt.Sprintf("### Matched Runtime Tools for: %s\n", query))
+	for _, hit := range hits {
+		name := hit.tool.Name
+		if hit.tool.VerboseName != "" {
+			name = hit.tool.VerboseName + " (" + hit.tool.Name + ")"
+		}
+		desc := utils.ShrinkString(hit.tool.Description, 200)
+		markdown.WriteString(fmt.Sprintf("- **%s**: %s\n", name, desc))
+		result.MatchedToolNames = append(result.MatchedToolNames, hit.tool.Name)
+		result.Details = append(result.Details, CapabilityDetail{
+			CapabilityName: hit.tool.Name,
+			CapabilityType: "tool",
+			Description:    desc,
+		})
+	}
+	markdown.WriteString("\n")
+}
+
+// scoreRuntimeToolMatch scores one runtime tool against a query. Matching is
+// intentionally simple and deterministic: exact name beats phrase beats token
+// hits, and keywords declared on the tool (including Chinese aliases) count.
+func scoreRuntimeToolMatch(query string, keywords []string, tool *aitool.Tool) int {
+	if tool == nil {
+		return 0
+	}
+	haystack := strings.ToLower(strings.Join([]string{
+		tool.Name,
+		tool.VerboseName,
+		tool.VerboseNameZh,
+		tool.Description,
+		tool.Usage,
+		strings.Join(tool.Keywords, " "),
+	}, " "))
+	trimmedQuery := strings.ToLower(strings.TrimSpace(query))
+	if trimmedQuery == "" && len(keywords) == 0 {
+		return 0
+	}
+
+	score := 0
+	if trimmedQuery != "" && strings.EqualFold(tool.Name, trimmedQuery) {
+		score += 50
+	}
+	if trimmedQuery != "" && strings.Contains(haystack, trimmedQuery) {
+		score += 10
+	}
+
+	seen := make(map[string]bool)
+	tokens := make([]string, 0, len(keywords)+4)
+	tokens = append(tokens, keywords...)
+	tokens = append(tokens, strings.Fields(trimmedQuery)...)
+	for _, token := range tokens {
+		token = strings.ToLower(strings.TrimSpace(token))
+		if token == "" || seen[token] || len([]rune(token)) < 2 {
+			continue
+		}
+		seen[token] = true
+		if strings.Contains(haystack, token) {
+			score++
+		}
+	}
+	return score
 }
 
 func searchSkillsFromLoader(r aicommon.AIInvokeRuntime, query string, limit int, result *CapabilitySearchResult, markdown *strings.Builder) {

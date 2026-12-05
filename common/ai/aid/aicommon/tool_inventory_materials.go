@@ -39,6 +39,7 @@ var inventoryPriorityToolNames = []string{
 	"auto_decode",
 	"scan_port",
 	"git-clone",
+	"incident_collector",
 	"do_http_request",
 	"simple_crawler",
 	"cybersecurity-risk",
