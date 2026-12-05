@@ -133,7 +133,7 @@ func foldArrays(fields []Field) []Field {
 	for index := 0; index < len(fields); {
 		start := fields[index]
 		stride := start.Size
-		if stride <= 0 {
+		if stride <= 0 || start.Kind == KindPointer {
 			result = append(result, start)
 			index++
 			continue

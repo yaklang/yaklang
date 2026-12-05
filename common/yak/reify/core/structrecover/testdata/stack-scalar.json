@@ -1,0 +1,26 @@
+{
+  "name": "stack-scalar",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function count @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rsp [read_register]",
+    "  0x1001  v2:i64 = constant 0x10",
+    "  0x1002  v3:ptr64 = sub v1, v2",
+    "  0x1003  v4:i32 = constant 0x2a",
+    "  0x1004  store v3, v4 [write_memory]",
+    "  0x1005  v5:i32 = load v3 [read_memory]",
+    "  0x1006  return v5"
+  ],
+  "ssair": ["; one scalar local at frame-16"],
+  "source": ["int count(void) { int value = 42; return value; }"],
+  "expected": {
+    "structs": [],
+    "stack": [
+      {"offset": -16, "size": 4, "aggregate": false}
+    ]
+  }
+}

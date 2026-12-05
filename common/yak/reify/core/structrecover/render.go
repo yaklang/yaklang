@@ -86,18 +86,17 @@ func renderField(out *strings.Builder, field Field, names map[int64]string) {
 	}
 	switch field.Kind {
 	case KindPointer:
-		target := names[field.PointerTo]
-		if target != "" {
-			fmt.Fprintf(out, "    struct %s *%s;\n", target, name)
-			return
-		}
-		fmt.Fprintf(out, "    void *%s;\n", name)
+		fmt.Fprintf(out, "    %s%s;\n", pointerType(field, names), name)
 	case KindArray:
 		count := field.Count
 		if count <= 0 {
 			count = 1
 		}
-		fmt.Fprintf(out, "    %s %s[%d];\n", scalarType(field.Size), name, count)
+		elem := scalarType(field.Size)
+		if field.Char && field.Size == 1 {
+			elem = "char"
+		}
+		fmt.Fprintf(out, "    %s %s[%d];\n", elem, name, count)
 	default:
 		fmt.Fprintf(out, "    %s %s;\n", scalarType(field.Size), name)
 	}
@@ -105,10 +104,28 @@ func renderField(out *strings.Builder, field Field, names map[int64]string) {
 
 // CTypeOf is the C spelling of one recovered field, used in comments and by
 // callers that build their own declarations.
+// pointerType spells a pointer field, including nested pointers and the char
+// element used by strings and string arrays.
+func pointerType(field Field, names map[int64]string) string {
+	depth := field.PointerDepth
+	if depth < 1 {
+		depth = 1
+	}
+	base := "void"
+	if field.CharPointer {
+		base = "char"
+	} else if names != nil {
+		if target := names[field.PointerTo]; target != "" {
+			base = "struct " + target
+		}
+	}
+	return base + " " + strings.Repeat("*", depth)
+}
+
 func CTypeOf(field Field) string {
 	switch field.Kind {
 	case KindPointer:
-		return "void *"
+		return pointerType(field, nil)
 	case KindArray:
 		count := field.Count
 		if count <= 0 {
