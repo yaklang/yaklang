@@ -1,13 +1,14 @@
 desc(
-    mode: "source"
-    language: "c"
-    title: "C inclusive loop writes past a calloc allocation"
-    type: vuln
-    level: "high"
-    risk: "buffer-overflow"
-    cwe: "CWE-787"
-    desc: "### Inclusive bound on a zero-based loop\nA loop writes through the allocation pointer at an index equal to the number of allocated elements."
-    solution: "### Use an exclusive upper bound\nStop the loop before the index reaches the allocation count."
+	mode: "source"
+	language: "c"
+	title: "C inclusive loop writes past a calloc allocation"
+	type: vuln
+	level: "high"
+	risk: "buffer-overflow"
+	cwe: "CWE-787"
+	desc: "### Inclusive bound on a zero-based loop\nA loop writes through the allocation pointer at an index equal to the number of allocated elements."
+	solution: "### Use an exclusive upper bound\nStop the loop before the index reaches the allocation count."
+	rule_id: "d43fff73-d48c-4601-b0f5-a6c0b6b9e183"
 )
 
 ${/\.(?:c|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[A-Za-z_]\w*\s+\*+\s*)?([A-Za-z_]\w*)\s*=\s*(?:\([A-Za-z_]\w*\s*\*+\)\s*)?calloc\s*\(\s*([1-9][0-9]*)\s*,\s*sizeof\s*\([^()]+\)\s*\)\s*;(?:(?!\b\1\s*=|\bfree\s*\()[^{}])*?(?:\{\s*)?for\s*\(\s*(?:int\s+)?([A-Za-z_]\w*)\s*=\s*0\s*;\s*\3\s*<=\s*\2\s*;\s*(?:\+\+\s*\3|\3\s*\+\+)\s*\)\s*(?:\{\s*)?\1\s*\[\s*\3\s*\]\s*=(?!=)/) as $write
@@ -15,8 +16,8 @@ $write?{have: /\bcalloc\s*\(/} as $match
 alert $match
 
 desc(
-    alert_exact: 1
-    'file://bad.c': <<<C
+	alert_exact: 1
+	'file://bad.c': <<<C
 void fill(void) {
     int *items = calloc(8, sizeof(int));
     if (items != NULL) {
@@ -25,7 +26,7 @@ void fill(void) {
     }
 }
 C
-    'safefile://good.c': <<<C
+	'safefile://good.c': <<<C
 void fill(void) {
     int *items = calloc(8, sizeof(int));
     if (items != NULL) {

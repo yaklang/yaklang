@@ -1,13 +1,14 @@
 desc(
-    mode: "source"
-    language: "golang"
-    title: "Go callback returns request text as raw HTML"
-    type: vuln
-    level: "middle"
-    risk: "xss"
-    cwe: "CWE-79"
-    desc: "### Unescaped HTML response\nA callback returns its request string verbatim and configures its response as raw HTML."
-    solution: "### Encode untrusted response data\nUse html/template with autoescaping or send the data as plain text."
+	mode: "source"
+	language: "golang"
+	title: "Go callback returns request text as raw HTML"
+	type: vuln
+	level: "middle"
+	risk: "xss"
+	cwe: "CWE-79"
+	desc: "### Unescaped HTML response\nA callback returns its request string verbatim and configures its response as raw HTML."
+	solution: "### Encode untrusted response data\nUse html/template with autoescaping or send the data as plain text."
+	rule_id: "79c9747e-4d07-4bf1-a194-c86dd8f2b770"
 )
 
 ${*.go}.pattern_regex(/\bVulnerableFnWrapper\s*:\s*func\s*\([^,;{}]+interface\s*\{\s*\}\s*,\s*([A-Za-z_]\w*)\s+string\s*\)\s*\([^{}]*\)\s*\{\s*return\s+\1\s*,\s*true\s*,[^{}]*\}\s*,\s*RawMime\s*:\s*"text\/html(?:;[^"]*)?"/) as $response
@@ -15,8 +16,8 @@ $response?{have: /\breturn\b/} as $match
 alert $match
 
 desc(
-    alert_exact: 1
-    'file://bad.go': <<<GO
+	alert_exact: 1
+	'file://bad.go': <<<GO
 package app
 var handler = Sink{
     VulnerableFnWrapper: func(_ interface{}, value string) (string, bool, error) {
@@ -25,7 +26,7 @@ var handler = Sink{
     RawMime: "text/html",
 }
 GO
-    'safefile://good.go': <<<GO
+	'safefile://good.go': <<<GO
 package app
 var handler = Sink{
     VulnerableFnWrapper: func(_ interface{}, value string) (string, bool, error) {

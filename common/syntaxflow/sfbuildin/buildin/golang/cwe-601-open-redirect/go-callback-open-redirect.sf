@@ -1,13 +1,14 @@
 desc(
-    mode: "source"
-    language: "golang"
-    title: "Go routing callback passes request text to a redirect"
-    type: vuln
-    level: "middle"
-    risk: "open-redirect"
-    cwe: "CWE-601"
-    desc: "### Request-controlled redirect\nThe registered callback passes its request string directly to an HTTP redirect."
-    solution: "### Validate the destination\nMap route keys to known destinations or enforce a local-path policy before redirecting."
+	mode: "source"
+	language: "golang"
+	title: "Go routing callback passes request text to a redirect"
+	type: vuln
+	level: "middle"
+	risk: "open-redirect"
+	cwe: "CWE-601"
+	desc: "### Request-controlled redirect\nThe registered callback passes its request string directly to an HTTP redirect."
+	solution: "### Validate the destination\nMap route keys to known destinations or enforce a local-path policy before redirecting."
+	rule_id: "26bfe66b-6c19-4eb2-b207-2905a04b5a0f"
 )
 
 // This checks inline route adapters even when their package is not lowered into SSA.
@@ -17,8 +18,8 @@ $redirect?{have: /\bRedirect\s*\(/} as $match
 alert $match
 
 desc(
-    alert_exact: 1
-    'file://bad.go': <<<GO
+	alert_exact: 1
+	'file://bad.go': <<<GO
 package app
 var route = Sink{
     VulnerableFnWrapper: func(context interface{}, dest string) (string, bool, error) {
@@ -28,7 +29,7 @@ var route = Sink{
     },
 }
 GO
-    'safefile://good.go': <<<GO
+	'safefile://good.go': <<<GO
 package app
 var route = Sink{
     VulnerableFnWrapper: func(context interface{}, dest string) (string, bool, error) {

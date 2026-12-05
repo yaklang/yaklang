@@ -108,7 +108,6 @@ $vuln?{<self> #{include: `* & $source`}->} as $webFlow;
 $vuln - $webFlow as $audit;
 alert $audit for {
 	type: "audit",
-
 	level: "middle",
 	title: "Java SQL Injection Vulnerability Was Detected",
 	title_zh: "检测到Java SQL注入漏洞",

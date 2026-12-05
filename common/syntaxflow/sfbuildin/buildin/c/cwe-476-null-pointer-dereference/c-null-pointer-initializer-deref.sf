@@ -1,13 +1,14 @@
 desc(
-    mode: "source"
-    language: "c"
-    title: "C dereference immediately after null pointer initialization"
-    type: vuln
-    level: "high"
-    risk: "null-dereference"
-    cwe: "CWE-476"
-    desc: "### Definite null dereference\nA pointer initialized to zero or NULL is used for member access or dereferenced in the next statement."
-    solution: "### Establish a valid pointee\nInitialize the pointer to the address of a live object before dereferencing it."
+	mode: "source"
+	language: "c"
+	title: "C dereference immediately after null pointer initialization"
+	type: vuln
+	level: "high"
+	risk: "null-dereference"
+	cwe: "CWE-476"
+	desc: "### Definite null dereference\nA pointer initialized to zero or NULL is used for member access or dereferenced in the next statement."
+	solution: "### Establish a valid pointee\nInitialize the pointer to the address of a live object before dereferencing it."
+	rule_id: "89d477e6-6a9f-4daf-863a-34d5185235e9"
 )
 
 ${/\.(?:c|h)$/}.pattern_regex(/(?m)^[ \t]*(?:(?:struct|union|const|volatile)\s+)*[A-Za-z_]\w*\s*\*+\s*([A-Za-z_]\w*)\s*=\s*(?:NULL|0)\s*;\s*(?:\1\s*->|\*\s*\1\s*=|[A-Za-z_]\w*\s*=\s*\*\s*\1\b)/) as $deref
@@ -15,14 +16,14 @@ $deref?{have: /=\s*(?:NULL|0)\s*;/} as $match
 alert $match
 
 desc(
-    alert_exact: 1
-    'file://bad.c': <<<C
+	alert_exact: 1
+	'file://bad.c': <<<C
 void update(void) {
     struct Record *record = NULL;
     record->count = 1;
 }
 C
-    'safefile://good.c': <<<C
+	'safefile://good.c': <<<C
 void update(void) {
     struct Record *record = NULL;
     if (record) {

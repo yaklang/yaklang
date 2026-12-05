@@ -91,13 +91,13 @@ $calls?{<self><getActualParams><slice(index=0)> #{until: '* & $request'}->} as $
 alert $tainted
 
 desc(
-    language: "php"
-    alert_min: 1
-    'file://request.php': <<<PHP
+	language: "php"
+	alert_min: 1
+	'file://request.php': <<<PHP
 <?php
 unserialize($_GET['document']);
 PHP
-    'safefile://constant.php': <<<PHP
+	'safefile://constant.php': <<<PHP
 <?php
 unserialize('a:0:{}');
 PHP

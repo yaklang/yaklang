@@ -1,13 +1,14 @@
 desc(
-    mode: "ssa"
-    language: "php"
-    title: "PHP request data used as an include path"
-    type: vuln
-    level: "high"
-    risk: "file-include"
-    cwe: "CWE-98"
-    desc: "### Request-controlled file inclusion\nA request value reaches the path of an include or require statement."
-    solution: "### Use an explicit route-to-file mapping\nSelect a fixed file from an allowlist and reject unknown route keys."
+	mode: "ssa"
+	language: "php"
+	title: "PHP request data used as an include path"
+	type: vuln
+	level: "high"
+	risk: "file-include"
+	cwe: "CWE-98"
+	desc: "### Request-controlled file inclusion\nA request value reaches the path of an include or require statement."
+	solution: "### Use an explicit route-to-file mapping\nSelect a fixed file from an allowlist and reject unknown route keys."
+	rule_id: "b559b3c5-2830-4e97-b9c6-19e720b71285"
 )
 
 <include('php-param')> as $input
@@ -16,13 +17,13 @@ $includes?{<self><getActualParams><slice(index=0)> #{until: '* & $input'}->} as 
 alert $hit
 
 desc(
-    alert_min: 1
-    'file://include.php': <<<PHP
+	alert_min: 1
+	'file://include.php': <<<PHP
 <?php
 $page = $_GET['page'];
 require_once 'pages/' . $page;
 PHP
-    'safefile://fixed.php': <<<PHP
+	'safefile://fixed.php': <<<PHP
 <?php
 $page = $_GET['page'];
 require 'pages/home.php';
