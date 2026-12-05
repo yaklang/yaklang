@@ -70,11 +70,22 @@ func handleCompressContext(loop *ReActLoop, action *aicommon.Action, operator *L
 		operator.Fail(fmt.Errorf("context compression requires a timeline"))
 		return
 	}
+	// 本任务已放弃压缩（上下文取消或连续失败）时，忽略这次压缩选择直接继续。
+	if loop.isContextCompressionDisabled() {
+		operator.Continue()
+		return
+	}
+	if ctxErr := loop.runtimeContextErr(); ctxErr != nil {
+		loop.disableContextCompression("task context canceled during compression")
+		operator.Fail(ctxErr)
+		return
+	}
 	selection, err := loop.prepareContextCompression(action, contextCompressionRequest{
 		throughID: operator.requestTimelineThroughID, itemIDs: operator.requestTimelineItemIDs,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			loop.disableContextCompression("compression preparation canceled")
 			operator.Fail(err)
 			return
 		}
@@ -83,6 +94,7 @@ func handleCompressContext(loop *ReActLoop, action *aicommon.Action, operator *L
 	}
 	if _, err := timeline.ApplyCompressionSelection(selection, operator.requestPrompt, operator.trajectoryResponse); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			loop.disableContextCompression("compression commit canceled")
 			operator.Fail(err)
 			return
 		}

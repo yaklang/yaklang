@@ -881,6 +881,18 @@ LOOP:
 			operator = newLoopActionHandlerOperator(task)
 		}
 		if batch.result == loopActionsRecover {
+			// 可恢复失败之后，如果任务上下文已经被取消（任务完成、用户停止、父任务结束），
+			// 再重试没有任何意义：继续循环只会不断失败并把任务卡在这里。
+			if ctxErr := r.runtimeContextErr(); ctxErr != nil {
+				r.disableContextCompression("task context canceled after a recoverable failure")
+				log.Warnf("ReactLoop[%v] stopping after recoverable failure: %v", r.loopName, ctxErr)
+				if task.GetStatus() == aicommon.AITaskState_Completed {
+					r.finishIterationLoopWithError(iterationCount, task, nil)
+					return nil
+				}
+				r.finishIterationLoopWithError(iterationCount, task, ctxErr)
+				return ctxErr
+			}
 			continue LOOP
 		}
 		if batch.err != nil || batch.result == loopActionsError {

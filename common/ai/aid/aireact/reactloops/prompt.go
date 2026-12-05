@@ -596,9 +596,29 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 	// timeline boundary; an ordinary over-limit prompt keeps the full history.
 	if timeline := timelineFromConfig(r.config); timeline != nil &&
 		(input.overflowCompression || promptTokens > limit || imageOverflow) {
-		ctx := r.config.GetContext()
-		if task := r.GetCurrentTask(); task != nil && task.GetContext() != nil {
-			ctx = task.GetContext()
+		// 压缩本身是一次模型调用：上下文已取消或本任务已放弃压缩时不能再进压缩模式，
+		// 否则请求会立刻失败并被当成可恢复错误反复重试，收尾答复永远发不出去。
+		if r.isContextCompressionDisabled() {
+			// 兜底：自动压缩不可用时，用无模型的硬截断把 prompt 拉回预算内，
+			// 让任务继续执行，而不是卡在「必须压缩成功」这一步。
+			if promptTokens > limit {
+				if applied, truncateErr := r.hardTruncateTimeline(); truncateErr != nil {
+					log.Warnf("ReactLoop[%s] hard truncate timeline failed: %v", r.loopName, truncateErr)
+				} else if applied {
+					if rebuilt, rebuiltImages, rebuildErr := assemble(); rebuildErr == nil {
+						normalResult, normalImages = rebuilt, rebuiltImages
+						promptTokens = r.completeInputTokensFor(normalResult.Prompt, normalImages)
+					} else {
+						log.Warnf("ReactLoop[%s] rebuild prompt after hard truncate failed: %v", r.loopName, rebuildErr)
+					}
+				}
+			}
+			return finish(normalResult, normalImages), nil
+		}
+		ctx := r.runtimeContext()
+		if ctx != nil && ctx.Err() != nil {
+			r.disableContextCompression("task context already canceled before compression")
+			return finish(normalResult, normalImages), nil
 		}
 		target := max(int64(1), limit/6)
 		options := aicommon.TimelineCompressionOptions{

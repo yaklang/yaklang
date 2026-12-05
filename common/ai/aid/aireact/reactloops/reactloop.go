@@ -178,6 +178,11 @@ type ReActLoop struct {
 	recoverableFailureMu sync.Mutex
 	recoverableFailures  map[string]int
 
+	// compressionGuardMu 保护「本任务是否已放弃自动上下文压缩」的标记。
+	// 压缩本身是一次模型调用，上下文取消或连续失败后继续重试只会形成死循环。
+	compressionGuardMu          sync.Mutex
+	contextCompressionDisabled  bool
+
 	// modelThinkingBuf holds reason-stream deltas for the in-flight AI transaction;
 	// flushed into the timeline iteration line above the action summary.
 	modelThinkingBuf   bytes.Buffer
