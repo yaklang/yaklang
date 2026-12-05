@@ -15,6 +15,7 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type CParser struct {
+	disableFastPrediction bool
 	*antlr.BaseParser
 }
 
@@ -2319,7 +2320,7 @@ func (p *CParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 13, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 13, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -11557,7 +11558,7 @@ func (p *CParser) DeclarationSpecifier() (localctx IDeclarationSpecifierContext)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 127, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 127, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11599,7 +11600,7 @@ func (p *CParser) DeclarationSpecifier() (localctx IDeclarationSpecifierContext)
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 127, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 127, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -26535,7 +26536,7 @@ func (p *CParser) Statement() (localctx IStatementContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 364, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 364, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -29199,7 +29200,7 @@ func (p *CParser) BlockItem() (localctx IBlockItemContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 405, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 405, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{

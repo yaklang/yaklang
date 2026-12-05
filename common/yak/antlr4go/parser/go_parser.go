@@ -15,6 +15,7 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type GoParser struct {
+	disableFastPrediction bool
 	GoParserBase
 }
 
@@ -7601,7 +7602,7 @@ func (p *GoParser) SimpleStmt() (localctx ISimpleStmtContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 71, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 71, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -14058,7 +14059,7 @@ func (p *GoParser) TypeName() (localctx ITypeNameContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 139, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 139, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -15933,7 +15934,7 @@ func (p *GoParser) Signature() (localctx ISignatureContext) {
 	p.SetState(1138)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 147, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 147, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1137)
 			p.Result()
@@ -17568,7 +17569,7 @@ func (p *GoParser) primaryExpr(_p int) (localctx IPrimaryExprContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 167, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 167, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(1255)
@@ -17596,7 +17597,7 @@ func (p *GoParser) primaryExpr(_p int) (localctx IPrimaryExprContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 171, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 171, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17705,7 +17706,7 @@ func (p *GoParser) primaryExpr(_p int) (localctx IPrimaryExprContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 171, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 171, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}

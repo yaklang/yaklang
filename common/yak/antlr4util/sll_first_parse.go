@@ -125,7 +125,11 @@ func ParseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 
 	lexer := newLexer(antlr.NewZeroCopyInputStream(src))
 	if tfSetter, ok := any(lexer).(interface{ SetTokenFactory(antlr.TokenFactory) }); ok {
-		tfSetter.SetTokenFactory(antlr.NewArenaTokenFactory(256))
+		// Start near one token per six source bytes, in groups of 32. The
+		// arena grows geometrically if a source is denser than estimated.
+		// Bound the first allocation for comment-heavy and partial inputs.
+		slabSize := min(1024, 32*(1+len(src)/192))
+		tfSetter.SetTokenFactory(antlr.NewArenaTokenFactory(slabSize))
 	}
 	tokenStream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
 	if decorateTokenSource != nil {

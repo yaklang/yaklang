@@ -15,6 +15,7 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type KotlinParser struct {
+	disableFastPrediction bool
 	*antlr.BaseParser
 }
 
@@ -4407,7 +4408,7 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 	p.SetState(515)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 32, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 32, p.GetParserRuleContext()) == 1 {
 		p.SetState(504)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
@@ -4439,7 +4440,7 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 
 	} else if p.HasError() { // JIM
 		goto errorExit
-	} else if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 32, p.GetParserRuleContext()) == 2 {
+	} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 32, p.GetParserRuleContext()) == 2 {
 		p.SetState(511)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
@@ -8914,7 +8915,7 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 	p.SetState(931)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 106, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 106, p.GetParserRuleContext()) == 1 {
 		p.SetState(927)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
@@ -10389,7 +10390,7 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 	p.SetState(1071)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 131, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 131, p.GetParserRuleContext()) == 1 {
 		p.SetState(1067)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {

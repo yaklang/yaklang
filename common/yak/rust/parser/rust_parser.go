@@ -15,6 +15,7 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type RustParser struct {
+	disableFastPrediction bool
 	RustParserBase
 }
 
@@ -21733,7 +21734,7 @@ func (p *RustParser) Statements() (localctx IStatementsContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 192, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 192, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1509)
@@ -21757,7 +21758,7 @@ func (p *RustParser) Statements() (localctx IStatementsContext) {
 
 			p.SetState(1511)
 			p.GetErrorHandler().Sync(p)
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 190, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 190, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
