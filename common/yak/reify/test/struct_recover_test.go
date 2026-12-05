@@ -203,14 +203,7 @@ func TestRecoveredNestedPointerTable(t *testing.T) {
 		t.Skip("clang is not installed")
 	}
 	directory := t.TempDir()
-	source := filepath.Join(directory, "table.c")
-	code := "#include <string.h>\n" +
-		"struct bundle { char **names; };\n" +
-		"static int first(struct bundle *b) { return (int)strlen(b->names[0]); }\n" +
-		"int main(void) { char *names[2] = {\"ab\", \"cd\"}; struct bundle b = {names}; return first(&b); }\n"
-	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	source := filepath.Join("examples", "pointer_table.c")
 	original := filepath.Join(directory, "table")
 	if output, err := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-o", original, source).CombinedOutput(); err != nil {
 		t.Fatalf("build original: %v\n%s", err, output)
@@ -271,13 +264,7 @@ func TestRecoveredX86StackArguments(t *testing.T) {
 		t.Skip("clang is not installed")
 	}
 	directory := t.TempDir()
-	source := filepath.Join(directory, "pair32.c")
-	code := "struct pair { int a; int b; };\n" +
-		"static int sum(struct pair *p) { return p->a + p->b; }\n" +
-		"int main(void) { struct pair p = {3, 4}; return sum(&p) == 7 ? 0 : 1; }\n"
-	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	source := filepath.Join("examples", "pair32.c")
 	original := filepath.Join(directory, "pair32")
 	build := exec.Command(gcc, "-m32", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", original, source)
 	if output, err := build.CombinedOutput(); err != nil {
