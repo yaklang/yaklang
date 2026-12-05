@@ -189,7 +189,7 @@ func TestSharedProgramIncludeHasSeparateWorkBudget(t *testing.T) {
 	const name = "budget-lib"
 	library, err := sfdb.CheckSyntaxFlowRuleContent(`
 desc(lib: "budget-lib")
-a1<typeName> as $output
+a*<typeName> as $output
 alert $output
 `)
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ alert $output
 a2<typeName> as $local
 `, QueryWithContext(ctx), QueryWithWorkBudget(budget))
 	require.NoError(t, err)
-	require.Len(t, result.GetValues("included"), 1)
+	require.Len(t, result.GetValues("included"), 2)
 	require.Len(t, result.GetValues("local"), 1)
 	require.EqualValues(t, 1, budget.Visited())
 }

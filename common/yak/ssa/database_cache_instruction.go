@@ -1166,7 +1166,8 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 		return s.walkInstructionRecords(roots, func(batch []*instructionPersistRecord) error {
 			start := time.Now()
 			err := ssadb.WithIrCodeTransaction(s.db, func(tx *gorm.DB) error {
-				var inserts, updates []*ssadb.IrCode
+				inserts := make([]*ssadb.IrCode, 0, len(batch))
+				var updates []*ssadb.IrCode
 				for _, record := range batch {
 					_, retry := s.incompleteWriteIDs[record.CodeID]
 					if record.UpdateExisting || retry {

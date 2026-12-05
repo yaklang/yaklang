@@ -212,7 +212,13 @@ func (t *StructQueryTarget) CompareString(comparator *sfvm.StringComparator) (sf
 	if t == nil || t.prog == nil {
 		return sfvm.NewEmptyValues(), nil
 	}
-	vals, _ := t.prog.compareStringWithFileFilter(comparator, t.includeFiles(), nil)
+	var findCalls func() []ssa.Instruction
+	if t.prog.Program != nil && !structScanUseDatabase(t.prog.Program) {
+		// A compile-time unit can only match its resident calls. The program
+		// opcode search would query the partial DB and miss the current unit.
+		findCalls = func() []ssa.Instruction { return t.matchOpcodes(ssa.SSAOpcodeCall) }
+	}
+	vals, _ := t.prog.compareStringWithCalls(comparator, t.includeFiles(), nil, findCalls)
 	return filterSFVMValuesByStructBound(t.bound, vals), nil
 }
 

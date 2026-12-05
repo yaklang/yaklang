@@ -64,8 +64,21 @@ func (p *Program) compareStringWithFileFilter(
 	comparator *sfvm.StringComparator,
 	includeFiles, excludeFiles []string,
 ) (sfvm.Values, []bool) {
+	return p.compareStringWithCalls(comparator, includeFiles, excludeFiles, nil)
+}
+
+func (p *Program) compareStringWithCalls(
+	comparator *sfvm.StringComparator,
+	includeFiles, excludeFiles []string,
+	findCalls func() []ssa.Instruction,
+) (sfvm.Values, []bool) {
 	var res []sfvm.ValueOperator
 	ctx := comparator.Context
+	if findCalls == nil {
+		findCalls = func() []ssa.Instruction {
+			return ssa.MatchInstructionByOpcodesWithFileFilter(ctx, p.Program, includeFiles, excludeFiles, ssa.SSAOpcodeCall)
+		}
+	}
 
 	matchByMode := func(mod ssadb.MatchMode, compareMode ssadb.CompareMode, pattern string) sfvm.Values {
 		var matched bool
@@ -88,7 +101,7 @@ func (p *Program) compareStringWithFileFilter(
 		callMatcher := sfvm.NewStringComparator(sfvm.MatchHave, ctx)
 		callMatcher.Conditions = []*sfvm.StringCondition{condition}
 		var out []sfvm.ValueOperator
-		for _, inst := range ssa.MatchInstructionByOpcodesWithFileFilter(ctx, p.Program, includeFiles, excludeFiles, ssa.SSAOpcodeCall) {
+		for _, inst := range findCalls() {
 			val, err := p.NewValue(inst)
 			if err != nil || val == nil {
 				continue

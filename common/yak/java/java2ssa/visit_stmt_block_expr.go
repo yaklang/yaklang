@@ -1409,6 +1409,12 @@ func (y *singleFileBuilder) VisitIfStmt(raw javaparser.IIfstmtContext) interface
 
 	builder := y.CreateIfBuilder()
 	builder.PruneConstantBranches = true
+	builder.ConstantCondition = func(value ssa.Value) (bool, bool) {
+		// A class field can express a configuration choice. Keep both
+		// branches visible when its initializer came from another function.
+		constant, known := ssa.ConstantBoolean(value)
+		return constant, known && value.GetFunc() == y.Function
+	}
 
 	var build func(raw javaparser.IIfstmtContext) func()
 	build = func(raw javaparser.IIfstmtContext) func() {

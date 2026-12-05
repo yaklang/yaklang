@@ -65,6 +65,49 @@ func TestStructOpcodeIndexPreservesUnitBoundary(t *testing.T) {
 	require.Equal(t, 2, checked)
 }
 
+func TestStructScanKeepsCompletedUnitsUntilBatchBarrier(t *testing.T) {
+	for _, memory := range []bool{true, false} {
+		name := "database"
+		if memory {
+			name = "memory"
+		}
+		t.Run(name, func(t *testing.T) {
+			fs := filesys.NewVirtualFs()
+			fs.AddFile("first/First.java", `package first; class First { void run() { record(42); } }`)
+			fs.AddFile("second/Second.java", `package second; class Second { void run() { record(42); } }`)
+			progName := uuid.NewString()
+			if !memory {
+				t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), progName) })
+			}
+			files := make(map[string][]string)
+			_, err := ParseProjectWithFS(fs,
+				WithLanguage(ssaconfig.JAVA),
+				WithProgramName(progName),
+				ssaconfig.WithCompileMemoryCompile(memory),
+				ssaconfig.WithCompileConcurrency(1),
+				WithStructRuleRaw(`
+desc(mode: "struct", language: "java", title: "record calls")
+record() as $hit
+alert $hit
+`),
+				WithStructRuleRaw(`
+desc(mode: "struct", language: "java", title: "record call text")
+*?{have: /record.*42/} as $hit
+alert $hit
+`),
+				WithStructRuleCallback(func(risk *schema.SSARisk) {
+					parts := strings.Split(risk.CodeSourceUrl, "/")
+					files[risk.Title] = append(files[risk.Title], parts[len(parts)-1])
+				}),
+			)
+			require.NoError(t, err)
+			for _, title := range []string{"record calls", "record call text"} {
+				require.ElementsMatch(t, []string{"First.java", "Second.java"}, files[title], title)
+			}
+		})
+	}
+}
+
 func TestValidRuleModeStructIsNotSSA(t *testing.T) {
 	require.Equal(t, schema.SFR_MODE_STRUCT, schema.ValidRuleMode("struct"))
 	require.Equal(t, schema.SFR_MODE_SSA, schema.ValidRuleMode("unknown"))

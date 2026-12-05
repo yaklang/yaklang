@@ -108,3 +108,27 @@ func TestNativeInsertIrCodesRoundTrip(t *testing.T) {
 	require.NoError(t, db.Model(&IrCode{}).Where("program_name = ?", prog).Count(&total).Error)
 	require.Equal(t, int64(2), total)
 }
+
+func TestNativeInsertIrCodesChunksRollback(t *testing.T) {
+	db := setupIdentityDB(t)
+	prog := t.Name()
+	rows := []*IrCode{
+		{ProgramName: prog, CodeID: 1, Users: Int64Slice{2, 3}},
+		{ProgramName: prog, CodeID: 2, Name: "second"},
+		{ProgramName: prog, CodeID: 3, Name: "third"},
+		{ProgramName: prog, CodeID: 4},
+		{ProgramName: prog, CodeID: 1},
+	}
+	write := func() error {
+		return WithIrCodeTransaction(db, func(tx *gorm.DB) error {
+			return InsertIrCodes(tx, rows, 2)
+		})
+	}
+	require.Error(t, write(), "a duplicate in the partial chunk must roll back both full chunks")
+	require.Nil(t, GetIrCodeItemById(db, prog, 1))
+	rows[4].CodeID = 5
+	require.NoError(t, write())
+	require.Equal(t, Int64Slice{2, 3}, GetIrCodeItemById(db, prog, 1).Users)
+	require.Equal(t, "third", GetIrCodeItemById(db, prog, 3).Name)
+	require.NotNil(t, GetIrCodeItemById(db, prog, 5))
+}

@@ -29,7 +29,9 @@ type compileBatchCleanup struct {
 // releaseBuiltBodies spills finished function bodies while the pipeline
 // is between waves. The batch barrier still runs the full cleanup.
 func (task compileBatchCleanup) releaseBuiltBodies() {
-	if task.incremental || task.program == nil || task.program.Cache == nil {
+	// Structural queries read the live IR for every unit at the batch barrier.
+	// Keep completed bodies available until their structural rules have run.
+	if task.structScan || task.incremental || task.program == nil || task.program.Cache == nil {
 		return
 	}
 	task.program.DetachFinishedFunctionBodyScopes()

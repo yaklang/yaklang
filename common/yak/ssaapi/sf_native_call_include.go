@@ -221,8 +221,14 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 	}
 	budget := config.GetWorkBudget()
 	sharedProgramInclude := cacheable && len(inputs) == 0 && budget.Limit() > 0
+	var includeLimit int64
 	if sharedProgramInclude {
-		flightKey = fmt.Sprintf("%s:work-limit=%d", flightKey, budget.Limit())
+		// Shared libraries search the whole program and can serve many rules.
+		includeLimit = min(budget.Limit(), (1<<63-1)/4) * 4
+		if includeLimit < 200_000 {
+			includeLimit = 200_000
+		}
+		flightKey = fmt.Sprintf("%s:work-limit=%d", flightKey, includeLimit)
 	}
 
 	compute := func() (Values, error) {
@@ -234,7 +240,7 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 			child, cancel := context.WithCancelCause(ctx)
 			defer cancel(nil)
 			includeCtx = child
-			includeBudget = sfvm.NewRuleWorkBudget(budget.Limit(), func() { cancel(sfvm.ErrRuleWorkLimitExceeded) })
+			includeBudget = sfvm.NewRuleWorkBudget(includeLimit, func() { cancel(sfvm.ErrRuleWorkLimitExceeded) })
 		}
 		var queryValue sfvm.Values
 		if len(inputs) == 0 {
@@ -263,6 +269,13 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		result, err := QuerySyntaxflow(opts...)
 		if took := time.Since(start); took > slowIncludeDuration {
 			log.Warnf("syntaxflow include %q on program %s took %s", ruleName, parent.GetProgramName(), took)
+		}
+		if sharedProgramInclude {
+			if cause := context.Cause(includeCtx); cause != nil {
+				log.Warnf("syntaxflow include %q on program %s interrupted (work limit %d): %v",
+					ruleName, parent.GetProgramName(), includeLimit, cause)
+				return nil, cause
+			}
 		}
 		if err != nil {
 			return nil, err

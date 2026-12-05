@@ -395,6 +395,8 @@ type IfBuilder struct {
 
 	// PruneConstantBranches removes proven Boolean branches before lowering their bodies.
 	PruneConstantBranches bool
+	// ConstantCondition optionally narrows which conditions can be pruned.
+	ConstantCondition func(Value) (bool, bool)
 }
 
 // CreateIfBuilder Create IfBuilder
@@ -510,7 +512,11 @@ func (i *IfBuilder) Build() *IfBuilder {
 				IfStatementBlock = SSABuilder.CurrentBlock
 				if i.PruneConstantBranches {
 					ScopeBuilder.SetConditionEndScope(IfStatementBlock.ScopeTable)
-					constant, known = ConstantBoolean(condition)
+					check := i.ConstantCondition
+					if check == nil {
+						check = ConstantBoolean
+					}
+					constant, known = check(condition)
 				}
 			},
 			func(bodyScope ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {

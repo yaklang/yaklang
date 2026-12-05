@@ -1,6 +1,10 @@
 package ssadb
 
-import "github.com/yaklang/gorm"
+import (
+	"fmt"
+
+	"github.com/yaklang/gorm"
+)
 
 // BeginSQLiteBulkDelete relaxes SQLite durability for a large DELETE and
 // returns a function that restores the compile write profile.
@@ -14,12 +18,36 @@ func BeginSQLiteBulkDelete(db *gorm.DB) func() {
 	if !isSQLiteDB(db) || db.DB() == nil {
 		return func() {}
 	}
-	db.Exec("PRAGMA synchronous = OFF;")
-	db.Exec("PRAGMA wal_autocheckpoint = 0;")
-	db.Exec("PRAGMA cache_size = -1048576;")
+	pragmas := []struct {
+		name      string
+		temporary int
+		previous  int
+	}{
+		{name: "synchronous", temporary: 0},
+		{name: "wal_autocheckpoint", temporary: 0},
+		{name: "cache_size", temporary: -1048576},
+	}
+	for i := range pragmas {
+		p := &pragmas[i]
+		if err := db.Raw("PRAGMA " + p.name).Row().Scan(&p.previous); err != nil {
+			log.Warnf("read SQLite bulk delete setting %s: %v", p.name, err)
+			return func() {}
+		}
+	}
+	set := func(name string, value int) {
+		if err := db.Exec(fmt.Sprintf("PRAGMA %s = %d", name, value)).Error; err != nil {
+			log.Warnf("set SQLite bulk delete setting %s: %v", name, err)
+		}
+	}
+	for _, p := range pragmas {
+		set(p.name, p.temporary)
+	}
 	return func() {
-		db.Exec("PRAGMA synchronous = FULL;")
-		db.Exec("PRAGMA wal_autocheckpoint = 20000;")
+		// Restoring FULL on a NORMAL SSA connection makes every later
+		// instruction transaction wait for a WAL fsync.
+		for _, p := range pragmas {
+			set(p.name, p.previous)
+		}
 	}
 }
 

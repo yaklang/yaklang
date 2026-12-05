@@ -12,6 +12,31 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+func TestJavaClassFlagKeepsAlternativeCalls(t *testing.T) {
+	prog, err := ssaapi.Parse(`class Dispatch {
+		private static final boolean ENABLED = true;
+		Object select(String input) {
+			if (ENABLED) return primary(input);
+			return fallback(input);
+		}
+		void local(String input) {
+			boolean enabled = true;
+			if (enabled) primary(input);
+			else dead(input);
+		}
+	}`, ssaapi.WithLanguage(ssaconfig.JAVA))
+	require.NoError(t, err)
+	result, err := prog.SyntaxFlowWithError(`
+primary() as $primary
+fallback() as $fallback
+dead() as $dead
+`)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("primary"), 2)
+	require.Len(t, result.GetValues("fallback"), 1)
+	require.Empty(t, result.GetValues("dead"))
+}
+
 func TestConstantControlFlowModeParity(t *testing.T) {
 	for _, tc := range []struct {
 		language ssaconfig.Language
