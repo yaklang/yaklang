@@ -91,6 +91,10 @@ func TestSQLiteCompactIrCodeRoundTrip(t *testing.T) {
 		{CodeID: 2, Opcode: 5, OpcodeName: "custom", ShortVerboseName: "", String: "1", ExtraInformation: `{"const_value":1}`},
 		{CodeID: 3, Opcode: 4, OpcodeName: "Call", ShortVerboseName: "t3", ExtraInformation: callPrefix + "[8,9]" + callMiddle + "4" + callSuffix},
 		{CodeID: 4, Opcode: 5, OpcodeName: "", ShortVerboseName: "custom", ExtraInformation: "{}"},
+		{CodeID: 5, Opcode: 2, OpcodeName: "BasicBlock", SourceCodeHash: "0123456789abcdef0123456789abcdef",
+			ExtraInformation: `{"block_can_be_reached":2,"block_child":null,"block_finish":false,"block_id":5,"block_name":"\u001fA","block_preds":[3],"block_succs":[]}`},
+		{CodeID: 6, Opcode: 2, OpcodeName: "BasicBlock", SourceCodeHash: "0123456789ABCDEF0123456789ABCDEF",
+			ExtraInformation: `{"block_can_be_reached":0,"block_child":null,"block_finish":true,"block_id":6,"block_parent":0,"block_phis":[],"block_preds":[],"block_succs":[]}`},
 	}
 	for _, i := range items {
 		i.ProgramName = "p"
@@ -101,6 +105,12 @@ func TestSQLiteCompactIrCodeRoundTrip(t *testing.T) {
 	require.Empty(t, op)
 	require.Empty(t, short)
 	require.Empty(t, extra)
+	var flags int64
+	var hashBytes int
+	require.NoError(t, db.DB().QueryRow(`SELECT storage_flags, length(source_code_hash), extra_information FROM ir_codes WHERE code_id=5`).Scan(&flags, &hashBytes, &extra))
+	require.Equal(t, derivedBlockJSON|binarySourceHash, flags&(derivedBlockJSON|binarySourceHash))
+	require.Equal(t, 16, hashBytes)
+	require.Less(t, len(extra), len(items[4].ExtraInformation))
 	for _, want := range items {
 		var row IrCode
 		require.NoError(t, db.Where("code_id=?", want.CodeID).First(&row).Error)
@@ -112,6 +122,7 @@ func TestSQLiteCompactIrCodeRoundTrip(t *testing.T) {
 			require.Equal(t, want.OpcodeName, r.OpcodeName)
 			require.Equal(t, want.ShortVerboseName, r.ShortVerboseName)
 			require.Equal(t, want.ExtraInformation, r.ExtraInformation)
+			require.Equal(t, want.SourceCodeHash, r.SourceCodeHash)
 			require.Zero(t, r.StorageFlags)
 		}
 	}

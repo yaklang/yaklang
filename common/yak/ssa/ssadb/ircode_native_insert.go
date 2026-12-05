@@ -199,7 +199,7 @@ func compactSQLiteIrCodeBindings(args []any, width int) ([]any, uint64) {
 	for col, arg := range first {
 		first[col] = scalarSQLiteIrCodeArg(arg)
 		switch first[col].(type) {
-		case nil, string, int64, bool, time.Time, *time.Time, *int64:
+		case nil, string, int64, bool, time.Time, *time.Time, *int64, packedSourceHash:
 			common |= uint64(1) << col
 		}
 	}
@@ -262,12 +262,17 @@ func scalarSQLiteIrCodeArg(value any) any {
 
 func appendIrCodeInsertArgs(args []interface{}, item *IrCode, sqlite bool) []interface{} {
 	opName, short, extra, flags := item.OpcodeName, item.ShortVerboseName, item.ExtraInformation, int64(0)
+	var sourceHash any = item.SourceCodeHash
 	if sqlite {
 		opName, short, extra, flags = item.storedFields()
+		if binaryHash, ok := encodeSourceHash(item.SourceCodeHash); ok {
+			sourceHash = binaryHash
+			flags |= binarySourceHash
+		}
 	}
 	args = append(args,
 		item.CodeID, item.ProgramName, item.Version,
-		item.SourceCodeStartOffset, item.SourceCodeEndOffset, item.SourceCodeHash,
+		item.SourceCodeStartOffset, item.SourceCodeEndOffset, sourceHash,
 		item.Opcode, opName, item.OpcodeOperator,
 		item.Name, item.VerboseName, short, item.String, item.ReadableName,
 		item.ReadableNameShort, item.CurrentBlock, item.CurrentFunction,

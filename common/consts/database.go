@@ -42,6 +42,9 @@ var RegisterDriverOnce = new(sync.Once)
 type databaseOpenOptions struct {
 	sqliteMaxOpenConns int
 	sqlitePrivateCache bool
+	sqliteTempInMemory bool
+	sqliteDriver       string
+	sqlitePageSize     int
 	// sqliteSynchronous is the SQLite PRAGMA/DSN synchronous mode.
 	// Empty keeps the generic default (OFF).
 	sqliteSynchronous string
@@ -85,6 +88,11 @@ func sqliteBusyTimeout(options databaseOpenOptions) int {
 // whole pool. (mattn/go-sqlite3 has no generic _pragma DSN parameter; the
 // upstream change is still an unmerged pull request.)
 func applySQLiteConnectionPragmas(conn *sqlite3.SQLiteConn, options databaseOpenOptions) error {
+	if options.sqliteTempInMemory {
+		if _, err := conn.Exec("PRAGMA temp_store=MEMORY", nil); err != nil {
+			return err
+		}
+	}
 	if options.sqliteJournalSizeLimitBytes > 0 {
 		_, err := conn.Exec(fmt.Sprintf("PRAGMA journal_size_limit = %d;", options.sqliteJournalSizeLimitBytes), nil)
 		if err != nil {
@@ -146,22 +154,6 @@ func DeleteDatabaseFile(path string) error {
 	return nil
 }
 
-// sqliteConnectionPragmas is installed by registerDriver and read by the
-// SQLiteExtend driver's ConnectHook. registerDriver runs exactly once, so
-// the hook closes over this variable instead of the options of whichever
-// database happened to trigger driver registration.
-//
-// It is published before any SQLiteExtend pool exists (pools are opened
-// only after RegisterDriverOnce) and the SSA options are fixed for the
-// process, so there is no concurrent writer.
-var sqliteConnectionPragmas = defaultDatabaseOpenOptions()
-
-// SetSQLiteConnectionPragmas selects the PRAGMA profile applied to every
-// SQLiteExtend connection. Call it before the first database opens.
-func SetSQLiteConnectionPragmas(options databaseOpenOptions) {
-	sqliteConnectionPragmas = options
-}
-
 func registerDriver() {
 	{
 		sqlDialect, _ := gorm.GetDialect(SQLite)
@@ -175,8 +167,8 @@ func registerDriver() {
 		time.Sleep(time.Duration(s) * time.Second)
 		return true
 	}
-	sql.Register(SQLiteExtend,
-		&sqlite3.SQLiteDriver{
+	registerSQLite := func(name string, options databaseOpenOptions) {
+		sql.Register(name, &sqlite3.SQLiteDriver{
 			ConnectHook: func(conn *sqlite3.SQLiteConn) error {
 				err := conn.RegisterFunc("md5", func(s any) any {
 					return codec.Md5(s)
@@ -193,9 +185,12 @@ func registerDriver() {
 				if err != nil {
 					return err
 				}
-				return applySQLiteConnectionPragmas(conn, sqliteConnectionPragmas)
+				return applySQLiteConnectionPragmas(conn, options)
 			},
 		})
+	}
+	registerSQLite(SQLiteExtend, defaultDatabaseOpenOptions())
+	registerSQLite(ssaSQLiteDriver, ssaDatabaseOpenOptions())
 }
 
 func GetTempTestDatabase() (string, *gorm.DB, error) {
@@ -267,7 +262,7 @@ func createAndConfigDatabaseWithOptions(path string, options databaseOpenOptions
 			_ = sqlDB.Close()
 		}
 	} else {
-		db, err = gorm.Open(driver, path)
+		db, err = openDatabase(driver, path, options)
 	}
 	if err != nil && (driver == SQLite || driver == SQLiteExtend) {
 		log.Warnf("open database[%s] with driver[%s] failed: %s, try to check and fix it", purePath, driver, err)
@@ -275,7 +270,7 @@ func createAndConfigDatabaseWithOptions(path string, options databaseOpenOptions
 		if err != nil {
 			return nil, err
 		}
-		db, err = gorm.Open(driver, path)
+		db, err = openDatabase(driver, path, options)
 	}
 	if err != nil {
 		return nil, err
@@ -283,6 +278,21 @@ func createAndConfigDatabaseWithOptions(path string, options databaseOpenOptions
 	configureMCPStdioDatabaseLogger(db)
 	configureAndOptimizeDBWithOptions(driver, db, options)
 	return db, nil
+}
+
+func openDatabase(driver, path string, options databaseOpenOptions) (*gorm.DB, error) {
+	if (driver != SQLite && driver != SQLiteExtend) || options.sqliteDriver == "" {
+		return gorm.Open(driver, path)
+	}
+	pool, err := sql.Open(options.sqliteDriver, path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := gorm.Open(driver, pool)
+	if err != nil {
+		_ = pool.Close()
+	}
+	return db, err
 }
 
 func createSQLiteReadOnlyDatabase(path string, maxOpenConns int) (*gorm.DB, error) {
@@ -368,7 +378,11 @@ func configureAndOptimizeDBWithOptions(drive string, db *gorm.DB, options databa
 		if conn, err := db.DB().Conn(ctx); err == nil {
 			var pages int
 			if err := conn.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err == nil && pages == 0 {
-				if _, err := conn.ExecContext(ctx, "PRAGMA page_size = 16384"); err != nil {
+				pageSize := options.sqlitePageSize
+				if pageSize == 0 {
+					pageSize = 16384
+				}
+				if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA page_size=%d", pageSize)); err != nil {
 					log.Warnf("set initial SQLite page size: %v", err)
 				}
 			}

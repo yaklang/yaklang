@@ -29,9 +29,13 @@ const (
 )
 
 const (
+	ssaSQLiteDriver       = "yak_ssa_sqlite3"
 	ssaSQLiteMaxOpenConns = 8
 	ssaSQLiteSynchronous  = "NORMAL"
 	ssaSQLiteTxLock       = "immediate"
+	// Smaller pages limit the WAL bytes touched by a sparse update. Existing
+	// databases keep the page size they were created with.
+	ssaSQLitePageSize = 4096
 	// Instruction batches can hold the write lock for well over the generic
 	// 10s busy_timeout. SSA waits 60s so the other store retries inside SQLite
 	// instead of failing with "database is locked".
@@ -41,11 +45,9 @@ const (
 	// which is what pinned scans when the disk was already busy. 64MiB matches
 	// the cap the project-database tuner uses.
 	ssaSQLiteJournalSizeLimitBytes int64 = 64 * 1024 * 1024
-	// The project-database tuner only reaches a 256MB cache after the file
-	// is already 2GB, and SSA never called that tuner. Hue's insert working
-	// set does not fit in the 8000-page (32MB) default, so every connection
-	// starts at the large-database tier.
-	ssaSQLiteCacheKiB  int64 = 256 * 1024
+	// SQLite gives each connection its own page cache. Size it for a write
+	// batch while leaving headroom for concurrent compile and scan readers.
+	ssaSQLiteCacheKiB  int64 = 64 * 1024
 	ssaSQLiteMmapBytes int64 = 512 * 1024 * 1024
 	// 100000 pages is about 400MB. hue-cache-01 checkpointed every ~80MB and
 	// rewrote the growing file (2127s). Turning the checkpoint off entirely
@@ -143,11 +145,6 @@ func CreateSSAProjectDatabaseRaw(raw string) (*gorm.DB, error) {
 
 func CreateSSAProjectDatabase(dialect, path string) (*gorm.DB, error) {
 	options := ssaDatabaseOpenOptions()
-	// Connection PRAGMAs are applied by the driver hook, which is installed
-	// once, so the profile has to be published before the pool opens.
-	if dialect == SQLiteExtend || dialect == SQLite {
-		SetSQLiteConnectionPragmas(options)
-	}
 	db, err := createAndConfigDatabaseWithOptions(path, options, dialect)
 	if err != nil {
 		return nil, err
@@ -177,8 +174,13 @@ func ssaDatabaseOpenOptions() databaseOpenOptions {
 	// defaultDatabaseOpenOptions() (single connection, synchronous=OFF,
 	// no _txlock). Injected via databaseOpenOptions so database.go stays generic.
 	return databaseOpenOptions{
-		sqliteMaxOpenConns:          ssaSQLiteMaxOpenConns,
-		sqlitePrivateCache:          true,
+		sqliteMaxOpenConns: ssaSQLiteMaxOpenConns,
+		sqlitePrivateCache: true,
+		// Batched upserts journal page preimages so a failed statement can
+		// roll back within its transaction. Keep these short-lived pages in memory.
+		sqliteTempInMemory:          true,
+		sqliteDriver:                ssaSQLiteDriver,
+		sqlitePageSize:              ssaSQLitePageSize,
 		sqliteSynchronous:           ssaSQLiteSynchronous,
 		sqliteTxLock:                ssaSQLiteTxLock,
 		sqliteBusyTimeoutMS:         ssaSQLiteBusyTimeoutMS,

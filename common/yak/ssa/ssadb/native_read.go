@@ -141,16 +141,54 @@ const nativeIrCodeColumns = `id, created_at, updated_at, deleted_at, code_id, pr
 	`side_effects, is_variadic, return_codes, is_external, code_blocks, enter_block, exit_block, defer_block, ` +
 	`children_function, parent_function, is_block, pred_block, succ_block, phis, has_defs, users, occulatation, ` +
 	`is_object, object_members, object_member_pairs, is_object_member, object_parent, object_key, object_owner_pairs, ` +
-	`masked_codes, is_masked, variable, program_compile_hash, type_id, point, pointer, extra_information, const_type, const_id, COALESCE(storage_flags,0)`
+	`masked_codes, is_masked, variable, program_compile_hash, type_id, point, pointer, extra_information, const_type, `
+
+const nativeIrCodeStorageColumns = `const_id, COALESCE(storage_flags,0)`
+
+// Cache the projection per SQLite pool. A transaction can see an uncommitted
+// schema, so it probes on its own connection and never populates this cache.
+var nativeSQLiteIrCodeProjections sync.Map // *sql.DB -> string
 
 // nativeIrCodeColumnsFor renders the shared column list for db. "string" is
 // the only identifier that needs dialect-specific quoting: it is a keyword in
 // some databases and MySQL does not accept double-quoted identifiers.
 func nativeIrCodeColumnsFor(db *gorm.DB) string {
-	if dialectOf(db) == sqlDialectMySQL {
-		return strings.ReplaceAll(nativeIrCodeColumns, `"string"`, QuoteIdent(db, "string"))
+	switch dialectOf(db) {
+	case sqlDialectMySQL:
+		return strings.ReplaceAll(nativeIrCodeColumns, `"string"`, QuoteIdent(db, "string")) + nativeIrCodeStorageColumns
+	case sqlDialectSQLite:
+		pool, _ := db.CommonDB().(*sql.DB)
+		if pool != nil {
+			if projection, ok := nativeSQLiteIrCodeProjections.Load(pool); ok {
+				return projection.(string)
+			}
+		}
+		ctx, cancel := nativeQueryContext(context.Background())
+		defer cancel()
+		row := nativeQueryRowContext(db, ctx, `SELECT count(*), count(CASE WHEN name='const_id' THEN 1 END),
+			count(CASE WHEN name='storage_flags' THEN 1 END) FROM pragma_table_info('ir_codes')`)
+		var columns, constID, storageFlags int
+		if row == nil || row.Scan(&columns, &constID, &storageFlags) != nil || columns == 0 {
+			return nativeIrCodeColumns + nativeIrCodeStorageColumns
+		}
+		projection := nativeIrCodeColumns
+		if constID != 0 {
+			projection += `const_id, `
+		} else {
+			projection += `0, `
+		}
+		if storageFlags != 0 {
+			projection += `COALESCE(storage_flags,0)`
+		} else {
+			projection += `0`
+		}
+		if pool != nil {
+			nativeSQLiteIrCodeProjections.Store(pool, projection)
+		}
+		return projection
+	default:
+		return nativeIrCodeColumns + nativeIrCodeStorageColumns
 	}
-	return nativeIrCodeColumns
 }
 
 // nativeIrCodeBatchChunk bounds the number of IN-list placeholders per query to

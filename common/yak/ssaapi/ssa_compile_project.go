@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	javaclassparser "github.com/yaklang/javajive/classparser"
@@ -233,6 +234,53 @@ func (c *Config) cleanupProgramBeforeCompile(programName string, forced bool) er
 	return nil
 }
 
+// These values are protected by compileUnitMemoryLimits. Its baseline is the
+// ceiling used by the nested unit compiler when it requests a larger budget.
+var localSQLiteCompileHeap struct {
+	users    int
+	previous int64
+}
+
+func (c *Config) limitLocalSQLiteCompileHeap() func() {
+	if compileMemoryLimitBlockedByEnv() || (c.SSACompile != nil && c.SSACompile.MemoryLimit > 0) {
+		return nil
+	}
+	db := ssadb.GetDB()
+	if db == nil || db.Dialect().GetName() != "sqlite3" {
+		return nil
+	}
+	// The Go limit excludes SQLite's private caches and temporary b-trees.
+	const budget = int64(2304 << 20)
+	limits := &compileUnitMemoryLimits
+	limits.Lock()
+	if localSQLiteCompileHeap.users == 0 {
+		if len(limits.active) == 0 {
+			limits.baseline = debug.SetMemoryLimit(-1)
+			limits.active = make(map[int64]int)
+		}
+		localSQLiteCompileHeap.previous = limits.baseline
+		limits.baseline = min(limits.baseline, budget)
+		limits.active[budget]++
+		updateCompileUnitMemoryLimit()
+	}
+	localSQLiteCompileHeap.users++
+	limits.Unlock()
+
+	return func() {
+		limits.Lock()
+		defer limits.Unlock()
+		localSQLiteCompileHeap.users--
+		if localSQLiteCompileHeap.users == 0 {
+			limits.active[budget]--
+			if limits.active[budget] == 0 {
+				delete(limits.active, budget)
+			}
+			limits.baseline = localSQLiteCompileHeap.previous
+			updateCompileUnitMemoryLimit()
+		}
+	}
+}
+
 func (c *Config) parseProject() (progs Programs, err error) {
 	// Wire up debug/pprof output when debug_dir is set.
 	// Keep the shared Postgres SSA IR DB (redirectSSADB=false) so the
@@ -244,6 +292,11 @@ func (c *Config) parseProject() (progs Programs, err error) {
 	// A memory-mode compile owns no database row, so it must not look one up,
 	// delete one, or open the database just to clean up after a failure.
 	memoryOnly := c.GetCompileMemory()
+	if !memoryOnly {
+		if release := c.limitLocalSQLiteCompileHeap(); release != nil {
+			defer release()
+		}
+	}
 	// Routing mode: the incremental paths diff against a filesystem, so a
 	// config without one degrades to a full compile regardless of the flags.
 	mode := c.compileMode()
