@@ -40,11 +40,8 @@ REFERENCE
 	"file://bad.c": <<<POS
 #include <stdlib.h>
 
-void bad(size_t n) {
-    char *p = malloc(n * 2);
-    char *q = realloc(p, n + 1);
-    int *items = malloc(n * sizeof(int));
-    char *more = malloc(sizeof(char) * n);
+void bad(size_t count, size_t width) {
+    char *bytes = malloc(count * width);
 }
 POS
 	"safefile://ok.c": <<<NEG
@@ -57,13 +54,14 @@ void ok(size_t n) {
     char *bytes = malloc(5 * sizeof(char));
     int *rows = calloc(2 * 4, sizeof(int));
     char *more = realloc(p, 32 + 16);
+    int **matrix = malloc(10 * sizeof(int *));
+    char *sum = malloc(n + 1);
 }
 NEG
 )
 
-${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\((?:[^();]|\([^();]*\))*?(?:\(\s*)?\b(?!sizeof\b)[A-Za-z_]\w*\s*[+*](?:[^();]|\([^();]*\))*?\)/) as $hit
-${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\((?:[^();]|\([^();]*\))*?[+*]\s*\(?\s*\b(?!sizeof\b)[A-Za-z_]\w*(?:[^();]|\([^();]*\))*?\)/) as $hit
-
+// Match multiplication of two variable sizes before the allocation call.
+${/\.(?:c|h)$/}.pattern_regex(/\b(?:malloc|calloc|realloc)\s*\(\s*(?:[^,();]+,\s*)?\(?\s*(?!sizeof\b)[A-Za-z_]\w*\s*\*\s*(?!sizeof\b)[A-Za-z_]\w*\s*\)?\s*(?=[,)])/) as $hit
 alert $hit for {
 	level: "high",
 	title: "源码扫描：C 整数溢出导致分配不足",

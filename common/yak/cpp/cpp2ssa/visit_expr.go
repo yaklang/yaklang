@@ -550,10 +550,7 @@ func (b *singleFileBuilder) visitLambdaExpression(lambda *cppparser.LambdaExpres
 						continue
 					}
 					parameter := b.parseParameterDeclaration(declaration)
-					param := b.NewParam(parameter.name)
-					if parameter.typ != nil {
-						param.SetType(parameter.typ)
-					}
+					b.bindParameter(parameter)
 				}
 			}
 		}

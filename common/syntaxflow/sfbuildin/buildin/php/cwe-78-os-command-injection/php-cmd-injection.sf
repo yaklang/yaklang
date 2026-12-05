@@ -53,7 +53,7 @@ SOLUTION
 [CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')](https://cwe.mitre.org/data/definitions/78.html)
 REFERENCE
 )
-<include('php-os-exec')>(* as $sinkParams);
+<include('php-os-exec')>() as $commands;
 <include('php-param')> as $params;
 <include('php-tp-all-extern-variable-param-source')> as $params
 escapeshellarg() as $escaped;
@@ -61,10 +61,10 @@ escapeshellcmd() as $escaped;
 intval() as $escaped;
 <include('php-filter-function')>?{opcode: add} as $escaped;
 
-$sinkParams #{
+$commands?{<self><getActualParams><slice(index=0)> #{
     until: `* & $params`,
     exclude: `* & $escaped`,
-}-> as $high;
+}->} as $high;
 
 alert $high for {
 	type: "vuln",

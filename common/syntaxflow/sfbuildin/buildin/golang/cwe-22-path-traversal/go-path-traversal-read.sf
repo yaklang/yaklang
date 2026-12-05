@@ -20,12 +20,12 @@ SOLUTION
 	alert_min: 1
 	rule_id: "cf914a21-475f-4840-98af-65d845cbdef9"
 )
-*.Get() as $src
-os.ReadFile(*<slice(index=0)> as $arg);
-os.Open(*<slice(index=0)> as $arg);
-os.WriteFile(*<slice(index=0)> as $arg);
-os.Create(*<slice(index=0)> as $arg);
-$arg?{<self> #{include: `* & $src`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)Clean/}}`}->} as $hit
+<include('golang-user-input')> as $src
+os.ReadFile() as $file
+os.Open() as $file
+os.WriteFile() as $file
+os.Create() as $file
+$file?{<self><getActualParams><slice(index=0)>?{!opcode: const} #{include: `* & $src`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)Clean/}}`}->} as $hit
 alert $hit for {
 	level: "high",
 	title: "Go path traversal: request parameter in file path",

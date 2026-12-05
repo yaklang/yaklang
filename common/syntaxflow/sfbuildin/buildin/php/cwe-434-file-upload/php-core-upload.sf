@@ -103,28 +103,17 @@ SOLUTION
 [OWASP Cheat Sheet Series: File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 REFERENCE
 )
-<include('php-filter-function')> as $filter
+_FILES as $upload
+_FILES.* as $upload
+_FILES.*.* as $upload
+move_uploaded_file() as $moves
+$moves?{<self><getActualParams><slice(index=1)> #{until: '* & $upload'}->} as $high
 
-<include('php-param')> as $params;
+// basename strips directory components but preserves the supplied filename.
+<include('php-param')> as $params
 <include('php-tp-all-extern-variable-param-source')> as $params
-<include('php-file-write')> as $source
-_FILES.* as $params
-_FILES as $params
-
-
-move_uploaded_file(, * as $source)
-./move|putFile/?{<getFunc><getCurrentBlueprint><fullTypeName>?{any: "Controller","controller"}}(,* as $source)
-
-$source?{<self> #{include: <<<CODE
-* & $params
-CODE}->} as $sink
-
-
-$sink<dataflow(include=<<<CODE
-* & $params as $__next__
-CODE,exclude=<<<CODE
-*?{opcode: call} as $__next__
-CODE)> as $high
+./move|putFile/?{<getFunc><getCurrentBlueprint><fullTypeName>?{any: "Controller","controller"}}(,* as $destination)
+$destination?{<self> #{until: '* & $params'}->} as $high
 
 alert $high for {
 	title_zh: "未经验证的高危文件上传",

@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	title: "数据流：Check Golang SQL Injection Vulnerability in Net"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk: "sql-injection"
 	desc: <<<DESC
@@ -80,24 +80,19 @@ SOLUTION
 REFERENCE
 )
 
-<include('golang-database-sql')> as $sink;
-<include('golang-user-input')> as $input;
+<include('golang-user-input')> as $input
 
-$sink.QueryRow as $func;
-$sink.Query as $func;
-*.QueryRow as $func;
-*.Query as $func;
+./^(Exec|Query|QueryRow|Prepare)$/?{<getObject><fullTypeName>?{have: "database/sql" && !have: /[\/.]Stmt\b/}}() as $query
+./^(ExecContext|QueryContext|QueryRowContext|PrepareContext)$/?{<getObject><fullTypeName>?{have: "database/sql" && !have: /[\/.]Stmt\b/}}() as $contextQuery
 
-$func(* as $param);
-$sink.Exec(*<slice(index=1)> as $param);
-$sink.ExecContext(*<slice(index=2)> as $param);
-*.Exec?{<getObject><fullTypeName>?{have: "database/sql"}}(*<slice(index=1)> as $param);
-*.ExecContext?{<getObject><fullTypeName>?{have: "database/sql"}}(*<slice(index=2)> as $param);
-$param #{
-    until:`*?{ *?{have: ".Sprintf"} || *?{opcode:add}}`,
-}-> as $unsafe;
+// Inspect statement text only. Bound values are separate arguments.
+$query?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $high
+$contextQuery?{<self><getActualParams><slice(index=2)> #{until: '* & $input'}->} as $high
 
-$unsafe<getCall> *?{*#{until: "* & $input"}-> } as $high;
+// The Go frontend can lose the receiver type when unpacking sql.Open.
+// Require SQL statement text as evidence for these unresolved calls.
+./^(Exec|Query|QueryRow)$/?{<getObject><fullTypeName>?{have: /^"?any"?$/}}() as $unresolved
+$unresolved?{<self><getActualParams><slice(index=1)> #-> ?{opcode: const && have: /(?i)\b(?:SELECT|INSERT|UPDATE|DELETE)\s+\S/}}?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $high
 
 alert $high for {
 	title: "Check Golang SQL Injection Vulnerability",

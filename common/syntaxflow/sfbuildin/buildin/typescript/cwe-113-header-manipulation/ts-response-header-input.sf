@@ -1,0 +1,31 @@
+desc(
+    mode: "ssa"
+    language: "typescript"
+    title: "TypeScript request data used as a response header"
+    type: vuln
+    level: "middle"
+    risk: "crlf-injection"
+    cwe: "CWE-113"
+    desc: "### Request-controlled response header\nAn Express handler uses request data as an HTTP response header value."
+    solution: "### Validate the header value\nUse an explicit allowlist or construct the value from parsed, validated data."
+)
+
+<include('js-param')> as $input
+res./^(header|set|setHeader|append)$/() as $headers
+$headers?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $hit
+alert $hit
+
+desc(
+    alert_min: 1
+    'file://bad.js': <<<JS
+app.get('/', (req, res) => {
+    const value = req.query.name;
+    res.header('X-Name', value);
+});
+JS
+    'safefile://good.js': <<<JS
+app.get('/', (req, res) => {
+    res.header('X-Name', 'anonymous');
+});
+JS
+)

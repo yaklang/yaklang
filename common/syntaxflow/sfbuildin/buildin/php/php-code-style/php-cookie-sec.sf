@@ -64,7 +64,7 @@ REFERENCE
 )
 
 setcookie() as $all
-$all?{<getActualParams><slice(index=5)>?{have: /(?i)^(Undefined-)?true$/}} as $secure
+setcookie?(,,,,, *?{have: /(?i)^(Undefined-)?true$/},) as $secure
 $all - $secure as $sinkCookie
 
 alert $sinkCookie for {
@@ -116,7 +116,7 @@ DESC
 	risk: "cookie-security",
 }
 
-$all?{<getActualParams><slice(index=6)>?{have: /(?i)^(Undefined-)?true$/}} as $httpOnly
+setcookie?(,,,,,, *?{have: /(?i)^(Undefined-)?true$/},) as $httpOnly
 $all - $httpOnly as $noHttpOnlyCookie
 
 alert $noHttpOnlyCookie for {

@@ -77,6 +77,11 @@ REFERENCE
 /^mysql_p?connect$/(* as $source)
 /^mysql_(query|(drop|create)_db)$/(*<slice(index=0)> as $source)
 /^(mysql_db_query|mysqli_((multi_|real_)?query|(stmt_)?prepare))$/(*<slice(index=1)> as $source)
+
+// Follow a query passed through a user-defined database wrapper back to its caller.
+$source?{opcode: param} as $queryParameter
+$queryParameter<getFunc>?{<self><getFormalParams><slice(index=1)> & $queryParameter} as $queryWrapper
+$queryWrapper(*<slice(index=1)> as $source)
 ./^(exec|prepare|query)$/?{<getObject><fullTypeName>?{have: "PDO" || "mysqli"}}(*<slice(index=1)> as $source)
 
 <include('php-param')> as $params;

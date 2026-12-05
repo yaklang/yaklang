@@ -1,0 +1,26 @@
+desc(
+    mode: "source"
+    language: "typescript"
+    title: "TypeScript libxml2 enables external entities"
+    type: vuln
+    level: "high"
+    risk: "xxe"
+    cwe: "CWE-611"
+    desc: "### External entity loading\nlibxml2 entity substitution and external DTD loading can expose local files or network resources when parsing untrusted XML."
+    solution: "### Disable external resource loading\nOmit entity substitution and DTD loading for untrusted XML and disable external entity resolution in the parser."
+)
+
+${/\.(?:[cm]?js|[cm]?ts|tsx)$/}.pattern_regex(/\b(?:const|let|var)\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\.ParseOption\.XML_PARSE_(?:NOENT|DTDLOAD)\s*\|\s*[A-Za-z_]\w*\.ParseOption\.XML_PARSE_(?:NOENT|DTDLOAD)\b/) as $option
+alert $option
+
+desc(
+    alert_exact: 1
+    'file://unsafe.ts': <<<TS
+const options = libxml2.ParseOption.XML_PARSE_NOENT | libxml2.ParseOption.XML_PARSE_DTDLOAD
+libxml2.XmlDocument.fromString(data, { option: options })
+TS
+    'safefile://safe.ts': <<<TS
+const options = libxml2.ParseOption.XML_PARSE_NONET | libxml2.ParseOption.XML_PARSE_NOBLANKS
+libxml2.XmlDocument.fromString(data, { option: options })
+TS
+)

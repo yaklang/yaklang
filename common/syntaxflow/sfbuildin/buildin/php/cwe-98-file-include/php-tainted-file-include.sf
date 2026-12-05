@@ -1,0 +1,30 @@
+desc(
+    mode: "ssa"
+    language: "php"
+    title: "PHP request data used as an include path"
+    type: vuln
+    level: "high"
+    risk: "file-include"
+    cwe: "CWE-98"
+    desc: "### Request-controlled file inclusion\nA request value reaches the path of an include or require statement."
+    solution: "### Use an explicit route-to-file mapping\nSelect a fixed file from an allowlist and reject unknown route keys."
+)
+
+<include('php-param')> as $input
+include() as $includes
+$includes?{<self><getActualParams><slice(index=0)> #{until: '* & $input'}->} as $hit
+alert $hit
+
+desc(
+    alert_min: 1
+    'file://include.php': <<<PHP
+<?php
+$page = $_GET['page'];
+require_once 'pages/' . $page;
+PHP
+    'safefile://fixed.php': <<<PHP
+<?php
+$page = $_GET['page'];
+require 'pages/home.php';
+PHP
+)

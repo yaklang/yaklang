@@ -151,6 +151,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 var cppBuildIn = map[string]any{
 	"println": func(args ...any) {},
 	"print":   func(args ...any) {},
+	// Legacy headers can declare gets. Keep its calls visible when the
+	// preprocessor has no system headers to resolve the declaration.
+	"gets": func(buffer *byte) *byte { return nil },
 }
 
 // singleFileBuilder carries the C++-only scopes: namespace path, the class body

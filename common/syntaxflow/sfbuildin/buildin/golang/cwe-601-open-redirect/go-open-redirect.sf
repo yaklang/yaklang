@@ -20,12 +20,12 @@ SOLUTION
 	alert_min: 1
 	rule_id: "3b587d42-f300-4196-8b4c-a0982ac0ad4b"
 )
-*.Get() as $src
+<include('golang-user-input')> as $src
 http.Redirect(*, *, * as $arg, *)
 <include('golang-gin-context')> as $gin;
 $gin.Query() as $src;
 $gin.DefaultQuery() as $src;
-$gin.Redirect(*<slice(index=2)> as $arg);
+./^Redirect$/?{<getObject><fullTypeName>?{have: "github.com/gin-gonic/gin"}}(*<slice(index=2)> as $arg);
 $arg?{!have: /phi\(/}?{<self> #{include: `* & $src`}->} as $hit
 alert $hit for {
 	level: "high",

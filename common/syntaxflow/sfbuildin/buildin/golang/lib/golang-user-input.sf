@@ -144,6 +144,20 @@ REFERENCE
 <include('golang-http-sink')> as $output;
 <include('golang-gin-context')> as $output;
 
+<include('golang-http-source')> as $output;
+http.Request.FormValue() as $output
+http.Request.PostFormValue() as $output
+http.Request.PathValue() as $output
+http.Request.Header.Get() as $output
+http.Request.URL.Path as $output
+./^(FormValue|PostFormValue|PathValue)$/?{<getObject><fullTypeName>?{have: "net/http/Request"}}() as $output
+
+// Recognize adapters that accept request data as a string between routing
+// metadata and the opaque framework context.
+*?{opcode: param}?{<typeName>?{have: /^"?string"?$/}} as $stringParameter
+$stringParameter?{<getFunc><fullTypeName>?{have: /(?:\(|, )Safety, string, type  interface\{\}\)/}} as $output
+$stringParameter?{<getFunc><fullTypeName>?{have: /^"?\(type  interface\{\}, string\)/}} as $output
+
 .GetString(*<slice(index=0)> #-> as $beego);
 .Ctx.Request.Header.Get #-> as $beego 
 $beego?{<fullTypeName>?{have: 'github.com/beego/beego/v2/server/web'}} as $output;

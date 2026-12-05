@@ -1,8 +1,8 @@
 desc(
-	mode: "source"
+	mode: "struct"
 	language: "cpp"
-	title: "源码匹配：C++ gets 读取无界输入"
-	title_zh: "源码匹配：C++ gets 读取无界输入"
+	title: "C++ unbounded gets input"
+	title_zh: "C++ gets input"
 	type: vuln
 	level: "middle"
 	rule_id: "cpp-gets-unbounded-input"
@@ -19,7 +19,7 @@ buffer-overflow
 任意长度的输入都会直接写入目标数组。攻击者可以构造超过缓冲区的行，覆盖栈或堆上的相邻数据，进而劫持控制流。
 
 ### 检测方式
-源码模式正则匹配行内的 `gets(` 调用。`fgets`、`std::getline` 和 `gets_s` 不会命中。该规则只说明使用了无界输入接口，不判断目标缓冲区类型。
+Match resolved or unresolved calls to gets in the compilation unit. Sized input APIs are excluded.
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -43,7 +43,7 @@ SOLUTION
 [CWE-242](https://cwe.mitre.org/data/definitions/242.html)
 [gets removed in C++14](https://en.cppreference.com/w/c/io/gets)
 REFERENCE
-	alert_num: 1
+	alert_exact: 1
 	"file://gets_input.cpp": <<<POS
 #include <cstdio>
 
@@ -62,7 +62,8 @@ void read_name() {
 NEG
 )
 
-${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bgets\s*\(/) as $hit
+gets() as $hit
+std.gets() as $hit
 alert $hit for {
 	level: "middle",
 	title: "C++: gets reads without a bound",

@@ -21,9 +21,11 @@ SOLUTION
 	alert_min: 1
 )
 ${*.php}.pattern_regex(/(?i)\$(\w+)\s*=\s*\$_(GET|POST|REQUEST)\s*\[[^\]]+\][^;]*;(?:(?!\bif\b|str_starts_with|strncmp|parse_url|in_array)[\s\S])*?header\s*\(\s*['"]Location:\s*['"]?\s*\.\s*\$\1/) as $hit
+${*.php}.pattern_regex(/(?i)\$(\w+)\s*=\s*\$_(?:GET|POST|REQUEST|COOKIE)\s*\[[^\]]+\]\s*;(?:(?!\b(?:str_starts_with|strncmp|parse_url|in_array)\s*\(|\$\1\s*=(?!=)|<\?php)[\s\S])*?\bheader\s*\(\s*"Location:\s*(?:\{\$\1\}|\$\1\b)/) as $hit
 ${*.php}.pattern_regex(/(?i)\bheader\s*\(\s*(['"])Location:\s*\1\s*\.\s*\$_(?:GET|POST|REQUEST|COOKIE)\s*\[/) as $hit
 ${*.php}.pattern_regex(/(?i)\bheader\s*\(\s*"Location:\s*\{\$_(?:GET|POST|REQUEST|COOKIE)\s*\[/) as $hit
-alert $hit for {
+$hit?{have: /(?i)\bheader\s*\(/} as $match
+alert $match for {
 	level: "middle",
 	title: "Check PHP Open Redirect Vulnerability",
 	title_zh: "检测PHP未验证重定向漏洞",
