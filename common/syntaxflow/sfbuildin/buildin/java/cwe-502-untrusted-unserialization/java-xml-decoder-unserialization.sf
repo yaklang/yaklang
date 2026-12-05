@@ -3,7 +3,7 @@ desc(
 	risk: "deserialization"
 	title_zh: "数据流：检测Java XMLDecoder反序列化漏洞"
 	title: "数据流：Check Java XMLDecoder Unserialization Vulnerability"
-	type:vul
+	type:vuln
 	reference: <<<REFERENCE
 [https://docs.oracle.com/javase/8/docs/api/java/beans/XMLDecoder.html](https://docs.oracle.com/javase/8/docs/api/java/beans/XMLDecoder.html)
 [CWE-502](https://cwe.mitre.org/data/definitions/502.html)

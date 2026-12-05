@@ -80,7 +80,29 @@ SOLUTION
 REFERENCE
 )
 
-/^(htmlspecialchars|strip_tags|mysql_real_escape_string|addslashes|filter|is_numeric|str_replace|ereg|strpos|preg_replace|trim)$/ as $output
+/^(htmlspecialchars|htmlentities|strip_tags|mysql_real_escape_string|addslashes|filter|is_numeric|intval|ereg|strpos|escapeshellarg|escapeshellcmd)$/ as $output
+
+// All four components must be checked on the branch that reconstructs the address.
+// Match the reconstruction at the center line of sourceCode(context=3).
+explode?(*<slice(index=0)>?{opcode: const && have: /^\.$/}) as $splitAddresses
+is_numeric(*<slice(index=0)>?{<getObject> & $splitAddresses} as $numericParts)
+$numericParts -> ?{opcode: add}<sourceCode(context=3)> as $addressCode
+$addressCode<regexp(<<<IPV4_GUARD
+(?x)
+\A (?:[^\n]* \n){0,2}
+\s*if\s*\(\s*\(?\s*is_numeric\s*\(\s*(\$[A-Za-z_]\w*)\s*\[\s*0\s*\]\s*\)\s*\)?\s*&&
+ \s* \(?\s*is_numeric\s*\(\s*\1\s*\[\s*1\s*\]\s*\)\s*\)?\s*&&
+ \s* \(?\s*is_numeric\s*\(\s*\1\s*\[\s*2\s*\]\s*\)\s*\)?\s*&&
+ \s* \(?\s*is_numeric\s*\(\s*\1\s*\[\s*3\s*\]\s*\)\s*\)?\s*(?:&&
+ \s* \(?\s*(?:count|sizeof)\s*\(\s*\1\s*\)\s*===?\s*4\s*\)?\s*)?\)\s*\{ [ \t]* \r?\n
+(?:[ \t]*(?://[^\r\n]*)?\r?\n){0,2}
+\s*\$[A-Za-z_]\w*\s*=\s*\1\s*\[\s*0\s*\]\s*\.\s*["']\.["'] \s* \.
+\s*\1\s*\[\s*1\s*\]\s*\.\s*["']\.["'] \s* \.
+\s*\1\s*\[\s*2\s*\]\s*\.\s*["']\.["'] \s* \.
+\s*\1\s*\[\s*3\s*\]\s*; [ \t]* \r?\n
+(?:[^\n]*\n){3}\z
+IPV4_GUARD
+)><getPredecessors(depth=2)>?{opcode: add} as $output
 
 alert $output for {
 	title_zh: "审计PHP自定义过滤函数使用情况",
@@ -100,6 +122,13 @@ desc(
     is_numeric();
     strip_tags();
     str_replace();
+    escapeshellarg();
     ereg();
 CODE
+	"safefile:///weak.php": <<<WEAK
+<?php
+str_replace("a", "", "abc");
+preg_replace("/a/", "", "abc");
+trim(" abc ");
+WEAK
 )

@@ -3,7 +3,7 @@ desc(
 	risk: "file-upload"
 	title: "数据流：Detect PHP Unsafe File Upload"
 	title_zh: "数据流：检测PHP不安全的文件上传漏洞"
-	type: vul
+	type: vuln
 	desc: <<<DESC
 ### 漏洞描述
 1. **漏洞原理**

@@ -1,0 +1,49 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Source scan: Flask request data written to session"
+	title_zh: "源码匹配：Flask 会话写入请求数据"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-flask-session-request"
+	risk: "access-control"
+	cwe: "CWE-501"
+	desc: <<<DESC
+### Risk
+Flask session keys and values can affect decisions in later requests. Copying a request parameter into a session key or value can carry untrusted data across that boundary. This rule checks direct writes and simple assignments within the same block.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Use fixed session keys and derive authorization state on the server. Validate any client-supplied preference before storing it.
+SOLUTION
+	alert_min: 2
+	"file://save.py": <<<POS
+import flask
+from flask import request, session
+
+def save_preference():
+    flask.session[request.args.get("key")] = "enabled"
+    value = request.cookies.get("value")
+    session["preference"] = value
+POS
+	"safefile://save.py": <<<NEG
+import flask
+from flask import request, session
+
+def save_preference():
+    key = request.args.get("key")
+    flask.session["preference"] = "default"
+    session["status"] = "active"
+    local = {}
+    local["key"] = key
+NEG
+)
+
+${*.py}.pattern_regex(/(?m)(?<![\w.])(?:flask\.)?session\s*\[\s*(?:(?:flask\.)?request\.(?:args|form|values|cookies)\s*(?:\.get(?:list)?\s*\(|\[)[^\r\n]*\]\s*=|[^\]\r\n]+\]\s*=\s*(?:flask\.)?request\.(?:args|form|values|cookies)\s*(?:\.get(?:list)?\s*\(|\[))/) as $hit
+${*.py}.pattern_regex(/(?m)^([ \t]*)(\w+)\s*=\s*(?:flask\.)?request\.(?:args|form|values|cookies)\s*(?:\.get(?:list)?\s*\(|\[)[^\r\n]*\r?\n(?:\1(?![ \t]*\2\s*=)[^\r\n]*\r?\n){0,4}?\1(?:flask\.)?session\s*\[\s*(?:\2\s*\]\s*=|[^\]\r\n]+\]\s*=\s*\2\s*(?:#|$))/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Request data written into a Flask session",
+	title_zh: "请求数据写入 Flask 会话",
+	risk: "access-control",
+}

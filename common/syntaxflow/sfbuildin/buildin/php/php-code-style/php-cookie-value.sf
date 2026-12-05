@@ -19,6 +19,7 @@ POS
 <?php
 $sid = random_bytes(16);
 setcookie("sid", $sid);
+setcookie("token", bin2hex(random_bytes(16)));
 NEG
 )
 
@@ -27,7 +28,8 @@ setcookie(, * as $cookieValue, )
 
 random_bytes() as $CSPRNG 
 openssl_random_pseudo_bytes() as $CSPRNG
-$cookieValue #{exclude:"* & $CSPRNG"}->  as $cookieValueTop 
+$cookieValue?{!(<self> #{until: `* & $CSPRNG`}->)} as $predictable;
+$predictable #-> as $cookieValueTop;
 $cookieValueTop<dataflow(include:"*?{opcode:const,binop}")> as $high 
 alert $high for {
 	title: "Predictable Cookie Value (Pseudo-Random)",

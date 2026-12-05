@@ -89,6 +89,10 @@ $sink.Query as $func;
 *.Query as $func;
 
 $func(* as $param);
+$sink.Exec(*<slice(index=1)> as $param);
+$sink.ExecContext(*<slice(index=2)> as $param);
+*.Exec?{<getObject><fullTypeName>?{have: "database/sql"}}(*<slice(index=1)> as $param);
+*.ExecContext?{<getObject><fullTypeName>?{have: "database/sql"}}(*<slice(index=2)> as $param);
 $param #{
     until:`*?{ *?{have: ".Sprintf"} || *?{opcode:add}}`,
 }-> as $unsafe;
@@ -267,4 +271,37 @@ func main() {
 }
 
 SAFE
+)
+
+desc(
+	lang: golang
+	alert_min: 1
+	"file://exec.go": <<<CASE
+package main
+
+import (
+    "database/sql"
+    "net/http"
+)
+
+func update(db *sql.DB, r *http.Request) {
+    name := r.URL.Query().Get("name")
+    db.Exec("UPDATE users SET name = '" + name + "'")
+    db.ExecContext(r.Context(), "UPDATE users SET name = '" + name + "'")
+}
+CASE
+	"safefile://exec_bound.go": <<<CASE
+package main
+
+import (
+    "database/sql"
+    "net/http"
+)
+
+func update(db *sql.DB, r *http.Request) {
+    name := r.URL.Query().Get("name")
+    db.Exec("UPDATE users SET name = ?", name)
+    db.ExecContext(r.Context(), "UPDATE users SET name = ?", name)
+}
+CASE
 )

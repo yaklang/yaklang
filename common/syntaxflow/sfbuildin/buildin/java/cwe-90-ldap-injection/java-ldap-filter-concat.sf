@@ -11,7 +11,7 @@ desc(
 请求参数直接拼进 LDAP 搜索过滤器，没有转义 `*`、`(`、`)`、`\\0` 等元字符。
 
 ### 检测方式
-源码正则匹配方法体内含 `ctx.search(` 且不含 `indexOf` 守卫的写法。
+源码正则匹配目录上下文中的请求读取和搜索过滤器拼接，包括使用局部变量保存过滤器。
 DESC
 	solution: <<<SOLUTION
 - 用 `indexOf` 或白名单校验过滤器元字符。
@@ -20,7 +20,8 @@ SOLUTION
 	alert_min: 1
 	rule_id: "2f3c369e-28bd-461f-b9f8-6ebd28eafd2e"
 )
-${*.java}.pattern_regex(/void\s+find\([^)]*\)[^{]*\{((?!indexOf)[\s\S])*?ctx\.search\(/) as $hit
+${*.java}.pattern_regex(/\b(?:InitialDirContext|DirContext|InitialLdapContext|LdapContext)\s+(\w+)\b(?:(?!\bindexOf\s*\()[\s\S])*?\.get(?:Parameter|Header)\s*\([^;]*;(?:(?!\bindexOf\s*\()[\s\S])*?(?:\b\1|\(\(\s*InitialDirContext\s*\)\s*\1\s*\))\.search\s*\(\s*(?:"(?:[^"\\]|\\.)*"|[^,;]+),\s*"(?:[^"\\]|\\.)*"\s*\+/) as $hit
+${*.java}.pattern_regex(/\b(?:InitialDirContext|DirContext|InitialLdapContext|LdapContext)\s+(\w+)\b(?:(?!\bindexOf\s*\()[\s\S])*?\.get(?:Parameter|Header)\s*\([^;]*;(?:(?!\bindexOf\s*\()[\s\S])*?\bString\s+(\w+)\s*=\s*"(?:[^"\\]|\\.)*"\s*\+[^;]+;(?:(?!\bindexOf\s*\()[\s\S])*?(?:\b\1|\(\(\s*InitialDirContext\s*\)\s*\1\s*\))\.search\s*\(\s*(?:"(?:[^"\\]|\\.)*"|[^,;]+),\s*\2\s*,/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "Java LDAP injection: request value concatenated into filter",
@@ -372,4 +373,30 @@ public class WbSastJavaLdapinjectionSafe {
 
 }
 NEG
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://HelperSearch.java": <<<CASE
+import javax.naming.directory.*;
+class HelperSearch {
+    void find(javax.servlet.http.HttpServletRequest request) throws Exception {
+        DirContext directory = context();
+        String value = request.getParameter("name");
+        String filter = "(uid=" + value + ")";
+        ((InitialDirContext) directory).search("dc=example", filter, new SearchControls());
+    }
+    DirContext context() throws Exception { return null; }
+}
+CASE
+	"safefile://BoundSearch.java": <<<CASE
+import javax.naming.directory.*;
+class BoundSearch {
+    void find(DirContext directory, javax.servlet.http.HttpServletRequest request) throws Exception {
+        String value = request.getParameter("name");
+        directory.search("dc=example", "(uid={0})", new Object[]{value}, new SearchControls());
+    }
+}
+CASE
 )

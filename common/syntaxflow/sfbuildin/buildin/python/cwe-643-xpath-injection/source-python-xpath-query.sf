@@ -20,7 +20,7 @@ XML 里的数据会被越权读出。表达式如果还能调用扩展函数，�
 
 ### 检测方式
 这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明出现了对应写法，不能单独证明数据来自外部输入。注释、字符串和文档中的相同文本也会命中。
-正则匹配 `.xpath(` 和 `etree.XPath(`。常量表达式也会命中。
+匹配 `.xpath`、`etree.XPath` 和 `elementpath.select` 的表达式参数中的拼接或插值。
 同一检查还有 ssa（数据流）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
 
 ### 参考
@@ -46,7 +46,42 @@ def ok():
 
 NEG
 )
-${*.py}.pattern_regex(/\.xpath\s*\(|etree\.XPath\s*\(/) as $hit
+// Match the expression at the call or at a nearby assignment to that expression.
+${*.py}.pattern_regex(<<<XPATH_EXPRESSION
+(?mx)
+(?:
+    (?:\.xpath|\betree\.XPath)\s*\(\s*
+  | \belementpath\.select\s*\(\s*[A-Za-z_][\w.]*(?:\([^()\r\n]*\))?\s*,\s*(?:path\s*=\s*)?
+  | ^(?<indent>[ \t]*)(?<query>\w+)[ \t]*=[ \t]*
+)
+(?:
+    (?i:f|fr|rf)(?<quote>["'])
+    (?!
+        # Plain literals, escaped braces and simple constant fields.
+        (?:(?:\\.|(?!\k<quote>)[^\\{}\r\n]|\{\{|\}\}|\{\s*(?:\d+|True|False|None)\s*\})*
+        # A single XPath attribute predicate with its apostrophe escaped.
+        | [^"'\\{}\r\n]*\[@[\w.:-]+\s*=\s*\\?'\{\s*\w+\.replace\(
+              \s*(?:"'"|'\\'')\s*,\s*(?:"(?:&apos;)?"|'(?:&apos;)?')\s*
+          \)\s*\}\\?'\][^"'\\{}\r\n]*)
+        \k<quote>
+    )
+    (?:\\.|(?!\k<quote>)[^\\{}\r\n]|\{\{|\}\})*
+    \{(?!\{)[^{}\r\n]+\}
+    (?:\\.|(?!\k<quote>)[^\\{}\r\n]|\{\{|\}\}|\{(?!\{)[^{}\r\n]+\})*
+    \k<quote>
+  | (?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')[ \t]*(?:\+|%|\.format\s*\()\s*\(?\s*[A-Za-z_]
+)
+(?(query)
+    [^\r\n]*\r?\n (?:\k<indent>[^\r\n]*\r?\n){0,4}?
+    \k<indent>[^\r\n]*?
+    (?:
+        (?:\.xpath|\betree\.XPath)\s*\(\s*
+      | \belementpath\.select\s*\(\s*[A-Za-z_][\w.]*(?:\([^()\r\n]*\))?\s*,\s*(?:path\s*=\s*)?
+    )
+    \k<query>\s*[,)]
+)
+XPATH_EXPRESSION
+) as $hit
 alert $hit for {
 	level: "middle",
 	title: "源码扫描：Python XPath 拼接",
@@ -54,3 +89,31 @@ alert $hit for {
 	message: "源码扫描：Python XPath 拼接",
 	risk: "xpath-injection",
 }
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://elementpath.py": <<<CASE
+import elementpath
+
+def select_users(tree, name):
+    query = f"//user[@name='{name}']"
+    return elementpath.select(tree, query)
+CASE
+	"file://formatted_xpath.py": <<<CASE
+def select_users(tree, name):
+    return tree.xpath("//user[@name='{}']".format(name), unused=name)
+CASE
+	"safefile://bound_xpath.py": <<<CASE
+import elementpath
+
+def select_users(tree, name):
+    tree.xpath("//user[@name=$name]", name=name)
+    tree.xpath("//users/" + "user")
+    tree.xpath(f"//user[@name=$name]", name={"value": name})
+    tree.xpath(f"//users/{{name}}", name=name)
+    tree.xpath(f"//users[{1}]")
+    elementpath.select(tree, f"//user[@name='{name.replace("'", '&apos;')}']")
+    return elementpath.select(tree, f"//user[@name=$name]", variables={"name": name})
+CASE
+)

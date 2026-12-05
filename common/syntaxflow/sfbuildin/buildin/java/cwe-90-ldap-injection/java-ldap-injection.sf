@@ -58,20 +58,15 @@ SOLUTION
 REFERENCE
 )
 
+// The string filter is the second explicit argument, before optional bindings.
+search?{<getObject><typeName>?{have: /(^|\.)(InitialDirContext|DirContext|InitialLdapContext|LdapContext)$/}}(*<slice(index=2)>?{!opcode: const} as $sink);
+check $sink;
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-
-InitialDirContext()?{<typeName>?{have:'javax.naming'}}.search(*?{<typeName>?{have:'String'||'string'}} as $sink);
-check $sink;
-
-$sink #{
-    until: `* & $source`
-}-> as $result 
-
-$result<dataflow(
-    exclude:`*?{opcode:call}?{!<self> & $source}?{!<self> & $sink}`,
-    exclude:`*?{<cfgGuards(opcode: return)>} `,
-)> as $high 
+.getParameter?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest$/}}() as $source;
+.getHeader?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest$/}}() as $source;
+$sink #{until: `* & $source`}-> as $result;
+$result?{!(<cfgGuards(opcode: return)>)} as $high;
 
 alert $high for {
 	solution: <<<SOLUTION
@@ -268,4 +263,28 @@ public class LdapSearchServlet extends HttpServlet {
     }
 }
 SAFE
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://HelperContext.java": <<<CASE
+import javax.naming.directory.*;
+class HelperContext {
+    void search(javax.servlet.http.HttpServletRequest request) throws Exception {
+        DirContext ctx = context();
+        ctx.search("dc=example", "(uid=" + request.getParameter("name") + ")", new SearchControls());
+        ((InitialDirContext) ctx).search("dc=example", "(cn=" + request.getParameter("name") + ")", new SearchControls());
+    }
+    DirContext context() throws Exception { return new InitialDirContext(); }
+}
+CASE
+	"safefile://BoundContext.java": <<<CASE
+import javax.naming.directory.*;
+class BoundContext {
+    void search(DirContext ctx, javax.servlet.http.HttpServletRequest request) throws Exception {
+        ctx.search("dc=example", "(uid={0})", new Object[]{request.getParameter("name")}, new SearchControls());
+    }
+}
+CASE
 )

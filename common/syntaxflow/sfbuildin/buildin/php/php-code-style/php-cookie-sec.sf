@@ -2,7 +2,7 @@ desc(
 	mode: "struct"
 	title: "结构匹配：Check PHP Cookie Security Settings"
 	title_zh: "结构匹配：检测PHP Cookie安全设置"
-	type: vul
+	type: vuln
 	level: "middle"
 	risk: "cookie-security"
 	desc: <<<DESC
@@ -64,9 +64,8 @@ REFERENCE
 )
 
 setcookie() as $all
-setcookie?(*<len>?{<6}) as $sinkCookie
-setcookie?(*<len>?{==6}) as $checkCookie
-$checkCookie<getCallee>?(*<slice(index=5)>?{have: "false"}) as $sinkCookie
+$all?{<getActualParams><slice(index=5)>?{have: /(?i)^(Undefined-)?true$/}} as $secure
+$all - $secure as $sinkCookie
 
 alert $sinkCookie for {
 	level: "middle",
@@ -117,8 +116,8 @@ DESC
 	risk: "cookie-security",
 }
 
-setcookie?(*<slice(index=6)>?{have: 'false'}) as $noHttpOnlyCookie
-setcookie?(*<len>?{<=6}) as $noHttpOnlyCookie
+$all?{<getActualParams><slice(index=6)>?{have: /(?i)^(Undefined-)?true$/}} as $httpOnly
+$all - $httpOnly as $noHttpOnlyCookie
 
 alert $noHttpOnlyCookie for {
 	title: "Detect PHP Cookie Missing HttpOnly Flag",

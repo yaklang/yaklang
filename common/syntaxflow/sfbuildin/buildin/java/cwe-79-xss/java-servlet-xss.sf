@@ -98,26 +98,27 @@ SOLUTION
 REFERENCE
 )
 
-<include('java-servlet-param')> as $source;
-<include('java-escape-method')> as $filter
-
-// Match the HttpServletResponse writer. The receiver variable name is
-// arbitrary (resp, response, r, ...) and SSA renames it to
-// parameter[N], so matching by name never works. Instead, filter by the
-// callee's type name: <getCallee><typeName> returns the declared type of
-// the receiver (e.g. "HttpServletResponse"), which is stable regardless
-// of the variable name the source code used.
-*.getWriter()?{<getCallee><typeName>?{have:'HttpServletResponse'}} as $out;
-$out.print(,* as $printSink);
-$out.println(,* as $printlnSink);
-$out.write(,* as $writeSink);
-$printSink + $printlnSink + $writeSink as $sink
-check $sink;
-
-$sink#{
-    include:` * & $source`,
-    exclude:` *<getCallee> & $filter`
+// Start with the response-writer factory name. Checking every getWriter receiver
+// would force project-wide type expansion before any output is examined.
+getWriter() as $out;
+.getOutputStream?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse$/}}() as $out;
+$out.print(*<slice(index=1)> as $sink);
+$out.println(*<slice(index=1)> as $sink);
+$out.write(*<slice(index=1)> as $sink);
+$out.printf(*<slice(start=1)> as $sink);
+$out.format(*<slice(start=1)> as $sink);
+$sink?{!opcode: const} as $dynamic;
+// Bound traversal through unrelated callees in large servlet projects.
+$dynamic #{
+    depth: 7,
+    until: `*?{opcode: call && <getCallee>?{<name>?{have: /(?:^|\.)(getParameter(?:Values|Map|Names)?|getHeader(?:s|Names)?|getCookies|getQueryString|getInputStream|getReader)$/}}}`,
+    exclude: `*?{opcode: call && <getCallee><name>?{have: /(?:^|\.)(escapeHtml[34]?|escapeXml(?:10|11)?|htmlEscape|forHtml\w*|forJavaScript\w*|encodeForHTML\w*)$/}}`,
+    exclude: `*?{opcode: call && <getCallee><name>?{have: /(?:^|\.)replace(All)?$/} && <getActualParams>?{have: /&(lt|gt|amp|quot|#39);/}}`,
 }-> as $mid;
+
+$mid?{<cfgGuards(opcode: return)>} as $low;
+$mid - $low as $mid;
+
 alert $mid for {
 	title: "Java Servlet XSS Vulnerability Was Detected",
 	title_zh: "检测到Java Servlet XSS漏洞",
@@ -205,11 +206,6 @@ DESC
 	name: "mid",
 }
 
-
-$sink#{
-    include:`* & $source`,
-}-> as $all;
-$all - $mid as $low;
 
 alert $low for {
 	message: "发现Java Servlet的XSS漏洞,并且数据流中使用了转义方法。",
@@ -479,4 +475,26 @@ public class WbSastJavaXssSafe {
 
 }
 NEG
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://FormattedXss.java": <<<CASE
+class FormattedXss {
+    void output(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse resp) throws Exception {
+        String name = req.getParameter("name");
+        resp.getWriter().printf("<p>%s</p>", name);
+        resp.getWriter().format("<p>%s</p>", name);
+    }
+}
+CASE
+	"safefile://ConstantOutput.java": <<<CASE
+class ConstantOutput {
+    void output(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse resp) throws Exception {
+        req.getParameter("name");
+        resp.getWriter().printf("<p>%s</p>", "static");
+    }
+}
+CASE
 )
