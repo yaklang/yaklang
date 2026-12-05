@@ -38,8 +38,8 @@ PHP
 /^ldap_(?:search|list|read|add|delete|compare|modify|mod_add|mod_del|mod_replace|rename)$/() as $guardedCalls
 $guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
 
- /^ldap_(?:search|list|read)$/(*<slice(index=2)> as $filter)
- /^ldap_(?:search|list|read|add|delete|compare|modify|mod_add|mod_del|mod_replace|rename)$/(*<slice(index=1)> as $dn)
+/^ldap_(?:search|list|read)$/(*<slice(index=2)> as $filter)
+/^ldap_(?:search|list|read|add|delete|compare|modify|mod_add|mod_del|mod_replace|rename)$/(*<slice(index=1)> as $dn)
 
 <include('php-injection-input')> as $sources
 <include('php-numeric-value')> as $numeric

@@ -24,6 +24,7 @@ $id = filter_var($_GET['id'], FILTER_UNSAFE_RAW);
 $count = (string) $_POST['count'];
 $label = sprintf('%d: %s', $_POST['count'], $_POST['label']);
 PHP
+	rule_id: "e7bc8b2b-d80c-422a-88f4-b91a707c16f6"
 )
 
 /(?i)^(?:intval|floatval|doubleval|boolval|ctype_digit|ctype_alnum|is_numeric|strlen|mb_strlen|strpos|stripos|strrpos|strcmp|strcasecmp|count|sizeof)$/() as $output
@@ -35,4 +36,6 @@ filter_input()?{<self><getActualParams><slice(index=2)>?{have: /\bFILTER_(?:VALI
 // Every conversion must consume a value as a number. An escaped %% consumes no value.
 /^(?:sprintf|vsprintf|printf|vprintf)$/()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^(?:[^%]|%%|%(?:[0-9]+\$)?[-+ 0-9]*(?:\.[0-9]+)?[bdeEfFgGhouxX])*%(?:[0-9]+\$)?[-+ 0-9]*(?:\.[0-9]+)?[bdeEfFgGhouxX](?:[^%]|%%|%(?:[0-9]+\$)?[-+ 0-9]*(?:\.[0-9]+)?[bdeEfFgGhouxX])*$/}} as $output
 
-alert $output for {name: "output"}
+alert $output for {
+	name: "output",
+}

@@ -7,6 +7,7 @@ desc(
 	lib: "php-sql-quoted-expression"
 	desc: "### Quoted SQL value\nRecognize a SQL expression with one interpolated value inside a single-quoted literal."
 	solution: "### Bind the value separately\nUse driver placeholders to avoid relying on the quoting context."
+	rule_id: "41269f86-ee86-4150-825c-375c94be5a7f"
 )
 
 $input as $query
@@ -24,4 +25,6 @@ $query<sourceCode><regexp(<<<SQL_LITERAL
 SQL_LITERAL
 )><getPredecessors(depth=2)> as $quoted
 $quoted & $query as $output
-alert $output for {name: "output"}
+alert $output for {
+	name: "output",
+}

@@ -7,6 +7,7 @@ desc(
 	lib: "php-restricted-text"
 	desc: "### Restricted output alphabets\nRecognize hexadecimal digests and removal of characters outside an ASCII alphanumeric allowlist."
 	solution: "### Keep values separate from syntax\nUse the target API's parameter binding or context-specific encoding."
+	rule_id: "06ce6dbc-2021-41ff-90ef-869c5acfcdfb"
 )
 
 // The optional binary flag must be absent or false for a hexadecimal digest.
@@ -19,4 +20,6 @@ $digest - $binary as $output
 preg_replace()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^\/\[\^(?:[A-Za-z0-9_]|a-z|A-Z|0-9)+\]([+*])?\/i?$/}}?{<self><getActualParams><slice(index=1)>?{opcode: const}?{have: /^(?:"")?$/}} as $output
 preg_replace()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^\/\\W[+*]?\/[is]*$/}}?{<self><getActualParams><slice(index=1)>?{opcode: const}?{have: /^(?:"")?$/}} as $output
 
-alert $output for {name: "output"}
+alert $output for {
+	name: "output",
+}

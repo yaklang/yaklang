@@ -7,6 +7,7 @@ desc(
 	lib: "c-cli-arguments"
 	desc: "### Command-line input\nFind the argument vector passed into a C program or forwarded to a command-line handler."
 	solution: "### Use command-line operands as data\nValidate operands before constructing commands, queries or confined file paths."
+	rule_id: "5a41cef4-36e8-4bb2-bb56-358e2134a48f"
 )
 
 main?{opcode: function} as $entry
@@ -25,4 +26,6 @@ argv?{opcode: param}<sourceCode><regexp(<<<ARGV
 ARGV
 )><getPredecessors(depth=2)>?{opcode: param} as $output
 
-alert $output for {name: "output"}
+alert $output for {
+	name: "output",
+}

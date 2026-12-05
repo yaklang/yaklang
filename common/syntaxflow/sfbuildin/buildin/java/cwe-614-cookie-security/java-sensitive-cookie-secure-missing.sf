@@ -1,17 +1,17 @@
 desc(
-    mode: "ssa"
-    language: "java"
-    title: "Java response sends a sensitive cookie without setting Secure"
-    title_zh: "Java 响应发送敏感 Cookie 时未设置 Secure"
-    type: vuln
-    level: "middle"
-    rule_id: "ssa-java-sensitive-cookie-secure-missing"
-    cwe: "CWE-614"
-    risk: "cookie-security"
-    desc: "Servlet cookies default to Secure=false. A newly created cookie with a session or credential name is sent in an HTTP response without an explicit Secure setting."
-    solution: "Set the Secure flag on session and authentication cookies before adding them to the response, and serve the application over HTTPS."
-    alert_num: 1
-    "file://SessionCookie.java": <<<POS
+	mode: "ssa"
+	language: "java"
+	title: "Java response sends a sensitive cookie without setting Secure"
+	title_zh: "Java 响应发送敏感 Cookie 时未设置 Secure"
+	type: vuln
+	level: "middle"
+	rule_id: "ssa-java-sensitive-cookie-secure-missing"
+	cwe: "CWE-614"
+	risk: "cookie-security"
+	desc: "Servlet cookies default to Secure=false. A newly created cookie with a session or credential name is sent in an HTTP response without an explicit Secure setting."
+	solution: "Set the Secure flag on session and authentication cookies before adding them to the response, and serve the application over HTTPS."
+	alert_num: 1
+	"file://SessionCookie.java": <<<POS
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -21,7 +21,7 @@ class SessionCookie {
     }
 }
 POS
-    "safefile://SecureSessionCookie.java": <<<NEG
+	"safefile://SecureSessionCookie.java": <<<NEG
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletResponse;
 
@@ -43,4 +43,5 @@ $cookie?{<getActualParams><slice(index=1)>?{opcode: const && have: /(?i)^(j?sess
 $sensitive - $configured as $insecure;
 .addCookie?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse(Wrapper)?$/}}() as $send;
 $send?{<getActualParams><slice(index=1)> & $insecure} as $hit;
-alert $hit;
+alert $hit
+

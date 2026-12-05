@@ -336,9 +336,9 @@ CASE
 )
 
 desc(
-    lang: java
-    alert_num: 2
-    "file://StreamFilenames.java": <<<POS
+	lang: java
+	alert_num: 2
+	"file://StreamFilenames.java": <<<POS
 import javax.servlet.http.HttpServletRequest;
 
 class StreamFilenames {
@@ -348,7 +348,7 @@ class StreamFilenames {
     }
 }
 POS
-    "safefile://FixedFilenames.java": <<<NEG
+	"safefile://FixedFilenames.java": <<<NEG
 import java.io.FileOutputStream;
 import javax.servlet.http.HttpServletRequest;
 

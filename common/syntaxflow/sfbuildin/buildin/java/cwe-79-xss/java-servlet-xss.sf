@@ -422,9 +422,9 @@ CASE
 )
 
 desc(
-    lang: java
-    alert_num: 1
-    "file://ResponseChars.java": <<<POS
+	lang: java
+	alert_num: 1
+	"file://ResponseChars.java": <<<POS
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -435,7 +435,7 @@ class ResponseChars {
     }
 }
 POS
-    "safefile://EscapedResponse.java": <<<NEG
+	"safefile://EscapedResponse.java": <<<NEG
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.text.StringEscapeUtils;

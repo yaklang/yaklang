@@ -398,9 +398,9 @@ NEG
 )
 
 desc(
-    lang: java
-    alert_num: 1
-    "file://DynamicRedirect.java": <<<POS
+	lang: java
+	alert_num: 1
+	"file://DynamicRedirect.java": <<<POS
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 
@@ -412,7 +412,7 @@ class DynamicRedirect {
     }
 }
 POS
-    "safefile://LocalRedirect.java": <<<NEG
+	"safefile://LocalRedirect.java": <<<NEG
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 

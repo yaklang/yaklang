@@ -7,6 +7,7 @@ desc(
 	lib: "php-injection-input"
 	desc: "### Input boundaries\nTrack HTTP input, session values and data read from external streams or child processes."
 	solution: "### Keep input separate from syntax\nTreat externally supplied strings as data when constructing commands, queries and output."
+	rule_id: "5d2ab50a-e01a-46f2-adfd-bfbae4ab6eb2"
 )
 
 <include('php-param')> as $output
@@ -38,4 +39,6 @@ $pipes.* as $handles
 /^(?:fread|fgets|fgetss|fgetc|fgetcsv|stream_get_contents|stream_get_line)$/()?{<self><getActualParams><slice(index=0)> #{until: '* & $handles'}->} as $output
 /^(?:fread|fgets|fgetss|fgetc|fgetcsv|stream_get_contents|stream_get_line)$/()?{<self><getActualParams><slice(index=0)>?{have: /\bSTDIN\b/}} as $output
 
-alert $output for {name: "output"}
+alert $output for {
+	name: "output",
+}

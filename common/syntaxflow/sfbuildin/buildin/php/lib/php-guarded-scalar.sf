@@ -7,6 +7,7 @@ desc(
 	lib: "php-guarded-scalar"
 	desc: "### Validation on the path to the expression\nRecognize successful numeric conversion and full-string alphanumeric validation of the dynamic value."
 	solution: "### Keep validating at the trust boundary\nReject invalid input and pass the resulting value to an API that binds data separately."
+	rule_id: "275c6a36-a82b-4f17-aa33-9d27b4fb0a0e"
 )
 
 // The caller supplies one expression so that a check is only applied to its own path.
@@ -39,4 +40,6 @@ $expression?{<self> #{until: '* & $checked'}->} as $usesChecked
 $usesChecked?{<self> #{until: '*?{opcode:call}', exclude: '* & $checked'}->} as $transformed
 $usesChecked?{<self> #{exclude: '* & $checked'}->?{!opcode:const}} as $otherInput
 $usesChecked - $transformed - $otherInput as $output
-alert $output for {name: "output"}
+alert $output for {
+	name: "output",
+}

@@ -1,17 +1,17 @@
 desc(
-    mode: "ssa"
-    language: "java"
-    title: "Java Commons Digester parses untrusted XML with external entities enabled"
-    title_zh: "Java Commons Digester 解析不可信 XML 时允许外部实体"
-    type: vuln
-    level: "high"
-    rule_id: "ssa-java-digester-untrusted-xml"
-    cwe: "CWE-611"
-    risk: "xxe"
-    desc: "HTTP request content reaches a Commons Digester parser created with the default constructor. The parser has no observed configuration that rejects DTDs or disables external general and parameter entities."
-    solution: "Disable DTD declarations before parsing untrusted XML. Where internal DTDs are required, disable external general and parameter entities and use a resolver that rejects external resources."
-    alert_num: 1
-    "file://DigesterRequest.java": <<<POS
+	mode: "ssa"
+	language: "java"
+	title: "Java Commons Digester parses untrusted XML with external entities enabled"
+	title_zh: "Java Commons Digester 解析不可信 XML 时允许外部实体"
+	type: vuln
+	level: "high"
+	rule_id: "ssa-java-digester-untrusted-xml"
+	cwe: "CWE-611"
+	risk: "xxe"
+	desc: "HTTP request content reaches a Commons Digester parser created with the default constructor. The parser has no observed configuration that rejects DTDs or disables external general and parameter entities."
+	solution: "Disable DTD declarations before parsing untrusted XML. Where internal DTDs are required, disable external general and parameter entities and use a resolver that rejects external resources."
+	alert_num: 1
+	"file://DigesterRequest.java": <<<POS
 import javax.servlet.http.HttpServletRequest;
 import org.apache.commons.digester3.Digester;
 
@@ -22,7 +22,7 @@ class DigesterRequest {
     }
 }
 POS
-    "safefile://ConfiguredDigester.java": <<<NEG
+	"safefile://ConfiguredDigester.java": <<<NEG
 import javax.servlet.http.HttpServletRequest;
 import org.apache.commons.digester3.Digester;
 
@@ -50,4 +50,5 @@ check $parse;
 <include('java-servlet-param')> as $source;
 <include('java-spring-mvc-param')> as $source;
 $parse?{<getActualParams><slice(index=1)>?{!opcode:const}?{<self> #{depth: 28, until: `* & $source`}-> & $source}} as $hit;
-alert $hit;
+alert $hit
+
