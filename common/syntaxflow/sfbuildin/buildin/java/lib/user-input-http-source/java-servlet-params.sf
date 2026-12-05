@@ -106,18 +106,15 @@ REFERENCE
 )
 
 // Match extraction calls by receiver type, including requests passed to helpers.
-.getParameterValues?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $indirectParamValues;
-.getQueryString?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $indirectQueryString;
-/^(getParameter|getParameterMap|getParameterNames|getProtocol|getScheme)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
-/^(getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath|getSession)$/?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $httpInput;
-/^(getValue|getName)$/?{<getObject><typeName>?{have: /(^|\.)Cookie$/}}() as $cookieInput;
+./^(getParameter|getParameterValues|getParameterMap|getParameterNames|getQueryString|getProtocol|getScheme|getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath|getSession)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
+./^(getValue|getName)$/?{<getObject><typeName>?{have: /(^|\.)Cookie$/}}() as $cookieInput;
 // getTheValue returns a constant. These two methods read the delegated request.
-/^(getTheParameter|getTheCookie)$/?{<getObject><typeName>?{have: /(^|\.)SeparateClassRequest$/}}() as $wrappedInput;
-/^(getInputStream|getReader)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $requestBody;
+./^(getTheParameter|getTheCookie)$/?{<getObject><typeName>?{have: /(^|\.)SeparateClassRequest$/}}() as $wrappedInput;
+./^(getInputStream|getReader)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $requestBody;
 // A local request-body helper remains a source at its call sites.
 $requestBody<getFunc>?{<name>?{have: /(^|[.$])getRequestBody$/}} as $bodyReader;
 $bodyReader() as $wrappedInput;
-$httpInput + $indirectParamValues + $indirectQueryString + $cookieInput + $requestBody + $wrappedInput as $output;
+$httpInput + $cookieInput + $requestBody + $wrappedInput as $output;
 
 alert $output for {
 	title: "Audit Java Servlet User Input",

@@ -617,3 +617,34 @@ func TestStructScanLanguageFallsBackToBuilder(t *testing.T) {
 	require.Equal(t, ssaconfig.JAVA, cfg.structScanLanguage(),
 		"an explicit project language wins over the builder")
 }
+
+func TestStructResidentOpcodeIndexSkipsEmptyResourceUnit(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("src/App.java", `
+package demo;
+public class App {
+    void run() {
+        System.out.println("ok");
+    }
+}
+`)
+	progName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), progName)
+
+	progs, err := ParseProjectWithFS(vf,
+		WithLanguage(ssaconfig.JAVA),
+		WithProgramName(progName),
+		WithMemory(),
+	)
+	require.NoError(t, err)
+	require.NotEmpty(t, progs)
+
+	idx := &structResidentOpcodeIndex{prog: progs[0].Program}
+	javaUnit := &CompileUnit{Key: "java:demo", Files: []string{"src/App.java"}}
+	emptyUnit := &CompileUnit{Key: "resources:meta", Files: []string{"resources/meta.xml"}}
+
+	require.True(t, idx.hasResidentForBound(progs[0].getStructBound(javaUnit)),
+		"compiled Java unit must have resident IR")
+	require.False(t, idx.hasResidentForBound(progs[0].getStructBound(emptyUnit)),
+		"non-IR resource unit must be skipped by resident struct index")
+}

@@ -367,6 +367,9 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		target.opcodeIndex = nil
 	}()
 	if !structScanUseDatabase(progAPI.Program) {
+		if index != nil && target.bound != nil && !index.hasResidentForBound(target.bound) {
+			return
+		}
 		target.opcodeIndex = make(map[ssa.Opcode][]ssa.Instruction)
 		target.residentIndex = index
 	}

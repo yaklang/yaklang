@@ -28,15 +28,66 @@ type StructQueryTarget struct {
 // lazily once, then let each unit cache just its own matching instructions.
 // This index must never survive the batch's scan/persist stage.
 type structResidentOpcodeIndex struct {
-	prog  *ssa.Program
-	index map[ssa.Opcode][]ssa.Instruction
+	prog          *ssa.Program
+	index         map[ssa.Opcode][]ssa.Instruction
+	residentFiles map[string]struct{}
+	residentLibs  map[*ssa.Program]struct{}
+	indexed       bool
+}
+
+func (i *structResidentOpcodeIndex) ensureIndex() {
+	if i == nil || i.indexed {
+		return
+	}
+	i.indexed = true
+	i.index = ssa.IndexResidentInstructionsByOpcode(i.prog, nil)
+	i.residentFiles = make(map[string]struct{})
+	i.residentLibs = make(map[*ssa.Program]struct{})
+	for _, insts := range i.index {
+		for _, inst := range insts {
+			if inst == nil || inst.IsExtern() || inst.GetOpcode() == ssa.SSAOpcodeExternLib {
+				continue
+			}
+			if fp := ssa.InstructionFilePath(inst); fp != "" {
+				i.residentFiles[fp] = struct{}{}
+			}
+			if p := inst.GetProgram(); p != nil && p.ProgramKind == ssa.Library {
+				i.residentLibs[p] = struct{}{}
+			}
+		}
+	}
 }
 
 func (i *structResidentOpcodeIndex) get(opcode ssa.Opcode) []ssa.Instruction {
-	if i.index == nil {
-		i.index = ssa.IndexResidentInstructionsByOpcode(i.prog, nil)
+	if i == nil {
+		return nil
 	}
+	i.ensureIndex()
 	return i.index[opcode]
+}
+
+// hasResidentForBound reports whether at least one non-extern resident
+// instruction in the current batch can pass bound.Allow. Units composed solely
+// of non-compiled resources (e.g., XML/metadata batches) have no resident IR
+// and cannot produce structural matches.
+func (i *structResidentOpcodeIndex) hasResidentForBound(bound *structBound) bool {
+	if i == nil || bound == nil || (len(bound.files) == 0 && bound.lib == nil) {
+		return true
+	}
+	i.ensureIndex()
+	if bound.lib != nil && bound.lib.ProgramKind == ssa.Library {
+		if _, ok := i.residentLibs[bound.lib]; ok {
+			return true
+		}
+	}
+	if len(bound.files) > 0 {
+		for fp := range i.residentFiles {
+			if ssadb.PathPassesFileFilter(fp, bound.files, ssadb.FileFilterInclude, bound.programName) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var _ sfvm.ValueOperator = (*StructQueryTarget)(nil)
