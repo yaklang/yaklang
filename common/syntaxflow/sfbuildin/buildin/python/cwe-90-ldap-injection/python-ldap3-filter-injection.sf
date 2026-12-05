@@ -22,12 +22,17 @@ SOLUTION
 ldap3.Connection() as $ldapConnection;
 .get_connection()?{<getCallee><name>?{have: /(^|\.)ldap\.get_connection$/}} as $ldapConnection;
 .search()<getCallee>?{<getObject> & $ldapConnection} as $search;
-$search(, , * as $arg,) as $call;
-escape_filter_chars() as $escaped;
-.escape_filter_chars() as $escaped;
+$search(, , * as $arg,) as $ldap3;
+ldap./^(initialize|open)$/() as $ldapClient;
+./^(search|search_s|search_ext|search_ext_s)$/()<getCallee>?{<getObject> & $ldapClient} as $ldapSearch;
+$ldapSearch(, , , * as $arg,) as $ldap;
+ldap3.utils.conv.escape_filter_chars() as $escaped;
+ldap.filter.escape_filter_chars() as $escaped;
+escape_filter_chars()?{<getCallee>?{!opcode: function}} as $escaped;
 $source + $escaped as $stop;
 $arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
-$call?{<getActualParams><slice(index=2)> & $tainted} as $hit;
+$ldap3?{<getActualParams><slice(index=2)> & $tainted} as $hit;
+$ldap?{<getActualParams><slice(index=3)> & $tainted} as $hit;
 
 alert $hit for {
 	level: "middle",
@@ -38,14 +43,19 @@ alert $hit for {
 
 desc(
 	lang: python
-	alert_min: 1
+	alert_min: 2
 	"file://Positive.py": <<<POS
+import ldap
 import ldap3
 from flask import request
 
 def lookup(server):
     conn = ldap3.Connection(server)
     return conn.search("dc=example", "(uid=" + request.args.get("uid") + ")")
+
+def lookup_sync(server):
+    conn = ldap.initialize(server)
+    return conn.search_s("dc=example", ldap.SCOPE_SUBTREE, request.args["filter"])
 POS
 	"safefile://Negative.py": <<<NEG
 import ldap3

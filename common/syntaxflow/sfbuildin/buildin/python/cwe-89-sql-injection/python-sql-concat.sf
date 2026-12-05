@@ -35,16 +35,13 @@ REFERENCE
 )
 
 <include('python-user-input')> as $source;
-
-<const(r="(?i)\\bselect\\s+.+?\\s+from\\b")><getUsers>?{opcode: add} as $concat;
-.execute(, * as $query,);
-.executemany(, * as $query,);
-.executescript(, * as $query,);
-// Python SSA represents f-strings as constants. Inspect only the query
-// argument so placeholders and their independently bound values stay separate.
-$query?{opcode: const}<sourceCode>?{have: /(?i)\bf["']\s*(select|insert|update|delete|with)\b[^\r\n]*\{[a-z_]/}<getPredecessors> as $hit;
-$concat + $query as $candidate;
-$candidate?{!opcode: const}?{<self> #{depth_max: 8, until: `* & $source`}-> & $source} as $hit;
+./^(execute|executemany|executescript)$/()<getCallee> as $method;
+$method?{<getObject> && !opcode: paramMember}(, * as $query,) as $cursorCall;
+$method?{!(<getObject> && !opcode: paramMember)}(* as $query,) as $sqlCall;
+sqlalchemy.text(* as $query,) as $sqlCall;
+$query?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$cursorCall?{<getActualParams><slice(index=1)> & $tainted} as $hit;
+$sqlCall?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 
 alert $hit for {
 	level: "high",
@@ -57,20 +54,22 @@ desc(
 	lang: python
 	alert_high: 1
 	'file://unsafe_sql_concat.py': <<<UNSAFE
+import sqlite3
 from flask import request
 
 def users():
     name = request.args.get("name", "")
     query = "SELECT id, name FROM users WHERE name = '" + name + "'"
-    return query
+    return sqlite3.connect(":memory:").execute(query)
 UNSAFE
 	'safefile://safe_sql_concat.py': <<<SAFE
+import sqlite3
 from flask import request
 
 def users():
     name = request.args.get("name", "")
     query = "SELECT id, name FROM users WHERE name = ?"
-    return query, (name,)
+    return sqlite3.connect(":memory:").execute(query, (name,))
 SAFE
 )
 

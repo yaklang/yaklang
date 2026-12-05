@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	language: "python"
-	title: "Python Flask response contains unescaped request data"
+	title: "Python HTML response contains unescaped request data"
 	title_zh: "Flask 响应包含未转义的请求数据"
 	type: vuln
 	level: "middle"
@@ -19,35 +19,87 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-make_response(* as $body,);
-flask.make_response(* as $body,);
-Response(* as $body,);
-flask.Response(* as $body,);
-// Walk local SSA uses up to the response body, stopping at HTML-safe outputs.
-/^(escape|escape_for_html|render_template|jsonify|redirect)$/() as $safe;
-./^(escape|escape_for_html|render_template|jsonify|redirect)$/() as $safe;
-$source<getUsers> - $safe as $direct;
-$direct<getUsers> - $safe as $derived;
-$derived<getUsers> - $safe as $nested;
-$nested<getUsers> - $safe as $composed;
-$source + $direct + $derived + $nested + $composed as $requestData;
-$requestData<getUsers>?{opcode: return}<getFunc><sourceCode(context=2)>?{have: /@[^\r\n]+\.(route|get|post|put|patch)\s*\(/}<getPredecessors> as $route;
-$route<getReturns> as $returned;
-
-$body + $returned as $candidate;
-$candidate?{!opcode: make} & $requestData as $hit;
+flask./^(make_response|Response|render_template_string|Markup)$/(* as $body,) as $response;
+django.http.HttpResponse(* as $body,) as $response;
+/^(HttpResponse|HTMLResponse|make_response|Response|Markup|render_template_string)$/(* as $body,) as $response;
+fastapi.responses.HTMLResponse(* as $body,) as $response;
+starlette.responses.HTMLResponse(* as $body,) as $response;
+markupsafe.Markup(* as $body,) as $response;
+// Decorator calls retain the handler operand on Flask's route registration.
+Flask() as $flask;
+Blueprint() as $flask;
+flask./^(Flask|Blueprint)$/() as $flask;
+.route() as $registration;
+$registration<getActualParams>?{opcode: function} as $route;
+$flask.add_url_rule()<getActualParams>?{opcode: function} as $route;
+// FastAPI route decorators attach the handler to the returned decorator.
+FastAPI() as $asgi;
+APIRouter() as $asgi;
+fastapi./^(FastAPI|APIRouter)$/() as $asgi;
+$asgi./^(get|post|put|patch|delete)$/() as $asgiDecorator;
+$asgiDecorator<sourceCode>?{have: /\bresponse_class\s*=\s*(?:[\w.]+\.)?HTMLResponse\b/}<getPredecessors> as $htmlDecorator;
+$htmlDecorator(* as $handler,);
+$handler?{opcode: function} as $route;
+$route<getReturns> as $returns;
+// A route can return a local view helper's result directly.
+$returns?{opcode: call}<getCallee>?{opcode: function}<getReturns> as $returns;
+// Tuple responses use the first element as their body. Flask serializes dictionaries as JSON.
+$returns?{opcode: make}<sourceCode>?{have: /return\s*\(/}<getPredecessors><getMemberByKey(key="0")> as $tupleBody;
+$returns?{!opcode: make} + $tupleBody as $returned;
+$response<sourceCode>?{have: /\b(?:mimetype|media_type|content_type)\s*=\s*["'](?:text\/plain|application\/json)(?:["';])/}<getPredecessors> as $nonHtml;
+$response - $nonHtml as $htmlResponse;
+$body?{<getUsers> & $htmlResponse} as $responseBody;
+// Flask accepts (body, status, headers) and (body, headers) tuples.
+$body?{opcode: make}<sourceCode>?{have: /\bmake_response\(\s*\(/}<getPredecessors> as $responseTuple;
+$responseBody & $responseTuple as $htmlTuple;
+$responseBody - $htmlTuple as $htmlBody;
+$htmlTuple<getMemberByKey(key="0")> as $htmlBody;
+html.escape() as $safe;
+markupsafe.escape() as $safe;
+django.utils.html.escape() as $safe;
+bleach.clean() as $safe;
+escape()?{<getCallee>?{!opcode: function}} as $safe;
+/^(render_template|jsonify|redirect)$/() as $safe;
+flask./^(render_template|jsonify|redirect)$/() as $safe;
+// Bound forward propagation so unrelated response construction cannot fan out
+// into a whole-program backward traversal. Stop at context-appropriate escaping.
+$source<getUsers> - $safe as $flow;
+$flow<getUsers> - $safe as $step;
+$flow + $step as $flow;
+$step<getUsers> - $safe as $step3;
+$flow + $step3 as $flow;
+$step3<getUsers> - $safe as $step4;
+$flow + $step4 as $flow;
+$step4<getUsers> - $safe as $step5;
+$flow + $step5 as $flow;
+$step5<getUsers> - $safe as $step6;
+$flow + $step6 as $flow;
+$step6<getUsers> - $safe as $step7;
+$flow + $step7 as $flow;
+$step7<getUsers> - $safe as $step8;
+$htmlBody + $returned as $candidate;
+$source + $flow + $step8 as $requestData;
+$candidate & $requestData - $nonHtml - $safe as $tainted;
+// Explicit HTTP constructors have a single body operand, so a short backward
+// walk can recover subscript and call-return flows at those sinks.
+$source + $safe as $stop;
+$htmlBody?{!opcode: const}?{<self> #{depth_max: 10, until: `* & $stop`}-> & $source} as $tainted;
+$htmlResponse?{<getActualParams><slice(index=0)> & $tainted || <getActualParams><slice(index=0)> & $htmlTuple && <getActualParams><slice(index=0)><getMemberByKey(key="0")> & $tainted} as $hit;
+$returned - $response as $implicitBody;
+$implicitBody & $tainted as $hit;
 
 alert $hit for {
 	level: "middle",
-	title: "Python Flask response contains unescaped request data",
+	title: "Python HTML response contains unescaped request data",
 	title_zh: "Flask 响应包含未转义的请求数据",
 	risk: "xss",
 }
 
 desc(
 	lang: python
-	alert_min: 1
+	alert_min: 3
 	"file://Positive.py": <<<POS
+import flask
 from flask import Flask, request
 
 app = Flask(__name__)
@@ -55,8 +107,20 @@ app = Flask(__name__)
 @app.route("/hello")
 def hello():
     return "<h1>" + request.args.get("name") + "</h1>"
+
+@app.route("/greeting")
+def greeting():
+    return flask.make_response("<p>{}</p>".format(request.args["name"]))
+
+@app.route("/delegate")
+def delegate():
+    return local_view()
+
+def local_view():
+    return "<div>" + request.args.get("message") + "</div>"
 POS
 	"safefile://Negative.py": <<<NEG
+import flask
 from html import escape
 from flask import Flask, request
 
@@ -65,5 +129,13 @@ app = Flask(__name__)
 @app.route("/hello")
 def hello():
     return "<h1>" + escape(request.args.get("name")) + "</h1>"
+
+@app.route("/preview")
+def preview():
+    return flask.Response(request.args["name"], mimetype="text/plain")
+
+@app.route("/header")
+def header():
+    return flask.make_response(("Static body", {"X-Name": request.args.get("name")}))
 NEG
 )

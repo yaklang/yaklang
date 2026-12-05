@@ -1,38 +1,69 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "python"
-	title: "结构匹配：Python pickle.load Call"
-	title_zh: "结构匹配：Python pickle.load"
+	title: "Python pickle deserializes untrusted input"
+	title_zh: "Python pickle ?????????"
 	type: vuln
 	level: "high"
 	rule_id: "struct-python-pickle-load"
 	risk: "deserialization"
+	cwe: "CWE-502"
 	desc: <<<DESC
-Flags pickle.load / pickle.loads as Calls.
+### Risk
+`pickle.load` and `pickle.loads` can run object reconstruction code when they deserialize untrusted input. Trace the input stream or byte string back to an external source.
 DESC
 	solution: <<<SOLUTION
-Prefer json or other safe formats; never unpickle untrusted bytes.
+### Remediation
+Use a data-only format such as JSON for untrusted content.
 SOLUTION
-	alert_min: 1
-	"file://ser.py": <<<POS
+	alert_min: 3
+	"file://pickle_request.py": <<<POS
 import pickle
-def load(data):
-    return pickle.loads(data)
+import io
+import base64
+import configparser
+from flask import request
+
+def decode():
+    data = request.get_data()
+    pickle.loads(data)
+    return pickle.load(io.BytesIO(data))
+
+def decode_option():
+    parser = configparser.ConfigParser()
+    parser.add_section("document")
+    parser.set("document", "encoded", request.args.get("data"))
+    text = parser.get("document", "encoded")
+    return pickle.loads(base64.b64decode(text))
 POS
-	"safefile://ser-safe.py": <<<NEG
-import json
-def load(data):
-    return json.loads(data)
+	"safefile://pickle_local.py": <<<NEG
+import pickle
+import base64
+import configparser
+from flask import request
+
+def decode():
+    request.get_data()
+    return pickle.loads(base64.b64decode("gAROLg=="))
+
+def decode_local_option():
+    parser = configparser.ConfigParser()
+    parser.add_section("document")
+    parser.set("document", "external", request.args.get("data"))
+    external = parser.get("document", "external")
+    text = parser.get("document", "encoded", fallback="gAROLg==")
+    return pickle.loads(base64.b64decode(text))
 NEG
 )
 
-pickle.loads as $call
-pickle.load as $call
-pickle.loads(* as $arg) as $call
-pickle.load(* as $arg) as $call
-alert $call for {
+<include('python-user-input')> as $source;
+pickle./^(load|loads)$/(* as $data,) as $call;
+_pickle./^(load|loads)$/(* as $data,) as $call;
+$data?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+alert $hit for {
 	level: "high",
-	title: "Python pickle Deserialization",
-	title_zh: "Python pickle 反序列化",
-	message: "Unsafe pickle Call detected",
+	title: "Untrusted input reaches pickle",
+	title_zh: "??????? pickle",
+	risk: "deserialization",
 }

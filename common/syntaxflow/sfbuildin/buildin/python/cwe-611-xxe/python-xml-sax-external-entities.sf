@@ -27,8 +27,9 @@ $parser?{<getUsers> & $disabled} as $disabledParser;
 $enabledParser - $disabledParser as $unsafeParser;
 xml.dom.minidom.parseString(* as $arg,) as $domParse;
 xml.dom.minidom.parse(* as $arg,) as $domParse;
+xml.dom.pulldom./^(parse|parseString)$/(* as $arg,) as $domParse;
 $unsafeParser.parse(, * as $arg,) as $saxParse;
-$arg?{<self> #{include: `* & $source`}->} as $tainted;
+$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 
 $domParse?{<getActualParams><slice(index=1)> & $unsafeParser}?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 $saxParse?{<getActualParams><slice(index=1)> & $tainted} as $hit;
@@ -96,6 +97,8 @@ from flask import request
 def parse():
     parser = xml.sax.make_parser()
     parser.setFeature(xml.sax.handler.feature_external_ges, False)
-    return xml.dom.minidom.parseString(request.get_data(), parser)
+    xml.dom.minidom.parseString(request.get_data(), parser)
+    parser.setFeature(xml.sax.handler.feature_external_ges, True)
+    return xml.dom.minidom.parseString("<local/>", parser)
 NEG
 )

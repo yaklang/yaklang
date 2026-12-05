@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	language: "python"
-	title: "Python request data written to Flask session"
+	title: "Python request data written to session state"
 	title_zh: "Python 请求数据写入 Flask 会话"
 	type: vuln
 	level: "middle"
@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-501"
 	desc: <<<DESC
 ### Risk
-A Flask session assignment copies untrusted request data into session state.
+An assignment or merge into Flask or Django session state accepts untrusted request values.
 DESC
 	solution: <<<SOLUTION
 ### Remediation
@@ -19,25 +19,49 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-flask.session as $sessionValue;
-.session<sourceCode>?{have: /\bflask\.session\[[^\r\n\]]+\][ \t]*=[^=]/}<getPredecessors> as $sessionValue;
-$sessionValue?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $hit;
+flask.session as $session;
+request.session as $session;
+$session<getMembers> as $assigned;
+$session./^(update|setdefault|__setitem__)$/() as $write;
+$write?{<getCallee><name>?{have: /\.(setdefault|__setitem__)$/}} as $entry;
+$write?{<getCallee><name>?{have: /\.update$/}} as $merge;
+$write?{<getActualParams><slice(index=0)> & $session} as $withReceiver;
+$entry & $withReceiver as $boundEntry;
+$entry - $boundEntry as $bareEntry;
+$merge & $withReceiver as $boundMerge;
+$merge - $boundMerge as $bareMerge;
+$boundEntry<getActualParams><slice(index=2)> as $value;
+$bareEntry<getActualParams><slice(index=1)> as $value;
+$boundMerge<getActualParams><slice(index=1)> as $mapping;
+$bareMerge<getActualParams><slice(index=0)> as $mapping;
+$mapping<getMembers> as $member;
+$assigned + $value + $mapping + $member as $candidate;
+$candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$assigned & $tainted as $hit;
+$boundEntry?{<getActualParams><slice(index=2)> & $tainted} as $hit;
+$bareEntry?{<getActualParams><slice(index=1)> & $tainted} as $hit;
+$boundMerge?{<getActualParams><slice(index=1)> & $tainted || <getActualParams><slice(index=1)><getMembers> & $tainted} as $hit;
+$bareMerge?{<getActualParams><slice(index=0)> & $tainted || <getActualParams><slice(index=0)><getMembers> & $tainted} as $hit;
 
 alert $hit for {
 	level: "middle",
-	title: "Python request data written to Flask session",
+	title: "Python request data written to session state",
 	title_zh: "Python 请求数据写入 Flask 会话",
 	risk: "access-control",
 }
 
 desc(
 	lang: python
-	alert_min: 1
+	alert_min: 3
 	"file://Positive.py": <<<POS
 import flask
 
 def save():
     flask.session["account"] = flask.request.form.get("account")
+    flask.session.update({"role": flask.request.form.get("role")})
+
+def save_django(request):
+    request.session["team"] = request.POST.get("team")
 POS
 	"safefile://Negative.py": <<<NEG
 import flask
@@ -45,5 +69,7 @@ import flask
 def save():
     supplied = flask.request.form.get("account")
     flask.session["account"] = "fixed"
+    flask.session.update({"role": "reader"})
+    return flask.session.get("account")
 NEG
 )

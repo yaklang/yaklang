@@ -1,49 +1,52 @@
 desc(
-	mode: "source"
+	mode: "ssa"
 	language: "python"
-	title: "源码匹配：检测 Python Django mark_safe"
-	title_zh: "源码匹配：检测 Python Django mark_safe"
+	title: "Python Django mark_safe bypasses escaping for untrusted HTML"
+	title_zh: "Python Django mark_safe ????? HTML ???"
 	type: vuln
 	level: "middle"
 	rule_id: "source-python-django-mark-safe"
 	risk: "xss"
+	cwe: "CWE-79"
 	desc: <<<DESC
-### 规则说明
-检测到 mark_safe。外部 HTML 可导致 XSS。
-
-### 风险类型
-xss
-
-### 影响
-该用法属于已知危险 API 或弱密码学配置，可能被用于绕过校验、执行代码或泄露机密。
-
-### 检测方式
-源码模式正则匹配，定位源码中的危险调用或配置。
+### Risk
+Django treats values returned by `mark_safe` as already-safe HTML. Unescaped user input may then be rendered by a template.
 DESC
 	solution: <<<SOLUTION
-### 修复建议
-对用户内容做转义，不要把不可信字符串标为 safe。
+### Remediation
+Use Django templates with automatic escaping or `format_html` with a fixed format string.
 SOLUTION
 	alert_min: 1
-	"file://v.py": <<<POS
+	"file://unsafe_html.py": <<<POS
 from django.utils.safestring import mark_safe
-def v(s):
-    return mark_safe(s)
 
+def preview(request):
+    return mark_safe("<p>" + request.GET.get("name") + "</p>")
 POS
-	"safefile://s.py": <<<NEG
+	"safefile://safe_html.py": <<<NEG
 from django.utils.html import escape
-def v(s):
-    return escape(s)
+from django.utils.safestring import mark_safe
 
+def preview(request):
+    mark_safe("<p>Static text</p>")
+    return mark_safe("<p>" + escape(request.GET.get("name")) + "</p>")
 NEG
 )
 
-${*.py}.pattern_regex(/mark_safe\s*\(/) as $hit
+<include('python-user-input')> as $source;
+django.utils.safestring.mark_safe(* as $body,) as $call;
+mark_safe(* as $body,) as $call;
+html.escape() as $safe;
+markupsafe.escape() as $safe;
+django.utils.html.escape() as $safe;
+bleach.clean() as $safe;
+escape()?{<getCallee>?{!opcode: function}} as $safe;
+$source + $safe as $stop;
+$body?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
+$call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 alert $hit for {
 	level: "middle",
-	title: "检测 Python Django mark_safe",
-	title_zh: "检测 Python Django mark_safe",
-	message: "检测 Python Django mark_safe",
+	title: "Untrusted HTML marked safe in Django",
+	title_zh: "Django ???? HTML ?????",
 	risk: "xss",
 }

@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-78"
 	desc: <<<DESC
 ### Risk
-Request data reaches an operating-system shell through a command string or an explicit shell interpreter.
+Request data reaches an operating-system shell through a shell command string, or selects the executable launched by a subprocess.
 DESC
 	solution: <<<SOLUTION
 ### Remediation
@@ -19,22 +19,26 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-os.system(* as $command,);
-os.popen(* as $command,);
+os./^(system|popen)$/(* as $command,) as $shell;
+subprocess./^(getoutput|getstatusoutput)$/(* as $command,) as $shell;
 subprocess./^(run|Popen|call|check_call|check_output)$/(* as $subprocessArg,) as $subprocess;
 $subprocess<sourceCode>?{have: /\bshell\s*=\s*True\b/}<getPredecessors> as $implicitShell;
-$subprocess?{<getActualParams><slice(index=0)><getMembers>?{have: /^(?:(?:\/[^\/]+)*\/)?(?:sh|bash|dash|zsh|ksh|cmd(?:\.exe)?)$/} && <getActualParams><slice(index=0)><getMembers>?{have: /^(?:-c|\/c)$/}} as $explicitShell;
-$implicitShell + $explicitShell as $shell;
-$subprocessArg?{<getUsers> & $shell} as $command;
-$subprocessArg?{<getUsers> & $explicitShell}<getMembers> as $command;
-
+$subprocess?{<getActualParams><slice(index=0)><getMemberByKey(key="0")>?{have: /^(?:(?:\/[^\/]+)*\/)?(?:sh|bash|dash|zsh|ksh|cmd(?:\.exe)?)$/} && <getActualParams><slice(index=0)><getMemberByKey(key="1")>?{have: /^(?:-c|\/c)$/}} as $explicitShell;
+$subprocessArg?{<getUsers> & $implicitShell} as $command;
+$explicitShell<getActualParams><slice(index=0)><getMemberByKey(key="2")> as $command;
 shlex.quote() as $quoted;
 $source + $quoted as $stop;
 $command?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
-os.system?(* & $tainted, ) as $hit;
-os.popen?(* & $tainted, ) as $hit;
-$shell?{<getActualParams><slice(index=0)> & $tainted} as $hit;
-$explicitShell?{<getActualParams><slice(index=0)><getMembers> & $tainted} as $hit;
+$shell + $implicitShell as $shellCall;
+$shellCall?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+$explicitShell?{<getActualParams><slice(index=0)><getMemberByKey(key="2")> & $tainted} as $hit;
+// In argv form, only the executable slot selects a program. Remaining elements
+// become ordinary arguments unless a shell interpreter is explicitly selected.
+$subprocessArg<getMemberByKey(key="0")> as $executable;
+$subprocessArg?{!(<getMemberByKey(key="0")>) && !opcode: make} as $executable;
+$executable?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $taintedExecutable;
+$subprocess - $implicitShell - $explicitShell as $direct;
+$direct?{<getActualParams><slice(index=0)> & $taintedExecutable || <getActualParams><slice(index=0)><getMemberByKey(key="0")> & $taintedExecutable} as $hit;
 
 alert $hit for {
 	level: "high",
@@ -45,7 +49,7 @@ alert $hit for {
 
 desc(
 	lang: python
-	alert_min: 3
+	alert_min: 4
 	"file://Positive.py": <<<POS
 import os
 import subprocess
@@ -55,9 +59,11 @@ def run():
     os.system(request.form.get("cmd"))
     subprocess.run(["/bin/sh", "-c", request.form.get("cmd")])
     subprocess.run(request.form.get("cmd"), shell=True)
+    subprocess.check_output([request.form.get("program"), "--version"])
 POS
 	"safefile://Negative.py": <<<NEG
 import os
+import shlex
 import subprocess
 from flask import request
 
@@ -65,5 +71,6 @@ def run():
     os.system("date")
     subprocess.run(["printf", "%s", request.form.get("value")])
     subprocess.run("date", shell=True)
+    subprocess.run("printf %s " + shlex.quote(request.form.get("value")), shell=True)
 NEG
 )

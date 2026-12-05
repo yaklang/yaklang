@@ -23,10 +23,51 @@ SOLUTION
 $xpath?{<getObject> && !opcode: paramMember}(, * as $arg,) as $methodCall;
 $xpath?{!(<getObject> && !opcode: paramMember)}(* as $arg,) as $bareCall;
 lxml.etree.XPath(* as $arg,) as $bareCall;
+XPath(* as $arg,) as $bareCall;
 etree.XPath(* as $arg,) as $bareCall;
+XPath(* as $arg,) as $bareCall;
 elementpath.select(, * as $arg,) as $methodCall;
-$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 
+// ElementTree-style find calls are XPath sinks on XML elements and trees.
+xml.etree.ElementTree./^(Element|fromstring|XML|parse)$/() as $xml;
+lxml.etree./^(Element|fromstring|XML|parse)$/() as $xml;
+ET./^(Element|fromstring|XML|parse)$/() as $xml;
+etree./^(Element|fromstring|XML|parse)$/() as $xml;
+$xml.getroot() as $xml;
+./^(find|findall|iterfind)$/()<getCallee>?{<getObject> & $xml} as $xmlFind;
+$xmlFind(, * as $arg,) as $methodCall;
+
+// Quote removal is relevant only inside an otherwise fixed XPath string literal.
+// Keep matching when the same value controls the expression or another segment.
+$arg<sourceCode><regexp(<<<QUOTED_XPATH
+(?x)
+\A[^\r\n{}]*\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{
+[ \t]*\w+\.replace\([ \t]*(?:"\x27"|\x27\\\x27\x27)[ \t]*,[ \t]*(?:"&apos;"|\x27&apos;\x27)[ \t]*\)[ \t]*
+\}(?:\\)?\x27[^\r\n{}]*\k<quote>[^\r\n{}]*\r?\n\z
+QUOTED_XPATH
+)><getPredecessors(depth=2)> & $arg as $escapedLiteral;
+
+// A rejection branch may also ensure the value cannot close a quoted literal.
+// Make sure the value checked is the value interpolated into the XPath string.
+$arg<sourceCode><regexp(<<<XPATH_LITERAL
+(?x)\A[^\r\n{}]*\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{[ \t]*\w+[ \t]*\}(?:\\)?\x27[^\r\n{}]*\k<quote>[^\r\n{}]*\r?\n\z
+XPATH_LITERAL
+)><getPredecessors(depth=2)> & $arg as $literal;
+$literal<sourceCode(context=9)><regexp(<<<XPATH_GUARD
+(?mx)
+\A(?: (?![^\r\n]*\bf["'][^\r\n]*\{)[^\r\n]*\r?\n){0,9}
+(?<indent>[ \t]+)if[ \t]+(?:"\x27"|\x27\\\x27\x27)[ \t]+in[ \t]+(?<value>\w+)[ \t]*:[ \t]*\r?\n
+(?:\k<indent>[ \t]+(?!.*\b(?:return|raise)\b)[^\r\n]*\r?\n){0,5}
+\k<indent>[ \t]+(?:return|raise)\b[^\r\n]*\r?\n
+(?:[ \t]*\r?\n)*(?:\k<indent>try[ \t]*:[ \t]*\r?\n(?=\k<indent>(?<nested>[ \t]+)))?
+(?:\k<indent>(?(nested)\k<nested>)[ \t]*(?![^\r\n]*\b\k<value>\b|return\b|raise\b|\w+[ \t]*:)[^\r\n]*\r?\n){0,2}?
+\k<indent>(?(nested)\k<nested>)[^\r\n{}]*\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{[ \t]*\k<value>[ \t]*\}(?:\\)?\x27
+[^\r\n{}]*\k<quote>[^\r\n{}]*\r?\n
+(?: (?![^\r\n]*\bf["'][^\r\n]*\{)[^\r\n]*\r?\n){0,9}\z
+XPATH_GUARD
+)><getPredecessors(depth=2)> & $literal as $validatedLiteral;
+$arg - $escapedLiteral - $validatedLiteral as $candidate;
+$candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 $methodCall?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 $bareCall?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 
@@ -39,13 +80,23 @@ alert $hit for {
 
 desc(
 	lang: python
-	alert_min: 1
+	alert_min: 3
 	"file://Positive.py": <<<POS
 from lxml import etree
 from flask import request
 
 def find(root):
     return root.xpath("//user[@id='" + request.args.get("id") + "']")
+
+from xml.etree import ElementTree as ET
+
+def find_local():
+    root = ET.fromstring("<users/>")
+    return root.findall(request.args["selector"])
+
+def find_query(root):
+    query = request.args["selector"].replace("'", "&apos;")
+    return root.xpath(query)
 POS
 	"safefile://Negative.py": <<<NEG
 from lxml import etree
@@ -53,5 +104,25 @@ from flask import request
 
 def find(root):
     return root.xpath("//user[@id=$id]", id=request.args.get("id"))
+
+def find_text():
+    return "fixed".find(request.args["name"])
+
+def find_escaped(root):
+    name = request.args["name"]
+    return root.xpath(f"""//user[@name='{name.replace("'", "&apos;")}']""")
+NEG
+	"safefile://guarded_xpath.py": <<<NEG
+from flask import request
+
+def find_guarded(root):
+    name = request.args["name"]
+    if "'" in name:
+        return []
+    try:
+        query = f"//user[@name='{name}']"
+        return root.xpath(query)
+    except ValueError:
+        return []
 NEG
 )

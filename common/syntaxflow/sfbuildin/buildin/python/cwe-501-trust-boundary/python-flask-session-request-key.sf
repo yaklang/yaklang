@@ -1,7 +1,7 @@
 desc(
 	mode: "source"
 	language: "python"
-	title: "Python request data used as Flask session key"
+	title: "Python request data used in a session assignment"
 	title_zh: "Python 请求数据用作 Flask 会话键"
 	type: vuln
 	level: "middle"
@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-501"
 	desc: <<<DESC
 ### Risk
-A request value becomes the key of a Flask session assignment. The assignment frontend may omit subscript keys in SSA.
+A local request value becomes the key or value of a Flask or Django session assignment. This check covers subscript assignments whose operands are missing in SSA.
 DESC
 	solution: <<<SOLUTION
 ### Remediation
@@ -57,25 +57,33 @@ ${*.py}.pattern_regex(<<<EXPRESSION
     \k<indent>[ \t]+\k<alias>[ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
 )?
 (?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
-\k<indent>\Kflask\.session\[[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*\][ \t]*=(?!=)
+\k<indent>\K(?:flask|request)\.session\[[ \t]*
+(?:
+    (?(alias)\k<alias>|\k<raw>)[ \t]*\][ \t]*=(?!=)
+  | ["'][^"'\r\n]+["'][ \t]*\][ \t]*=[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:\#[^\r\n]*)?\r?$
+)
 EXPRESSION
 ) as $hit;
 
 alert $hit for {
 	level: "middle",
-	title: "Python request data used as Flask session key",
+	title: "Python request data used in a session assignment",
 	title_zh: "Python 请求数据用作 Flask 会话键",
 	risk: "access-control",
 }
 
 desc(
 	lang: python
-	alert_min: 1
+	alert_min: 2
 	"file://Positive.py": <<<POS
 import flask
 def update():
     key = flask.request.args.get("key")
     flask.session[key] = "enabled"
+
+def update_label():
+    label = flask.request.args.get("label")
+    flask.session["label"] = label
 POS
 	"safefile://Negative.py": <<<NEG
 import flask

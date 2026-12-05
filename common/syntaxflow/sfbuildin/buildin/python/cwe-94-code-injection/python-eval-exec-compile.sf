@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	language: "python"
-	title: "Python request data passed to eval, exec or compile"
+	title: "Python request data passed to dynamic code execution"
 	title_zh: "Python 请求数据进入 eval、exec 或 compile"
 	type: vuln
 	level: "high"
@@ -10,7 +10,7 @@ desc(
 	cwe: "CWE-94"
 	desc: <<<DESC
 ### Risk
-Untrusted data reaches a Python code interpreter or compiler.
+Untrusted data reaches a Python interpreter, compiler, or module loader.
 DESC
 	solution: <<<SOLUTION
 ### Remediation
@@ -19,32 +19,47 @@ SOLUTION
 )
 
 <include('python-user-input')> as $source;
-/^(eval|exec|compile)$/(* as $arg,) as $call;
-// Both boundaries and the interior must be checked before accepting a
-// quoted value as a single string literal.
-.startswith() as $startCheck;
-.endswith() as $endCheck;
-$startCheck<sourceCode(context=5)>?{have: /\bif[ \t]+not[ \t]+\w+\.startswith\(\x27\\\x27\x27\)[ \t]+or[ \t]+not[ \t]+\w+\.endswith\(\x27\\\x27\x27\)[ \t]+or[ \t]+\x27\\\x27\x27[ \t]+in[ \t]+\w+\[1:-1\][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $rejectsUnquoted;
-$arg?{<getUsers> & $rejectsUnquoted && <getUsers> & $endCheck} as $quotedOnly;
-$arg - $quotedOnly as $candidate;
-$candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
-$call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+/^(eval|exec|compile|__import__)$/(* as $arg,) as $call;
+builtins./^(eval|exec|compile|__import__)$/(* as $arg,) as $call;
+importlib.import_module(* as $arg,) as $call;
+// Treat the whole expression as a string literal only when the same variable
+// is checked at both boundaries and between them before it reaches eval/exec.
+$call<sourceCode(context=12)><regexp(<<<LITERAL_GUARD
+(?mx)
+\A(?:[ \t]*(?![^\r\n]*\b(?:eval|exec)\s*\()[^\r\n]*\r?\n){0,12}
+(?<indent>[ \t]+)if[ \t]+not[ \t]+(?<value>\w+)\.startswith\(["'](?:\\)?\x27["']\)
+[ \t]+or[ \t]+not[ \t]+\k<value>\.endswith\(["'](?:\\)?\x27["']\)
+[ \t]+or[ \t]+["'](?:\\)?\x27["'][ \t]+in[ \t]+\k<value>\[1:-1\][ \t]*:[^\r\n]*\r?\n
+(?:\k<indent>[ \t]+[^\r\n]*\r?\n){0,5}?\k<indent>[ \t]+(?:return|raise)\b[^\r\n]*\r?\n
+(?:[ \t]*\r?\n)*(?:\k<indent>try[ \t]*:[ \t]*\r?\n(?=\k<indent>(?<nested>[ \t]+)))?
+(?:\k<indent>(?(nested)\k<nested>)\w+[ \t]*\+?=[ \t]*\([ \t]*\r?\n(?=\k<indent>(?(nested)\k<nested>)(?<extra>[ \t]+)))?
+\k<indent>(?(nested)\k<nested>)(?(extra)\k<extra>)(?:(?:return|\w+[ \t]*=)[ \t]*)?
+(?:eval|exec)\([ \t]*\k<value>[ \t]*[,)] [^\r\n]*\r?\n
+(?:[ \t]*(?![^\r\n]*\b(?:eval|exec)\s*\()[^\r\n]*\r?\n){0,12}\z
+LITERAL_GUARD
+)><getPredecessors(depth=2)> & $call as $quotedOnly;
+$call - $quotedOnly as $sink;
+$arg?{<getUsers> & $sink}?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$sink?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 
 alert $hit for {
 	level: "high",
-	title: "Python request data passed to eval, exec or compile",
+	title: "Python request data passed to dynamic code execution",
 	title_zh: "Python 请求数据进入 eval、exec 或 compile",
 	risk: "code-injection",
 }
 
 desc(
 	lang: python
-	alert_min: 1
+	alert_min: 2
 	"file://Positive.py": <<<POS
 from flask import request
 
 def evaluate():
     return eval(request.args.get("expression"))
+
+def load_plugin():
+    return __import__(request.args["plugin"])
 POS
 	"safefile://Negative.py": <<<NEG
 from flask import request
@@ -52,5 +67,17 @@ from flask import request
 def evaluate():
     supplied = request.args.get("expression")
     return eval("2 + 2")
+NEG
+	"safefile://quoted_literal.py": <<<NEG
+from flask import request
+
+def evaluate_literal():
+    value = request.args.get("literal", "")
+    if not value.startswith("'") or not value.endswith("'") or "'" in value[1:-1]:
+        return None
+    try:
+        return eval(value)
+    except ValueError:
+        return None
 NEG
 )
