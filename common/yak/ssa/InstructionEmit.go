@@ -7,7 +7,9 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"golang.org/x/exp/slices"
 )
 
@@ -268,6 +270,9 @@ func (f *FunctionBuilder) maybeFlushEmitted() {
 	if prog.Cache.indexes != nil && prog.Cache.indexes.offsetSaver != nil {
 		_ = prog.Cache.indexes.offsetSaver.Flush()
 	}
+	if prog.Cache.memFacts != nil {
+		_ = prog.Cache.memFacts.Flush()
+	}
 	prog.ReleaseSettledIndexes()
 	releasePersistedOffsetValues(prog)
 }
@@ -306,6 +311,20 @@ func (f *FunctionBuilder) EmitBinOp(op BinaryOpcode, x, y Value) Value {
 	}
 	binOp := NewBinOp(op, x, y)
 	f.emit(binOp)
+	if (op == OpAdd || op == OpSub) && f.GetProgram() != nil {
+		lang := f.GetProgram().Language
+		if lang == ssaconfig.C || lang == ssaconfig.CPP {
+			if xt := x.GetType(); xt != nil && (xt.GetTypeKind() == PointerKind || xt.GetTypeKind() == SliceTypeKind) {
+				binOp.SetType(xt)
+				stride, _ := resolveElementStride(x, nil)
+				delta, known := EvalConstIntValue(y)
+				if op == OpSub {
+					delta = -delta
+				}
+				RecordPtrOffset(binOp, x, y, delta*stride, stride, known)
+			}
+		}
+	}
 	// A closure can store into this variable from inside a later call that
 	// has no side-effect edge (an HTTP handler run by poc.Download). The
 	// reaching value is still the const, but the compare is not.
@@ -419,6 +438,9 @@ func (f *FunctionBuilder) EmitReturn(vs []Value) *Return {
 	if f.CurrentBlock.finish {
 		return nil
 	}
+	for _, value := range vs {
+		markValueEscape(f.GetProgram(), value, ssadb.MemObjFlagEscapedArg)
+	}
 	r := NewReturn(vs)
 	f.emit(r)
 	f.CurrentBlock.finish = true
@@ -447,6 +469,7 @@ func (f *FunctionBuilder) emitMake(parentI Value, typ Type, low, high, max, Len,
 	i := NewMake(parentI, typ, low, high, max, Len, Cap)
 	f.emit(i)
 	saveTypeWithValue(i, typ)
+	recordMakeObject(i, parentI, Len, typ)
 	return i
 }
 
@@ -470,6 +493,7 @@ func (f *FunctionBuilder) EmitMakeSlice(i Value, low, high, max Value) *Make {
 func (f *FunctionBuilder) EmitValueOnlyDeclare(name string) *Undefined {
 	un := f.EmitUndefined(name)
 	un.Kind = UndefinedValueValid
+	MarkUninitValue(un)
 	return un
 }
 
@@ -500,6 +524,9 @@ func (f *FunctionBuilder) EmitConstPointer(o *Variable) Value {
 		t := NewPointerType()
 		t.SetName("Pointer")
 		obj.SetType(t)
+		if !utils.IsNil(value) {
+			RecordAliasAssign(obj, value, ssadb.AliasEdgeAddrOf)
+		}
 	}
 	return obj
 }
@@ -831,6 +858,18 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 	case *ConstInst:
 		ret = f.EmitConstInst(v.value)
 	case *Make:
+		// Pointer, slice and map values copy their handle, not their payload.
+		// Struct values keep an independent object so a later field write on
+		// the copy does not mutate the source.
+		if prog := f.GetProgram(); prog != nil && IsPointerLike(prog, v.GetId()) {
+			return v
+		}
+		if typ := v.GetType(); typ != nil {
+			switch typ.GetTypeKind() {
+			case PointerKind, SliceTypeKind, MapTypeKind:
+				return v
+			}
+		}
 		var keys []Value
 		var members []Value
 		for _, pair := range GetLastWinsMemberPairs(v) {

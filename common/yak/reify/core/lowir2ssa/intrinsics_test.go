@@ -7,9 +7,11 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-func convertAndRender(t *testing.T, irText string) (string, string) {
+func convertAndRender(t *testing.T, irText string) (string, string, *ssa.Program) {
 	t.Helper()
 	ir, err := lowirtext.Parse(irText)
 	if err != nil {
@@ -24,7 +26,7 @@ func convertAndRender(t *testing.T, irText string) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ssair, src
+	return ssair, src, res.Program
 }
 
 const x86Header = `target: linux/amd64 (64-bit, little-endian)
@@ -48,7 +50,7 @@ block b1 @ 0x1000
   0x1005  v6:i32 = intrinsic @x86.ror, v4, v5
   0x1006  v7:i32 = add v3, v6
   0x1007  return v7`
-	ssair, src := convertAndRender(t, irText)
+	ssair, src, _ := convertAndRender(t, irText)
 	if strings.Contains(ssair, "x86.rol") || strings.Contains(src, "x86.rol") {
 		t.Fatalf("x86.rol remained opaque:\n%s\n%s", ssair, src)
 	}
@@ -87,7 +89,7 @@ block b1 @ 0x3000
   0x3002  v3:i32 = read_register %ecx
   0x3003  v4:i32 = intrinsic @x86.div.quot, v1, v2, v3
   0x3004  return v4`
-	ssair, src := convertAndRender(t, irText)
+	ssair, src, _ := convertAndRender(t, irText)
 	if strings.Contains(ssair, "x86.div.rem") {
 		t.Fatalf("zero-high x86.div.rem stayed opaque:\n%s", ssair)
 	}
@@ -117,7 +119,7 @@ block b1 @ 0x1000
   0x1008  v9:i32 = intrinsic @arm64.ror, v5, v8
   0x1009  v10:i32 = add v7, v9
   0x100a  return v10`
-	ssair, src := convertAndRender(t, irText)
+	ssair, src, _ := convertAndRender(t, irText)
 	for _, op := range []string{"arm64.ubfx", "arm64.ubfiz", "arm64.sbfx", "arm64.sbfiz", "arm64.ror"} {
 		if strings.Contains(ssair, op) || strings.Contains(src, op) {
 			t.Fatalf("%s remained opaque:\n%s\n%s", op, ssair, src)
@@ -147,8 +149,14 @@ block b2 @ 0x1010
 block b3 @ 0x1030
   0x1030  v11:i64 = read_register %rcx
   0x1031  return v11`
-	ssair, src := convertAndRender(t, irText)
-	if !strings.Contains(ssair, "store") {
+	ssair, src, prog := convertAndRender(t, irText)
+	stores := 0
+	for _, op := range prog.MemFacts().AllOps() {
+		if op != nil && op.OpKind == int64(ssadb.MemOpStore) {
+			stores++
+		}
+	}
+	if stores == 0 {
 		t.Fatalf("indexed stack store was elided:\n%s", ssair)
 	}
 	if !strings.Contains(src, "while (") {

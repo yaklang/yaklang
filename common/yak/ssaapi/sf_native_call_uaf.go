@@ -6,7 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/lifetime"
 )
 
 // NativeCall_UAF finds use-after-free sites via lifetime analysis.
@@ -163,6 +163,11 @@ func attachFindingGraph(prog *Program, frame *sfvm.SFFrame, opName string, f *li
 	if val == nil || f == nil {
 		return
 	}
+	if f.Origin != nil {
+		if origin := newSSAPredecessor(prog, f.Origin); origin != nil {
+			appendLifetimePredecessor(val, origin, frame, opName+":origin")
+		}
+	}
 	if f.FreeCall != nil {
 		if fc := newSSAPredecessor(prog, f.FreeCall); fc != nil {
 			appendLifetimePredecessor(val, fc, frame, opName+":free")
@@ -237,6 +242,10 @@ func attachFallbackCallPredecessor(prog *Program, frame *sfvm.SFFrame, label str
 	}
 }
 
+func memoryFactsUnavailableError(opName, reason string) error {
+	return utils.Wrapf(sfvm.CriticalError, "%s: %s", opName, reason)
+}
+
 func runLifetimeNativeCall(
 	vs sfvm.Values,
 	frame *sfvm.SFFrame,
@@ -248,6 +257,9 @@ func runLifetimeNativeCall(
 	prog, err := fetchProgram(vs)
 	if err != nil || prog == nil || prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), utils.Errorf("%s: no program context: %v", opName, err)
+	}
+	if ok, reason := prog.MemoryFactsCoverage(); !ok {
+		return false, sfvm.NewEmptyValues(), memoryFactsUnavailableError(opName, reason)
 	}
 
 	targetSeeds, targetSpecified := resolveLifetimeTargetSeeds(frame, params)

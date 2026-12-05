@@ -33,6 +33,9 @@ func TestFreshSSADatabaseHasEveryRegisteredTable(t *testing.T) {
 		TableIrTypes,
 		TableIrOffsets,
 		TableIrPrograms,
+		TableIrMemObjects,
+		TableIrMemOps,
+		TableIrAliasEdges,
 	} {
 		require.True(t, db.HasTable(table), "fresh SSA database is missing table %q", table)
 	}

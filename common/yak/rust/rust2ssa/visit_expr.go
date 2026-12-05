@@ -217,7 +217,23 @@ func (b *singleFileBuilder) visitCall(ctx *rustparser.CallExpressionContext) ssa
 		callee = b.EmitUndefined("call")
 	}
 	args := b.visitCallParams(ctx.CallParams())
-	return b.EmitCall(b.NewCall(callee, args))
+	call := b.EmitCall(b.NewCall(callee, args))
+	if call == nil {
+		return nil
+	}
+	name := ""
+	if callee != nil {
+		name = strings.ToLower(strings.TrimSpace(callee.GetName()))
+	}
+	if name == "drop" {
+		ssa.MarkFree(call, args...)
+	}
+	// Rust allocation constructors are calls in the frontend; record the
+	// returned handle so drop/leak queries see the same object.
+	if name == "new" || name == "from" || name == "box" {
+		ssa.MarkHeapAlloc(call)
+	}
+	return call
 }
 
 func (b *singleFileBuilder) visitMethodCall(ctx *rustparser.MethodCallExpressionContext) ssa.Value {

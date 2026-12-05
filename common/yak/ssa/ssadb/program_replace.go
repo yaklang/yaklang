@@ -89,7 +89,7 @@ func deleteProgramRowsForReplacement(tx *gorm.DB, program string) error {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	for _, table := range []string{TableIrConsts, TableIrConstPool} {
+	for _, table := range []string{TableIrConsts, TableIrConstPool, TableIrMemObjects, TableIrMemOps, TableIrAliasEdges} {
 		if !tx.HasTable(table) {
 			continue
 		}
@@ -120,7 +120,7 @@ func renameProgramRowsForReplacement(tx *gorm.DB, staged, target string) error {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	for _, table := range []string{TableIrConsts, TableIrConstPool} {
+	for _, table := range []string{TableIrConsts, TableIrConstPool, TableIrMemObjects, TableIrMemOps, TableIrAliasEdges} {
 		if !tx.HasTable(table) {
 			continue
 		}

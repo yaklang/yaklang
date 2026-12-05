@@ -14,10 +14,10 @@
   "ssair": [
     "extern helper",
     "sub_0x5b00",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<i64> t1 = call <any> helper () binding[] member[]",
-    "ret <i64> t1",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci64\u003e t1 = call \u003cany\u003e helper () binding[] member[]",
+    "\tret \u003ci64\u003e t1",
     ""
   ],
   "source": [

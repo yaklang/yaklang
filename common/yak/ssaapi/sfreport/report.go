@@ -12,6 +12,13 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+// MemoryFactsCoverage is one program's relational-memory-fact status.
+type MemoryFactsCoverage struct {
+	ProgramName string `json:"program_name"`
+	Available   bool   `json:"available"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 type Report struct {
 	mu     sync.RWMutex `json:"-"`
 	config Config       `json:"-"`
@@ -57,11 +64,31 @@ type Report struct {
 	ScanEndTime      time.Time `json:"scan_end_time"`
 	// ProgramVersion string `json:"program_version"`
 	RiskNums int
+	// MemoryFactsCoverage records whether each explicitly loaded program has
+	// the relational facts required by lifetime/OOB rules. It is emitted even
+	// when the scan stops because a legacy program must be recompiled.
+	MemoryFactsCoverage []MemoryFactsCoverage `json:"memory_facts_coverage,omitempty"`
 	// Program Program
 	Rules          []*Rule
 	Risks          map[string]*Risk    // hash -> risk
 	IrSourceHashes map[string]struct{} `json:"-"` // 用来去重文件
 	File           []*File             // irsourceHash -> file
+}
+
+// SetMemoryFactsCoverage records the coverage status of one explicitly loaded
+// program. It is intentionally independent of risk results: an unavailable
+// program must be visible in the report even when the scan stops early.
+func (r *Report) SetMemoryFactsCoverage(programName string, available bool, reason string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.MemoryFactsCoverage = append(r.MemoryFactsCoverage, MemoryFactsCoverage{
+		ProgramName: programName,
+		Available:   available,
+		Reason:      reason,
+	})
 }
 
 // NewReport 创建一个 SyntaxFlow 扫描报告对象（导出名为 sfreport.NewReport）

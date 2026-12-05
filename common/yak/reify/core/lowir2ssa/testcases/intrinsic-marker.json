@@ -12,11 +12,11 @@
   ],
   "ssair": [
     "sub_0x5000",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<string> t1 = <string> flags.add",
-    "<i64> t2    = type_cast[i64] <string> flags.add",
-    "ret <i64> t2",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003cstring\u003e t1 = \u003cstring\u003e flags.add",
+    "\t\u003ci64\u003e t2    = type_cast[i64] \u003cstring\u003e flags.add",
+    "\tret \u003ci64\u003e t2",
     ""
   ],
   "source": [

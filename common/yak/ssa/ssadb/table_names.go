@@ -16,6 +16,10 @@ const (
 	TableIrOffsets   = "ir_offsets"
 	TableIrTypes     = "ir_types_v2"
 
+	TableIrMemObjects = "ir_mem_objects_v1"
+	TableIrMemOps     = "ir_mem_ops_v1"
+	TableIrAliasEdges = "ir_alias_edges_v1"
+
 	TableAuditResults = "audit_results"
 	TableAuditNodes   = "audit_nodes"
 	TableAuditEdges   = "audit_edges"
