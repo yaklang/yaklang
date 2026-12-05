@@ -381,6 +381,10 @@ func parseDirectToolBatchActionWithMetadata(loop *reactloops.ReActLoop, action *
 			return nil, true, directToolParameterError(loop, toolName, utils.Errorf("%s[%d].params are invalid for %q: %s", directlyCallToolBatchField, index, toolName, strings.Join(validationErrors, "; ")))
 		}
 
+		if err := reactloops.GuardCollectorToolCall(loop, toolName, params); err != nil {
+			return nil, true, directToolParameterError(loop, toolName, err)
+		}
+
 		if !mgr.IsRecentlyUsedTool(toolName) && loop.GetEmitter() != nil {
 			loop.GetEmitter().EmitWarning("tool '%s' in %s[%d] is not in the recently-used cache; runtime will resolve it", toolName, directlyCallToolBatchField, index)
 		}

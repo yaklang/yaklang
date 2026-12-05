@@ -85,6 +85,8 @@ func runIntentRecognition(r aicommon.AIInvokeRuntime, loop *reactloops.ReActLoop
 	}
 
 	recommended = reactloops.ApplyScriptEditExecutionPolicy(loop, recommended)
+	recommended = reactloops.FilterCollectorRawHTTPCapability(loop, recommended)
+	recommended = reactloops.ApplyIncidentCollectorPolicy(loop, recommended)
 	reactloops.PreloadSingleRecommendedTool(loop, recommended)
 
 	// ── Step 4: Build enrichment markdown ──

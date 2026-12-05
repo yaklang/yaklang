@@ -54,9 +54,15 @@ type collectorStatusResponse struct {
 func CreateIncidentCollectorTools() []*aitool.Tool {
 	tool, err := aitool.New(
 		"incident_collector",
-		aitool.WithDescription("Connect to an authenticated HTTP endpoint agent on a private network and collect read-only Windows/Linux host evidence for incident tracing. The endpoint generates a fresh temporary bearer token at startup and prints it in its console; the user provides that token for the current run. HTTP traffic, including the bearer token and evidence bundle, is unencrypted. The endpoint retains the original archive and checksum; the tool can check connectivity, start a bounded collection, check status, fetch its analysis bundle, and remove the Yak-side temporary copy. It cannot run arbitrary commands or perform vulnerability scans."),
+		aitool.WithDescription("Connect to an authenticated HTTP endpoint agent on a private network and collect read-only Windows/Linux host evidence for incident tracing. The endpoint generates a fresh temporary bearer token at startup and prints it in its console; the user provides that token for the current run. HTTP traffic, including the bearer token and evidence bundle, is unencrypted. The endpoint retains the original archive and checksum; the tool can check connectivity, start a bounded collection, check status, fetch its analysis bundle, and remove the Yak-side temporary copy. It cannot run arbitrary commands or perform vulnerability scans. 中文别名：终端取证采集、主机取证采集器、溯源取证端点（采集器）；默认监听 8765 端口，健康检查为 GET /v1/health。涉及主机取证/溯源取证时优先使用本工具，不要用 do_http_request 手工探测采集器接口。"),
 		aitool.WithVerboseName("Incident Evidence Collector"),
 		aitool.WithVerboseNameZh("终端取证采集"),
+		aitool.WithKeywords([]string{
+			"采集器", "取证", "终端取证", "主机取证", "溯源", "取证采集",
+			"incident_collector", "incident collector", "collector", "endpoint agent",
+			"evidence collection", "8765", "read_only_host",
+			"check_connection", "start_collection", "fetch_bundle", "cleanup_bundle",
+		}),
 		aitool.WithUsage("Use only for endpoint incident evidence collection, never for vulnerability scanning. The endpoint agent must have been started by the user. The user may provide the temporary token printed by that process; pass it only in the token tool argument and never repeat it in user-facing text or results. First call operation=check_connection. Before start_collection, explain that the agent will collect host/process/network/persistence state and recent system logs for since_hours, then obtain explicit user approval and set confirmed=true. After starting, poll get_status until completed; report the retained endpoint archive path and SHA-256 when present, then fetch_bundle and read the returned bundle_path with read_file. After analysis, call cleanup_bundle to remove the Yak-side temporary copy; this does not delete the endpoint archive. The endpoint URL must be HTTP with an IP address in a private, loopback, or link-local range. HTTP sends the token and evidence without encryption, so use only on a trusted isolated network and restrict the endpoint allowlist/firewall to the Yak server IP."),
 		aitool.WithStringParam("operation",
 			aitool.WithParam_Required(true),
