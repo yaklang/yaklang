@@ -1193,13 +1193,10 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 	default:
 		log.Debugf("BUG: %T is not supported in getTopDefs, using fallback", inst)
 	}
-	// if if/loop/... control instruction, this innerValue is nil
-	if i.getValue() != nil {
-		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
-			result = append(result, extra...)
-		}
-		return getMemberCall(i, i.getValue(), actx)
-	} else {
-		return Values{i}
+	// Control instructions without a value have no member or alias definitions.
+	if raw := i.getValue(); raw != nil {
+		result = getMemberCall(i, raw, actx)
+		return append(result, i.memoryAliasTopDefs(actx, opt...)...)
 	}
+	return Values{i}
 }

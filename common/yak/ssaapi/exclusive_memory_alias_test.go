@@ -71,6 +71,35 @@ int main(void) {
 	require.True(t, found, "memory alias must trace the sibling store value")
 }
 
+func TestMemoryAliasTopDefsFallbackKeepsOperandAndStore(t *testing.T) {
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile)
+	require.NoError(t, err)
+	prog := ssa.NewProgram(cfg, ssa.ProgramCacheMemory, ssa.Application, nil, "", 1)
+	b := prog.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+	address := b.EmitUndefined("slot")
+	stored := b.EmitConstInst(42)
+	ssa.RecordMemoryWrite(stored, address, stored, stored.GetType())
+
+	// TypeCast uses the generic TopDef path. Its operand and the value at
+	// the load address are distinct, so losing either path is observable.
+	operand := b.EmitConstInst(7)
+	cast := b.EmitTypeCast(operand, ssa.NewPointerType())
+	ssa.RecordMemoryRead(cast, address, cast.GetType(), false)
+	p := ssaapi.NewProgram(prog, nil)
+	t.Cleanup(p.Close)
+	read, err := p.NewValue(cast)
+	require.NoError(t, err)
+	plain := read.GetTopDefs()
+	require.Len(t, plain, 1)
+	require.Equal(t, operand.GetId(), plain[0].GetId())
+
+	var ids []int64
+	for _, def := range read.GetTopDefs(ssaapi.WithMemoryAlias()) {
+		ids = append(ids, def.GetId())
+	}
+	require.Subset(t, ids, []int64{operand.GetId(), stored.GetId()})
+}
+
 // WithMemoryAlias records a store made through a pointer alias. The C
 // frontend folds the read-back into the stored constant, so the regression
 // target is the fact edge, not a synthetic load.
