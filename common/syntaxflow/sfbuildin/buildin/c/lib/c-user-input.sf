@@ -94,6 +94,15 @@ recv(*<slice(index=1)> as $output);
 recvfrom(*<slice(index=1)> as $output);
 recvmsg(*<slice(index=1)> as $output);
 
+// These functions copy string data into the destination passed by the caller.
+/^str(?:cpy|cat)$/()?{<self><getActualParams><slice(index=1)> #{until: '* & $output'}->}<getActualParams><slice(index=0)> as $output
+
+// A numeric-only format does not copy raw input into the buffer.
+sprintf()?{<self><getActualParams><slice(index=1)>?{opcode: const && have: /(?:^|[^%])(?:%%)*%[-+ #0-9.*]*s/}} as $stringFormat
+snprintf()?{<self><getActualParams><slice(index=2)>?{opcode: const && have: /(?:^|[^%])(?:%%)*%[-+ #0-9.*]*s/}} as $boundedStringFormat
+$stringFormat?{<self><getActualParams><slice(start=2)> #{until: '* & $output'}->}<getActualParams><slice(index=0)> as $output
+$boundedStringFormat?{<self><getActualParams><slice(start=3)> #{until: '* & $output'}->}<getActualParams><slice(index=0)> as $output
+
 alert $output for {
 	level: "info",
 	title: "Audit C User Input",
@@ -182,4 +191,13 @@ int main(int argc, char **argv) {
     return 0;
 }
 PARAM
+	'safefile://constant.c': <<<C
+#include <stdio.h>
+#include <string.h>
+
+void label(char *destination) {
+    strcpy(destination, "ready");
+    snprintf(destination, 32, "%s", "ready");
+}
+C
 )

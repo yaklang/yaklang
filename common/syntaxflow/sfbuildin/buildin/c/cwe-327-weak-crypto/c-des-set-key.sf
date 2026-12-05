@@ -45,8 +45,7 @@ void ok(void) { int n = 1; }
 
 NEG
 )
-DES_set_key as $call
-DES_set_key(* as $arg) as $call
+/^DES_(?:set_key(?:_checked|_unchecked)?|ecb_encrypt|cbc_encrypt|ncbc_encrypt)$/() as $call
 alert $call for {
 	level: "middle",
 	title: "结构扫描：C DES_set_key",

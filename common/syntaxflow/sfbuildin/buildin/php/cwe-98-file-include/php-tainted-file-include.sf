@@ -12,6 +12,7 @@ desc(
 )
 
 <include('php-param')> as $input
+<include('php-tp-all-extern-variable-param-source')> as $input
 include() as $includes
 $includes?{<self><getActualParams><slice(index=0)> #{until: '* & $input'}->} as $hit
 alert $hit

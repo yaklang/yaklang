@@ -63,8 +63,7 @@ REFERENCE
 <include('php-xss-method')> as $method;
 htmlspecialchars() as $escaped;
 htmlentities() as $escaped;
-intval() as $escaped;
-is_numeric() as $escaped;
+<include('php-numeric-value')> as $escaped;
 <include('php-filter-function')>?{opcode: add} as $escaped;
 
 $method(* as $param);

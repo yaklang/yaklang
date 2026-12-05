@@ -1,33 +1,43 @@
 desc(
 	mode: "source"
 	language: "c"
-	title: "C array write at its declared element count"
-	title_zh: "C 数组按声明元素个数越界写入"
+	title: "C fixed-array write outside declared bounds"
+	title_zh: "C 固定数组越界写入"
 	type: vuln
 	level: "high"
 	risk: "buffer-overflow"
 	cwe: "CWE-787"
-	desc: "### Out-of-bounds write\nWriting to an array at an index equal to its element count accesses memory beyond the array."
+	desc: "### Out-of-bounds write\nWriting to a fixed local array at its element count or at a negative index accesses memory outside the array."
 	solution: "### Use a valid index\nUse an index smaller than the number of elements and greater than or equal to zero."
 	rule_id: "a4c6e719-f87c-4421-89a7-407c41140929"
 )
 
 ${/\.(?:c|h)$/}.pattern_regex(/(?m)^[ \t]*(?:(?:static|const|unsigned|signed)\s+)*(?:char|short|int|long|float|double)\s+([A-Za-z_]\w*)\s*\[\s*([1-9][0-9]*)\s*\]\s*(?:=\s*\{[^{}]*\})?\s*;(?:(?!\b\1\s*\[)[^{}])*?\b\1\s*\[\s*\2\s*\]\s*=(?!=)/) as $write
-$write?{have: /\[\s*\d+\s*\]\s*=/} as $match
+${/\.(?:c|h)$/}.pattern_regex(/(?m)^[ \t]*(?:(?:static|unsigned|signed)\s+)*(?:char|short|int|long|float|double)\s+([A-Za-z_]\w*)\s*\[\s*[1-9][0-9]*\s*\]\s*(?:=\s*\{[^{}]*\})?\s*;(?:(?!\b\1\s*\[)[^{}])*?\b\1\s*\[\s*-\s*[1-9]\d*\s*\]\s*=(?!=)/) as $write
+$write?{have: /\[\s*(?:-\s*)?\d+\s*\]\s*=/} as $match
 alert $match
 
 desc(
-	alert_exact: 1
+	alert_exact: 2
 	'file://bad.c': <<<C
 void init(void) {
     int elements[5] = {0};
     elements[5] = 1;
+}
+void write_before(void) {
+    int elements[5] = {0};
+    elements[-1] = 1;
 }
 C
 	'safefile://good.c': <<<C
 void init(void) {
     int elements[5] = {0};
     elements[4] = 1;
+}
+void write_through_pointer(void) {
+    int elements[5] = {0};
+    int *end = elements + 5;
+    end[-1] = 1;
 }
 C
 )

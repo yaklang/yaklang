@@ -2,9 +2,10 @@ desc(
 	mode: "ssa"
 	title: "数据流：Check PHP Command Injection Vulnerability"
 	title_zh: "数据流：检测PHP命令注入漏洞"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk:"command-injection"
+	cwe: "CWE-78"
 	desc: <<<DESC
 ### 漏洞描述
 1. **漏洞原理**
@@ -53,12 +54,12 @@ SOLUTION
 [CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')](https://cwe.mitre.org/data/definitions/78.html)
 REFERENCE
 )
-<include('php-os-exec')>() as $commands;
+/^(?:exec|system|shell_exec|passthru|popen|proc_open)$/() as $commands;
 <include('php-param')> as $params;
 <include('php-tp-all-extern-variable-param-source')> as $params
 escapeshellarg() as $escaped;
 escapeshellcmd() as $escaped;
-intval() as $escaped;
+<include('php-numeric-value')> as $escaped;
 <include('php-filter-function')>?{opcode: add} as $escaped;
 
 $commands?{<self><getActualParams><slice(index=0)> #{

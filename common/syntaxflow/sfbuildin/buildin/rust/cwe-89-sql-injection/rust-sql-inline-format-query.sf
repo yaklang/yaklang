@@ -48,6 +48,9 @@ fn find_user(conn: &Connection, name: &str) {
         [],
     );
 }
+fn find_with_sqlx(name: &str) {
+    let query = sqlx::query(&format!("SELECT * FROM users WHERE name = '{name}'"));
+}
 POS
 	"safefile://sql_inline_safe.rs": <<<NEG
 fn find_user(conn: &Connection, name: &str) {
@@ -55,10 +58,14 @@ fn find_user(conn: &Connection, name: &str) {
     let stmt = conn.prepare("DELETE FROM sessions WHERE expired = 1");
     let _ = (rows, stmt);
 }
+fn bound_sqlx(name: &str) {
+    let query = sqlx::query("SELECT * FROM users WHERE name = $1").bind(name);
+    let fixed = sqlx::query(&format!("SELECT 1"));
+}
 NEG
 )
 
-${*.rs}.pattern_regex(/\.\s*(?:query|query_row|query_map|execute|prepare)\s*\(\s*&?\s*format!\(\s*"(?i:(?:SELECT|INSERT|UPDATE|DELETE))\b/) as $hit
+${*.rs}.pattern_regex(/(?:\.\s*(?:query|query_row|query_map|execute|prepare)|\bsqlx::query(?:_as|_scalar)?)\s*\(\s*&?\s*format!\(\s*"\s*(?i:SELECT|INSERT|UPDATE|DELETE)\b(?:[^"\\{}]|\\.|\{\{|\}\})*\{(?!\{)[^}"]*\}/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "Rust: format! inlined into SQL query",

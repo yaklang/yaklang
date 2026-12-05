@@ -52,7 +52,13 @@ REFERENCE
 Response.Write as $sink
 Html.Raw as $sink
 
-$sink(* #{until: `* & $input`}->) as $high
+HttpUtility.HtmlEncode() as $encoded
+WebUtility.HtmlEncode() as $encoded
+Server.HtmlEncode() as $encoded
+HtmlEncoder.Default.Encode() as $encoded
+
+$sink(* as $written)
+$written?{<self> #{until: '* & $input', exclude: '* & $encoded'}->} as $high
 
 alert $high for {
 	title: "C#/.NET XSS via Response.Write",
@@ -78,11 +84,13 @@ public class Controller {
 }
 UNSAFE
 	'safefile://safe_xss.cs': <<<SAFE
+using System.Net;
 using System.Web;
 
 class SafeWrite {
-    static void Render(HttpResponse response) {
-        response.Write("ok");
+    static void Render(HttpRequest Request, HttpResponse Response) {
+        Response.Write("ok");
+        Response.Write(WebUtility.HtmlEncode(Request.QueryString["msg"]));
     }
 }
 SAFE
