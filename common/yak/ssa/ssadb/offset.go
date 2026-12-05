@@ -9,9 +9,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/memedit"
 )
 
-// irOffsetBatchChunk bounds rows per CreateInBatches call under SQLite's
-// MAX_VARIABLE_NUMBER=250000 ceiling; 1000 rows is safe for the IrOffset model
-// and reduces the number of INSERT statements per flush.
+// irOffsetBatchChunk bounds the number of rows and bindings per INSERT.
 const irOffsetBatchChunk = 1000
 
 // ErrSourceRangeAbsent means the instruction or offset has no source file.
@@ -61,10 +59,18 @@ func SaveIrOffsetBatch(db *gorm.DB, items []*IrOffset) error {
 	if db == nil || len(items) == 0 {
 		return nil
 	}
-	if err := db.CreateInBatches(items, irOffsetBatchChunk).Error; err != nil {
+	err := insertSQLiteAuxRows(db, items, irOffsetBatchChunk,
+		"INSERT INTO "+TableIrOffsets+" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)",
+		9, func(item *IrOffset) *Model { return &item.Model }, func(args []any, item *IrOffset) []any {
+			item.ProgramName = sanitizeStringForPG(item.ProgramName)
+			item.FileHash = sanitizeStringForPG(item.FileHash)
+			item.VariableName = sanitizeStringForPG(item.VariableName)
+			return append(args, item.ProgramName, item.FileHash, item.StartOffset, item.EndOffset, item.VariableName, item.ValueID)
+		})
+	if err != nil {
 		return err
 	}
-	seen := make(map[string]struct{}, len(items))
+	seen := make(map[string]struct{})
 	for _, item := range items {
 		if item == nil {
 			continue

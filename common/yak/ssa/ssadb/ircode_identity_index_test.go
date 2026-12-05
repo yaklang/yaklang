@@ -3,6 +3,7 @@ package ssadb
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
@@ -131,4 +132,29 @@ func TestNativeInsertIrCodesChunksRollback(t *testing.T) {
 	require.Equal(t, Int64Slice{2, 3}, GetIrCodeItemById(db, prog, 1).Users)
 	require.Equal(t, "third", GetIrCodeItemById(db, prog, 3).Name)
 	require.NotNil(t, GetIrCodeItemById(db, prog, 5))
+}
+
+func TestSQLiteIRBatchReadsLegacyAndIntegerTimestamps(t *testing.T) {
+	db := setupIdentityDB(t)
+	const program = "mixed"
+	legacy := &IrCode{ProgramName: program, CodeID: 1}
+	require.NoError(t, db.Create(legacy).Error)
+	explicit := time.Date(2025, 5, 5, 12, 0, 0, 987654321, time.UTC)
+	auto := &IrCode{ProgramName: program, CodeID: 2}
+	fractional := &IrCode{Model: Model{CreatedAt: explicit}, ProgramName: program, CodeID: 3}
+	zonedTime := explicit.Truncate(time.Second).In(time.FixedZone("local", 8*3600))
+	zoned := &IrCode{Model: Model{CreatedAt: zonedTime}, ProgramName: program, CodeID: 4}
+	require.NoError(t, InsertIrCodes(db, []*IrCode{auto, fractional, zoned}, 2))
+
+	rows, err := nativeGetIrCodesByIds(db, program, []int64{1, 2, 3, 4})
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	require.True(t, rows[0].CreatedAt.Equal(legacy.CreatedAt))
+	require.True(t, rows[1].CreatedAt.Equal(auto.CreatedAt))
+	require.True(t, rows[2].CreatedAt.Equal(explicit))
+	_, offset := rows[3].CreatedAt.Zone()
+	require.Equal(t, 8*3600, offset)
+	var kinds []string
+	require.NoError(t, db.Model(&IrCode{}).Order("code_id").Pluck("typeof(created_at)", &kinds).Error)
+	require.Equal(t, []string{"text", "integer", "text", "text"}, kinds)
 }

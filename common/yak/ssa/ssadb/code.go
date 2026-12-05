@@ -178,7 +178,7 @@ const irCodeBatchChunk = 500
 const IrCodeInlineConstStringLimit = 512
 
 // SaveIrCodeBatch writes IR snapshots as batched in-place upserts on
-// (program_name, code_id) via gorm SaveInBatches (native upsert or DM MERGE).
+// (program_name, code_id) using the native SQLite writer or dialect-specific SaveInBatches.
 // Updating in place keeps row ids and their secondary-index entries
 // stable across the resident-cache flush, and a rejected statement cannot first
 // remove the previous snapshot. The batch still inserts rows that do not exist
@@ -200,7 +200,18 @@ func SaveIrCodeBatch(db *gorm.DB, items []*IrCode) error {
 	if err := flushIrConstPools(db, deduped); err != nil {
 		return fmt.Errorf("upsert IR consts: %w", err)
 	}
-	if err := db.New().SaveInBatches(deduped, irCodeBatchChunk, "program_name", "code_id").Error; err != nil {
+	var err error
+	if isSQLiteDB(db) {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if tx.Error != nil {
+				return tx.Error
+			}
+			return writeNativeIrCodes(tx, deduped, irCodeBatchChunk, true, true)
+		})
+	} else {
+		err = db.New().SaveInBatches(deduped, irCodeBatchChunk, "program_name", "code_id").Error
+	}
+	if err != nil {
 		return fmt.Errorf("upsert IR snapshot: %w", err)
 	}
 	for program, rows := range irCodeRowsByProgram(deduped) {
@@ -268,6 +279,10 @@ func (r *IrCode) GetIdInt() int {
 }
 
 func (r *IrCode) SetExtraInfo(params map[string]any) {
+	if params != nil && len(params) == 0 {
+		r.ExtraInformation = ""
+		return
+	}
 	results, err := json.Marshal(params)
 	if err != nil {
 		log.Warnf("BUG: cannot fetch instruction's extra info: %v, origin: %s", err, spew.Sdump(params))

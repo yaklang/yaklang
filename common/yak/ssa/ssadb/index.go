@@ -7,9 +7,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 )
 
-// irIndexBatchChunk bounds the rows per CreateInBatches call so the bind-parameter
-// count stays under SQLite's MAX_VARIABLE_NUMBER=250000 ceiling. 1000 rows is
-// safe for the IrIndex model and reduces the number of INSERT statements.
+// irIndexBatchChunk bounds the number of rows and bindings per INSERT.
 const irIndexBatchChunk = 1000
 
 // IrIndex is the database model for index entries (normalized with IDs).
@@ -56,10 +54,11 @@ func SaveIrIndexBatch(db *gorm.DB, items []*IrIndex) error {
 		return nil
 	}
 	err := diagnostics.TrackLow("Database.SaveIRIndexBatch", func() error {
-		if err := db.CreateInBatches(items, irIndexBatchChunk).Error; err != nil {
-			return err
-		}
-		return nil
+		return insertSQLiteAuxRows(db, items, irIndexBatchChunk,
+			"INSERT INTO "+TableIrIndices+" (created_at,updated_at,deleted_at,program_name,value_id,variable_id,class_id,field_id,scope_name,owner_value_id,version_id)",
+			11, func(item *IrIndex) *Model { return &item.Model }, func(args []any, item *IrIndex) []any {
+				return append(args, item.ProgramName, item.ValueID, item.VariableID, item.ClassID, item.FieldID, item.ScopeName, item.OwnerValueID, item.VersionID)
+			})
 	})
 	if err != nil {
 		fmt.Printf("SaveIrIndexBatch failed: %v\n", err)

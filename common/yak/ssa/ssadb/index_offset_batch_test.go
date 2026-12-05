@@ -2,11 +2,12 @@ package ssadb
 
 import (
 	"testing"
+	"time"
 
-	"github.com/yaklang/gorm"
-	_ "github.com/yaklang/gorm/dialects/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
+	_ "github.com/yaklang/gorm/dialects/sqlite"
 )
 
 func setupIndexOffsetTestDB(t *testing.T) *gorm.DB {
@@ -91,4 +92,62 @@ func TestSaveIrOffsetBatch_NilSkipped(t *testing.T) {
 	var count int
 	require.NoError(t, db.Model(&IrOffset{}).Count(&count).Error)
 	assert.Equal(t, 0, count)
+}
+
+func TestSQLiteOffsetBatchMixedTimestampsAndIDs(t *testing.T) {
+	db := setupIndexOffsetTestDB(t)
+	defer db.Close()
+	explicit := time.Date(2025, 3, 1, 12, 0, 0, 123456789, time.UTC)
+	old := &IrOffset{Model: Model{CreatedAt: explicit}, ProgramName: "p", ValueID: 1}
+	require.NoError(t, db.Create(old).Error)
+	inserted := &IrOffset{ProgramName: "p", ValueID: 1}
+	withTime := &IrOffset{Model: Model{UpdatedAt: explicit}, ProgramName: "p", ValueID: 1}
+	require.NoError(t, SaveIrOffsetBatch(db, []*IrOffset{inserted, nil, withTime}))
+
+	rows, err := nativeGetOffsetsByValueIDs(db, "p", []int64{1})
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	require.True(t, rows[0].CreatedAt.Equal(explicit))
+	require.Equal(t, inserted.ID, rows[1].ID)
+	require.Equal(t, withTime.ID, rows[2].ID)
+	require.False(t, rows[1].CreatedAt.IsZero())
+	require.True(t, rows[1].CreatedAt.Equal(inserted.CreatedAt))
+	require.True(t, rows[2].UpdatedAt.Equal(explicit))
+	var storage string
+	require.NoError(t, db.Raw("SELECT typeof(created_at) FROM ir_offsets WHERE id = ?", inserted.ID).Row().Scan(&storage))
+	require.Equal(t, "integer", storage)
+}
+
+func TestSQLiteIndexBatchRollsBackEarlierChunks(t *testing.T) {
+	db := setupIndexOffsetTestDB(t)
+	defer db.Close()
+	require.NoError(t, db.Exec("CREATE UNIQUE INDEX unique_value ON ir_indices_v1(value_id)").Error)
+	items := make([]*IrIndex, irIndexBatchChunk+1)
+	for i := range items {
+		items[i] = &IrIndex{ProgramName: "project", ValueID: int64(i)}
+	}
+	items[irIndexBatchChunk].ValueID = 0
+	require.Error(t, SaveIrIndexBatch(db, items))
+	var count int
+	require.NoError(t, db.Model(&IrIndex{}).Count(&count).Error)
+	require.Zero(t, count)
+	require.Zero(t, items[0].ID)
+	items[irIndexBatchChunk].ValueID = irIndexBatchChunk
+	require.NoError(t, SaveIrIndexBatch(db, items))
+}
+
+func TestSQLiteAuxiliaryWriteRestoresConnectionCache(t *testing.T) {
+	db := setupIndexOffsetTestDB(t)
+	defer db.Close()
+	db.DB().SetMaxOpenConns(1)
+	require.NoError(t, db.Exec("PRAGMA cache_size=-262144").Error)
+	// Check the actual writer connection, also on the rejected insert.
+	require.NoError(t, db.Exec(`CREATE TRIGGER check_cache BEFORE INSERT ON ir_indices_v1
+		WHEN (SELECT cache_size FROM pragma_cache_size) <> -32768
+		BEGIN SELECT RAISE(ABORT, 'unexpected cache size'); END`).Error)
+	require.NoError(t, db.Exec("CREATE UNIQUE INDEX unique_value ON ir_indices_v1(value_id)").Error)
+	require.NoError(t, SaveIrIndexBatch(db, []*IrIndex{{ProgramName: "p", ValueID: 1}}))
+	require.Equal(t, -262144, sqlitePragmaInt(t, db, "cache_size"))
+	require.ErrorContains(t, SaveIrIndexBatch(db, []*IrIndex{{ProgramName: "p", ValueID: 1}}), "UNIQUE")
+	require.Equal(t, -262144, sqlitePragmaInt(t, db, "cache_size"))
 }

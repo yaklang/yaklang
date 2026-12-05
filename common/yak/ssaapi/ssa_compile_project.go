@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	javaclassparser "github.com/yaklang/javajive/classparser"
-	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -219,7 +218,14 @@ func (c *Config) cleanupProgramBeforeCompile(programName string, forced bool) er
 		stage = "recompile project, delete old data for existing program"
 	}
 	c.Processf(0, "%s...", stage)
-	if err := ssadb.DeleteProgramIrCode(ssadb.GetDB(), programName); err != nil {
+	// Pin the connection only when there are rows to remove. The delete
+	// profile and the original pool size must also be restored on panic.
+	db := ssadb.GetDB()
+	restorePool := ssadb.BeginSQLiteSingleConn(db)
+	defer restorePool()
+	restorePragmas := ssadb.BeginSQLiteBulkDelete(db)
+	defer restorePragmas()
+	if err := ssadb.DeleteProgramIrCode(db, programName); err != nil {
 		return utils.Wrap(err, "failed to clear old IR data before compile")
 	}
 	ProgramCache.Remove(programName)
@@ -274,6 +280,9 @@ func (c *Config) parseProject() (progs Programs, err error) {
 		}
 		// Rebuild after a failed compile's cleanup so a shared database is not
 		// left without the indexes other programs are queried through.
+		if memoryOnly {
+			return
+		}
 		if restoreErr := ssadb.RestoreSecondaryIndexes(ssadb.GetDB(), suspendedIndexes); restoreErr != nil {
 			log.Errorf("restore secondary indexes: %v", restoreErr)
 			if err == nil {
@@ -295,27 +304,20 @@ func (c *Config) parseProject() (progs Programs, err error) {
 			c.Processf(0, "recompile incremental project, keep base program...")
 		}
 	} else if !memoryOnly {
-		// Raise the SQLite page cache before the cleanup and relax durability
-		// for the delete. Both are restored before the compile inserts run. Pin
-		// the pool first: SQLite PRAGMAs are per-connection.
-		restoreConn := ssadb.BeginSQLiteSingleConn(ssadb.GetDB())
-		consts.TuneSQLiteBulkWrite(ssadb.GetDB())
-		restoreDurability := ssadb.BeginSQLiteBulkDelete(ssadb.GetDB())
 		err := c.cleanupProgramBeforeCompile(programName, c.GetCompileReCompile())
-		restoreDurability()
-		restoreConn()
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	var suspendErr error
-	// A fresh database is near zero bytes, so the size-based tuner would keep
-	// the default cache while the compile writes several gigabytes into it.
-	consts.TuneSQLiteBulkWrite(ssadb.GetDB())
-	suspendedIndexes, suspendErr = ssadb.SuspendSecondaryIndexes(ssadb.GetDB())
-	if suspendErr != nil {
-		log.Warnf("suspend secondary indexes: %v", suspendErr)
+	if !memoryOnly {
+		// SSA sets the WAL and page cache profile on every SQLite connection
+		// at open. Reapplying the generic tuner here changes just one writer.
+		var suspendErr error
+		suspendedIndexes, suspendErr = ssadb.SuspendSecondaryIndexes(ssadb.GetDB())
+		if suspendErr != nil {
+			log.Warnf("suspend secondary indexes: %v", suspendErr)
+		}
 	}
 	c.Processf(0, "recompile project, start compile")
 
