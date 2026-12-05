@@ -24,32 +24,42 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
-	ssaconfig.Yak:    yak2ssa.CreateBuilder,
-	ssaconfig.PHP:    php2ssa.CreateBuilder,
-	ssaconfig.JAVA:   java2ssa.CreateBuilder,
-	ssaconfig.GO:     go2ssa.CreateBuilder,
-	ssaconfig.C:      c2ssa.CreateBuilder,
-	ssaconfig.CPP:    cpp2ssa.CreateBuilder,
-	ssaconfig.TS:     ts2ssa.CreateBuilder,
-	ssaconfig.PYTHON: python2ssa.CreateBuilder,
-	ssaconfig.CSHARP: csharp2ssa.CreateBuilder,
-	ssaconfig.BASH:   bash2ssa.CreateBuilder,
-	ssaconfig.LUA:    lua2ssa.CreateBuilder,
-	ssaconfig.RUST:   rust2ssa.CreateBuilder,
-	ssaconfig.KOTLIN: kotlin2ssa.CreateBuilder,
-	ssaconfig.SCALA:  scala2ssa.CreateBuilder,
+// LanguageBuilderCreater lists the frontends of every language. Each language
+// has one entry here; ssa_compile registers the binary and jar artifact
+// frontends under their own language ids.
+var LanguageBuilderCreater = map[ssaconfig.Language][]LanguageBuilder{
+	ssaconfig.Yak:    {{Kind: LanguageKindSource, Builder: yak2ssa.CreateBuilder}},
+	ssaconfig.PHP:    {{Kind: LanguageKindSource, Builder: php2ssa.CreateBuilder}},
+	ssaconfig.JAVA:   {{Kind: LanguageKindSource, Builder: java2ssa.CreateBuilder}},
+	ssaconfig.GO:     {{Kind: LanguageKindSource, Builder: go2ssa.CreateBuilder}},
+	ssaconfig.C:      {{Kind: LanguageKindSource, Builder: c2ssa.CreateBuilder}},
+	ssaconfig.CPP:    {{Kind: LanguageKindSource, Builder: cpp2ssa.CreateBuilder}},
+	ssaconfig.TS:     {{Kind: LanguageKindSource, Builder: ts2ssa.CreateBuilder}},
+	ssaconfig.PYTHON: {{Kind: LanguageKindSource, Builder: python2ssa.CreateBuilder}},
+	ssaconfig.CSHARP: {{Kind: LanguageKindSource, Builder: csharp2ssa.CreateBuilder}},
+	ssaconfig.BASH:   {{Kind: LanguageKindSource, Builder: bash2ssa.CreateBuilder}},
+	ssaconfig.LUA:    {{Kind: LanguageKindSource, Builder: lua2ssa.CreateBuilder}},
+	ssaconfig.RUST:   {{Kind: LanguageKindSource, Builder: rust2ssa.CreateBuilder}},
+	ssaconfig.KOTLIN: {{Kind: LanguageKindSource, Builder: kotlin2ssa.CreateBuilder}},
+	ssaconfig.SCALA:  {{Kind: LanguageKindSource, Builder: scala2ssa.CreateBuilder}},
 }
 
-// BuilderCreatorFor returns the frontend factory for a language. Aliases are
-// resolved first, so js and ts both select the typescript builder.
+// BuilderCreatorFor returns the source frontend factory for a language. Aliases
+// are resolved first, so js and ts both select the typescript builder. Each
+// language registers one frontend; the kind is metadata for the frontend fan-out
+// and does not change which builder is selected.
 func BuilderCreatorFor(language ssaconfig.Language) (ssa.CreateBuilder, bool) {
-	create, ok := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
-	return create, ok
+	frontends := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
+	if len(frontends) == 0 || frontends[0].Builder == nil {
+		return nil, false
+	}
+	return frontends[0].Builder, true
 }
 
-// ArchiveCodeSourceOpener opens a code source that is itself an archive.
-type ArchiveCodeSourceOpener func(local string, recursive bool) (fi.FileSystem, error)
+// ArchiveCodeSourceOpener opens a code source that is itself an archive. The
+// coverage collector is optional: when set, the reader records each member it
+// reads so the compile can report per-input coverage.
+type ArchiveCodeSourceOpener func(local string, recursive bool, coverage *ssaconfig.InputCoverageCollector) (fi.FileSystem, error)
 
 // archiveCodeSourceOpeners lets a language open its own archive. A jar is one
 // opaque file to a walk, and only the language that produced it knows how its

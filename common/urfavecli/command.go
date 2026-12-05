@@ -222,8 +222,15 @@ func (c *Command) newFlagSet() (*flag.FlagSet, error) {
 	return flagSet(c.Name, c.Flags)
 }
 
+// useShortOptionHandling reports whether short options may be combined.
 func (c *Command) useShortOptionHandling() bool {
 	return c.UseShortOptionHandling
+}
+
+// flags returns the command's flag definitions. The iterative parser uses it
+// to resolve a bare string flag with a default value.
+func (c *Command) flags() []Flag {
+	return c.Flags
 }
 
 func (c *Command) ignoreUnknownFlags() bool {
@@ -303,6 +310,36 @@ func argIsFlag(commandFlags []Flag, arg string) bool {
 	}
 	// return false if this arg was not one of our flags
 	return false
+}
+
+// optionalValueForFlag returns the fallback of a string flag that accepts a
+// bare occurrence. Only a flag with a non-empty default opts in.
+func optionalValueForFlag(commandFlags []Flag, arg string) (string, bool) {
+	name := strings.Split(strings.TrimLeft(arg, "-"), "=")[0]
+	for _, commandFlag := range commandFlags {
+		for _, key := range strings.Split(commandFlag.GetName(), ",") {
+			if strings.TrimSpace(key) != name {
+				continue
+			}
+			// A pointer to a StringFlag also satisfies this interface because
+			// the method is declared on the value receiver.
+			if flag, ok := commandFlag.(interface{ OptionalValue() (string, bool) }); ok {
+				return flag.OptionalValue()
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// flagHasNoValue reports whether the flag at index i is not followed by a
+// value. A token that starts with "-" counts as another flag, which is how a
+// bool flag behaves; a value that starts with "-" must use --name=value.
+func flagHasNoValue(args []string, i int) bool {
+	if i+1 >= len(args) {
+		return true
+	}
+	return strings.HasPrefix(args[i+1], "-")
 }
 
 // Names returns the names including short names and aliases.

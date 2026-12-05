@@ -1440,6 +1440,25 @@ Use --severity and --rule to filter output.`,
 	},
 }
 
+// parseLanguageKind reads the optional value of --all-language: an omitted flag
+// keeps the historical single-language run, "source" compiles every source
+// language, "all" adds the binary frontends, and "binary" compiles only those.
+func parseLanguageKind(c *cli.Context) (ssaapi.LanguageKind, error) {
+	if !c.IsSet("all-language") {
+		return "", nil
+	}
+	switch strings.ToLower(strings.TrimSpace(c.String("all-language"))) {
+	case "", "source":
+		return ssaapi.LanguageKindSource, nil
+	case "all":
+		return ssaapi.LanguageKindAll, nil
+	case "binary":
+		return ssaapi.LanguageKindBinary, nil
+	default:
+		return "", utils.Errorf("unknown --all-language value %q (use all or binary)", c.String("all-language"))
+	}
+}
+
 var ssaCodeScan = &cli.Command{
 	Name:      "code-scan",
 	Aliases:   []string{"codescan,sfscan"},
@@ -1449,7 +1468,8 @@ var ssaCodeScan = &cli.Command{
 code-scan is scan-only: both --target and --program run source, struct, and ssa.
 --target inspects live local files, compiles (struct at compile time), reloads IR, then SSA.
 --program does not compile: source from IrSource, struct inside one application/library, then SSA.
-Exports structured report (sarif/irify).`,
+Exports structured report (sarif/irify).
+Frontends default to source languages only. --all-language all also compiles binaries (native executables via reify, jar/war/ear via Java decompile); --all-language binary compiles only binaries.`,
 	Flags: []cli.Flag{
 		// Input {{{
 		// config file (when specified, use config-scan mode)
@@ -1472,9 +1492,10 @@ Exports structured report (sarif/irify).`,
 			Name:  "language,l",
 			Usage: "source language (auto-detect when omitted)",
 		},
-		cli.BoolFlag{
+		cli.StringFlag{
 			Name:  "all-language",
-			Usage: "compile every supported language once and scan each program; mutually exclusive with --language/-l",
+			Value: "source",
+			Usage: "compile every supported language once and scan each program; optional value: source (default), all (source languages and binaries: native executables, jar/war/ear) or binary (binaries only); omitted keeps the configured language; mutually exclusive with --language/-l",
 		},
 
 		cli.BoolFlag{
@@ -1577,8 +1598,12 @@ Exports structured report (sarif/irify).`,
 		},
 	},
 	Action: func(c *cli.Context) (e error) {
-		if c.Bool("all-language") && c.IsSet("language") {
+		if c.IsSet("all-language") && c.IsSet("language") {
 			return utils.Error("--all-language and --language/-l are mutually exclusive")
+		}
+		languageKind, err := parseLanguageKind(c)
+		if err != nil {
+			return err
 		}
 		defer func() {
 			log.Infof("code scan done")
@@ -1632,7 +1657,6 @@ Exports structured report (sarif/irify).`,
 		}
 		// Parse configuration
 		var config *ssaCliConfig
-		var err error
 		if useConfigMode {
 			config, err = parseConfigFileWithCliFlagOverride(c)
 		} else {
@@ -1646,8 +1670,8 @@ Exports structured report (sarif/irify).`,
 		// Ensure the file is closed after we're done
 		defer config.DeferFunc()
 		logCompileStageMessage("code-scan", config)
-		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q",
-			useConfigMode, config.Format, config.GetOutputFile(),
+		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q all-language=%v language-kind=%q",
+			useConfigMode, config.Format, config.GetOutputFile(), c.IsSet("all-language"), languageKind,
 		)
 
 		log.Infof("================= get or parse rule ================")
@@ -1701,7 +1725,7 @@ Exports structured report (sarif/irify).`,
 			modes = []string{syntaxflow_scan.SourceMode, syntaxflow_scan.StructMode, syntaxflow_scan.SSAMode}
 		}
 		scanOpt = append(scanOpt, syntaxflow_scan.WithMode(modes...))
-		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(c.Bool("all-language")))
+		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(languageKind))
 
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
@@ -1829,6 +1853,16 @@ Exports structured report (sarif/irify).`,
 			log.Infof("[code-scan] stage %s (%s) status=%s duration_ms=%d rules=%d risks=%d",
 				outcome.Stage.DisplayName(), outcome.Stage, outcome.Status,
 				outcome.DurationMs, outcome.RuleCount, outcome.RiskCount)
+		}
+		// A partial input keeps its scanned members; this line says how much
+		// was read so a complete run is distinguishable from a partial one.
+		for _, coverage := range projectResult.Coverage {
+			status := "complete"
+			if coverage.Partial {
+				status = "partial"
+			}
+			log.Infof("[code-scan] input %s (%s) coverage=%s scanned=%d excluded=%d failed=%d",
+				coverage.Input, coverage.Language, status, coverage.Scanned, coverage.Excluded, coverage.Failed)
 		}
 		return nil
 	},

@@ -24,6 +24,15 @@ func populatedReport(t *testing.T, risks int) *Report {
 	report := NewReport(IRifyFullReportType, WithDataflowPath(true), WithFileContent(true))
 	report.SetProgramName("demo")
 	report.SetProgramLang(ssaconfig.JAVA)
+	report.SetCoverage([]ssaconfig.InputCoverage{{
+		Input:    "/tmp/sample.jar",
+		Language: string(ssaconfig.JAVA),
+		Scanned:  3,
+		Excluded: 1,
+		Failed:   1,
+		Reasons:  []string{"com/example/Broken.java: read class failed"},
+		Partial:  true,
+	}})
 	report.SetDescription("desc")
 	report.SetRepositoryURL("https://example.invalid/repo")
 	report.SetFileCount(2)

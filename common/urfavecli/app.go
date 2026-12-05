@@ -188,8 +188,15 @@ func (a *App) newFlagSet() (*flag.FlagSet, error) {
 	return flagSet(a.Name, a.Flags)
 }
 
+// useShortOptionHandling reports whether short options may be combined.
 func (a *App) useShortOptionHandling() bool {
 	return a.UseShortOptionHandling
+}
+
+// flags returns the app's global flag definitions. The iterative parser uses
+// them to resolve a bare string flag with a default value.
+func (a *App) flags() []Flag {
+	return a.Flags
 }
 
 func (a *App) ignoreUnknownFlags() bool {
