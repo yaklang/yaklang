@@ -1,6 +1,7 @@
 package syntaxflow_scan
 
 import (
+	"slices"
 	"time"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -55,6 +56,12 @@ func (m *scanManager) prepareSourceRuntimes() (map[ssaapi.SyntaxFlowQueryInstanc
 			return nil, noop
 		}
 		if rule == nil || !rule.IsSourceMode() {
+			continue
+		}
+		if !slices.ContainsFunc(targets, func(target ssaapi.SyntaxFlowQueryInstance) bool {
+			_, skip := m.deterministicRuleSkip(rule, target)
+			return !skip
+		}) {
 			continue
 		}
 		frame, resave, err := m.Config.rulePreparationState().loader.Load(sfvm.NewSyntaxFlowVirtualMachine(), rule)

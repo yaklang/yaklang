@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
+	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -135,6 +137,74 @@ func TestIncludeFlightWaiterHonorsItsContext(t *testing.T) {
 	if err := <-loaderDone; err != nil {
 		t.Fatalf("loader failed: %v", err)
 	}
+}
+
+type includeWaitingContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *includeWaitingContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestIncludeFlightRetriesAfterOwnerHitsWorkLimit(t *testing.T) {
+	key := t.Name()
+	GetSFIncludeCache().Purge()
+	t.Cleanup(func() { GetSFIncludeCache().Purge() })
+	owner, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
+	started := make(chan struct{})
+	ownerResult := make(chan error, 1)
+	go func() {
+		_, err := includeFlightValues(owner, key, "lib", func() (Values, error) {
+			close(started)
+			<-owner.Done()
+			return nil, context.Cause(owner)
+		})
+		ownerResult <- err
+	}()
+	<-started
+
+	waiter, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	waiting := &includeWaitingContext{Context: waiter, waiting: make(chan struct{})}
+	waiterResult := make(chan error, 1)
+	go func() {
+		_, err := includeFlightValues(waiting, key, "lib", func() (Values, error) { return Values{}, nil })
+		waiterResult <- err
+	}()
+	<-waiting.waiting
+	stop(sfvm.ErrRuleWorkLimitExceeded)
+	require.ErrorIs(t, <-ownerResult, sfvm.ErrRuleWorkLimitExceeded)
+	require.NoError(t, <-waiterResult)
+	_, cached := GetSFIncludeCache().Get(key)
+	require.True(t, cached)
+}
+
+func TestSharedProgramIncludeHasSeparateWorkBudget(t *testing.T) {
+	program, _ := includeFlightFixture(t)
+	const name = "budget-lib"
+	library, err := sfdb.CheckSyntaxFlowRuleContent(`
+desc(lib: "budget-lib")
+a1<typeName> as $output
+alert $output
+`)
+	require.NoError(t, err)
+	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{name: library})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	budget := sfvm.NewRuleWorkBudget(1, cancel)
+	result, err := program.SyntaxFlowWithError(`
+<include('budget-lib')> as $included
+a2<typeName> as $local
+`, QueryWithContext(ctx), QueryWithWorkBudget(budget))
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("included"), 1)
+	require.Len(t, result.GetValues("local"), 1)
+	require.EqualValues(t, 1, budget.Visited())
 }
 
 // TestIncludeFlightLoaderPanicBecomesError asserts a panicking include fails

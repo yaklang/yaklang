@@ -359,99 +359,55 @@ func (b *singleFileBuilder) VisitIfStmt(raw *pythonparser.If_stmtContext) interf
 	recoverRange := b.SetRange(raw)
 	defer recoverRange()
 
-	// Get the condition
-	cond := raw.Test()
-	if cond == nil {
-		return nil
+	type branch struct {
+		test  *pythonparser.TestContext
+		suite pythonparser.ISuiteContext
 	}
-
-	// Visit the condition to get its value
-	var condValue ssa.Value
-	if testCtx, ok := cond.(*pythonparser.TestContext); ok {
-		val := b.VisitTest(testCtx)
-		if v, ok := val.(ssa.Value); ok {
-			condValue = v
+	var branches []branch
+	appendBranch := func(test pythonparser.ITestContext, suite pythonparser.ISuiteContext) {
+		if test, ok := test.(*pythonparser.TestContext); ok && suite != nil {
+			branches = append(branches, branch{test, suite})
 		}
 	}
-
-	if condValue == nil {
-		return nil
+	appendBranch(raw.Test(), raw.Suite())
+	for _, clause := range raw.AllElif_clause() {
+		if elif, ok := clause.(*pythonparser.Elif_clauseContext); ok {
+			appendBranch(elif.Test(), elif.Suite())
+		}
 	}
-
-	// Get the then suite
-	thenSuite := raw.Suite()
-	if thenSuite == nil {
-		return nil
+	var elseSuite pythonparser.ISuiteContext
+	if clause, ok := raw.Else_clause().(*pythonparser.Else_clauseContext); ok && clause != nil {
+		elseSuite = clause.Suite()
 	}
-
-	// If condition is a compile-time boolean, short-circuit and only emit reachable branch.
-	if constCond, ok := condValue.(*ssa.ConstInst); ok && constCond.IsBoolean() {
-		if constCond.Boolean() {
-			b.VisitSuite(thenSuite)
-		} else if elseClause := raw.Else_clause(); elseClause != nil {
-			if elseCtx, ok := elseClause.(*pythonparser.Else_clauseContext); ok {
-				if elseSuite := elseCtx.Suite(); elseSuite != nil {
-					b.VisitSuite(elseSuite)
-				}
+	condition := func(test *pythonparser.TestContext) ssa.Value {
+		value, _ := b.VisitTest(test).(ssa.Value)
+		return b.pythonCondition(value)
+	}
+	for index, current := range branches {
+		value := condition(current.test)
+		if truth, known := ssa.ConstantBoolean(value); known {
+			if truth {
+				b.VisitSuite(current.suite)
+				return nil
 			}
-		}
-		return nil
-	}
-
-	// Build if statement with condition
-	ifBuilder := b.CreateIfBuilder()
-
-	// Build then block
-	ifBuilder.SetCondition(func() ssa.Value {
-		return condValue
-	}, func() {
-		b.VisitSuite(thenSuite)
-	})
-
-	// Handle elif clauses
-	for _, elifClause := range raw.AllElif_clause() {
-		if elifClause == nil {
 			continue
 		}
-		if elifCtx, ok := elifClause.(*pythonparser.Elif_clauseContext); ok {
-			elifTest := elifCtx.Test()
-			if elifTest != nil {
-				var elifCondValue ssa.Value
-				if elifTestCtx, ok := elifTest.(*pythonparser.TestContext); ok {
-					val := b.VisitTest(elifTestCtx)
-					if v, ok := val.(ssa.Value); ok {
-						elifCondValue = v
-					}
-				}
-				if elifCondValue != nil {
-					ifBuilder.SetCondition(func() ssa.Value {
-						return elifCondValue
-					}, func() {
-						elifSuite := elifCtx.Suite()
-						if elifSuite != nil {
-							b.VisitSuite(elifSuite)
-						}
-					})
-				}
-			}
+		ifBuilder := b.CreateIfBuilder()
+		ifBuilder.PruneConstantBranches = true
+		ifBuilder.AppendItem(func() ssa.Value { return value }, func() { b.VisitSuite(current.suite) })
+		for _, next := range branches[index+1:] {
+			next := next
+			ifBuilder.AppendItem(func() ssa.Value { return condition(next.test) }, func() { b.VisitSuite(next.suite) })
 		}
-	}
-
-	// Handle else clause
-	if elseClause := raw.Else_clause(); elseClause != nil {
-		if elseCtx, ok := elseClause.(*pythonparser.Else_clauseContext); ok {
-			ifBuilder.SetElse(func() {
-				elseSuite := elseCtx.Suite()
-				if elseSuite != nil {
-					b.VisitSuite(elseSuite)
-				}
-			})
+		if elseSuite != nil {
+			ifBuilder.SetElse(func() { b.VisitSuite(elseSuite) })
 		}
+		ifBuilder.Build()
+		return nil
 	}
-
-	// Finish the if statement
-	ifBuilder.Build()
-
+	if elseSuite != nil {
+		b.VisitSuite(elseSuite)
+	}
 	return nil
 }
 

@@ -194,9 +194,13 @@ func (b *singleFileBuilder) visitClassConstant(exprStmt *pythonparser.Expr_stmtC
 	}
 
 	var value ssa.Value
+	var annotation ssa.Type
 	if assignPart := exprStmt.Assign_part(); assignPart != nil {
 		assignPartCtx, ok := assignPart.(*pythonparser.Assign_partContext)
 		if ok {
+			if assignPartCtx.COLON() != nil && assignPartCtx.Test() != nil {
+				annotation = b.resolveAnnotationType(assignPartCtx.Test().GetText())
+			}
 			rhsExprs := assignPartCtx.AllTestlist_star_expr()
 			if len(rhsExprs) > 0 {
 				rhs := b.VisitTestlistStarExpr(rhsExprs[0])
@@ -209,6 +213,9 @@ func (b *singleFileBuilder) visitClassConstant(exprStmt *pythonparser.Expr_stmtC
 
 	if value == nil {
 		value = b.EmitUndefined("class_member")
+	}
+	if annotation != nil {
+		value.SetType(annotation)
 	}
 
 	for _, target := range targets {

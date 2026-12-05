@@ -298,14 +298,14 @@ func TestJava_Literal(t *testing.T) {
 		CheckJavaPrintlnValue(`	
 				FILE_MAX_SIZE = 100L*1024*1024;
 				println(FILE_MAX_SIZE);`,
-			[]string{"67108864"}, t)
+			[]string{"104857600"}, t)
 	})
 
 	t.Run("big number ", func(t *testing.T) {
 		CheckJavaPrintlnValue(`
 	long uid = -94044809860988047L;
 	println(uid);
-		`, []string{`neg("94044809860988047l")`}, t)
+		`, []string{"-94044809860988047"}, t)
 	})
 }
 

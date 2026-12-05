@@ -3,6 +3,7 @@ package python2ssa
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	pythonparser "github.com/yaklang/yaklang/common/yak/python/parser"
@@ -321,6 +322,21 @@ func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{}
 
 	// Visit logical_test if present
 	logicalTests := raw.AllLogical_test()
+	if raw.IF() != nil && len(logicalTests) == 2 {
+		whenTrue, trueOK := logicalTests[0].(*pythonparser.Logical_testContext)
+		condition, condOK := logicalTests[1].(*pythonparser.Logical_testContext)
+		whenFalse, falseOK := raw.Test(0).(*pythonparser.TestContext)
+		if trueOK && condOK && falseOK {
+			value, _ := b.VisitLogicalTest(condition).(ssa.Value)
+			return b.conditionalValue(value, func() ssa.Value {
+				ret, _ := b.VisitLogicalTest(whenTrue).(ssa.Value)
+				return ret
+			}, func() ssa.Value {
+				ret, _ := b.VisitTest(whenFalse).(ssa.Value)
+				return ret
+			})
+		}
+	}
 	if len(logicalTests) > 0 {
 		if lt, ok := logicalTests[0].(*pythonparser.Logical_testContext); ok {
 			return b.VisitLogicalTest(lt)
@@ -347,25 +363,17 @@ func (b *singleFileBuilder) VisitLogicalTest(raw *pythonparser.Logical_testConte
 		leftLt, lok := logicalTests[0].(*pythonparser.Logical_testContext)
 		rightLt, rok := logicalTests[1].(*pythonparser.Logical_testContext)
 		if lok && rok {
-			leftVal := b.VisitLogicalTest(leftLt)
-			rightVal := b.VisitLogicalTest(rightLt)
-
-			var left, right ssa.Value
-			if v, ok := leftVal.(ssa.Value); ok {
-				left = v
+			left, _ := b.VisitLogicalTest(leftLt).(ssa.Value)
+			useLeft := func() ssa.Value { return left }
+			useRight := func() ssa.Value {
+				right, _ := b.VisitLogicalTest(rightLt).(ssa.Value)
+				return right
 			}
-			if v, ok := rightVal.(ssa.Value); ok {
-				right = v
+			if raw.AND() != nil {
+				return b.conditionalValue(left, useRight, useLeft)
 			}
-
-			if left != nil && right != nil {
-				// Check which operator
-				if raw.AND() != nil {
-					return b.EmitBinOp(ssa.OpLogicAnd, left, right)
-				}
-				if raw.OR() != nil {
-					return b.EmitBinOp(ssa.OpLogicOr, left, right)
-				}
+			if raw.OR() != nil {
+				return b.conditionalValue(left, useLeft, useRight)
 			}
 		}
 		return nil
@@ -377,7 +385,7 @@ func (b *singleFileBuilder) VisitLogicalTest(raw *pythonparser.Logical_testConte
 		if ok {
 			val := b.VisitLogicalTest(ltCtx)
 			if v, ok := val.(ssa.Value); ok {
-				return b.EmitUnOp(ssa.OpNot, v)
+				return b.EmitUnOp(ssa.OpNot, b.pythonCondition(v))
 			}
 		}
 		return nil
@@ -423,25 +431,31 @@ func (b *singleFileBuilder) VisitComparison(raw *pythonparser.ComparisonContext)
 			}
 
 			if left != nil && right != nil {
-				// Determine the comparison operator
-				if raw.LESS_THAN() != nil {
-					return b.EmitBinOp(ssa.OpLt, left, right)
+				var op ssa.BinaryOpcode
+				switch {
+				case raw.LESS_THAN() != nil:
+					op = ssa.OpLt
+				case raw.GREATER_THAN() != nil:
+					op = ssa.OpGt
+				case raw.EQUALS() != nil:
+					op = ssa.OpEq
+				case raw.GT_EQ() != nil:
+					op = ssa.OpGtEq
+				case raw.LT_EQ() != nil:
+					op = ssa.OpLtEq
+				case raw.NOT_EQ_1() != nil || raw.NOT_EQ_2() != nil:
+					op = ssa.OpNotEq
+				default:
+					return nil
 				}
-				if raw.GREATER_THAN() != nil {
-					return b.EmitBinOp(ssa.OpGt, left, right)
+				if len(leftComp.AllComparison()) > 0 || len(rightComp.AllComparison()) > 0 {
+					// The parser nests a chain such as a < b < c. Its outer
+					// comparison must not fold the inner Boolean as an integer.
+					return b.EmitBinOpWithConstantFold(op, left, right, func(*ssa.ConstInst, *ssa.ConstInst, ssa.BinaryOpcode) *ssa.ConstInst {
+						return nil
+					})
 				}
-				if raw.EQUALS() != nil {
-					return b.EmitBinOp(ssa.OpEq, left, right)
-				}
-				if raw.GT_EQ() != nil {
-					return b.EmitBinOp(ssa.OpGtEq, left, right)
-				}
-				if raw.LT_EQ() != nil {
-					return b.EmitBinOp(ssa.OpLtEq, left, right)
-				}
-				if raw.NOT_EQ_1() != nil || raw.NOT_EQ_2() != nil {
-					return b.EmitBinOp(ssa.OpNotEq, left, right)
-				}
+				return b.EmitBinOp(op, left, right)
 			}
 		}
 		return nil
@@ -583,7 +597,7 @@ func (b *singleFileBuilder) emitBinaryOp(opType int, left, right ssa.Value) ssa.
 	case pythonparser.PythonParserMOD:
 		op = ssa.OpMod
 	case pythonparser.PythonParserIDIV:
-		op = ssa.OpDiv // Integer division
+		return b.EmitBinOpWithConstantFold(ssa.OpDiv, left, right, foldPythonFloorDivision)
 	case pythonparser.PythonParserPOWER:
 		op = ssa.OpPow
 	case pythonparser.PythonParserLEFT_SHIFT:
@@ -635,7 +649,13 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		}
 	} else if num := raw.Number(); num != nil {
 		if numCtx, ok := num.(*pythonparser.NumberContext); ok {
-			return b.VisitNumber(numCtx)
+			value, _ := b.VisitNumber(numCtx).(ssa.Value)
+			// A numeric atom can include its own sign. Unary expression
+			// lowering handles signs before parenthesized expressions.
+			if raw.MINUS() != nil && value != nil {
+				return b.EmitUnOp(ssa.OpNeg, value)
+			}
+			return value
 		}
 	} else if len(raw.AllSTRING()) > 0 {
 		return b.VisitString(raw)
@@ -773,7 +793,13 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		values := make([]ssa.Value, 0)
 		if testlist := raw.Testlist_comp(); testlist != nil {
 			if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok {
-				for _, t := range tlc.AllTest() {
+				tests := tlc.AllTest()
+				if len(tests) == 1 && len(tlc.AllCOMMA()) == 0 && tlc.Comp_for() == nil {
+					if group, ok := tests[0].(*pythonparser.TestContext); ok {
+						return b.VisitTest(group)
+					}
+				}
+				for _, t := range tests {
 					if tc, ok := t.(*pythonparser.TestContext); ok {
 						if val, ok := b.VisitTest(tc).(ssa.Value); ok {
 							values = append(values, val)
@@ -864,6 +890,15 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 	if modExport := b.readVirtualModuleExport(name); modExport != nil {
 		return modExport
 	}
+	switch name {
+	case "isinstance", "issubclass", "bool", "bytes", "dict", "float", "int", "list", "object", "set", "str", "tuple", "type":
+		// Builtin types and type predicates are available even when the
+		// caller has no binding for them. Preserve a real shadowing binding.
+		if value := b.PeekValue(name); value != nil {
+			return value
+		}
+		return b.EmitUndefined(name)
+	}
 	// Fall back to the original full lookup path for closure/freevalue resolution,
 	// externs, and undefined placeholders.
 	if varVal := b.ReadValue(name); varVal != nil {
@@ -900,10 +935,8 @@ func (b *singleFileBuilder) VisitNumber(raw *pythonparser.NumberContext) interfa
 
 	// Handle float
 	if floatToken := raw.FLOAT_NUMBER(); floatToken != nil {
-		text := floatToken.GetText()
-		// Parse float
-		var val float64
-		if _, err := fmt.Sscanf(text, "%f", &val); err == nil {
+		text := strings.ReplaceAll(floatToken.GetText(), "_", "")
+		if val, err := strconv.ParseFloat(text, 64); err == nil {
 			return b.EmitConstInst(val)
 		}
 	}
@@ -916,12 +949,11 @@ func (b *singleFileBuilder) VisitNumber(raw *pythonparser.NumberContext) interfa
 		text := strings.TrimRight(strings.TrimSpace(imagToken.GetText()), "jJ")
 		var magnitude float64
 		if _, err := fmt.Sscanf(text, "%f", &magnitude); err == nil {
-			return b.EmitConstInst(magnitude)
+			return b.EmitConstInstPlaceholder(magnitude)
 		}
-		return b.EmitConstInst(0)
 	}
 
-	return b.EmitConstInst(0)
+	return b.EmitUndefined(raw.GetText())
 }
 
 // VisitInteger visits an integer node.
@@ -933,47 +965,12 @@ func (b *singleFileBuilder) VisitInteger(raw *pythonparser.IntegerContext) inter
 	recoverRange := b.SetRange(raw)
 	defer recoverRange()
 
-	// Handle decimal integer
-	if decToken := raw.DECIMAL_INTEGER(); decToken != nil {
-		text := decToken.GetText()
-		var val int64
-		if _, err := fmt.Sscanf(text, "%d", &val); err == nil {
-			return b.EmitConstInst(val)
-		}
+	text := strings.ReplaceAll(raw.GetText(), "_", "")
+	if value, err := strconv.ParseInt(text, 0, 64); err == nil {
+		return b.EmitConstInst(value)
 	}
-
-	// Handle octal integer
-	if octToken := raw.OCT_INTEGER(); octToken != nil {
-		text := octToken.GetText()
-		var val int64
-		if _, err := fmt.Sscanf(text, "%o", &val); err == nil {
-			return b.EmitConstInst(val)
-		}
-	}
-
-	// Handle hex integer
-	if hexToken := raw.HEX_INTEGER(); hexToken != nil {
-		text := hexToken.GetText()
-		var val int64
-		if _, err := fmt.Sscanf(text, "%x", &val); err == nil {
-			return b.EmitConstInst(val)
-		}
-	}
-
-	// Handle binary integer
-	if binToken := raw.BIN_INTEGER(); binToken != nil {
-		text := binToken.GetText()
-		// Remove '0b' or '0B' prefix
-		if len(text) > 2 {
-			text = text[2:]
-		}
-		var val int64
-		if _, err := fmt.Sscanf(text, "%b", &val); err == nil {
-			return b.EmitConstInst(val)
-		}
-	}
-
-	return b.EmitConstInst(0)
+	// Python integers can exceed the signed range available in this IR.
+	return b.EmitUndefined(raw.GetText())
 }
 
 // VisitString visits a string literal.

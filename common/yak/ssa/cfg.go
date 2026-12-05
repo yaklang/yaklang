@@ -392,6 +392,9 @@ type IfBuilder struct {
 	items []IfBuilderItem
 
 	elseBody func()
+
+	// PruneConstantBranches removes proven Boolean branches before lowering their bodies.
+	PruneConstantBranches bool
 }
 
 // CreateIfBuilder Create IfBuilder
@@ -493,9 +496,11 @@ func (i *IfBuilder) Build() *IfBuilder {
 		IfStatementBlock = falseBlock
 	}
 
+	elseBody := i.elseBody
 	for index, item := range i.items {
-		trueBlock := SSABuilder.NewBasicBlock(IfTrue)
+		var trueBlock *BasicBlock
 		var condition Value
+		var constant, known bool
 		ScopeBuilder.BuildItem(
 			// ifStmt := builder
 			func(conditionScope ssautil.ScopedVersionedTableIF[Value]) {
@@ -503,11 +508,22 @@ func (i *IfBuilder) Build() *IfBuilder {
 				SSABuilder.CurrentBlock.SetScope(conditionScope)
 				condition = item.Condition()
 				IfStatementBlock = SSABuilder.CurrentBlock
+				if i.PruneConstantBranches {
+					ScopeBuilder.SetConditionEndScope(IfStatementBlock.ScopeTable)
+					constant, known = ConstantBoolean(condition)
+				}
 			},
 			func(bodyScope ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
+				if known && !constant {
+					return nil
+				}
+				trueBlock = SSABuilder.NewBasicBlock(IfTrue)
 				SSABuilder.CurrentBlock = trueBlock
 				SSABuilder.CurrentBlock.SetScope(bodyScope)
 				item.Body()
+				if i.PruneConstantBranches && SSABuilder.CurrentBlock.finish {
+					return nil
+				}
 				if SSABuilder.IsReturn {
 					// SSABuilder.IsReturn = false
 					// return SSABuilder.HandlerReturnPhi(bodyScope)
@@ -519,6 +535,25 @@ func (i *IfBuilder) Build() *IfBuilder {
 				return SSABuilder.CurrentBlock.ScopeTable
 			},
 		)
+
+		if known {
+			SSABuilder.CurrentBlock = IfStatementBlock
+			if constant {
+				SSABuilder.EmitJump(trueBlock)
+				ScopeBuilder.SetExhaustive()
+				elseBody = nil
+				break
+			}
+			if index == len(i.items)-1 && elseBody == nil {
+				SSABuilder.EmitJump(DoneBlock)
+			} else {
+				falseBlock := SSABuilder.NewBasicBlock(IfFalse)
+				SSABuilder.EmitJump(falseBlock)
+				SSABuilder.CurrentBlock = falseBlock
+				IfStatementBlock = falseBlock
+			}
+			continue
+		}
 
 		if index != len(i.items)-1 {
 			falseBlock := SSABuilder.NewBasicBlock(IfFalse)
@@ -535,10 +570,10 @@ func (i *IfBuilder) Build() *IfBuilder {
 		}
 	}
 	// last one
-	if i.elseBody != nil {
+	if elseBody != nil {
 		ScopeBuilder.BuildElse(func(sub ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
 			SSABuilder.CurrentBlock.SetScope(sub)
-			i.elseBody()
+			elseBody()
 			if SSABuilder.CurrentBlock.finish {
 				return nil
 			}
@@ -729,6 +764,7 @@ type SwitchBuilder struct {
 	buildBody    func(int)
 
 	buildDefault func()
+	knownCase    *int
 
 	// AutoBreak is the language policy for case fallthrough. It decides both
 	// the CFG edge out of a case body (done vs next case) and the scope merge
@@ -767,6 +803,12 @@ func (t *SwitchBuilder) BuildDefault(f func()) {
 	t.buildDefault = f
 }
 
+// SetKnownCase restricts direct entry to the selected arm. The default arm is
+// indexed immediately after the explicit cases.
+func (t *SwitchBuilder) SetKnownCase(index int) {
+	t.knownCase = &index
+}
+
 func (t *SwitchBuilder) Finish() {
 	builder := t.b
 	enter := t.enter
@@ -778,8 +820,6 @@ func (t *SwitchBuilder) Finish() {
 	done := builder.NewBasicBlockNotAddBlocks(SwitchDone)
 	defaultb := builder.NewBasicBlockNotAddBlocks(SwitchDefault)
 	builder.EmitJump(condb)
-	//t.enter.AddSucc(condb)
-	condb.AddSucc(defaultb)
 
 	sLabels := make([]SwitchLabel, 0, t.caseSize)
 	handlers := make([]*BasicBlock, 0, t.caseSize)
@@ -820,7 +860,14 @@ func (t *SwitchBuilder) Finish() {
 		switchBuilder.BuildConditionWithoutExprsion()
 	}
 
+	if t.knownCase == nil {
+		condb.AddSucc(defaultb)
+	}
 	for i := 0; i < t.caseSize; i++ {
+		directEntry := t.knownCase == nil || *t.knownCase == i
+		if !directEntry && len(handlers[i].Preds) == 0 {
+			continue
+		}
 
 		var _fallthrough *BasicBlock
 		if i == t.caseSize-1 {
@@ -832,16 +879,17 @@ func (t *SwitchBuilder) Finish() {
 		switchBuilder.BuildBody(func(svt ssautil.ScopedVersionedTableIF[Value]) (ssautil.ScopedVersionedTableIF[Value], ssautil.ScopedVersionedTableIF[Value]) {
 			builder.CurrentBlock = handlers[i]
 			addToBlocks(handlers[i])
-			condb.AddSucc(handlers[i])
+			if t.knownCase == nil {
+				condb.AddSucc(handlers[i])
+			}
 
 			builder.CurrentBlock.SetScope(svt)
-			vs := t.buildExpress(i)
-			builder.EmitJump(blocks[i])
-			for _, v := range vs {
-				sLabels = append(sLabels, NewSwitchLabel(
-					v, handlers[i],
-				))
+			if t.knownCase == nil {
+				for _, v := range t.buildExpress(i) {
+					sLabels = append(sLabels, NewSwitchLabel(v, handlers[i]))
+				}
 			}
+			builder.EmitJump(blocks[i])
 			builder.CurrentBlock = blocks[i]
 			addToBlocks(blocks[i])
 
@@ -854,7 +902,7 @@ func (t *SwitchBuilder) Finish() {
 			bodyEnd := svt.CreateShadowScope()
 			bodyEnd.CoverBy(builder.CurrentBlock.ScopeTable)
 			return bodyEnd, svt
-		}, generatePhi(builder, handlers[i], condb))
+		}, generatePhi(builder, handlers[i], condb), !directEntry)
 
 		builder.EmitJump(NextBlock(i))
 
@@ -862,29 +910,33 @@ func (t *SwitchBuilder) Finish() {
 
 	// can't fallthrough
 	// build default block
-	builder.CurrentBlock = defaultb
-	// // build default
-	addToBlocks(defaultb)
-	condb.AddSucc(defaultb)
-	switchBuilder.BuildBody(func(svt ssautil.ScopedVersionedTableIF[Value]) (ssautil.ScopedVersionedTableIF[Value], ssautil.ScopedVersionedTableIF[Value]) {
-		//builder.CurrentBlock.SetScope(svt)
-		body := svt.CreateSubScope()
-		builder.CurrentBlock.SetScope(body)
-		if t.buildDefault != nil {
-			builder.PushTarget(switchBuilder, done, nil, nil)
-			t.buildDefault()
-			builder.PopTarget()
-		}
-		bodyEnd := svt.CreateShadowScope()
-		bodyEnd.CoverBy(builder.CurrentBlock.ScopeTable)
-		return bodyEnd, svt
-	}, generatePhi(builder, defaultb, condb))
-	// jump default -> done
-	builder.EmitJump(done)
-	// builder.PopTarget()
+	defaultEntry := t.knownCase == nil || *t.knownCase == t.caseSize
+	if defaultEntry || len(defaultb.Preds) > 0 {
+		builder.CurrentBlock = defaultb
+		addToBlocks(defaultb)
+		switchBuilder.BuildBody(func(svt ssautil.ScopedVersionedTableIF[Value]) (ssautil.ScopedVersionedTableIF[Value], ssautil.ScopedVersionedTableIF[Value]) {
+			body := svt.CreateSubScope()
+			builder.CurrentBlock.SetScope(body)
+			if t.buildDefault != nil {
+				builder.PushTarget(switchBuilder, done, nil, nil)
+				t.buildDefault()
+				builder.PopTarget()
+			}
+			bodyEnd := svt.CreateShadowScope()
+			bodyEnd.CoverBy(builder.CurrentBlock.ScopeTable)
+			return bodyEnd, svt
+		}, generatePhi(builder, defaultb, condb), !defaultEntry)
+		builder.EmitJump(done)
+	}
 
 	builder.CurrentBlock = condb
-	builder.EmitSwitch(cond, defaultb, sLabels)
+	if t.knownCase == nil {
+		builder.EmitSwitch(cond, defaultb, sLabels)
+	} else if *t.knownCase == t.caseSize {
+		builder.EmitJump(defaultb)
+	} else {
+		builder.EmitJump(handlers[*t.knownCase])
+	}
 
 	if len(done.Preds) == 0 {
 		done.finish = true

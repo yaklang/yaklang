@@ -1028,6 +1028,9 @@ func sharedScanCallbackOptions(cfg *Config) []ssaconfig.Option {
 		return opts
 	}
 	opts = append(opts, withRulePreparation(cfg.rulePreparationState()))
+	if language := cfg.GetLanguage(); language != "" && !cfg.allLanguages {
+		opts = append(opts, ssaconfig.WithProjectLanguage(language))
+	}
 	// ScanProject starts nested scans via StartScan, which rebuilds the
 	// config from the forwarded options only. Rule-detail reporting must be
 	// forwarded explicitly or every per-rule snapshot inside a product scan
@@ -1054,6 +1057,8 @@ func sharedScanCallbackOptions(cfg *Config) []ssaconfig.Option {
 		opts = append(opts, ssaconfig.WithScanIgnoreLanguage(true))
 	}
 	opts = append(opts, copySyntaxFlowRuleOptions(cfg)...)
+	opts = append(opts, ssaconfig.WithSyntaxFlowMemory(cfg.GetSyntaxFlowMemory()),
+		ssaconfig.WithSyntaxFlowResultKind(cfg.GetSyntaxFlowResultKind()))
 	if cfg.GetScanConcurrency() > 0 {
 		opts = append(opts, ssaconfig.WithScanConcurrency(cfg.GetScanConcurrency()))
 	}
@@ -1084,16 +1089,8 @@ func copySyntaxFlowRuleOptions(cfg *Config) []ssaconfig.Option {
 	if cfg == nil || cfg.Config == nil || cfg.SyntaxFlowRule == nil {
 		return nil
 	}
-	kind := cfg.GetSyntaxFlowResultKind()
-	if kind == "" {
-		kind = ssaconfig.SFResultSaveMemory
-	}
 	raw, err := json.Marshal(map[string]any{
 		"SyntaxFlowRule": cfg.SyntaxFlowRule,
-		"SyntaxFlow": map[string]any{
-			"result_save_kind": string(kind),
-			"memory":           cfg.GetSyntaxFlowMemory(),
-		},
 	})
 	if err != nil {
 		return nil

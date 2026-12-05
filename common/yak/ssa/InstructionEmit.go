@@ -287,7 +287,7 @@ func (f *FunctionBuilder) EmitUnOp(op UnaryOpcode, v Value) Value {
 	}
 	u := NewUnOp(op, v)
 	f.emit(u)
-	if valueCapturedByClosure(v) {
+	if _, known := ReachingConstant(v); !known {
 		return u
 	}
 	if c, ok := ToConstInst(HandlerUnOp(u)); ok {
@@ -298,6 +298,16 @@ func (f *FunctionBuilder) EmitUnOp(op UnaryOpcode, v Value) Value {
 }
 
 func (f *FunctionBuilder) EmitBinOp(op BinaryOpcode, x, y Value) Value {
+	return f.emitBinOp(op, x, y, nil)
+}
+
+// EmitBinOpWithConstantFold applies the frontend's arithmetic semantics to
+// constant operands. A nil fold result leaves the operation in the IR.
+func (f *FunctionBuilder) EmitBinOpWithConstantFold(op BinaryOpcode, x, y Value, fold func(*ConstInst, *ConstInst, BinaryOpcode) *ConstInst) Value {
+	return f.emitBinOp(op, x, y, fold)
+}
+
+func (f *FunctionBuilder) emitBinOp(op BinaryOpcode, x, y Value, fold func(*ConstInst, *ConstInst, BinaryOpcode) *ConstInst) Value {
 	if f.CurrentBlock.finish {
 		return nil
 	}
@@ -310,6 +320,18 @@ func (f *FunctionBuilder) EmitBinOp(op BinaryOpcode, x, y Value) Value {
 	// has no side-effect edge (an HTTP handler run by poc.Download). The
 	// reaching value is still the const, but the compare is not.
 	if valueCapturedByClosure(x) || valueCapturedByClosure(y) {
+		return binOp
+	}
+	if fold != nil {
+		left, leftKnown := ReachingConstant(x)
+		right, rightKnown := ReachingConstant(y)
+		if leftKnown && rightKnown {
+			if c := fold(left, right, op); c != nil {
+				c.Origin = binOp.GetId()
+				f.emit(c)
+				return c
+			}
+		}
 		return binOp
 	}
 	if c, ok := ToConstInst(HandlerBinOp(binOp)); ok {

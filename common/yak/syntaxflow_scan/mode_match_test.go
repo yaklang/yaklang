@@ -58,22 +58,59 @@ func TestDeterministicRuleSkip(t *testing.T) {
 	require.NoError(t, err)
 
 	structRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_STRUCT, RuleName: "struct"}
-	reason, skip := deterministicRuleSkip(false, structRule, sourceTarget)
+	reason, skip := deterministicRuleSkip(false, "", structRule, sourceTarget)
 	require.True(t, skip)
 	require.Equal(t, "skipped: target-mode mismatch", reason)
 
 	javaRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SSA, Language: ssaconfig.JAVA, RuleName: "java"}
-	reason, skip = deterministicRuleSkip(false, javaRule, prog)
+	reason, skip = deterministicRuleSkip(false, "", javaRule, prog)
 	require.True(t, skip)
 	require.Equal(t, "skipped: language mismatch", reason)
-	_, skip = deterministicRuleSkip(true, javaRule, prog)
+	_, skip = deterministicRuleSkip(true, "", javaRule, prog)
 	require.False(t, skip, "ignore-language keeps a cross-language SSA rule runnable")
 
 	sourceRule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SOURCE, Language: ssaconfig.JAVA, RuleName: "source"}
-	_, skip = deterministicRuleSkip(false, sourceRule, sourceTarget)
+	_, skip = deterministicRuleSkip(false, "", sourceRule, sourceTarget)
 	require.False(t, skip, "source rules stay language-agnostic and are not pre-skipped")
-	_, skip = deterministicRuleSkip(false, nil, prog)
+	_, skip = deterministicRuleSkip(false, "", nil, prog)
 	require.False(t, skip)
+}
+
+func TestSourceRulesFollowExplicitScanLanguage(t *testing.T) {
+	target := ssaapi.NewSourceQueryTarget("mixed-project", nil)
+	for _, tc := range []struct {
+		requested ssaconfig.Language
+		rule      ssaconfig.Language
+		ignore    bool
+		skip      bool
+	}{
+		{ssaconfig.GO, ssaconfig.TS, false, true},
+		{ssaconfig.CPP, ssaconfig.C, false, true},
+		{ssaconfig.PHP, ssaconfig.TS, false, true},
+		{ssaconfig.CSHARP, ssaconfig.TS, false, true},
+		{ssaconfig.GO, "go", false, false},
+		{ssaconfig.CPP, ssaconfig.General, false, false},
+		{ssaconfig.GO, "dockerfile", false, true},
+		{ssaconfig.GO, "", false, false},
+		{"", ssaconfig.TS, false, false},
+		{ssaconfig.GO, ssaconfig.TS, true, false},
+	} {
+		t.Run(string(tc.requested)+"/"+string(tc.rule), func(t *testing.T) {
+			rule := &schema.SyntaxFlowRule{Mode: schema.SFR_MODE_SOURCE, Language: tc.rule}
+			reason, skip := deterministicRuleSkip(tc.ignore, tc.requested, rule, target)
+			require.Equal(t, tc.skip, skip)
+			if skip {
+				require.Equal(t, "skipped: language mismatch", reason)
+			}
+		})
+	}
+
+	cfg, err := NewConfig(ssaconfig.WithProjectRawLanguage("go"), ssaconfig.WithSyntaxFlowMemory(true))
+	require.NoError(t, err)
+	nested, err := NewConfig(inspectLiveSourceOptions(cfg, func(ProductStage, float64, *RuleProcessInfoList) {})...)
+	require.NoError(t, err)
+	require.Equal(t, ssaconfig.GO, nested.GetLanguage())
+	require.True(t, nested.GetSyntaxFlowMemory())
 }
 
 func TestRuleFilterModesInfersFromTargets(t *testing.T) {

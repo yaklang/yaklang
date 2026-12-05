@@ -110,7 +110,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 			// Mode and language mismatches are known before the rule starts. Count
 			// them in the same task index, but do not spend a worker or a task-row
 			// write on each one. The scan's terminal SaveTask persists the totals.
-			if reason, skip := deterministicRuleSkip(m.ignoreLanguage(), rule, target); skip {
+			if reason, skip := m.deterministicRuleSkip(rule, target); skip {
 				m.skipRule(queryTargetName(target), rule.RuleName, reason)
 				continue
 			}
@@ -188,22 +188,32 @@ func ruleMatchesQueryTarget(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	}
 }
 
-func (m *scanManager) ignoreLanguage() bool {
-	return m != nil && m.Config != nil && m.Config.GetScanIgnoreLanguage()
+func (m *scanManager) deterministicRuleSkip(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
+	var sourceLanguage ssaconfig.Language
+	if !m.Config.allLanguages {
+		sourceLanguage = m.Config.GetLanguage()
+	}
+	return deterministicRuleSkip(m.Config.GetScanIgnoreLanguage(), sourceLanguage, rule, target)
 }
 
 // deterministicRuleSkip reports mismatches that do not depend on other rules
 // having already run. Struct-already-ran stays in Query so a rule can observe
 // work finished by an earlier worker.
-func deterministicRuleSkip(ignoreLanguage bool, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
+func deterministicRuleSkip(ignoreLanguage bool, sourceLanguage ssaconfig.Language, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
 	if rule == nil || target == nil {
 		return "", false
 	}
 	if !ruleMatchesQueryTarget(rule, target) {
 		return "skipped: target-mode mismatch", true
 	}
-	if !ignoreLanguage && !rule.IsSourceMode() && rule.Language != ssaconfig.General &&
-		!ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), target.GetLanguage()) {
+	language := target.GetLanguage()
+	if rule.IsSourceMode() {
+		language = sourceLanguage
+		if language == "" || rule.Language == "" {
+			return "", false
+		}
+	}
+	if !ignoreLanguage && rule.Language != ssaconfig.General && !ssaconfig.SameLanguage(rule.Language, language) {
 		return "skipped: language mismatch", true
 	}
 	return "", false
@@ -211,7 +221,7 @@ func deterministicRuleSkip(ignoreLanguage bool, rule *schema.SyntaxFlowRule, tar
 
 func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance, queryOptions ...ssaapi.QueryOption) {
 	targetName := queryTargetName(target)
-	if reason, skip := deterministicRuleSkip(m.ignoreLanguage(), rule, target); skip {
+	if reason, skip := m.deterministicRuleSkip(rule, target); skip {
 		m.skipRule(targetName, rule.RuleName, reason)
 		return
 	}
@@ -343,7 +353,7 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				rule.RuleName, targetName, bailReason)
 			m.processMonitor.UpdateRuleStatus(targetName, rule.RuleName, 1,
 				fmt.Sprintf("partial result: per-rule budget (%s)", bailReason))
-			m.errorCallback("program %s exc rule %s hit per-rule budget (%s), bailed",
+			m.callback.Error(m.taskID, m.getStatus(), "program %s exc rule %s hit per-rule budget (%s), bailed",
 				targetName, rule.RuleName, bailReason)
 		} else if err == nil {
 			m.StatusTask(res)

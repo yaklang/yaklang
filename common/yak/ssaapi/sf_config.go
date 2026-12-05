@@ -391,6 +391,9 @@ func (r *sfCheck) check(
 		}
 		res, err := it.check(path, opt...)
 		if err != nil {
+			if ctx := r.config.GetContext(); ctx != nil && ctx.Err() != nil {
+				return
+			}
 			log.Errorf("check path value %v fail: %v", path.String(), err)
 			continue
 		}

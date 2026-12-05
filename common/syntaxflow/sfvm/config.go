@@ -67,6 +67,22 @@ type RuleWorkBudget struct {
 	limit    int64
 	cancel   context.CancelFunc
 	exceeded int32 // set to 1 the first time visited > limit
+	seen     sync.Map
+}
+
+// EnterDistinctWork charges a comparable work identity once across the rule's
+// descents. Callers use distinct key types for distinct kinds of work.
+func (b *RuleWorkBudget) EnterDistinctWork(key any) bool {
+	if b.Limit() <= 0 {
+		return false
+	}
+	if b.Exceeded() {
+		return true
+	}
+	if _, seen := b.seen.LoadOrStore(key, struct{}{}); seen {
+		return b.Exceeded()
+	}
+	return b.EnterWork()
 }
 
 // NewRuleWorkBudget builds a per-rule work budget. limit <= 0 means no budget

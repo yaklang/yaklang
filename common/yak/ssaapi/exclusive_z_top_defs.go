@@ -42,14 +42,13 @@ func (i *Value) GetTopDefs(opt ...OperationOption) (ret Values) {
 	if actx.HasUntilNode() {
 		ret = actx.untilMatch
 	}
+	ret = MergeValues(ret)
 	if ret.Count() > dataflowValueLimit {
 		log.Warnf("Value TopDef too many: %d: %s", ret.Count(), i.StringForDataflowWarn())
 		if report := actx.widenReport(); report != "" {
 			log.Warnf("Value TopDef widening: %s", report)
 		}
-		return nil
 	}
-	ret = MergeValues(ret)
 	return
 }
 
@@ -417,6 +416,13 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		fun, isFunc := ssa.ToFunction(calleeInst)
 		if !isFunc && calleeInst.GetReference() != nil {
 			fun, isFunc = ssa.ToFunction(calleeInst.GetReference())
+		}
+		if !isFunc {
+			if entry := actx.getLastCauseCall(TopDefAnalysis); entry != nil {
+				if caller, ok := ssa.ToCall(entry.getValue()); ok {
+					fun, isFunc = ssa.ToFunction(actx.boundCallable(calleeInst, caller))
+				}
+			}
 		}
 		// For FreeValue Parameter, check GetDefault() which may contain the actual function
 		// This handles cases like mutual recursion where the method is a captured variable

@@ -384,7 +384,9 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.BinaryOperatorNotSupport(ret.GetText()))
 			return y.EmitUndefined(raw.GetText())
 		}
-		return y.EmitBinOp(opcode, op1, op2)
+		return y.EmitBinOpWithConstantFold(opcode, op1, op2, func(left, right *ssa.ConstInst, op ssa.BinaryOpcode) *ssa.ConstInst {
+			return foldJavaShift(left, right, op, rtNum == 3)
+		})
 	case *javaparser.RelationalExpressionContext:
 		// 处理关系运算表达式，如大于、小于等
 		op1 := y.VisitExpression(ret.Expression(0))
@@ -414,15 +416,8 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 			typ = y.VisitPattern(ret.Pattern(), value)
 		}
 		t := value.GetType()
-		if typ == nil || t == nil {
-			return y.EmitConstInst(true)
-		} else {
-			if ssa.TypeCompare(t, typ) {
-				return y.EmitConstInst(true)
-			} else {
-				return y.EmitConstInst(false)
-			}
-		}
+		// The declared type cannot prove the runtime class or nullness.
+		return y.EmitConstInstPlaceholder(typ == nil || t == nil || ssa.TypeCompare(t, typ))
 	case *javaparser.EqualityExpressionContext:
 		// 处理等于和不等于表达式
 		op1 := y.VisitExpression(ret.Expression(0))
@@ -471,68 +466,25 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		}
 		return y.EmitBinOp(opcode, op1, op2)
 	case *javaparser.LogicANDExpressionContext:
-		// 处理逻辑与表达式
-		op1 := y.VisitExpression(ret.Expression(0))
-		op2 := y.VisitExpression(ret.Expression(1))
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return op1
-			},
-			func() ssa.Value {
-				return op2
-			},
-			func() ssa.Value {
-				return op1
-			},
-			ssa.AndExpressionVariable,
-		)
+		return y.BuildShortCircuit(func() ssa.Value { return y.VisitExpression(ret.Expression(0)) },
+			func() ssa.Value { return y.VisitExpression(ret.Expression(1)) }, true)
 	case *javaparser.LogicORExpressionContext:
-		// 处理逻辑或表达式
-		op1 := y.VisitExpression(ret.Expression(0))
-		op2 := y.VisitExpression(ret.Expression(1))
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return op1
-			},
-			func() ssa.Value {
-				return op1
-			},
-			func() ssa.Value {
-				return op2
-			},
-			ssa.OrExpressionVariable,
-		)
+		return y.BuildShortCircuit(func() ssa.Value { return y.VisitExpression(ret.Expression(0)) },
+			func() ssa.Value { return y.VisitExpression(ret.Expression(1)) }, false)
 	case *javaparser.TernaryExpressionContext:
-		// 处理三元运算符表达式
-		var conditionValue, trueValue, falseValue ssa.Value
-		value := handlerJumpExpression(
-			func(id string) ssa.Value {
-				conditionValue = y.VisitExpression(ret.Expression(0))
-				return conditionValue
-			},
-			func() ssa.Value {
-				trueValue = y.VisitExpression(ret.Expression(1))
-				return trueValue
-			},
-			func() ssa.Value {
-				falseValue = y.VisitExpression(ret.Expression(2))
-				return falseValue
-			},
+		condition := y.VisitExpression(ret.Expression(0))
+		if constant, known := ssa.ConstantBoolean(condition); known {
+			if constant {
+				return y.VisitExpression(ret.Expression(1))
+			}
+			return y.VisitExpression(ret.Expression(2))
+		}
+		return handlerJumpExpression(
+			func(string) ssa.Value { return condition },
+			func() ssa.Value { return y.VisitExpression(ret.Expression(1)) },
+			func() ssa.Value { return y.VisitExpression(ret.Expression(2)) },
 			ssa.TernaryExpressionVariable,
 		)
-		if condValue, ok := ssa.ToConstInst(conditionValue); ok {
-			cond, ok := condValue.GetRawValue().(bool)
-			if !ok {
-				return value
-			}
-			if cond {
-				return trueValue
-			} else {
-				return falseValue
-			}
-		} else {
-			return value
-		}
 	case *javaparser.AssignmentExpression1Context:
 		// 处理赋值表达式，包括所有赋值运算符
 		var variable *ssa.Variable
@@ -765,10 +717,26 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 		}
 
 		if argument := i.Arguments(); argument != nil {
+			if methodName == "charAt" && len(args) == 1 {
+				if char, ok := constantCharAt(object, args[0]); ok {
+					return y.EmitConstInst(char)
+				}
+			}
 			if utils.IsNil(methodCall) {
 				methodCall = y.EmitUndefined(methodName)
 			}
-			c := y.EmitCall(y.NewCall(methodCall, args))
+			var c *ssa.Call
+			if collection := y.localCollection(object); collection != nil {
+				if result, handled := y.applyCollectionCall(collection, methodName, args); handled {
+					c = y.FunctionBuilder.EmitCall(y.NewCall(methodCall, args))
+					if result != nil {
+						return result
+					}
+				}
+			}
+			if c == nil {
+				c = y.EmitCall(y.NewCall(methodCall, args))
+			}
 			if c != nil && methodCall != nil {
 				if methodTyp := methodCall.GetType(); methodTyp != nil {
 					cTyp := y.MergeFullTypeNameForType(methodTyp.GetFullTypeNames(), c.GetType())
@@ -1440,6 +1408,7 @@ func (y *singleFileBuilder) VisitIfStmt(raw javaparser.IIfstmtContext) interface
 	defer recoverRange()
 
 	builder := y.CreateIfBuilder()
+	builder.PruneConstantBranches = true
 
 	var build func(raw javaparser.IIfstmtContext) func()
 	build = func(raw javaparser.IIfstmtContext) func() {
@@ -1886,7 +1855,12 @@ func (y *singleFileBuilder) VisitCreator(raw javaparser.ICreatorContext) (obj ss
 		args := []ssa.Value{obj}
 		arguments := y.VisitClassCreatorRest(ret, class.Name)
 		args = append(args, arguments...)
-		return nil, y.callJavaConstructorWithOverload(class, args, true)
+		y.clearLocalCollections()
+		call := y.callJavaConstructorWithOverload(class, args, true)
+		if len(arguments) == 0 && ret.(*javaparser.ClassCreatorRestContext).ClassBody() == nil && i.CreatedName() != nil {
+			y.trackLocalCollection(call, i.CreatedName().GetText())
+		}
+		return nil, call
 	}
 	//array init
 	if ret := i.ArrayCreatorRest(); ret != nil {
@@ -2416,14 +2390,20 @@ func (y *singleFileBuilder) VisitSwitchStatement(raw javaparser.ISwitchStatement
 		return
 	}
 
+	parExpr := i.ParExpression().(*javaparser.ParExpressionContext)
 	SwitchBuilder := y.BuildSwitch()
 	SwitchBuilder.AutoBreak = false
-	var cond ssa.Value
-	parExpr := i.ParExpression().(*javaparser.ParExpressionContext)
+	var caseExpressions []javaparser.IExpressionListContext
+	pruneCases := false
 	if expr := parExpr.Expression(); expr != nil {
 		SwitchBuilder.BuildCondition(func() ssa.Value {
-			cond = y.VisitExpression(expr)
-			return cond
+			condition := y.VisitExpression(expr)
+			if pruneCases {
+				if selected, known := y.constantSwitchCase(condition, caseExpressions); known {
+					SwitchBuilder.SetKnownCase(selected)
+				}
+			}
+			return condition
 		})
 	} else {
 		recoverRange := y.SetRangeFromTerminalNode(i.SWITCH())
@@ -2483,18 +2463,26 @@ func (y *singleFileBuilder) VisitSwitchStatement(raw javaparser.ISwitchStatement
 	caseLen := 0
 	caseValueMap := make(map[int]func() ssa.Values)
 	caseStatementMap := make(map[int]func())
-	for _, s := range i.AllSwitchBlockStatementGroup() {
+	groups := i.AllSwitchBlockStatementGroup()
+	for index, s := range groups {
 		labelType, labelValues, visitStatement := y.VisitSwitchBlockStatementGroup(s)
 		if labelType == CASE {
+			label := s.(*javaparser.SwitchBlockStatementGroupContext).SwitchLabel().(*javaparser.SwitchLabelContext)
+			caseExpressions = append(caseExpressions, label.ExpressionList())
 			caseValueMap[caseLen] = labelValues
 			caseStatementMap[caseLen] = visitStatement
 			caseLen++
 		}
 		if labelType == DEFAULT {
 			defaultStatement = visitStatement
+			if index != len(groups)-1 {
+				// The regular builder places the default arm at the end.
+				caseExpressions = append(caseExpressions, nil)
+			}
 		}
 	}
-	SwitchBuilder.BuildCaseSize(caseLen + 1)
+	SwitchBuilder.BuildCaseSize(caseLen)
+	pruneCases = len(caseExpressions) == caseLen
 	SwitchBuilder.SetCase(func(i int) []ssa.Value {
 		if v, ok := caseValueMap[i]; ok {
 			values := v()

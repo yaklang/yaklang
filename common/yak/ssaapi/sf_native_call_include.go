@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -54,6 +55,8 @@ var includeCache = utils.NewTTLCache[Values]()
 // includeCache: the first cache miss computes once, concurrent misses share
 // the result, and later callers are served from the cache.
 var includeFlight = utils.NewSingleFlightCache[string, Values](includeCache)
+
+var errIncludeOwnerCanceled = errors.New("syntaxflow include owner canceled")
 
 type taskLocalSyntaxFlowRuleLibrariesKey struct{}
 
@@ -149,11 +152,23 @@ func includeFlightValues(
 	ruleName string,
 	compute func() (Values, error),
 ) (Values, error) {
-	values, err := includeFlight.Do(ctx, flightKey, compute)
-	if err != nil && ctx.Err() != nil {
-		return nil, utils.Errorf("include %q waiting canceled: %w", ruleName, ctx.Err())
+	for {
+		values, err := includeFlight.Do(ctx, flightKey, func() (Values, error) {
+			values, err := compute()
+			if err != nil && ctx.Err() != nil {
+				return nil, fmt.Errorf("%w: %w", errIncludeOwnerCanceled, context.Cause(ctx))
+			}
+			return values, err
+		})
+		if err != nil && ctx.Err() != nil {
+			return nil, utils.Errorf("include %q waiting canceled: %w", ruleName, context.Cause(ctx))
+		}
+		if !errors.Is(err, errIncludeOwnerCanceled) {
+			return values, err
+		}
+		// A sibling rule ran out of budget while computing the shared include.
+		// Retry with an active owner so this rule can finish on its own budget.
 	}
-	return values, err
 }
 
 func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (success bool, value sfvm.Values, err error) {
@@ -204,8 +219,23 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	budget := config.GetWorkBudget()
+	sharedProgramInclude := cacheable && len(inputs) == 0 && budget.Limit() > 0
+	if sharedProgramInclude {
+		flightKey = fmt.Sprintf("%s:work-limit=%d", flightKey, budget.Limit())
+	}
 
 	compute := func() (Values, error) {
+		includeCtx, includeBudget := ctx, budget
+		if sharedProgramInclude {
+			// This program-wide result can serve many rules. Its work and
+			// cancellation belong to the library computation, independent of
+			// whichever caller happened to start it first.
+			child, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			includeCtx = child
+			includeBudget = sfvm.NewRuleWorkBudget(budget.Limit(), func() { cancel(sfvm.ErrRuleWorkLimitExceeded) })
+		}
 		var queryValue sfvm.Values
 		if len(inputs) == 0 {
 			queryValue = sfvm.ValuesOf(parent)
@@ -214,8 +244,8 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		}
 		opts := []QueryOption{
 			QueryWithSFConfig(config),
-			QueryWithContext(ctx),
-			QueryWithWorkBudget(config.GetWorkBudget()),
+			QueryWithContext(includeCtx),
+			QueryWithWorkBudget(includeBudget),
 			QueryWithInitInputValues(queryValue),
 			QueryWithRule(rule),
 		}

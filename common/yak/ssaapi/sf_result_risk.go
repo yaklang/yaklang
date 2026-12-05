@@ -332,8 +332,7 @@ func (r *SyntaxFlowResult) auditSaver(value *Value, variable string, index int, 
 	// of millions of AuditNodes and then drop every row. Database-backed
 	// results still take the full path.
 	saveKind := r.GetResultSaveKind()
-	if saveKind == ssaconfig.SFResultSaveMemory ||
-		(saveKind == ssaconfig.SFResultSaveDatabase && r.IsNoSaveRisk()) {
+	if saveKind != ssaconfig.SFResultSaveDatabase || r.IsNoSaveRisk() {
 		return nil
 	}
 	nodes, edges, sources, err := captureAuditGraph(context.Background(), value,
