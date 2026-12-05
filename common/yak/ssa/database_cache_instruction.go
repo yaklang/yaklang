@@ -3,6 +3,7 @@ package ssa
 import (
 	"crypto/sha256"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -400,7 +401,8 @@ func (s *instructionStore) Track(ids []int64) {
 }
 
 func (s *instructionStore) TrackFunctionFinish(function *Function) {
-	if s == nil || s.mode != ProgramCacheDBWrite || (s.writer == nil && s.residentCache == nil) {
+	if s == nil || s.mode != ProgramCacheDBWrite ||
+		(s.residentCache == nil && (s.writer == nil || s.writer.IsSaveDisabled())) {
 		return
 	}
 	ids := collectFinishedFunctionInstructionIDs(function)
@@ -507,6 +509,10 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	for _, id := range persistedResident {
 		s.writer.DeleteIfSettled(id)
 	}
+	// Consecutive IDs usually belong to the same file and refer to one
+	// another. Keep them in the same SQLite transactions and let the
+	// database insert into its identity index in key order.
+	slices.Sort(ids)
 	// Reserve every selected ID before enqueueing it. Unlike MarkDirty's
 	// persistLimit path, MarkDirtyAsync must not reject the overflow and
 	// silently leave ordinary instructions resident until final Close.
@@ -764,6 +770,7 @@ func (s *instructionStore) flushAllUnpersisted() {
 	if len(ids) == 0 {
 		return
 	}
+	slices.Sort(ids)
 	for _, id := range ids {
 		s.reserveID(id)
 	}
@@ -1329,6 +1336,7 @@ func (s *instructionStore) marshalIrCodeWithReason(inst Instruction, reason util
 	if marshalInstruction(inst, ret, reason) {
 		return ret, nil
 	}
+	releaseIrCode(ret)
 
 	if reason == utils.EvictionReasonDeleted {
 		if s.acknowledgeCloseFlushIfPersisted(inst) {

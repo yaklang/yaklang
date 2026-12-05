@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -78,6 +79,13 @@ func (task compileBatchCleanup) run() error {
 		// Otherwise the block leaves the resident map while Parameter.block
 		// still owns the scope, and the version maps stay until the process ends.
 		task.program.DetachFinishedFunctionBodyScopes()
+		// Large packages retain the full IR until the structural scan has
+		// finished. Reclaim the parse tree, scopes, and query temporaries
+		// before they can share the working set with the SQLite write buffers.
+		if task.program.Cache.HaveDatabaseBackend() && !task.incremental &&
+			task.program.Cache.CountInstruction() >= 4*defaultFlushCompileUnitThreshold {
+			debug.FreeOSMemory()
+		}
 		if !task.incremental {
 			task.program.Cache.FlushCompileUnit(strings.Join(task.unitKeys, ","))
 		}

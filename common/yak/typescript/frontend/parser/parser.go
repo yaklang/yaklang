@@ -91,6 +91,9 @@ func getParser() *Parser {
 }
 
 func putParser(p *Parser) {
+	if p.scanner != nil {
+		p.scanner.Reset()
+	}
 	*p = Parser{scanner: p.scanner}
 	parserPool.Put(p)
 }

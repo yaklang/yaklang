@@ -8,6 +8,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast"
 	"github.com/yaklang/yaklang/common/yak/typescript/frontend/core"
@@ -173,7 +174,7 @@ func (b *builder) VisitStatement(node *ast.Node) interface{} {
 	if b.IsBlockFinish() {
 		return nil
 	}
-	b.AppendBlockRange()
+	b.extendBlockRange()
 
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
@@ -235,6 +236,29 @@ func (b *builder) VisitStatement(node *ast.Node) interface{} {
 		b.NewError(ssa.Error, TAG, UnhandledStatement())
 	}
 	return nil
+}
+
+func (b *builder) extendBlockRange() {
+	current := b.CurrentRange
+	if current == nil {
+		return
+	}
+	block := b.CurrentBlock
+	previous := block.GetRange()
+	if previous == nil {
+		block.SetRange(current)
+		return
+	}
+	editor := previous.GetEditor()
+	if editor == nil || editor != current.GetEditor() {
+		return
+	}
+	start := min(previous.GetStartOffset(), current.GetStartOffset())
+	end := max(previous.GetEndOffset(), current.GetEndOffset())
+	if start != previous.GetStartOffset() || end != previous.GetEndOffset() {
+		// Construct the span from offsets and leave source text lazy.
+		block.SetRange(memedit.NewRangeFromOffsets(editor, start, end))
+	}
 }
 
 func (b *builder) VisitVariableStatement(node *ast.VariableStatement) interface{} {
@@ -3714,17 +3738,16 @@ func (b *builder) MergeTypeWithAnnotation(inferredType, explicitType ssa.Type) s
 
 	// 如果两个类型相同，直接返回
 	if inferredType.GetTypeKind() == explicitType.GetTypeKind() {
-		// 合并完整类型名
-		mergedType := ssa.NewBasicType(explicitType.GetTypeKind(), explicitType.String())
-		mergedType.SetFullTypeNames(explicitType.GetFullTypeNames())
-
-		// 添加推断类型的类型名（如果不同）
-		for _, name := range inferredType.GetFullTypeNames() {
-			if !contains(mergedType.GetFullTypeNames(), name) {
-				mergedType.AddFullTypeName(name)
-			}
+		// A composite type's Go representation carries its fields and
+		// methods. Keep it intact when applying the annotation.
+		mergedType := explicitType
+		if _, ok := explicitType.(*ssa.BasicType); ok {
+			mergedType = ssa.NewBasicType(explicitType.GetTypeKind(), explicitType.String())
+			mergedType.SetFullTypeNames(explicitType.GetFullTypeNames())
 		}
-
+		for _, name := range inferredType.GetFullTypeNames() {
+			mergedType.AddFullTypeName(name)
+		}
 		return mergedType
 	}
 
@@ -3732,16 +3755,6 @@ func (b *builder) MergeTypeWithAnnotation(inferredType, explicitType ssa.Type) s
 	b.NewError(ssa.Warn, TAG, "Type mismatch: inferred type %s vs explicit type %s",
 		inferredType.String(), explicitType.String())
 	return explicitType
-}
-
-// contains 检查字符串切片是否包含指定字符串
-func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
 }
 
 // VisitYieldExpression 访问yield表达式

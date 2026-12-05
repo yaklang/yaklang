@@ -35244,7 +35244,7 @@ func (p *CSharpParser) Block() (localctx IBlockContext) {
 	p.SetState(2290)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext()) == 1 {
+	if p.predictBlockStatements() == 1 {
 		{
 			p.SetState(2289)
 			p.Statement_list()
@@ -35402,7 +35402,7 @@ func (p *CSharpParser) Statement_list() (localctx IStatement_listContext) {
 
 		p.SetState(2298)
 		p.GetErrorHandler().Sync(p)
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 194, p.GetParserRuleContext())
+		_alt = p.predictStatementListContinuation()
 		if p.HasError() {
 			goto errorExit
 		}

@@ -29,6 +29,46 @@ const (
 
 var ssaCompileGCMu sync.Mutex
 
+var largeUnitMemoryLimits struct {
+	sync.Mutex
+	baseline int64
+	users    int
+}
+
+// constrainLargeCompileUnit applies a scoped Go heap budget to DB compiles
+// whose largest package exceeds the file limit of the batch planner.
+func (c *Config) constrainLargeCompileUnit(batches []compileUnitExecutionBatch) func() {
+	if c.GetCompileMemory() || compileMemoryLimitBlockedByEnv() ||
+		(c.SSACompile != nil && c.SSACompile.MemoryLimit > 0) {
+		return nil
+	}
+	for _, batch := range batches {
+		if batch.files <= defaultCompileUnitBatchMaxFiles {
+			continue
+		}
+		const budget = int64(3328 << 20)
+		largeUnitMemoryLimits.Lock()
+		if largeUnitMemoryLimits.users == 0 {
+			current := debug.SetMemoryLimit(-1)
+			largeUnitMemoryLimits.baseline = current
+			if current > budget {
+				debug.SetMemoryLimit(budget)
+			}
+		}
+		largeUnitMemoryLimits.users++
+		largeUnitMemoryLimits.Unlock()
+		return func() {
+			largeUnitMemoryLimits.Lock()
+			defer largeUnitMemoryLimits.Unlock()
+			largeUnitMemoryLimits.users--
+			if largeUnitMemoryLimits.users == 0 {
+				debug.SetMemoryLimit(largeUnitMemoryLimits.baseline)
+			}
+		}
+	}
+	return nil
+}
+
 // Automatic large-project tuning must not replace an explicit environment or
 // adaptive compile policy. In particular adaptive GC installs its limit before
 // GetFileHandler runs; replacing it with 80% of host RAM defeats that policy.
