@@ -68,19 +68,24 @@ func (b *astbuilder) projectionBase(base ssa.Value) ssa.Value {
 	if utils.IsNil(base) {
 		return base
 	}
-	prog := base.GetProgram()
-	if prog == nil {
-		return base
-	}
-	for _, op := range prog.MemFacts().OpsBySite(base.GetId()) {
-		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpLoad || op.TargetID <= 0 {
-			continue
-		}
-		if address, ok := base.GetValueById(op.TargetID); ok && address != nil {
-			return address
-		}
+	if addr := b.loadAddress[base.GetId()]; addr != nil {
+		return addr
 	}
 	return base
+}
+
+func (b *astbuilder) recordMemoryRead(site, addr ssa.Value, typ ssa.Type) {
+	if utils.IsNil(site) || utils.IsNil(addr) || site.GetId() <= 0 || addr.GetId() <= 0 {
+		return
+	}
+	ssa.RecordMemoryRead(site, addr, typ, false, b.EmitConstInst(int64(0)))
+	if b.loadAddress == nil {
+		b.loadAddress = make(map[int64]ssa.Value)
+	}
+	// A reused site still records every load; projections use the first one.
+	if id := site.GetId(); b.loadAddress[id] == nil {
+		b.loadAddress[id] = addr
+	}
 }
 
 // fieldAddress creates the value that carries the projection coordinates. It
@@ -114,14 +119,14 @@ func (b *astbuilder) readLvalue(addr ssa.Value, left *ssa.Variable) ssa.Value {
 			def = obj.initial
 		}
 		if def != nil {
-			ssa.RecordMemoryRead(def, addr, def.GetType(), false, b.EmitConstInst(int64(0)))
+			b.recordMemoryRead(def, addr, def.GetType())
 		}
 		return def
 	}
 	if obj, key := left.GetMemberCall(); obj != nil && key != nil {
 		value := b.ReadMemberCallValue(obj, key)
 		if value != nil {
-			ssa.RecordMemoryRead(value, addr, value.GetType(), false, b.EmitConstInst(int64(0)))
+			b.recordMemoryRead(value, addr, value.GetType())
 		}
 		return value
 	}
@@ -234,7 +239,7 @@ func (b *astbuilder) snapshotMembers(dst, src ssa.Value, typ *ssa.ObjectType) {
 			child := b.EmitUndefined("")
 			if child != nil {
 				child.SetType(sub)
-				ssa.RecordMemoryRead(child, addr, sub, false, b.EmitConstInst(int64(0)))
+				b.recordMemoryRead(child, addr, sub)
 				// Bind the new child's owner and field in the caller scope.
 				// Nested parameter writeback must target this copy, not src.
 				b.AssignVariable(b.CreateMemberCallVariable(dst, pair.Key), child)
