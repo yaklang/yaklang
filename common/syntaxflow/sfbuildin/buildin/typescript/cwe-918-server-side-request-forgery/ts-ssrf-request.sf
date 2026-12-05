@@ -157,6 +157,21 @@ http.get(*<slice(index=0)> as $arg)
 https.get(*<slice(index=0)> as $arg)
 axios.get(*<slice(index=0)> as $arg)
 axios(*<slice(index=0)> as $arg)
+// Request options may hold the authority separately from the path or body.
+http.request(*<slice(index=0)> as $nodeTarget)
+https.request(*<slice(index=0)> as $nodeTarget)
+http.get(*<slice(index=0)> as $nodeOptions)
+https.get(*<slice(index=0)> as $nodeOptions)
+$nodeTarget + $nodeOptions as $nodeOptions
+$nodeOptions.hostname as $endpoint
+$nodeOptions.host as $endpoint
+$nodeTarget?{!opcode: make} as $endpoint
+
+axios.request(*<slice(index=0)> as $axiosOptions)
+axios(*<slice(index=0)> as $axiosOptions)
+$axiosOptions.url as $endpoint
+$axiosOptions.baseURL as $endpoint
+
 fetch(*<slice(index=0)> as $fetchURL)
 globalThis.fetch(*<slice(index=0)> as $fetchURL)
 
@@ -168,7 +183,8 @@ CODE,
 
 // A comparison or match on the URL may belong to unrelated logic.
 $fetchURL?{<self> #{until: `* & $params`}->} as $fetchHit;
-$hit + $fetchHit as $hit;
+$endpoint?{!opcode: const && <self> #{until: `* & $params`}->} as $endpointHit
+$hit + $fetchHit + $endpointHit as $hit
 
 alert $hit for {
 	level: "high",
@@ -196,4 +212,32 @@ export async function preview(req: { body: { imageUrl?: string } }) {
     return await fetch("https://example.com/default.png", { body: JSON.stringify(req.body) });
 }
 CASE
+)
+
+desc(
+	lang: typescript
+	alert_min: 1
+	"file://outbound-options.ts": <<<POS
+import https from "node:https";
+
+export function preview(req) {
+    return https.request({
+        hostname: req.query.host,
+        path: "/health",
+        method: "GET",
+    });
+}
+POS
+	"safefile://outbound-options.ts": <<<NEG
+import https from "node:https";
+
+export function preview(req) {
+    const path = "/status?region=" + encodeURIComponent(req.query.region);
+    return https.request({
+        hostname: "status.example.com",
+        path,
+        method: "GET",
+    });
+}
+NEG
 )

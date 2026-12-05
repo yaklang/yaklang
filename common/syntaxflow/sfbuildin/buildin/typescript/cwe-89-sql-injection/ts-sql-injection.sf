@@ -10,11 +10,10 @@ desc(
 	cwe: "CWE-89"
 	desc: <<<DESC
 ### 漏洞描述
-函数参数经 `+` 或模板字符串拼接进 SQL 文本。攻击者可注入 `' OR '1'='1` 改变查询语义。
+用户输入进入 SQL 文本时可能改变查询结构。
 
 ### 检测方式
-先定位包含 `SELECT ... FROM` 的字符串常量，再沿使用边找到字符串拼接结果，并确认拼接结果可达函数参数。参数化查询不经过字符串拼接，不告警。
-
+检查数据库调用第一个参数中的 SQL 文本及其外部输入来源。绑定值和 Sequelize 的 `replacements` 对象位于后续参数中。
 ### 风险类型
 sql-injection
 DESC
@@ -34,14 +33,12 @@ REFERENCE
 	alert_min: 1
 )
 
-*?{opcode: param} as $src
+./^(query|execute|raw|run|all|prepare)$/(*<slice(index=0)>?{!opcode: const} as $statement)
+<include('js-param')> as $input
 
-*?{have: /(?i)select\s+.+?\s+from/} as $const
-$const<getUsers()>?{opcode: add} as $query
-$query?{<self> #{include: <<<CODE
-* & $src as $__next__
-CODE
-}->} as $hit
+// Filter by SQL text before exploring request data flow for generic method names.
+$statement?{<self> #-> ?{opcode: const && have: /(?i)\b(?:select|insert\s+into|update|delete\s+from|with)\s+/}} as $sql
+$sql?{<self> #{until: `* & $input`}->} as $hit
 
 alert $hit for {
 	level: "high",
@@ -54,13 +51,19 @@ desc(
 	lang: ts
 	alert_high: 1
 	'file://unsafe_sql.ts': <<<UNSAFE
-export function users(db: any, name: string): unknown {
-  return db.query("SELECT id, name FROM users WHERE name = '" + name + "'");
+import { Sequelize } from "sequelize";
+
+export function users(db: Sequelize, req: { query: { name: string } }): unknown {
+  return db.query("SELECT id FROM users WHERE name = " + req.query.name);
 }
 UNSAFE
 	'safefile://safe_sql.ts': <<<SAFE
-export function users(db: any, name: string): unknown {
-  return db.query("SELECT id, name FROM users WHERE name = ?", [name]);
+import { Sequelize } from "sequelize";
+
+export function users(db: Sequelize, req: { query: { name: string } }): unknown {
+  return db.query("SELECT id FROM users WHERE name = :name", {
+    replacements: { name: req.query.name },
+  });
 }
 SAFE
 )

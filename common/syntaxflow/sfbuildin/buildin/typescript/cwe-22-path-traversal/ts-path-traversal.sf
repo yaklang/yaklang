@@ -10,11 +10,10 @@ desc(
 	cwe: "CWE-22"
 	desc: <<<DESC
 ### 漏洞描述
-函数参数进入 `readFileSync` 等文件读取 API 的路径，且未经过规范化与根目录限制。攻击者可用 `../` 读取任意文件。
+把请求数据用作文件路径可能使读取越过允许的目录。
 
 ### 检测方式
-跟踪函数参数到文件读取 API 的第一个参数。路径经过 `resolve`、`realpath`、`abspath` 处理时跳过。
-
+回溯文件读取 API 的第一个实参，查找请求输入。识别 basename 提取和带目录分隔符的前缀校验。
 ### 风险类型
 path-traversal
 DESC
@@ -24,7 +23,7 @@ DESC
 
 ```ts
 const root = path.resolve("/var/data");
-const target = path.resolve(root, name);
+const target = path.resolve(root, req.query.name);
 if (target !== root && !target.startsWith(root + path.sep)) throw new Error("denied");
 ```
 SOLUTION
@@ -34,17 +33,23 @@ REFERENCE
 	alert_min: 1
 )
 
-*?{opcode: param} as $src
+readFileSync(*<slice(index=0)>?{!opcode: const} as $path)
+readFile(*<slice(index=0)>?{!opcode: const} as $path)
+fs.readFileSync(*<slice(index=0)>?{!opcode: const} as $path)
+fs.readFile(*<slice(index=0)>?{!opcode: const} as $path)
+fs.promises.readFile(*<slice(index=0)>?{!opcode: const} as $path)
 
-readFileSync(* as $arg)
-readFile(* as $arg)
-$arg?{<self> #{include: <<<CODE
-* & $src as $__next__
-CODE
-}->}?{!(<self> #{include: <<<CODE
-*?{opcode: call && (<self><getCallee>?{have: /(?i)(resolve|realpath|abspath)/})} as $__next__
-CODE
-}->)} as $hit
+<include('js-param')> as $input
+$path?{<self> #{
+    until: `* & $input`,
+    exclude: `*?{opcode: call && <getCallee><name>?{have: /^(?:path\.)?basename$/}}`,
+}->} as $candidate
+
+// Bind the prefix test to the same path, with an early exit before the file call.
+./^startsWith$/?{<getObject> & $candidate}() as $prefixCheck
+$prefixCheck?{<getActualParams><slice(index=0)> #{until: `*?{have: /(?:path\.sep|^"?[\\\/]"?$)/}`}->}<getCallee><getObject> as $prefixedPath
+$candidate?{<getUsers()>?{opcode: call}<cfgGuards(return)>} & $prefixedPath as $checked
+$candidate - $checked as $hit
 
 alert $hit for {
 	level: "high",
@@ -60,21 +65,26 @@ desc(
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export function read(name: string): string {
-  return readFileSync(path.join("/var/data", name), "utf8");
+export function read(req: { query: { name: string } }): string {
+  return readFileSync(path.resolve("/var/data", req.query.name), "utf8");
 }
 UNSAFE
 	'safefile://safe_path.ts': <<<SAFE
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export function read(name: string): string {
+export function read(req: { query: { name: string } }): string {
   const root = path.resolve("/var/data");
-  const target = path.resolve(root, name);
+  const target = path.resolve(root, req.query.name);
   if (target !== root && !target.startsWith(root + path.sep)) {
     throw new Error("denied");
   }
   return readFileSync(target, "utf8");
+}
+
+export function readText(req: { query: { name: string } }): string {
+  const name = path.basename(req.query.name, ".txt");
+  return readFileSync(path.join("/var/data", name + ".txt"), "utf8");
 }
 SAFE
 )

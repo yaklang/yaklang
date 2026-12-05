@@ -47,7 +47,6 @@ REFERENCE
 示例代码如下：
 ```golang
 import (
-    "net/url"
     "net/http"
     "strings"
     "net"
@@ -101,11 +100,18 @@ func handler(w http.ResponseWriter, r *http.Request) {
 SOLUTION
 )
 
-<include('golang-user-input')> as $input;
-
+<include('golang-user-input')> as $input
 http?{<fullTypeName>?{have: "net/http"}} as $http
-$http.Get() as $call
-$call?{<self><getActualParams><slice(index=0)> #{until: `* & $input`}->} as $mid
+
+$http.Get() as $packageCall
+$http.Head() as $packageCall
+$http.Post() as $packageCall
+$http.PostForm() as $packageCall
+./^(Get|Head|Post|PostForm)$/?{<getObject><fullTypeName>?{have: /net\/http[\/.]Client\b/}}() as $clientCall
+
+// Go includes the receiver before the application-visible arguments.
+$packageCall?{<self><getActualParams><slice(index=0)>?{!opcode: const} #{until: `* & $input`}->} as $mid
+$clientCall?{<self><getActualParams><slice(index=1)>?{!opcode: const} #{until: `* & $input`}->} as $mid
 
 alert $mid for {
 	title: "Golang HTTP SSRF Vulnerability Detected",
@@ -124,7 +130,6 @@ alert $mid for {
 示例代码如下：
 ```golang
 import (
-    "net/url"
     "net/http"
     "strings"
     "net"
@@ -259,4 +264,32 @@ import "net/http"
 
 func fetch() { http.Get("https://example.com") }
 CODE
+)
+
+desc(
+	lang: golang
+	alert_min: 1
+	'file://outbound.go': <<<POS
+package gateway
+
+import "net/http"
+
+func status(client *http.Client, r *http.Request) {
+    _, _ = client.Head(r.FormValue("url"))
+}
+POS
+	'safefile://outbound.go': <<<NEG
+package gateway
+
+import (
+    "net/http"
+)
+
+func status(client *http.Client, r *http.Request) {
+    addresses := map[string]string{"primary": "https://status.example.com/health"}
+    if endpoint, ok := addresses[r.FormValue("region")]; ok {
+        _, _ = client.Head(endpoint)
+    }
+}
+NEG
 )
