@@ -287,7 +287,7 @@ func TestRustBinaryIdentifyDemangleAndLift(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer result.Close()
-	if !strings.Contains(result.Source, "rust_hello::add(") {
+	if !strings.Contains(result.Source, "rust_hello__add(") {
 		t.Fatalf("direct call target was not demangled:\n%s", result.Source)
 	}
 }

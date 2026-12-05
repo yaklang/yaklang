@@ -256,3 +256,53 @@ func programStatus(t *testing.T, path string) int {
 	}
 	return exit.ExitCode()
 }
+
+// TestRecoveredX86StackArguments checks the 32-bit cdecl convention. The
+// callee reads its argument at a positive frame offset, so the recovered
+// signature must carry a parameter and the caller must pass the stack
+// structure the same way.
+func TestRecoveredX86StackArguments(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "pair32.c")
+	code := "struct pair { int a; int b; };\n" +
+		"static int sum(struct pair *p) { return p->a + p->b; }\n" +
+		"int main(void) { struct pair p = {3, 4}; return sum(&p) == 7 ? 0 : 1; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(directory, "pair32")
+	build := exec.Command(gcc, "-m32", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", original, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc -m32 is unavailable: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	for _, want := range []string{"struct recovered_", "p0->field_", "reify_sum((struct recovered_"} {
+		if !strings.Contains(result.Source, want) {
+			t.Errorf("recovered C does not contain %q:\n%s", want, result.Source)
+		}
+	}
+	recoveredSource := filepath.Join(directory, "recovered.c")
+	if err := os.WriteFile(recoveredSource, []byte(result.Source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recovered := filepath.Join(directory, "recovered")
+	compile := exec.Command(clang, "-m32", "-O0", "-fno-pie", "-no-pie", "-o", recovered, recoveredSource)
+	if output, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("build recovered C: %v\n%s", err, output)
+	}
+	if want, got := programStatus(t, original), programStatus(t, recovered); want != got {
+		t.Fatalf("exit status differs: original=%d recovered=%d", want, got)
+	}
+}
