@@ -19,6 +19,10 @@ type Options struct {
 	MinHits int
 	// PointerSize is the target pointer width in bytes.
 	PointerSize int64
+	// Stack enables frame slot and escaped aggregate recovery.
+	Stack bool
+	// Language is the source language hint used for standard layouts.
+	Language string
 	// StackWindow bounds the byte span of a recovered stack aggregate.
 	StackWindow int64
 }
@@ -53,8 +57,22 @@ func WithPointerSize(size int64) Option {
 	}
 }
 
+// WithLanguage sets the source language hint for standard layouts.
+func WithLanguage(language string) Option {
+	return func(options *Options) {
+		options.Language = language
+	}
+}
+
+// WithStack enables or disables frame recovery.
+func WithStack(enabled bool) Option {
+	return func(options *Options) {
+		options.Stack = enabled
+	}
+}
+
 func defaultOptions() Options {
-	return Options{MinFields: 2, MinHits: 1, PointerSize: 8, StackWindow: 256}
+	return Options{MinFields: 2, MinHits: 1, PointerSize: 8, Stack: true, StackWindow: 256}
 }
 
 type fieldEvidence struct {
@@ -65,6 +83,9 @@ type fieldEvidence struct {
 	read    bool
 	write   bool
 	pointer bool
+	// value is the last value stored through this field, used to type frame
+	// slots that hold a pointer to a recovered object.
+	value int64
 }
 
 type arrayEvidence struct {
@@ -86,7 +107,13 @@ type objectEvidence struct {
 // the object whose layout they address.
 type Result struct {
 	Structs []*Struct       `json:"structs"`
+	Stack   []*StackVar     `json:"stack,omitempty"`
 	BaseOf  map[int64]int64 `json:"base_of,omitempty"`
+	// StringValues are pointer values used as C strings.
+	StringValues map[int64]bool `json:"string_values,omitempty"`
+	// LoadResults are values produced by a memory read. A loaded pointer field
+	// points at its own object, not at the aggregate that holds the field.
+	LoadResults map[int64]bool `json:"load_results,omitempty"`
 }
 
 // unionFind groups base values that point at the same object. A parameter and
@@ -127,17 +154,22 @@ func (u *unionFind) union(left, right int64) {
 }
 
 type recovery struct {
-	program   *ssa.Program
-	options   Options
-	ops       []*ssadb.IrMemOp
-	loads     map[int64]*ssadb.IrMemOp
-	slotStore map[slotKey][]*ssadb.IrMemOp
-	objects   map[int64]*objectEvidence
-	bases     map[int64]bool
-	baseOf    map[int64]int64
-	uf        *unionFind
-	paramArgs map[int64][]int64
-	frames    map[int64]bool
+	program        *ssa.Program
+	options        Options
+	ops            []*ssadb.IrMemOp
+	loads          map[int64]*ssadb.IrMemOp
+	slotStore      map[slotKey][]*ssadb.IrMemOp
+	objects        map[int64]*objectEvidence
+	bases          map[int64]bool
+	baseOf         map[int64]int64
+	uf             *unionFind
+	paramArgs      map[int64][]int64
+	frames         map[int64]bool
+	stack          map[stackKey]*objectEvidence
+	escapes        []escapeCall
+	stringValues   map[int64]bool
+	stringAddrs    map[fieldRef]bool
+	functionFields map[fieldRef]bool
 	// siteField maps a load result to the field that produced it, so a value
 	// used as an address marks its source field as a pointer.
 	siteField map[int64]fieldRef
@@ -187,24 +219,41 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		}
 	}
 	r := &recovery{
-		program:       program,
-		options:       settings,
-		loads:         make(map[int64]*ssadb.IrMemOp),
-		slotStore:     make(map[slotKey][]*ssadb.IrMemOp),
-		objects:       make(map[int64]*objectEvidence),
-		bases:         make(map[int64]bool),
-		baseOf:        make(map[int64]int64),
-		uf:            newUnionFind(),
-		paramArgs:     make(map[int64][]int64),
-		frames:        make(map[int64]bool),
-		siteField:     make(map[int64]fieldRef),
-		pointerTarget: make(map[fieldRef]int64),
-		visiting:      make(map[int64]bool),
+		program:        program,
+		options:        settings,
+		loads:          make(map[int64]*ssadb.IrMemOp),
+		slotStore:      make(map[slotKey][]*ssadb.IrMemOp),
+		objects:        make(map[int64]*objectEvidence),
+		bases:          make(map[int64]bool),
+		baseOf:         make(map[int64]int64),
+		uf:             newUnionFind(),
+		paramArgs:      make(map[int64][]int64),
+		frames:         make(map[int64]bool),
+		stack:          make(map[stackKey]*objectEvidence),
+		stringValues:   make(map[int64]bool),
+		stringAddrs:    make(map[fieldRef]bool),
+		functionFields: make(map[fieldRef]bool),
+		siteField:      make(map[int64]fieldRef),
+		pointerTarget:  make(map[fieldRef]int64),
+		visiting:       make(map[int64]bool),
 	}
 	r.index()
 	r.collect()
+	r.collectEscapes()
 	layouts := r.build()
-	return &Result{Structs: layouts, BaseOf: r.baseOf}, nil
+	r.refineFieldTypes(layouts)
+	r.detectFlavors(layouts)
+	loadResults := make(map[int64]bool, len(r.loads))
+	for id := range r.loads {
+		loadResults[id] = true
+	}
+	return &Result{
+		Structs:      layouts,
+		Stack:        r.buildStack(),
+		BaseOf:       r.baseOf,
+		StringValues: r.stringValues,
+		LoadResults:  loadResults,
+	}, nil
 }
 
 // index records the fact rows recovery needs by id.
@@ -303,6 +352,7 @@ func (r *recovery) collect() {
 		}
 	}
 	r.collectCallArrays()
+	r.collectStringUses()
 	r.unify()
 	// A load whose result is used as an address produced a pointer field.
 	for base := range r.bases {
@@ -462,8 +512,7 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 		return
 	}
 	if addr.offset < 0 {
-		// Frame slots hold scalars and saved registers. Their fields are a
-		// separate problem; a negative offset here is not a struct member.
+		r.collectFrameAccess(op, kind, addr)
 		return
 	}
 	width := r.accessWidth(op, kind)
@@ -671,6 +720,9 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
+		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" {
+			r.frames[id] = true
+		}
 		// The argument only tells which object the parameter points at. The
 		// parameter itself has no displacement: a stack argument would make
 		// every member access look frame-relative and get skipped.
@@ -828,8 +880,10 @@ func (r *recovery) build() []*Struct {
 			if !compatibleLayouts(existing, candidate) {
 				continue
 			}
-			if relatedByPointer(existing, candidate) && !identicalLayout(existing, candidate) {
-				continue
+			if relatedByPointer(existing, candidate) {
+				if !identicalLayout(existing, candidate) || !r.samePointerDepths(existing, candidate) {
+					continue
+				}
 			}
 			mergeEvidence(existing, candidate)
 			placed = true
@@ -842,7 +896,11 @@ func (r *recovery) build() []*Struct {
 	result := merged[:0]
 	for _, candidate := range merged {
 		if len(candidate.Fields) < r.options.MinFields {
-			continue
+			// A single pointer field is still a useful type: it names a
+			// pointer array or an opaque handle.
+			if len(candidate.Fields) != 1 || candidate.Fields[0].Kind != KindPointer {
+				continue
+			}
 		}
 		result = append(result, candidate)
 	}
@@ -881,6 +939,62 @@ func relatedByPointer(left, right *Struct) bool {
 		}
 	}
 	return false
+}
+
+// samePointerDepths compares the pointer depth of every field in two layouts.
+// A node with a self pointer keeps one type; an outer handle whose field points
+// at a table of plain char pointers is one level shallower, so it stays apart.
+func (r *recovery) samePointerDepths(left, right *Struct) bool {
+	if len(left.Members) == 0 || len(right.Members) == 0 {
+		return true
+	}
+	rightFields := make(map[int64]Field, len(right.Fields))
+	for _, field := range right.Fields {
+		rightFields[field.Offset] = field
+	}
+	for _, field := range left.Fields {
+		other, ok := rightFields[field.Offset]
+		if !ok || field.Kind != KindPointer || other.Kind != KindPointer {
+			continue
+		}
+		leftDepth := r.oneLevelPointerDepth(left.Members[0], field)
+		rightDepth := r.oneLevelPointerDepth(right.Members[0], other)
+		if leftDepth != 0 && rightDepth != 0 && leftDepth != rightDepth {
+			return false
+		}
+	}
+	return true
+}
+
+// oneLevelPointerDepth is 1 for a pointer to a scalar and 2 for a pointer to an
+// object that itself holds a pointer. The recursion stops after one level, so
+// a chain of nodes all reports the same depth.
+func (r *recovery) oneLevelPointerDepth(object int64, field Field) int {
+	if field.Kind != KindPointer {
+		return 0
+	}
+	ref := fieldRef{base: object, offset: field.Offset}
+	if r.stringAddrs[ref] {
+		// A pointer whose bytes are read as text is one level deep.
+		return 1
+	}
+	target := r.pointerTarget[ref]
+	if target == 0 {
+		// A null or unknown target says nothing about the depth.
+		return 0
+	}
+	evidence := r.objects[target]
+	if evidence == nil || len(evidence.fields) == 0 {
+		return 0
+	}
+	for _, nested := range evidence.fields {
+		if nested.pointer {
+			return 2
+		}
+	}
+	// An object with only scalar fields is the end of the chain, not a
+	// shallower pointer type.
+	return 0
 }
 
 // identicalLayout reports the same fields at the same offsets. A recursive

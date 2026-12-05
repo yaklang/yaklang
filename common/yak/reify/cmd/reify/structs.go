@@ -11,10 +11,11 @@ import (
 )
 
 type structsReport struct {
-	Scope   string                  `json:"scope"`
-	Program string                  `json:"program,omitempty"`
-	Structs []*structrecover.Struct `json:"structs"`
-	CSource string                  `json:"c_source,omitempty"`
+	Scope   string                    `json:"scope"`
+	Program string                    `json:"program,omitempty"`
+	Structs []*structrecover.Struct   `json:"structs"`
+	Stack   []*structrecover.StackVar `json:"stack,omitempty"`
+	CSource string                    `json:"c_source,omitempty"`
 }
 
 func (e *commandEnv) structs(c *cli.Context) error {
@@ -37,14 +38,25 @@ func (e *commandEnv) structs(c *cli.Context) error {
 	if result.Program == nil {
 		return cli.NewExitError("structs: lift produced no SSA program", 1)
 	}
-	structs, err := structrecover.Recover(result.Program, structrecover.WithMinFields(c.Int("min-fields")))
+	language := ""
+	if result.Artifact != nil && result.Artifact.Language != nil {
+		language = string(result.Artifact.Language.Language)
+		if language == "go" {
+			language = "golang"
+		}
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program,
+		structrecover.WithMinFields(c.Int("min-fields")),
+		structrecover.WithLanguage(language),
+	)
 	if err != nil {
 		return err
 	}
+	structs := recovered.Structs
 	if err := (structrecover.HeuristicNamer{}).Name(e.ctx, structs); err != nil {
 		return err
 	}
-	report := structsReport{Scope: "structs", Program: result.ProgramName, Structs: structs}
+	report := structsReport{Scope: "structs", Program: result.ProgramName, Structs: structs, Stack: recovered.Stack}
 	if c.Bool("json") {
 		report.CSource = structrecover.RenderC(structs)
 		return writeJSON(e.stdout, report)

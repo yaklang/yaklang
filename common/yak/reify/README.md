@@ -182,14 +182,21 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 1. **P1 确定性布局**：按基址对象分组访问，合并偏移与宽度；先按兼容形状合并
    跨对象实例，再把指针字段指向的对象保持为独立类型。
 2. **P2 细化**：把窄访问切入的宽字段拆成更小的字段；等步长字段折叠为数组；
-   载入值被再次寻址的字段标记为指针；`memcpy`/`memset`/`strncpy` 的长度参数
-   配合末字节访问恢复字符数组；重叠布局标记为联合。
-3. **P3 命名**：默认按偏移命名；`LLMNamer` 只选择名字，不改布局。
+   载入值被再次寻址的字段标记为指针，并按目标布局计算 `T*`/`T**` 深度；
+   `strlen`/`strcmp`/`strncpy` 等字符串调用把字段标成 `char *`，长度参数配合末字节
+   访问恢复字符数组；间接调用标成函数指针；重叠布局标记为联合。
+3. **P2 栈帧**：负偏移访问按函数与帧基址分组；地址逃逸到被调函数的连续槽位
+   合成栈上聚合，`CSource` 再把它渲染成普通局部变量（`recovered_stack_1.field_0`），
+   不逃逸的标量槽只保留类型。
+4. **P3 命名**：默认按偏移命名；`LLMNamer` 只选择名字，不改布局。语言提示来自
+   产物头（`golang`/`rust`/`cpp`），用于识别 `go-slice`、`go-string`、`go-interface`、
+   `rust-vec`、`rust-str` 与 `cpp-object` 的常见布局。
 
 没有 DWARF 时，`csource.LoadModel` 自动调用这条流程：恢复出的结构写入
 `Model.Structs`，基址值与载入值经 `BaseOf` 映射到结构指针。函数参数、栈槽
 载入值和堆对象访问因此都能渲染成 `p->field_0`、`p->field_16[i]`，而不是
-裸 `*(int64_t *)(base + 8)`。`reify structs` 只是同一流程的诊断入口。
+裸 `*(int64_t *)(base + 8)`。栈上聚合、`char *` 成员和 `char **` 表也会进入
+C 回退路径；`reify structs` 只是同一流程的诊断入口。
 
 参考实现和论文：
 

@@ -137,3 +137,122 @@ func runProgram(t *testing.T, path string) string {
 	}
 	return string(output)
 }
+
+// TestRecoveredStackLocalsAndStringFields checks the fallback path for a
+// stack aggregate whose address escapes to a callee, plus a char* member used
+// by strlen. The recovered C must declare the frame slot as a local structure
+// and spell the string field as char *.
+func TestRecoveredStackLocalsAndStringFields(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "person.c")
+	code := "#include <string.h>\n#include <stdio.h>\n" +
+		"struct person { char *name; int age; };\n" +
+		"static int describe(struct person *p) { return (int)strlen(p->name) + p->age; }\n" +
+		"int main(void) { struct person p = {\"abcd\", 3}; printf(\"%d\\n\", describe(&p)); return 0; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(directory, "person")
+	if output, err := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-o", original, source).CombinedOutput(); err != nil {
+		t.Fatalf("build original: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	for _, want := range []string{"struct recovered_stack_", "recovered_stack_1.field_", "char *field_"} {
+		if !strings.Contains(result.Source, want) {
+			t.Errorf("recovered C does not use %q:\n%s", want, result.Source)
+		}
+	}
+	recoveredSource := filepath.Join(directory, "recovered.c")
+	if err := os.WriteFile(recoveredSource, []byte(result.Source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recovered := filepath.Join(directory, "recovered")
+	if output, err := exec.Command(clang, "-O0", "-fno-pie", "-no-pie", "-o", recovered, recoveredSource).CombinedOutput(); err != nil {
+		t.Fatalf("build recovered C: %v\n%s", err, output)
+	}
+	want := runProgram(t, original)
+	got := runProgram(t, recovered)
+	if want != got {
+		t.Fatalf("behavior differs:\noriginal: %q\nrecovered: %q", want, got)
+	}
+}
+
+// TestRecoveredNestedPointerTable covers a structure whose only member is a
+// char ** table. The table itself is a second structure, and the frame pointer
+// is read through the saved rbp slot, so the recovered C has to keep the two
+// layouts apart and return the value of main.
+func TestRecoveredNestedPointerTable(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "table.c")
+	code := "#include <string.h>\n" +
+		"struct bundle { char **names; };\n" +
+		"static int first(struct bundle *b) { return (int)strlen(b->names[0]); }\n" +
+		"int main(void) { char *names[2] = {\"ab\", \"cd\"}; struct bundle b = {names}; return first(&b); }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(directory, "table")
+	if output, err := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-o", original, source).CombinedOutput(); err != nil {
+		t.Fatalf("build original: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), original, reify.WithMode(reify.ModeSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	for _, want := range []string{"char **field_", "return (int)reify_main();"} {
+		if !strings.Contains(result.Source, want) {
+			t.Errorf("recovered C does not contain %q:\n%s", want, result.Source)
+		}
+	}
+	recoveredSource := filepath.Join(directory, "recovered.c")
+	if err := os.WriteFile(recoveredSource, []byte(result.Source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recovered := filepath.Join(directory, "recovered")
+	if output, err := exec.Command(clang, "-O0", "-fno-pie", "-no-pie", "-o", recovered, recoveredSource).CombinedOutput(); err != nil {
+		t.Fatalf("build recovered C: %v\n%s", err, output)
+	}
+	originalStatus, recoveredStatus := programStatus(t, original), programStatus(t, recovered)
+	if originalStatus != recoveredStatus {
+		t.Fatalf("exit status differs: original=%d recovered=%d", originalStatus, recoveredStatus)
+	}
+	if originalStatus != 2 {
+		t.Fatalf("unexpected original exit status %d", originalStatus)
+	}
+}
+
+// programStatus returns the exit status of a program and tolerates a non-zero
+// exit, which runProgram rejects.
+func programStatus(t *testing.T, path string) int {
+	t.Helper()
+	err := exec.Command(path).Run()
+	if err == nil {
+		return 0
+	}
+	exit, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("run %s: %v", path, err)
+	}
+	return exit.ExitCode()
+}

@@ -39,17 +39,25 @@ func (k Kind) String() string {
 
 // Field is one recovered member of an aggregate.
 type Field struct {
-	Offset     int64   `json:"offset"`
-	Size       int64   `json:"size"`
-	Kind       Kind    `json:"kind"`
-	Name       string  `json:"name,omitempty"`
-	Stride     int64   `json:"stride,omitempty"`
-	Count      int64   `json:"count,omitempty"`
-	PointerTo  int64   `json:"pointer_to,omitempty"`
-	Read       bool    `json:"read,omitempty"`
-	Write      bool    `json:"write,omitempty"`
-	Hits       int     `json:"hits"`
-	Confidence float64 `json:"confidence"`
+	Offset    int64  `json:"offset"`
+	Size      int64  `json:"size"`
+	Kind      Kind   `json:"kind"`
+	Name      string `json:"name,omitempty"`
+	Stride    int64  `json:"stride,omitempty"`
+	Count     int64  `json:"count,omitempty"`
+	PointerTo int64  `json:"pointer_to,omitempty"`
+	// CharPointer marks a pointer whose bytes are used as text.
+	CharPointer bool `json:"char_pointer,omitempty"`
+	// Char marks a byte array used as text.
+	Char bool `json:"char,omitempty"`
+	// PointerDepth is 1 for T*, 2 for T**, and so on.
+	PointerDepth int `json:"pointer_depth,omitempty"`
+	// FunctionPointer marks a pointer used as an indirect call target.
+	FunctionPointer bool    `json:"function_pointer,omitempty"`
+	Read            bool    `json:"read,omitempty"`
+	Write           bool    `json:"write,omitempty"`
+	Hits            int     `json:"hits"`
+	Confidence      float64 `json:"confidence"`
 }
 
 // End returns the first byte after the field. An array field stores the
@@ -76,6 +84,9 @@ type Struct struct {
 	Recursive  bool    `json:"recursive,omitempty"`
 	// Stack reports a frame-relative aggregate instead of a pointed-to object.
 	Stack bool `json:"stack,omitempty"`
+	// Flavor names a recognizable standard-library layout when the language
+	// hint identifies it (go-slice, go-string, rust-vec, cpp-object).
+	Flavor string `json:"flavor,omitempty"`
 }
 
 // Signature identifies a layout by its field shape, ignoring names, widths of
