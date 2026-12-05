@@ -211,6 +211,17 @@ C 回退路径；`reify lift` 的 `--language cpp` 等
 - TypeForge（IEEE S&P 2025）：先生成候选类型，再由 LLM 选择最佳声明。
   <https://noobone123.github.io/papers/typeforge-sp25.pdf>
 
+## 性能
+
+大二进制（`opencode2` 242 MB、`msedge.dll` 368 MB）暴露了返回块复制的二次
+复杂度。该 pass 现在用前驱索引和 FIFO worklist，复杂度从 `O(B × E)` 降到
+`O(B + J)`；`opencode2` 的 ssair 从超过 1200 秒超时降到 17.6 秒。
+`--summary` 只做转换与计数，不渲染 LowIR/SSAIR/source 正文。
+
+实现与实测见 [性能与算法](docs/performance.md)。算法参考 LLVM
+`TailDuplication`、Leopoldseder et al. 的 DBDS（CGO 2018）和 Cytron et al.
+的 SSA 构造；未采用的 Braun SSA、superset disassembly 也在该文档记录。
+
 ## 当前边界
 
 - 十三种注册架构都实现了 `Parse`；`arch.All` 不再返回任何 `Available() == false` 的 parser。
@@ -235,3 +246,4 @@ C 回退路径；`reify lift` 的 `--language cpp` 等
 - [结构体恢复](docs/structrecover.md)：无调试信息时的证据、P1/P2/P3 流程与参考论文。
 - [设计](docs/design.md)：算法、边界与取舍。
 - [评估报告](docs/evaluation-report.md)：多尺度与多架构实测评估、缺陷分析、性能优化与回归验证总结。
+- [性能与算法](docs/performance.md)：大二进制瓶颈、返回块复制复杂度、论文参考与实测。
