@@ -112,6 +112,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "func", Usage: "Restrict recovery to one function"},
 				cli.BoolFlag{Name: "c", Usage: "Print C declarations instead of a table"},
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
+				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
 			},
 			Action: env.structs,
 		},
