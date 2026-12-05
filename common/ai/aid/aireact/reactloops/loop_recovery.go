@@ -114,6 +114,10 @@ func (r *ReActLoop) recoverActionExecutionFailure(
 	}
 
 	attempt, exhausted := r.noteRecoverableFailure(actionName, err)
+	if exhausted && actionName == aicommon.ContextCompressionAction {
+		// 压缩连续失败达到预算后彻底关闭本任务的自动压缩，避免下一轮又选到它。
+		r.disableContextCompression(fmt.Sprintf("context compression failed %d times in a row", attempt))
+	}
 	nextStep := "Inspect the current state before retrying. Change the action, parameters, or target when the same failure is likely to repeat."
 	if exhausted {
 		nextStep = "The same failure repeated too many times. Do not retry this action with the same parameters; inspect the state and choose a different action or target."
@@ -178,16 +182,26 @@ func (r *ReActLoop) recordRecoverableTurnError(iteration int, phase, action stri
 
 // recordContextCompressionFailure 记录 Prompt 构建阶段的压缩失败。
 // 压缩没有修改 Timeline 时，提示模型下一轮重新判断是否还需要压缩。
+// 上下文已取消或连续失败达到预算时，直接关闭本任务的自动压缩：
+// 压缩本身是一次模型调用，继续重试只会形成死循环，且收尾答复永远发不出去。
 func (r *ReActLoop) recordContextCompressionFailure(stage string, err error) {
 	if err == nil {
 		err = utils.Error("context compression did not complete")
 	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		r.disableContextCompression("compression failed with a canceled context")
+	}
+	attempt, exhausted := r.noteRecoverableFailure(aicommon.ContextCompressionAction, err)
+	if exhausted {
+		r.disableContextCompression(fmt.Sprintf("context compression failed %d times in a row", attempt))
+	}
 	r.recordRecoverableTimelineEvent(recoverableTimelineEvent{
-		phase:    "generate_prompt",
-		action:   aicommon.ContextCompressionAction,
-		stage:    stage,
-		err:      err,
-		nextStep: "The timeline was not modified by this compression attempt. Re-evaluate whether compression is still needed before retrying.",
+		phase:      "generate_prompt",
+		action:     aicommon.ContextCompressionAction,
+		stage:      stage,
+		err:        err,
+		retryCount: attempt,
+		nextStep:   "The timeline was not modified by this compression attempt. Automatic compression is disabled for this task once it keeps failing; continue with the current prompt or finish the task.",
 	})
 }
 
