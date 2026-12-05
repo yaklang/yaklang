@@ -99,9 +99,14 @@ func putParser(p *Parser) {
 }
 
 func ParseSourceFile(fileName string, path tspath.Path, sourceText string, languageVersion core.ScriptTarget, jsdocParsingMode scanner.JSDocParsingMode) *ast.SourceFile {
+	return ParseSourceFileWithScriptKind(fileName, path, sourceText, languageVersion, jsdocParsingMode, core.ScriptKindUnknown)
+}
+
+// ParseSourceFileWithScriptKind lets callers without a filename select a grammar.
+func ParseSourceFileWithScriptKind(fileName string, path tspath.Path, sourceText string, languageVersion core.ScriptTarget, jsdocParsingMode scanner.JSDocParsingMode, scriptKind core.ScriptKind) *ast.SourceFile {
 	p := getParser()
 	defer putParser(p)
-	p.initializeState(fileName, path, sourceText, languageVersion, core.ScriptKindUnknown, jsdocParsingMode)
+	p.initializeState(fileName, path, sourceText, languageVersion, scriptKind, jsdocParsingMode)
 	p.nextToken()
 	return p.parseSourceFileWorker()
 }
@@ -318,6 +323,9 @@ func (p *Parser) parseSourceFileWorker() *ast.SourceFile {
 	isDeclarationFile := tspath.IsDeclarationFileName(p.fileName)
 	if isDeclarationFile {
 		p.contextFlags |= ast.NodeFlagsAmbient
+	} else if tspath.FileExtensionIsOneOf(p.fileName, []string{tspath.ExtensionMjs, tspath.ExtensionMts}) {
+		// These extensions establish module scope even without an import or export.
+		p.contextFlags |= ast.NodeFlagsAwaitContext
 	}
 	pos := p.nodePos()
 	statements := p.parseListIndex(PCSourceElements, (*Parser).parseToplevelStatement)
@@ -328,15 +336,13 @@ func (p *Parser) parseSourceFileWorker() *ast.SourceFile {
 	node := p.factory.NewSourceFile(p.sourceText, p.fileName, p.path, statements)
 	p.finishNode(node, pos)
 	result := node.AsSourceFile()
-	p.finishSourceFile(result, isDeclarationFile)
-	if !result.IsDeclarationFile && result.ExternalModuleIndicator != nil && len(p.possibleAwaitSpans) > 0 {
-		reparse := p.reparseTopLevelAwait(result)
-		if node != reparse {
-			p.finishNode(reparse, pos)
-			result = reparse.AsSourceFile()
-			p.finishSourceFile(result, isDeclarationFile)
-		}
+	result.Flags |= p.sourceFlags // used to detect import.meta
+	if !isDeclarationFile && len(p.possibleAwaitSpans) > 0 && isFileProbablyExternalModule(result) != nil {
+		node = p.reparseTopLevelAwait(result)
+		p.finishNode(node, pos)
+		result = node.AsSourceFile()
 	}
+	p.finishSourceFile(result, isDeclarationFile)
 	p.jsdocCache = nil
 	p.possibleAwaitSpans = []int{}
 	collectExternalModuleReferences(result)
@@ -348,12 +354,12 @@ func (p *Parser) finishSourceFile(result *ast.SourceFile, isDeclarationFile bool
 	result.Pragmas = getCommentPragmas(&p.factory, p.sourceText)
 	p.processPragmasIntoFields(result)
 	result.SetDiagnostics(attachFileToDiagnostics(p.diagnostics, result))
+	result.Flags |= p.sourceFlags
 	result.ExternalModuleIndicator = isFileProbablyExternalModule(result) // !!!
 	result.IsDeclarationFile = isDeclarationFile
 	result.LanguageVersion = p.languageVersion
 	result.LanguageVariant = p.languageVariant
 	result.ScriptKind = p.scriptKind
-	result.Flags |= p.sourceFlags
 	result.Identifiers = p.identifiers
 	result.NodeCount = p.factory.NodeCount()
 	result.TextCount = p.factory.TextCount()
@@ -385,6 +391,7 @@ func (p *Parser) reparseTopLevelAwait(sourceFile *ast.SourceFile) *ast.Node {
 	p.diagnostics = []*ast.Diagnostic{}
 
 	afterAwaitStatement := 0
+	diagnosticIndex := 0
 	for i := 0; i < len(p.possibleAwaitSpans); i += 2 {
 		nextAwaitStatement := p.possibleAwaitSpans[i]
 		// append all non-await statements between afterAwaitStatement and nextAwaitStatement
@@ -393,25 +400,15 @@ func (p *Parser) reparseTopLevelAwait(sourceFile *ast.SourceFile) *ast.Node {
 		statements = append(statements, sourceFile.Statements.Nodes[afterAwaitStatement:nextAwaitStatement]...)
 
 		// append all diagnostics associated with the copied range
-		diagnosticStart := core.FindIndex(savedParseDiagnostics, func(diagnostic *ast.Diagnostic) bool {
-			return diagnostic.Pos() >= prevStatement.Pos()
-		})
-		var diagnosticEnd int
-		if diagnosticStart >= 0 {
-			diagnosticEnd = core.FindIndex(savedParseDiagnostics[:diagnosticStart], func(diagnostic *ast.Diagnostic) bool {
-				return diagnostic.Pos() >= nextStatement.Pos()
-			})
-		} else {
-			diagnosticEnd = -1
-		}
-		if diagnosticStart >= 0 {
-			var slice []*ast.Diagnostic
-			if diagnosticEnd >= 0 {
-				slice = savedParseDiagnostics[diagnosticStart : diagnosticStart+diagnosticEnd]
-			} else {
-				slice = savedParseDiagnostics[diagnosticStart:]
+		for diagnosticIndex < len(savedParseDiagnostics) {
+			d := savedParseDiagnostics[diagnosticIndex]
+			if d.Pos() >= nextStatement.Pos() {
+				break
 			}
-			p.diagnostics = append(p.diagnostics, slice...)
+			if d.Pos() >= prevStatement.Pos() {
+				p.diagnostics = append(p.diagnostics, d)
+			}
+			diagnosticIndex++
 		}
 
 		state := p.mark()
