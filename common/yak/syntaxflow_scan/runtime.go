@@ -243,26 +243,20 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	// step (analyze_context.go). 0 means no budget (legacy behavior).
 	ruleTimeout := m.Config.GetScanRuleTimeout()
 	ruleCtx := m.ctx
-	var ruleCancel context.CancelFunc
-	// A per-rule cancelable ctx is ALWAYS created (even when ruleTimeout==0) so
-	// the total-work budget below has a per-rule cancel to trip without
-	// affecting the whole scan ctx. The deadline still propagates via
-	// QueryWithContext -> OperationConfig.ctx -> AnalyzeContext.check ctx.Done().
 	if ruleTimeout > 0 {
-		ruleCtx, ruleCancel = context.WithTimeout(m.ctx, ruleTimeout)
-	} else {
-		ruleCtx, ruleCancel = context.WithCancel(m.ctx)
+		var cancelTimeout context.CancelFunc
+		ruleCtx, cancelTimeout = context.WithTimeout(ruleCtx, ruleTimeout)
+		defer cancelTimeout()
 	}
-	defer ruleCancel()
 
 	// Per-rule total-work budget: bounds cumulative fanout work (per
 	// <typeName>/<getReturns>/.../dataflow source element) across the rule's
 	// opcodes so a heavy rule bails at N operations instead of doing tens of
 	// millions of per-element MergeAnchor(Clone)+AppendPredecessor ops that hang
 	// for hours even within the wall-clock budget. Exceeding it cancels ruleCtx
-	// (via ruleCancel) so the existing ctx-bail path surfaces partial results.
-	// 0 means no work budget (only the wall-clock RuleTimeout applies).
-	baseWorkLimit := m.Config.GetScanRuleWorkLimit()
+	// so the existing ctx-bail path surfaces partial results. Zero disables the
+	// rule work cap while preserving usage telemetry and optional library caps.
+	baseWorkLimit := max(int64(0), m.Config.GetScanRuleWorkLimit())
 	totalLines := 0
 	if lineCounter, ok := target.(interface{ TotalLines() int }); ok {
 		totalLines = lineCounter.TotalLines()
@@ -274,13 +268,9 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				targetName, baseWorkLimit, workLimit, totalLines)
 		}
 	}
-	var workBudget *sfvm.RuleWorkBudget
-	if workLimit > 0 {
-		ctx, cancelWork := context.WithCancelCause(ruleCtx)
-		defer cancelWork(nil)
-		ruleCtx = ctx
-		workBudget = sfvm.NewRuleWorkBudget(workLimit, func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
-	}
+	ruleCtx, cancelWork := context.WithCancelCause(ruleCtx)
+	defer cancelWork(nil)
+	workBudget := sfvm.NewScanWorkBudget(workLimit, m.Config.GetScanIncludeWorkLimit(), func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
 
 	// 将查询逻辑包装到函数中
 	ruleStartedAt := time.Now()
@@ -309,9 +299,7 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				rt.SubmitRisk(risk, audits...)
 			}))
 		}
-		if workBudget != nil {
-			option = append(option, ssaapi.QueryWithWorkBudget(workBudget))
-		}
+		option = append(option, ssaapi.QueryWithWorkBudget(workBudget))
 		if m.Config != nil && (m.Config.GetSyntaxFlowMemory() ||
 			m.Config.GetSyntaxFlowResultKind() == ssaconfig.SFResultSaveMemory) {
 			option = append(option, ssaapi.QueryWithMemory())
@@ -329,14 +317,14 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 		// Detect a per-rule budget bail. A parent scan cancellation is not a
 		// rule-timeout event, so check the cancellation cause instead of treating
 		// every non-nil ruleCtx.Err() as a timeout.
-		bailedByWork := workBudget != nil && (errors.Is(context.Cause(ruleCtx), sfvm.ErrRuleWorkLimitExceeded) ||
-			errors.Is(err, sfvm.ErrRuleWorkLimitExceeded))
+		bailedByWork := workBudget.Exceeded() || errors.Is(context.Cause(ruleCtx), sfvm.ErrRuleWorkLimitExceeded) ||
+			(errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) && !workBudget.IncludeTruncated())
 		bailedByTimeout := ruleTimeout > 0 && errors.Is(context.Cause(ruleCtx), context.DeadlineExceeded)
 		bailedByBudget := bailedByWork || bailedByTimeout
 		bailReason := ""
 		switch {
 		case bailedByWork:
-			bailReason = fmt.Sprintf("work-limit=%d visited=%d", workBudget.Limit(), workBudget.Visited())
+			bailReason = fmt.Sprintf("work-limit=%d visited=%d", workLimit, workBudget.Visited())
 		case bailedByTimeout:
 			bailReason = fmt.Sprintf("rule-timeout=%s", ruleTimeout)
 		}
@@ -377,15 +365,12 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 			resultStatus = "partial"
 		case err != nil:
 			resultStatus = "failed"
+		case workBudget.IncludeTruncated():
+			resultStatus = "partial"
 		}
 		var riskCount int64
 		if res != nil {
 			riskCount = int64(res.RiskCount())
-		}
-		var workLimitValue, workVisited int64
-		if workBudget != nil {
-			workLimitValue = int64(workBudget.Limit())
-			workVisited = int64(workBudget.Visited())
 		}
 		errorMessage := ""
 		if err != nil {
@@ -394,9 +379,10 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 			errorMessage = bailReason
 		}
 		ruleDuration := time.Since(ruleStartedAt)
-		log.Infof("[code-scan-rule] program=%q rule=%q status=%s duration=%s duration_ms=%d risks=%d work_limit=%d work_visited=%d error=%q",
+		log.Infof("[code-scan-rule] program=%q rule=%q status=%s duration=%s duration_ms=%d risks=%d work_limit=%d work_visited=%d error=%q include_work_limit=%d include_work_visited=%d include_cold=%d include_hits=%d include_truncated=%t",
 			targetName, rule.RuleName, resultStatus, ruleDuration, ruleDuration.Milliseconds(), riskCount,
-			workLimitValue, workVisited, errorMessage)
+			workLimit, workBudget.Visited(), errorMessage, workBudget.IncludeWorkLimit(), workBudget.IncludeWorkVisited(),
+			workBudget.IncludeColdCount(), workBudget.IncludeCacheHits(), workBudget.IncludeTruncated())
 
 		if enableRulePerf && ruleRecorder != nil {
 			snapshots := ruleRecorder.Snapshot()

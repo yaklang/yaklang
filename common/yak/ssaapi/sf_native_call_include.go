@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/schema"
@@ -51,12 +52,22 @@ func GetSFIncludeCache() *utils.Cache[Values] {
 
 var includeCache = utils.NewTTLCache[Values]()
 
-// includeFlight single-flights identical include computations on top of
-// includeCache: the first cache miss computes once, concurrent misses share
-// the result, and later callers are served from the cache.
-var includeFlight = utils.NewSingleFlightCache[string, Values](includeCache)
+// Completed results are reusable at any limit. Only in-flight work depends
+// on the caller's remaining allowance and policy for nested includes.
+type includeFlightKey struct {
+	cacheKey     string
+	remaining    int64 // -1 for unlimited
+	includeLimit int64
+}
 
-var errIncludeOwnerCanceled = errors.New("syntaxflow include owner canceled")
+type includeCall struct {
+	done   chan struct{}
+	values Values
+	err    error
+	retry  bool
+}
+
+var includeFlight sync.Map // includeFlightKey -> *includeCall
 
 type taskLocalSyntaxFlowRuleLibrariesKey struct{}
 
@@ -143,31 +154,62 @@ func taskLocalSyntaxFlowRuleCacheHash(rule *schema.SyntaxFlowRule) string {
 // rule-perf profiling (e.g. 9 rules stuck 200-350s on include java-servlet-param).
 const slowIncludeDuration = 30 * time.Second
 
-// includeFlightValues runs compute once per flightKey across concurrent
-// callers and caches the successful result; a waiter can still give up on its
-// own rule ctx because the shared single-flight cache is context-aware.
-func includeFlightValues(
-	ctx context.Context,
-	flightKey string,
-	ruleName string,
-	compute func() (Values, error),
-) (Values, error) {
+// The owner runs synchronously so its frame and counters are final when the
+// query returns. Waiters can leave independently or retry an interrupted owner.
+func includeFlightValues(ctx context.Context, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func() (Values, error)) (Values, error) {
 	for {
-		values, err := includeFlight.Do(ctx, flightKey, func() (Values, error) {
-			values, err := compute()
-			if err != nil && ctx.Err() != nil {
-				return nil, fmt.Errorf("%w: %w", errIncludeOwnerCanceled, context.Cause(ctx))
+		if err := context.Cause(ctx); err != nil {
+			return nil, fmt.Errorf("include waiting canceled: %w", err)
+		}
+		if values, ok := includeCache.Get(key.cacheKey); ok {
+			budget.RecordIncludeCacheHit()
+			return values, nil
+		}
+		call := &includeCall{done: make(chan struct{})}
+		existing, loaded := includeFlight.LoadOrStore(key, call)
+		if !loaded {
+			call.run(ctx, key, budget, compute)
+			return call.values, call.err
+		}
+		call = existing.(*includeCall)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("include waiting canceled: %w", context.Cause(ctx))
+		case <-call.done:
+			if call.retry {
+				continue
 			}
-			return values, err
-		})
-		if err != nil && ctx.Err() != nil {
-			return nil, utils.Errorf("include %q waiting canceled: %w", ruleName, context.Cause(ctx))
+			if call.err == nil {
+				budget.RecordIncludeCacheHit()
+			}
+			return call.values, call.err
 		}
-		if !errors.Is(err, errIncludeOwnerCanceled) {
-			return values, err
+	}
+}
+
+func (c *includeCall) run(ctx context.Context, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func() (Values, error)) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.err = fmt.Errorf("include panic: %v", r)
 		}
-		// A sibling rule ran out of budget while computing the shared include.
-		// Retry with an active owner so this rule can finish on its own budget.
+		includeFlight.Delete(key)
+		close(c.done)
+	}()
+	// Another owner may have published a result since the first lookup.
+	if values, ok := includeCache.Get(key.cacheKey); ok {
+		budget.RecordIncludeCacheHit()
+		c.values = values
+		return
+	}
+	c.values, c.err = compute()
+	if cause := context.Cause(ctx); cause != nil {
+		c.err = cause
+		c.retry = true
+	} else if errors.Is(c.err, sfvm.ErrRuleWorkLimitExceeded) {
+		c.retry = true
+	}
+	if c.err == nil {
+		includeCache.Set(key.cacheKey, c.values)
 	}
 }
 
@@ -209,7 +251,7 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 	if bound != nil {
 		cacheKey = cacheKey + ":struct:" + bound.key
 	}
-	flightKey, cacheable := includeCacheKey(parent, cacheKey, inputs)
+	resultKey, cacheable := includeCacheKey(parent, cacheKey, inputs)
 
 	// A non-cacheable include (temp input values, or a program without a hash)
 	// is computed directly; otherwise identical concurrent misses share one
@@ -220,28 +262,24 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		ctx = context.Background()
 	}
 	budget := config.GetWorkBudget()
-	sharedProgramInclude := cacheable && len(inputs) == 0 && budget.Limit() > 0
-	var includeLimit int64
-	if sharedProgramInclude {
-		// Shared libraries search the whole program and can serve many rules.
-		includeLimit = min(budget.Limit(), (1<<63-1)/4) * 4
-		if includeLimit < 200_000 {
-			includeLimit = 200_000
-		}
-		flightKey = fmt.Sprintf("%s:work-limit=%d", flightKey, includeLimit)
+	scopedToUnit := bound != nil && rule.IsStructMode()
+	independent := cacheable && len(inputs) == 0 && !scopedToUnit && budget.IncludeWorkLimit() > 0
+	remaining := budget.Remaining()
+	if independent {
+		remaining = budget.IncludeWorkLimit()
 	}
+	flightKey := includeFlightKey{cacheKey: resultKey, remaining: remaining, includeLimit: budget.IncludeWorkLimit()}
 
 	compute := func() (Values, error) {
-		includeCtx, includeBudget := ctx, budget
-		if sharedProgramInclude {
-			// This program-wide result can serve many rules. Its work and
-			// cancellation belong to the library computation, independent of
-			// whichever caller happened to start it first.
+		includeCtx := ctx
+		var cancelBudget context.CancelFunc
+		if independent {
 			child, cancel := context.WithCancelCause(ctx)
 			defer cancel(nil)
 			includeCtx = child
-			includeBudget = sfvm.NewRuleWorkBudget(includeLimit, func() { cancel(sfvm.ErrRuleWorkLimitExceeded) })
+			cancelBudget = func() { cancel(sfvm.ErrRuleWorkLimitExceeded) }
 		}
+		includeBudget := budget.BeginInclude(independent, cancelBudget)
 		var queryValue sfvm.Values
 		if len(inputs) == 0 {
 			queryValue = sfvm.ValuesOf(parent)
@@ -260,7 +298,7 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		// target. Without the program the query has no value and the include
 		// returns "no value found", so a struct rule including a struct library
 		// would silently report nothing. Supply both.
-		if bound != nil && rule.IsStructMode() {
+		if scopedToUnit {
 			opts = append(opts, QueryWithProgram(parent), QueryWithStruct(bound.compileUnit()))
 		} else {
 			opts = append(opts, QueryWithProgram(parent))
@@ -270,15 +308,18 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		if took := time.Since(start); took > slowIncludeDuration {
 			log.Warnf("syntaxflow include %q on program %s took %s", ruleName, parent.GetProgramName(), took)
 		}
-		if sharedProgramInclude {
-			if cause := context.Cause(includeCtx); cause != nil {
-				log.Warnf("syntaxflow include %q on program %s interrupted (work limit %d): %v",
-					ruleName, parent.GetProgramName(), includeLimit, cause)
-				return nil, cause
-			}
+		if cause := context.Cause(includeCtx); cause != nil {
+			includeBudget.MarkIncludeTruncated()
+			return nil, cause
+		}
+		if includeBudget.Exceeded() || includeBudget.IncludeTruncated() {
+			return nil, sfvm.ErrRuleWorkLimitExceeded
 		}
 		if err != nil {
 			return nil, err
+		}
+		if errs := result.GetErrors(); len(errs) > 0 {
+			return nil, fmt.Errorf("include %q: %s", ruleName, strings.Join(errs, "; "))
 		}
 		var gotValues Values
 		for _, name := range result.GetAlertVariables() {
@@ -299,7 +340,7 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		return true, CreateIncludeValue(gotValues), nil
 	}
 
-	gotValues, err := includeFlightValues(ctx, flightKey, ruleName, compute)
+	gotValues, err := includeFlightValues(ctx, flightKey, budget, compute)
 	if err != nil {
 		return false, nil, err
 	}

@@ -27,7 +27,7 @@ func includeFlightFixture(t *testing.T) (*Program, context.Context) {
 	t.Cleanup(func() { GetSFIncludeCache().Purge() })
 
 	program, err := Parse(
-		`a1 = 1; a2 = "hello world";`,
+		`a1 = 1; a2 = "hello world"; b1 = 3; b2 = "second"; localValue = 4;`,
 		WithLanguage(ssaconfig.Yak),
 	)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestIncludeFlightConcurrentMissComputesOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			started <- struct{}{}
-			if _, err := includeFlightValues(context.Background(), key, "flight-lib", compute); err != nil {
+			if _, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, compute); err != nil {
 				t.Errorf("include flight: %v", err)
 			}
 		}()
@@ -111,7 +111,7 @@ func TestIncludeFlightWaiterHonorsItsContext(t *testing.T) {
 	releaseLoader := make(chan struct{})
 	loaderDone := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(context.Background(), key, "flight-lib", func() (Values, error) {
+		_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
 			close(loaderStarted)
 			<-releaseLoader
 			return Values{}, nil
@@ -123,7 +123,7 @@ func TestIncludeFlightWaiterHonorsItsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := includeFlightValues(ctx, key, "flight-lib", func() (Values, error) {
+	_, err := includeFlightValues(ctx, includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
 		return nil, utils.Errorf("waiter must not compute")
 	})
 	if err == nil || !strings.Contains(err.Error(), "waiting canceled") {
@@ -159,10 +159,11 @@ func TestIncludeFlightRetriesAfterOwnerHitsWorkLimit(t *testing.T) {
 	started := make(chan struct{})
 	ownerResult := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(owner, key, "lib", func() (Values, error) {
+		_, err := includeFlightValues(owner, includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
 			close(started)
 			<-owner.Done()
-			return nil, context.Cause(owner)
+			// A VM can return partial values on cancellation. Never publish them.
+			return Values{}, nil
 		})
 		ownerResult <- err
 	}()
@@ -171,40 +172,233 @@ func TestIncludeFlightRetriesAfterOwnerHitsWorkLimit(t *testing.T) {
 	waiter, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	waiting := &includeWaitingContext{Context: waiter, waiting: make(chan struct{})}
+	var retried atomic.Bool
 	waiterResult := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(waiting, key, "lib", func() (Values, error) { return Values{}, nil })
+		_, err := includeFlightValues(waiting, includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
+			retried.Store(true)
+			return Values{}, nil
+		})
 		waiterResult <- err
 	}()
 	<-waiting.waiting
 	stop(sfvm.ErrRuleWorkLimitExceeded)
 	require.ErrorIs(t, <-ownerResult, sfvm.ErrRuleWorkLimitExceeded)
 	require.NoError(t, <-waiterResult)
+	require.True(t, retried.Load())
 	_, cached := GetSFIncludeCache().Get(key)
 	require.True(t, cached)
 }
 
-func TestSharedProgramIncludeHasSeparateWorkBudget(t *testing.T) {
+// Each library visits two distinct SSA values. The caller visits a fifth
+// value, so completing both cold calls end to end requires exactly five units.
+func includeBudgetFixture(t *testing.T) (*Program, context.Context) {
+	t.Helper()
 	program, _ := includeFlightFixture(t)
-	const name = "budget-lib"
-	library, err := sfdb.CheckSyntaxFlowRuleContent(`
-desc(lib: "budget-lib")
-a*<typeName> as $output
-alert $output
-`)
-	require.NoError(t, err)
-	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{name: library})
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	budget := sfvm.NewRuleWorkBudget(1, cancel)
-	result, err := program.SyntaxFlowWithError(`
-<include('budget-lib')> as $included
-a2<typeName> as $local
-`, QueryWithContext(ctx), QueryWithWorkBudget(budget))
+	libs := make(map[string]*schema.SyntaxFlowRule)
+	for name, query := range map[string]string{"lib-a": "a*<typeName>", "lib-b": "b*<typeName>"} {
+		lib, err := sfdb.CheckSyntaxFlowRuleContent(query + " as $out\nalert $out")
+		require.NoError(t, err)
+		libs[name] = lib
+	}
+	return program, WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), libs)
+}
+
+func runIncludeBudgetQuery(t *testing.T, program *Program, ctx context.Context, ruleLimit, includeLimit int64, query string) (*sfvm.RuleWorkBudget, *SyntaxFlowResult, error) {
+	t.Helper()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	budget := sfvm.NewScanWorkBudget(ruleLimit, includeLimit, func() { stop(sfvm.ErrRuleWorkLimitExceeded) })
+	result, err := program.SyntaxFlowWithError(query, QueryWithContext(ctx), QueryWithWorkBudget(budget), QueryWithMemory())
+	return budget, result, err
+}
+
+func TestIncludeWorkBudgetColdRetryAndWarmHit(t *testing.T) {
+	program, ctx := includeBudgetFixture(t)
+	const query = `<include("lib-a")> as $included`
+	budget, _, err := runIncludeBudgetQuery(t, program, ctx, 1, 0, query)
+	require.ErrorIs(t, err, sfvm.ErrRuleWorkLimitExceeded)
+	require.EqualValues(t, 1, budget.Visited())
+	require.EqualValues(t, 1, budget.IncludeWorkVisited())
+	require.True(t, budget.IncludeTruncated())
+	require.EqualValues(t, 1, budget.IncludeColdCount())
+	require.Zero(t, GetSFIncludeCache().Count())
+
+	budget, result, err := runIncludeBudgetQuery(t, program, ctx, 2, 0, query)
 	require.NoError(t, err)
 	require.Len(t, result.GetValues("included"), 2)
+	require.EqualValues(t, 2, budget.Visited())
+	require.EqualValues(t, 2, budget.IncludeWorkVisited())
+	require.False(t, budget.IncludeTruncated())
+	require.EqualValues(t, 1, budget.IncludeColdCount())
+	require.Zero(t, budget.IncludeCacheHits())
+
+	budget, result, err = runIncludeBudgetQuery(t, program, ctx, 1, 0, query)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("included"), 2)
+	require.EqualValues(t, 1, budget.IncludeCacheHits())
+	require.Zero(t, budget.IncludeColdCount())
+	require.Zero(t, budget.IncludeWorkVisited())
+	require.Zero(t, budget.Visited())
+}
+
+func TestIncludeFlightDifferentRemainingBudgets(t *testing.T) {
+	program, _ := includeFlightFixture(t)
+	lib, err := sfdb.CheckSyntaxFlowRuleContent(`
+a1 as $started
+a*<typeName> as $out
+alert $out`)
+	require.NoError(t, err)
+	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{"lib": lib})
+	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	const query = `<include("lib")> as $included`
+	started, release := make(chan struct{}), make(chan struct{})
+	smallCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	small := sfvm.NewScanWorkBudget(2, 0, func() { cancel(sfvm.ErrRuleWorkLimitExceeded) })
+	require.False(t, small.EnterWork()) // both callers declare two, only one has two left
+	done := make(chan error, 1)
+	go func() {
+		_, err := program.SyntaxFlowWithError(query, QueryWithContext(smallCtx), QueryWithWorkBudget(small),
+			QueryWithResultCaptured(func(name string, _ sfvm.Values) error {
+				if name == "started" {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}
+				return nil
+			}))
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("cold include did not reach its first capture: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	large, result, err := runIncludeBudgetQuery(t, program, ctx, 2, 0, query)
+	close(release)
+	smallErr := <-done
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("included"), 2)
+	require.EqualValues(t, 2, large.IncludeWorkVisited())
+	require.ErrorIs(t, smallErr, sfvm.ErrRuleWorkLimitExceeded)
+	require.EqualValues(t, 1, small.IncludeWorkVisited())
+	require.True(t, small.IncludeTruncated())
+	warm, result, err := runIncludeBudgetQuery(t, program, ctx, 1, 0, query)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("included"), 2)
+	require.EqualValues(t, 1, warm.IncludeCacheHits())
+}
+
+func TestIncludeWorkBudgetTwoColdLibraries(t *testing.T) {
+	const query = `
+localValue<typeName> as $local
+<include("lib-a")> as $first
+<include("lib-b")> as $second
+`
+	t.Run("end to end", func(t *testing.T) {
+		program, ctx := includeBudgetFixture(t)
+		budget, _, err := runIncludeBudgetQuery(t, program, ctx, 4, 0, query)
+		require.ErrorIs(t, err, sfvm.ErrRuleWorkLimitExceeded)
+		require.EqualValues(t, 4, budget.Visited())
+		require.EqualValues(t, 3, budget.IncludeWorkVisited())
+		require.Zero(t, budget.IncludeWorkLimit())
+		require.EqualValues(t, 2, budget.IncludeColdCount())
+		require.Zero(t, budget.IncludeCacheHits())
+		require.True(t, budget.IncludeTruncated())
+		require.Equal(t, 1, GetSFIncludeCache().Count())
+	})
+	t.Run("unlimited still meters cold work", func(t *testing.T) {
+		program, ctx := includeBudgetFixture(t)
+		budget, result, err := runIncludeBudgetQuery(t, program, ctx, 0, 0, query)
+		require.NoError(t, err)
+		require.Len(t, result.GetValues("second"), 2)
+		require.EqualValues(t, 5, budget.Visited())
+		require.EqualValues(t, 4, budget.IncludeWorkVisited())
+		require.False(t, budget.IncludeTruncated())
+	})
+	t.Run("independent", func(t *testing.T) {
+		program, ctx := includeBudgetFixture(t)
+		budget, result, err := runIncludeBudgetQuery(t, program, ctx, 1, 2, query)
+		require.NoError(t, err)
+		require.Len(t, result.GetValues("local"), 1)
+		require.Len(t, result.GetValues("first"), 2)
+		require.Len(t, result.GetValues("second"), 2)
+		require.EqualValues(t, 1, budget.Visited())
+		require.EqualValues(t, 4, budget.IncludeWorkVisited())
+		require.EqualValues(t, 2, budget.IncludeWorkLimit())
+		require.EqualValues(t, 2, budget.IncludeColdCount())
+		require.False(t, budget.IncludeTruncated())
+	})
+}
+
+func TestIncludeWorkBudgetIndependentTruncation(t *testing.T) {
+	program, ctx := includeBudgetFixture(t)
+	const query = `<include("lib-a")> as $included
+localValue<typeName> as $local`
+	budget, result, err := runIncludeBudgetQuery(t, program, ctx, 3, 1, query)
+	require.NoError(t, err)
+	require.Empty(t, result.GetValues("included"))
 	require.Len(t, result.GetValues("local"), 1)
+	require.False(t, budget.Exceeded())
 	require.EqualValues(t, 1, budget.Visited())
+	require.EqualValues(t, 1, budget.IncludeWorkVisited())
+	require.True(t, budget.IncludeTruncated())
+	require.Zero(t, GetSFIncludeCache().Count())
+
+	budget, result, err = runIncludeBudgetQuery(t, program, ctx, 0, 2, query)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, budget.Visited())
+	require.Len(t, result.GetValues("included"), 2)
+	require.EqualValues(t, 2, budget.IncludeWorkVisited())
+	require.False(t, budget.IncludeTruncated())
+}
+
+func TestIncludeWorkBudgetInputScopedSharesParent(t *testing.T) {
+	program, _ := includeFlightFixture(t)
+	lib, err := sfdb.CheckSyntaxFlowRuleContent("$input<typeName> as $out\nalert $out")
+	require.NoError(t, err)
+	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{"lib": lib})
+	budget, _, err := runIncludeBudgetQuery(t, program, ctx, 1, 10, `a*<include("lib")> as $out`)
+	require.ErrorIs(t, err, sfvm.ErrRuleWorkLimitExceeded)
+	require.EqualValues(t, 1, budget.Visited())
+	require.EqualValues(t, 1, budget.IncludeWorkVisited())
+	require.True(t, budget.IncludeTruncated())
+	require.Zero(t, GetSFIncludeCache().Count())
+}
+
+func TestIncludeWorkBudgetNestedTruncationDoesNotCacheOuter(t *testing.T) {
+	program, _ := includeFlightFixture(t)
+	inner, err := sfdb.CheckSyntaxFlowRuleContent("a*<typeName> as $out\nalert $out")
+	require.NoError(t, err)
+	outer, err := sfdb.CheckSyntaxFlowRuleContent(`
+localValue as $fallback
+alert $fallback
+<include("inner")> as $inner
+alert $inner`)
+	require.NoError(t, err)
+	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{
+		"inner": inner, "outer": outer,
+	})
+	const query = `<include("outer")> as $out`
+	budget, result, err := runIncludeBudgetQuery(t, program, ctx, 1, 1, query)
+	require.NoError(t, err)
+	require.Empty(t, result.GetValues("out"))
+	require.True(t, budget.IncludeTruncated())
+	require.EqualValues(t, 2, budget.IncludeColdCount())
+	require.EqualValues(t, 1, budget.IncludeWorkVisited())
+	require.Zero(t, GetSFIncludeCache().Count())
+
+	budget, result, err = runIncludeBudgetQuery(t, program, ctx, 1, 2, query)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("out"), 3)
+	require.False(t, budget.IncludeTruncated())
+	require.EqualValues(t, 2, budget.IncludeWorkVisited())
 }
 
 // TestIncludeFlightLoaderPanicBecomesError asserts a panicking include fails
@@ -214,7 +408,7 @@ func TestIncludeFlightLoaderPanicBecomesError(t *testing.T) {
 	GetSFIncludeCache().Purge()
 	t.Cleanup(func() { GetSFIncludeCache().Purge() })
 
-	_, err := includeFlightValues(context.Background(), key, "flight-lib", func() (Values, error) {
+	_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
 		panic("boom")
 	})
 	if err == nil || !strings.Contains(err.Error(), "panic") {
