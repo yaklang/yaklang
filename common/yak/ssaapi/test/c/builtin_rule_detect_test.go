@@ -50,6 +50,7 @@ int main(int argc, char **argv) {
     sprintf(buf, "%s", argv[1]);
     snprintf(buf, sizeof(buf), "%s", env);
     system(argv[1]);
+    execl(argv[1], argv[1], (char *)0);
     printf(argv[1]);
     return 0;
 }
@@ -284,7 +285,7 @@ func TestC_BuiltinRules_MetadataAndOWASPClassification(t *testing.T) {
 	memorySafetyCWEs := map[string]bool{
 		"CWE-119": true, "CWE-120": true, "CWE-121": true, "CWE-134": true,
 		"CWE-190": true, "CWE-367": true, "CWE-401": true, "CWE-415": true,
-		"CWE-416": true, "CWE-457": true, "CWE-476": true, "CWE-787": true,
+		"CWE-416": true, "CWE-457": true, "CWE-476": true, "CWE-761": true, "CWE-787": true,
 	}
 	// These CWE families are represented by OWASP Top 10 categories.
 	owaspCWEs := map[string]bool{
