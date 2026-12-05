@@ -52,22 +52,43 @@ func GetSFIncludeCache() *utils.Cache[Values] {
 
 var includeCache = utils.NewTTLCache[Values]()
 
-// Completed results are reusable at any limit. Only in-flight work depends
-// on the caller's remaining allowance and policy for nested includes.
+// Completed results are reusable at any limit. An in-flight owner with at least
+// the caller's remaining budget can satisfy the caller once it finishes; a
+// caller with a strictly larger remaining budget starts its own flight so it
+// never stalls behind a tighter budget that may truncate.
 type includeFlightKey struct {
 	cacheKey     string
 	remaining    int64 // -1 for unlimited
 	includeLimit int64
 }
 
-type includeCall struct {
-	done   chan struct{}
-	values Values
-	err    error
-	retry  bool
+type includeFlightScope struct {
+	cacheKey     string
+	includeLimit int64
 }
 
-var includeFlight sync.Map // includeFlightKey -> *includeCall
+type includeCall struct {
+	remaining int64 // -1 for unlimited
+	done      chan struct{}
+	values    Values
+	err       error
+	retry     bool
+}
+
+var (
+	includeFlightMu sync.Mutex
+	includeFlight   = make(map[includeFlightScope][]*includeCall)
+)
+
+func budgetCovers(ownerRemaining, callerRemaining int64) bool {
+	if ownerRemaining < 0 {
+		return true
+	}
+	if callerRemaining < 0 {
+		return false
+	}
+	return ownerRemaining >= callerRemaining
+}
 
 type taskLocalSyntaxFlowRuleLibrariesKey struct{}
 
@@ -157,6 +178,7 @@ const slowIncludeDuration = 30 * time.Second
 // The owner runs synchronously so its frame and counters are final when the
 // query returns. Waiters can leave independently or retry an interrupted owner.
 func includeFlightValues(ctx context.Context, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func() (Values, error)) (Values, error) {
+	scope := includeFlightScope{cacheKey: key.cacheKey, includeLimit: key.includeLimit}
 	for {
 		if err := context.Cause(ctx); err != nil {
 			return nil, fmt.Errorf("include waiting canceled: %w", err)
@@ -165,34 +187,61 @@ func includeFlightValues(ctx context.Context, key includeFlightKey, budget *sfvm
 			budget.RecordIncludeCacheHit()
 			return values, nil
 		}
-		call := &includeCall{done: make(chan struct{})}
-		existing, loaded := includeFlight.LoadOrStore(key, call)
-		if !loaded {
-			call.run(ctx, key, budget, compute)
+		includeFlightMu.Lock()
+		if values, ok := includeCache.Get(key.cacheKey); ok {
+			includeFlightMu.Unlock()
+			budget.RecordIncludeCacheHit()
+			return values, nil
+		}
+		var existing *includeCall
+		for _, active := range includeFlight[scope] {
+			if budgetCovers(active.remaining, key.remaining) {
+				existing = active
+				break
+			}
+		}
+		if existing == nil {
+			call := &includeCall{remaining: key.remaining, done: make(chan struct{})}
+			includeFlight[scope] = append(includeFlight[scope], call)
+			includeFlightMu.Unlock()
+			call.run(ctx, scope, key, budget, compute)
 			return call.values, call.err
 		}
-		call = existing.(*includeCall)
+		includeFlightMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("include waiting canceled: %w", context.Cause(ctx))
-		case <-call.done:
-			if call.retry {
+		case <-existing.done:
+			if existing.retry {
 				continue
 			}
-			if call.err == nil {
+			if existing.err == nil {
 				budget.RecordIncludeCacheHit()
 			}
-			return call.values, call.err
+			return existing.values, existing.err
 		}
 	}
 }
 
-func (c *includeCall) run(ctx context.Context, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func() (Values, error)) {
+func (c *includeCall) run(ctx context.Context, scope includeFlightScope, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func() (Values, error)) {
 	defer func() {
 		if r := recover(); r != nil {
 			c.err = fmt.Errorf("include panic: %v", r)
 		}
-		includeFlight.Delete(key)
+		includeFlightMu.Lock()
+		active := includeFlight[scope]
+		for i, item := range active {
+			if item == c {
+				active = append(active[:i], active[i+1:]...)
+				break
+			}
+		}
+		if len(active) == 0 {
+			delete(includeFlight, scope)
+		} else {
+			includeFlight[scope] = active
+		}
+		includeFlightMu.Unlock()
 		close(c.done)
 	}()
 	// Another owner may have published a result since the first lookup.

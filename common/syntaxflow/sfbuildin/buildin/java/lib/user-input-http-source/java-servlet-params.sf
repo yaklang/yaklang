@@ -108,14 +108,14 @@ REFERENCE
 // Match extraction calls by receiver type, including requests passed to helpers.
 .getParameterValues?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $indirectParamValues;
 .getQueryString?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $indirectQueryString;
-./^(getParameter|getParameterMap|getParameterNames|getProtocol|getScheme|getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
+./^(getParameter|getParameterMap|getParameterNames|getProtocol|getScheme|getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath|getInputStream|getReader)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
 ./^(getValue|getName)$/?{<getObject><typeName>?{have: /(^|\.)Cookie$/}}() as $cookieInput;
-./^(getInputStream|getReader)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $requestBody;
-$httpInput + $indirectParamValues + $indirectQueryString + $cookieInput + $requestBody as $directInput;
+$httpInput + $indirectParamValues + $indirectQueryString + $cookieInput as $directInput;
+$directInput<getFunc>?{<getReturns>} as $returningHelpers;
 // Use the implementation of a local helper to identify direct forwarding.
-$directInput<getFunc>?{<getReturns> & $directInput}() as $forwarded;
+$returningHelpers?{<getReturns> & $directInput}() as $forwarded;
 // A helper may select a retrieved value or return a fixed default.
-$directInput<getFunc>?{<getReturns>?{opcode: phi}?{<self> #{depth: 12, until: `* & $directInput`}-> & $directInput}}() as $forwarded;
+$returningHelpers?{<getReturns>?{opcode: phi}?{<self> #{depth: 12, until: `* & $directInput`}-> & $directInput}}() as $forwarded;
 $directInput + $forwarded as $output;
 
 alert $output for {
@@ -235,9 +235,9 @@ EOF
 )
 
 desc(
-    lang: java
-    alert_min: 1
-    "file://RequestForwarding.java": <<<POS
+	lang: java
+	alert_min: 1
+	"file://RequestForwarding.java": <<<POS
 import javax.servlet.http.HttpServletRequest;
 
 class RequestForwarding {
@@ -246,7 +246,7 @@ class RequestForwarding {
     }
 }
 POS
-    "safefile://ServerSession.java": <<<NEG
+	"safefile://ServerSession.java": <<<NEG
 import jakarta.servlet.http.HttpServletRequest;
 
 class ServerSession {

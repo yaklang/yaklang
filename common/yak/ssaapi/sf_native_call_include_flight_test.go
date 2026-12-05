@@ -447,3 +447,44 @@ $check<include("include-flight-lib")> as $target;
 		t.Fatal("include result was not cached after concurrent queries")
 	}
 }
+
+func TestIncludeFlightCoalescesTighterRemainingBudget(t *testing.T) {
+	key := t.Name()
+	GetSFIncludeCache().Purge()
+	t.Cleanup(func() { GetSFIncludeCache().Purge() })
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var runs atomic.Int32
+	ownerErr := make(chan error, 1)
+	go func() {
+		_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key, remaining: 50000}, nil, func() (Values, error) {
+			runs.Add(1)
+			close(started)
+			<-release
+			return Values{}, nil
+		})
+		ownerErr <- err
+	}()
+	<-started
+
+	waiterCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	waiting := &includeWaitingContext{Context: waiterCtx, waiting: make(chan struct{})}
+	waiterBudget := sfvm.NewScanWorkBudget(50000, 0, nil)
+	waiterErr := make(chan error, 1)
+	go func() {
+		_, err := includeFlightValues(waiting, includeFlightKey{cacheKey: key, remaining: 49800}, waiterBudget, func() (Values, error) {
+			runs.Add(1)
+			return Values{}, nil
+		})
+		waiterErr <- err
+	}()
+	<-waiting.waiting
+	close(release)
+
+	require.NoError(t, <-ownerErr)
+	require.NoError(t, <-waiterErr)
+	require.EqualValues(t, 1, runs.Load())
+	require.EqualValues(t, 1, waiterBudget.IncludeCacheHits())
+}
