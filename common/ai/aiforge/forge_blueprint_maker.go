@@ -11,6 +11,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/coordinator"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 )
@@ -213,6 +214,7 @@ func (c *YakForgeBlueprintConfig) Build() (*ForgeBlueprint, error) {
 	blueprint := NewForgeBlueprint(name,
 		WithOriginYaklangCliCode(cliCode),
 		WithToolKeywords(strings.Split(config.ToolKeywords, ",")),
+		WithTags(splitForgeTags(config.Tags)...),
 		WithTools(tools...),
 		WithInitializePrompt(config.InitPrompt),
 		WithPersistentPrompt(config.PersistentPrompt),
@@ -231,9 +233,29 @@ func (c *YakForgeBlueprintConfig) Build() (*ForgeBlueprint, error) {
 	return blueprint, nil
 }
 
-func getForgeScopedTools(rawNames string) []*aitool.Tool {
-	names := make([]string, 0)
+// splitForgeTags 规范化 forge 配置里逗号分隔的 tags：去空白、去空项、按大小写去重。
+func splitForgeTags(rawTags string) []string {
+	seen := make(map[string]struct{})
+	tags := make([]string, 0)
+	for _, rawTag := range strings.Split(rawTags, ",") {
+		tag := strings.TrimSpace(rawTag)
+		if tag == "" {
+			continue
+		}
+		key := strings.ToLower(tag)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		tags = append(tags, tag)
+	}
+	return tags
+}
+
+// splitForgeToolNames 规范化 forge 配置里逗号分隔的工具名：去空白、去空项、去重。
+func splitForgeToolNames(rawNames string) []string {
 	wanted := make(map[string]struct{})
+	names := make([]string, 0)
 	for _, rawName := range strings.Split(rawNames, ",") {
 		name := strings.TrimSpace(rawName)
 		if name == "" {
@@ -245,9 +267,24 @@ func getForgeScopedTools(rawNames string) []*aitool.Tool {
 		wanted[name] = struct{}{}
 		names = append(names, name)
 	}
+	return names
+}
+
+// resolveForgeScopedTools 按名字解析 forge 声明的工具，同时返回解析不到的名字。
+// 工具名写错或工具被移除时不能静默丢弃：allowlist 少一个工具，模型只会在
+// 运行时才发现"工具不可用"，很难排查。
+func resolveForgeScopedTools(names []string) ([]*aitool.Tool, []string) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+
+	wanted := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		wanted[name] = struct{}{}
+	}
 
 	tools := yakscripttools.GetYakScriptAiTools(names...)
-	seen := make(map[string]struct{}, len(tools))
+	seen := make(map[string]struct{}, len(tools)+len(names))
 	for _, tool := range tools {
 		if tool != nil {
 			seen[tool.Name] = struct{}{}
@@ -266,5 +303,27 @@ func getForgeScopedTools(rawNames string) []*aitool.Tool {
 		seen[tool.Name] = struct{}{}
 		tools = append(tools, tool)
 	}
+
+	var missing []string
+	for _, name := range names {
+		if _, ok := seen[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	return tools, missing
+}
+
+// getForgeScopedTools 解析 forge 工具清单；解析失败的名字会打警告，不静默丢弃。
+func getForgeScopedTools(rawNames string) []*aitool.Tool {
+	tools, missing := resolveForgeScopedTools(splitForgeToolNames(rawNames))
+	for _, name := range missing {
+		log.Warnf("forge tool %q is not registered; check the forge tools list for typos or a removed tool", name)
+	}
 	return tools
+}
+
+// missingForgeScopeTools 返回声明了但解析不到的工具名，供测试与诊断使用。
+func missingForgeScopeTools(rawNames string) []string {
+	_, missing := resolveForgeScopedTools(splitForgeToolNames(rawNames))
+	return missing
 }

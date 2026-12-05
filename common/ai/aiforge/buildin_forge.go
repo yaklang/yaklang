@@ -3,6 +3,7 @@ package aiforge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -189,51 +190,57 @@ const buildInForgeEmbedKey = "6ef3c850244a2b26ed0b163d1fda9600"
 // syncBuildInForgeInternal 将内置 AI forge 从 embed 同步到数据库，不更新 hash（由调用方决定）
 func syncBuildInForgeInternal() error {
 	resetBuildInForgeRegisterTrace()
+	var syncErrors []error
+	register := func(name string) {
+		if err := registerBuildInForge(name); err != nil {
+			syncErrors = append(syncErrors, fmt.Errorf("register built-in forge %q: %w", name, err))
+		}
+	}
 
 	// xdr_yx 分支：本地维护的安全智能体 forge（AI SenSo 数字员工），
 	// 替代上游默认 forge。与 main 同步源码时，仅保留本清单。
-	registerBuildInForge("vuln_warning_intelligence")
-	registerBuildInForge("single_alert_triage")
-	registerBuildInForge("异常行为狩猎")
-	registerBuildInForge("安全事件响应编排")
-	registerBuildInForge("安全运营报告生成")
-	registerBuildInForge("XDR安全运营研判")
-	registerBuildInForge("安全成熟度评估")
-	registerBuildInForge("security_awareness_training")
-	registerBuildInForge("XDR告警研判")
-	registerBuildInForge("TDA威胁研判")
-	registerBuildInForge("主机安全研判")
-	registerBuildInForge("资产测绘")
-	registerBuildInForge("指纹识别")
-	registerBuildInForge("端口扫描")
-	registerBuildInForge("子域名枚举")
-	registerBuildInForge("域名情报分析")
-	registerBuildInForge("敏感信息发现")
-	registerBuildInForge("弱口令评估")
-	registerBuildInForge("Web漏洞分析")
-	registerBuildInForge("接口安全检测")
-	registerBuildInForge("爬虫任务编排")
-	registerBuildInForge("钓鱼邮件分析")
-	registerBuildInForge("流量包分析")
-	registerBuildInForge("主机取证分析")
-	registerBuildInForge("日志关联分析")
-	registerBuildInForge("基线合规核查")
-	registerBuildInForge("云安全评估")
-	registerBuildInForge("容器镜像扫描")
-	registerBuildInForge("移动应用分析")
-	registerBuildInForge("供应链风险评估")
-	registerBuildInForge("数据泄露排查")
-	registerBuildInForge("用户行为审计")
-	registerBuildInForge("威胁情报预警")
-	registerBuildInForge("应急响应助手")
-	registerBuildInForge("应急响应处置")
-	registerBuildInForge("代码审计")
-	registerBuildInForge("渗透测试")
-	registerBuildInForge("银狐木马排查")
-	registerBuildInForge("深度渗透测试")
+	register("vuln_warning_intelligence")
+	register("single_alert_triage")
+	register("异常行为狩猎")
+	register("安全事件响应编排")
+	register("安全运营报告生成")
+	register("XDR安全运营研判")
+	register("安全成熟度评估")
+	register("security_awareness_training")
+	register("XDR告警研判")
+	register("TDA威胁研判")
+	register("主机安全研判")
+	register("资产测绘")
+	register("指纹识别")
+	register("端口扫描")
+	register("子域名枚举")
+	register("域名情报分析")
+	register("敏感信息发现")
+	register("弱口令评估")
+	register("Web漏洞分析")
+	register("接口安全检测")
+	register("爬虫任务编排")
+	register("钓鱼邮件分析")
+	register("流量包分析")
+	register("主机取证分析")
+	register("日志关联分析")
+	register("基线合规核查")
+	register("云安全评估")
+	register("容器镜像扫描")
+	register("移动应用分析")
+	register("供应链风险评估")
+	register("数据泄露排查")
+	register("用户行为审计")
+	register("威胁情报预警")
+	register("应急响应助手")
+	register("应急响应处置")
+	register("代码审计")
+	register("渗透测试")
+	register("银狐木马排查")
+	register("深度渗透测试")
 
 	cleanupRemovedBuildInForges()
-	return nil
+	return errors.Join(syncErrors...)
 }
 
 func cleanupRemovedBuildInForges() {
@@ -429,25 +436,23 @@ func getBuildInForgeFromFS(name string) (*schema.AIForge, error) {
 		// Try to get forge config
 		_, forge, err = getBuildInForgeConfig(name)
 		if err != nil {
-			return nil, fmt.Errorf(`failed to find forge config for "%v"`, name)
+			return nil, fmt.Errorf(`failed to load forge config for "%v": %w`, name, err)
 		}
 		forge.ForgeName = name
 	}
 	return forge, nil
 }
 
-func registerBuildInForge(name string) {
+func registerBuildInForge(name string) error {
 	noteBuildInForgeRegistration(name)
 	forge, err := getBuildInForgeFromFS(name)
 	if err != nil {
-		log.Error(err)
-		return
+		return err
 	}
-	err = yakit.CreateOrUpdateAIForgeByName(consts.GetGormProfileDatabase(), forge.ForgeName, forge)
-	if err != nil {
-		log.Errorf("create or update forge %v failed: %v", name, err)
-		return
+	if err = yakit.CreateOrUpdateAIForgeByName(consts.GetGormProfileDatabase(), forge.ForgeName, forge); err != nil {
+		return fmt.Errorf("create or update forge %q failed: %w", name, err)
 	}
+	return nil
 }
 
 func UpdateForgesMetaData(inputDir, outputDir string, concurrency int, forceUpdate bool) error {
