@@ -38,12 +38,15 @@ func (e *commandEnv) structs(c *cli.Context) error {
 	if result.Program == nil {
 		return cli.NewExitError("structs: lift produced no SSA program", 1)
 	}
-	language := ""
-	if result.Artifact != nil && result.Artifact.Language != nil {
+	language := c.String("language")
+	if language == "" && result.Artifact != nil && result.Artifact.Language != nil {
 		language = string(result.Artifact.Language.Language)
-		if language == "go" {
-			language = "golang"
-		}
+	}
+	switch language {
+	case "go":
+		language = "golang"
+	case "c++":
+		language = "cpp"
 	}
 	recovered, err := structrecover.RecoverDetailed(result.Program,
 		structrecover.WithMinFields(c.Int("min-fields")),
