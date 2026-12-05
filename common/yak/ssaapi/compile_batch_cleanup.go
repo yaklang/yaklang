@@ -56,14 +56,14 @@ func (task compileBatchCleanup) run() error {
 			}
 		}
 		task.config.structScan.WaitSaves()
-		if task.program.Cache != nil {
-			task.program.Cache.EnableInstructionSpill()
-		}
 	}
 
 	// The cache owns database selection. A batch may hand off persistence only
 	// after its unit bodies have finished building.
 	if task.program.Cache != nil {
+		if task.structScan && task.incremental {
+			task.program.Cache.EnableInstructionSpill()
+		}
 		// One barrier line per batch. Without it a slow scan cannot be
 		// attributed between building, spilling, auxiliary stores and
 		// release: the per-batch wall clock alone does not say which step
@@ -109,6 +109,11 @@ func (task compileBatchCleanup) run() error {
 		releaseOrdinary := step()
 		task.program.ReleaseSettledIndexes()
 		releaseIndex := step()
+		if task.structScan && !task.incremental {
+			// Restoring capacity and TTL tracking on the entire package
+			// would enqueue evictions ahead of the bounded explicit flush.
+			task.program.Cache.EnableInstructionSpill()
+		}
 		task.program.CheckMemoryPressure(task.batchIndex+1, task.batchCount)
 		memPressure := step()
 		if stats := task.program.Cache.InstructionCacheStats(); true {
