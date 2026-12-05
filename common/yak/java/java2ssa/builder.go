@@ -148,6 +148,9 @@ type singleFileBuilder struct {
 	stableTempCounter    int
 	stableAnonClassSeq   int
 	pendingLoopLabel     string
+	yieldResult          func(ssa.Value)
+	lambdaMethods        map[*ssa.Function]string
+	nonNullResults       map[int64]struct{}
 	collectionBlock      *ssa.BasicBlock
 	localCollections     map[int64]*javaLocalCollection
 }
@@ -163,6 +166,9 @@ func (b *singleFileBuilder) forkForLazyBuild() *singleFileBuilder {
 		return nil
 	}
 	fork := *b
+	fork.yieldResult = nil
+	fork.lambdaMethods = nil
+	fork.nonNullResults = nil
 	fork.collectionBlock = nil
 	fork.localCollections = nil
 	fork.constMap = make(map[string]ssa.Value, len(b.constMap))

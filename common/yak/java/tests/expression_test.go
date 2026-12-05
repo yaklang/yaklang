@@ -220,7 +220,7 @@ public class Main {
 			yield 222;
 }};
 		println(b);
-		`, []string{"11", "22", "222"}, t)
+		`, []string{"22", "222"}, t)
 	})
 
 	t.Run("test switch expression with default  1", func(t *testing.T) {
@@ -237,7 +237,7 @@ public class Main {
 		default -> 22 ;
 };
 		println(b);
-		`, []string{"11", "22"}, t)
+		`, []string{"22"}, t)
 	})
 	t.Run("test switch expression with default  2", func(t *testing.T) {
 		CheckJavaPrintlnValue(` 
@@ -257,7 +257,7 @@ public class Main {
 }
 };
 		println(b);
-		`, []string{"11", "222", "22"}, t)
+		`, []string{"222", "22"}, t)
 	})
 
 	t.Run("test switch expression with default  3", func(t *testing.T) {

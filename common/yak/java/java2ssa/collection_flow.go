@@ -3,23 +3,32 @@ package java2ssa
 import (
 	"strings"
 
+	javaparser "github.com/yaklang/yaklang/common/yak/java/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // javaLocalCollection models a freshly allocated collection within one basic
-// block. An unknown call may mutate an escaped alias, so it ends the model.
+// block. Map facts describe individual last writes. A list additionally
+// needs its size and order to resolve an index.
 type javaLocalCollection struct {
 	entries  map[string]ssa.Value
 	elements []ssa.Value
 }
 
-func (y *singleFileBuilder) clearLocalCollections() {
-	y.collectionBlock = nil
-	y.localCollections = nil
+func (y *singleFileBuilder) invalidateLocalCollections() {
+	for id, collection := range y.localCollections {
+		if collection.entries == nil || y.collectionBlock != y.CurrentBlock {
+			delete(y.localCollections, id)
+		} else {
+			// A call may change any entry, but cannot change the allocated
+			// object's class. A later put can establish a new fact.
+			clear(collection.entries)
+		}
+	}
 }
 
 func (y *singleFileBuilder) EmitCall(call *ssa.Call) *ssa.Call {
-	y.clearLocalCollections()
+	y.invalidateLocalCollections()
 	return y.FunctionBuilder.EmitCall(call)
 }
 
@@ -41,7 +50,10 @@ func (y *singleFileBuilder) trackLocalCollection(value ssa.Value, rawName string
 		return
 	}
 	y.collectionBlock = y.CurrentBlock
-	y.localCollections = map[int64]*javaLocalCollection{value.GetId(): collection}
+	if y.localCollections == nil {
+		y.localCollections = make(map[int64]*javaLocalCollection)
+	}
+	y.localCollections[value.GetId()] = collection
 }
 
 func (y *singleFileBuilder) localCollection(value ssa.Value) *javaLocalCollection {
@@ -51,7 +63,7 @@ func (y *singleFileBuilder) localCollection(value ssa.Value) *javaLocalCollectio
 	return y.localCollections[value.GetId()]
 }
 
-func (y *singleFileBuilder) applyCollectionCall(collection *javaLocalCollection, method string, args []ssa.Value) (ssa.Value, bool) {
+func (y *singleFileBuilder) applyCollectionCall(collection *javaLocalCollection, method string, args []ssa.Value, arguments javaparser.IArgumentsContext) (ssa.Value, bool) {
 	if len(args) == 0 {
 		return nil, false
 	}
@@ -68,6 +80,10 @@ func (y *singleFileBuilder) applyCollectionCall(collection *javaLocalCollection,
 			return old, true
 		case method == "get" && len(args) == 1:
 			return collection.entries[text], true
+		case method == "remove" && len(args) == 1:
+			old := collection.entries[text]
+			delete(collection.entries, text)
+			return old, true
 		default:
 			return nil, false
 		}
@@ -77,19 +93,37 @@ func (y *singleFileBuilder) applyCollectionCall(collection *javaLocalCollection,
 		return nil, true
 	}
 	index, known := ssa.ReachingConstant(args[0])
-	if len(args) != 1 || !known {
+	if !known {
 		return nil, false
 	}
-	// Only primitive int selects remove(int) unambiguously.
 	position, integral := index.GetRawValue().(int)
-	if !integral || position < 0 || position >= len(collection.elements) {
+	if !integral || position < 0 || position > len(collection.elements) {
+		return nil, false
+	}
+	if method == "add" && len(args) == 2 {
+		collection.elements = append(collection.elements, nil)
+		copy(collection.elements[position+1:], collection.elements[position:])
+		collection.elements[position] = args[1]
+		return nil, true
+	}
+	if position == len(collection.elements) {
 		return nil, false
 	}
 	value := collection.elements[position]
-	switch method {
-	case "get":
+	switch {
+	case method == "get" && len(args) == 1:
 		return value, true
-	case "remove":
+	case method == "set" && len(args) == 2:
+		collection.elements[position] = args[1]
+		return value, true
+	case method == "remove" && len(args) == 1:
+		// Autoboxing can give an Integer variable the same reaching SSA
+		// constant as an int. An integer literal selects remove(int).
+		expr := arguments.ExpressionList().Expression(0)
+		primary, ok := expr.(*javaparser.PrimaryExpressionContext)
+		if !ok || primary.Primary().Literal() == nil || primary.Primary().Literal().IntegerLiteral() == nil {
+			return nil, false
+		}
 		collection.elements = append(collection.elements[:position], collection.elements[position+1:]...)
 		return value, true
 	default:

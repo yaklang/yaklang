@@ -8,7 +8,112 @@ import (
 )
 
 func (y *singleFileBuilder) EmitBinOp(op ssa.BinaryOpcode, left, right ssa.Value) ssa.Value {
+	if op == ssa.OpEq || op == ssa.OpNotEq {
+		if isJavaNull(left) && y.javaNonNull(right) || isJavaNull(right) && y.javaNonNull(left) {
+			return y.EmitConstInst(op == ssa.OpNotEq)
+		}
+	}
 	return y.FunctionBuilder.EmitBinOpWithConstantFold(op, left, right, foldJavaBinary)
+}
+
+// Record a fact about the SSA result on normal completion. The call remains
+// in the program, including its operands and any exceptional control flow.
+func (y *singleFileBuilder) recordNonNull(v ssa.Value) {
+	if v == nil || v.GetId() <= 0 {
+		return
+	}
+	if y.nonNullResults == nil {
+		y.nonNullResults = make(map[int64]struct{})
+	}
+	y.nonNullResults[v.GetId()] = struct{}{}
+}
+
+func (y *singleFileBuilder) knownNonNullResult(v ssa.Value) bool {
+	if v == nil || v.GetFunc() != y.Function || v.IsMember() {
+		return false
+	}
+	_, ok := y.nonNullResults[v.GetId()]
+	return ok
+}
+
+// Match the unresolved package-qualified JDK symbol. An instance variable,
+// parameter, field or source-defined class can have the same spelling.
+func qualifiedJavaSymbol(v ssa.Value, parts ...string) bool {
+	for i := len(parts) - 1; i >= 0; i-- {
+		u, ok := ssa.ToUndefined(v)
+		if !ok {
+			return false
+		}
+		if i == 0 {
+			return !u.IsMember() && u.Kind == ssa.UndefinedValueInValid && u.GetName() == parts[0]
+		}
+		pairs := u.GetObjectKeyPairs()
+		if len(pairs) != 1 {
+			return false
+		}
+		key, ok := ssa.ToConstInst(pairs[0].Key)
+		if !ok || key.GetRawValue() != parts[i] {
+			return false
+		}
+		v = pairs[0].Object
+	}
+	return false
+}
+
+func isJavaNull(v ssa.Value) bool {
+	c, ok := ssa.ReachingConstant(v)
+	return ok && c.GetRawValue() == nil
+}
+
+// At a join following "if (x == null) x = ...", the old definition of x
+// reaches the join only on the non-null edge. Check the actual branch target
+// and operand identity before using that refinement.
+func (y *singleFileBuilder) javaNonNull(v ssa.Value) bool {
+	if y.knownNonNullResult(v) {
+		return true
+	}
+	phi, ok := ssa.ToPhi(v)
+	if !ok || phi.IsMember() || len(phi.Edge) != 2 || len(phi.LoopCarriedEdges) != 0 {
+		return false
+	}
+	block := phi.GetBlock()
+	if block == nil || len(block.Preds) != len(phi.Edge) {
+		return false
+	}
+	for i, id := range phi.Edge {
+		incoming, ok := phi.GetValueById(id)
+		if !ok || incoming.IsMember() {
+			return false
+		}
+		if c, known := ssa.ReachingConstant(incoming); known && c.GetRawValue() != nil {
+			continue
+		}
+		if y.knownNonNullResult(incoming) {
+			continue
+		}
+		predInst, _ := phi.GetValueById(block.Preds[i])
+		pred, ok := ssa.ToBasicBlock(predInst)
+		if !ok || len(pred.Insts) == 0 {
+			return false
+		}
+		last, _ := phi.GetInstructionById(pred.Insts[len(pred.Insts)-1])
+		branch, ok := ssa.ToIfInstruction(last)
+		if !ok {
+			return false
+		}
+		cond, _ := phi.GetValueById(branch.Cond)
+		cmp, ok := ssa.ToBinOp(cond)
+		if !ok || !(cmp.Op == ssa.OpEq && branch.False == block.GetId() ||
+			cmp.Op == ssa.OpNotEq && branch.True == block.GetId()) {
+			return false
+		}
+		lhs, _ := cmp.GetValueById(cmp.X)
+		rhs, _ := cmp.GetValueById(cmp.Y)
+		if !(cmp.X == id && isJavaNull(rhs) || cmp.Y == id && isJavaNull(lhs)) {
+			return false
+		}
+	}
+	return true
 }
 
 func foldJavaBinary(x, y *ssa.ConstInst, op ssa.BinaryOpcode) *ssa.ConstInst {
@@ -78,32 +183,43 @@ func constantCharAt(receiver, index ssa.Value) (uint16, bool) {
 	return units[i], true
 }
 
-func (y *singleFileBuilder) constantSwitchCase(condition ssa.Value, cases []javaparser.IExpressionListContext) (int, bool) {
+func (y *singleFileBuilder) constantSwitchCase(condition ssa.Value, cases []javaparser.IExpressionListContext, nullCase int) (int, bool) {
 	target, known := ssa.ReachingConstant(condition)
-	if !known || (!target.IsNumber() && !target.IsString()) {
+	if !known {
 		return 0, false
 	}
-	// Only literal labels can be evaluated here without lowering code in a
-	// different scope from the original switch builder.
-	var labels [][]javaparser.IExpressionContext
-	for _, raw := range cases {
-		list, ok := raw.(*javaparser.ExpressionListContext)
-		if !ok || list == nil {
+	if target.GetRawValue() == nil {
+		return nullCase, nullCase >= 0
+	}
+	if !target.IsNumber() && !target.IsString() {
+		return 0, false
+	}
+	for index, list := range cases {
+		if index == nullCase {
+			continue
+		}
+		if list == nil {
 			return 0, false
 		}
-		expressions := list.AllExpression()
-		for _, expression := range expressions {
-			primary, ok := expression.(*javaparser.PrimaryExpressionContext)
-			if !ok || primary.Primary().(*javaparser.PrimaryContext).Literal() == nil {
+		for _, expr := range list.AllExpression() {
+			primary, ok := expr.(*javaparser.PrimaryExpressionContext)
+			if !ok {
 				return 0, false
 			}
-		}
-		labels = append(labels, expressions)
-	}
-	for index, expressions := range labels {
-		for _, expression := range expressions {
-			label, known := ssa.ReachingConstant(y.VisitExpression(expression))
-			if !known {
+			var value ssa.Value
+			switch p := primary.Primary(); {
+			case p.Literal() != nil:
+				value = y.VisitLiteral(p.Literal())
+			case p.Identifier() != nil:
+				value = y.PeekValue(p.Identifier().GetText())
+				if value == nil || value.IsMember() || value.GetFunc() != y.Function {
+					return 0, false
+				}
+			default:
+				return 0, false
+			}
+			label, ok := ssa.ReachingConstant(value)
+			if !ok {
 				return 0, false
 			}
 			equal := ssa.CalcConstBinary(target, label, ssa.OpEq)

@@ -317,9 +317,7 @@ func TestJavaBasic_Variable_SwitchArrow(t *testing.T) {
 	    println(a);
 		`, []string{
 			"1",
-			"22",
-			"phi(a)[22,1]",
-			"phi(a)[phi(a)[22,1],1]",
+			"1",
 		},
 			t)
 	})
@@ -334,8 +332,7 @@ func TestJavaBasic_Variable_SwitchArrow(t *testing.T) {
 	    println(a);
 		`, []string{
 			"1",
-			"phi(a)[22,1]",
-			"phi(a)[22,1]",
+			"1",
 		},
 			t)
 	})
@@ -484,7 +481,7 @@ func TestYaklangBasic_CFG_Break(t *testing.T) {
 		}
 		println(a) ;
 		`, []string{
-			"phi(a)[2,phi(a)[3,1]]",
+			"phi(a)[2,4]",
 		}, t)
 	})
 
