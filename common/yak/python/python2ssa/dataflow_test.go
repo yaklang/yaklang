@@ -134,3 +134,79 @@ initial = "second"
 observe(read())
 `, "observe(* #-> * as $value)", `"first"`)
 }
+
+func TestPythonConfigParserDataflow(t *testing.T) {
+	const code = `import configparser as config
+
+def run():
+    settings = config.ConfigParser()
+    settings.add_section("local")
+    settings.add_section("remote")
+    settings.set("local", "Title", source())
+    settings.set("remote", "title", "separate section")
+    alias = settings
+    observe(alias.get("local", "title"))
+    alias.set("local", "TITLE", "overwritten")
+    safe(settings.get("local", "title"))
+    safe(settings.get("remote", "title"))
+    other = config.ConfigParser()
+    other.add_section("local")
+    other.set("local", "Title", "separate instance")
+    safe(other.get("local", "title"))
+`
+	checkObserved(t, code, `
+source() as $source
+observe(* #{until: "* & $source"}-> as $value)
+`, `FreeValue-source()`)
+	checkObserved(t, code, `
+source() as $source
+safe(* #{until: "* & $source"}-> as $value)
+`)
+}
+
+func TestPythonHelperReturnFormatDataflow(t *testing.T) {
+	const code = `class Wrapper:
+    def read(self):
+        return source()
+
+def render():
+    item = Wrapper().read()
+    if not item:
+        item = "fallback"
+    return "first {unused_name}, second {item}, third {static}, end {static}!".format(
+        item=item, static="fixed", unused_name="heading", ignored=unrelated())
+
+observe(render())
+`
+	checkObserved(t, code, `
+source() as $source
+unrelated() as $unrelated
+$source + $unrelated as $inputs
+observe(* #{until: "* & $inputs"}-> as $value)
+`, `FreeValue-source()`)
+	prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+	require.NoError(t, err)
+	result, err := prog.SyntaxFlowWithError(`render<getReturns>?{opcode: call} as $format`)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("format"), 1)
+}
+
+func TestPythonMixedPhiFormattingDataflow(t *testing.T) {
+	prog, err := ssaapi.Parse(`def render(flag):
+    value = "fixed"
+    if flag:
+        value = source()
+    observe(f"{value}")
+    observe("{}".format(value))
+`, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+	require.NoError(t, err)
+	result, err := prog.SyntaxFlowWithError(`
+source() as $source
+observe(* #{until: "* & $source"}-> as $flow)
+observe(* as $formatted)
+$formatted #{until: "*?{opcode: typecast}"}-> as $conversions
+`)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("flow"), 1)
+	require.Len(t, result.GetValues("conversions"), 2)
+}

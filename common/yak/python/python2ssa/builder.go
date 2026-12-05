@@ -376,6 +376,9 @@ func (b *singleFileBuilder) resolvePythonSubmoduleImport(bindingName, sourceName
 	if err != nil || childLib == nil {
 		return nil
 	}
+	if childLib.ExportValue.Count() == 0 {
+		return nil
+	}
 	ex := ssa.NewExternLib(bindingName, b.FunctionBuilder, nil)
 	ex.LibraryName = sourceName
 	ex.SetExtern(true)
@@ -708,6 +711,9 @@ func (b *singleFileBuilder) bindImportedPlaceholder(bindingName, sourceName stri
 	value := b.newDynamicPlaceholder(sourceName)
 	if value == nil || bindingName == "" {
 		return value
+	}
+	if imports := pythonImportPlaceholders(value.GetProgram()); imports != nil {
+		imports.Store(value.GetId(), struct{}{})
 	}
 	b.AssignVariable(b.createVar(bindingName), value)
 	return value

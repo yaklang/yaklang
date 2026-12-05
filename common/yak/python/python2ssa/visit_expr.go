@@ -680,7 +680,7 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 	// Prefer values already visible in the current function/scope before checking
 	// imports, so local variables continue to shadow imported names.
 	if varVal := b.PeekValueInThisFunction(name); varVal != nil {
-		return varVal
+		return resolvePythonCapturedImport(varVal)
 	}
 	if importValue, ok := b.GetProgram().ReadImportValue(name); ok {
 		return importValue
@@ -708,7 +708,7 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 	// Fall back to the original full lookup path for closure/freevalue resolution,
 	// externs, and undefined placeholders.
 	if varVal := b.ReadValue(name); varVal != nil {
-		return varVal
+		return resolvePythonCapturedImport(varVal)
 	}
 
 	// Variable doesn't exist yet, emit undefined
@@ -1074,6 +1074,7 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		actual[i].value = b.normalizePythonCallArgument(a.value)
 	}
 	call := b.boundCall(obj, actual, nil)
+	b.bindConfigParserOption(obj, actual, call)
 	return b.ensureDynamicValueType(b.EmitCall(call))
 }
 

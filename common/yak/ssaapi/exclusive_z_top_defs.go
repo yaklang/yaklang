@@ -60,6 +60,16 @@ func (v Values) GetTopDefs(opts ...OperationOption) Values {
 	return MergeValues(ret)
 }
 
+func phiHasLiteralInputs(phi *ssa.Phi) bool {
+	for _, id := range phi.Edge {
+		value, ok := phi.GetValueById(id)
+		if !ok || !ssa.IsConstInst(value) {
+			return false
+		}
+	}
+	return len(phi.Edge) > 0
+}
+
 func (i *Value) visitedDefs(actx *AnalyzeContext, opt ...OperationOption) (result Values) {
 	var vals Values
 	if i.getValue() == nil {
@@ -393,10 +403,15 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return append(i.visitedDefs(actx, opt...), later...)
 	case *ssa.Phi:
-		conds := inst.GetControlFlowConditions()
 		result := getMemberCall(i, inst, actx)
-		for _, cond := range conds {
+		literalInputs := phiHasLiteralInputs(inst)
+		for _, cond := range inst.GetControlFlowConditions() {
 			if utils.IsNil(cond) {
+				continue
+			}
+			// Choosing between literals cannot transfer input data. Retain literal
+			// CFG conditions for callers that inspect the reachable constants.
+			if literalInputs && (!ssa.IsConstInst(cond) || cond.IsMember()) {
 				continue
 			}
 			ret := i.NewValue(cond).getTopDefs(actx, opt...)

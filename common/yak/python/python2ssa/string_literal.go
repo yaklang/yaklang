@@ -248,7 +248,9 @@ func (b *singleFileBuilder) formatField(value ssa.Value, conversion string, spec
 			}
 			return b.EmitCall(b.NewCall(bound, args))
 		}
-		if value.GetType() != nil && value.GetType().GetTypeKind() == ssa.StringTypeKind {
+		// A Phi may adopt its type from just one incoming value. Keep the text
+		// conversion explicit at a merge even when SSA already inferred string.
+		if value.GetOpcode() != ssa.SSAOpcodePhi && value.GetType() != nil && value.GetType().GetTypeKind() == ssa.StringTypeKind {
 			return value
 		}
 		return b.EmitTypeCast(value, ssa.CreateStringType())

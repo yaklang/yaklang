@@ -323,11 +323,17 @@ func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglis
 		parts = append(parts, b.formatField(v, "", nil))
 		format = format[end+1:]
 	}
-	result := ssa.Value(b.EmitConstInst(""))
+	var result strings.Builder
 	for _, part := range parts {
-		result = b.EmitBinOp(ssa.OpAdd, result, part)
+		text, ok := constStringValue(part)
+		if !ok {
+			// One formatting result uses all selected fields directly. A chain of
+			// additions makes even a single field's flow grow with template length.
+			return b.stringOperation("format", parts)
+		}
+		result.WriteString(text)
 	}
-	return result
+	return b.EmitConstInst(result.String())
 }
 
 // For the positional %s conversion Python formats each tuple element. Other
