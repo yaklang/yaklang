@@ -13,6 +13,7 @@ DESC
 	solution: <<<SOLUTION
 使用预定义模板，并将动态数据作为渲染参数传入。
 SOLUTION
+	rule_id: "0d47ae9e-7f43-4bbf-91a1-55700a9d0466"
 )
 
 .from_string() as $calls;
@@ -22,4 +23,5 @@ $receivers?{<getCallee><name>?{have: /^jinja2\.(?:(?:environment|sandbox)\.)?(?:
 $receivers?{<getCallee><name>?{have: /(^|\.)(Environment|SandboxedEnvironment|ImmutableSandboxedEnvironment)$/} && <getCallee><getObject><name>?{have: /^jinja2(?:\.(?:environment|sandbox))?$/}} as $environment;
 $receivers?{<fullTypeName>?{have: /^jinja2\.(?:(?:environment|sandbox)\.)?(?:Environment|SandboxedEnvironment|ImmutableSandboxedEnvironment)$/}} as $environment;
 $calls?{<getCallee><getObject> & $environment}?{<getActualParams>?{!(* & $receivers)}<slice(index=0)>?{!opcode: const}} as $output;
-alert $output;
+alert $output
+

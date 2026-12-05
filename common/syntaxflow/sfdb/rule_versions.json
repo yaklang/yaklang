@@ -902,8 +902,8 @@
   {
     "rule_id": "7b798768-13e1-4dcd-8ab5-99a6f9635605",
     "rule_name": "数据流：检测Java路径穿越漏洞",
-    "hash": "fef4b96ad4ef6eef45cde1c93f51b0130c92b65e2523e67099e016217f98a7a7",
-    "version": "20261206.0001"
+    "hash": "3855d1c31d741446d05c039d78c1576828094b76b92fe29bd35179a1a0bc9863",
+    "version": "20261206.0002"
   },
   {
     "rule_id": "7501f545-a313-4bb7-b6bb-48aab80cb284",
@@ -1172,8 +1172,8 @@
   {
     "rule_id": "52765bd8-011f-49f1-a492-c8f172b3acdc",
     "rule_name": "数据流：检测 Java Spring Boot 任意文件删除",
-    "hash": "6ef2956763cafeb5e9f05a27faf66b239ae764a27a9485f4fe91093fa9d52539",
-    "version": "20261203.0001"
+    "hash": "142672810c3bac869711b0881aed8802dba01633e43f0da510b0789973721d37",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "41bfcaa6-f47e-4843-8bf0-9575eea4ee7a",
@@ -1238,8 +1238,8 @@
   {
     "rule_id": "91441632-5409-4bfe-8c54-cb49e21c870d",
     "rule_name": "检测Java Servlet XSS漏洞",
-    "hash": "0093be298ee9d169857507653d0ae6bce099289141eaa772f123c2f7ed6d0cbb",
-    "version": "20261206.0001"
+    "hash": "fbb10615dba33ae779698c74fefc4eb6135c4a59a03c2f4dc71b4fd7669640e5",
+    "version": "20261206.0002"
   },
   {
     "rule_id": "0a730078-cd82-4dc4-8bc9-b19b8a10fee9",
@@ -1862,14 +1862,14 @@
   {
     "rule_id": "7e9783e9-58c5-46b4-96d7-0cfa184ae67a",
     "rule_name": "结构匹配：检测Python Jinja2 from_string SSTI漏洞",
-    "hash": "9efc78fbc53a7acd697706a3c18e891d21a3b21d9522dfe299e0975078c2b722",
-    "version": "20261109.0002"
+    "hash": "8214ad3b8480319fe2e24ea254c6a4daf3097f2fd341cec7dec8d38b43e613d3",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "b0e529e8-d502-4178-81d6-c2554863f2e6",
     "rule_name": "结构匹配：检测Python tarfile模块路径遍历漏洞",
-    "hash": "e517f379a946d878ed63a8ded7d1c1fc1c993a0a288b8c38d88001c83b8af27f",
-    "version": "20261109.0001"
+    "hash": "18adc6baf690e105c9533e46c88bdff8a5854b51e3df0ac54becb740e996617e",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "c1ea6466-8eab-4f25-828a-b50a1556307c",
@@ -2306,8 +2306,8 @@
   {
     "rule_id": "source-secret-password-assignment",
     "rule_name": "检测硬编码密码赋值",
-    "hash": "9bb29cd541abb0909b1e93db1126a97c217a44fb94eb2fc1c93f35eaead95e1d",
-    "version": "20261109.0002"
+    "hash": "a81b6f7c9f10900b458c76669d2a9d075f60b9a725d99f3f78061fccf452846e",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "source-secret-stripe",
@@ -4190,8 +4190,8 @@
   {
     "rule_id": "source-python-jinja2-from-string",
     "rule_name": "源码匹配：检测 Python jinja2 字符串模板",
-    "hash": "0d74f56d2c190e6e35ae9d118a518affdcdbb1f5b4d6e98f0aae54fb58d624b5",
-    "version": "20261109.0001"
+    "hash": "e265a9adfd5bf86c71efab12182a0b5995319486da231b69324277c0b58dbd22",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "source-python-pycrypto-des",
@@ -4748,8 +4748,8 @@
   {
     "rule_id": "struct-python-jinja2-from-string",
     "rule_name": "结构匹配：Python jinja2 from_string",
-    "hash": "2547d6ced02a67bc88c7f398c5ba0a986051edae34751601f06dfc3767e76cd8",
-    "version": "20261109.0001"
+    "hash": "4094b2e6e97d60922cd03005acec871da3e1abbd9e5e2dc173615ca2c70f0d21",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "struct-python-jsonpickle",
@@ -5066,14 +5066,14 @@
   {
     "rule_id": "ssa-csharp-log-concat",
     "rule_name": "结构匹配：C# 日志拼接外部数据",
-    "hash": "41dd2b19303d298d9949c70e44dada3a083ef248ca88698dd070339e26486a28",
-    "version": "20261109.0001"
+    "hash": "47525ce5376fd1614599c0613b968ea88d9be5e0e50b6bf9add678cadee059ff",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "ssa-csharp-response-header",
     "rule_name": "结构匹配：C# 响应头写入外部值",
-    "hash": "ada8abc42f4a6e67b9cf8749a6ff9946286cf634f4ddc56561f56d4cded2a8df",
-    "version": "20261109.0001"
+    "hash": "90c277cdaa344fc09d13350a61e54457200fae4f70d4c10cfb3b26f848846165",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "ssa-csharp-try-update-model",
@@ -5576,8 +5576,8 @@
   {
     "rule_id": "a2b7cbe6-4f5c-4abf-b401-228e4faaaaa9",
     "rule_name": "数据流：Java 日志注入：请求数据写入日志",
-    "hash": "fd80c9e2d4c091b1c201f0673d1a30cbf3ae0550f1adba6f9df9b52b7dc51688",
-    "version": "20261109.0003"
+    "hash": "bf96d8ba1f6b7e324fcefddcf135560bfc68de878893393da25147bd848b5abb",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "ab28df7c-c941-49cd-9a0e-eeaa17ada85e",
@@ -7641,6 +7641,12 @@
     "rule_id": "ssa-java-session-request-attribute-name",
     "rule_name": "Java 请求数据控制 HTTP 会话属性名",
     "hash": "c97cbd083ea8a47d779378e846b450ffebd1cd20cc3534e1ca09f33502157e91",
+    "version": "20261206.0001"
+  },
+  {
+    "rule_id": "0d47ae9e-7f43-4bbf-91a1-55700a9d0466",
+    "rule_name": "Jinja2 动态模板编译（Python 库规则）",
+    "hash": "f35a8574e17ed19efe8f3c22c836756968ce6ad220f110385878ccc2f78f731e",
     "version": "20261206.0001"
   }
 ]
