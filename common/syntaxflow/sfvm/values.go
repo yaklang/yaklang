@@ -224,6 +224,22 @@ func (s *SFFrame) runValueOperatorPipeline(source Values, predecessorLabel strin
 	}, f)
 }
 
+// ValueTraversalFilter is a runtime option that scopes the results of graph
+// navigation within a frame.
+type ValueTraversalFilter func(Values) Values
+
+func (s *SFFrame) runTraversalPipeline(source Values, label string, operation func(ValueOperator) (Values, error)) (Values, error) {
+	for _, option := range s.config.RuntimeOptions {
+		if filter, ok := option.(ValueTraversalFilter); ok {
+			return s.runValueOperatorPipeline(source, label, func(value ValueOperator) (Values, error) {
+				results, err := operation(value)
+				return filter(results), err
+			})
+		}
+	}
+	return s.runValueOperatorPipeline(source, label, operation)
+}
+
 func (v Values) CompareOpcode(comparator *OpcodeComparator) (Values, []bool) {
 	var res []bool
 	var candidates []ValueOperator

@@ -1,6 +1,7 @@
 package sfreport
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // TestWriteReportSnapshot_FileIsReplacedAtomically proves a file destination is
@@ -18,11 +20,7 @@ func TestWriteReportSnapshot_FileIsReplacedAtomically(t *testing.T) {
 	path := filepath.Join(dir, "report.json")
 	require.NoError(t, os.WriteFile(path, []byte("previous"), 0o644))
 
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	require.NoError(t, err)
-	defer file.Close()
-
-	require.NoError(t, writeReportSnapshot(file, func(out io.Writer) error {
+	require.NoError(t, writeReportSnapshot(NewFileSnapshotWriter(path), func(out io.Writer) error {
 		_, err := out.Write([]byte(`{"risks":1}`))
 		return err
 	}))
@@ -38,6 +36,49 @@ func TestWriteReportSnapshot_FileIsReplacedAtomically(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	require.Equal(t, []string{"report.json"}, names, "no temporary snapshot file may remain")
+}
+
+func TestFileSnapshotWriterPublishesRepeatedReports(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		format       ReportType
+		findingCount func(*testing.T, []byte) int
+	}{
+		{"report.json", IRifyReportType, func(t *testing.T, data []byte) int {
+			var report struct{ Risks map[string]json.RawMessage }
+			require.NoError(t, json.Unmarshal(data, &report))
+			return len(report.Risks)
+		}},
+		{"report.sarif", SarifReportType, func(t *testing.T, data []byte) int {
+			var report struct {
+				Version string
+				Runs    []struct{ Results []json.RawMessage }
+			}
+			require.NoError(t, json.Unmarshal(data, &report))
+			require.Equal(t, "2.1.0", report.Version)
+			require.Len(t, report.Runs, 1)
+			return len(report.Runs[0].Results)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tc.name)
+			require.NoError(t, os.WriteFile(path, nil, 0o644))
+			report, err := ConvertSyntaxFlowResultToReport(tc.format)
+			require.NoError(t, err)
+			require.NoError(t, report.SetWriter(NewFileSnapshotWriter(path)))
+			for i, hash := range []string{"first", "second"} {
+				require.NoError(t, report.ApplyRiskUpdate(schema.RiskUpdateItem{
+					Mode: schema.RiskUpdateCreate,
+					Risk: &schema.SSARisk{Hash: hash, FromRule: "snapshot", Title: "Finding " + hash},
+				}))
+				require.NoError(t, report.Save())
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.NotEmpty(t, data)
+				require.Equal(t, i+1, tc.findingCount(t, data))
+			}
+		})
+	}
 }
 
 // TestWriteReportSnapshot_BufferIsRewound proves a non-file destination keeps

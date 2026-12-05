@@ -70,9 +70,8 @@ func (config *ssaCliConfig) DeferFunc() {
 // setReportOutput wires where this scan writes its report.
 //
 // A report is saved at every stage boundary and once more at the end, and each
-// save replaces the previous snapshot in full (see sfreport). A file can be
-// rewound to satisfy that; stdout cannot, so it is wrapped in a buffer that
-// keeps only the latest snapshot and publishes it when the scan is done.
+// save replaces the previous snapshot in full (see sfreport). File snapshots
+// are published by rename. Stdout receives the latest snapshot at scan exit.
 func setReportOutput(config *ssaCliConfig, outputFile string) error {
 	if outputFile == "" {
 		log.Infof("output file is not specified, use stdout")
@@ -100,18 +99,19 @@ func setReportOutput(config *ssaCliConfig, outputFile string) error {
 	// Backup existing file
 	if utils.GetFirstExistedFile(outputFile) != "" {
 		backup := outputFile + ".bak"
-		os.Rename(outputFile, backup)
-		os.RemoveAll(outputFile)
+		if err := os.Rename(outputFile, backup); err != nil {
+			return utils.Wrap(err, "failed to back up output file")
+		}
 	}
 
 	file, err := os.OpenFile(outputFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		return utils.Errorf("failed to create output file: %v", err)
 	}
-	config.OutputWriter = file
-	config.deferFunc = append(config.deferFunc, func() {
-		file.Close()
-	})
+	if err := file.Close(); err != nil {
+		return utils.Wrap(err, "failed to close output file")
+	}
+	config.OutputWriter = sfreport.NewFileSnapshotWriter(outputFile)
 	return nil
 }
 

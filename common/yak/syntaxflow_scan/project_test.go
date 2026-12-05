@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	_ "github.com/yaklang/yaklang/common/yak/ssa_compile"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/sfreport"
@@ -665,6 +666,109 @@ alert $call`,
 	require.True(t, result.Succeeded)
 	require.NotEmpty(t, result.ProgramName, "ScanProject must stamp a program name so SSA risks can be created")
 	require.Greater(t, alerts, 0, "memory compile must keep SSA alerts without saving results to DB")
+}
+
+func TestScanProject_FullStageMemorySSAFindingsMatchDatabase(t *testing.T) {
+	dir := t.TempDir()
+	for _, unit := range []struct{ pkg, class string }{{"alpha", "Alpha"}, {"beta", "Beta"}} {
+		pkgDir := filepath.Join(dir, unit.pkg)
+		require.NoError(t, os.MkdirAll(pkgDir, 0o755))
+		source := fmt.Sprintf(`package %s;
+class %s {
+    void run() { System.out.println("%s"); } // scan-marker
+}
+`, unit.pkg, unit.class, unit.pkg)
+		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, unit.class+".java"), []byte(source), 0o644))
+	}
+	rules := []string{
+		`desc(mode: "source", language: java, title: "source marker")
+${*.java}.pattern_regex(/scan-marker/) as $hit
+alert $hit`,
+		`desc(mode: "struct", language: java, title: "struct marker")
+System.out.println(* as $args)
+$args?{opcode: const} as $hit
+alert $hit`,
+		`desc(mode: "ssa", language: java, title: "ssa marker")
+System.out.println(* as $args)
+$args?{opcode: const} as $hit
+alert $hit`,
+	}
+	scan := func(t *testing.T, memory bool) []string {
+		t.Helper()
+		name := uuid.NewString()
+		t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
+		var findings []string
+		opts := []ssaconfig.Option{
+			ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+			ssaconfig.WithCodeSourceLocalFile(dir),
+			ssaconfig.WithProjectRawLanguage("java"),
+			ssaconfig.WithSetProgramName(name),
+			ssaconfig.WithCompileMemoryCompile(memory),
+			ssaconfig.WithSyntaxFlowMemory(memory),
+			syntaxflow_scan.WithMode(syntaxflow_scan.SourceMode, syntaxflow_scan.StructMode, syntaxflow_scan.SSAMode),
+			syntaxflow_scan.WithScanResultCallback(func(r *syntaxflow_scan.ScanResult) {
+				if r == nil || r.Result == nil || r.Result.GetRule().Title != "ssa marker" {
+					return
+				}
+				for _, risk := range r.Result.GetRisks() {
+					findings = append(findings, filepath.Base(risk.CodeSourceUrl))
+				}
+			}),
+		}
+		for _, rule := range rules {
+			opts = append(opts, ssaconfig.WithRuleInput(&ypb.SyntaxFlowRuleInput{Content: rule, Language: "java"}))
+		}
+		result, err := syntaxflow_scan.ScanProject(context.Background(), opts...)
+		require.NoError(t, err)
+		require.True(t, result.Succeeded)
+		require.Equal(t, []string{"collect", "inspect", "review", "analyze"}, stageNames(result))
+		for _, stage := range result.Stages {
+			require.True(t, stage.Succeeded(), "%s", stage.Stage)
+			if stage.Stage != syntaxflow_scan.StageCollect {
+				require.EqualValues(t, 2, stage.RiskCount, "%s must find the marker in both compile units", stage.Stage)
+			}
+		}
+		return findings
+	}
+	database := scan(t, false)
+	require.ElementsMatch(t, []string{"Alpha.java", "Beta.java"}, database)
+	require.ElementsMatch(t, database, scan(t, true))
+}
+
+func TestScanProject_WorkLimitStillReportsEarlierFindings(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.yak"), []byte("println(1)\nprintln(2)\n"), 0o644))
+	var output bytes.Buffer
+	report, err := sfreport.NewSarifReport()
+	require.NoError(t, err)
+	require.NoError(t, report.SetWriter(&output))
+	result, err := syntaxflow_scan.ScanProject(context.Background(),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal),
+		ssaconfig.WithCodeSourceLocalFile(dir),
+		ssaconfig.WithProjectRawLanguage("yak"),
+		ssaconfig.WithCompileMemoryCompile(true),
+		ssaconfig.WithSyntaxFlowMemory(true),
+		ssaconfig.WithScanRuleWorkLimit(1),
+		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+		syntaxflow_scan.WithReporter(report),
+		ssaconfig.WithRuleInput(&ypb.SyntaxFlowRuleInput{
+			Content: `desc(mode: "ssa", language: yak, title: "partial scan")
+println(* as $before)
+alert $before
+$before<typeName> as $types
+println(* as $after)
+alert $after`,
+			Language: "yak",
+		}),
+	)
+	require.NoError(t, err)
+	require.True(t, result.Succeeded)
+	var doc struct {
+		Runs []struct{ Results []json.RawMessage }
+	}
+	require.NoError(t, json.Unmarshal(output.Bytes(), &doc))
+	require.Len(t, doc.Runs, 1)
+	require.Len(t, doc.Runs[0].Results, 2)
 }
 
 func TestScanProject_ProgramPathRunsStructWithoutCompile(t *testing.T) {

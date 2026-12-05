@@ -144,6 +144,7 @@ func TestSaveIrTypeBatchLargeBatchesKeepsIndexIntegrity(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "irtype-integrity.db")
 	db, err := gorm.Open("sqlite3", dbPath)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoError(t, db.AutoMigrate(&IrType{}).Error)
 	require.NoError(t, ensureIrTypeIndexes(db))
 

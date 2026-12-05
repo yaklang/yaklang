@@ -195,9 +195,26 @@ func NewCache[T MemoryItem, D any](
 	cache.resident = resident
 
 	if marshal != nil || save != nil {
+		var marshalSlots chan struct{}
+		if cfg.marshalLimit > 0 && marshal != nil {
+			marshalSlots = make(chan struct{}, cfg.marshalLimit)
+		}
 		cache.marshalPipe = pipeline.NewPipe(ctx, cfg.saveSize, func(request evictionRequest) (*saveTask[D], error) {
+			if marshalSlots != nil {
+				select {
+				case marshalSlots <- struct{}{}:
+				case <-ctx.Done():
+					resident.FinishPersist(request.key, request.generation, false)
+					cache.settle(request.key, request.generation, PersistFailed)
+					return nil, nil
+				}
+			}
+
 			value, ok := resident.SnapshotForPersist(request.key, request.generation)
 			if !ok {
+				if marshalSlots != nil {
+					<-marshalSlots
+				}
 				resident.FinishPersist(request.key, request.generation, false)
 				cache.settle(request.key, request.generation, PersistStale)
 				return nil, nil
@@ -213,6 +230,9 @@ func NewCache[T MemoryItem, D any](
 
 			data, err := marshal(value, request.reason)
 			if err != nil {
+				if marshalSlots != nil {
+					<-marshalSlots
+				}
 				resident.FinishPersist(request.key, request.generation, false)
 				cache.settle(request.key, request.generation, PersistMarshalFailed)
 				return nil, err
@@ -242,6 +262,13 @@ func NewCache[T MemoryItem, D any](
 			}))
 		}
 		cache.saver = NewSave(func(tasks []*saveTask[D]) error {
+			if marshalSlots != nil {
+				defer func() {
+					for range tasks {
+						<-marshalSlots
+					}
+				}()
+			}
 			return cache.handleSaveBatch(tasks, save)
 		}, saveOpts...)
 
@@ -253,6 +280,9 @@ func NewCache[T MemoryItem, D any](
 					continue
 				}
 				if cache.saver == nil || cache.saver.failed.Load() {
+					if marshalSlots != nil {
+						<-marshalSlots
+					}
 					resident.FinishPersist(task.request.key, task.request.generation, false)
 					cache.settle(task.request.key, task.request.generation, PersistFailed)
 					continue
@@ -308,6 +338,19 @@ func (c *Cache[T, D]) PeekResident(id int64) (T, bool) {
 		return *new(T), false
 	}
 	return c.resident.PeekResident(id)
+}
+
+// HasPendingKey reports whether an explicit persist request already owns the
+// resident key. Reading this state leaves the request and its generation intact.
+func (c *Cache[T, D]) HasPendingKey(id int64) bool {
+	if c == nil || c.resident == nil {
+		return false
+	}
+	core := c.resident.residencyCacheCore
+	core.mu.RLock()
+	defer core.mu.RUnlock()
+	item, ok := core.data[id]
+	return ok && item.pending
 }
 
 func (c *Cache[T, D]) Delete(id int64) {

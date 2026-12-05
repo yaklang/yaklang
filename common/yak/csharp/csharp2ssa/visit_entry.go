@@ -191,14 +191,24 @@ func (b *singleFileBuilder) VisitNamespaceDeclaration(raw csharpparser.INamespac
 	if lib == nil {
 		lib = prog.NewLibrary(pkgName, pkgPath)
 	}
-	lib.PushEditor(prog.GetApplication().GetCurrentEditor())
+	editor := b.GetEditor()
+	if editor != nil {
+		lib.PushEditor(editor)
+		defer lib.PopEditor(false)
+	}
 	builder := lib.GetAndCreateFunctionBuilder(pkgName, string(ssa.MainFunctionName))
 	if builder != nil {
-		builder.SetEditor(prog.GetApplication().GetCurrentEditor())
-		builder.SetBuildSupport(b.FunctionBuilder)
 		current := b.FunctionBuilder
+		previousEditor := builder.GetEditor()
+		builder.SetEditor(editor)
+		builder.SetBuildSupport(current)
+		restoreRange := builder.SetRangePure(current.CurrentRange)
 		b.FunctionBuilder = builder
-		defer func() { b.FunctionBuilder = current }()
+		defer func() {
+			restoreRange()
+			builder.SetEditor(previousEditor)
+			b.FunctionBuilder = current
+		}()
 	}
 	prevPkg := append([]string(nil), b.selfPkgPath...)
 	prevUsings := append([]string(nil), b.usings...)
