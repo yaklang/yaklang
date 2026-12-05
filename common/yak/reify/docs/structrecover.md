@@ -104,6 +104,7 @@ reify structs ./a.out            # 表格：结构、字段、成员数、置信
 reify structs --json ./a.out     # JSON，含 c_source
 reify structs --c ./a.out        # 只打印 C 声明
 reify structs --func walk ./a.out
+reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust）
 ```
 
 ## 测试

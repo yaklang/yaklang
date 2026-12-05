@@ -142,20 +142,29 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 	}
 	if !model.HasDWARF {
 		model.loadFallback(ir, p)
-		model.loadRecovered(program, p)
+		language := ""
+		if artifact != nil && artifact.Language != nil {
+			language = string(artifact.Language.Language)
+		}
+		if language == "go" {
+			language = "golang"
+		}
+		model.loadRecovered(program, p, language)
 	}
 	model.finishOrder()
 	return model
 }
 
 // loadRecovered installs the aggregate layouts recovered from memory facts.
-// A candidate is usable only when it has no overlapping members and is not a
-// frame aggregate: the renderer cannot name stack slots without debug info.
-func (m *Model) loadRecovered(program *ssa.Program, p *platform) {
+// A candidate is usable only when it has no overlapping members.
+func (m *Model) loadRecovered(program *ssa.Program, p *platform, language string) {
 	if program == nil || p == nil {
 		return
 	}
-	result, err := structrecover.RecoverDetailed(program, structrecover.WithPointerSize(p.pointerSize))
+	result, err := structrecover.RecoverDetailed(program,
+		structrecover.WithPointerSize(p.pointerSize),
+		structrecover.WithLanguage(language),
+	)
 	if err != nil || result == nil || len(result.Structs) == 0 {
 		return
 	}
