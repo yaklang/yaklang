@@ -105,11 +105,28 @@ $out./^(print|println|write)$/(*<slice(index=1)> as $arg) as $call;
 $out./^(printf|format)$/(*<slice(start=1)> as $arg) as $call;
 check $call;
 <include('java-spring-mvc-param')> as $source;
-<include('java-servlet-param')> as $source;
+<include('java-servlet-param')> as $servlet;
+// A cookie constructed for the response does not get its name or value from HTTP.
+/^(?:(javax|jakarta)\.servlet\.http\.)?Cookie$/() as $newCookie;
+.getName?{<getObject> & $newCookie} as $localNames;
+.getValue?{<getObject> & $newCookie} as $localValues;
+$localNames() as $outgoingCookieFields;
+$localValues() as $outgoingCookieFields;
+$servlet - $outgoingCookieFields as $servletInput;
+$servletInput as $source;
 // Stop at an encoder as well as at a source to avoid traversing sanitized output.
 ./^(escapeHtml[34]?|escapeXml(?:10|11)?|htmlEscape|forHtml\w*|forJavaScript\w*|encodeForHTML\w*)$/() as $encoded;
-$source + $encoded as $boundary;
-$arg?{!opcode: const}?{<self> #{depth: 14, until: `* & $boundary`}-> & $source} as $tainted;
+.getSession?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $serverSessions;
+$source + $encoded + $outgoingCookieFields + $serverSessions as $boundary;
+// Follow the relevant constructor input when a response reads a locally created cookie.
+$localNames?{<getObject><getActualParams><slice(index=1)> & $source}() as $source;
+$localValues?{<getObject><getActualParams><slice(index=2)> & $source}() as $source;
+$source + $encoded + $outgoingCookieFields + $serverSessions as $boundary;
+// An external String.toCharArray call stores the text in its receiver.
+$arg?{<getCallee><name>?{have: /(^|\.)toCharArray$/}} as $chars;
+$arg - $chars as $direct;
+$direct?{!opcode: const}?{<self> #{depth: 28, until: `* & $boundary`}-> & $source} as $tainted;
+$chars?{<getActualParams><slice(index=0)>?{!opcode: const}?{<self> #{depth: 48, until: `* & $boundary`}-> & $source}} as $tainted;
 $call?{<getActualParams><slice(start=1)> & $tainted} as $mid;
 
 alert $mid for {
@@ -402,4 +419,37 @@ class ConstantOutput {
     }
 }
 CASE
+)
+
+desc(
+    lang: java
+    alert_num: 1
+    "file://ResponseChars.java": <<<POS
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+class ResponseChars {
+    void render(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        char[] body = ("<p>" + request.getParameter("text") + "</p>").toCharArray();
+        response.getWriter().write(body, 0, body.length);
+    }
+}
+POS
+    "safefile://EscapedResponse.java": <<<NEG
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.apache.commons.text.StringEscapeUtils;
+import org.springframework.web.util.HtmlUtils;
+
+class EscapedResponse {
+    void render(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String input = request.getParameter("text");
+        response.getWriter().print(HtmlUtils.htmlEscape(input));
+        response.getWriter().write(StringEscapeUtils.escapeHtml4(input).toCharArray());
+        response.getWriter().write(org.owasp.esapi.ESAPI.encoder().encodeForHTML(input));
+        jakarta.servlet.http.Cookie preference = new jakarta.servlet.http.Cookie("theme", "dark");
+        response.getWriter().println(preference.getName() + preference.getValue());
+    }
+}
+NEG
 )

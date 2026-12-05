@@ -91,39 +91,26 @@ REFERENCE
 	level: "middle"
 )
 
+// Select the pathname on each call before collecting arguments across calls.
+/^(java\.io\.)?File$/(, * as $path, * as $path,) as $fileCtor;
+/^(java\.io\.)?(FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)$/(, * as $path,) as $streamCtor;
+Files./^(readAllBytes|readAllLines|readString|readAttributes|readSymbolicLink|lines|newBufferedReader|newInputStream|newOutputStream|newBufferedWriter|newByteChannel|write|writeString|delete|deleteIfExists|createFile|createDirectory|createDirectories|list|walk|find|size)$/(, * as $path,) as $nioCall;
+Files./^(move|createLink|createSymbolicLink)$/(, * as $path, * as $path,) as $transferCall;
+Files.copy(, *?{<typeName>?{have: /(^|\.)Path$/}} as $path, *?{<typeName>?{have: /(^|\.)Path$/}} as $path,) as $transferCall;
+/^(java\.io\.)?PrintWriter$/(, *?{<typeName>?{have: /(^|\.)(String|File)$/}} as $path,) as $writer;
+check $path;
+
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-/^java\.io\.File$/() as $fileCtor;
-File() as $fileCtor;
-/^java\.io\.(FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)$/() as $streamCtor;
-FileInputStream() as $streamCtor;
-FileOutputStream() as $streamCtor;
-FileReader() as $streamCtor;
-FileWriter() as $streamCtor;
-RandomAccessFile() as $streamCtor;
-<include('java-read-filename-sink')> as $additionalPath;
-<include('java-write-filename-sink')> as $additionalPath;
-$additionalPath as $arg;
-$fileCtor<getActualParams><slice(start=1)> as $arg;
-$streamCtor<getActualParams><slice(index=1)> as $arg;
-Files./^(readAllBytes|readAllLines|readString|lines|newBufferedReader|newInputStream|newOutputStream|newBufferedWriter|newByteChannel|write|writeString|delete|deleteIfExists|createFile|createDirectory|createDirectories|list|walk|find|size)$/(*<slice(index=1)> as $arg) as $nioCall;
-Files./^(move|createLink|createSymbolicLink)$/(*<slice(index=1)> as $transferPath) as $transferCall;
-Files./^(move|createLink|createSymbolicLink)$/(*<slice(index=2)> as $transferPath);
-Files.copy(*<slice(index=1)>?{<typeName>?{have: /(^|\.)Path$/}} as $transferPath) as $transferCall;
-Files.copy(*<slice(index=2)>?{<typeName>?{have: /(^|\.)Path$/}} as $transferPath) as $transferCall;
-$transferPath as $arg;
-$arg?{!opcode: const}?{<self> #{include: `* & $source`, exclude: `*?{<getCallee><name>?{have: /^(getCanonicalFile|getCanonicalPath|toRealPath)$/}}`}->} as $tainted;
+./^(getCanonicalFile|getCanonicalPath|toRealPath)$/() as $canonical;
+$source + $canonical as $boundary;
+$path?{!opcode: const}?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
 $streamCtor?{<getActualParams><slice(index=1)> & $tainted} as $streamHit;
 $fileCtor?{<getActualParams><slice(start=1)> & $tainted}?{!(<getUsers> & $streamHit)} as $fileHit;
 $nioCall?{<getActualParams><slice(index=1)> & $tainted} as $nioHit;
-$tainted & $transferPath as $taintedTransferPath;
-$transferCall?{<getActualParams><slice(index=1)> & $taintedTransferPath} as $nioHit;
-$transferCall?{<getActualParams><slice(index=2)> & $taintedTransferPath} as $nioHit;
-$streamHit + $fileHit + $nioHit as $reported;
-$reported<getActualParams> as $reportedPath;
-$tainted & $additionalPath as $taintedPath;
-$taintedPath - $reportedPath as $remainingPath;
-$reported + $remainingPath as $hit;
+$transferCall?{<getActualParams><slice(index=1)> & $tainted || <getActualParams><slice(index=2)> & $tainted} as $nioHit;
+$writer?{<getActualParams><slice(index=1)> & $tainted} as $writerHit;
+$streamHit + $fileHit + $nioHit + $writerHit as $hit;
 
 alert $hit for {
 	level: "middle",
@@ -346,4 +333,32 @@ class ConstantPath {
     }
 }
 CASE
+)
+
+desc(
+    lang: java
+    alert_num: 2
+    "file://StreamFilenames.java": <<<POS
+import javax.servlet.http.HttpServletRequest;
+
+class StreamFilenames {
+    void save(HttpServletRequest request) throws Exception {
+        new java.io.FileOutputStream(request.getParameter("first"), true);
+        new java.io.FileOutputStream(request.getParameter("second"), false);
+    }
+}
+POS
+    "safefile://FixedFilenames.java": <<<NEG
+import java.io.FileOutputStream;
+import javax.servlet.http.HttpServletRequest;
+
+class FixedFilenames {
+    void save(HttpServletRequest request) throws Exception {
+        try (FileOutputStream stream = new FileOutputStream("report.txt", true)) {
+            stream.write(request.getParameter("text").getBytes());
+        }
+        new FileOutputStream("receipt.txt", request.getParameter("append") != null);
+    }
+}
+NEG
 )

@@ -30,45 +30,31 @@ DESC
 ### 修复建议
 #### 1. 参数化查询
 对于用户输入的数据，不建议直接拼接到XPath表达式中。尽可能使用参数化查询或绑定变量的方式来构建XPath表达式，将用户输入作为参数传递，而不是直接作为表达式的一部分。
-目前标准的Java XPath API (`javax.xml.xpath`) 没有直接的参数化查询机制。对于需要处理用户输入的场景，可以考虑以下替代方案：
-#### 2. 输入验证和过滤
-在将用户输入用于构建XPath表达式之前，对输入进行严格的验证和过滤。根据预期的输入类型和格式，只允许合法的字符、数字或其他白名单内容。
+使用 `XPathVariableResolver` 将请求值绑定到固定表达式中的变量。
 ```java
-// 示例：简单过滤，仅允许字母和数字
 String bookAuthor = request.getParameter("bookAuthor");
-if (!bookAuthor.matches("^[a-zA-Z0-9 ]+$")) {
-    throw new IllegalArgumentException("Invalid author name");
-}
-String expression = "/books/book[author='" + bookAuthor + "']"; // 过滤后再拼接
+XPath xpath = XPathFactory.newInstance().newXPath();
+xpath.setXPathVariableResolver(name -> "author".equals(name.getLocalPart()) ? bookAuthor : null);
+XPathExpression expression = xpath.compile("/books/book[author=$author]");
 ```
-#### 3. 黑名单过滤
-过滤或转义在XPath语法中有特殊含义的字符，例如`'` (单引号)，`"` (双引号)，`/`，`[`, `]`, `@`, `*`, `|`, `and`, `or`等。这有助于防止攻击者注入恶意XPath语法。
-```java
-// 示例：简单转义单引号
-String bookAuthor = request.getParameter("bookAuthor");
-String escapedAuthor = bookAuthor.replace("'", "''"); // 将单引号转义为两个单引号
-String expression = "/books/book[author='" + escapedAuthor + "']";
-```
-#### 4. 使用安全的XML处理库
-考虑使用提供更高级别抽象和安全性特性的XML处理库，这些库可能内置了针对XPath注入的防护机制。
-#### 5. 限制XPath返回结果范围
-在可能的情况下，限制XPath表达式能访问的数据范围和类型，降低潜在攻击的影响。
+#### 2. 使用固定表达式
+如需支持多种查询，从服务端定义的表达式中选择。对请求值应用业务允许列表。
 SOLUTION
 	reference: <<<REFERENCE
-[CWE-643: Exposure of XML Entity Expanded Content](https://cwe.mitre.org/data/definitions/643.html)
+[CWE-643: Improper Neutralization of Data within XPath Expressions](https://cwe.mitre.org/data/definitions/643.html)
 REFERENCE
 	cwe: "CWE-643"
 	level: "high"
 )
 
+// Only a string supplied to XPath itself is an expression. XPathExpression
+// evaluates an already compiled expression against a document or input source.
+.newXPath?{<getObject><typeName>?{have: /(^|\.)XPathFactory$/}}() as $xpath;
+./^(evaluate|compile|evaluateExpression)$/?{<getObject> & $xpath || <getObject><typeName>?{have: /(^|\.)XPath$/}}(, *?{!opcode: const} as $expression,) as $call;
+check $expression;
 <include('java-spring-mvc-param')> as $source;
 <include('java-servlet-param')> as $source;
-/^(evaluate|compile|evaluateExpression)$/?{<getObject><typeName>?{have: /(^|\.)XPath$/ && !have: /(^|\.)XPathExpression$/}}(*<slice(index=1)> as $arg) as $call;
-.newXPath() as $xpath;
-$xpath./^(evaluate|compile|evaluateExpression)$/?{<getObject> & $xpath}(*<slice(index=1)> as $arg) as $call;
-./^(escapeXPath|encodeForXPath)$/() as $encoded;
-.replace()?{<getActualParams><slice(index=1)>?{=="'"} && <getActualParams><slice(index=2)>?{=="''"}} as $encoded;
-$arg?{!opcode: const}?{<self> #{include: `* & $source`, exclude: `* & $encoded`}->} as $tainted;
+$expression?{<self> #{depth: 28, until: `* & $source`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 
 alert $hit for {
@@ -210,12 +196,8 @@ public class SecureXPathSearchBooks {
         XPathFactory xPathfactory = XPathFactory.newInstance();
         XPath xpath = xPathfactory.newXPath();
 
-        // 2. 将单引号转义为两个单引号，防止单引号注入
-        String escapedAuthor = bookAuthor.replace("'", "''");
-
-        // 使用过滤后的安全输入构建XPath表达式
-        String expression = "/books/book[author='" + escapedAuthor + "']";
-        XPathExpression compiledExpression = xpath.compile(expression);
+        xpath.setXPathVariableResolver(name -> "author".equals(name.getLocalPart()) ? bookAuthor : null);
+        XPathExpression compiledExpression = xpath.compile("/books/book[author=$author]");
 
         NodeList nodeList = (NodeList) compiledExpression.evaluate(document, XPathConstants.NODESET);
 

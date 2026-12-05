@@ -31,8 +31,8 @@ class Demo {
 该规则主要关注以下两种获取HTTP请求参数的方式：
 - 直接调用`HttpServletRequest.getParameter()`系列方法，获取URL查询参数、表单参数等。
 - 通过`HttpServletRequest.getInputStream()`方法读取HTTP请求体原始数据，常用于处理POST请求中的非表单数据（如JSON、XML等）。
-2. **识别会话信息**
-虽然会话信息（通过`HttpServletRequest.getSession()`获取）通常被认为是服务器端管理的，但其内容可能依赖于用户输入（如会话ID来自Cookie、URL参数等），且敏感数据可能存储在会话中。因此，识别`getSession()`调用有助于全面理解用户相关数据的来源和流向。
+2. **区分服务端会话与请求输入**
+会话对象由容器管理。直接读取请求值的调用才是这里的来源。
 3. **作为基础输入库**
 此规则属于`java-servlet-param`库规则（`lib`类型）。它本身不直接报告漏洞，而是作为数据流分析的起点。其检测到的输入源（如`getParameter`、`getInputStream`的返回值）会被标记为“taint source”（污点源），供后续的“污点传播”规则使用，以判断这些用户输入是否未经恰当处理就流入敏感操作（如数据库查询、命令执行、输出到页面等），从而检测SQL注入、XSS、命令注入等漏洞。
 4. **覆盖范围**
@@ -108,15 +108,15 @@ REFERENCE
 // Match extraction calls by receiver type, including requests passed to helpers.
 .getParameterValues?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $indirectParamValues;
 .getQueryString?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest(Wrapper)?$/}}() as $indirectQueryString;
-./^(getParameter|getParameterMap|getParameterNames|getProtocol|getScheme|getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath|getSession)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
+./^(getParameter|getParameterMap|getParameterNames|getProtocol|getScheme|getHeader|getHeaders|getHeaderNames|getCookies|getAuthType|getRequestURI|getRequestURL|getPathInfo|getServletPath|getContextPath)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $httpInput;
 ./^(getValue|getName)$/?{<getObject><typeName>?{have: /(^|\.)Cookie$/}}() as $cookieInput;
-// getTheValue returns a constant. These two methods read the delegated request.
-./^(getTheParameter|getTheCookie)$/?{<getObject><typeName>?{have: /(^|\.)SeparateClassRequest$/}}() as $wrappedInput;
 ./^(getInputStream|getReader)$/?{<getObject><typeName>?{have: /(^|\.)(HttpServletRequest|ServletRequest)(Wrapper)?$/}}() as $requestBody;
-// A local request-body helper remains a source at its call sites.
-$requestBody<getFunc>?{<name>?{have: /(^|[.$])getRequestBody$/}} as $bodyReader;
-$bodyReader() as $wrappedInput;
-$httpInput + $indirectParamValues + $indirectQueryString + $cookieInput + $requestBody + $wrappedInput as $output;
+$httpInput + $indirectParamValues + $indirectQueryString + $cookieInput + $requestBody as $directInput;
+// Use the implementation of a local helper to identify direct forwarding.
+$directInput<getFunc>?{<getReturns> & $directInput}() as $forwarded;
+// A helper may select a retrieved value or return a fixed default.
+$directInput<getFunc>?{<getReturns>?{opcode: phi}?{<self> #{depth: 12, until: `* & $directInput`}-> & $directInput}}() as $forwarded;
+$directInput + $forwarded as $output;
 
 alert $output for {
 	title: "Audit Java Servlet User Input",
@@ -151,8 +151,8 @@ class Demo {
 该规则主要关注以下两种获取HTTP请求参数的方式：
 - 直接调用`HttpServletRequest.getParameter()`系列方法，获取URL查询参数、表单参数等。
 - 通过`HttpServletRequest.getInputStream()`方法读取HTTP请求体原始数据，常用于处理POST请求中的非表单数据（如JSON、XML等）。
-2. **识别会话信息**
-虽然会话信息（通过`HttpServletRequest.getSession()`获取）通常被认为是服务器端管理的，但其内容可能依赖于用户输入（如会话ID来自Cookie、URL参数等），且敏感数据可能存储在会话中。因此，识别`getSession()`调用有助于全面理解用户相关数据的来源和流向。
+2. **区分服务端会话与请求输入**
+会话对象由容器管理。直接读取请求值的调用才是这里的来源。
 3. **作为基础输入库**
 此规则属于`java-servlet-param`库规则（`lib`类型）。它本身不直接报告漏洞，而是作为数据流分析的起点。其检测到的输入源（如`getParameter`、`getInputStream`的返回值）会被标记为“taint source”（污点源），供后续的“污点传播”规则使用，以判断这些用户输入是否未经恰当处理就流入敏感操作（如数据库查询、命令执行、输出到页面等），从而检测SQL注入、XSS、命令注入等漏洞。
 4. **覆盖范围**
@@ -232,4 +232,27 @@ class Demo{
    }
 }
 EOF
+)
+
+desc(
+    lang: java
+    alert_min: 1
+    "file://RequestForwarding.java": <<<POS
+import javax.servlet.http.HttpServletRequest;
+
+class RequestForwarding {
+    String name(HttpServletRequest request) {
+        return request.getParameter("name");
+    }
+}
+POS
+    "safefile://ServerSession.java": <<<NEG
+import jakarta.servlet.http.HttpServletRequest;
+
+class ServerSession {
+    Object account(HttpServletRequest request) {
+        return request.getSession().getAttribute("account");
+    }
+}
+NEG
 )

@@ -108,7 +108,9 @@ REFERENCE
 $param1 + $param2 as $source;
 
 Controller.__ref__<getMembers>?{.annotation.*Mapping && !.annotation.ResponseBody} as $entryMethods;
-$entryMethods<getReturns>?{<typeName>?{have: String}}?{have:'redirect:'} as $sink;
+$entryMethods<getReturns>?{<typeName>?{have: String}}?{have:'redirect:'} as $springRedirect;
+// A fixed first path segment prevents a dynamic suffix from supplying an authority.
+$springRedirect?{!<sourceCode>?{have: /^\s*"redirect:\/[A-Za-z0-9_-]+\//}} as $sink;
 
 HttpServletResponse?{<typeName>?{have:'javax.servlet.http'}}.sendRedirect(,* as $sink);
 RedirectView?{<typeName>?{have:'org.springframework.web.servlet.view'}}(,* as $sink);
@@ -390,6 +392,35 @@ public class SafeRedirectController {
     @GetMapping("/go")
     public RedirectView go() {
         return new RedirectView("/home");
+    }
+}
+NEG
+)
+
+desc(
+    lang: java
+    alert_num: 1
+    "file://DynamicRedirect.java": <<<POS
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.*;
+
+@Controller
+class DynamicRedirect {
+    @GetMapping("/go")
+    String go(@RequestParam String destination) {
+        return "redirect:" + destination;
+    }
+}
+POS
+    "safefile://LocalRedirect.java": <<<NEG
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.*;
+
+@Controller
+class LocalRedirect {
+    @GetMapping("/go")
+    String go(@RequestParam String id) {
+        return "redirect:/records/" + id;
     }
 }
 NEG

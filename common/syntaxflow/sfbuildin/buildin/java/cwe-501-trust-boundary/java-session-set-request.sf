@@ -19,7 +19,7 @@ access-control
 后续鉴权和业务逻辑会读到攻击者写入的会话属性，可能越权，或者被带到外部站点。
 
 ### 检测方式
-跟踪 Servlet 和 Spring 的请求数据进入 HTTP 会话的属性名或属性值。
+跟踪 Servlet 和 Spring 的请求数据进入 HTTP 会话的属性值。
 
 ### 参考
 - [CWE-501：信任边界违背](https://cwe.mitre.org/data/definitions/501.html)
@@ -43,16 +43,21 @@ class Ok { void s(javax.servlet.http.HttpSession session) { session.setAttribute
 NEG
 )
 
-<include('java-spring-mvc-param')> as $source;
-<include('java-servlet-param')> as $source;
-/^(setAttribute|putValue)$/ as $attributeMethods
-$attributeMethods?{<getObject><fullTypeName>?{have: /^(?:javax|jakarta)\.servlet\.http\.HttpSession$/}} as $sessionMethods
-*.getSession()?{<getCallee><getObject><fullTypeName>?{have: /^(?:javax|jakarta)\.servlet\.http\.HttpServletRequest$/}} as $requestSessions
-$attributeMethods?{<getObject> & $requestSessions} as $sessionMethods
+.setAttribute as $attributeMethods;
+.putValue as $attributeMethods;
+$attributeMethods?{<getObject><fullTypeName>?{have: /^(javax|jakarta)\.servlet\.http\.HttpSession$/}} as $sessionMethods;
+.getSession?{<getObject><fullTypeName>?{have: /^(javax|jakarta)\.servlet\.http\.HttpServletRequest(Wrapper)?$/}}() as $requestSessions;
+$attributeMethods?{<getObject> & $requestSessions} as $sessionMethods;
 
-$sessionMethods(*<slice(start=1)> as $arg) as $call;
-$arg?{!opcode: const}?{<self> #{until: `* & $source`}-> & $source} as $tainted;
-$call?{<getActualParams><slice(start=1)> & $tainted} as $hit;
+// The receiver and attribute name precede the stored value.
+$sessionMethods(,, *?{!opcode: const} as $value) as $call;
+check $value;
+<include('java-spring-mvc-param')> as $spring;
+<include('java-servlet-param')> as $servlet;
+$servlet - $requestSessions as $requestInput;
+$spring + $requestInput as $source;
+$value?{<self> #{until: `* & $source`}-> & $source} as $tainted;
+$call?{<getActualParams><slice(index=2)> & $tainted} as $hit;
 
 alert $hit for {
 	level: "middle",
@@ -63,21 +68,23 @@ alert $hit for {
 
 desc(
 	lang: java
-	alert_min: 1
+	alert_num: 2
 	"file://SessionChain.java": <<<CASE
 class SessionChain {
     void save(jakarta.servlet.http.HttpServletRequest request) {
         request.getSession().setAttribute("name", request.getParameter("name"));
-        request.getSession(true).setAttribute(request.getParameter("key"), "value");
         request.getSession().putValue("name", request.getParameter("name"));
     }
 }
 CASE
-	"safefile://RequestAttribute.java": <<<CASE
+	"safefile://UnrelatedAttributes.java": <<<CASE
 package example;
 class HttpSession {
     void save(javax.servlet.http.HttpServletRequest request) {
         request.setAttribute("name", request.getParameter("name"));
+        request.getSession(true).setAttribute(request.getParameter("key"), "value");
+        String token = java.util.UUID.randomUUID().toString();
+        request.getSession().setAttribute("token", token);
     }
     HttpSession getSession() { return this; }
     void setAttribute(String key, String value) {}

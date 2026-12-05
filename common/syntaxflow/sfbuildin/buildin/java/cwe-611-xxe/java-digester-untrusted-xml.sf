@@ -1,0 +1,53 @@
+desc(
+    mode: "ssa"
+    language: "java"
+    title: "Java Commons Digester parses untrusted XML with external entities enabled"
+    title_zh: "Java Commons Digester 解析不可信 XML 时允许外部实体"
+    type: vuln
+    level: "high"
+    rule_id: "ssa-java-digester-untrusted-xml"
+    cwe: "CWE-611"
+    risk: "xxe"
+    desc: "HTTP request content reaches a Commons Digester parser created with the default constructor. The parser has no observed configuration that rejects DTDs or disables external general and parameter entities."
+    solution: "Disable DTD declarations before parsing untrusted XML. Where internal DTDs are required, disable external general and parameter entities and use a resolver that rejects external resources."
+    alert_num: 1
+    "file://DigesterRequest.java": <<<POS
+import javax.servlet.http.HttpServletRequest;
+import org.apache.commons.digester3.Digester;
+
+class DigesterRequest {
+    Object parse(HttpServletRequest request) throws Exception {
+        Digester digester = new Digester();
+        return digester.parse(request.getReader());
+    }
+}
+POS
+    "safefile://ConfiguredDigester.java": <<<NEG
+import javax.servlet.http.HttpServletRequest;
+import org.apache.commons.digester3.Digester;
+
+class ConfiguredDigester {
+    Object parse(HttpServletRequest request) throws Exception {
+        Digester digester = new Digester();
+        digester.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        return digester.parse(request.getReader());
+    }
+}
+NEG
+)
+
+/^org\.apache\.commons\.digester3?\.Digester$/() as $constructor;
+Digester?{<fullTypeName>?{have: /^org\.apache\.commons\.digester3?\.Digester$/}}() as $constructor;
+$constructor?{!<getActualParams><slice(index=1)>} as $defaultDigester;
+.setFeature?{<getObject> & $defaultDigester}() as $feature;
+$feature?{<getActualParams><slice(index=1)>?{=="http://apache.org/xml/features/disallow-doctype-decl"} && <getActualParams><slice(index=2)>?{==true}}<getCallee><getObject> as $secured;
+$feature?{<getActualParams><slice(index=1)>?{=="http://xml.org/sax/features/external-general-entities"} && <getActualParams><slice(index=2)>?{==false}}<getCallee><getObject> as $noGeneralEntities;
+$feature?{<getActualParams><slice(index=1)>?{=="http://xml.org/sax/features/external-parameter-entities"} && <getActualParams><slice(index=2)>?{==false}}<getCallee><getObject> as $noParameterEntities;
+$noGeneralEntities & $noParameterEntities as $secured;
+$defaultDigester - $secured as $unsafeDigester;
+.parse?{<getObject> & $unsafeDigester}() as $parse;
+check $parse;
+<include('java-servlet-param')> as $source;
+<include('java-spring-mvc-param')> as $source;
+$parse?{<getActualParams><slice(index=1)>?{!opcode:const}?{<self> #{depth: 28, until: `* & $source`}-> & $source}} as $hit;
+alert $hit;

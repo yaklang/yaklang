@@ -32,9 +32,7 @@ check $call;
 
 // Stop the flow at numeric conversions, which cannot introduce SQL syntax.
 ./^(parseByte|parseShort|parseInt|parseUnsignedInt|parseLong|parseUnsignedLong|parseFloat|parseDouble)$/() as $parsedNumber;
-// SeparateClassRequest.getTheValue returns a fixed string.
-.getTheValue?{<getObject><typeName>?{have: /^org\.owasp\.benchmark\.helpers\.SeparateClassRequest$/}}() as $constantWrapperValue;
-$source + $parsedNumber + $constantWrapperValue as $boundary;
+$source + $parsedNumber as $boundary;
 $arg?{!opcode: const}?{<self> #{
     until: `* & $boundary`,
     exclude: `*?{<typeName>?{have: /^(byte|short|int|long|float|double)$/}}`,
