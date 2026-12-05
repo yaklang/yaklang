@@ -361,6 +361,11 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 	return rightv, leftv
 }
 
+func isGoStringsBuilder(typ ssa.Type) bool {
+	bp, ok := ssa.ToBluePrintType(typ)
+	return ok && bp.Name == "Builder" && slices.Contains(bp.GetFullTypeNames(), "strings/Builder")
+}
+
 // A strings.Builder keeps its content on the receiver. Its write methods'
 // ordinary return values (byte count and error) remain the original calls.
 func (b *astbuilder) goBuilderCall(call *ssa.Call, method string, args []ssa.Value) ssa.Value {
@@ -373,7 +378,7 @@ func (b *astbuilder) goBuilderCall(call *ssa.Call, method string, args []ssa.Val
 		return call
 	}
 	receiver, ok := call.GetValueById(call.Args[0])
-	if !ok || utils.IsNil(receiver) || receiver.GetType() == nil || !slices.Contains(receiver.GetType().GetFullTypeNames(), "strings/Builder") {
+	if !ok || utils.IsNil(receiver) || !isGoStringsBuilder(receiver.GetType()) {
 		return call
 	}
 	key := b.EmitConstInstPlaceholder("@contents")

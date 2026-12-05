@@ -1024,7 +1024,12 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 	case ssa.ObjectTypeKind, ssa.InterfaceTypeKind, ssa.SliceTypeKind, ssa.MapTypeKind:
 		return b.EmitMakeBuildWithType(ityp, nil, nil)
 	case ssa.ClassBluePrintTypeKind:
-		return b.unknownDefault(ityp)
+		value := b.unknownDefault(ityp)
+		if isGoStringsBuilder(ityp) {
+			key := b.EmitConstInstPlaceholder("@contents")
+			b.AssignVariable(b.CreateMemberCallVariable(value, key), b.EmitConstInst(""))
+		}
+		return value
 	default:
 		// Any, unresolved and external types are not the number 0. Keep the
 		// type identity and say the value is unknown.

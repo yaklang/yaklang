@@ -33,6 +33,7 @@ import text "strings"
 import "fmt"
 func main() {
 	var b text.Builder
+	println(b.String())
 	b.WriteString(fmt.Sprintf("%s", "before"))
 	println(b.String())
 	b.Reset()
@@ -42,10 +43,11 @@ func main() {
 	prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.GO))
 	require.NoError(t, err)
 	calls := prog.Ref("println").GetUsers()
-	require.Len(t, calls, 2)
-	first := calls[0].GetOperand(1).GetTopDefs().String()
+	require.Len(t, calls, 3)
+	require.Equal(t, "", calls[0].GetOperand(1).GetConstValue())
+	first := calls[1].GetOperand(1).GetTopDefs().String()
 	require.Contains(t, first, "before")
-	require.Equal(t, "after", calls[1].GetOperand(1).GetConstValue())
+	require.Equal(t, "after", calls[2].GetOperand(1).GetConstValue())
 }
 
 func TestPromotedMethodThroughClosure(t *testing.T) {
