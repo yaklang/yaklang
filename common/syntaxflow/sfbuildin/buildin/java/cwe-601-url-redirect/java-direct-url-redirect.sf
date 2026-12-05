@@ -110,7 +110,7 @@ $param1 + $param2 as $source;
 Controller.__ref__<getMembers>?{.annotation.*Mapping && !.annotation.ResponseBody} as $entryMethods;
 $entryMethods<getReturns>?{<typeName>?{have: String}}?{have:'redirect:'} as $springRedirect;
 // A fixed first path segment prevents a dynamic suffix from supplying an authority.
-$springRedirect?{!<sourceCode>?{have: /^\s*"redirect:\/[A-Za-z0-9_-]+\//}} as $sink;
+$springRedirect?{!have: /"redirect:\/[A-Za-z0-9_-]+\//} as $sink;
 
 HttpServletResponse?{<typeName>?{have:'javax.servlet.http'}}.sendRedirect(,* as $sink);
 RedirectView?{<typeName>?{have:'org.springframework.web.servlet.view'}}(,* as $sink);

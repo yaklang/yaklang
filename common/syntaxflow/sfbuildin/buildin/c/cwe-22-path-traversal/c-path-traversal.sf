@@ -85,6 +85,7 @@ REFERENCE
 // Canonicalizing an input alone does not confine it to an expected directory.
 strncmp(*<slice(index=0)> as $compared)
 strncmp(*<slice(index=1)> as $compared)
+realpath() as $canonical
 realpath(*<slice(index=1)> as $canonical)
 $compared & $canonical as $checked
 

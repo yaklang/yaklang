@@ -126,7 +126,8 @@ $sink?{<getCall> #{
 }->} as $all;
 $all - $safe as $low;
 
-*?{have: ".Upload"} #{
+.Upload() #{
+	depth: 24,
 	until: `*?{have: ".Filename"}`,
 	exclude: `* & $safe`,
 }-> as $uploadLowDirect;
