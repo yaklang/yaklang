@@ -420,6 +420,7 @@ type anValue struct {
 
 	memberPairs []memberPairRecord
 	ownerPairs  []ownerPairRecord
+	readMembers *resolvedMemberPairs
 
 	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
 	variablesOnce sync.Once

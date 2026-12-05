@@ -33,6 +33,44 @@ type structResidentOpcodeIndex struct {
 	residentFiles map[string]struct{}
 	residentLibs  map[*ssa.Program]struct{}
 	indexed       bool
+	files         []string
+	matches       map[structVariableQuery][]structVariableMatch
+}
+
+type structVariableQuery struct {
+	compare ssadb.CompareMode
+	mode    ssadb.MatchMode
+	pattern string
+}
+
+type structVariableMatch struct {
+	inst ssa.Instruction
+	path string
+}
+
+func (i *structResidentOpcodeIndex) matchVariable(ctx context.Context, query structVariableQuery, bound *structBound) []ssa.Instruction {
+	matches, found := i.matches[query]
+	if !found {
+		// Glob and regex lookups may reload spilled instructions before
+		// applying the file filter. Resolve the candidates once per batch
+		// and retain only the matches from files in the current batch.
+		insts := ssa.MatchInstructionsByVariableWithIncludeFiles(ctx, i.prog, query.compare, query.mode, query.pattern, i.files)
+		matches = make([]structVariableMatch, 0, len(insts))
+		for _, inst := range insts {
+			matches = append(matches, structVariableMatch{inst: inst, path: ssa.InstructionFilePath(inst)})
+		}
+		if i.matches == nil {
+			i.matches = make(map[structVariableQuery][]structVariableMatch)
+		}
+		i.matches[query] = matches
+	}
+	var insts []ssa.Instruction
+	for _, match := range matches {
+		if ssadb.PathPassesFileFilter(match.path, bound.files, ssadb.FileFilterInclude, bound.programName) {
+			insts = append(insts, match.inst)
+		}
+	}
+	return insts
 }
 
 func (i *structResidentOpcodeIndex) ensureIndex() {
@@ -294,7 +332,13 @@ func (t *StructQueryTarget) matchVariable(ctx context.Context, compareMode ssadb
 	if t == nil || t.prog == nil || t.prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), nil
 	}
-	insts := ssa.MatchInstructionsByVariableWithIncludeFiles(ctx, t.prog.Program, compareMode, mod, pattern, t.includeFiles())
+	var insts []ssa.Instruction
+	if index := t.residentIndex; index != nil && index.prog.DatabaseKind == ssa.ProgramCacheDBWrite &&
+		t.bound != nil && len(t.bound.files) > 0 && len(index.files) > 0 {
+		insts = index.matchVariable(ctx, structVariableQuery{compareMode, mod, pattern}, t.bound)
+	} else {
+		insts = ssa.MatchInstructionsByVariableWithIncludeFiles(ctx, t.prog.Program, compareMode, mod, pattern, t.includeFiles())
+	}
 	vals := t.allowedInsts(insts)
 	return len(vals) > 0, ToSFVMValues(vals), nil
 }

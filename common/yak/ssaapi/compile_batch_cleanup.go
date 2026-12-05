@@ -3,6 +3,7 @@ package ssaapi
 import (
 	"fmt"
 	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"time"
 
@@ -47,6 +48,11 @@ func (task compileBatchCleanup) releaseBuiltBodies() {
 func (task compileBatchCleanup) run() error {
 	if task.structScan {
 		index := &structResidentOpcodeIndex{prog: task.program}
+		for _, unit := range task.batch.units {
+			if unit != nil {
+				index.files = append(index.files, unit.Files...)
+			}
+		}
 		for _, unit := range task.batch.units {
 			if unit == nil {
 				continue
@@ -111,6 +117,15 @@ func (task compileBatchCleanup) run() error {
 		releaseOrdinary := step()
 		task.program.ReleaseSettledIndexes()
 		releaseIndex := step()
+		if task.program.Cache.UsesResidentCache() {
+			// The next batch and SQLite's final index builds allocate against
+			// the same working set. Return idle spans from the completed batch.
+			sample := []metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+			metrics.Read(sample)
+			if sample[0].Value.Uint64() >= 64<<20 {
+				debug.FreeOSMemory()
+			}
+		}
 		if task.structScan && !task.incremental {
 			// Restoring capacity and TTL tracking on the entire package
 			// would enqueue evictions ahead of the bounded explicit flush.

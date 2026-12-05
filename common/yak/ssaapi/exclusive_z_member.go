@@ -1,7 +1,8 @@
 package ssaapi
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -9,29 +10,14 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// memberEntry is one (key, member) pair of an object's member table.
-type memberEntry struct {
-	key    ssa.Value
-	member ssa.Value
-	keyID  int64
-}
-
-// sortedMemberPairs flattens a member table into a stable order. See the call
-// site in the *ssa.Make case: traversal order is observable through the shared
-// recursion budget and result cap, so it must not depend on map iteration.
-func sortedMemberPairs(members map[ssa.Value]ssa.Value) []memberEntry {
-	pairs := make([]memberEntry, 0, len(members))
-	for key, member := range members {
-		if utils.IsNil(key) || utils.IsNil(member) {
-			continue
+// sortedMemberPairs keeps the shared recursion budget and result cap
+// deterministic when the trace walks a whole object.
+func sortedMemberPairs(pairs []ssa.MemberPair) []ssa.MemberPair {
+	slices.SortFunc(pairs, func(a, b ssa.MemberPair) int {
+		if order := cmp.Compare(a.Key.GetId(), b.Key.GetId()); order != 0 {
+			return order
 		}
-		pairs = append(pairs, memberEntry{key: key, member: member, keyID: key.GetId()})
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].keyID != pairs[j].keyID {
-			return pairs[i].keyID < pairs[j].keyID
-		}
-		return pairs[i].member.GetId() < pairs[j].member.GetId()
+		return cmp.Compare(a.Member.GetId(), b.Member.GetId())
 	})
 	return pairs
 }

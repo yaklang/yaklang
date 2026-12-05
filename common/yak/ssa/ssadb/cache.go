@@ -28,6 +28,7 @@ var initIrTypeOnce = sync.Once{}
 var irTypeCaches *utils.CacheEx[*utils.CacheExWithKey[int64, *IrType]]
 
 var irCodeSingleFlight singleflight.Group
+var irCodeReadAhead singleflight.Group
 var initIrCodeOnce = sync.Once{}
 var irCodeCaches *utils.CacheEx[*utils.CacheExWithKey[int64, *IrCode]]
 
@@ -249,6 +250,32 @@ func GetIrCodeByIdFast(db *gorm.DB, progName string, id int64) *IrCode {
 		return nil
 	}
 	return result.(*IrCode)
+}
+
+// ReadIrCodeWithNeighbors uses the locality of instruction IDs in an immutable
+// program. A function's operands and users commonly have nearby IDs. Fetching a
+// short run once avoids preparing a new SQL statement for each edge.
+func ReadIrCodeWithNeighbors(db *gorm.DB, program string, id int64) *IrCode {
+	if id <= 0 || !isSQLiteDB(db) {
+		return GetIrCodeByIdFast(db, program, id)
+	}
+	cache := GetIrCodeCache(program)
+	if row, ok := cache.Get(id); ok {
+		return row
+	}
+	const width = 16
+	base := (id - 1) / width * width
+	_, _, _ = irCodeReadAhead.Do(dbKey(program, base), func() (any, error) {
+		if _, ok := cache.Get(id); !ok {
+			var ids [width]int64
+			for i := range ids {
+				ids[i] = base + int64(i) + 1
+			}
+			PreloadIrCodesByIdsFast(db, program, ids[:])
+		}
+		return nil, nil
+	})
+	return GetIrCodeByIdFast(db, program, id)
 }
 
 // PreloadIrCodesByIdsFast loads ir codes by ids without neighbor prefetch.

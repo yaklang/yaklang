@@ -451,7 +451,7 @@ func (p *Program) NewValue(inst ssa.Instruction) (*Value, error) {
 	if n, ok := checkInst.(ssa.User); ok {
 		v.innerUser = n
 	}
-	if v.getValue() == nil && v.innerUser == nil {
+	if v.innerValue == nil && v.innerUser == nil {
 		// The value was never observed by any caller, so it is safe to hand the
 		// struct back to the pool instead of leaking it to the GC.
 		releaseValue(v)

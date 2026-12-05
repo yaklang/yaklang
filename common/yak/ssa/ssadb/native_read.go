@@ -228,6 +228,25 @@ func nativeGetIrCodesByIds(db *gorm.DB, progName string, ids []int64) ([]*IrCode
 	nativeIrCodeBatchReads.Add(1)
 
 	var out []*IrCode
+	// Scan uses the same receiver addresses for the entire batch. Publish
+	// a separate row after each scan so the next row can reuse that buffer.
+	var decoded IrCode
+	var deletedAt sql.NullTime
+	destinations := []any{
+		&decoded.ID, &decoded.CreatedAt, &decoded.UpdatedAt, &deletedAt,
+		&decoded.CodeID, &decoded.ProgramName, &decoded.Version,
+		&decoded.SourceCodeStartOffset, &decoded.SourceCodeEndOffset, &decoded.SourceCodeHash,
+		&decoded.Opcode, &decoded.OpcodeName, &decoded.OpcodeOperator,
+		&decoded.Name, &decoded.VerboseName, &decoded.ShortVerboseName, &decoded.String, &decoded.ReadableName, &decoded.ReadableNameShort,
+		&decoded.CurrentBlock, &decoded.CurrentFunction, &decoded.IsFunction, &decoded.FormalArgs, &decoded.FreeValues, &decoded.MemberCallArgs,
+		&decoded.SideEffects, &decoded.IsVariadic, &decoded.ReturnCodes, &decoded.IsExternal, &decoded.CodeBlocks,
+		&decoded.EnterBlock, &decoded.ExitBlock, &decoded.DeferBlock, &decoded.ChildrenFunction, &decoded.ParentFunction,
+		&decoded.IsBlock, &decoded.PredBlock, &decoded.SuccBlock, &decoded.Phis, &decoded.HasDefs, &decoded.Users, &decoded.Occulatation,
+		&decoded.IsObject, &decoded.ObjectMembers, &decoded.ObjectMemberPairs, &decoded.IsObjectMember,
+		&decoded.ObjectParent, &decoded.ObjectKey, &decoded.ObjectOwnerPairs,
+		&decoded.MaskedCodes, &decoded.IsMasked, &decoded.Variable, &decoded.ProgramCompileHash,
+		&decoded.TypeID, &decoded.Point, &decoded.Pointer, &decoded.ExtraInformation, &decoded.ConstType, &decoded.ConstID, &decoded.StorageFlags,
+	}
 	for start := 0; start < len(clean); start += nativeIrCodeBatchChunk {
 		end := start + nativeIrCodeBatchChunk
 		if end > len(clean) {
@@ -255,41 +274,21 @@ func nativeGetIrCodesByIds(db *gorm.DB, progName string, ids []int64) ([]*IrCode
 			return nil, err
 		}
 		for rows.Next() {
-			ir := &IrCode{}
-			var (
-				deletedAt sql.NullTime
-				createdAt time.Time
-				updatedAt time.Time
-			)
-			if err := rows.Scan(
-				&ir.ID, &createdAt, &updatedAt, &deletedAt,
-				&ir.CodeID, &ir.ProgramName, &ir.Version,
-				&ir.SourceCodeStartOffset, &ir.SourceCodeEndOffset, &ir.SourceCodeHash,
-				&ir.Opcode, &ir.OpcodeName, &ir.OpcodeOperator,
-				&ir.Name, &ir.VerboseName, &ir.ShortVerboseName, &ir.String, &ir.ReadableName, &ir.ReadableNameShort,
-				&ir.CurrentBlock, &ir.CurrentFunction, &ir.IsFunction, &ir.FormalArgs, &ir.FreeValues, &ir.MemberCallArgs,
-				&ir.SideEffects, &ir.IsVariadic, &ir.ReturnCodes, &ir.IsExternal, &ir.CodeBlocks,
-				&ir.EnterBlock, &ir.ExitBlock, &ir.DeferBlock, &ir.ChildrenFunction, &ir.ParentFunction,
-				&ir.IsBlock, &ir.PredBlock, &ir.SuccBlock, &ir.Phis, &ir.HasDefs, &ir.Users, &ir.Occulatation,
-				&ir.IsObject, &ir.ObjectMembers, &ir.ObjectMemberPairs, &ir.IsObjectMember,
-				&ir.ObjectParent, &ir.ObjectKey, &ir.ObjectOwnerPairs,
-				&ir.MaskedCodes, &ir.IsMasked, &ir.Variable, &ir.ProgramCompileHash,
-				&ir.TypeID, &ir.Point, &ir.Pointer, &ir.ExtraInformation, &ir.ConstType, &ir.ConstID, &ir.StorageFlags,
-			); err != nil {
+			if err := rows.Scan(destinations...); err != nil {
 				rows.Close()
 				cancel()
 				RecordDBRead(time.Since(started), true)
 				logNativeSQL(q, time.Since(started), err)
 				return nil, err
 			}
-			ir.expandStoredFields()
-			ir.CreatedAt = createdAt
-			ir.UpdatedAt = updatedAt
 			if deletedAt.Valid {
 				t := deletedAt.Time
-				ir.DeletedAt = &t
+				decoded.DeletedAt = &t
 			}
-			out = append(out, ir)
+			decoded.expandStoredFields()
+			row := decoded
+			out = append(out, &row)
+			decoded = IrCode{}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()

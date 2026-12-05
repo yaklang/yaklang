@@ -1,6 +1,19 @@
 using System;
 using System.Collections.Generic;
 
+public record Message(string Text);
+public record struct Coordinate(int X, int Y);
+public record Document(string title) : Message(title)
+{
+    public required string Name { get; init; }
+    public required object?[] Items;
+    private List<string> values = new(4);
+
+    bool HasValue(object value) => value is not null && value is not Message;
+    object?[] Copy(object?[] values) => [null, ..values];
+    int ContextualNames(int not, int record, int required) => not + record + required;
+}
+
 public class RemainingAlts : BaseRemain
 {
     public int Auto;
@@ -150,6 +163,14 @@ public class MoreAlts
 }
 
 public class Box<T> { }
+
+public class ModernLiteralsAndLambdas<T>
+{
+    public T? First(T? value) => value;
+    public object?[] Empty(int size) => new object?[size];
+    public System.Func<int, int> Increment() => static (value) => value + 1;
+    public System.ReadOnlySpan<byte> Prefix() => "prefix"u8;
+}
 
 public class Constraints<T, U, V>
     where T : notnull

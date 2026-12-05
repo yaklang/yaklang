@@ -1,8 +1,10 @@
 package ssaapi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -725,11 +727,18 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				return vals
 			}
 		}
-		// handler child-class function
+		// Visit virtual implementations in a stable order. Their SSA IDs
+		// and registration order depend on which source units compile first.
+		var implementations []*ssa.Function
 		for _, child := range inst.GetPointer() {
-			if _, ok := ssa.ToFunction(child); !ok {
-				continue
+			if function, ok := ssa.ToFunction(child); ok {
+				implementations = append(implementations, function)
 			}
+		}
+		slices.SortStableFunc(implementations, func(a, b *ssa.Function) int {
+			return cmp.Compare(a.GetName(), b.GetName())
+		})
+		for _, child := range implementations {
 			childValue := i.NewValue(child)
 			if hasCall {
 				// Dispatch selects another implementation of this invocation.
@@ -1028,17 +1037,10 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 		}
 
-		var allmember map[ssa.Value]ssa.Value
-		allmember = inst.GetAllMember()
-		actx.traceObjectExpansion(len(allmember))
-		// Deterministic order: GetAllMember is a map, and Go randomises map
-		// iteration. Downstream state (recursion budget, visited sets, the
-		// result cap) makes traversal order observable, so an unordered walk
-		// makes the same program produce different results run to run. Sorting
-		// by key id keeps each member visited exactly once and makes the
-		// descent reproducible.
-		for _, pair := range sortedMemberPairs(allmember) {
-			key, member := pair.key, pair.member
+		members := ssa.GetLastWinsMemberPairs(inst)
+		actx.traceObjectExpansion(len(members))
+		for _, pair := range sortedMemberPairs(members) {
+			key, member := pair.Key, pair.Member
 			if utils.IsNil(key) || utils.IsNil(member) {
 				continue
 			}

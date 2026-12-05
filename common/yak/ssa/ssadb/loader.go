@@ -53,7 +53,22 @@ func YieldIrCode(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCo
 	return yieldIrCodes(ctx, progName, ids)
 }
 
+type deferredOffsetsKey struct{}
+
+// WithDeferredSearchOffsets is for readers that resolve variable ranges only
+// when requested. The ordinary search path still preloads offsets.
+func WithDeferredSearchOffsets(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, deferredOffsetsKey{}, true)
+}
+
 func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrCode {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	deferOffsets, _ := ctx.Value(deferredOffsetsKey{}).(bool)
 	outC := chanx.NewUnlimitedChan[*IrCode](ctx, 100)
 	go func() {
 		defer outC.Close()
@@ -73,7 +88,7 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 					n := min(len(rows), 256)
 					batch := rows[:n]
 					if len(ids) >= 16 {
-						preloadYieldRelations(progName, batch)
+						preloadYieldRelations(progName, batch, deferOffsets)
 					}
 					for _, ir := range batch {
 						if ir != nil {
@@ -121,7 +136,7 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 
 // Warm one hop before publishing the roots. Lazy instruction decoding can
 // then resolve keys, members and owners from the same raw-row cache.
-func preloadYieldRelations(program string, roots []*IrCode) {
+func preloadYieldRelations(program string, roots []*IrCode, deferOffsets bool) {
 	var related, offsets []int64
 	addPair := func(a, b int64) {
 		related = append(related, a, b)
@@ -130,7 +145,7 @@ func preloadYieldRelations(program string, roots []*IrCode) {
 		if ir == nil {
 			continue
 		}
-		if len(ir.Variable) > 0 {
+		if !deferOffsets && len(ir.Variable) > 0 {
 			offsets = append(offsets, ir.CodeID)
 		}
 		ir.ObjectMemberPairs.ForEach(addPair)
@@ -142,7 +157,9 @@ func preloadYieldRelations(program string, roots []*IrCode) {
 	}
 	db := GetDB()
 	PreloadIrCodesByIdsFast(db, program, related)
-	_ = PreloadOffsetsByValueIDsForRead(db, program, append(offsets, related...))
+	if !deferOffsets {
+		_ = PreloadOffsetsByValueIDsForRead(db, program, append(offsets, related...))
+	}
 }
 
 func SearchVariable(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string) <-chan *IrCode {

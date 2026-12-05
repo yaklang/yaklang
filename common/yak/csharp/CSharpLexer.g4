@@ -280,6 +280,10 @@ fragment Unicode_Escape_Sequence
     ;
 
 // Source: §6.4.3 Identifiers
+KW_NOT : 'not' ;
+KW_RECORD : 'record' ;
+KW_REQUIRED : 'required' ;
+
 Simple_Identifier
     : Available_Identifier
     | Escaped_Identifier
@@ -451,8 +455,7 @@ fragment Hexadecimal_Escape_Sequence
 
 // Source: §6.4.5.6 String literals
 String_Literal
-    : Regular_String_Literal
-    | Verbatim_String_Literal
+    : (Regular_String_Literal | Verbatim_String_Literal) ([uU] '8')?
     ;
 
 fragment Regular_String_Literal

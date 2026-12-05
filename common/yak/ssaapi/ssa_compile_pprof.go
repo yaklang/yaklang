@@ -26,6 +26,7 @@ const (
 const (
 	defaultSSACompileGOGC     = 1000
 	defaultSSACompileMemLimit = 680 * 1024 * 1024
+	smallTypeScriptHeapBudget = 704 << 20
 )
 
 var ssaCompileGCMu sync.Mutex
@@ -50,6 +51,8 @@ func (c *Config) constrainCompileUnits(batches []compileUnitExecutionBatch) func
 			budget = 324 << 20
 		case ssaconfig.CSHARP:
 			budget = 240 << 20
+		case ssaconfig.TS:
+			budget = smallTypeScriptHeapBudget
 		}
 	}
 	for _, batch := range batches {
@@ -90,6 +93,12 @@ func updateCompileUnitMemoryLimit() {
 	limit := compileUnitMemoryLimits.baseline
 	if largest > 0 && largest < limit {
 		limit = largest
+	}
+	if localSQLiteCompileHeap.users == 1 && len(compileUnitMemoryLimits.active) == 2 &&
+		compileUnitMemoryLimits.active[smallTypeScriptHeapBudget] == 1 {
+		// The outer SQLite budget is a fallback. A small TypeScript compile
+		// needs room for SQLite's page caches even at the peak of IR encoding.
+		limit = min(limit, smallTypeScriptHeapBudget)
 	}
 	debug.SetMemoryLimit(limit)
 }

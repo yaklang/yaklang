@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"runtime"
 	"slices"
@@ -51,7 +52,8 @@ func releaseIrCode(ic *ssadb.IrCode) {
 // active at a time, and a local interface layer would just mirror the same
 // mode-specific operations without simplifying the control flow.
 type instructionStore struct {
-	mode ProgramCacheKind
+	readRowsMu sync.Mutex
+	mode       ProgramCacheKind
 
 	program *Program
 	db      *gorm.DB
@@ -151,6 +153,12 @@ func newInstructionStore(
 		store.resident = utils.NewSafeMapWithKey[int64, Instruction]()
 	case ProgramCacheDBRead:
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
+		if db != nil && db.Dialect().GetName() == "sqlite3" && cacheTTL == time.Second && cacheMax == 5000 {
+			// Concurrent rules revisit the same graph over several seconds.
+			// Keep decoded nodes long enough to share that work while still
+			// bounding the working set independently of database size.
+			cacheTTL, cacheMax = 30*time.Second, 65536
+		}
 		compileUnitSplit := store.compileUnitSplit
 		store.reader = dbcache.NewResidencyCacheWithKey[int64, Instruction](
 			cacheTTL,
@@ -170,6 +178,9 @@ func newInstructionStore(
 				store.saveSize,
 				store.marshalResidentRecord,
 				store.saveInstructionPersistRecords,
+				// Batch adjacent identities together so SQLite can write
+				// each code-id index leaf once as the flush advances.
+				cmp.Compare[int64],
 			)
 			store.resident = store.residentCache.Map()
 			store.residentReloads = utils.NewCacheExWithKey[int64, Instruction](
@@ -183,6 +194,9 @@ func newInstructionStore(
 
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
 		instructionSaveSize, persistLimit := resolveInstructionPersistenceTuning(cfg, saveSize)
+		if db != nil && db.Dialect().GetName() == "sqlite3" && cfg.GetCompileProjectBytes() > 0 {
+			instructionSaveSize = max(instructionSaveSize, largeProjectInstructionSave)
+		}
 		store.saveSize = min(instructionSaveSize, maxInstructionFlushRows)
 		store.residentReloads = utils.NewCacheExWithKey[int64, Instruction](
 			utils.WithCacheCapacity(largeProjectCacheMax), utils.WithCacheTTL(time.Minute))
@@ -929,6 +943,42 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 			}
 		}
 	}
+}
+
+func (s *instructionStore) preloadReadRows(ids []int64) {
+	if s == nil || s.reader == nil || len(ids) < 8 {
+		return
+	}
+	var missing []int64
+	for _, id := range ids {
+		if id > 0 {
+			if _, resident := s.reader.PeekResident(id); !resident {
+				missing = append(missing, id)
+			}
+		}
+	}
+	if len(missing) >= 2 {
+		ssadb.PreloadIrCodesByIdsFast(s.db, s.program.Name, missing)
+	}
+}
+
+func (s *instructionStore) readRow(ir *ssadb.IrCode, prog *Program) (Instruction, error) {
+	if s.reader == nil {
+		return NewLazyInstructionFromIrCode(ir, prog)
+	}
+	if inst, ok := s.reader.GetResident(ir.CodeID); ok {
+		return inst, nil
+	}
+	s.readRowsMu.Lock()
+	defer s.readRowsMu.Unlock()
+	if inst, ok := s.reader.GetResident(ir.CodeID); ok {
+		return inst, nil
+	}
+	inst, err := NewLazyInstructionFromIrCode(ir, prog)
+	if err == nil {
+		s.reader.Set(ir.CodeID, inst)
+	}
+	return inst, err
 }
 
 func (s *instructionStore) loadInstruction(id int64) (Instruction, error) {

@@ -3,7 +3,9 @@ package ssa
 import (
 	"errors"
 	"strings"
+	"sync"
 
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
@@ -32,6 +34,18 @@ import (
 func GetVariableFromDB(id int64, name string, programName string) *Variable {
 	v := NewVariable(0, name, false, nil).(*Variable)
 	v.skipPersistOffsets = true
+	v.walkDatabaseOffsets(id, programName, func(r *memedit.Range) { v.AddRange(r, true) })
+	return v
+}
+
+type variableDatabaseOffsets struct {
+	once    sync.Once
+	id      int64
+	program string
+}
+
+func (v *Variable) walkDatabaseOffsets(id int64, programName string, add func(*memedit.Range)) {
+	name := v.GetName()
 	offset := ssadb.GetOffsetByVariable(name, id, programName)
 	for _, o := range offset {
 		editor, start, end, err := o.GetStartAndEndPositions()
@@ -46,9 +60,8 @@ func GetVariableFromDB(id int64, name string, programName string) *Variable {
 			continue
 		}
 		rng := editor.GetRangeByPosition(start, end)
-		v.AddRange(rng, true)
+		add(rng)
 	}
-	return v
 }
 
 // RestoreVariableFinish clears the skipPersistOffsets flag on a variable

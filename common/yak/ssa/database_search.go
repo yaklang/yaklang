@@ -91,7 +91,7 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, opcodes ...Op
 			})...,
 		)
 		for ir := range ch {
-			inst, err := NewLazyInstructionFromIrCode(ir, prog)
+			inst, err := instructionFromReadRow(ir, prog)
 			if err != nil {
 				log.Errorf("NewLazyInstructionFromIrCode failed: %v", err)
 				continue
@@ -255,6 +255,7 @@ func matchInstructionsByVariableWithFileFilter(
 		// amplify save -> reload -> rewrite cost. Prefer the live in-memory indexes.
 		loadFromMemory()
 	case ProgramCacheDBRead:
+		ctx = ssadb.WithDeferredSearchOffsets(ctx)
 		var ch <-chan *ssadb.IrCode
 		if len(includeFiles) > 0 {
 			ch = ssadb.SearchVariableWithIncludeFiles(ssadb.GetDBInProgram(prog.Name), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles)
@@ -264,7 +265,7 @@ func matchInstructionsByVariableWithFileFilter(
 		for ir := range ch {
 			var inst Instruction
 			var err error
-			inst, err = NewLazyInstructionFromIrCode(ir, prog)
+			inst, err = instructionFromReadRow(ir, prog)
 			if err != nil {
 				log.Errorf("NewLazyInstructionFromIrCode failed: %v", err)
 				continue

@@ -119,7 +119,7 @@ func (b *FunctionBuilder) fixupParameterWithThis() {
 
 // Finish current function builder
 func (b *FunctionBuilder) Finish() {
-	defer func() { b.placeholderConstants = nil }()
+	defer b.placeholderConstants.Store(nil)
 	b.fixupParameterWithThis()
 
 	for _, fun := range b.MarkedFunctions {

@@ -281,8 +281,12 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				return rightv, nil
 			}
 			call := b.EmitCall(b.NewCall(rv, args))
+			if call == nil {
+				// The call may be in a block that has already terminated.
+				return b.EmitUndefined(exp.GetText()), leftv
+			}
 			rightv = call
-			if selector, ok := exp.PrimaryExpr().(*gol.PrimaryExprContext); ok && selector.DOT() != nil && selector.IDENTIFIER() != nil && call != nil {
+			if selector, ok := exp.PrimaryExpr().(*gol.PrimaryExprContext); ok && selector.DOT() != nil && selector.IDENTIFIER() != nil {
 				rightv = b.goBuilderCall(call, selector.IDENTIFIER().GetText(), args)
 			}
 			return rightv, leftv
