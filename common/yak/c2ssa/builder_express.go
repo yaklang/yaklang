@@ -283,7 +283,7 @@ func (b *astbuilder) materializeStarLoad(ptr ssa.Value) ssa.Value {
 			site = synthetic
 		}
 	}
-	ssa.RecordMemoryRead(site, ptr, loaded.GetType(), false, b.EmitConstInst(int64(0)))
+	b.recordMemoryRead(site, ptr, loaded.GetType())
 	ssa.MarkDeref(site, ptr)
 	return loaded
 }
