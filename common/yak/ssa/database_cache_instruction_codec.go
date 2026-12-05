@@ -323,8 +323,10 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 		return true
 	})
 
+	anValue.relationsMu.Lock()
 	ir.Point = anValue.reference
 	ir.Pointer = anValue.pointer
+	anValue.relationsMu.Unlock()
 
 	if inst.GetOpcode() == SSAOpcodeConstInst {
 		if constInst, ok := ToConstInst(inst); ok {

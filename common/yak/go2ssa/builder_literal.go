@@ -1015,7 +1015,12 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 		obj := b.InterfaceAddFieldBuild(len(typ.Keys), func(i int) ssa.Value {
 			return typ.Keys[i]
 		}, func(i int) ssa.Value {
-			return b.getDefaultValue(typ.FieldTypes[i], depth+1, nodes, path)
+			value := b.getDefaultValue(typ.FieldTypes[i], depth+1, nodes, path)
+			if ssa.IsConstInst(value) {
+				// Implicit field zeros have no expression at the declaration site.
+				value.SetRange(nil)
+			}
+			return value
 		})
 		obj.SetType(ityp)
 		return obj

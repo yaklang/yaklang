@@ -510,6 +510,9 @@ func (b *Blueprint) InitializeWithContainer(con Value) error {
 		return utils.Errorf("the container is already initialized id:(%v)", b._container.GetId())
 	}
 	b._container = con
+	if container, ok := con.(*Make); ok {
+		container.declarationContainer.Store(true)
+	}
 	b.relationGen.Add(1)
 	return nil
 }

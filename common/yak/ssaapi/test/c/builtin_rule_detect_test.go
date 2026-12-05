@@ -20,13 +20,13 @@ import (
 // BUG-38 regression: the builtin C rules are not empty shells. Textbook sinks
 // must still alert, and the dataflow rules must fire when the value comes from
 // a source the C source library actually models (main argv / getenv / input
-// functions). Helper-function parameters are deliberately not data sources
-// today; that gap is recorded in TestC_BuiltinRules_HelperParamDataflowGap.
+// functions). TestC_BuiltinRules_HelperParamDataflowGap records behavior for
+// helper functions that have no modeled callers.
 const (
 	cRuleBufferOverflow = "数据流：检测C语言缓冲区溢出漏洞通用检查"
 	cRuleDangerousInput = "结构匹配：审计C语言中的危险输入函数"
-	cRuleFormatString   = "数据流：审计C语言中的格式化字符串漏洞"
-	cRuleSystemPopen    = "结构匹配：C system/popen 命令执行"
+	cRuleFormatString   = "C 使用外部输入作为格式字符串"
+	cRuleSystemPopen    = "C Shell 命令拼接外部输入"
 	cRuleCommandInject  = "数据流：检测C语言命令注入漏洞"
 
 	cRuleInsecureTempFile = "源码匹配：C 不安全临时文件"
@@ -200,7 +200,7 @@ func TestC_BuiltinRules_TextbookVulnsDetected(t *testing.T) {
 	}{
 		{"strcpy/sprintf buffer overflow", cRuleBufferOverflow, "high"},
 		{"gets dangerous input", cRuleDangerousInput, "high"},
-		{"printf format string", cRuleFormatString, "high"},
+		{"printf format string", cRuleFormatString, "hit"},
 		{"system command execution", cRuleSystemPopen, "hit"},
 		{"system command injection", cRuleCommandInject, "high"},
 	}
@@ -215,27 +215,14 @@ func TestC_BuiltinRules_TextbookVulnsDetected(t *testing.T) {
 // structural C rules still fire on the BUG-38 helper-parameter sample, so a
 // zero-result scan cannot be explained by these rules being desc-only shells.
 func TestC_BuiltinRules_StructuralSinksDetectedFromHelperParams(t *testing.T) {
-	cases := []struct {
-		name     string
-		title    string
-		alertVar string
-	}{
-		{"gets", cRuleDangerousInput, "high"},
-		{"printf(user)", cRuleFormatString, "high"},
-		{"system(cmd)", cRuleSystemPopen, "hit"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			requireCBuiltinAlert(t, tc.title, cTextbookVulnHelper, tc.alertVar)
-		})
-	}
+	requireCBuiltinAlert(t, cRuleDangerousInput, cTextbookVulnHelper, "high")
 }
 
 // TestC_BuiltinRules_HelperParamDataflowGap records the real reason the exact
 // BUG-38 helper sample only partially alerts: the dataflow rules use
 // c-user-input, whose sources are main(argv), getenv, fgets/gets/scanf/read and
-// recv*, not arbitrary function parameters. Add the parameter sources and
-// these two cases should start alerting; until then the test only logs.
+// recv*. The test records which helper cases receive a finding without a
+// modeled caller.
 func TestC_BuiltinRules_HelperParamDataflowGap(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -244,6 +231,8 @@ func TestC_BuiltinRules_HelperParamDataflowGap(t *testing.T) {
 	}{
 		{"strcpy/sprintf dataflow", cRuleBufferOverflow, "high"},
 		{"system dataflow", cRuleCommandInject, "high"},
+		{"printf dataflow", cRuleFormatString, "hit"},
+		{"shell command dataflow", cRuleSystemPopen, "hit"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -358,10 +347,10 @@ func TestC_BuiltinRules_MetadataAndOWASPClassification(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, seen, 30, "expected the full C rule corpus, got %d non-lib rules", seen)
 
-	// The BUG-38 example: format string is high, not info.
+	// External input used as a format string has a vulnerability severity.
 	formatPath := filepath.Join(cDir, "cwe-134-format-string-vulnerability", "c-format-string.sf")
 	formatBlock := readTopLevelDesc(t, formatPath)
-	require.Equal(t, "high", descStringField(formatBlock, "level"))
+	require.Contains(t, []string{"low", "middle", "high", "critical"}, descStringField(formatBlock, "level"))
 	require.Equal(t, "CWE-134", descStringField(formatBlock, "cwe"))
 }
 

@@ -56,9 +56,11 @@ func shouldKeepCompileUnitBoundaryResident(inst Instruction) bool {
 	if utils.IsNil(inst) {
 		return false
 	}
+	if keepUntilCompileEnd(inst) {
+		return true
+	}
 	switch inst.GetOpcode() {
-	case SSAOpcodeFunction,
-		SSAOpcodeParameter,
+	case SSAOpcodeParameter,
 		SSAOpcodeFreeValue,
 		SSAOpcodeParameterMember,
 		SSAOpcodeSideEffect,
@@ -72,6 +74,14 @@ func shouldKeepCompileUnitBoundaryResident(inst Instruction) bool {
 	default:
 		return false
 	}
+}
+
+func keepUntilCompileEnd(inst Instruction) bool {
+	if inst.GetOpcode() == SSAOpcodeFunction {
+		return true
+	}
+	container, ok := inst.(*Make)
+	return ok && container.declarationContainer.Load()
 }
 
 // The compile-thread flush runs after a function is finished, where its
@@ -163,8 +173,7 @@ func skipInstructionEviction(inst Instruction, compileUnitSplit bool) bool {
 	if utils.IsNil(inst) || shouldDelayInstructionEviction(inst) {
 		return true
 	}
-	switch inst.GetOpcode() {
-	case SSAOpcodeBasicBlock, SSAOpcodeFunction:
+	if inst.GetOpcode() == SSAOpcodeBasicBlock || keepUntilCompileEnd(inst) {
 		return true
 	}
 	if compileUnitSplit && shouldKeepCompileUnitBoundaryResident(inst) && !canSpillFinishedFunctionMember(inst) {

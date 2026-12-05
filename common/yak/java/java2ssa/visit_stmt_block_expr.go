@@ -121,7 +121,15 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		// 处理成员调用表达式，如通过点操作符访问成员
 		objName := ret.Expression().GetText()
 		bp := y.GetBluePrint(objName)
-		obj := y.VisitExpression(ret.Expression())
+		var obj ssa.Value
+		if root, _, qualified := strings.Cut(objName, "."); qualified && y.PeekValue(root) == nil {
+			if class := y.resolveQualifiedBlueprint(strings.Split(objName, ".")); class != nil {
+				obj = class.Container()
+			}
+		}
+		if utils.IsNil(obj) {
+			obj = y.VisitExpression(ret.Expression())
+		}
 		if utils.IsNil(obj) {
 			return y.EmitUndefined(raw.GetText())
 		}
@@ -656,8 +664,21 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 		var args []ssa.Value
 		if argument := i.Arguments(); argument != nil {
 			args = y.VisitArguments(i.Arguments())
-			if thisArg := y.PeekValue("this"); thisArg != nil && y.MarkedThisClassBlueprint != nil && callName != "" {
-				if y.MarkedThisClassBlueprint.GetStaticMethod(callName) == nil && y.MarkedThisClassBlueprint.GetNormalMethod(callName) != nil {
+			if class := y.MarkedThisClassBlueprint; class != nil && callName != "" {
+				thisArg := y.PeekValue("this")
+				if resolved := y.resolveJavaMethodOverload(class, callName, args, thisArg == nil); resolved != nil {
+					v = resolved
+					if typ, ok := ssa.ToFunctionType(resolved.GetType()); thisArg != nil && ok && typ.IsMethod {
+						key := y.EmitConstInstPlaceholder(callName)
+						v = y.readJavaMethod(thisArg, key, resolved)
+						c := y.EmitCall(y.NewCall(v, args))
+						y.HookMemberCallMethod(thisArg, key, args...)
+						if c != nil {
+							return c
+						}
+						return y.EmitUndefined(raw.GetText())
+					}
+				} else if thisArg != nil && class.GetStaticMethod(callName) == nil && class.GetNormalMethod(callName) != nil {
 					memberKey := y.EmitConstInstPlaceholder(callName)
 					methodCall := y.ReadMemberCallMethod(thisArg, memberKey)
 					c := y.EmitCall(y.NewCall(methodCall, args))
@@ -711,19 +732,11 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 		)
 		if methodName != "" {
 			if class := y.extractJavaBlueprintFromValue(object); class != nil {
-				resolvedMethod = y.resolveJavaMethodOverload(class, methodName, args)
+				resolvedMethod = y.resolveJavaMethodOverload(class, methodName, args, class.Container() == object)
 			}
 		}
 		if !utils.IsNil(memberKey) {
-			methodCall = y.ReadMemberCallMethod(object, memberKey)
-		}
-		if resolvedMethod != nil {
-			if utils.IsNil(methodCall) {
-				methodCall = resolvedMethod
-			} else {
-				// Keep member-call binding for `this`, but use resolved overload signature/effects.
-				methodCall.SetType(resolvedMethod.GetType())
-			}
+			methodCall = y.readJavaMethod(object, memberKey, resolvedMethod)
 		}
 		if recover != nil {
 			recover()
@@ -770,6 +783,11 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 				if methodTyp := methodCall.GetType(); methodTyp != nil {
 					cTyp := y.MergeFullTypeNameForType(methodTyp.GetFullTypeNames(), c.GetType())
 					c.SetType(cTyp)
+				}
+				if resolvedMethod == nil {
+					if typ := y.javaPrimitiveParserType(object, methodName); typ != nil {
+						c.SetType(typ)
+					}
 				}
 			}
 			y.HookMemberCallMethod(object, memberKey, args...)
@@ -1927,8 +1945,11 @@ func (y *singleFileBuilder) VisitCreatedName(raw javaparser.ICreatedNameContext)
 	className := createdName[len(createdName)-1]
 	fullClassName := strings.Join(createdName, ".")
 
-	var class *ssa.Blueprint
+	class := y.resolveQualifiedBlueprint(createdName)
 	for _, candidate := range y.getClassNameCandidates(createdName...) {
+		if class != nil {
+			break
+		}
 		if bp := y.GetBluePrint(candidate); bp != nil {
 			class = bp
 			break

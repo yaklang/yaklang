@@ -165,8 +165,7 @@ func TestResolveJavaMethodOverloadTieBreakByDeclarationOrder(t *testing.T) {
 
 func newJavaBuilderForUnitTest() *singleFileBuilder {
 	return &singleFileBuilder{
-		methodOverloads:      make(map[*ssa.Blueprint]map[string][]*javaCallableCandidate),
-		constructorOverloads: make(map[*ssa.Blueprint][]*javaCallableCandidate),
+		javaCallableRegistry: newJavaCallableRegistry(),
 		stableNameCollision:  make(map[string]int),
 	}
 }

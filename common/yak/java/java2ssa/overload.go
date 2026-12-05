@@ -2,8 +2,10 @@ package java2ssa
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/antlr/v4"
 
@@ -23,7 +25,23 @@ type javaCallableCandidate struct {
 	paramTypeKey []string
 	paramType    []ssa.Type
 	variadic     bool
+	static       bool
 	order        int
+}
+
+// Declarations and calls can be lowered by different file builders. The
+// registry lives for one compilation, including across package batches.
+type javaCallableRegistry struct {
+	mu                   sync.RWMutex
+	methodOverloads      map[*ssa.Blueprint]map[string][]*javaCallableCandidate
+	constructorOverloads map[*ssa.Blueprint][]*javaCallableCandidate
+}
+
+func newJavaCallableRegistry() *javaCallableRegistry {
+	return &javaCallableRegistry{
+		methodOverloads:      make(map[*ssa.Blueprint]map[string][]*javaCallableCandidate),
+		constructorOverloads: make(map[*ssa.Blueprint][]*javaCallableCandidate),
+	}
 }
 
 func (y *singleFileBuilder) nextJavaStableTemp(prefix string) string {
@@ -231,10 +249,13 @@ func (y *singleFileBuilder) registerJavaMethodOverload(
 	function *ssa.Function,
 	params []javaParamSignature,
 	variadic bool,
+	static ...bool,
 ) {
 	if y == nil || class == nil || function == nil {
 		return
 	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
 	if y.methodOverloads[class] == nil {
 		y.methodOverloads[class] = make(map[string][]*javaCallableCandidate)
 	}
@@ -243,6 +264,7 @@ func (y *singleFileBuilder) registerJavaMethodOverload(
 		paramTypeKey: make([]string, 0, len(params)),
 		paramType:    make([]ssa.Type, 0, len(params)),
 		variadic:     variadic,
+		static:       len(static) > 0 && static[0],
 		order:        y.callableDeclOrder,
 	}
 	y.callableDeclOrder++
@@ -274,10 +296,12 @@ func (y *singleFileBuilder) registerJavaConstructorOverload(
 		candidate.paramTypeKey = append(candidate.paramTypeKey, param.key)
 		candidate.paramType = append(candidate.paramType, param.typ)
 	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
 	y.constructorOverloads[class] = append(y.constructorOverloads[class], candidate)
 }
 
-func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, methodName string, args []ssa.Value) *ssa.Function {
+func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, methodName string, args []ssa.Value, staticOnly ...bool) *ssa.Function {
 	if y == nil || class == nil || methodName == "" {
 		return nil
 	}
@@ -295,9 +319,13 @@ func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, meth
 			continue
 		}
 		visited[current] = struct{}{}
-		if methods := y.methodOverloads[current]; methods != nil {
-			candidates = append(candidates, methods[methodName]...)
+		y.mu.RLock()
+		for _, candidate := range y.methodOverloads[current][methodName] {
+			if len(staticOnly) == 0 || !staticOnly[0] || candidate.static {
+				candidates = append(candidates, candidate)
+			}
 		}
+		y.mu.RUnlock()
 		queue = append(queue, current.GetParentBlueprint()...)
 	}
 
@@ -316,7 +344,10 @@ func (y *singleFileBuilder) resolveJavaConstructorOverload(class *ssa.Blueprint,
 	if y == nil || class == nil {
 		return nil
 	}
-	best, ambiguous := y.selectBestJavaCallable(y.constructorOverloads[class], args)
+	y.mu.RLock()
+	candidates := y.constructorOverloads[class]
+	y.mu.RUnlock()
+	best, ambiguous := y.selectBestJavaCallable(candidates, args)
 	if ambiguous {
 		log.Warnf("java constructor overload ambiguous: %s with %d args", class.Name, len(args))
 	}
@@ -443,6 +474,52 @@ func javaSimpleTypeName(name string) string {
 	return name
 }
 
+// The primitive wrapper parsers have fixed return types across their
+// overloads. Keep the call and use that type when resolving its consumers.
+func (y *singleFileBuilder) javaPrimitiveParserType(object ssa.Value, method string) ssa.Type {
+	var owner, primitive string
+	switch method {
+	case "parseInt", "parseUnsignedInt":
+		owner, primitive = "Integer", "int"
+	case "parseLong", "parseUnsignedLong":
+		owner, primitive = "Long", "long"
+	case "parseShort":
+		owner, primitive = "Short", "short"
+	case "parseByte":
+		owner, primitive = "Byte", "byte"
+	case "parseFloat":
+		owner, primitive = "Float", "float"
+	case "parseDouble":
+		owner, primitive = "Double", "double"
+	case "parseBoolean":
+		owner, primitive = "Boolean", "boolean"
+	default:
+		return nil
+	}
+	qualified := "java.lang." + owner
+	if !qualifiedJavaSymbol(object, "java", "lang", owner) {
+		if class, ok := ssa.ToBluePrintType(object.GetType()); ok && class.Container() == object {
+			if !slices.Contains(class.GetFullTypeNames(), qualified) {
+				return nil
+			}
+		} else if !qualifiedJavaSymbol(object, owner) ||
+			(len(y.fullTypeNameMap[owner]) != 0 && strings.Join(y.fullTypeNameMap[owner], ".") != qualified) {
+			return nil
+		}
+	}
+	var typ ssa.Type
+	switch primitive {
+	case "boolean":
+		typ = ssa.CreateBooleanType()
+	case "byte":
+		typ = ssa.CreateByteType()
+	default:
+		typ = ssa.CreateNumberType()
+	}
+	typ.AddFullTypeName(primitive)
+	return typ
+}
+
 func (y *singleFileBuilder) callJavaConstructorWithOverload(
 	class *ssa.Blueprint,
 	args []ssa.Value,
@@ -486,4 +563,29 @@ func (y *singleFileBuilder) extractJavaBlueprintFromValue(value ssa.Value) *ssa.
 		return y.GetBluePrint(un.GetName())
 	}
 	return nil
+}
+
+func (y *singleFileBuilder) readJavaMethod(object, key ssa.Value, resolved *ssa.Function) ssa.Value {
+	if resolved == nil {
+		return y.ReadMemberCallMethod(object, key)
+	}
+	typ, ok := ssa.ToFunctionType(resolved.GetType())
+	if !ok || !typ.IsMethod {
+		return resolved
+	}
+	bound := y.ReadMemberCallMethod(object, key)
+	if !utils.IsNil(bound) && ssa.GetLatestObject(bound) == object {
+		if ref := bound.GetReference(); ref != nil && ref.GetId() == resolved.GetId() {
+			return bound
+		}
+	}
+	// One receiver can invoke multiple overloads. Each invocation must keep
+	// its own binding so a later call cannot change the earlier call's target.
+	name, _ := ssa.CombineMemberCallVariableName(object, key)
+	proxy := y.EmitUndefined(name)
+	proxy.Kind = ssa.UndefinedMemberValid
+	proxy.SetTypeExact(typ)
+	ssa.AddObjectKeyPair(proxy, object, key)
+	ssa.Point(proxy, resolved)
+	return proxy
 }

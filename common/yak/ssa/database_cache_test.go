@@ -199,6 +199,33 @@ func TestCompileUnitWriterFlushCallbackReportsBatchEviction(t *testing.T) {
 	require.NotNil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, bin.GetId()))
 }
 
+func TestCompileUnitWriterPersistsLaterCallers(t *testing.T) {
+	name := uuid.NewString()
+	db := ssadb.GetDB()
+	t.Cleanup(func() { ssadb.DeleteProgram(db, name) })
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(name))
+	require.NoError(t, err)
+	cfg.SetCompileUnitSplit(true)
+	prog := NewProgram(cfg, ProgramCacheDBWrite, Application, filesys.NewVirtualFs(), "", 1)
+	first := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	callee := first.NewFunc("apply")
+	object := first.EmitMakeWithoutType(nil, nil)
+	key := first.EmitConstInst("apply")
+	object.AddMember(key, callee)
+	AddObjectKeyPair(callee, object, key)
+	first.Finish()
+
+	prog.Cache.FlushCompileUnit("declaration")
+	prog.Cache.FlushInstructionSaver()
+	second := prog.GetAndCreateFunctionBuilder("", "consumer")
+	call := second.EmitCall(second.NewCall(callee, nil))
+	second.Finish()
+	require.NoError(t, prog.Cache.SaveToDatabase())
+	loaded := ssadb.GetIrCodeItemById(db, name, callee.GetId())
+	require.NotNil(t, loaded)
+	require.Contains(t, loaded.Users, call.GetId())
+}
+
 func TestFinalFlushAfterFinishEvictsDeferredTail(t *testing.T) {
 	programName := uuid.NewString()
 	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)

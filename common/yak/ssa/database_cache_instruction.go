@@ -1106,6 +1106,11 @@ func (s *instructionStore) walkInstructionRecords(
 		if !ok || utils.IsNil(linked) {
 			continue
 		}
+		// Function and namespace declarations can acquire callers or members
+		// from later packages. Save them with their final relations at close.
+		if keepUntilCompileEnd(linked) {
+			continue
+		}
 		ir, err := marshalIrCode(linked)
 		if err != nil {
 			return err

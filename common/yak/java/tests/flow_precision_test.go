@@ -7,6 +7,38 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 )
 
+func TestJavaOverloadUsesPrimitiveParserReturnType(t *testing.T) {
+	prog, err := ssaapi.Parse(`class Example {
+    static String choose(String value) { return value; }
+    static String choose(int value) { return "fixed"; }
+    void use() {
+        String input = source();
+        implicitSink(choose(Integer.parseInt(input)));
+        qualifiedSink(choose(java.lang.Integer.parseInt(input)));
+        explicitSink(choose(input));
+        customSink(choose(Custom.Integer.parseInt(input)));
+    }
+}
+class Custom {
+    static class Integer {
+        static String parseInt(String value) { return value; }
+    }
+}`, ssaapi.WithLanguage("java"))
+	require.NoError(t, err)
+	res, err := prog.SyntaxFlowWithError(`
+source() as $source
+implicitSink(* #{until: "* & $source"}-> as $implicit)
+qualifiedSink(* #{until: "* & $source"}-> as $qualified)
+explicitSink(* #{until: "* & $source"}-> as $explicit)
+customSink(* #{until: "* & $source"}-> as $custom)
+`)
+	require.NoError(t, err)
+	require.Empty(t, res.GetValues("implicit"))
+	require.Empty(t, res.GetValues("qualified"))
+	require.Len(t, res.GetValues("explicit"), 1)
+	require.Len(t, res.GetValues("custom"), 1)
+}
+
 func TestJavaAssignmentInTry(t *testing.T) {
 	prog, err := ssaapi.Parse(`class Copier {
 		void copy(String input) {

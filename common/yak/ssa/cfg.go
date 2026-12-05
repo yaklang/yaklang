@@ -465,6 +465,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 	SSABuilder.CurrentBlock = conditionBlock
 
 	IfStatementBlock := conditionBlock
+	var selectBranch int64
 	createNewIfInst := func(condition Value, trueBlock, falseBlock *BasicBlock) {
 		// create if-false block
 		// falseBlock := SSABuilder.NewBasicBlock(IfFalse)
@@ -492,6 +493,9 @@ func (i *IfBuilder) Build() *IfBuilder {
 		ifStmt.AddTrue(trueBlock)
 		ifStmt.SetCondition(condition)
 		ifStmt.AddFalse(falseBlock)
+		if len(i.items) == 1 {
+			selectBranch = ifStmt.GetId()
+		}
 
 		// currentBlock and  IfStatementBlock is falseBlock
 		SSABuilder.CurrentBlock = falseBlock
@@ -591,7 +595,19 @@ func (i *IfBuilder) Build() *IfBuilder {
 	if len(DoneBlock.Preds) != 0 {
 		addToBlocks(DoneBlock)
 		SSABuilder.CurrentBlock = DoneBlock
-		end := ScopeBuilder.BuildFinish(generatePhi(i.builder, DoneBlock, i.enter))
+		merge := generatePhi(i.builder, DoneBlock, i.enter)
+		if selectBranch > 0 && len(DoneBlock.Preds) == 2 {
+			mergePhi := merge
+			merge = func(name string, values []Value) Value {
+				value := mergePhi(name, values)
+				if phi, ok := ToPhi(value); ok && len(phi.Edge) == 2 {
+					phi.SelectBranch = selectBranch
+					phi.markPersistenceDirty()
+				}
+				return value
+			}
+		}
+		end := ScopeBuilder.BuildFinish(merge)
 		DoneBlock.SetScope(end)
 	}
 	return i

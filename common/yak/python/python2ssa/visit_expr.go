@@ -1059,7 +1059,13 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 
 	// Allocate at the call site so initializer writes and subsequent method
 	// reads refer to the same instance.
-	if blueprint, ok := ssa.ToBluePrintType(obj.GetType()); ok && obj == blueprint.Container() {
+	classValue := obj
+	if captured, ok := ssa.ToFreeValue(obj); ok {
+		if value := captured.GetDefault(); value != nil {
+			classValue = value
+		}
+	}
+	if blueprint, ok := ssa.ToBluePrintType(classValue.GetType()); ok && classValue == blueprint.Container() {
 		b.ensureBlueprintConstructorSlot(blueprint)
 		instance := b.EmitMakeWithoutType(nil, nil)
 		instance.SetType(blueprint)

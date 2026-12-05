@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
@@ -68,6 +69,81 @@ func phiHasLiteralInputs(phi *ssa.Phi) bool {
 		}
 	}
 	return len(phi.Edge) > 0
+}
+
+func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
+	if phi.SelectBranch <= 0 || len(phi.Edge) != 2 || phi.IsMember() {
+		return nil
+	}
+	entry := a.getLastCauseCall(TopDefAnalysis)
+	if entry == nil || entry.ParentProgram == nil || entry.ParentProgram.GetLanguage() != ssaconfig.JAVA {
+		return nil
+	}
+	call, ok := ssa.ToCall(entry.getValue())
+	if !ok {
+		return nil
+	}
+	callee, ok := a.getResolvedValue(call, call.Method)
+	if !ok {
+		return nil
+	}
+	if _, isFunc := ssa.ToFunction(callee); !isFunc {
+		callee = callee.GetReference()
+	}
+	function := phi.GetFunc()
+	if function == nil || utils.IsNil(callee) || callee.GetId() != function.GetId() {
+		return nil
+	}
+	branchInst, _ := phi.GetInstructionById(phi.SelectBranch)
+	branch, ok := ssa.ToIfInstruction(branchInst)
+	if !ok {
+		return nil
+	}
+	operand := func(id int64) *ssa.ConstInst {
+		value, ok := a.getResolvedValue(phi, id)
+		if !ok {
+			return nil
+		}
+		if param, ok := ssa.ToParameter(value); ok && !param.IsFreeValue {
+			index := param.FormalParameterIndex
+			if index < 0 || index >= len(call.Args) {
+				return nil
+			}
+			value, _ = a.getResolvedValue(call, call.Args[index])
+		}
+		constant, _ := ssa.ReachingConstant(value)
+		return constant
+	}
+	condition := operand(branch.Cond)
+	if condition == nil {
+		raw, _ := a.getResolvedValue(phi, branch.Cond)
+		if negate, ok := ssa.ToUnOp(raw); ok && negate.Op == ssa.OpNot {
+			if value := operand(negate.X); value != nil && value.IsBoolean() {
+				condition = ssa.NewConst(!value.Boolean())
+			}
+		}
+		if compare, ok := ssa.ToBinOp(raw); ok && ssa.IsCompareOpcode(compare.Op) {
+			left, right := operand(compare.X), operand(compare.Y)
+			// Use primitive comparisons. Reference equality and numeric
+			// conversions require more type information than these IR operands carry.
+			if left != nil && right != nil && left.IsNumber() && right.IsNumber() && !left.IsFloat() && !right.IsFloat() {
+				condition = ssa.CalcConstBinary(left, right, compare.Op)
+			}
+		}
+	}
+	if condition == nil {
+		return nil
+	}
+	truth, ok := condition.GetRawValue().(bool)
+	if !ok {
+		return nil
+	}
+	index := 1
+	if truth {
+		index = 0
+	}
+	selected, _ := a.getResolvedValue(phi, phi.Edge[index])
+	return selected
 }
 
 func (i *Value) visitedDefs(actx *AnalyzeContext, opt ...OperationOption) (result Values) {
@@ -386,6 +462,18 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		if inst.Kind == ssa.UndefinedValueReturn {
 			return Values{}
 		}
+		if actx.HasUntilNode() && inst.IsMember() && i.ParentProgram != nil && i.ParentProgram.GetLanguage() == ssaconfig.JAVA {
+			// An unresolved index can read from the result of a call. A query
+			// that stops at the whole result does not need another field frame.
+			if owner, ok := ssa.ToCall(inst.GetObject()); ok {
+				if key, ok := ssa.ToConstInst(inst.GetKey()); ok && key.IsNumber() && !key.IsFloat() {
+					obj := i.NewValue(owner)
+					if actx.config.UntilNode(obj) {
+						return obj.getTopDefs(actx, opt...)
+					}
+				}
+			}
+		}
 		return getMemberCall(i, inst, actx)
 	case *ssa.ConstInst:
 		// A struct zero value is a const member. A later write in another
@@ -403,14 +491,17 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return append(i.visitedDefs(actx, opt...), later...)
 	case *ssa.Phi:
+		if selected := actx.javaCallPhiInput(inst); selected != nil {
+			return i.NewValue(selected).getTopDefs(actx, opt...)
+		}
 		result := getMemberCall(i, inst, actx)
-		literalInputs := phiHasLiteralInputs(inst)
+		literalInputs := actx.config.UntilNode != nil && phiHasLiteralInputs(inst)
 		for _, cond := range inst.GetControlFlowConditions() {
 			if utils.IsNil(cond) {
 				continue
 			}
-			// Choosing between literals cannot transfer input data. Retain literal
-			// CFG conditions for callers that inspect the reachable constants.
+			// A source search through literal alternatives follows their data
+			// inputs. Unfiltered definition queries also expose control inputs.
 			if literalInputs && (!ssa.IsConstInst(cond) || cond.IsMember()) {
 				continue
 			}
@@ -628,17 +719,33 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		if len(vals) == 0 {
 			vals = append(vals, i)
 		}
-		if callEntry, ok := i.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY); ok {
+		callEntry, hasCall := i.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY)
+		if hasCall {
 			if call, ok := ssa.ToCall(callEntry.getValue()); ok && call.IsNonVirtual {
 				return vals
 			}
 		}
 		// handler child-class function
 		for _, child := range inst.GetPointer() {
-			if utils.IsNil(child) {
+			if _, ok := ssa.ToFunction(child); !ok {
 				continue
 			}
-			handlerReturn(i.NewValue(child))
+			childValue := i.NewValue(child)
+			if hasCall {
+				// Dispatch selects another implementation of this invocation.
+				// Its formal parameters still belong to the same call frame.
+				func() {
+					previous := actx.popNode()
+					actx.pushNode(childValue)
+					defer func() {
+						actx.popNode()
+						actx.pushNode(previous)
+					}()
+					handlerReturn(childValue)
+				}()
+			} else {
+				handlerReturn(childValue)
+			}
 		}
 		return vals
 	case *ssa.ParameterMember:

@@ -694,22 +694,34 @@ func (i *anValue) Masked() bool {
 }
 
 func (i *anValue) SetReference(v Value) {
-	i.reference = v.GetId()
+	id := v.GetId()
+	i.relationsMu.Lock()
+	i.reference = id
+	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetReference() Value {
-	ref, _ := i.GetValueById(i.reference)
+	i.relationsMu.Lock()
+	id := i.reference
+	i.relationsMu.Unlock()
+	ref, _ := i.GetValueById(id)
 	return ref
 }
 
 func (i *anValue) AddPointer(v Value) {
-	i.pointer = append(i.pointer, v.GetId())
+	id := v.GetId()
+	i.relationsMu.Lock()
+	i.pointer = append(i.pointer, id)
+	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetPointer() Values {
-	return i.GetValuesByIDs(i.pointer)
+	i.relationsMu.Lock()
+	ids := i.pointer
+	i.relationsMu.Unlock()
+	return i.GetValuesByIDs(ids)
 }
 
 func (i *anValue) AddOccultation(p Value) {
