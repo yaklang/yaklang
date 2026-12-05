@@ -64,7 +64,11 @@ func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
 // ParseAST parses Python source code and returns the AST.
 // It uses the provided cache if available to improve performance.
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return FrontendWithCache(src, cache)
+	tree, err := FrontendWithCache(src, cache)
+	if tree != nil {
+		tree.GetParser().(*pythonparser.PythonParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 // BuildFromAST builds SSA representation from the parsed AST.
