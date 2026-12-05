@@ -437,12 +437,9 @@ func (e *ssaEmitter) wrapper() {
 			continue
 		}
 		e.out.WriteString("int main(void) {\n")
-		if model := e.modelFunction("main"); model != nil && model.Return != nil && model.Return.Kind != TypeVoid {
-			e.out.WriteString("    return (int)reify_main();\n")
-		} else {
-			e.out.WriteString("    reify_main();\n")
-			e.out.WriteString("    return 0;\n")
-		}
+		// The lifted entry keeps the original return value; dropping it changes
+		// the exit status of the recovered program.
+		e.out.WriteString("    return (int)reify_main();\n")
 		e.out.WriteString("}\n")
 		return
 	}
@@ -555,6 +552,10 @@ func (e *ssaEmitter) bindParams(params []*Local) {
 }
 
 func (e *ssaEmitter) collectLocals() {
+	if !e.model.HasDWARF {
+		e.collectRecoveredLocals()
+		return
+	}
 	if e.dfn == nil {
 		return
 	}
@@ -608,6 +609,42 @@ func (e *ssaEmitter) localOffset(base string, offset int64) (int64, bool) {
 		delta += e.frame.FP
 	}
 	return delta + offset, true
+}
+
+// collectRecoveredLocals turns recovered frame slots into ordinary locals.
+// localAt then routes every access in the slot through the variable name.
+func (e *ssaEmitter) collectRecoveredLocals() {
+	for _, stack := range e.model.RecoveredStack[e.fn.GetId()] {
+		if stack == nil || stack.Type == nil {
+			continue
+		}
+		name := e.uniqueLocal(stack.Name)
+		e.locals = append(e.locals, &ssaLocal{
+			Local:  &Local{Name: name, Base: "frame", Offset: stack.Offset, Size: stack.Size, Type: stack.Type},
+			Name:   name,
+			Offset: stack.Offset,
+		})
+	}
+}
+
+// castScalarPointer adds an explicit cast when a recovered pointer type is
+// applied to a slot that C declared as an integer. The slot holds the pointer;
+// it is not itself a structure variable.
+func (e *ssaEmitter) castScalarPointer(base string, typ *CType) string {
+	if typ == nil || typ.Kind != TypePointer || typ.Elem == nil || typ.Elem.Kind != TypeStruct {
+		return base
+	}
+	for _, local := range e.locals {
+		if local.Name != base && local.Local.Name != base {
+			continue
+		}
+		slot := local.Local.Type
+		if slot != nil && (slot.Kind == TypePointer || slot.Kind == TypeStruct) {
+			return base
+		}
+		return fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
+	}
+	return base
 }
 
 func (e *ssaEmitter) localAt(offset int64) *ssaLocal {
@@ -1061,7 +1098,9 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	if _, ok := value.(*ssa.Call); ok {
 		return e.valueName(value.GetId())
 	}
-	if isPointerSSA(value.GetType()) {
+	info := e.analyze(value, 0)
+	pointerLike := isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil)
+	if pointerLike {
 		switch value.(type) {
 		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
 		default:
@@ -1486,6 +1525,46 @@ type addressInfo struct {
 	raw        string
 	failed     bool
 	local      *ssaLocal
+	// id is the SSA value whose recovered type applies to this address.
+	id int64
+}
+
+// recoveredID finds the value behind a cast or constant offset whose recovered
+// type applies to the address. A call argument such as &head->name has no memory
+// op of its own, but the load of head does.
+func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
+	if value == nil || depth > 8 {
+		return 0
+	}
+	if e.model != nil && e.model.Recovered != nil {
+		if _, ok := e.model.Recovered[value.GetId()]; ok {
+			return value.GetId()
+		}
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		if inner, ok := e.fn.GetValueById(cast.Value); ok {
+			return e.recoveredID(inner, depth+1)
+		}
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		for _, id := range []int64{binop.X, binop.Y} {
+			if inner, ok := e.fn.GetValueById(id); ok {
+				if found := e.recoveredID(inner, depth+1); found != 0 {
+					return found
+				}
+			}
+		}
+	}
+	if phi, ok := ssa.ToPhi(value); ok {
+		for _, id := range phi.Edge {
+			if inner, ok := e.fn.GetValueById(id); ok {
+				if found := e.recoveredID(inner, depth+1); found != 0 {
+					return found
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // withRecoveredType attaches the aggregate recovered for id, when one exists.
@@ -1503,6 +1582,9 @@ func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
 
 func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
 	info := e.analyzeRaw(value, depth)
+	if info.id == 0 && value != nil {
+		info.id = e.recoveredID(value, 0)
+	}
 	if info.base == "frame" && !info.isAbsolute {
 		if local := e.localAt(info.disp); local != nil {
 			info.local = local
@@ -1626,13 +1708,26 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 			info := addressInfo{raw: e.valueName(value.GetId())}
 			// Keep the slot the value was loaded from. A cast such as
 			// (int64_t)node then still resolves node->field by the slot type.
+			// A load from a structure member takes the member type, so that a
+			// char** field stays char** instead of becoming the owning object.
 			if effect := e.loadResults[value.GetId()]; effect != nil && effect.Address != nil {
-				if slot := e.analyze(effect.Address, depth+1); slot.local != nil && slot.local.Local.Type != nil {
+				slot := e.analyze(effect.Address, depth+1)
+				if slot.local == nil && slot.base == "frame" && slot.disp == -e.p.pointerSize {
+					// The saved frame pointer at the top slot is the frame
+					// itself; keeping its -8 displacement shifts every local.
+					info.base = "frame"
+					info.baseType = e.p.pointerType()
+					info.disp = 0
+				} else if slot.local != nil && slot.local.Local.Type != nil {
 					info.base = slot.local.Name
 					info.baseType = slot.local.Local.Type
+				} else if slot.baseType != nil {
+					if member, ok := e.resolveMemberType(elemType(slot.baseType), slot.disp); ok && member != nil && member.Kind != TypeVoid {
+						info.baseType = member
+					}
 				}
 			}
-			return e.withRecoveredType(info, value.GetId())
+			return info
 		}
 		return addressInfo{raw: "0"}
 	}
@@ -1754,6 +1849,15 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		local := info.local
 		relative := info.disp - local.Offset
 		typ := local.Local.Type
+		if recovered := e.model.Recovered[info.id]; recovered != nil && typ != nil && typ.Kind == TypeInt {
+			typ = recovered
+			if typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
+				cast := fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), local.Name)
+				if suffix, _, ok := e.resolveMember(typ.Elem, relative); ok {
+					return cast + "->" + strings.TrimPrefix(suffix, ".")
+				}
+			}
+		}
 		text := local.Name
 		resultType := typ
 		if typ != nil && typ.Kind == TypePointer {
@@ -1790,6 +1894,9 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	}
 	base := info.base
 	typ := info.baseType
+	if recovered := e.model.Recovered[info.id]; recovered != nil {
+		typ = recovered
+	}
 	if base == "" {
 		base = info.raw
 	}
@@ -1827,6 +1934,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
 		elem := elemType(typ)
 		if suffix, _, ok := e.resolveMember(elem, info.disp); ok {
+			base = e.castScalarPointer(base, typ)
 			if suffix == "" {
 				return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
 			}
@@ -1860,6 +1968,10 @@ func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
 		local := info.local
 		relative := info.disp - local.Offset
 		base := local.Local.Type
+		if base != nil && base.Kind == TypePointer && relative == 0 && info.disp == local.Offset {
+			// The address is the pointer variable itself, not its pointee.
+			return base
+		}
 		if base != nil && base.Kind == TypePointer {
 			if suffixType, ok := e.resolveMemberType(base.Elem, relative); ok && suffixType.Kind != TypeVoid {
 				return suffixType

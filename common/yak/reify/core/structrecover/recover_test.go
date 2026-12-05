@@ -14,25 +14,46 @@ import (
 )
 
 // fixture is one JSON case: the LowIR input, the converted forms for context,
-// and the aggregate layout the evidence must produce.
+// and the layouts the evidence must produce.
 type fixture struct {
-	Name   string   `json:"name"`
-	LowIR  []string `json:"lowir"`
-	SSAIR  []string `json:"ssair"`
-	Source []string `json:"source"`
-	Expect struct {
-		Structs []struct {
-			Fields []struct {
-				Offset int64  `json:"offset"`
-				Size   int64  `json:"size"`
-				Kind   string `json:"kind"`
-				Stride int64  `json:"stride"`
-				Count  int64  `json:"count"`
-			} `json:"fields"`
-			Members int  `json:"members"`
-			Union   bool `json:"union"`
-		} `json:"structs"`
-	} `json:"expected"`
+	Name        string        `json:"name"`
+	Language    string        `json:"language"`
+	PointerSize int64         `json:"pointer_size"`
+	LowIR       []string      `json:"lowir"`
+	SSAIR       []string      `json:"ssair"`
+	Source      []string      `json:"source"`
+	Expect      fixtureExpect `json:"expected"`
+}
+
+type fixtureExpect struct {
+	Structs []fixtureStruct `json:"structs"`
+	Stack   []fixtureStack  `json:"stack"`
+}
+
+type fixtureStruct struct {
+	Fields  []fixtureField `json:"fields"`
+	Members int            `json:"members"`
+	Union   bool           `json:"union"`
+	Flavor  string         `json:"flavor"`
+}
+
+type fixtureField struct {
+	Offset          int64  `json:"offset"`
+	Size            int64  `json:"size"`
+	Kind            string `json:"kind"`
+	Stride          int64  `json:"stride"`
+	Count           int64  `json:"count"`
+	CharPointer     bool   `json:"char_pointer"`
+	Char            bool   `json:"char"`
+	PointerDepth    int    `json:"pointer_depth"`
+	FunctionPointer bool   `json:"function_pointer"`
+}
+
+type fixtureStack struct {
+	Offset    int64          `json:"offset"`
+	Size      int64          `json:"size"`
+	Aggregate bool           `json:"aggregate"`
+	Fields    []fixtureField `json:"fields"`
 }
 
 var fixtureKinds = map[string]Kind{
@@ -62,15 +83,16 @@ func TestRecoverFixtures(t *testing.T) {
 			if len(testCase.LowIR) == 0 || len(testCase.SSAIR) == 0 || len(testCase.Source) == 0 {
 				t.Fatalf("%s: lowir, ssair and source are required", testCase.Name)
 			}
-			structs := recoverFixture(t, testCase.LowIR)
+			structs, stack := recoverFixture(t, testCase)
 			assertLayouts(t, testCase, structs)
+			assertStack(t, testCase, stack)
 		})
 	}
 }
 
-func recoverFixture(t *testing.T, lowIR []string) []*Struct {
+func recoverFixture(t *testing.T, testCase fixture) ([]*Struct, []*StackVar) {
 	t.Helper()
-	ir, err := lowirtext.Parse(joinLines(lowIR))
+	ir, err := lowirtext.Parse(joinLines(testCase.LowIR))
 	if err != nil {
 		t.Fatalf("parse lowir: %v", err)
 	}
@@ -78,11 +100,19 @@ func recoverFixture(t *testing.T, lowIR []string) []*Struct {
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
-	structs, err := Recover(converted.Program)
+	options := []Option{WithLanguage(testCase.Language)}
+	pointerSize := testCase.PointerSize
+	if pointerSize == 0 {
+		pointerSize = int64(ir.Target.Bits) / 8
+	}
+	if pointerSize > 0 {
+		options = append(options, WithPointerSize(pointerSize))
+	}
+	result, err := RecoverDetailed(converted.Program, options...)
 	if err != nil {
 		t.Fatalf("recover: %v", err)
 	}
-	return structs
+	return result.Structs, result.Stack
 }
 
 func joinLines(lines []string) string {
@@ -122,32 +152,23 @@ func assertLayouts(t *testing.T, testCase fixture, structs []*Struct) {
 		if want.Union && !got.Union {
 			t.Fatalf("%s: overlapping layout not marked as union: %s", testCase.Name, describe(structs))
 		}
+		if want.Flavor != "" && got.Flavor != want.Flavor {
+			t.Fatalf("%s: flavor %q, want %q", testCase.Name, got.Flavor, want.Flavor)
+		}
 	}
 }
 
-func sameShape(got *Struct, want struct {
-	Fields []struct {
-		Offset int64  `json:"offset"`
-		Size   int64  `json:"size"`
-		Kind   string `json:"kind"`
-		Stride int64  `json:"stride"`
-		Count  int64  `json:"count"`
-	} `json:"fields"`
-	Members int  `json:"members"`
-	Union   bool `json:"union"`
-}) bool {
+func sameShape(got *Struct, want fixtureStruct) bool {
 	if len(got.Fields) != len(want.Fields) {
 		return false
 	}
+	sort.SliceStable(got.Fields, func(i, j int) bool { return got.Fields[i].Offset < got.Fields[j].Offset })
 	for index, field := range want.Fields {
 		recovered := got.Fields[index]
-		if recovered.Offset != field.Offset || recovered.Kind != fixtureKinds[field.Kind] {
+		if recovered.Offset != field.Offset || recovered.Size != field.Size {
 			return false
 		}
-		if field.Kind != "array" && recovered.Size != field.Size {
-			return false
-		}
-		if field.Size > 0 && recovered.Size != field.Size {
+		if kind, ok := fixtureKinds[field.Kind]; ok && recovered.Kind != kind {
 			return false
 		}
 		if field.Stride > 0 && recovered.Stride != field.Stride {
@@ -156,8 +177,47 @@ func sameShape(got *Struct, want struct {
 		if field.Count > 0 && recovered.Count != field.Count {
 			return false
 		}
+		if field.CharPointer && !recovered.CharPointer {
+			return false
+		}
+		if field.Char && !recovered.Char {
+			return false
+		}
+		if field.PointerDepth > 0 && recovered.PointerDepth != field.PointerDepth {
+			return false
+		}
+		if field.FunctionPointer && !recovered.FunctionPointer {
+			return false
+		}
 	}
 	return true
+}
+
+func assertStack(t *testing.T, testCase fixture, stack []*StackVar) {
+	t.Helper()
+	if testCase.Expect.Stack == nil {
+		return
+	}
+	if len(stack) != len(testCase.Expect.Stack) {
+		t.Fatalf("%s: got %d stack vars, want %d", testCase.Name, len(stack), len(testCase.Expect.Stack))
+	}
+	for index, want := range testCase.Expect.Stack {
+		got := stack[index]
+		if got.Offset != want.Offset || got.Size != want.Size || got.Aggregate != want.Aggregate {
+			t.Fatalf("%s: stack %d = offset %d size %d aggregate %v, want %d/%d/%v", testCase.Name, index, got.Offset, got.Size, got.Aggregate, want.Offset, want.Size, want.Aggregate)
+		}
+		if len(want.Fields) == 0 {
+			continue
+		}
+		if len(got.Fields) != len(want.Fields) {
+			t.Fatalf("%s: stack %d has %d fields, want %d", testCase.Name, index, len(got.Fields), len(want.Fields))
+		}
+		for fieldIndex, field := range want.Fields {
+			if got.Fields[fieldIndex].Offset != field.Offset || got.Fields[fieldIndex].Size != field.Size {
+				t.Fatalf("%s: stack field %d = %d/%d, want %d/%d", testCase.Name, fieldIndex, got.Fields[fieldIndex].Offset, got.Fields[fieldIndex].Size, field.Offset, field.Size)
+			}
+		}
+	}
 }
 
 func describe(structs []*Struct) string {
@@ -180,7 +240,7 @@ func TestRecoverPointerTargets(t *testing.T) {
 	if err := json.Unmarshal(raw, &testCase); err != nil {
 		t.Fatal(err)
 	}
-	structs := recoverFixture(t, testCase.LowIR)
+	structs, _ := recoverFixture(t, testCase)
 	if len(structs) != 1 {
 		t.Fatalf("got %d structures: %s", len(structs), describe(structs))
 	}

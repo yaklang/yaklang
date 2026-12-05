@@ -110,6 +110,18 @@ type Model struct {
 	// aggregate recovered from its accesses. It is populated only without
 	// debug information.
 	Recovered map[int64]*CType
+	// RecoveredStack holds frame locals recovered from access facts, keyed by
+	// function id.
+	RecoveredStack map[int64][]*RecoveredStackLocal
+}
+
+// RecoveredStackLocal is one frame slot rendered as an ordinary C local.
+type RecoveredStackLocal struct {
+	Name      string
+	Offset    int64
+	Size      int64
+	Type      *CType
+	Aggregate bool
 }
 
 // LoadModel builds the type model. DWARF is used when present. Without it the
@@ -117,10 +129,11 @@ type Model struct {
 // structure and local names are synthesized.
 func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ssa.Program) *Model {
 	model := &Model{
-		Structs:   make(map[string]*StructDef),
-		Functions: make(map[string]*Function),
-		Externs:   make(map[string]*Function),
-		Recovered: make(map[int64]*CType),
+		Structs:        make(map[string]*StructDef),
+		Functions:      make(map[string]*Function),
+		Externs:        make(map[string]*Function),
+		Recovered:      make(map[int64]*CType),
+		RecoveredStack: make(map[int64][]*RecoveredStackLocal),
 	}
 	if artifact != nil && artifact.DWARF != nil {
 		if err := model.loadDWARF(artifact, p); err == nil && len(model.Functions) > 0 {
@@ -154,7 +167,10 @@ func (m *Model) loadRecovered(program *ssa.Program, p *platform) {
 	var entries []*installed
 	byObject := make(map[int64]*CType)
 	for index, candidate := range result.Structs {
-		if candidate == nil || candidate.Stack || candidate.Union || len(candidate.Fields) < 2 {
+		if candidate == nil || candidate.Stack || candidate.Union || len(candidate.Fields) == 0 {
+			continue
+		}
+		if len(candidate.Fields) < 2 && candidate.Fields[0].Kind != structrecover.KindPointer {
 			continue
 		}
 		name := fmt.Sprintf("recovered_%d", index+1)
@@ -180,6 +196,9 @@ func (m *Model) loadRecovered(program *ssa.Program, p *platform) {
 		}
 		m.Structs[entry.structDef.Name] = entry.structDef
 	}
+	if len(result.Stack) > 0 {
+		m.loadRecoveredStack(result.Stack, byObject, p)
+	}
 	pointerOf := func(typ *CType) *CType {
 		return &CType{Kind: TypePointer, Elem: typ, Size: p.pointerSize}
 	}
@@ -187,9 +206,69 @@ func (m *Model) loadRecovered(program *ssa.Program, p *platform) {
 		m.Recovered[object] = pointerOf(typ)
 	}
 	for id, object := range result.BaseOf {
+		if result.LoadResults[id] {
+			continue
+		}
 		if typ := byObject[object]; typ != nil {
 			m.Recovered[id] = pointerOf(typ)
 		}
+	}
+	// String evidence wins over a layout: a value passed to strlen is a char
+	// pointer even when its address also looks like a member of an aggregate.
+	if len(result.StringValues) > 0 {
+		charPointer := &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize}
+		for id := range result.StringValues {
+			m.Recovered[id] = charPointer
+		}
+	}
+}
+
+func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map[int64]*CType, p *platform) {
+	next := 0
+	for _, variable := range stack {
+		if variable == nil || variable.Size <= 0 {
+			continue
+		}
+		entry := &RecoveredStackLocal{Offset: variable.Offset, Size: variable.Size, Aggregate: variable.Aggregate}
+		if variable.Aggregate && len(variable.Fields) > 0 {
+			next++
+			name := fmt.Sprintf("recovered_stack_%d", next)
+			def := &StructDef{Name: name, Size: variable.Size}
+			for _, field := range variable.Fields {
+				typ := m.recoveredFieldType(field, byObject, p)
+				def.Fields = append(def.Fields, Field{
+					Name:   fmt.Sprintf("field_%d", field.Offset),
+					Offset: field.Offset,
+					Size:   field.End() - field.Offset,
+					Type:   typ,
+				})
+			}
+			entry.Name = name
+			entry.Type = &CType{Kind: TypeStruct, Name: name, Size: variable.Size}
+			m.Structs[name] = def
+		} else {
+			entry.Name = fmt.Sprintf("slot_%x", uint64(-variable.Offset))
+			entry.Type = scalarType(variable.Size)
+			if variable.Object != 0 && variable.Size == p.pointerSize {
+				if target := byObject[variable.Object]; target != nil {
+					entry.Type = &CType{Kind: TypePointer, Elem: target, Size: p.pointerSize}
+				}
+			}
+		}
+		m.RecoveredStack[variable.FuncID] = append(m.RecoveredStack[variable.FuncID], entry)
+	}
+}
+
+func scalarType(size int64) *CType {
+	switch size {
+	case 1:
+		return &CType{Kind: TypeInt, Bits: 8, Size: 1, Signed: true}
+	case 2:
+		return &CType{Kind: TypeInt, Bits: 16, Size: 2, Signed: true}
+	case 4:
+		return &CType{Kind: TypeInt, Bits: 32, Size: 4, Signed: true}
+	default:
+		return &CType{Kind: TypeInt, Bits: 64, Size: 8, Signed: true}
 	}
 }
 
@@ -197,16 +276,29 @@ func (m *Model) recoveredFieldType(field structrecover.Field, byObject map[int64
 	switch field.Kind {
 	case structrecover.KindPointer:
 		elem := &CType{Kind: TypeVoid}
-		if typ := byObject[field.PointerTo]; typ != nil {
+		if field.CharPointer {
+			elem = &CType{Kind: TypeChar}
+		} else if typ := byObject[field.PointerTo]; typ != nil {
 			elem = typ
 		}
-		return &CType{Kind: TypePointer, Elem: elem, Size: p.pointerSize}
+		depth := field.PointerDepth
+		if depth < 1 {
+			depth = 1
+		}
+		typ := elem
+		for index := 0; index < depth; index++ {
+			typ = &CType{Kind: TypePointer, Elem: typ, Size: p.pointerSize}
+		}
+		return typ
 	case structrecover.KindArray:
 		count := field.Count
 		if count <= 0 {
 			count = 1
 		}
 		elem := &CType{Kind: TypeInt, Bits: field.Size * 8, Size: field.Size, Signed: true}
+		if field.Char && field.Size == 1 {
+			elem = &CType{Kind: TypeChar}
+		}
 		return &CType{Kind: TypeArray, Elem: elem, Len: count, Size: field.Size * count}
 	default:
 		if field.Size == 1 {
@@ -742,6 +834,8 @@ func (t *CType) SizeBytes() int64 {
 		return t.Size
 	}
 	switch t.Kind {
+	case TypeChar, TypeBool:
+		return 1
 	case TypePointer, TypeFunc:
 		return 8
 	case TypeStruct:
