@@ -45,7 +45,7 @@ func TestAdaptivePrediction(t *testing.T) {
 		"int a[] = {1,2}; int f(void) { return (int)a[0]; }",
 		"int f(int x){ switch(x){case 1: break; default: return 2;} return x; }",
 		"void f(int x) { if (x) SWAP(int, a, b) else SWAP(char, a, b) }",
-		"void f(void) { static redisAtomic int i; while (i++, i < 3) {} }",
+		"void f(void) { static _Atomic int i; while (i++, i < 3) {} }",
 		"extern \"C\" { int f(int n) { return n; } }",
 	} {
 		antlrdifftest.Check(t, source, true, NewCLexer, NewCParser, (*CParser).CompilationUnit)

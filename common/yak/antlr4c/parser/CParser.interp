@@ -38,7 +38,7 @@ null
 'while'
 '_Alignas'
 '_Alignof'
-null
+'_Atomic'
 '_Bool'
 '_Complex'
 '_Generic'
@@ -108,7 +108,7 @@ null
 '__inline__'
 '__stdcall'
 '__declspec'
-null
+'__cdecl'
 '__clrcall'
 '__fastcall'
 '__thiscall'

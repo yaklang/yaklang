@@ -208,7 +208,7 @@ Alignof
     ;
 
 Atomic
-    : '_Atomic' | 'redisAtomic'
+    : '_Atomic'
     ;
 
 Bool
@@ -494,7 +494,7 @@ Declspec
     ;
 
 Cdecl
-    : '__cdecl' | 'CJSON_CDECL'
+    : '__cdecl'
     ;
 
 Clrcall

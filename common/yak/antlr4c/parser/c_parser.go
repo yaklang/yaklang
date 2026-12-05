@@ -40,7 +40,7 @@ func cparserParserInit() {
 		"'long'", "'long long'", "'register'", "'restrict'", "'return'", "'short'",
 		"'signed'", "'sizeof'", "'static'", "'struct'", "'switch'", "'typedef'",
 		"'union'", "'unsigned'", "'void'", "'volatile'", "'while'", "'_Alignas'",
-		"'_Alignof'", "", "'_Bool'", "'_Complex'", "'_Generic'", "'_Imaginary'",
+		"'_Alignof'", "'_Atomic'", "'_Bool'", "'_Complex'", "'_Generic'", "'_Imaginary'",
 		"'_Noreturn'", "'_Static_assert'", "'_Thread_local'", "'('", "')'",
 		"'['", "']'", "'{'", "'}'", "'<'", "'<='", "'>'", "'>='", "'<<'", "'>>'",
 		"'+'", "'++'", "'-'", "'--'", "'*'", "'/'", "'%'", "'&'", "'|'", "'&&'",
@@ -50,7 +50,7 @@ func cparserParserInit() {
 		"'__unaligned'", "'BEGIN_INTERFACE'", "'END_INTERFACE'", "'__extension__'",
 		"'__builtin_va_arg'", "'__builtin_offsetof'", "'__m128'", "'__m128d'",
 		"'__m128i'", "'__typeof__'", "'__inline__'", "'__stdcall'", "'__declspec'",
-		"", "'__clrcall'", "'__fastcall'", "'__thiscall'", "'__vectorcall'",
+		"'__cdecl'", "'__clrcall'", "'__fastcall'", "'__thiscall'", "'__vectorcall'",
 		"'__volatile__'",
 	}
 	staticData.SymbolicNames = []string{
