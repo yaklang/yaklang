@@ -159,6 +159,19 @@ Classes:
 #  desc: 命令执行 # gadget描述(可选)
 #  template: false # 模板gadget，可选，默认为false
 Gadgets:
+  # 以下链路模板早已随 resources 打包，但此前未注册，导致 CLI/脚本无法选中。
+  # 均为 transform 型（每个 reference-fun 一份 transform_<chain>_<name>.ser），
+  # 由 config 加载器自动汇总，无需 template/ref-fun 字段。
+  C3P0:
+    desc: 通过C3P0 ReferenceableUtils 触发 JNDI/类加载
+  C3P0_LowVer:
+    desc: C3P0 低版本变体
+  Clojure:
+    desc: 通过Clojure gen-class 触发类加载
+  Hibernate2:
+    desc: 通过Hibernate2 触发类加载
+  # Myfaces1 / Myfaces2：模板占位符埋在 TC_BLOCKDATA 内，当前 yserx 与该层替换都不支持，
+  # 注册了也无法生成，暂不开放（模板已随 resources 打包，后续补 blockdata 支持即可启用）。
   Vaadin1:
     desc: 用于Vaadin反序列化
     template: true
@@ -274,7 +287,22 @@ Gadgets:
     ref-fun: dnslog
   SimplePrincipalCollection:
     desc: 用于Shiro反序列化检测
+  Jython:
+    desc: 通过 Jython PyFunction 触发 Python 代码执行
+    raw-template: true
+  GWT:
+    desc: 通过 GWT-RPC + TemplatesImpl 触发命令执行
+    raw-template: true
+    # TemplatesImpl._name 对利用本身无意义，固定值会变成静态特征。
+    # 生成时替换为等长随机字母；也可用 name 参数指定固定值。
+    randomize-name: Evil
 ReflectChainFunction:
+  python_code:
+    desc: 执行 Python 代码（Jython）
+    params:
+      - name: code
+        name_zh: "Python代码"
+        desc: 在目标 Jython 环境中执行的 Python 源码
 #  sleep:
 #    desc: 休眠时间
 #    default: 1000

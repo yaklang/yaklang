@@ -28,10 +28,17 @@ type ClassConfig struct {
 type GadgetConfig struct {
 	Name           string
 	IsTemplateImpl bool
-	Template       []byte
-	ChainTemplate  map[string][]byte
-	Desc           string
-	ReferenceFun   string
+	// RawTemplate 为 true 时跳过 yserx 对象级解析，直接按字节替换 {{paramN}}，
+	// 用于占位符位于 TC_BLOCKDATA 等 yserx 暂不支持片段内的模板。
+	RawTemplate bool
+	// RandomizeName 指定模板中一个「无意义但会出现在字节流里」的 TC_STRING 值，
+	// 生成时替换为等长随机字母（调用方传 name 参数时用指定值）。
+	// 典型用途：GWT 的 TemplatesImpl._name，固定值会成为静态特征。
+	RandomizeName string
+	Template      []byte
+	ChainTemplate map[string][]byte
+	Desc          string
+	ReferenceFun  string
 }
 
 type ReflectChainFunctionConfig struct {
@@ -196,6 +203,14 @@ func getConfig() (*YsoConfig, error) {
 				}),
 				getStringOrEmptyTask(currentKey, attr, "template", func(currentKey []string, v string) error {
 					gadgetConfig.IsTemplateImpl = v == "true"
+					return nil
+				}),
+				getStringOrEmptyTask(currentKey, attr, "raw-template", func(currentKey []string, v string) error {
+					gadgetConfig.RawTemplate = v == "true"
+					return nil
+				}),
+				getStringOrEmptyTask(currentKey, attr, "randomize-name", func(currentKey []string, v string) error {
+					gadgetConfig.RandomizeName = v
 					return nil
 				}),
 			)
