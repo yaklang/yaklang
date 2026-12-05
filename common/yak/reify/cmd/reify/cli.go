@@ -180,6 +180,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "lowir-pass", Usage: "Comma-separated LowIR pass names"},
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
 				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
+				cli.IntFlag{Name: "batch-size", Usage: "Functions per streaming batch (0 picks the adaptive default)"},
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
 				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
 				cli.BoolFlag{Name: "callers", Usage: "Append direct callers of --func to the program"},
@@ -212,6 +213,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "lowir-pass", Usage: "Comma-separated LowIR pass names"},
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
 				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
+				cli.IntFlag{Name: "batch-size", Usage: "Functions per streaming batch (0 picks the adaptive default)"},
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster saving"},
 				formatFlag(),
 			},
@@ -595,6 +597,9 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	if workers := c.Int("workers"); workers > 0 {
 		options = append(options, reify.WithWorkers(workers))
 	}
+	if batchSize := c.Int("batch-size"); batchSize > 0 {
+		options = append(options, reify.WithBatchSize(batchSize))
+	}
 	if c.Bool("fast") {
 		options = append(options, reify.WithFast())
 	}
@@ -743,6 +748,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		var headerText bytes.Buffer
 		if summary {
 			body = io.Discard
+			streamOptions = append(streamOptions, reify.WithSkipText())
 		}
 		streamOptions = append(streamOptions, reify.WithBeforeStream(func(w io.Writer, header reify.StreamHeader) error {
 			target := w

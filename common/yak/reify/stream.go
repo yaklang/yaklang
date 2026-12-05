@@ -252,7 +252,7 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 			return nil, err
 		}
 	case ModeLowIR:
-		if err := streamLowIR(ctx, bw, emitHeader, artifact, boundaries, asmOptions, workers, settings.BatchSize, settings.Progress, res); err != nil {
+		if err := streamLowIR(ctx, bw, emitHeader, artifact, boundaries, asmOptions, workers, settings.BatchSize, settings.SkipText, settings.Progress, res); err != nil {
 			return nil, err
 		}
 	case ModeSSAIR, ModeSource:
@@ -527,7 +527,7 @@ func streamASM(ctx context.Context, w io.Writer, emitHeader func() error, artifa
 	return nil
 }
 
-func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, workers, explicitBatchSize int, progress func(ProgressInfo), res *StreamResult) error {
+func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, workers, explicitBatchSize int, skipText bool, progress func(ProgressInfo), res *StreamResult) error {
 	batches := buildBatches(boundaries, explicitBatchSize, defaultStreamBatchSize, defaultStreamBatchMaxBytes)
 	type lowirChunk struct {
 		header string
@@ -554,6 +554,9 @@ func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, arti
 			chunk.blocks = countBlocks(parsed.IR)
 			chunk.insts = countInstructions(parsed.IR)
 			chunk.values = countValues(parsed.IR)
+			if skipText {
+				return chunk, nil
+			}
 
 			var hdr bytes.Buffer
 			if err := lowirtext.FormatHeaderTo(&hdr, parsed.IR); err != nil {
@@ -689,6 +692,9 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		res.Diagnostics = append(res.Diagnostics, conv.Diagnostics...)
 		if err := emitHeader(); err != nil {
 			return err
+		}
+		if settings.SkipText {
+			return nil
 		}
 		if settings.Mode == ModeSSAIR {
 			return ssairtext.FormatProgramTo(w, conv.Program)
@@ -896,6 +902,9 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 				return nil, err
 			}
 			ssa2source.AnnotateFunctions(funcs, artifact)
+			if settings.SkipText {
+				return chunk, nil
+			}
 
 			buf := acquireBatchBuf()
 			for _, fn := range funcs {
