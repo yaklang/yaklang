@@ -1855,8 +1855,10 @@ func (y *singleFileBuilder) VisitArrayCreatorRest(raw javaparser.IArrayCreatorRe
 		return y.EmitUndefined(raw.GetText())
 	}
 	arrayType := TypeAddBracketLevel(p, len(i.AllLBRACK()))
-	// Bound the total number of materialized slots across all dimensions.
-	slots := 1024
+	// Materialize default elements only for small fixed-size arrays; larger
+	// buffers (e.g. new byte[1000]) still preserve .length via Make without
+	// flooding IR/DB storage with thousands of unused default constants.
+	slots := 32
 	return y.buildJavaArray(sizes, arrayType, &slots)
 }
 

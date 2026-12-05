@@ -239,3 +239,21 @@ func TestJavaArrayDimensions(t *testing.T) {
 		require.Equal(t, want, res.GetValues(name)[0].String())
 	}
 }
+
+func TestJavaLargeArrayAvoidsSlotExplosion(t *testing.T) {
+	prog, err := ssaapi.Parse(`class Buffer {
+		void test() {
+			byte[] buf = new byte[1000];
+			report(buf.length);
+		}
+	}`, ssaapi.WithLanguage("java"))
+	require.NoError(t, err)
+	res, err := prog.SyntaxFlowWithError(`
+	report(* as $length)
+	*?{opcode: const && == 0} as $zeros
+	`)
+	require.NoError(t, err)
+	require.Len(t, res.GetValues("length"), 1)
+	require.Equal(t, "1000", res.GetValues("length")[0].String())
+	require.Less(t, len(res.GetValues("zeros")), 32)
+}
