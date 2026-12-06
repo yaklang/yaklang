@@ -211,7 +211,9 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 		})
 	}
 	result.TransportsTruncated = transportsTruncated
-	if err = indexWithContext(ctx, tx).Table("protocol_messages").
+	if !protocolsTruncated {
+		result.ProtocolKindCount = int64(len(protocols))
+	} else if err = indexWithContext(ctx, tx).Table("protocol_messages").
 		Where("deleted_at IS NULL").
 		Select("COUNT(DISTINCT protocol)").
 		Row().Scan(&result.ProtocolKindCount); err != nil {
