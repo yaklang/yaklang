@@ -33,6 +33,7 @@ var Exports = map[string]any{
 	"withScanQueryTargets":         WithQueryTargets,
 	"withScanConcurrency":          ssaconfig.WithScanConcurrency,
 	"withScanRuleTimeout":          ssaconfig.WithScanRuleTimeout,
+	"withScanIncludeWorkLimit":     ssaconfig.WithScanIncludeWorkLimit,
 	"withScanRuleWorkLimit":        ssaconfig.WithScanRuleWorkLimit,
 	"withScanRuleWorkLimitDefault": ssaconfig.WithScanRuleWorkLimitDefault,
 	"withReporter":                 WithReporter,

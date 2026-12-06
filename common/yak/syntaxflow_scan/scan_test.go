@@ -3,6 +3,8 @@ package syntaxflow_scan
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,13 +30,17 @@ func TestScan_ManagerNotConstructed_ReturnsErrorWithoutPanic(t *testing.T) {
 	})
 
 	t.Run("empty source dir before manager construction", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing")
+		_, statErr := os.Stat(path)
+		var pathErr *os.PathError
+		require.ErrorAs(t, statErr, &pathErr)
 		err := Scan(
 			context.Background(),
-			WithSourceDir("empty-program", "/definitely/not/exists"),
+			WithSourceDir("empty-program", path),
 			ssaconfig.WithRuleFilterMode("source"),
 		)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "no such file or directory")
+		require.ErrorContains(t, err, pathErr.Err.Error())
 	})
 }
 

@@ -91,6 +91,18 @@ func (i *IfStmt[T]) BuildElse(elseBody func(ScopedVersionedTableIF[T]) ScopedVer
 	i.hasElse = true
 }
 
+// SetExhaustive marks a final condition that always takes its body.
+func (i *IfStmt[T]) SetExhaustive() {
+	i.hasElse = true
+}
+
+// SetConditionEndScope keeps effects from a condition that creates its own CFG.
+func (i *IfStmt[T]) SetConditionEndScope(end ScopedVersionedTableIF[T]) {
+	if end != nil {
+		i.lastConditionScope = end
+	}
+}
+
 // Build builds the IfStmt using the provided mergeHandler function.
 func (i *IfStmt[T]) BuildFinish(
 	mergeHandler MergeHandle[T],
@@ -401,10 +413,15 @@ func (s *SwitchStmt[T]) FallThough(from ScopedVersionedTableIF[T]) {
 func (s *SwitchStmt[T]) BuildBody(
 	body func(ScopedVersionedTableIF[T]) (ScopedVersionedTableIF[T], ScopedVersionedTableIF[T]),
 	merge func(string, []T) T,
+	fallthroughOnly ...bool,
 ) {
 	sub := s.condition.CreateSubScope()
 	if s.mergeToNextBody != nil {
-		sub.Merge(true, false, merge, s.mergeToNextBody)
+		if len(fallthroughOnly) > 0 && fallthroughOnly[0] {
+			sub.CoverBy(s.mergeToNextBody)
+		} else {
+			sub.Merge(true, false, merge, s.mergeToNextBody)
+		}
 		s.mergeToNextBody = nil
 	}
 	retBody, retSvt := body(sub)

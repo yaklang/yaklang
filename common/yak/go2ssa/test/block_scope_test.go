@@ -31,8 +31,10 @@ func TestBlock_Normol(t *testing.T) {
 func TestBlock_Value_If(t *testing.T) {
 	t.Run("if stmt;exp", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		func main(){
-		 	if a := 2; a > 1 {
+			if a := 2; a > threshold() {
 				println(a) // 2
 				a = 3
 		 	}else{
@@ -48,9 +50,11 @@ func TestBlock_Value_If(t *testing.T) {
 
 	t.Run("if stmt;exp EX", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		func main(){
 			a := 1
-		 	if a := 2; a > 1 {
+			if a := 2; a > threshold() {
 				println(a) // 2
 		 	}else{
 				println(a) // 2
@@ -64,9 +68,11 @@ func TestBlock_Value_If(t *testing.T) {
 
 	t.Run("if stmt;exp EX2", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		func main(){
 			a := 1
-		 	if a = 2; a > 1 {
+			if a = 2; a > threshold() {
 				println(a) // 2
 		 	}else{
 				println(a) // 2
@@ -81,12 +87,14 @@ func TestBlock_Value_If(t *testing.T) {
 	t.Run("if stmt;exp and block", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
 			a := 1
 			b := 2
 			{
 				b = 3
-				if a = 2; a > 1 {
+				if a = 2; a > threshold() {
 				    println(a) // 2
 				}
 			}
@@ -100,10 +108,12 @@ func TestBlock_Value_If(t *testing.T) {
 	t.Run("if-else stmt;exp", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
-			if i:=1; i==1 {
+			if i:=1; i==threshold() {
 				println(i) // 1
-			}else if a:=2; a==2{ 
+			}else if a:=2; a==threshold(){
 				println(i) // 1
 			}else{
 				println(a) // 2
@@ -118,10 +128,12 @@ func TestBlock_Value_If(t *testing.T) {
 	t.Run("if-else stmt;exp EX", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
-			if i:=1; i==1 {
+			if i:=1; i==threshold() {
 				println(i)
-			}else if i:=2; i==2{ 
+			}else if i:=2; i==threshold(){
 				println(i)
 			}else{
 				println(i)
@@ -135,11 +147,13 @@ func TestBlock_Value_If(t *testing.T) {
 	t.Run("if-else stmt;exp EX2", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
 			i := 1
-			if i := 2; i==1 {
+			if i := 2; i==threshold() {
 				println(i)	// 2
-			}else if i = 3; i==2{ 
+			}else if i = 3; i==threshold(){
 				println(i)	// 3
 			}else{
 				println(i)	// 3
@@ -154,11 +168,13 @@ func TestBlock_Value_If(t *testing.T) {
 	t.Run("if-else stmt;exp EX3", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
 			i := 1
-			if i = 2; i==1 {
+			if i = 2; i==threshold() {
 				println(i)	// 2
-			}else if i = 3; i==2{ 
+			}else if i = 3; i==threshold(){
 				println(i)	// 3
 			}else{
 				println(i)	// 3
@@ -173,14 +189,16 @@ func TestBlock_Value_If(t *testing.T) {
 	t.Run("if-else stmt;exp and block", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
 			a := 1
 			b := 2
 			{
 				b = 3
-				if a = 2; a > 1 {
+				if a = 2; a > threshold() {
 				    println(a) // 2
-				}else if a = 3; a > 2{
+				}else if a = 3; a > threshold(){
 				    println(a) // 3
 				}
 			}

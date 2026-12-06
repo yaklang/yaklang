@@ -741,6 +741,9 @@ type Phi struct {
 	anValue
 
 	CFGEntryBasicBlock int64
+	// SelectBranch is the If instruction for a two-way join. Edge[0] is
+	// the true input and Edge[1] is the false input when this is set.
+	SelectBranch int64
 
 	Edge []int64 // value  // edge[i] from phi.Block.Preds[i]
 	// LoopCarriedEdges lists Edge indexes that mean "unchanged in this

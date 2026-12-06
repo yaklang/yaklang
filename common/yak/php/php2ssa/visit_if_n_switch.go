@@ -1,10 +1,26 @@
 package php2ssa
 
 import (
+	"strconv"
+
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/log"
 	phpparser "github.com/yaklang/yaklang/common/yak/php/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+// PHP permits a goto from outside an if into either arm.
+func containsPHPLabel(tree antlr.Tree) bool {
+	if _, ok := tree.(*phpparser.LabelStatementContext); ok {
+		return true
+	}
+	for _, child := range tree.GetChildren() {
+		if containsPHPLabel(child) {
+			return true
+		}
+	}
+	return false
+}
 
 func (y *builder) VisitIfStatement(raw phpparser.IIfStatementContext) interface{} {
 	if y == nil || raw == nil || y.IsStop() {
@@ -20,6 +36,11 @@ func (y *builder) VisitIfStatement(raw phpparser.IIfStatementContext) interface{
 	stmt := i
 	handlerIfStatement := func(elseBody func(), items ...ssa.IfBuilderItem) interface{} {
 		ifBuilder := y.CreateIfBuilder()
+		ifBuilder.PruneConstantBranches = true
+		ifBuilder.ConstantCondition = func(value ssa.Value) (bool, bool) {
+			truth, known := ssa.ConstantBoolean(value)
+			return truth, known && value.GetFunc() == y.Function && !containsPHPLabel(i)
+		}
 		for _, item := range items {
 			ifBuilder.AppendItem(item.Condition, item.Body)
 		}
@@ -167,8 +188,32 @@ func (y *builder) VisitSwitchStatement(raw phpparser.ISwitchStatementContext) in
 	}
 	ir := y.BuildSwitch()
 	ir.AutoBreak = false
+	cases := stmt.AllSwitchCaseBlock()
 	ir.BuildCondition(func() ssa.Value {
-		return y.VisitParentheses(stmt.Parentheses())
+		value := y.VisitParentheses(stmt.Parentheses())
+		if constant, ok := ssa.ReachingConstant(value); ok && constant.IsNumber() && value.GetFunc() == y.Function {
+			// Only fold integral labels. Other PHP case expressions can have
+			// side effects or require PHP's loose cross-type comparison.
+			selected := len(cases)
+			for idx, arm := range cases {
+				if def := stmt.SwitchDefaultBlock(0); def != nil && def.GetStart().GetTokenIndex() < arm.GetStart().GetTokenIndex() {
+					return value
+				}
+				expr := arm.(*phpparser.SwitchCaseBlockContext).Expression()
+				if expr == nil || expr.GetStart() != expr.GetStop() {
+					return value
+				}
+				num, err := strconv.ParseInt(expr.GetText(), 0, 64)
+				if err != nil {
+					return value
+				}
+				if selected == len(cases) && num == constant.Number() {
+					selected = idx
+				}
+			}
+			ir.SetKnownCase(selected)
+		}
+		return value
 	})
 	if len(stmt.AllSwitchDefaultBlock()) > 0 {
 		ir.BuildDefault(y.VisitSwitchDefaultBlock(stmt.SwitchDefaultBlock(0)))

@@ -64,8 +64,21 @@ func (p *Program) compareStringWithFileFilter(
 	comparator *sfvm.StringComparator,
 	includeFiles, excludeFiles []string,
 ) (sfvm.Values, []bool) {
+	return p.compareStringWithCalls(comparator, includeFiles, excludeFiles, nil)
+}
+
+func (p *Program) compareStringWithCalls(
+	comparator *sfvm.StringComparator,
+	includeFiles, excludeFiles []string,
+	findCalls func() []ssa.Instruction,
+) (sfvm.Values, []bool) {
 	var res []sfvm.ValueOperator
 	ctx := comparator.Context
+	if findCalls == nil {
+		findCalls = func() []ssa.Instruction {
+			return ssa.MatchInstructionByOpcodesWithFileFilter(ctx, p.Program, includeFiles, excludeFiles, ssa.SSAOpcodeCall)
+		}
+	}
 
 	matchByMode := func(mod ssadb.MatchMode, compareMode ssadb.CompareMode, pattern string) sfvm.Values {
 		var matched bool
@@ -88,7 +101,7 @@ func (p *Program) compareStringWithFileFilter(
 		callMatcher := sfvm.NewStringComparator(sfvm.MatchHave, ctx)
 		callMatcher.Conditions = []*sfvm.StringCondition{condition}
 		var out []sfvm.ValueOperator
-		for _, inst := range ssa.MatchInstructionByOpcodesWithFileFilter(ctx, p.Program, includeFiles, excludeFiles, ssa.SSAOpcodeCall) {
+		for _, inst := range findCalls() {
 			val, err := p.NewValue(inst)
 			if err != nil || val == nil {
 				continue
@@ -418,7 +431,7 @@ func NewFileFilter(file, matchType string, match []string) *FileFilter {
 	}
 	if reg, err := regexp.Compile(file); err == nil {
 		matchFile = append(matchFile, func(s string) bool {
-			return reg.Match([]byte(s))
+			return reg.MatchString(s)
 		})
 	}
 	if glob, err := glob.Compile(file); err == nil {
@@ -575,11 +588,18 @@ func (p *Program) ForEachAllFile(callBack func(string, *memedit.MemEditor) bool)
 // so config / sidecar paths kept only in ExtraFile still participate in scans
 // (e.g. ${*.yml}.regexp / .re).
 func (p *Program) forEachFileListAndExtraFile(callBack func(string, *memedit.MemEditor) bool) {
+	p.forEachMatchingEditor(nil, callBack)
+}
+
+func (p *Program) forEachMatchingEditor(matchPath func(string) bool, callBack func(string, *memedit.MemEditor) bool) {
 	if p == nil || p.Program == nil {
 		return
 	}
 	seen := make(map[string]struct{})
 	handler := func(filename, hash string) bool {
+		if matchPath != nil && !matchPath(filename) {
+			return true
+		}
 		if _, ok := seen[filename]; ok {
 			return true
 		}
@@ -639,18 +659,15 @@ func (p *Program) FileFilter(path string, match string, rule map[string]string, 
 	}
 
 	matchFile := false
-	p.forEachFileListAndExtraFile(func(s string, me *memedit.MemEditor) bool {
+	p.forEachMatchingEditor(filter.matchFile, func(_ string, me *memedit.MemEditor) bool {
 		if me == nil {
 			return true
 		}
-		// Memoized on the editor: a file matched by N rules / N filter calls
-		// pays the rune-offset build once, not N times (was ~71GB/20% of alloc
-		// on javacms-core from rebuilding NewRuneOffsetMap(full source) here).
-		offsetMap := me.GetRuneOffsetMap()
-		if filter.matchFile(s) {
-			matchFile = true
-			if filter.matchContent != nil {
-				matches := filter.matchContent(me.GetSourceCode())
+		matchFile = true
+		if filter.matchContent != nil {
+			matches := filter.matchContent(me.GetSourceCode())
+			if len(matches) > 0 {
+				offsetMap := me.GetRuneOffsetMap()
 				for _, match := range matches {
 					addRes(match, me, offsetMap)
 				}

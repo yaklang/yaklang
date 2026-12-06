@@ -1435,52 +1435,54 @@ func walkCSharpFunctionAssignments(function *ssa.Function, visit func(ssa.Value,
 // The generic SSA side-effect model handles parameters, free values, and
 // receiver members, but a C# static field is a member of a global blueprint
 // container and is not currently exported in FunctionType.SideEffects.
-func csharpDirectStaticWrites(function *ssa.Function) map[string]*csharpMethodStaticWrite {
-	writes := make(map[string]*csharpMethodStaticWrite)
-	rootedValues := make(map[int64][]csharpStaticRootedValue)
-	addRootedValue := func(value ssa.Value, root csharpStaticRootedValue) {
-		if utils.IsNil(value) || utils.IsNil(root.object) {
-			return
-		}
-		signature := fmt.Sprintf("%d/%s", root.object.GetId(), csharpValuePathSignature(root.path))
-		for _, existing := range rootedValues[value.GetId()] {
-			existingSignature := fmt.Sprintf("%d/%s", existing.object.GetId(), csharpValuePathSignature(existing.path))
-			if existingSignature == signature {
-				return
-			}
-		}
-		root.path = append([]ssa.Value(nil), root.path...)
-		rootedValues[value.GetId()] = append(rootedValues[value.GetId()], root)
+type csharpStaticRoots map[int64][]csharpStaticRootedValue
+
+func (roots csharpStaticRoots) add(value ssa.Value, root csharpStaticRootedValue) {
+	if utils.IsNil(value) || utils.IsNil(root.object) {
+		return
 	}
-	var seedMembers func(ssa.Value, csharpStaticRootedValue, map[int64]struct{})
-	seedMembers = func(value ssa.Value, root csharpStaticRootedValue, visiting map[int64]struct{}) {
-		if utils.IsNil(value) {
+	signature := csharpValuePathSignature(root.path)
+	for _, existing := range roots[value.GetId()] {
+		if existing.object.GetId() == root.object.GetId() && csharpValuePathSignature(existing.path) == signature {
 			return
-		}
-		if _, exists := visiting[value.GetId()]; exists {
-			return
-		}
-		visiting[value.GetId()] = struct{}{}
-		defer delete(visiting, value.GetId())
-		addRootedValue(value, root)
-		for _, pair := range ssa.GetLastWinsMemberPairs(value) {
-			if utils.IsNil(pair.Key) || utils.IsNil(pair.Member) {
-				continue
-			}
-			child := csharpStaticRootedValue{
-				object: root.object,
-				path:   append(append([]ssa.Value(nil), root.path...), pair.Key),
-			}
-			seedMembers(pair.Member, child, visiting)
 		}
 	}
-	if program := function.GetProgram(); program != nil && program.Blueprint != nil {
+	root.path = append([]ssa.Value(nil), root.path...)
+	roots[value.GetId()] = append(roots[value.GetId()], root)
+}
+
+func (roots csharpStaticRoots) seedMembers(value ssa.Value, root csharpStaticRootedValue, visiting map[int64]struct{}) {
+	if utils.IsNil(value) {
+		return
+	}
+	id := value.GetId()
+	if _, exists := visiting[id]; exists {
+		return
+	}
+	visiting[id] = struct{}{}
+	defer delete(visiting, id)
+	roots.add(value, root)
+	for _, pair := range ssa.GetLastWinsMemberPairs(value) {
+		if utils.IsNil(pair.Key) || utils.IsNil(pair.Member) {
+			continue
+		}
+		child := csharpStaticRootedValue{
+			object: root.object,
+			path:   append(append([]ssa.Value(nil), root.path...), pair.Key),
+		}
+		roots.seedMembers(pair.Member, child, visiting)
+	}
+}
+
+func csharpProgramStaticRoots(program *ssa.Program) csharpStaticRoots {
+	roots := make(csharpStaticRoots)
+	if program != nil && program.Blueprint != nil {
 		program.Blueprint.ForEach(func(_ string, blueprint *ssa.Blueprint) bool {
 			if blueprint == nil || utils.IsNil(blueprint.Container()) {
 				return true
 			}
 			container := blueprint.Container()
-			addRootedValue(container, csharpStaticRootedValue{object: container})
+			roots.add(container, csharpStaticRootedValue{object: container})
 			if blueprint.StaticMember != nil {
 				blueprint.StaticMember.ForEach(func(_ string, values []ssa.Value) bool {
 					for _, memberValue := range values {
@@ -1495,7 +1497,7 @@ func csharpDirectStaticWrites(function *ssa.Function) map[string]*csharpMethodSt
 							if utils.IsNil(object) || object.GetId() != container.GetId() || utils.IsNil(key) {
 								continue
 							}
-							seedMembers(memberValue, csharpStaticRootedValue{object: container, path: []ssa.Value{key}}, make(map[int64]struct{}))
+							roots.seedMembers(memberValue, csharpStaticRootedValue{object: container, path: []ssa.Value{key}}, make(map[int64]struct{}))
 						}
 					}
 					return true
@@ -1504,17 +1506,52 @@ func csharpDirectStaticWrites(function *ssa.Function) map[string]*csharpMethodSt
 			return true
 		})
 	}
+	return roots
+}
+
+func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Program]csharpStaticRoots) map[string]*csharpMethodStaticWrite {
+	writes := make(map[string]*csharpMethodStaticWrite)
+	localRoots := make(csharpStaticRoots)
+	rootsForID := func(id int64) []csharpStaticRootedValue {
+		program := function.GetProgram()
+		roots, exists := programRoots[program]
+		if !exists {
+			roots = csharpProgramStaticRoots(program)
+			programRoots[program] = roots
+		}
+		if len(localRoots[id]) == 0 {
+			return roots[id]
+		}
+		if len(roots[id]) == 0 {
+			return localRoots[id]
+		}
+		merged := append([]csharpStaticRootedValue(nil), roots[id]...)
+		for _, root := range localRoots[id] {
+			rootSignature := csharpValuePathSignature(root.path)
+			duplicate := false
+			for _, prior := range roots[id] {
+				if prior.object.GetId() == root.object.GetId() && csharpValuePathSignature(prior.path) == rootSignature {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				merged = append(merged, root)
+			}
+		}
+		return merged
+	}
 	staticPaths := func(object ssa.Value) []csharpStaticRootedValue {
 		if utils.IsNil(object) {
 			return nil
 		}
-		if roots := rootedValues[object.GetId()]; len(roots) != 0 {
+		if roots := rootsForID(object.GetId()); len(roots) != 0 {
 			return roots
 		}
 		if cast, ok := ssa.ToTypeCast(object); ok {
 			operand, exists := cast.GetValueById(cast.Value)
 			if exists {
-				return rootedValues[operand.GetId()]
+				return rootsForID(operand.GetId())
 			}
 		}
 		return nil
@@ -1549,26 +1586,42 @@ func csharpDirectStaticWrites(function *ssa.Function) map[string]*csharpMethodSt
 				object: root.object,
 				path:   append(append([]ssa.Value(nil), root.path...), key),
 			}
-			seedMembers(value, child, make(map[int64]struct{}))
+			localRoots.seedMembers(value, child, make(map[int64]struct{}))
 		}
 	})
 	return writes
 }
 
 func csharpFunctionStaticWrites(function *ssa.Function) map[string]*csharpMethodStaticWrite {
-	return csharpFunctionStaticWritesRecursive(function, make(map[int64]struct{}))
+	state := csharpStaticWriteTraversal{
+		visiting:     make(map[*ssa.Function]struct{}),
+		programRoots: make(map[*ssa.Program]csharpStaticRoots),
+		completed:    make(map[*ssa.Function]map[string]*csharpMethodStaticWrite),
+	}
+	writes, _ := state.writes(function)
+	return writes
 }
 
-func csharpFunctionStaticWritesRecursive(function *ssa.Function, visiting map[int64]struct{}) map[string]*csharpMethodStaticWrite {
+type csharpStaticWriteTraversal struct {
+	visiting     map[*ssa.Function]struct{}
+	programRoots map[*ssa.Program]csharpStaticRoots
+	completed    map[*ssa.Function]map[string]*csharpMethodStaticWrite
+}
+
+func (state *csharpStaticWriteTraversal) writes(function *ssa.Function) (map[string]*csharpMethodStaticWrite, bool) {
 	if function == nil {
-		return nil
+		return nil, true
 	}
-	if _, exists := visiting[function.GetId()]; exists {
-		return nil
+	if writes, ok := state.completed[function]; ok {
+		return writes, true
 	}
-	visiting[function.GetId()] = struct{}{}
-	defer delete(visiting, function.GetId())
-	writes := csharpDirectStaticWrites(function)
+	if _, exists := state.visiting[function]; exists {
+		return nil, false
+	}
+	state.visiting[function] = struct{}{}
+	defer delete(state.visiting, function)
+	writes := csharpDirectStaticWrites(function, state.programRoots)
+	complete := true
 	walkCSharpFunctionValues(function, func(value ssa.Value) {
 		call, ok := ssa.ToCall(value)
 		if !ok || call == nil {
@@ -1582,7 +1635,9 @@ func csharpFunctionStaticWritesRecursive(function *ssa.Function, visiting map[in
 		if callee == nil || callee.IsExtern() {
 			return
 		}
-		for _, nested := range csharpFunctionStaticWritesRecursive(callee, visiting) {
+		nestedWrites, calleeComplete := state.writes(callee)
+		complete = complete && calleeComplete
+		for _, nested := range nestedWrites {
 			nested = csharpActualizeStaticWriteForCall(call, nested)
 			signature := csharpStaticWriteSignature(nested)
 			if signature == "" {
@@ -1615,7 +1670,12 @@ func csharpFunctionStaticWritesRecursive(function *ssa.Function, visiting map[in
 			}
 		}
 	})
-	return writes
+	// A cycle cut is specific to the current call path. Reuse only results
+	// that did not depend on which callers were already on the stack.
+	if complete {
+		state.completed[function] = writes
+	}
+	return writes, complete
 }
 
 func csharpMethodStaticWrites(method csharpMethod) map[string]*csharpMethodStaticWrite {

@@ -13,8 +13,9 @@ import (
 
 // paramInfo is one formal parameter: a name (may be empty) and its type.
 type paramInfo struct {
-	name string
-	typ  ssa.Type
+	name   string
+	typ    ssa.Type
+	source *cppparser.ParameterDeclarationContext
 }
 
 // declaratorInfo is the meaning of a C++ declarator: the declared name, its
@@ -745,6 +746,7 @@ func (b *singleFileBuilder) visitFunctionDefinition(raw cppparser.IFunctionDefin
 	if !ok || definition == nil || definition.Declarator() == nil {
 		return nil
 	}
+	defer b.SetRange(definition)()
 	info := b.typeSpecifierInfo(definition.DeclSpecifierSeq())
 	resolved := b.parseDeclarator(definition.Declarator(), info.typ)
 	resolved.isStatic = info.isStatic
@@ -839,10 +841,7 @@ func (b *singleFileBuilder) buildFunction(resolved declaratorInfo, class *ssa.Bl
 		this.SetType(class)
 	}
 	for _, parameter := range resolved.params {
-		param := b.NewParam(parameter.name)
-		if parameter.typ != nil {
-			param.SetType(parameter.typ)
-		}
+		b.bindParameter(parameter)
 	}
 	b.visitFunctionBody(body, class)
 	b.Finish()
@@ -851,6 +850,14 @@ func (b *singleFileBuilder) buildFunction(resolved declaratorInfo, class *ssa.Bl
 	b.class = savedClass
 	b.MarkedThisClassBlueprint = nil
 	return fn
+}
+
+func (b *singleFileBuilder) bindParameter(parameter paramInfo) {
+	defer b.SetRange(parameter.source)()
+	param := b.NewParam(parameter.name)
+	if parameter.typ != nil {
+		param.SetType(parameter.typ)
+	}
 }
 
 func (b *singleFileBuilder) visitFunctionBody(raw cppparser.IFunctionBodyContext, class *ssa.Blueprint) {
@@ -1012,7 +1019,7 @@ func (b *singleFileBuilder) parseParametersAndQualifiers(raw cppparser.IParamete
 
 func (b *singleFileBuilder) parseParameterDeclaration(raw *cppparser.ParameterDeclarationContext) paramInfo {
 	info := b.typeSpecifierInfo(raw.DeclSpecifierSeq())
-	param := paramInfo{typ: info.typ}
+	param := paramInfo{typ: info.typ, source: raw}
 	if declarator := raw.Declarator(); declarator != nil {
 		resolved := b.parseDeclarator(declarator, info.typ)
 		param.name = resolved.name

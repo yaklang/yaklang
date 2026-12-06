@@ -9,6 +9,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/static_analyzer/plugin_type"
 	"github.com/yaklang/yaklang/common/yak/yak2ssa"
 	"github.com/yaklang/yaklang/common/yak/yaklang"
+	"github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin"
 )
 
 func init() {
@@ -34,6 +35,13 @@ func YakGetTypeSSAOpt() []ssaconfig.Option {
 		} else {
 			valueTable[name] = item
 		}
+	}
+	// Mark the host printer by implementation so a replacement with the same
+	// name is still treated as an unknown call.
+	printer := reflect.ValueOf(valueTable["println"])
+	builtinPrinter := reflect.ValueOf(builtin.YaklangBaseLib["println"])
+	if printer.Kind() == reflect.Func && builtinPrinter.Kind() == reflect.Func && printer.Pointer() == builtinPrinter.Pointer() {
+		valueTable["println"] = ssa.ExternWithReadOnlyArguments{Function: valueTable["println"]}
 	}
 
 	// yak-main

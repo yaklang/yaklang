@@ -80,7 +80,8 @@ type SFFrame struct {
 	stack          *utils.Stack[Values]           // for filter
 	conditionStack *utils.Stack[ConditionEntry]   // for condition
 	anchorScope    *utils.Stack[anchorScopeState] // for anchor scope
-	popStack       *utils.Stack[Values]           //pop stack,for sf
+	nextAnchorBase int
+	popStack       *utils.Stack[Values] //pop stack,for sf
 
 	// when cache err skip  statement/expr
 	errorSkipStack *utils.Stack[*errorSkipContext]
@@ -108,23 +109,18 @@ func (s *SFFrame) ActiveAnchorScope() (int, int, bool) {
 	return state.anchorBase, state.anchorWidth, true
 }
 
-func (s *SFFrame) nextAnchorScopeBase() int {
-	if s == nil || s.anchorScope == nil || s.anchorScope.Len() == 0 {
-		return 0
-	}
-	parent := s.anchorScope.Peek()
-	return parent.anchorBase + parent.anchorWidth
-}
-
 func (s *SFFrame) beginAnchorScope(source Values) anchorScopeState {
 	state := anchorScopeState{
 		conditionDepth: s.conditionStack.Len(),
 		stackDepth:     s.stack.Len(),
 		mode:           conditionModeFromSource(source),
-		anchorBase:     s.nextAnchorScopeBase(),
+		anchorBase:     s.nextAnchorBase,
 		anchorWidth:    len(source),
 		source:         source.Clone(),
 	}
+	// Symbols captured inside an earlier scope can retain its provenance.
+	// Never map those old bits onto the inputs of a later scope.
+	s.nextAnchorBase += state.anchorWidth
 	state.slotAnchorBits = buildSlotAnchorBitVectors(source, state.anchorBase)
 	state.anchorRestore = assignLocalAnchorBitVector(source, state.anchorBase)
 	return state
@@ -285,6 +281,7 @@ func (s *SFFrame) Flush() {
 	s.errorSkipStack = utils.NewStack[*errorSkipContext]()
 	s.conditionStack = utils.NewStack[ConditionEntry]()
 	s.anchorScope = utils.NewStack[anchorScopeState]()
+	s.nextAnchorBase = 0
 	s.popStack = utils.NewStack[Values]()
 	s.idx = 0
 }
@@ -535,8 +532,8 @@ func (s *SFFrame) execOneOpcode(i *SFI, feedValue Values) (opFlow, error) {
 		// - For each source slot i: localBits(i) = {anchorBase + i}.
 		// - We write: source[i].bits = localBits(i) OR oldBits, and remember oldBits in anchorRestore.
 		//
-		// Nested scopes stack their ranges by shifting anchorBase = parent.base + parent.width
-		// so inner scopes can add local provenance without overwriting outer provenance.
+		// Each scope reserves a new range for the full execution. Nested scopes
+		// also preserve provenance from their active parents.
 		sourceValues := s.stack.Peek()
 		s.anchorScope.Push(s.beginAnchorScope(sourceValues))
 	case OpAnchorScopeEnd:

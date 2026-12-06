@@ -3,8 +3,6 @@ package ssa
 import (
 	"fmt"
 	"sync"
-
-	"github.com/yaklang/yaklang/common/utils"
 )
 
 type Const struct {
@@ -132,8 +130,12 @@ func (c *Const) Boolean() bool {
 }
 
 func (c *Const) IsNumber() bool {
-	// utils.ToLowerAndStrip()
-	return utils.InterfaceToString(c.Number()) == utils.InterfaceToString(c.value)
+	switch c.value.(type) {
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *Const) Number() int64 {

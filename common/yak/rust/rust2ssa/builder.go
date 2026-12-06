@@ -43,6 +43,10 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.RUST
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }

@@ -40,6 +40,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.BASH
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) FilterFile(path string) bool {
 	return isBashSourceFile(path)
 }

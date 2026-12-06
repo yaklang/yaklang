@@ -1,0 +1,111 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Flask response interpolates unescaped request data"
+	title_zh: "Flask 响应插入未转义的请求数据"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-flask-request-fstring-response"
+	risk: "xss"
+	cwe: "CWE-79"
+	desc: <<<DESC
+### Risk
+A Flask route interpolates a local request value into its response without HTML escaping. The rule follows direct bindings and simple aliases.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Render input through an autoescaping template or escape it before interpolation in a response.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<EXPRESSION
+(?Jmx)
+
+^(?<route>[ \t]*)@[^\r\n]+\.(?:route|get|post)\([^\r\n]+\r?\n
+\k<route>def[^\r\n]+\r?\n
+(?:\k<route>[ \t]+(?:[A-Za-z_]\w*[ \t]*=[ \t]*(?:["'][^\r\n]*["']|[\w.]+\.request_wrapper\((?:flask\.)?request\))
+   |import[ \t]+[\w.]+)[ \t]*\r?\n|[ \t]*\r?\n){0,8}
+(?<indent>\k<route>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:(?:form|query|header|cookie)_parameter|the_parameter|the_value)\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+# Track local copies and reads from a freshly initialized mapping at the same key.
+(?:
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+    (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n
+  | \k<indent>(?<mapping>[A-Za-z_]\w*)[ \t]*=[ \t]*\{\}[ \t]*\r?\n
+    (?:\k<indent>\k<mapping>\[["'][\w.-]+["']\][ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n){0,4}
+    \k<indent>\k<mapping>\[["'](?<mapkey>[\w.-]+)["']\][ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+    (?:\k<indent>\k<mapping>\[(?!["']\k<mapkey>["'])["'][\w.-]+["']\][ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n){0,4}
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<mapping>\[["']\k<mapkey>["']\][ \t]*\r?\n
+  | \k<indent>import[ \t]+base64[ \t]*\r?\n
+    \k<indent>(?<encoded>[A-Za-z_]\w*)[ \t]*=[ \t]*base64\.b64encode\(\k<raw>\.encode\([^\r\n)]*\)\)[ \t]*\r?\n
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*base64\.b64decode\(\k<encoded>\)\.decode\([^\r\n)]*\)[ \t]*\r?\n
+  | # A literal substring guard is feasible only when that substring is present.
+    (?=\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[^\r\n]+\r?\n
+       \k<indent>if[ \t]+["'](?<needle>[\w -]+)["'][ \t]+in[ \t]+\k<alias>[ \t]*:)
+    \k<indent>\k<alias>[ \t]*=[ \t]*["'][^"'\r\n]*\k<needle>[^"'\r\n]*["'][ \t]*\r?\n
+    \k<indent>if[^\r\n]+\r?\n
+    \k<indent>[ \t]+\k<alias>[ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+  | (?=\k<indent>(?<guard>[A-Za-z_]\w*)[ \t]*=[^\r\n]+\r?\n
+       \k<indent>if[ \t]+["'](?<excluded>[\w -]+)["'][ \t]+not[ \t]+in[ \t]+\k<guard>[ \t]*:)
+    \k<indent>\k<guard>[ \t]*=[ \t]*["'][^"'\r\n]*\k<excluded>[^"'\r\n]*["'][ \t]*\r?\n
+    \k<indent>if[^\r\n]+\r?\n
+    \k<indent>[ \t]+(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n
+    \k<indent>else:[ \t]*\r?\n\k<indent>[ \t]+\k<alias>[ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+(?:\k<indent>(?!\k<raw>[ \t]*=|(?(alias)\k<alias>|\k<raw>)[ \t]*=)
+   [A-Za-z_]\w*[ \t]*=[ \t]*["'][^\r\n]*\r?\n)?
+\k<indent>\K
+(?:return[ \t]+(?:flask\.)?(?:make_response|Response|render_template_string)\([ \t]*|return[ \t]+|(?<response>[A-Za-z_]\w*)[ \t]*\+=[ \t]*\([ \t]*\r?\n\k<indent>[ \t]+)
+(?:
+    f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+  | ["'][^\r\n]*?(?<!\{)\{(?:0)?(?:![sra])?(?::[^{}\r\n]+)?\}[^\r\n]*?["']\.format\([ \t]*
+    (?(alias)\k<alias>|\k<raw>)(?:[ \t]*,[^\r\n)]*)?[ \t]*\)
+)
+(?(response)[^\r\n]*\r?\n\k<indent>\)[ \t]*\r?\n[ \t\r\n]*\k<indent>return[ \t]+\k<response>\b)
+EXPRESSION
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Flask response interpolates unescaped request data",
+	title_zh: "Flask 响应插入未转义的请求数据",
+	risk: "xss",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://Positive.py": <<<POS
+from flask import Flask, request
+app = Flask(__name__)
+@app.route("/greet")
+def greet():
+    name = request.form.get("name")
+    return f"Hello {name}"
+POS
+	"safefile://Negative.py": <<<NEG
+from flask import Flask, request
+from html import escape
+app = Flask(__name__)
+@app.route("/greet")
+def greet():
+    name = request.form.get("name")
+    return f"Hello {escape(name)}"
+NEG
+)

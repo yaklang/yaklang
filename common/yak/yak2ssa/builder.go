@@ -84,6 +84,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.Yak
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 type astbuilder struct {
 	*ssa.FunctionBuilder
 }

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,25 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 )
+
+func TestReachabilityGuardDeepUnresolvedBinaryChain(t *testing.T) {
+	code := fmt.Sprintf(`f = (arg) => {
+		if arg%s > 0 { return }
+		sink()
+	}`, strings.Repeat(" + 2", 30))
+	prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.Yak), ssaapi.WithMemory())
+	require.NoError(t, err)
+	started := time.Now()
+	result, err := prog.SyntaxFlowWithError(`
+sink() as $to
+arg as $from
+$from<reachabilityGuard(target="$to", mode="mustExecute")> as $guard
+`)
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), time.Second)
+	require.Len(t, result.GetValues("guard"), 1)
+	require.Contains(t, result.GetValues("guard")[0].String(), "Parameter-arg")
+}
 
 type sfExpect struct {
 	WantEqual       map[string][]string

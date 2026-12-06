@@ -81,6 +81,16 @@ func TestDefaultCompileExcludePatterns(t *testing.T) {
 }
 
 func TestBuildCompileExcludeFunc(t *testing.T) {
+	t.Run("Go package source and dependency trees", func(t *testing.T) {
+		exclude := BuildCompileExcludeFunc(nil, "", true)
+		require.False(t, exclude("pkg"))
+		require.False(t, exclude("/pkg/service/handler.go"))
+		require.False(t, exclude("internal/pkg/service/handler.go"))
+		require.True(t, exclude("/go/pkg/mod"))
+		require.True(t, exclude("tools/go/pkg/mod/example.org/module@v1.0.0/handler.go"))
+		require.True(t, exclude("vendor/example.org/module/handler.go"))
+		require.True(t, exclude("node_modules/pkg/handler.go"))
+	})
 	t.Run("user pattern", func(t *testing.T) {
 		exclude := BuildCompileExcludeFunc([]string{"vendor"}, "", true)
 		require.True(t, exclude("vendor"))

@@ -1549,8 +1549,12 @@ Exports structured report (sarif/irify).`,
 
 		cli.Int64Flag{
 			Name:  "rule-work-limit",
-			Usage: "per-rule total-work budget: max fanout elements (per <typeName>/<getReturns>/.../dataflow source/descent node) one rule may process across all opcodes; a heavy rule is bailed at the budget (partial results) instead of accumulating an unbounded edge graph that OOMs on large projects. default 50000 (validated on dotCMS/core: default-concurrency scan finishes in ~2m with ~4GB peak RSS); 0 disables (only --rule-timeout, if set, applies)",
+			Usage: "per-rule total-work budget: max fanout elements (per <typeName>/<getReturns>/.../dataflow source/descent node) one rule may process across all opcodes; a heavy rule is bailed at the budget (partial results) instead of accumulating an unbounded edge graph that OOMs on large projects. default 50000 (validated on dotCMS/core: default-concurrency scan finishes in ~2m with ~4GB peak RSS); 0 disables the rule work cap",
 			Value: ssaconfig.DefaultScanRuleWorkLimit,
+		},
+		cli.Int64Flag{
+			Name:  "include-work-limit",
+			Usage: "independent work limit per cold, program-wide cacheable <include>. Default 0 shares the rule work limit across the rule and its includes. Cache hits use zero graph work",
 		},
 
 		cli.StringFlag{
@@ -1791,15 +1795,10 @@ Exports structured report (sarif/irify).`,
 		// budget instead of hanging the scan. --rule-timeout 0 disables.
 		scanOpt = append(scanOpt, ssaconfig.WithScanRuleTimeout(c.Duration("rule-timeout")))
 
-		// Per-rule total-work budget: max fanout elements (per
-		// <typeName>/<getReturns>/.../dataflow source/dataflow descent node)
-		// processed in one rule, across all opcodes. Bounds the within-opcode
-		// fanout that the wall-clock budget only catches after the fact, so heavy
-		// rules bail at N operations (partial results) instead of doing tens of
-		// millions of per-element MergeAnchor(Clone)+AppendPredecessor ops that
-		// hang for hours. Default 200k (tune via --rule-work-limit); 0 disables
-		// (only --rule-timeout applies).
-		scanOpt = append(scanOpt, ssaconfig.WithScanRuleWorkLimit(c.Int64("rule-work-limit")))
+		scanOpt = append(scanOpt,
+			ssaconfig.WithScanRuleWorkLimit(c.Int64("rule-work-limit")),
+			ssaconfig.WithScanIncludeWorkLimit(c.Int64("include-work-limit")),
+		)
 
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithProcessCallback(func(taskID, status string, progress float64, info *syntaxflow_scan.RuleProcessInfoList) {

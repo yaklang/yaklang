@@ -288,7 +288,7 @@ func (r *SyntaxFlowResult) stageRisk(variable string, index int, value *Value) (
 	// The row hash covers the result identity, so it must be computed after
 	// those fields are set: the same finding reported by two results is two
 	// rows, and the unique index on hash must not collapse them. The cover key
-	// uses the value text and is computed in the same pass.
+	// uses the finding's source text and is computed in the same pass.
 	ssaRisk.PrepareForSave(riskFeatureText(value))
 	r.riskMap[name] = ssaRisk
 	if len(r.onRisk) == 0 {
@@ -317,6 +317,14 @@ func riskFeatureText(value *Value) string {
 	if value == nil {
 		return ""
 	}
+	// The source range survives a reload. Disassembly can include generated
+	// instruction names and depend on the order that definitions were loaded.
+	if r := value.GetRange(); r != nil && r.GetEditor() != nil {
+		text := strings.TrimSpace(r.GetEditor().GetTextFromRange(r))
+		if text != "" {
+			return strings.ReplaceAll(text, "\r\n", "\n")
+		}
+	}
 	return value.String()
 }
 
@@ -332,8 +340,7 @@ func (r *SyntaxFlowResult) auditSaver(value *Value, variable string, index int, 
 	// of millions of AuditNodes and then drop every row. Database-backed
 	// results still take the full path.
 	saveKind := r.GetResultSaveKind()
-	if saveKind == ssaconfig.SFResultSaveMemory ||
-		(saveKind == ssaconfig.SFResultSaveDatabase && r.IsNoSaveRisk()) {
+	if saveKind != ssaconfig.SFResultSaveDatabase || r.IsNoSaveRisk() {
 		return nil
 	}
 	nodes, edges, sources, err := captureAuditGraph(context.Background(), value,
