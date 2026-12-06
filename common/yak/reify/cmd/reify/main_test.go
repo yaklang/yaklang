@@ -724,6 +724,42 @@ func stagingProgramCount(t *testing.T, db *gorm.DB) int {
 	return count
 }
 
+func TestCLIStructsFunctionIncludesFrameCallee(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "pair.c")
+	code := "struct pair { int first; int second; };\n" +
+		"__attribute__((noinline)) int consume(struct pair *p) { p->first = 1; p->second = 2; return p->first + p->second; }\n" +
+		"int main(void) { struct pair p; return consume(&p) == 3 ? 0 : 1; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "pair")
+	if output, err := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-o", binary, source).CombinedOutput(); err != nil {
+		t.Skipf("cannot build example: %v\n%s", err, output)
+	}
+	status, out, errOut := runCLI("structs", "--func", "main", "--json", binary)
+	if status != 0 || errOut != "" {
+		t.Fatalf("structs: %d %s", status, errOut)
+	}
+	var report structsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range report.Structs {
+		if len(candidate.Fields) != 2 {
+			continue
+		}
+		if candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("callee pair layout missing:\n%s", out)
+}
+
 func TestCLIRecoversStructs(t *testing.T) {
 	if _, err := exec.LookPath("gcc"); err != nil {
 		t.Skip("gcc is not installed")
