@@ -19,7 +19,7 @@ const (
 
 // projectCache chooses the widest valid cache layout from projection sections.
 // It does not parse tags or modify the caller's tool selection.
-func projectCache(sections *ProjectionSections) *aispec.ChatBaseHijackResult {
+func projectCache(sections *ProjectionSections, images map[string]WireImage) *aispec.ChatBaseHijackResult {
 	if sections == nil || strings.TrimSpace(sections.Original) == "" {
 		return nil
 	}
@@ -40,21 +40,21 @@ func projectCache(sections *ProjectionSections) *aispec.ChatBaseHijackResult {
 	//   3. 3 段 (仅 frozen 边界, 或 timeline 内部解析): build3SegmentMessages
 	//   4. 2 段 (兼容退化): build2SegmentMessages
 	// 关键词: hijack 切分优先级, 5 段优先, 4 段 SEMI 单 cc, 3 段 frozen-only, 2 段兼容
-	if five := build5SegmentMessages(parts, systemContent); five != nil {
+	if five := build5SegmentMessages(parts, systemContent, images); five != nil {
 		return expandReasoningReplayMessages(five)
 	}
-	if four := build4SegmentMessages(parts, systemContent); four != nil {
+	if four := build4SegmentMessages(parts, systemContent, images); four != nil {
 		return expandReasoningReplayMessages(four)
 	}
-	if three := build3SegmentMessages(parts, systemContent); three != nil {
+	if three := build3SegmentMessages(parts, systemContent, images); three != nil {
 		return expandReasoningReplayMessages(three)
 	}
 
-	return expandReasoningReplayMessages(build2SegmentMessages(parts, systemContent))
+	return expandReasoningReplayMessages(build2SegmentMessages(parts, systemContent, images))
 }
 
 // build2SegmentMessages preserves all nonstatic prompt bytes in one user message.
-func build2SegmentMessages(parts *cacheProjectionSections, systemContent string) *aispec.ChatBaseHijackResult {
+func build2SegmentMessages(parts *cacheProjectionSections, systemContent string, images map[string]WireImage) *aispec.ChatBaseHijackResult {
 	userContent := strings.TrimSpace(parts.userRaw)
 	if userContent == "" {
 		return nil
@@ -63,14 +63,14 @@ func build2SegmentMessages(parts *cacheProjectionSections, systemContent string)
 		IsHijacked: true,
 		Messages: []aispec.ChatDetail{
 			aispec.NewSystemChatDetail(systemContent),
-			aispec.NewUserChatDetail(userContent),
+			aispec.NewUserChatDetailEx(sectionContent(userContent, images, false)),
 		},
 	}
 }
 
 // build3SegmentMessages uses a frozen boundary or a parsed legacy timeline.
 // The stable user prefix receives cache_control when it meets the size threshold.
-func build3SegmentMessages(parts *cacheProjectionSections, systemContent string) *aispec.ChatBaseHijackResult {
+func build3SegmentMessages(parts *cacheProjectionSections, systemContent string, images map[string]WireImage) *aispec.ChatBaseHijackResult {
 	segments := parts.frozen
 	if len(segments) == 0 {
 		segments = parts.timeline
@@ -93,8 +93,8 @@ func build3SegmentMessages(parts *cacheProjectionSections, systemContent string)
 		IsHijacked: true,
 		Messages: []aispec.ChatDetail{
 			{Role: "system", Content: wrapTextWithEphemeralCC(systemContent)},
-			{Role: "user", Content: wrapTextWithEphemeralCC(user1)},
-			aispec.NewUserChatDetail(user2),
+			{Role: "user", Content: sectionContent(user1, images, true)},
+			aispec.NewUserChatDetailEx(sectionContent(user2, images, false)),
 		},
 	}
 }
@@ -105,7 +105,7 @@ var minCachableUserSegmentBytes = 1024
 
 // build5SegmentMessages separates frozen, semi1, semi2, and the open tail.
 // Cache markers go on system, frozen, and semi2; semi1 stays a separate message.
-func build5SegmentMessages(parts *cacheProjectionSections, systemContent string) *aispec.ChatBaseHijackResult {
+func build5SegmentMessages(parts *cacheProjectionSections, systemContent string, images map[string]WireImage) *aispec.ChatBaseHijackResult {
 	if len(parts.semi2) != 4 {
 		return nil
 	}
@@ -122,17 +122,17 @@ func build5SegmentMessages(parts *cacheProjectionSections, systemContent string)
 		IsHijacked: true,
 		Messages: []aispec.ChatDetail{
 			{Role: "system", Content: wrapTextWithEphemeralCC(systemContent)},
-			{Role: "user", Content: wrapTextWithEphemeralCC(user1)},
-			aispec.NewUserChatDetail(user2),
-			{Role: "user", Content: wrapTextWithEphemeralCC(user3)},
-			aispec.NewUserChatDetail(user4),
+			{Role: "user", Content: sectionContent(user1, images, true)},
+			aispec.NewUserChatDetailEx(sectionContent(user2, images, false)),
+			{Role: "user", Content: sectionContent(user3, images, true)},
+			aispec.NewUserChatDetailEx(sectionContent(user4, images, false)),
 		},
 	}
 }
 
 // build4SegmentMessages separates frozen, semi, and the open tail.
 // Short frozen content is merged into semi before applying cache_control.
-func build4SegmentMessages(parts *cacheProjectionSections, systemContent string) *aispec.ChatBaseHijackResult {
+func build4SegmentMessages(parts *cacheProjectionSections, systemContent string, images map[string]WireImage) *aispec.ChatBaseHijackResult {
 	if len(parts.semi) != 3 {
 		return nil
 	}
@@ -158,7 +158,7 @@ func build4SegmentMessages(parts *cacheProjectionSections, systemContent string)
 				IsHijacked: true,
 				Messages: []aispec.ChatDetail{
 					{Role: "system", Content: wrapTextWithEphemeralCC(systemContent)},
-					aispec.NewUserChatDetail(allUser),
+					aispec.NewUserChatDetailEx(sectionContent(allUser, images, false)),
 				},
 			}
 		}
@@ -168,8 +168,8 @@ func build4SegmentMessages(parts *cacheProjectionSections, systemContent string)
 			IsHijacked: true,
 			Messages: []aispec.ChatDetail{
 				{Role: "system", Content: wrapTextWithEphemeralCC(systemContent)},
-				{Role: "user", Content: wrapTextWithEphemeralCC(merged)},
-				aispec.NewUserChatDetail(user3),
+				{Role: "user", Content: sectionContent(merged, images, true)},
+				aispec.NewUserChatDetailEx(sectionContent(user3, images, false)),
 			},
 		}
 	}
@@ -178,10 +178,29 @@ func build4SegmentMessages(parts *cacheProjectionSections, systemContent string)
 		IsHijacked: true,
 		Messages: []aispec.ChatDetail{
 			{Role: "system", Content: wrapTextWithEphemeralCC(systemContent)},
-			{Role: "user", Content: wrapTextWithEphemeralCC(user1)},
-			{Role: "user", Content: wrapTextWithEphemeralCC(user2)},
-			aispec.NewUserChatDetail(user3),
+			{Role: "user", Content: sectionContent(user1, images, true)},
+			{Role: "user", Content: sectionContent(user2, images, true)},
+			aispec.NewUserChatDetailEx(sectionContent(user3, images, false)),
 		},
+	}
+}
+
+// sectionContent expands image markers while preserving the no-image fast path.
+func sectionContent(raw string, images map[string]WireImage, withCacheControl bool) any {
+	content := ExpandImageMarkers(raw, wireImageResolver(images))
+	if !withCacheControl {
+		return content
+	}
+	switch v := content.(type) {
+	case string:
+		return wrapTextWithEphemeralCC(v)
+	case []*aispec.ChatContent:
+		if len(v) > 0 {
+			v[len(v)-1].CacheControl = map[string]any{"type": "ephemeral"}
+		}
+		return v
+	default:
+		return content
 	}
 }
 

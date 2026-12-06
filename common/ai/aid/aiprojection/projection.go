@@ -60,11 +60,16 @@ type ProjectionInput struct {
 	RawMessages []aispec.ChatDetail
 	ActionTools []aispec.Tool
 	Sections    *ProjectionSections
+	// Images resolves position-preserving image markers. When nil, the
+	// process-local content-addressed registry is used.
+	Images map[string]WireImage
 }
 
 type ProjectionMetadata struct {
 	CacheProjected       bool
 	RawMessagesPreserved bool
+	ImagesPlaced         bool
+	ImageCount           int
 }
 
 type ProjectionResult struct {
@@ -111,11 +116,44 @@ func Project(input ProjectionInput) (result ProjectionResult) {
 		}()
 	}
 
-	if projected := projectCache(sections); projected != nil && projected.IsHijacked {
+	if projected := projectCache(sections, input.Images); projected != nil && projected.IsHijacked {
 		result.Messages = projected.Messages
 		result.Metadata.CacheProjected = true
+		result.Metadata.ImagesPlaced, result.Metadata.ImageCount = countProjectedImages(result.Messages)
 		return result
 	}
-	result.Messages = []aispec.ChatDetail{aispec.NewUserChatDetail(sections.Original)}
+	result.Messages = []aispec.ChatDetail{{
+		Role:    "user",
+		Content: ExpandImageMarkers(sections.Original, wireImageResolver(input.Images)),
+	}}
+	result.Metadata.ImagesPlaced, result.Metadata.ImageCount = countProjectedImages(result.Messages)
 	return result
+}
+
+func wireImageResolver(images map[string]WireImage) func(string) (WireImage, bool) {
+	return func(id string) (WireImage, bool) {
+		if images != nil {
+			if img, ok := images[id]; ok {
+				return img, true
+			}
+		}
+		return LookupWireImage(id)
+	}
+}
+
+func countProjectedImages(messages []aispec.ChatDetail) (bool, int) {
+	placed, count := false, 0
+	for _, message := range messages {
+		parts, ok := message.Content.([]*aispec.ChatContent)
+		if !ok {
+			continue
+		}
+		for _, part := range parts {
+			if part != nil && part.Type == "image_url" {
+				placed = true
+				count++
+			}
+		}
+	}
+	return placed, count
 }
