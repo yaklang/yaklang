@@ -243,6 +243,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	layouts := r.build()
 	r.refineFieldTypes(layouts)
 	r.detectFlavors(layouts)
+	layouts = filterInteriorOnly(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
@@ -322,7 +323,7 @@ func (r *recovery) indexCalls() {
 						break
 					}
 					if value, ok := target.GetValueById(paramID); ok && value != nil {
-						if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" {
+						if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" || value.GetName() == "fp" || value.GetName() == "s8" {
 							continue
 						}
 					}
@@ -515,6 +516,13 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	}
 	if addr.offset < 0 {
 		r.collectFrameAccess(op, kind, addr)
+		return
+	}
+	// A positive frame offset is an incoming stack argument or an outgoing
+	// argument slot. It is not a member of a heap object. MIPS keeps locals at
+	// positive sp offsets, but those accesses already carry the frame base and
+	// belong to the stack pass, not to a recovered struct.
+	if r.frames[addr.base] {
 		return
 	}
 	width := r.accessWidth(op, kind)
@@ -755,7 +763,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
-		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" {
+		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" || value.GetName() == "fp" || value.GetName() == "s8" {
 			r.frames[id] = true
 		}
 		// The argument only tells which object the parameter points at. The
@@ -786,7 +794,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 				}
 			}
 		}
-		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" {
+		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" || value.GetName() == "fp" || value.GetName() == "s8" {
 			r.bases[id] = true
 			r.frames[id] = true
 			return address{base: id, ok: true}, true
@@ -890,6 +898,21 @@ func constInt(value ssa.Value) (int64, bool) {
 	return raw, true
 }
 
+// filterInteriorOnly drops a layout whose only surviving access is at a
+// nonzero offset. Such a view is a frame or argument slot, not a declaration:
+// C cannot express a member that starts before offset zero. Two-field views
+// with an offset-zero member are kept.
+func filterInteriorOnly(layouts []*Struct) []*Struct {
+	result := layouts[:0]
+	for _, layout := range layouts {
+		if layout != nil && len(layout.Fields) == 1 && layout.Fields[0].Offset > 0 && !layout.Stack {
+			continue
+		}
+		result = append(result, layout)
+	}
+	return result
+}
+
 // build converts object evidence into merged structure candidates.
 func (r *recovery) build() []*Struct {
 	var candidates []*Struct
@@ -899,6 +922,12 @@ func (r *recovery) build() []*Struct {
 		}
 		candidate := evidence.structOf(r.options.PointerSize, r.pointerTarget)
 		if len(candidate.Fields) == 0 {
+			continue
+		}
+		// A lone interior access is a frame slot or an argument slot, not a
+		// complete aggregate. Keeping it would report a one-field struct at a
+		// nonzero offset, which no C declaration can represent faithfully.
+		if len(candidate.Fields) == 1 && candidate.Fields[0].Offset > 0 {
 			continue
 		}
 		candidate.Members = []int64{id}
