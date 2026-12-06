@@ -108,3 +108,21 @@ func TestLLMNamerRejectsBadAnswer(t *testing.T) {
 		t.Fatal("chat error swallowed")
 	}
 }
+
+func TestRenderCExactUnionMembers(t *testing.T) {
+	layout := &Struct{
+		Name: "conflict", Size: 24, Union: true,
+		Fields: []Field{
+			{Offset: 0, Size: 8, Kind: KindInt},
+			{Offset: 16, Size: 4, Kind: KindInt},
+		},
+		UnionMembers: []Field{{Offset: 0, Size: 4, Kind: KindInt}},
+	}
+	source := RenderC([]*Struct{layout})
+	if !strings.Contains(source, "uint8_t raw_0[8]; /* union: 0:int32_t, 0:int64_t */") {
+		t.Fatalf("exact union comment missing:\n%s", source)
+	}
+	if !strings.Contains(source, "int32_t field_16;") {
+		t.Fatalf("field after union missing:\n%s", source)
+	}
+}
