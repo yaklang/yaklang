@@ -8,12 +8,18 @@ import (
 
 // Frontend parses Lua source into the existing ANTLR4 Lua chunk context.
 func Frontend(src string, caches ...*ssa.AntlrCache) (luaparser.IChunkContext, error) {
+	var cache *ssa.AntlrCache
+	if len(caches) > 0 {
+		cache = caches[0]
+	}
 	return antlr4util.ParseASTWithSLLFirst(
 		src,
 		luaparser.NewLuaLexer,
 		luaparser.NewLuaParser,
 		nil,
-		nil,
+		func(lexer *luaparser.LuaLexer, parser *luaparser.LuaParser) {
+			ssa.ParserSetAntlrCache(parser, lexer, cache)
+		},
 		func(parser *luaparser.LuaParser) luaparser.IChunkContext {
 			return parser.Chunk()
 		},

@@ -22,7 +22,7 @@ type collectResult struct {
 // scanMacroTablesFromSource collects function/object macros without modifying src.
 func scanMacroTablesFromSource(src string) macroTables {
 	tables := newMacroTables()
-	logical := joinLogicalLines(src)
+	logical := directiveLogicalLines(src)
 	for _, line := range logical {
 		applyDirectiveToTables(line, tables, false)
 	}
@@ -46,10 +46,12 @@ func applyDirectiveToTables(line string, tables macroTables, stripDefines bool) 
 	case "define":
 		if name, fm, ok := parseFunctionDefineSafe(directive); ok {
 			tables.function[name] = fm
+			delete(tables.object, name)
 			return stripDefines
 		}
 		if name, body, ok := parseObjectDefineSafe(directive); ok {
 			tables.object[name] = body
+			delete(tables.function, name)
 			return stripDefines
 		}
 	case "undef":
@@ -64,45 +66,28 @@ func applyDirectiveToTables(line string, tables macroTables, stripDefines bool) 
 
 // collectFunctionMacros parses #define / #undef in src, merges base tables, and strips collected defines.
 func collectFunctionMacros(src string, base macroTables) collectResult {
-	res := collectResult{tables: cloneMacroTables(base)}
-	logical := joinLogicalLines(src)
+	env := macroEnv{tables: cloneMacroTables(base)}
+	logical := directiveLogicalLines(src)
 	var outLines []string
-
-	for _, line := range logical {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || !strings.HasPrefix(trimmed, "#") {
-			outLines = append(outLines, line)
-			continue
-		}
-		directive := strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))
-		if directive == "" {
-			outLines = append(outLines, line)
-			continue
-		}
-		parts := strings.Fields(directive)
-		if len(parts) == 0 {
-			outLines = append(outLines, line)
-			continue
-		}
-		switch parts[0] {
-		case "define":
-			if removed := applyDirectiveToTables(line, res.tables, true); removed {
-				continue
-			}
-			outLines = append(outLines, line)
-		case "undef":
-			if len(parts) >= 2 {
-				name := parts[1]
-				delete(res.tables.function, name)
-				delete(res.tables.object, name)
-			}
-			outLines = append(outLines, line)
-		default:
-			outLines = append(outLines, line)
+	start := 0
+	flush := func(end int) {
+		if start < end {
+			outLines = append(outLines, env.expandSource(strings.Join(logical[start:end], "\n")))
 		}
 	}
-	res.output = strings.Join(outLines, "\n")
-	return res
+	for i, line := range logical {
+		if DirectiveName(line) == "" {
+			continue
+		}
+		flush(i)
+		if !applyDirectiveToTables(line, env.tables, true) {
+			outLines = append(outLines, line)
+		}
+		env.forgetMacroTokens(ppFirstIdent(DirectiveRest(line)))
+		start = i + 1
+	}
+	flush(len(logical))
+	return collectResult{tables: env.tables, output: strings.Join(outLines, "\n")}
 }
 
 func parseFunctionDefineSafe(directive string) (name string, fm functionMacro, ok bool) {

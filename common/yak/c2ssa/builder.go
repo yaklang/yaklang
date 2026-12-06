@@ -124,7 +124,11 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*cparser.CParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 type astbuilder struct {

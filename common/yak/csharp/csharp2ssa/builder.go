@@ -57,7 +57,11 @@ func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*csharpparser.CSharpParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error {
@@ -364,6 +368,7 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (csharpparser.ICompilation_
 			}
 			return prog.Compilation_unit()
 		},
+		true,
 	)
 }
 

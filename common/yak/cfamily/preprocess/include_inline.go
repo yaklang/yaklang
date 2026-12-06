@@ -42,6 +42,9 @@ func (tu *tuProcessor) run(src string) string {
 	// Single collapse at end (logical lines already joined; macro bodies may reintroduce \\n).
 	out = CollapsePreprocessorContinuations(out)
 	// Translation phase 6: join string literals that macro expansion placed side by side.
+	if strings.HasSuffix(tu.entryPath, ".c") {
+		return PrepareCParserSource(out)
+	}
 	return ConcatAdjacentStringLiterals(out)
 }
 
@@ -51,7 +54,7 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 	defer func() { ctx.fromPath = prevFrom }()
 
 	var outLines []string
-	for _, line := range JoinLogicalLines(src) {
+	for _, line := range directiveLogicalLines(src) {
 		// A line inside a block comment is comment text, not a directive, and
 		// nothing in it can expand. Consume it for the scan state so the
 		// closing */ is seen, then keep it verbatim.

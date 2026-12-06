@@ -63,6 +63,9 @@ options {
     tokenVocab = CLexer;
 }
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 // --- Primary Expressions ---
 primaryExpression
     : Identifier
@@ -76,12 +79,10 @@ primaryExpression
     | macroCallExpression  // Support macro calls in expressions (e.g., INTERLEAVE_OUTPUT(16))
     ;
 
-// String literal concatenation: supports both "str1" "str2" and "str" Identifier patterns
-// The Identifier pattern handles cases like "%"PRId64 where PRId64 is a macro that expands to a string
-// Pattern: StringLiteral followed by zero or more (StringLiteral | Identifier StringLiteral)
-// This ensures Identifier is only allowed between two StringLiterals or at the end
+// Adjacent literals can include unexpanded string macros, such as
+// TEST_DIR_PATH "%s", "%" PRId64, and "limit: " STRINGIFY(LIMIT) " bytes".
 stringLiteralExpression
-    : StringLiteral (StringLiteral | (Identifier StringLiteral))* Identifier?
+    : Identifier? StringLiteral (StringLiteral | Identifier ('(' (Identifier | Constant) ')')? StringLiteral)* Identifier?
     ;
 
 genericSelection
@@ -329,10 +330,10 @@ storageClassSpecifier
     ;
 
 typeSpecifier
-    : 'unsigned' 'long' 'long' 'int'?
+    : 'unsigned' ('long' 'long' | 'long long') 'int'?
     | 'unsigned' 'long' 'int'?
     | 'unsigned' 'short' 'int'?
-    | 'signed' 'long' 'long' 'int'?
+    | 'signed' ('long' 'long' | 'long long') 'int'?
     | 'signed' 'long' 'int'?
     | 'long' 'int'
     | 'short' 'int'
@@ -341,7 +342,8 @@ typeSpecifier
     | 'short'
     | 'int'
     | 'long'
-    | 'long long'
+    | 'long long' ('signed' | 'unsigned')? 'int'?
+    | 'long' ('signed' | 'unsigned') 'int'?
     | 'float'
     | 'double'
     | 'long double'
@@ -426,14 +428,14 @@ enumerator
     ;
 
 atomicTypeSpecifier
-    : '_Atomic' '(' eos* typeName eos* ')'
+    : Atomic '(' eos* typeName eos* ')'
     ;
 
 typeQualifier
     : 'const'
     | 'restrict'
     | 'volatile'
-    | '_Atomic'
+    | Atomic
     | 'signed'
     | 'unsigned'
     | 'UNALIGNED'
@@ -496,7 +498,7 @@ functionSuffix
     ;
 
 vcSpecificModifer
-    : '__cdecl'
+    : Cdecl
     | '__clrcall'
     | '__stdcall'
     | '__fastcall'
@@ -663,6 +665,7 @@ macroIterationStatement
 // Note: These macros typically don't have semicolons and are followed by other statements
 macroCallStatement
     : Identifier eos*
+    | {p.macroStatementBeforeBoundary()}? Identifier '(' eos* macroArgumentList? eos* ')'
     ;
 
 asmStatement
@@ -676,8 +679,10 @@ asmExprList
     ;
 
 labeledStatement
-    : 'case' expression ':' eos* statement*
-    | 'default' ':' eos* statement*
+    // Keep statements as direct children of the label. This also avoids the
+    // duplicate (void) expression alternative in blockItem.
+    : 'case' expression ':' eos* (statement | declaration)*
+    | 'default' ':' eos* (statement | declaration)*
     | macroCallExpression eos* Semi?
     ;
 
@@ -708,8 +713,8 @@ selectionStatement
     ;
 
 iterationStatement
-    : 'while' '(' eos* expression eos* ')' Semi? eos* statement
-    | 'do' eos* statement 'while' '(' eos* expression eos* ')' Semi?
+    : 'while' '(' eos* expression (',' eos* expressionList)? eos* ')' Semi? eos* statement
+    | 'do' eos* statement 'while' '(' eos* expression (',' eos* expressionList)? eos* ')' Semi?
     | 'for' '(' eos* forCondition eos* ')' eos* statement
     ;
 
@@ -768,6 +773,8 @@ externalDeclaration
     | macroCallStatement  // Allow macro calls without parentheses at top level (e.g., FF_DISABLE_DEPRECATION_WARNINGS)
     | Semi
     | declarationSpecifier
+    // Headers and dual-language sources may wrap C declarations in a linkage block.
+    | 'extern' StringLiteral '{' ws* translationUnit? '}'
     ;
 
 // Split AFTER the declarator so `{` vs `;` is an LA(1) decision.

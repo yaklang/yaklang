@@ -23,3 +23,12 @@ func (p *CParser) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, pre
 	// do nothing, just to override the method
 	p.Interpreter = antlr.NewParserATNSimulator(p, atn, decisionToDFA, predictionContextCache)
 }
+
+// ReleaseParseState drops parser-owned input after the tree has been built.
+// Tokens in the tree still carry their source and position information.
+func (p *CParser) ReleaseParseState() {
+	p.SetTokenStream(nil)
+	p.SetError(nil)
+	p.RemoveErrorListeners()
+	p.Interpreter = nil
+}

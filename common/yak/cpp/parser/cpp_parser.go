@@ -15,6 +15,7 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type CPPParser struct {
+	disableFastPrediction bool
 	CPPParserBase
 }
 
@@ -10859,7 +10860,7 @@ func (p *CPPParser) AssignmentExpression() (localctx IAssignmentExpressionContex
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 73, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 73, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -11522,7 +11523,7 @@ func (p *CPPParser) Statement() (localctx IStatementContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 77, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 77, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{

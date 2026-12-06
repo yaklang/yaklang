@@ -1,6 +1,7 @@
 package kotlin2ssa
 
 import (
+	"github.com/yaklang/yaklang/common/utils"
 	kotlinparser "github.com/yaklang/yaklang/common/yak/kotlin/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -117,7 +118,7 @@ func (b *singleFileBuilder) visitFunctionBody(raw kotlinparser.IFunctionBodyCont
 	}
 	if body.Expression() != nil {
 		value := b.VisitExpression(body.Expression())
-		if value != nil {
+		if !utils.IsNil(value) {
 			b.EmitReturn([]ssa.Value{value})
 		}
 	}

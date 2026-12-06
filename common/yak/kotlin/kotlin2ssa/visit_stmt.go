@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/yaklang/yaklang/common/utils"
 	kotlinparser "github.com/yaklang/yaklang/common/yak/kotlin/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -54,7 +55,7 @@ func (b *singleFileBuilder) visitAssignment(raw kotlinparser.IAssignmentContext)
 		return
 	}
 	value := b.VisitExpression(assignment.Expression())
-	if value == nil {
+	if utils.IsNil(value) {
 		value = b.EmitConstInstNil()
 	}
 	if direct := assignment.DirectlyAssignableExpression(); direct != nil {
@@ -271,7 +272,7 @@ func (b *singleFileBuilder) visitIfExpression(raw kotlinparser.IIfExpressionCont
 	b.AssignVariable(b.CreateLocalVariable(name), b.EmitConstInstNil())
 	assign := func(body func() ssa.Value) {
 		value := body()
-		if value == nil {
+		if utils.IsNil(value) {
 			value = b.EmitConstInstNil()
 		}
 		b.AssignVariable(b.CreateVariable(name), value)
@@ -360,7 +361,7 @@ func (b *singleFileBuilder) visitJumpExpression(raw kotlinparser.IJumpExpression
 	case jump.RETURN() != nil || jump.RETURN_AT() != nil:
 		values := []ssa.Value{}
 		if jump.Expression() != nil {
-			if value := b.VisitExpression(jump.Expression()); value != nil {
+			if value := b.VisitExpression(jump.Expression()); !utils.IsNil(value) {
 				values = append(values, value)
 			}
 		}

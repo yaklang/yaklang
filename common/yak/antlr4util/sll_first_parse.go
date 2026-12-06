@@ -109,6 +109,7 @@ func SLLFirstCountersSnapshot() SLLFirstCounters {
 // LL fallback is triggered for either ParseCancellationException or a listener
 // error collected during the SLL pass. Retrying on listener errors keeps the
 // previous behavior of returning the richer LL diagnostics/recovery result.
+// A frontend may prefer LL for its grammar when YAK_ANTLR_SLL_FIRST is unset.
 func ParseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 	src string,
 	newLexer func(antlr.CharStream) L,
@@ -116,6 +117,7 @@ func ParseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 	decorateTokenSource func(antlr.TokenSource) antlr.TokenSource,
 	setup func(lexer L, parser P),
 	entry func(parser P) T,
+	preferLL ...bool,
 ) (T, error) {
 	statsEnabled := SLLFirstStatsEnabled()
 	diagnosticEnabled := antlrDiagnosticEnabledNow()
@@ -123,7 +125,11 @@ func ParseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 
 	lexer := newLexer(antlr.NewZeroCopyInputStream(src))
 	if tfSetter, ok := any(lexer).(interface{ SetTokenFactory(antlr.TokenFactory) }); ok {
-		tfSetter.SetTokenFactory(antlr.NewArenaTokenFactory(256))
+		// Start near one token per six source bytes, in groups of 32. The
+		// arena grows geometrically if a source is denser than estimated.
+		// Bound the first allocation for comment-heavy and partial inputs.
+		slabSize := min(1024, 32*(1+len(src)/192))
+		tfSetter.SetTokenFactory(antlr.NewArenaTokenFactory(slabSize))
 	}
 	tokenStream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
 	if decorateTokenSource != nil {
@@ -186,7 +192,9 @@ func ParseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 		DetachLexerTokenSource(lexer)
 	}
 
-	if !SLLFirstEnabled() {
+	useLL := !SLLFirstEnabled() ||
+		(len(preferLL) > 0 && preferLL[0] && strings.TrimSpace(os.Getenv(envAntlrSLLFirst)) == "")
+	if useLL {
 		if statsEnabled {
 			atomic.AddUint64(&sllFirstLLOnly, 1)
 		}
