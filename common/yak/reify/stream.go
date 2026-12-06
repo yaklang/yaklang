@@ -24,9 +24,12 @@ import (
 )
 
 const (
-	defaultStreamBatchSize      = 64
-	defaultStreamBatchMaxBytes  = 128 << 10
-	defaultSSABatchSize         = 64
+	defaultStreamBatchSize     = 64
+	defaultStreamBatchMaxBytes = 128 << 10
+	// Sixteen functions per SSA batch balances the ordered output window
+	// against per-batch IR/SSA lifetimes. A 64-function default kept too many
+	// large batches in flight on 200 MB-class binaries.
+	defaultSSABatchSize         = 16
 	defaultSSABatchMaxBytes     = 32 << 10
 	defaultSummaryBatchSize     = 256
 	defaultSummaryBatchMaxBytes = 128 << 10
