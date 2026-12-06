@@ -35,6 +35,8 @@ func assertValueTTLCacheHeapInvariants(t *testing.T, c *valueTTLCache) {
 
 func TestValueTTLCacheExpiryAndHeapIndices(t *testing.T) {
 	c := newValueTTLCache(200 * time.Millisecond)
+	now := time.Nanosecond
+	c.clock = func() int64 { return int64(now) }
 	for i := 0; i < 500; i++ {
 		c.Set(fmt.Sprintf("k-%d", i), &Value{})
 	}
@@ -44,13 +46,13 @@ func TestValueTTLCacheExpiryAndHeapIndices(t *testing.T) {
 	// Extend the first half via Get (lazy atomic refresh under RLock). The
 	// second half must expire while the first half stays resident, exercising
 	// sweepLocked re-heapify and eviction.
-	time.Sleep(120 * time.Millisecond)
+	now += 120 * time.Millisecond
 	for i := 0; i < 250; i++ {
 		_, ok := c.Get(fmt.Sprintf("k-%d", i))
 		require.True(t, ok)
 	}
 	assertValueTTLCacheHeapInvariants(t, c)
-	time.Sleep(130 * time.Millisecond)
+	now += 130 * time.Millisecond
 
 	require.Equal(t, 250, c.Count())
 	assertValueTTLCacheHeapInvariants(t, c)
@@ -63,17 +65,19 @@ func TestValueTTLCacheExpiryAndHeapIndices(t *testing.T) {
 		require.NotContains(t, all, fmt.Sprintf("k-%d", i))
 	}
 
-	time.Sleep(120 * time.Millisecond)
+	now += 120 * time.Millisecond
 	require.Equal(t, 0, c.Count())
 	assertValueTTLCacheHeapInvariants(t, c)
 }
 
 func TestValueTTLCacheOverwriteExpiredBeforeSweep(t *testing.T) {
 	c := newValueTTLCache(60 * time.Millisecond)
+	now := time.Nanosecond
+	c.clock = func() int64 { return int64(now) }
 	v1 := &Value{}
 	v2 := &Value{}
 	c.Set("k", v1)
-	time.Sleep(90 * time.Millisecond)
+	now += 90 * time.Millisecond
 
 	// Overwrite before any sweep runs; entry must become live again and keep
 	// heap invariants intact.
@@ -87,14 +91,16 @@ func TestValueTTLCacheOverwriteExpiredBeforeSweep(t *testing.T) {
 
 func TestValueTTLCacheDrainValues(t *testing.T) {
 	c := newValueTTLCache(120 * time.Millisecond)
+	now := time.Nanosecond
+	c.clock = func() int64 { return int64(now) }
 	for i := 0; i < 100; i++ {
 		c.Set(fmt.Sprintf("old-%d", i), &Value{})
 	}
-	time.Sleep(80 * time.Millisecond)
+	now += 80 * time.Millisecond
 	for i := 0; i < 40; i++ {
 		c.Set(fmt.Sprintf("fresh-%d", i), &Value{})
 	}
-	time.Sleep(60 * time.Millisecond)
+	now += 60 * time.Millisecond
 
 	drained := c.DrainValues()
 	require.Len(t, drained, 40)

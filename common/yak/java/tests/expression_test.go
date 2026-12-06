@@ -220,7 +220,7 @@ public class Main {
 			yield 222;
 }};
 		println(b);
-		`, []string{"11", "22", "222"}, t)
+		`, []string{"22", "222"}, t)
 	})
 
 	t.Run("test switch expression with default  1", func(t *testing.T) {
@@ -237,7 +237,7 @@ public class Main {
 		default -> 22 ;
 };
 		println(b);
-		`, []string{"11", "22"}, t)
+		`, []string{"22"}, t)
 	})
 	t.Run("test switch expression with default  2", func(t *testing.T) {
 		CheckJavaPrintlnValue(` 
@@ -257,7 +257,7 @@ public class Main {
 }
 };
 		println(b);
-		`, []string{"11", "222", "22"}, t)
+		`, []string{"222", "22"}, t)
 	})
 
 	t.Run("test switch expression with default  3", func(t *testing.T) {
@@ -298,14 +298,14 @@ func TestJava_Literal(t *testing.T) {
 		CheckJavaPrintlnValue(`	
 				FILE_MAX_SIZE = 100L*1024*1024;
 				println(FILE_MAX_SIZE);`,
-			[]string{"67108864"}, t)
+			[]string{"104857600"}, t)
 	})
 
 	t.Run("big number ", func(t *testing.T) {
 		CheckJavaPrintlnValue(`
 	long uid = -94044809860988047L;
 	println(uid);
-		`, []string{`neg("94044809860988047l")`}, t)
+		`, []string{"-94044809860988047"}, t)
 	})
 }
 

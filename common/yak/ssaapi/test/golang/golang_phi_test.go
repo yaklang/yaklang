@@ -15,9 +15,9 @@ import (
 func Test_Phi_WithGoto(t *testing.T) {
 	code := `package main
 
-		func main() {
+		func test(enabled bool) {
 			a := 1
-			if a > 1 {
+			if enabled {
 				a = 5
 				goto end
 			}else{

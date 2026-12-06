@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
@@ -48,12 +52,87 @@ func GetSFIncludeCache() *utils.Cache[Values] {
 	return includeCache
 }
 
-var includeCache = utils.NewTTLCache[Values]()
+// Limit retention of completed includes, which can retain the owning program.
+var includeCache = utils.NewTTLCache[Values](10 * time.Minute)
+var includeProgramGenerations = utils.NewCacheExWithKey[*Program, string](
+	utils.WithCacheCapacity(256), utils.WithCacheTTL(10*time.Minute),
+)
 
-// includeFlight single-flights identical include computations on top of
-// includeCache: the first cache miss computes once, concurrent misses share
-// the result, and later callers are served from the cache.
-var includeFlight = utils.NewSingleFlightCache[string, Values](includeCache)
+var errNoIncludeValues = errors.New("no value found")
+
+// Completed results are reusable at any limit. An in-flight owner with at least
+// the caller's remaining budget can satisfy the caller once it finishes; a
+// caller with a strictly larger remaining budget starts its own flight so it
+// never stalls behind a tighter budget that may truncate.
+type includeFlightKey struct {
+	cacheKey     string
+	ruleName     string
+	remaining    int64 // -1 for unlimited
+	includeLimit int64
+}
+
+type includeFlightScope struct {
+	cacheKey     string
+	includeLimit int64
+}
+
+type includeCall struct {
+	ruleName  string
+	remaining int64 // -1 for unlimited
+	done      chan struct{}
+	values    Values
+	err       error
+	retry     bool
+	dependsOn map[*includeCall]int // guarded by includeFlightMu
+}
+
+type includeStackKey struct{}
+type includeOwnerKey struct{}
+
+type includeStack struct {
+	parent   *includeStack
+	program  *Program
+	ruleName string
+	// Live profile dependencies and swallowed native errors make the caller
+	// unsuitable for reuse.
+	skipCache atomic.Bool
+}
+
+func includeCycle(names []string) error {
+	return fmt.Errorf("%w: syntaxflow include cycle: %s", sfvm.CriticalError, strings.Join(names, " -> "))
+}
+
+// Called under includeFlightMu before adding a dependency.
+func includeDependencyPath(from, to *includeCall, visited map[*includeCall]bool) []string {
+	if from == to {
+		return []string{from.ruleName}
+	}
+	if visited[from] {
+		return nil
+	}
+	visited[from] = true
+	for next := range from.dependsOn {
+		if path := includeDependencyPath(next, to, visited); path != nil {
+			return append([]string{from.ruleName}, path...)
+		}
+	}
+	return nil
+}
+
+var (
+	includeFlightMu sync.Mutex
+	includeFlight   = make(map[includeFlightScope][]*includeCall)
+)
+
+func budgetCovers(ownerRemaining, callerRemaining int64) bool {
+	if ownerRemaining < 0 {
+		return true
+	}
+	if callerRemaining < 0 {
+		return false
+	}
+	return ownerRemaining >= callerRemaining
+}
 
 type taskLocalSyntaxFlowRuleLibrariesKey struct{}
 
@@ -88,7 +167,8 @@ func WithTaskLocalSyntaxFlowRuleLibraries(
 	for _, name := range names {
 		_, _ = hasher.Write([]byte(name))
 		_, _ = hasher.Write([]byte{0})
-		_, _ = hasher.Write([]byte(taskLocalSyntaxFlowRuleCacheHash(cloned[name])))
+		rule := cloned[name]
+		_, _ = hasher.Write([]byte(utils.CalcSha256(taskLocalSyntaxFlowRuleCacheHash(rule), rule.Mode, rule.OpCodes)))
 		_, _ = hasher.Write([]byte{0})
 	}
 	return context.WithValue(ctx, taskLocalSyntaxFlowRuleLibrariesKey{}, taskLocalSyntaxFlowRuleLibraries{
@@ -114,6 +194,12 @@ func resolveSyntaxFlowIncludeRule(
 		}
 	}
 	rule, err := sfdb.GetLibrary(ruleName)
+	if err == nil && rule.Hash != "" && rule.Hash != taskLocalSyntaxFlowRuleCacheHash(rule) {
+		// A content-only DB update can leave the saved hash and derived
+		// bytecode from the previous version. Compile this copy in memory.
+		rule.OpCodes = ""
+		rule.ID = 0
+	}
 	return rule, false, err
 }
 
@@ -140,20 +226,119 @@ func taskLocalSyntaxFlowRuleCacheHash(rule *schema.SyntaxFlowRule) string {
 // rule-perf profiling (e.g. 9 rules stuck 200-350s on include java-servlet-param).
 const slowIncludeDuration = 30 * time.Second
 
-// includeFlightValues runs compute once per flightKey across concurrent
-// callers and caches the successful result; a waiter can still give up on its
-// own rule ctx because the shared single-flight cache is context-aware.
-func includeFlightValues(
-	ctx context.Context,
-	flightKey string,
-	ruleName string,
-	compute func() (Values, error),
-) (Values, error) {
-	values, err := includeFlight.Do(ctx, flightKey, compute)
-	if err != nil && ctx.Err() != nil {
-		return nil, utils.Errorf("include %q waiting canceled: %w", ruleName, ctx.Err())
+// The owner runs synchronously so its frame and counters are final when the
+// query returns. Waiters can leave independently or retry an interrupted owner.
+func includeFlightValues(ctx context.Context, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func(context.Context) (Values, error)) (Values, error) {
+	scope := includeFlightScope{cacheKey: key.cacheKey, includeLimit: key.includeLimit}
+	owner, _ := ctx.Value(includeOwnerKey{}).(*includeCall)
+	for {
+		if err := context.Cause(ctx); err != nil {
+			return nil, fmt.Errorf("include waiting canceled: %w", err)
+		}
+		if values, ok := includeCache.Get(key.cacheKey); ok {
+			budget.RecordIncludeCacheHit()
+			return values, nil
+		}
+		includeFlightMu.Lock()
+		if values, ok := includeCache.Get(key.cacheKey); ok {
+			includeFlightMu.Unlock()
+			budget.RecordIncludeCacheHit()
+			return values, nil
+		}
+		var existing *includeCall
+		for _, active := range includeFlight[scope] {
+			if budgetCovers(active.remaining, key.remaining) {
+				existing = active
+				break
+			}
+		}
+		own := existing == nil
+		if own {
+			existing = &includeCall{ruleName: key.ruleName, remaining: key.remaining, done: make(chan struct{})}
+			includeFlight[scope] = append(includeFlight[scope], existing)
+		}
+		if owner != nil {
+			if !own {
+				if path := includeDependencyPath(existing, owner, make(map[*includeCall]bool)); path != nil {
+					includeFlightMu.Unlock()
+					return nil, includeCycle(append([]string{owner.ruleName}, path...))
+				}
+			}
+			if owner.dependsOn == nil {
+				owner.dependsOn = make(map[*includeCall]int)
+			}
+			owner.dependsOn[existing]++
+		}
+		includeFlightMu.Unlock()
+		var waitErr error
+		if own {
+			existing.run(context.WithValue(ctx, includeOwnerKey{}, existing), scope, key, budget, compute)
+		} else {
+			select {
+			case <-ctx.Done():
+				waitErr = fmt.Errorf("include waiting canceled: %w", context.Cause(ctx))
+			case <-existing.done:
+			}
+		}
+		if owner != nil {
+			includeFlightMu.Lock()
+			owner.dependsOn[existing]--
+			if owner.dependsOn[existing] == 0 {
+				delete(owner.dependsOn, existing)
+			}
+			includeFlightMu.Unlock()
+		}
+		if waitErr != nil {
+			return nil, waitErr
+		}
+		if !own && existing.retry {
+			continue
+		}
+		if !own && existing.err == nil {
+			budget.RecordIncludeCacheHit()
+		}
+		return existing.values, existing.err
 	}
-	return values, err
+}
+
+func (c *includeCall) run(ctx context.Context, scope includeFlightScope, key includeFlightKey, budget *sfvm.RuleWorkBudget, compute func(context.Context) (Values, error)) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.err = fmt.Errorf("include panic: %v", r)
+		}
+		includeFlightMu.Lock()
+		active := includeFlight[scope]
+		for i, item := range active {
+			if item == c {
+				active = append(active[:i], active[i+1:]...)
+				break
+			}
+		}
+		if len(active) == 0 {
+			delete(includeFlight, scope)
+		} else {
+			includeFlight[scope] = active
+		}
+		includeFlightMu.Unlock()
+		close(c.done)
+	}()
+	// Another owner may have published a result since the first lookup.
+	if values, ok := includeCache.Get(key.cacheKey); ok {
+		budget.RecordIncludeCacheHit()
+		c.values = values
+		return
+	}
+	c.values, c.err = compute(ctx)
+	if cause := context.Cause(ctx); cause != nil {
+		c.err = cause
+		c.retry = true
+	} else if errors.Is(c.err, sfvm.ErrRuleWorkLimitExceeded) {
+		c.retry = true
+	}
+	stack, _ := ctx.Value(includeStackKey{}).(*includeStack)
+	if c.err == nil && (stack == nil || !stack.skipCache.Load()) {
+		includeCache.Set(key.cacheKey, c.values)
+	}
 }
 
 func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (success bool, value sfvm.Values, err error) {
@@ -181,31 +366,67 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		return false, nil, utils.Error("no rule name found")
 	}
 
-	rule, taskLocal, err := resolveSyntaxFlowIncludeRule(frame.GetConfig().GetContext(), ruleName)
-	if err != nil {
-		log.Warnf("get syntaxflow rule library %v error: %v", ruleName, err)
-		return false, nil, err
-	}
-	cacheKey := ruleName
-	if taskLocal {
-		cacheKey = taskLocalSyntaxFlowRuleScope(frame.GetConfig().GetContext()) + ":" + ruleName + ":" + taskLocalSyntaxFlowRuleCacheHash(rule)
-	}
-	bound := structBoundFromConfig(frame.GetConfig())
-	if bound != nil {
-		cacheKey = cacheKey + ":struct:" + bound.key
-	}
-	flightKey, cacheable := includeCacheKey(parent, cacheKey, inputs)
-
-	// A non-cacheable include (temp input values, or a program without a hash)
-	// is computed directly; otherwise identical concurrent misses share one
-	// computation through includeFlight.
 	config := frame.GetConfig()
 	ctx := config.GetContext()
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if taskLocalSyntaxFlowRuleScope(ctx) != "" {
+		ruleName = strings.TrimSpace(ruleName)
+	}
+	stack, _ := ctx.Value(includeStackKey{}).(*includeStack)
+	defer func() {
+		if err != nil && !errors.Is(err, errNoIncludeValues) {
+			for active := stack; active != nil; active = active.parent {
+				active.skipCache.Store(true)
+			}
+		}
+	}()
+	for active := stack; active != nil; active = active.parent {
+		if active.program == parent && active.ruleName == ruleName {
+			cycle := []string{ruleName}
+			for node := stack; node != active; node = node.parent {
+				cycle = append([]string{node.ruleName}, cycle...)
+			}
+			return false, nil, includeCycle(append([]string{ruleName}, cycle...))
+		}
+	}
+	ctx = context.WithValue(ctx, includeStackKey{}, &includeStack{parent: stack, program: parent, ruleName: ruleName})
+	rule, taskLocal, err := resolveSyntaxFlowIncludeRule(ctx, ruleName)
+	if !taskLocal {
+		for active := stack; active != nil; active = active.parent {
+			active.skipCache.Store(true)
+		}
+	}
+	if err != nil {
+		log.Warnf("get syntaxflow rule library %v error: %v", ruleName, err)
+		return false, nil, err
+	}
+	bound := structBoundFromConfig(config)
+	cacheKey := includeRuleIdentity(ctx, ruleName, rule, config.StrictMatch, bound)
+	resultKey, cacheable := includeCacheKey(parent, cacheKey, inputs)
 
-	compute := func() (Values, error) {
+	// A non-cacheable include (temp input values, or a program without a hash)
+	// is computed directly; otherwise identical concurrent misses share one
+	// computation through includeFlight.
+	budget := config.GetWorkBudget()
+	scopedToUnit := bound != nil && rule.IsStructMode()
+	independent := cacheable && len(inputs) == 0 && !scopedToUnit && budget.IncludeWorkLimit() > 0
+	remaining := budget.Remaining()
+	if independent {
+		remaining = budget.IncludeWorkLimit()
+	}
+	flightKey := includeFlightKey{cacheKey: resultKey, ruleName: ruleName, remaining: remaining, includeLimit: budget.IncludeWorkLimit()}
+
+	compute := func(includeCtx context.Context) (Values, error) {
+		var cancelBudget context.CancelFunc
+		if independent {
+			child, cancel := context.WithCancelCause(includeCtx)
+			defer cancel(nil)
+			includeCtx = child
+			cancelBudget = func() { cancel(sfvm.ErrRuleWorkLimitExceeded) }
+		}
+		includeBudget := budget.BeginInclude(independent, cancelBudget)
 		var queryValue sfvm.Values
 		if len(inputs) == 0 {
 			queryValue = sfvm.ValuesOf(parent)
@@ -214,8 +435,8 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		}
 		opts := []QueryOption{
 			QueryWithSFConfig(config),
-			QueryWithContext(ctx),
-			QueryWithWorkBudget(config.GetWorkBudget()),
+			QueryWithContext(includeCtx),
+			QueryWithWorkBudget(includeBudget),
 			QueryWithInitInputValues(queryValue),
 			QueryWithRule(rule),
 		}
@@ -224,7 +445,7 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		// target. Without the program the query has no value and the include
 		// returns "no value found", so a struct rule including a struct library
 		// would silently report nothing. Supply both.
-		if bound != nil && rule.IsStructMode() {
+		if scopedToUnit {
 			opts = append(opts, QueryWithProgram(parent), QueryWithStruct(bound.compileUnit()))
 		} else {
 			opts = append(opts, QueryWithProgram(parent))
@@ -234,33 +455,52 @@ func nativeCallInclude(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 		if took := time.Since(start); took > slowIncludeDuration {
 			log.Warnf("syntaxflow include %q on program %s took %s", ruleName, parent.GetProgramName(), took)
 		}
+		if cause := context.Cause(includeCtx); cause != nil {
+			includeBudget.MarkIncludeTruncated()
+			return nil, cause
+		}
+		if includeBudget.Exceeded() || includeBudget.IncludeTruncated() {
+			return nil, sfvm.ErrRuleWorkLimitExceeded
+		}
 		if err != nil {
 			return nil, err
+		}
+		if errs := result.GetErrors(); len(errs) > 0 {
+			return nil, fmt.Errorf("include %q: %s", ruleName, strings.Join(errs, "; "))
 		}
 		var gotValues Values
 		for _, name := range result.GetAlertVariables() {
 			vs := result.GetValues(name)
 			gotValues = append(gotValues, vs...)
 		}
-		if len(gotValues) == 0 {
-			return nil, utils.Errorf("no value found")
-		}
 		return gotValues, nil
 	}
 
+	var gotValues Values
 	if !cacheable {
-		gotValues, err := compute()
-		if err != nil {
-			return false, nil, err
-		}
-		return true, CreateIncludeValue(gotValues), nil
+		gotValues, err = compute(ctx)
+	} else {
+		gotValues, err = includeFlightValues(ctx, flightKey, budget, compute)
 	}
-
-	gotValues, err := includeFlightValues(ctx, flightKey, ruleName, compute)
 	if err != nil {
 		return false, nil, err
 	}
+	if len(gotValues) == 0 {
+		return false, nil, errNoIncludeValues
+	}
 	return true, CreateIncludeValue(gotValues), nil
+}
+
+func includeRuleIdentity(ctx context.Context, ruleName string, rule *schema.SyntaxFlowRule, strict bool, bound *structBound) string {
+	var unitKey string
+	if bound != nil {
+		unitKey = bound.key
+	}
+	scope := taskLocalSyntaxFlowRuleScope(ctx)
+	if scope == "" && rule != nil {
+		scope = utils.CalcSha256(taskLocalSyntaxFlowRuleCacheHash(rule), rule.Mode, rule.OpCodes)
+	}
+	return utils.CalcSha256(ruleName, scope, strict, unitKey)
 }
 
 // includeCacheKey derives the cache / flight identity of one include. ok is
@@ -273,7 +513,10 @@ func includeCacheKey(program *Program, ruleName string, inputValues Values) (str
 	if !ok {
 		return "", false
 	}
-	hash = utils.CalcSha256(hash + ruleName)
+	generation, _ := includeProgramGenerations.GetOrLoad(program, func() (string, error) {
+		return uuid.NewString(), nil
+	})
+	hash = utils.CalcSha256(hash, generation, ruleName)
 	if inputValues != nil && len(inputValues) > 0 {
 		valueHash, ok := inputValues.Hash()
 		if !ok {
@@ -298,7 +541,9 @@ func CreateIncludeValue(vs Values) sfvm.Values {
 // rule) and any cached value. Kept for tests that assert cache-key derivation;
 // production include lookups go through includeFlight.
 func GetIncludeCacheValue(program *Program, ruleName string, inputValues Values) (hash string, value sfvm.Values, shouldCache bool) {
-	hash, shouldCache = includeCacheKey(program, ruleName, inputValues)
+	ctx := context.Background()
+	rule, _, _ := resolveSyntaxFlowIncludeRule(ctx, ruleName)
+	hash, shouldCache = includeCacheKey(program, includeRuleIdentity(ctx, ruleName, rule, false, nil), inputValues)
 	if !shouldCache {
 		return "", nil, false
 	}

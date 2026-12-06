@@ -129,12 +129,12 @@ func TestJavaBasic_Variable_InIf(t *testing.T) {
 			}
 			println(a); // unreachable // phi[2, 3]
 		}
-		println(a); // phi(a)[3,1]
+		println(a); // 1
 		`, []string{
 			"1",
 			"2",
 			"3",
-			"phi(a)[3,1]",
+			"1",
 		}, t)
 	})
 
@@ -205,11 +205,7 @@ func TestJavaBasic_Variable_Switch(t *testing.T) {
 			println(a);
 		}
 	    println(a);
-		`, []string{
-			"22",
-			"33",
-			"phi(a)[phi(a)[33,1],1]"},
-			t)
+		`, []string{"1"}, t)
 	})
 	t.Run("simple switch, has default but nothing", func(t *testing.T) {
 		CheckJavaPrintlnValue(`
@@ -223,10 +219,8 @@ func TestJavaBasic_Variable_Switch(t *testing.T) {
 			println(a);
 		default: 
 		}
-		println(a); // phi[1, 22, 33]
-		`, []string{
-			"22", "33", "phi(a)[phi(a)[33,1],1]",
-		}, t)
+		println(a); // 1
+		`, []string{"1"}, t)
 	})
 	t.Run("switch build", func(t *testing.T) {
 		CheckJavaPrintlnValue(`
@@ -240,7 +234,7 @@ func TestJavaBasic_Variable_Switch(t *testing.T) {
 			println(44);
 		}
 		println(a); // 4
-`, []string{"22", "44", "44"}, t)
+`, []string{"44", "44"}, t)
 	})
 	t.Run("simple switch, has default", func(t *testing.T) {
 		CheckJavaPrintlnValue(`
@@ -257,9 +251,7 @@ func TestJavaBasic_Variable_Switch(t *testing.T) {
 			println(a);
 		}
 		println(a); // 4
-		`, []string{
-			"22", "33", "44", "44",
-		}, t)
+		`, []string{"44", "44"}, t)
 	})
 	t.Run("test default statement before case 1", func(t *testing.T) {
 		CheckJavaPrintlnValue(`
@@ -325,9 +317,7 @@ func TestJavaBasic_Variable_SwitchArrow(t *testing.T) {
 	    println(a);
 		`, []string{
 			"1",
-			"22",
-			"phi(a)[22,1]",
-			"phi(a)[phi(a)[22,1],1]",
+			"1",
 		},
 			t)
 	})
@@ -342,8 +332,7 @@ func TestJavaBasic_Variable_SwitchArrow(t *testing.T) {
 	    println(a);
 		`, []string{
 			"1",
-			"phi(a)[22,1]",
-			"phi(a)[22,1]",
+			"1",
 		},
 			t)
 	})
@@ -474,7 +463,7 @@ func TestYaklangBasic_CFG_Break(t *testing.T) {
 		}
 		println(a) ;
 		`, []string{
-			"phi(a)[2,phi(a)[phi(a)[3,1],1]]",
+			"phi(a)[2,3]",
 		}, t)
 	})
 
@@ -492,7 +481,7 @@ func TestYaklangBasic_CFG_Break(t *testing.T) {
 		}
 		println(a) ;
 		`, []string{
-			"phi(a)[2,phi(a)[3,1]]",
+			"phi(a)[2,4]",
 		}, t)
 	})
 

@@ -65,6 +65,49 @@ func TestStructOpcodeIndexPreservesUnitBoundary(t *testing.T) {
 	require.Equal(t, 2, checked)
 }
 
+func TestStructScanKeepsCompletedUnitsUntilBatchBarrier(t *testing.T) {
+	for _, memory := range []bool{true, false} {
+		name := "database"
+		if memory {
+			name = "memory"
+		}
+		t.Run(name, func(t *testing.T) {
+			fs := filesys.NewVirtualFs()
+			fs.AddFile("first/First.java", `package first; class First { void run() { record(42); } }`)
+			fs.AddFile("second/Second.java", `package second; class Second { void run() { record(42); } }`)
+			progName := uuid.NewString()
+			if !memory {
+				t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), progName) })
+			}
+			files := make(map[string][]string)
+			_, err := ParseProjectWithFS(fs,
+				WithLanguage(ssaconfig.JAVA),
+				WithProgramName(progName),
+				ssaconfig.WithCompileMemoryCompile(memory),
+				ssaconfig.WithCompileConcurrency(1),
+				WithStructRuleRaw(`
+desc(mode: "struct", language: "java", title: "record calls")
+record() as $hit
+alert $hit
+`),
+				WithStructRuleRaw(`
+desc(mode: "struct", language: "java", title: "record call text")
+*?{have: /record.*42/} as $hit
+alert $hit
+`),
+				WithStructRuleCallback(func(risk *schema.SSARisk) {
+					parts := strings.Split(risk.CodeSourceUrl, "/")
+					files[risk.Title] = append(files[risk.Title], parts[len(parts)-1])
+				}),
+			)
+			require.NoError(t, err)
+			for _, title := range []string{"record calls", "record call text"} {
+				require.ElementsMatch(t, []string{"First.java", "Second.java"}, files[title], title)
+			}
+		})
+	}
+}
+
 func TestValidRuleModeStructIsNotSSA(t *testing.T) {
 	require.Equal(t, schema.SFR_MODE_STRUCT, schema.ValidRuleMode("struct"))
 	require.Equal(t, schema.SFR_MODE_SSA, schema.ValidRuleMode("unknown"))
@@ -482,6 +525,19 @@ func TestStructRulesForUnitFiltersByUnitLanguage(t *testing.T) {
 	require.Len(t, s.rulesForUnit(javaUnit, "", true), 4, "ignore-language keeps every rule")
 }
 
+func TestStructLanguageGroupsPreserveMixedUnits(t *testing.T) {
+	js := &schema.SyntaxFlowRule{Language: "js"}
+	cs := &schema.SyntaxFlowRule{Language: ssaconfig.CSHARP}
+	general := &schema.SyntaxFlowRule{Language: ssaconfig.General}
+	s := &structScanState{language: ssaconfig.TS, rules: []*schema.SyntaxFlowRule{js, general, cs}}
+	tsUnit := &ssa.CompileUnit{Language: ssaconfig.TS}
+	csUnit := &ssa.CompileUnit{Language: ssaconfig.CSHARP}
+	s.filterUnitLanguages([]*ssa.CompileUnit{tsUnit, csUnit}, false)
+	require.Equal(t, []*schema.SyntaxFlowRule{js, general}, s.rulesForUnit(tsUnit, "", false))
+	require.Equal(t, []*schema.SyntaxFlowRule{general, cs}, s.rulesForUnit(csUnit, "", false))
+	require.Len(t, s.rulesForUnit(tsUnit, "", true), 3)
+}
+
 // TestStructScanCountsReportsRisksNotResultObjects guards the stage metrics:
 // StructScanCounts must return the alert count, not len(results). One rule
 // execution always produces a result object, so an empty target used to report
@@ -557,6 +613,66 @@ alert $call
 	}
 }
 
+// TestStructRulesForUnitSelectedLanguages covers the configuration-driven
+// struct selection: a C++ project that selects the c and cpp groups runs C
+// rules on its units, while a C project that selects only c does not inherit
+// the C++ rules.
+func TestStructRulesForUnitSelectedLanguages(t *testing.T) {
+	cRule := &schema.SyntaxFlowRule{RuleName: "c-rule", Language: ssaconfig.C}
+	cppRule := &schema.SyntaxFlowRule{RuleName: "cpp-rule", Language: ssaconfig.CPP}
+	javaRule := &schema.SyntaxFlowRule{RuleName: "java-rule", Language: ssaconfig.JAVA}
+	generalRule := &schema.SyntaxFlowRule{RuleName: "general-rule", Language: ssaconfig.General}
+	all := []*schema.SyntaxFlowRule{cRule, cppRule, javaRule, generalRule}
+
+	cppUnit := &ssa.CompileUnit{Key: "cpp:main", Language: ssaconfig.CPP}
+	cUnit := &ssa.CompileUnit{Key: "c:main", Language: ssaconfig.C}
+
+	cppScan := &structScanState{
+		rules:         append([]*schema.SyntaxFlowRule(nil), all...),
+		ruleLanguages: map[ssaconfig.Language]struct{}{ssaconfig.C: {}, ssaconfig.CPP: {}},
+	}
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule},
+		cppScan.rulesForUnit(cppUnit, ssaconfig.CPP, false))
+
+	cScan := &structScanState{
+		rules:         append([]*schema.SyntaxFlowRule(nil), all...),
+		ruleLanguages: map[ssaconfig.Language]struct{}{ssaconfig.C: {}},
+	}
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, generalRule},
+		cScan.rulesForUnit(cUnit, ssaconfig.C, false),
+		"a C project must not inherit the C++ rules")
+
+	// The pre-scan filter uses the same allowlist as the per-unit filter.
+	cppScan.filterLanguage(ssaconfig.CPP, false)
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule}, cppScan.rules)
+}
+
+// TestStructRulesForUnitUsesFrontendRuleLanguages covers the default selection
+// with no rule filter: the frontend's declarations decide. C++ must pick up C
+// rules, C must not pick up C++ rules.
+func TestStructRulesForUnitUsesFrontendRuleLanguages(t *testing.T) {
+	cRule := &schema.SyntaxFlowRule{RuleName: "c-rule", Language: ssaconfig.C}
+	cppRule := &schema.SyntaxFlowRule{RuleName: "cpp-rule", Language: ssaconfig.CPP}
+	javaRule := &schema.SyntaxFlowRule{RuleName: "java-rule", Language: ssaconfig.JAVA}
+	generalRule := &schema.SyntaxFlowRule{RuleName: "general-rule", Language: ssaconfig.General}
+	all := []*schema.SyntaxFlowRule{cRule, cppRule, javaRule, generalRule}
+
+	cppUnit := &ssa.CompileUnit{Key: "cpp:main", Language: ssaconfig.CPP}
+	cUnit := &ssa.CompileUnit{Key: "c:main", Language: ssaconfig.C}
+
+	cppScan := &structScanState{rules: append([]*schema.SyntaxFlowRule(nil), all...)}
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule},
+		cppScan.rulesForUnit(cppUnit, ssaconfig.CPP, false),
+		"a C++ unit runs C and C++ rules without an explicit filter")
+	cppScan.filterLanguage(ssaconfig.CPP, false)
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, cppRule, generalRule}, cppScan.rules)
+
+	cScan := &structScanState{rules: append([]*schema.SyntaxFlowRule(nil), all...)}
+	require.ElementsMatch(t, []*schema.SyntaxFlowRule{cRule, generalRule},
+		cScan.rulesForUnit(cUnit, ssaconfig.C, false),
+		"a C unit must not inherit the C++ rules")
+}
+
 // TestStructScanLanguageFallsBackToBuilder covers an auto-detected project:
 // BaseInfo.Language stays empty and only the chosen frontend knows the language.
 func TestStructScanLanguageFallsBackToBuilder(t *testing.T) {
@@ -573,4 +689,154 @@ func TestStructScanLanguageFallsBackToBuilder(t *testing.T) {
 	require.NoError(t, ssaconfig.WithProjectLanguage(ssaconfig.JAVA)(cfg.Config))
 	require.Equal(t, ssaconfig.JAVA, cfg.structScanLanguage(),
 		"an explicit project language wins over the builder")
+}
+
+func TestStructResidentOpcodeIndexSkipsEmptyResourceUnit(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("src/App.java", `
+package demo;
+public class App {
+    void run() {
+        System.out.println("ok");
+    }
+}
+`)
+	progName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), progName)
+
+	progs, err := ParseProjectWithFS(vf,
+		WithLanguage(ssaconfig.JAVA),
+		WithProgramName(progName),
+		WithMemory(),
+	)
+	require.NoError(t, err)
+	require.NotEmpty(t, progs)
+
+	idx := &structResidentOpcodeIndex{prog: progs[0].Program}
+	javaUnit := &CompileUnit{Key: "java:demo", Files: []string{"src/App.java"}}
+	emptyUnit := &CompileUnit{Key: "resources:meta", Files: []string{"resources/meta.xml"}}
+
+	require.True(t, idx.hasResidentForBound(progs[0].getStructBound(javaUnit)),
+		"compiled Java unit must have resident IR")
+	require.False(t, idx.hasResidentForBound(progs[0].getStructBound(emptyUnit)),
+		"non-IR resource unit must be skipped by resident struct index")
+	frame, err := sfvm.CompileRule("desc(mode: struct)\n*?{opcode:call} as $hit\nalert $hit")
+	require.NoError(t, err)
+	require.True(t, idx.canSkipResidentRule(frame.Codes), "an opcode-only rule can skip the empty unit")
+
+	for _, bound := range []*structBound{
+		nil,
+		progs[0].getStructBound(javaUnit),
+		progs[0].getStructBound(emptyUnit),
+		{programName: progName, files: map[string]struct{}{"src/App.java": {}}},
+		{programName: progName},
+	} {
+		for opcode, instructions := range idx.index {
+			var want, got []int64
+			for _, inst := range instructions {
+				if bound.Allow(inst) {
+					want = append(want, inst.GetId())
+				}
+			}
+			for _, inst := range idx.get(opcode, bound) {
+				got = append(got, inst.GetId())
+			}
+			require.ElementsMatch(t, want, got, "opcode %v, bound %+v", opcode, bound)
+		}
+	}
+}
+
+func TestStructResidentPruningPreservesResourcesAndExterns(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, expression string
+		language               ssaconfig.Language
+		files                  map[string]string
+	}{
+		{
+			name: "xml marker", file: "resources/meta.xml", language: ssaconfig.JAVA,
+			expression: `${*.xml}.regexp(/fixture-marker/) as $hit`,
+			files:      map[string]string{"Main.java": "class Main {}", "resources/meta.xml": "<root>fixture-marker</root>"},
+		},
+		{
+			name: "extern root", file: "extern/only.yak", language: ssaconfig.Yak,
+			expression: `*?{opcode:externlib} as $hit`,
+			files:      map[string]string{"main.yak": "external.identity(1)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vfs := filesys.NewVirtualFs()
+			for file, content := range tc.files {
+				vfs.AddFile(file, content)
+			}
+			name := strings.ReplaceAll(t.Name(), "/", "-")
+			programs, err := ParseProjectWithFS(vfs, WithLanguage(tc.language), WithProgramName(name), WithMemory(),
+				WithExternLib("external", map[string]any{"identity": func(n int) int { return n }}))
+			require.NoError(t, err)
+			require.Len(t, programs, 1)
+			prog := programs[0]
+			unit := &ssa.CompileUnit{Key: tc.name, Files: []string{tc.file}}
+			rule, err := compileStructRuleContent("desc(mode: struct)\n" + tc.expression + "\nalert $hit")
+			require.NoError(t, err)
+			index := &structResidentOpcodeIndex{prog: prog.Program}
+			require.False(t, index.hasResidentForBound(prog.getStructBound(unit)))
+			run := func(index *structResidentOpcodeIndex) Values {
+				t.Helper()
+				state := &structScanState{ruleLoader: &sfvm.RuleLoader{}, rules: []*schema.SyntaxFlowRule{rule}}
+				state.scanStructWithOpcodeIndex(prog, unit, index)
+				require.Empty(t, state.errs)
+				require.Len(t, state.results, 1)
+				return state.results[0].GetValues("hit")
+			}
+			want := run(nil)
+			require.NotEmpty(t, want)
+			if tc.language == ssaconfig.JAVA {
+				require.Len(t, want, 1)
+				require.Equal(t, "fixture-marker", want[0].GetRange().GetText())
+			}
+			require.Equal(t, want.String(), run(index).String())
+		})
+	}
+}
+
+func TestStructRuleWorkBudgetContinuesAcrossUnits(t *testing.T) {
+	vfs := filesys.NewVirtualFs()
+	vfs.AddFile("a/A.java", `package a; class A { void run() { first("a"); } }`)
+	vfs.AddFile("b/B.java", `package b; class B { void run() { second("b"); } }`)
+	programs, err := ParseProjectWithFS(vfs, WithLanguage(ssaconfig.JAVA), WithProgramName(t.Name()), WithMemory(),
+		WithStructRuleWorkLimit(1), WithStructIncludeWorkLimit(91))
+	require.NoError(t, err)
+	require.Len(t, programs, 1)
+	prog := programs[0]
+	rule, err := compileStructRuleContent(`
+desc(mode: struct, title: "budget continuity")
+first(* as $argOne)
+second(* as $argTwo)
+$argOne<typeName> as $one
+$argTwo<typeName> as $two
+alert $one
+alert $two
+`)
+	require.NoError(t, err)
+	state := prog.config.structScan
+	require.NotNil(t, state)
+	state.rules = []*schema.SyntaxFlowRule{rule}
+	var a, b *ssa.CompileUnit
+	for _, unit := range prog.Program.CompileUnits {
+		switch unit.Key {
+		case "java:a":
+			a = unit
+		case "java:b":
+			b = unit
+		}
+	}
+	require.NotNil(t, a)
+	require.NotNil(t, b)
+	state.ScanStruct(prog, a)
+	budget := state.budgets[rule].work
+	require.EqualValues(t, 1, budget.Visited())
+	require.EqualValues(t, 91, budget.IncludeWorkLimit())
+	require.False(t, budget.Exceeded())
+	state.ScanStruct(prog, b)
+	require.Same(t, budget, state.budgets[rule].work)
+	require.True(t, budget.Exceeded())
 }

@@ -120,9 +120,7 @@ greet("Alice")
 `, []string{`"Alice"`})
 	})
 
-	t.Run("use default greeting when not supplied - default param is Parameter node", func(t *testing.T) {
-		// 当 greeting 未被调用方显式传入时，SSA 将其建模为 Parameter-greeting（参数节点）
-		// 而不是内联常量 "Hello"，因为默认值在 SSA 中通过参数绑定，不是直接折叠。
+	t.Run("use default greeting when not supplied - resolves default constant", func(t *testing.T) {
 		prog := parsePython(t, `
 def greet(name, greeting="Hello"):
     println(name)
@@ -136,15 +134,7 @@ greet("Alice")
 		for _, v := range vals {
 			gotStrs = append(gotStrs, v.String())
 		}
-		requireContains(t, gotStrs, []string{`"Alice"`})
-		foundParam := false
-		for _, v := range vals {
-			if v.GetOpcode() == "Parameter" {
-				foundParam = true
-				break
-			}
-		}
-		require.True(t, foundParam, "unset default param should be a Parameter node in SSA, not the default constant")
+		requireContains(t, gotStrs, []string{`"Alice"`, `"Hello"`})
 	})
 
 	t.Run("override default value - both params traced", func(t *testing.T) {
@@ -156,8 +146,7 @@ greet("Bob", "Hi")
 `, []string{`"Bob"`, `"Hi"`})
 	})
 
-	t.Run("all defaults - no-arg call traces Parameter node for first param", func(t *testing.T) {
-		// connect() 无参调用；host 未被 supply，SSA 建模为 Parameter-host
+	t.Run("all defaults - no-arg call resolves default value for first param", func(t *testing.T) {
 		prog := parsePython(t, `
 def connect(host="localhost", port=8080, timeout=30):
     println(host)
@@ -167,8 +156,7 @@ connect()
 		require.NoError(t, err)
 		vals := res.GetValues("out")
 		require.Len(t, vals, 1, "should have exactly one println output")
-		require.Equal(t, "Parameter-host", vals[0].String())
-		require.Equal(t, "Parameter", vals[0].GetOpcode())
+		require.Equal(t, `"localhost"`, vals[0].String())
 	})
 
 	t.Run("positional call site - 2-arg call first two params bound correctly", func(t *testing.T) {

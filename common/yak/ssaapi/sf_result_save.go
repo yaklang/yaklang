@@ -159,6 +159,7 @@ func (r *SyntaxFlowResult) save(
 		}
 		return id, nil
 	}
+	r.saveKind = ssaconfig.SFResultSaveDatabase
 	// result
 	result := ssadb.CreateResult(TaskIDs...)
 	r.id = result.ID

@@ -5,13 +5,66 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
+	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
+
+func TestTaskLocalIncludeStrictMatchAndNegativeCache(t *testing.T) {
+	bindUnavailableProfileDatabase(t)
+	program, err := Parse(`obj = {"marker": 17}; println(obj.marker)`,
+		WithLanguage(ssaconfig.Yak), WithProgramName(t.Name()), WithMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := sfdb.CheckSyntaxFlowRuleContent("marker as $hit\nalert $hit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{"strict-library": library})
+	for i, strict := range []bool{true, true, false, false} {
+		budget := sfvm.NewScanWorkBudget(0, 0, nil)
+		result, err := program.SyntaxFlowWithError(`<include("strict-library")> as $hit`,
+			QueryWithSFConfig(&sfvm.Config{StrictMatch: strict}), QueryWithContext(ctx), QueryWithWorkBudget(budget), QueryWithMemory())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if empty := len(result.GetValues("hit")) == 0; empty != strict {
+			t.Fatalf("StrictMatch=%v, hit=%v, errors=%v", strict, result.GetValues("hit"), result.GetErrors())
+		}
+		require.EqualValues(t, i%2, budget.IncludeCacheHits())
+	}
+}
+
+func TestTaskLocalIncludeCycleFailsWithoutRuleTimeout(t *testing.T) {
+	program, _ := includeFlightFixture(t)
+	library, err := sfdb.CheckSyntaxFlowRuleContent(`<include("self")> as $hit; alert $hit;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = WithTaskLocalSyntaxFlowRuleLibraries(ctx, map[string]*schema.SyntaxFlowRule{"self": library})
+	done := make(chan error, 1)
+	go func() {
+		_, err := program.SyntaxFlowWithError(`<include("self")> as $hit`, QueryWithContext(ctx), QueryWithMemory())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "self -> self") {
+			t.Fatalf("expected a named cycle, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("self-recursive include did not return")
+	}
+}
 
 func TestResolveSyntaxFlowIncludeRuleUsesTaskLocalSnapshotWithoutProfileDB(t *testing.T) {
 	bindUnavailableProfileDatabase(t)
@@ -221,6 +274,37 @@ func TestResolveSyntaxFlowIncludeRulePreservesSharedProfileDatabaseBehavior(t *t
 	if taskLocal || got == nil || got.RuleName != want.RuleName {
 		t.Fatalf("ordinary include no longer used shared profile DB: local=%v got=%#v want=%#v", taskLocal, got, want)
 	}
+}
+
+func TestProfileIncludeCacheFollowsLibraryEdits(t *testing.T) {
+	oldProfileDB := consts.GetGormProfileDatabase()
+	dbPath := filepath.Join(t.TempDir(), "profile.db")
+	profileDB, err := consts.CreateProfileDatabase(dbPath)
+	require.NoError(t, err)
+	consts.BindProfileDatabase(profileDB, dbPath)
+	t.Cleanup(func() {
+		consts.BindProfileDatabase(oldProfileDB, "")
+		_ = profileDB.Close()
+	})
+	program, err := Parse(`a1 = 17; a2 = 23;`, WithLanguage(ssaconfig.Yak), WithProgramName(t.Name()), WithMemory())
+	require.NoError(t, err)
+	check := func(program *Program, want string) {
+		t.Helper()
+		result, err := program.SyntaxFlowWithError(`<include("edited-library")> as $hit`, QueryWithMemory())
+		require.NoError(t, err)
+		require.Len(t, result.GetValues("hit"), 1)
+		require.Equal(t, want, result.GetValues("hit")[0].String())
+	}
+	first, err := sfdb.ImportRuleWithoutValidExWithDB(profileDB, "edited-library.sf",
+		`desc(lib: "edited-library"); a1 as $out; alert $out;`, "", false)
+	require.NoError(t, err)
+	check(program, "17")
+	require.NoError(t, profileDB.Model(first).UpdateColumn("content",
+		`desc(lib: "edited-library"); a2 as $out; alert $out;`).Error)
+	check(program, "23")
+	recompiled, err := Parse(`a1 = 17; a2 = 42;`, WithLanguage(ssaconfig.Yak), WithProgramName(t.Name()), WithMemory())
+	require.NoError(t, err)
+	check(recompiled, "42")
 }
 
 func bindUnavailableProfileDatabase(t *testing.T) {

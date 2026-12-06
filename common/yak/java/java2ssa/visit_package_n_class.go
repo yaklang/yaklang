@@ -396,6 +396,9 @@ func (y *singleFileBuilder) VisitClassOrInterfaceType(raw javaparser.IClassOrInt
 		typ = ssa.CreateStringType()
 		return y.AddFullTypeNameFromMap(className, typ)
 	}
+	if class := y.resolveQualifiedBlueprint(parts); class != nil {
+		return class
+	}
 	for _, candidate := range y.getClassNameCandidates(parts...) {
 		if class := y.GetBluePrint(candidate); class != nil {
 			typ = class
@@ -688,11 +691,11 @@ func (y *singleFileBuilder) VisitMethodDeclaration(
 
 	annotationFunc, defCallback, isStatic := y.VisitModifiers(modify)
 	if isStatic {
-		class.RegisterStaticMethod(key, newFunc)
+		class.RegisterStaticMethodExact(key, newFunc)
 	} else {
-		class.RegisterNormalMethod(key, newFunc)
+		class.RegisterNormalMethodExact(key, newFunc)
 	}
-	y.registerJavaMethodOverload(class, key, newFunc, params, variadic)
+	y.registerJavaMethodOverload(class, key, newFunc, params, variadic, isStatic)
 	store := y.StoreFunctionBuilder()
 	for _, def := range defCallback {
 		log.Debugf("def: %s %s ", funcName, key)

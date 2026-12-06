@@ -1,7 +1,9 @@
 package ssaapi
 
 import (
+	"encoding/xml"
 	"sort"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfpattern"
@@ -9,6 +11,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
+	"github.com/yaklang/yaklang/common/utils/xml2"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -296,4 +299,31 @@ func QueryWithResultProgram(program *Program) QueryOption {
 	return func(c *queryConfig) {
 		c.program = program
 	}
+}
+
+// MayHaveMyBatisMapper checks the same compiled editors and DOCTYPE callback
+// used by <mybatisSink>. A read error keeps the rule eligible for execution.
+func (p *Program) MayHaveMyBatisMapper() bool {
+	if p == nil || p.Program == nil {
+		return true
+	}
+	for file, hash := range p.Program.ExtraFile {
+		editor, err := p.getEditor(file, hash)
+		if err != nil || editor == nil {
+			return true
+		}
+		if strings.HasSuffix(editor.GetFilename(), ".xml") && hasMyBatisDirective(editor.GetSourceCode()) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMyBatisDirective(body string) bool {
+	var found bool
+	xml2.Handle(body, xml2.WithDirectiveHandler(func(d xml.Directive) bool {
+		found = utils.MatchAnyOfSubString(string(d), "ibatis", "mybatis")
+		return false
+	}))
+	return found
 }

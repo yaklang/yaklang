@@ -49,6 +49,7 @@ type valueTTLCache struct {
 	ttl         time.Duration
 	refreshStep int64
 	epoch       time.Time
+	clock       func() int64
 	shards      [valueTTLCacheShards]valueTTLShard
 }
 
@@ -65,6 +66,9 @@ func newValueTTLCache(ttl time.Duration) *valueTTLCache {
 }
 
 func (c *valueTTLCache) nowNano() int64 {
+	if c.clock != nil {
+		return c.clock()
+	}
 	// Adding 1 guarantees now >= 1 so every positive TTL produces expiresAt > 0.
 	return int64(time.Since(c.epoch)) + 1
 }

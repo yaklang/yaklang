@@ -737,9 +737,11 @@ func TestBasic_CFG_Goto(t *testing.T) {
 
 	t.Run("goto down in if", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		func main() {
 			a := 1
-			if a > 1 {
+			if a > threshold() {
 				a = 5
 				goto end
 			}else{

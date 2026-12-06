@@ -112,6 +112,7 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 				builder.SetEditor(prog.GetApplication().GetCurrentEditor())
 				currentBuilder := b.FunctionBuilder
 				b.FunctionBuilder = builder
+				defer builder.SetRange(packag)()
 				defer func() {
 					// Program errors already belong to the application. Copying
 					// GetErrors back into it doubles the list on every file.
@@ -215,13 +216,12 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 		}
 
 		for n, s := range b.GetStructAll() {
-			bp := b.GetBluePrint(n)
-			if bp == nil {
-				b.NewError(ssa.Error, TAG, NotCreateBluePrint(n))
-				continue
-			}
-
 			if i, ok := s.(*ssa.InterfaceType); ok {
+				bp := b.GetBluePrint(n)
+				if bp == nil {
+					b.NewError(ssa.Error, TAG, NotCreateBluePrint(n))
+					continue
+				}
 				store := b.StoreFunctionBuilder()
 				fun, ok := ssa.ToFunction(bp.Constructor)
 				if !ok {
@@ -241,25 +241,16 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 						return
 					}
 
-					processedTypes := make(map[string]bool)
-					for funcName, _ := range i.GetMethod() {
-						for typeName, t := range b.GetStructAll() {
-							if t.GetTypeKind() == ssa.InterfaceTypeKind {
-								continue
-							}
-							if processedTypes[typeName] {
-								continue
-							}
-							if _, ok := t.GetMethod()[funcName]; ok {
-								implBp := b.GetBluePrint(typeName)
-								if implBp == nil {
-									b.NewError(ssa.Error, TAG, NotCreateBluePrint(typeName))
-									continue
-								}
-								implBp.AddInterfaceBlueprint(interfaceBp)
-								processedTypes[typeName] = true
-							}
+					for typeName, t := range b.GetStructAll() {
+						if t.GetTypeKind() == ssa.InterfaceTypeKind || !hasGoInterfaceMethods(t, i) {
+							continue
 						}
+						implBp := b.GetBluePrint(typeName)
+						if implBp == nil {
+							b.NewError(ssa.Error, TAG, NotCreateBluePrint(typeName))
+							continue
+						}
+						implBp.AddInterfaceBlueprint(interfaceBp)
 					}
 				}, false)
 			}
@@ -2094,6 +2085,7 @@ func (b *astbuilder) buildIfStmt(stmt *gol.IfStmtContext) {
 	defer recoverRange()
 
 	builder := b.CreateIfBuilder()
+	builder.PruneConstantBranches = true
 
 	var build func(stmt *gol.IfStmtContext) func()
 	build = func(stmt *gol.IfStmtContext) func() {

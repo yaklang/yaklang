@@ -2,7 +2,6 @@ package java2ssa
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -126,7 +125,9 @@ func (y *singleFileBuilder) VisitIntegerLiteral(raw javaparser.IIntegerLiteralCo
 
 	var err error
 	originIntStr := i.GetText()
-	intStr := strings.ToLower(originIntStr)
+	intStr := strings.ReplaceAll(strings.ToLower(originIntStr), "_", "")
+	long := strings.HasSuffix(intStr, "l")
+	intStr = strings.TrimSuffix(intStr, "l")
 	var resultInt64 int64
 	switch true {
 	case strings.HasPrefix(intStr, "0b"): // 二进制
@@ -135,8 +136,6 @@ func (y *singleFileBuilder) VisitIntegerLiteral(raw javaparser.IIntegerLiteralCo
 		resultInt64, err = strconv.ParseInt(intStr[2:], 16, 64)
 	case strings.HasPrefix(intStr, "0o"): // 八进制
 		resultInt64, err = strconv.ParseInt(intStr[2:], 8, 64)
-	case strings.HasSuffix(intStr, "l"): //长整型
-		resultInt64, err = strconv.ParseInt(intStr[:len(intStr)-1], 8, 64)
 	case len(intStr) > 1 && intStr[0] == '0':
 		resultInt64, err = strconv.ParseInt(intStr[1:], 8, 64)
 	default:
@@ -150,11 +149,10 @@ func (y *singleFileBuilder) VisitIntegerLiteral(raw javaparser.IIntegerLiteralCo
 		v.SetType(ssa.CreateNumberType())
 		return v
 	}
-	if resultInt64 > math.MaxInt {
-		return y.EmitConstInst(int64(resultInt64))
-	} else {
-		return y.EmitConstInst(int(resultInt64))
+	if long {
+		return y.EmitConstInst(resultInt64)
 	}
+	return y.EmitConstInst(int(int32(resultInt64)))
 }
 
 func (y *singleFileBuilder) VisitFloatLiteral(raw javaparser.IFloatLiteralContext) ssa.Value {

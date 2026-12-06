@@ -191,6 +191,7 @@ func createUnregisteredResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfi
 	ret.setMemoryResult(res)
 	ret.rule = res.GetRule()
 	ret.Config = config
+	ret.saveKind = config.GetSyntaxFlowResultKind()
 	return ret
 }
 

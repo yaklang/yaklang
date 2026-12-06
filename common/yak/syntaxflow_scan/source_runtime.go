@@ -1,6 +1,9 @@
 package syntaxflow_scan
 
 import (
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -37,6 +40,17 @@ func (m *scanManager) prepareSourceRuntimes() (map[ssaapi.SyntaxFlowQueryInstanc
 	if !canUse {
 		return nil, noop
 	}
+	// Standard scan targets report completed results. Only standalone query
+	// clients install per-binding callbacks on nested predicate frames.
+	if !slices.ContainsFunc(targets, func(target ssaapi.SyntaxFlowQueryInstance) bool {
+		switch target.(type) {
+		case *ssaapi.Program, *ssaapi.SourceQueryTarget:
+			return false
+		}
+		return true
+	}) {
+		m.ctx = ssaapi.WithScanUntilPredicates(m.ctx)
+	}
 	start := time.Now()
 	var rules []*schema.SyntaxFlowRule
 	for rule := range m.ruleChan {
@@ -57,6 +71,12 @@ func (m *scanManager) prepareSourceRuntimes() (map[ssaapi.SyntaxFlowQueryInstanc
 		if rule == nil || !rule.IsSourceMode() {
 			continue
 		}
+		if !slices.ContainsFunc(targets, func(target ssaapi.SyntaxFlowQueryInstance) bool {
+			_, skip := m.deterministicRuleSkip(rule, target)
+			return !skip
+		}) {
+			continue
+		}
 		frame, resave, err := m.Config.rulePreparationState().loader.Load(sfvm.NewSyntaxFlowVirtualMachine(), rule)
 		if err != nil {
 			// The regular query reports and counts this rule's compilation error.
@@ -73,12 +93,8 @@ func (m *scanManager) prepareSourceRuntimes() (map[ssaapi.SyntaxFlowQueryInstanc
 	if len(frames) == 0 {
 		return nil, noop
 	}
-	plan, err := sfpattern.NewSourceScanPlan(frames)
-	if err != nil {
-		log.Warnf("source pre-scan disabled for this scan; original matchers will run: %v", err)
-		return nil, noop
-	}
 	runtimes := make(map[ssaapi.SyntaxFlowQueryInstance]*sfpattern.SourceScanRuntime)
+	var plans []*sfpattern.SourceScanPlan
 	for _, target := range targets {
 		if _, exists := runtimes[target]; exists {
 			continue
@@ -98,6 +114,22 @@ func (m *scanManager) prepareSourceRuntimes() (map[ssaapi.SyntaxFlowQueryInstanc
 			continue
 		}
 		if store != nil {
+			extensions := make(map[string]struct{})
+			for _, path := range store.Paths() {
+				extensions[filepath.Ext(path)] = struct{}{}
+			}
+			var eligible []*sfvm.SFFrame
+			for _, frame := range frames {
+				if _, skip := m.deterministicRuleSkip(frame.GetRule(), target); !skip && hasSourceSearch(frame, extensions) {
+					eligible = append(eligible, frame)
+				}
+			}
+			plan, err := sfpattern.NewSourceScanPlan(eligible)
+			if err != nil {
+				log.Warnf("source pre-scan disabled for %s: %v", target.GetProgramName(), err)
+				continue
+			}
+			plans = append(plans, plan)
 			runtimes[target] = plan.StartStore(m.ctx, store)
 		}
 	}
@@ -108,8 +140,39 @@ func (m *scanManager) prepareSourceRuntimes() (map[ssaapi.SyntaxFlowQueryInstanc
 			stats := runtime.Stats()
 			log.Infof("source pre-scan %s: patterns=%d searches=%d workers=%d files=%d bytes=%d raw_hits=%d cached_searches=%d fallback_files=%d degraded_patterns=%d", target.GetProgramName(), stats.Patterns, stats.Searches, stats.Workers, stats.Files, stats.Bytes, stats.Hits, stats.Lookups, stats.FallbackFiles, stats.DegradedPatterns)
 		}
-		if err := plan.Close(); err != nil {
-			log.Warnf("close source pre-scan: %v", err)
+		for _, plan := range plans {
+			if err := plan.Close(); err != nil {
+				log.Warnf("close source pre-scan: %v", err)
+			}
 		}
 	}
+}
+
+// Only simple *.ext globs prove absence. Other selectors can be matched as
+// regexes or against the basename. One eligible branch keeps the whole frame.
+// Excluding a frame from the shared plan lets its VM report the ordinary
+// no-file result immediately instead of waiting for unrelated content scans.
+func hasSourceSearch(frame *sfvm.SFFrame, extensions map[string]struct{}) bool {
+	for _, code := range frame.Codes {
+		if code.OpCode != sfvm.OpFileFilterReg {
+			continue
+		}
+		if sourceSelectorPresent(code.UnaryStr, extensions) {
+			return true
+		}
+	}
+	return false
+}
+
+func sourceSelectorPresent(selector string, extensions map[string]struct{}) bool {
+	ext, ok := strings.CutPrefix(selector, "*.")
+	if !ok || ext == "" || strings.IndexFunc(ext, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')
+	}) >= 0 {
+		return true
+	}
+	if _, exists := extensions["."+ext]; exists {
+		return true
+	}
+	return false
 }

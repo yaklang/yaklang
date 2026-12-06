@@ -1106,12 +1106,12 @@ func TestBasic_Variable_InIf(t *testing.T) {
 			}
 			println(a) // unreachable // phi[2, 3]
 		}
-		println(a) // phi(a)[3,1]
+		println(a) // the other branch returned
 		`, []string{
 			"1",
 			"2",
 			"3",
-			"phi(a)[3,1]",
+			"1",
 		}, t)
 	})
 
