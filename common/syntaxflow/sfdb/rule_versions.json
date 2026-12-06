@@ -1885,9 +1885,9 @@
   },
   {
     "rule_id": "6e64e380-374d-400b-8223-22dd2867e0de",
-    "rule_name": "数据流：检测Python基于百分号格式化的SQL注入漏洞",
-    "hash": "1bff844b341d24a11fe3ecbd547102ecb571867b4b51baa5a9357974eb3409a8",
-    "version": "20261112.0001"
+    "rule_name": "Python SQL ??????????",
+    "hash": "6ca787e3f724d826dba09daf08a69f4efa631ee33562ec3a27afe796a0e4390c",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "de8fe36b-568d-4b52-b223-7694ffe2014f",
@@ -1970,8 +1970,8 @@
   {
     "rule_id": "f1a2b3c4-d5e6-7890-abcd-ef1111111111",
     "rule_name": "用户输入源（Python 库规则）",
-    "hash": "ded9a073746c5f8a7f49d8c1fdfab81050d196dcbc40d59add85f62d5a81cd55",
-    "version": "20261112.0001"
+    "hash": "fddbae0a6bfcda50c386a775dd4833f131cc5fcb013b93be0d0fbdee7a6f0cdb",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "d0e1f2a3-b4c5-6789-3456-012345678901",
@@ -5857,9 +5857,9 @@
   },
   {
     "rule_id": "af8f2ca0-0cf3-418c-8bf6-d59a1c80e767",
-    "rule_name": "结构匹配：Python XSS：f-string 拼 HTML 未转义",
-    "hash": "21ad8437523beea2076bc792e23690962cfa5f32d365105a4feabb48fb74b2d1",
-    "version": "20261109.0002"
+    "rule_name": "Flask 响应包含未转义的请求数据",
+    "hash": "3fb7abd05f14654cb6461ce7e8c73edd82d20bab0bac7ba0e11378e782e1f45a",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "c1a6cf43-e697-443f-b7f2-26ea69b7f16c",
@@ -7660,5 +7660,11 @@
     "rule_name": "SSA 匹配：Scala 压缩包条目 resolve 路径穿越",
     "hash": "143ce0ef93f0d94aaa23d5db806fe97b7758f91ec3b829529d05019eefe9eed8",
     "version": "20261203.0001"
+  },
+  {
+    "rule_id": "source-python-flask-request-fstring-response",
+    "rule_name": "Flask 响应插入未转义的请求数据",
+    "hash": "5d18816618b18d58f1519364dc5b0369fa61441bfcb342bbe2bb86a2a0f0240d",
+    "version": "20261206.0001"
   }
 ]
