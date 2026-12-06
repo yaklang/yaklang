@@ -16,6 +16,7 @@ func refine(structs []*Struct, pointerSize int64) {
 		candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		candidate.Fields = splitOverlaps(candidate.Fields)
 		candidate.Fields = foldArrays(candidate.Fields)
+		candidate.Fields = splitByteRuns(candidate.Fields)
 		candidate.Union = candidate.Union || overlapping(candidate.Fields)
 		for index := range candidate.Fields {
 			field := &candidate.Fields[index]
@@ -247,4 +248,73 @@ func trimArrayBase(fields []Field, pointerSize int64) []Field {
 		return fields
 	}
 	return kept
+}
+
+// splitByteRuns cuts a two-byte load back into two byte fields when the same
+// two-byte-then-one-byte pattern repeats at a three-byte stride. A color table
+// of packed RGB bytes is read that way by some optimizers: the first two bytes
+// of each entry arrive as one 16-bit load, the third as an 8-bit load. The
+// addresses are already right; only the field width is too wide.
+func splitByteRuns(fields []Field) []Field {
+	if len(fields) < 4 {
+		return fields
+	}
+	byOffset := make(map[int64]Field, len(fields))
+	for _, field := range fields {
+		byOffset[field.Offset] = field
+	}
+	var splitOffsets []int64
+	for offset, field := range byOffset {
+		if field.Size != 2 {
+			continue
+		}
+		next, ok := byOffset[offset+2]
+		if !ok || next.Size != 1 {
+			continue
+		}
+		// Require a second identical pair. One pair can be an ordinary
+		// 16-bit field followed by a byte field; a repeated run is a packed
+		// three-byte element.
+		following, ok := byOffset[offset+3]
+		forward := ok && following.Size == 2
+		if forward {
+			trailing, ok := byOffset[offset+5]
+			forward = ok && trailing.Size == 1
+		}
+		previous, ok := byOffset[offset-3]
+		backward := ok && previous.Size == 2
+		if backward {
+			before, ok := byOffset[offset-1]
+			backward = ok && before.Size == 1
+		}
+		if !forward && !backward {
+			continue
+		}
+		splitOffsets = append(splitOffsets, offset)
+	}
+	if len(splitOffsets) == 0 {
+		return fields
+	}
+	split := make(map[int64]bool, len(splitOffsets))
+	for _, offset := range splitOffsets {
+		split[offset] = true
+	}
+	result := make([]Field, 0, len(fields)+len(splitOffsets))
+	for _, field := range fields {
+		if !split[field.Offset] {
+			result = append(result, field)
+			continue
+		}
+		for byteOffset := field.Offset; byteOffset < field.End(); byteOffset++ {
+			chunk := field
+			chunk.Offset = byteOffset
+			chunk.Size = 1
+			chunk.Kind = KindInt
+			chunk.Stride = 0
+			chunk.Count = 0
+			chunk.Hits = 0
+			result = append(result, chunk)
+		}
+	}
+	return mergeFields(result)
 }
