@@ -109,9 +109,16 @@ reify structs --func walk ./a.out
 reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust）
 ```
 
-`--func` 会自动加入直接被调函数中接收帧地址的函数体。这样被调函数通过参数
-写回调用者栈聚合时，字段 0、4 等偏移仍能进入同一程序；只接收堆指针的被调函数
-不会加入，避免无关的堆布局污染结果。
+`--func` 会自动加入两类直接被调函数：
+
+- 接收帧地址的函数体。被调函数通过参数写回调用者栈聚合时，字段 0、4 等偏移
+  仍能进入同一程序。
+- 通过返回值或出参发布指针的函数体。前者看返回寄存器/返回指令是否带指针类型，
+  后者看被调函数是否通过参数保存指针；标量被调函数不加入，避免无关布局污染。
+
+返回值与出参的指针会通过 `(调用点, 返回/出参槽)` 记录回调用者。调用点在转换
+时先遇到被调函数名，后续函数体带后缀；转换结束后只对指针返回、指针出参和
+空返回带参数的调用做一次重连，不需要完整调用图。
 
 ## 测试
 
@@ -147,8 +154,42 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - 只有 `MemOpIndexAddr` 的常量索引能给出两元素数组的 `Count`。
 - 宽字段拆分依赖更窄访问的偏移对齐；完全没有窄访问时保持宽字段。
   例外是重复的“2 字节 + 1 字节”三字节步长序列（打包 RGB），会按字节拆开。
-- 指定 `--func` 时只加入接收帧地址的直接被调函数；只接收堆指针的被调函数
-  不加入，跨过程多层指针仍依赖直接可解析的调用链。
+- 指定 `--func` 时加入接收帧地址、返回指针或通过出参写指针的直接被调函数；
+  跨过程多层指针仍依赖直接可解析的调用链。
+- 绝对地址视图和全字段位于零偏移之后的视图会被丢弃；64 KiB 以上的稀疏视图
+  只有在数组覆盖大部分跨度时保留。没有 DWARF 时，地址相近的全局变量仍可能
+  被拆成多个对象。
+
+## 真实二进制抽样
+
+2026-12-06 对 stripped 系统二进制做了一次抽样。用 debuginfod 取回
+`.gnu_debuglink` 对应的调试文件，再用 `eu-unstrip` 合并出带符号的副本；
+`pahole` 提供 DWARF 结构体布局作为对照。过滤前的输出包含多兆字节的绝对地址
+视图和 100 KiB 级稀疏视图；加入“全字段都从零偏移之后开始则丢弃、64 KiB 以上
+稀疏视图必须由数组覆盖大部分跨度”的门槛后，结果如下：
+
+| 二进制 | 函数 | 恢复布局 | 与 DWARF 形状完全一致 | 语义目标 |
+| --- | --- | ---: | ---: | --- |
+| /bin/ls | main | 5 | 4 | `fileinfo` 208 字节未整体恢复 |
+| /bin/ls | gobble_file.constprop.0 | 6 | 4 | 只恢复 `fileinfo` 的子视图 |
+| /bin/ls | print_dir | 7 | 5 | 少量 `stat`/目录项子视图 |
+| /usr/bin/git | main | 11 | 7 | 小工具结构为主，`commit` 80 字节未恢复 |
+| /usr/bin/git | lookup_commit | 1 | 1 | 32 字节形状与 `alloc_state` 一致，非语义命中 |
+| /usr/bin/git | cmd_cat_file | 13 | 4 | 多个 100–464 字节视图未匹配 |
+| /usr/bin/node | main | 4 | 2 | 无完整调试信息，仅记录输出 |
+
+“完全一致”只比较字段偏移和宽度，不比较语义名；16 字节 `timespec` 这类常见
+形状会带来巧合命中，因此上表不能当成精确率。抽样命令：
+
+```sh
+reify structs --func gobble_file.constprop.0 --json /bin/ls
+reify structs --func lookup_commit --json /usr/bin/git
+reify structs --func main --json /usr/bin/node
+```
+
+`/bin/ls`、`git`、`node` 都是 stripped；`node` 的调试文件 2.2 GiB，本次没有
+完整取回，因此 node 只保留恢复输出，没有 DWARF 对照。原始 JSON 和 `pahole`
+输出在 `/mnt/data/scan-outputs/real-sample-20261206/`。
 
 ## 真实二进制
 
