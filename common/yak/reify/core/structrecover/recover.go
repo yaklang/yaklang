@@ -1035,6 +1035,12 @@ func compatibleLayouts(left, right *Struct) bool {
 	if len(small.Fields) > len(large.Fields) {
 		small, large = large, small
 	}
+	// An array element and the array itself can share a prefix. A tiny view
+	// that reaches a fraction of the larger layout is a different object, not
+	// a partial observation of the same one.
+	if small.Size > 0 && large.Size > 0 && small.Size*4 < large.Size {
+		return false
+	}
 	byOffset := make(map[int64]Field, len(large.Fields))
 	for _, field := range large.Fields {
 		byOffset[field.Offset] = field
