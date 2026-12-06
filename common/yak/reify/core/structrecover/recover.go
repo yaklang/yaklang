@@ -1154,8 +1154,25 @@ func mergeEvidence(into, from *Struct) {
 			into.Size = field.End()
 		}
 	}
+	into.Union = into.Union || from.Union
+	seenUnion := make(map[string]bool, len(into.UnionMembers))
+	for _, member := range into.UnionMembers {
+		seenUnion[memberLayoutKey(member)] = true
+	}
+	for _, member := range from.UnionMembers {
+		key := memberLayoutKey(member)
+		if seenUnion[key] {
+			continue
+		}
+		seenUnion[key] = true
+		into.UnionMembers = append(into.UnionMembers, member)
+	}
 	into.Confidence = confidence(into.Hits, into.Conflicts)
 	into.Score = score(into)
+}
+
+func memberLayoutKey(field Field) string {
+	return fmt.Sprintf("%d:%d:%d", field.Offset, field.Size, field.Kind)
 }
 
 func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef]int64) *Struct {
@@ -1170,6 +1187,7 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 	}
 	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
 	var fields []Field
+	var unionMembers []Field
 	var conflicts int
 	var previousEnd int64
 	var coveredUntil int64
@@ -1200,6 +1218,10 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 		if offset < previousEnd || (entry.minSize > 0 && entry.minSize != entry.size) {
 			conflicts++
 		}
+		if entry.minSize > 0 && entry.minSize != entry.size {
+			narrow := Field{Offset: offset, Size: entry.minSize, Kind: KindInt, Read: entry.read, Write: entry.write, Hits: entry.hits}
+			unionMembers = append(unionMembers, narrow)
+		}
 		field := Field{
 			Offset:     offset,
 			Size:       entry.size,
@@ -1225,7 +1247,9 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 			size = field.End()
 		}
 	}
-	return &Struct{Size: size, Fields: fields, Conflicts: conflicts}
+	candidate := &Struct{Size: size, Fields: fields, Conflicts: conflicts, UnionMembers: unionMembers}
+	candidate.Union = len(unionMembers) > 0
+	return candidate
 }
 
 func arrayStride(evidence *arrayEvidence) int64 {

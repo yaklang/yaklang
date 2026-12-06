@@ -81,7 +81,10 @@ type Struct struct {
 	Score      float64 `json:"score"`
 	Confidence float64 `json:"confidence"`
 	Union      bool    `json:"union,omitempty"`
-	Recursive  bool    `json:"recursive,omitempty"`
+	// UnionMembers keeps the narrower or differently typed accesses that
+	// conflict at one offset. Fields holds the widest span.
+	UnionMembers []Field `json:"union_members,omitempty"`
+	Recursive    bool    `json:"recursive,omitempty"`
 	// Stack reports a frame-relative aggregate instead of a pointed-to object.
 	Stack bool `json:"stack,omitempty"`
 	// Flavor names a recognizable standard-library layout when the language
@@ -123,6 +126,7 @@ func (s *Struct) clone() *Struct {
 	}
 	out := *s
 	out.Fields = append([]Field(nil), s.Fields...)
+	out.UnionMembers = append([]Field(nil), s.UnionMembers...)
 	out.Members = append([]int64(nil), s.Members...)
 	return &out
 }
