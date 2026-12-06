@@ -37,10 +37,14 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 		}
 		l.storeValue(ins.address, pointer, value)
 	case isLoad(name) && register != "":
-		loaded := l.loadValue(ins.address, pointer, bits)
+		width := loadWidth(name)
+		if width == 0 || width > bits {
+			width = bits
+		}
+		loaded := l.loadValue(ins.address, pointer, width)
 		value := loaded
 		// The sign and zero extending loads widen a narrow value.
-		if width := loadWidth(name); width != 0 && width < bits {
+		if width < bits {
 			kind := core.OpZeroExtend
 			if signedLoad(name) {
 				kind = core.OpSignExtend
@@ -154,7 +158,9 @@ func loadWidth(name string) uint16 {
 		return 8
 	case "lh", "lhy", "llh", "sth", "lgh", "llgh", "llch":
 		return 16
-	case "ly", "l", "st", "sty", "lg", "stg":
+	case "ly", "l", "st", "sty":
+		return 32
+	case "lg", "stg":
 		return 0
 	}
 	// A trailing g means a 64-bit access, otherwise the default is a full

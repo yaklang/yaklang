@@ -56,8 +56,21 @@ func splitOverlaps(fields []Field) []Field {
 				if inner == outer || other.Offset <= wide.Offset || other.Offset >= wide.End() {
 					continue
 				}
-				if other.Size >= wide.Size || other.Size <= 0 || wide.Size%other.Size != 0 {
+				if other.Size > wide.Size || other.Size <= 0 || wide.Size%other.Size != 0 {
 					continue
+				}
+				if other.Size == wide.Size {
+					// Two equally wide accesses overlap by a few bytes. Keep
+					// the later one only where the first one ends; the next
+					// pass splits the wide field at that boundary.
+					if other.Offset <= wide.Offset || other.End() <= wide.End() {
+						continue
+					}
+					other.Offset = wide.End()
+					other.Size = other.End() - other.Offset
+					fields[inner] = other
+					changed = true
+					break
 				}
 				if (other.Offset-wide.Offset)%other.Size != 0 {
 					continue
