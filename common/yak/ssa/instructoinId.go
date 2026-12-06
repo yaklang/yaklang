@@ -131,6 +131,9 @@ func GetExs[T any](c *ProgramCache, Cover func(Instruction) (T, bool), ids ...in
 		return nil
 	}
 
+	if c.instructions != nil {
+		c.instructions.preloadReadRows(ids)
+	}
 	ret := make([]T, 0)
 	for _, id := range ids {
 		if id == 0 {

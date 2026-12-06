@@ -30,6 +30,7 @@ type Program struct {
 	enableDatabase bool
 	// come from database will affect search operation
 	comeFromDatabase bool
+	closed           goatomic.Bool
 	//value cache
 	nodeId2ValueCache *valueTTLCache
 	id                *atomic.Int64
@@ -291,10 +292,10 @@ func NewTmpProgram(name string) *Program {
 	return p
 }
 
-// Close releases per-Program query caches and underlying IR store caches.
-func (p *Program) Close() {
-	if p == nil || utils.IsNil(p) {
-		return
+// Close releases query caches and the pinned IR generation after queries finish.
+func (p *Program) Close() error {
+	if p == nil || !p.closed.CompareAndSwap(false, true) {
+		return nil
 	}
 	if p.nodeId2ValueCache != nil {
 		p.nodeId2ValueCache.Purge()
@@ -305,6 +306,7 @@ func (p *Program) Close() {
 	if p.Program != nil && p.Program.Cache != nil {
 		p.Program.Cache.CloseWithoutSave()
 	}
+	return p.Program.Close()
 }
 
 func (p *Program) DBDebug() {

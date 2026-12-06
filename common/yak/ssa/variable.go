@@ -12,6 +12,7 @@ type Variable struct {
 	*ssautil.Versioned[Value]
 	DefRange  *memedit.Range
 	useRanges atomic.Pointer[variableUseRanges]
+	dbOffsets *variableDatabaseOffsets
 
 	// for object.member variable  access
 	object      Value
@@ -128,20 +129,23 @@ func (v *Variable) AddRange(r *memedit.Range, force bool) {
 	isPhi := !utils.IsNil(value) && value.GetOpcode() == SSAOpcodePhi
 
 	if force || isPhi || r.GetText() == v.verboseName {
-		r = v.internRange(r)
-		uses := v.useRanges.Load()
-		if uses == nil {
-			created := &variableUseRanges{}
-			if v.useRanges.CompareAndSwap(nil, created) {
-				uses = created
-			} else {
-				uses = v.useRanges.Load()
-			}
-		}
-		if uses.add(r) {
+		if v.recordUseRange(r) {
 			v.persistOffset(r)
 		}
 	}
+}
+
+func (v *Variable) recordUseRange(r *memedit.Range) bool {
+	uses := v.useRanges.Load()
+	if uses == nil {
+		created := &variableUseRanges{}
+		if v.useRanges.CompareAndSwap(nil, created) {
+			uses = created
+		} else {
+			uses = v.useRanges.Load()
+		}
+	}
+	return uses.add(v.internRange(r))
 }
 
 func (v *Variable) persistAllOffsets() {
@@ -184,6 +188,15 @@ func (v *Variable) NewError(kind ErrorKind, tag ErrorTag, msg string) {
 func (v *Variable) ForEachUseRange(fn func(*memedit.Range)) {
 	if v == nil || fn == nil {
 		return
+	}
+	if offsets := v.dbOffsets; offsets != nil {
+		offsets.mu.Lock()
+		if !offsets.hydrated {
+			offsets.hydrated = v.walkDatabaseOffsets(offsets.db, offsets.id, offsets.program, func(r *memedit.Range) {
+				v.recordUseRange(r)
+			})
+		}
+		offsets.mu.Unlock()
 	}
 	if uses := v.useRanges.Load(); uses != nil {
 		uses.each(fn)

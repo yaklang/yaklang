@@ -684,6 +684,7 @@ func (b *FunctionBuilder) freeValueMap() map[*Variable]int64 {
 
 func (b *FunctionBuilder) BuildFreeValue(name string) *Parameter {
 	defer b.Function.markPersistenceDirty()
+	b.CurrentBlock.restoreScopeIfMissing()
 	scope := b.CurrentBlock.ScopeTable
 	headScope := scope.GetHead()
 	if variable := headScope.ReadVariable(name); variable != nil {
@@ -708,6 +709,7 @@ func (b *FunctionBuilder) BuildFreeValue(name string) *Parameter {
 }
 
 func (b *FunctionBuilder) BuildFreeValueByVariable(variable *Variable) *Parameter {
+	b.CurrentBlock.restoreScopeIfMissing()
 	scope := b.CurrentBlock.ScopeTable
 	headScope := scope.GetHead()
 

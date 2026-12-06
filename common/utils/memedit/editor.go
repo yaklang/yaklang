@@ -42,7 +42,7 @@ type MemEditor struct {
 	sourceCodeMd5    string
 	sourceCodeSha1   string
 	sourceCodeSha256 string
-	irSourceHash     string
+	irSourceHash     atomic.Pointer[string]
 
 	// fileUrl and source
 	fileUrl string
@@ -67,8 +67,8 @@ type MemEditor struct {
 	// urlCache and filePathCache memoize the joined paths. getInstructionFilePath
 	// asks for the file path once per instruction while rules run; rebuilding it
 	// with path.Join and a parts slice cost 5.3 GB of the core scan allocations.
-	// Each entry records the inputs it was built from, so a Set* call or a lazy
-	// folderPath initialization simply misses instead of returning a stale path.
+	// Each entry records the inputs it was built from, so changes made by a
+	// setter miss the cache instead of returning a stale path.
 	urlCache      atomic.Pointer[editorPathCache]
 	filePathCache atomic.Pointer[editorPathCache]
 }
@@ -254,8 +254,7 @@ func (ve *MemEditor) GetLineCount() int {
 func (ve *MemEditor) SetUrl(url string) {
 	ve.ResetSourceCodeHash()
 	ve.fileUrl = url
-	// The folder and file name are derived from the url on first read. Drop a
-	// previous derivation so the new url is what GetUrl and GetFilePath report.
+	// Drop overrides so the path getters use the new URL.
 	ve.folderPath = ""
 	ve.fileName = ""
 	ve.urlCache.Store(nil)
@@ -264,26 +263,14 @@ func (ve *MemEditor) SetUrl(url string) {
 
 // GetUrl 返回文件的完整URL路径，格式为 /programName/folderPath/fileName
 func (ve *MemEditor) GetUrl() string {
-	// 确保 folderPath 和 fileName 已初始化
-	if ve.folderPath == "" && ve.fileUrl != "" {
-		dir, name := path.Split(ve.fileUrl)
-		ve.fileName = name
-		ve.folderPath = ve.normalizeFolderPath(dir)
-	}
-	// 使用内部的 folderPath（不包含 programName），而不是 GetFolderPath()（它返回包含 programName 的路径）
-	// 这样可以避免 programName 在路径中重复
 	program := ve.GetProgramName()
+	folder := ve.GetFolderPath()
 	name := ve.GetFilename()
-	if cached := ve.urlCache.Load(); cached != nil && cached.program == program && cached.folder == ve.folderPath && cached.name == name {
+	if cached := ve.urlCache.Load(); cached != nil && cached.program == program && cached.folder == folder && cached.name == name {
 		return cached.path
 	}
-	parts := []string{"/", program}
-	if ve.folderPath != "" {
-		parts = append(parts, ve.folderPath)
-	}
-	parts = append(parts, name)
-	joined := path.Join(parts...)
-	ve.urlCache.Store(&editorPathCache{program: program, folder: ve.folderPath, name: name, path: joined})
+	joined := path.Join("/", program, folder, name)
+	ve.urlCache.Store(&editorPathCache{program: program, folder: folder, name: name, path: joined})
 	return joined
 }
 
@@ -397,10 +384,8 @@ func (ve *MemEditor) SetFolderPath(folderPath string) {
 // GetFolderPath 返回纯净的文件夹路径（不包含 programName）
 func (ve *MemEditor) GetFolderPath() string {
 	if ve.folderPath == "" && ve.fileUrl != "" {
-		// split from ve.GetUrl
-		dir, name := path.Split(ve.fileUrl)
-		ve.fileName = name
-		ve.folderPath = ve.normalizeFolderPath(dir)
+		dir, _ := path.Split(ve.fileUrl)
+		return ve.normalizeFolderPath(dir)
 	}
 	return ve.folderPath
 }
@@ -413,10 +398,8 @@ func (ve *MemEditor) SetFileName(fileName string) {
 // GetFilename 返回文件名
 func (ve *MemEditor) GetFilename() string {
 	if ve.fileName == "" && ve.fileUrl != "" {
-		// split from ve.GetUrl
-		dir, name := path.Split(ve.fileUrl)
-		ve.folderPath = ve.normalizeFolderPath(dir)
-		ve.fileName = name
+		_, name := path.Split(ve.fileUrl)
+		return name
 	}
 	return ve.fileName
 }
@@ -428,15 +411,11 @@ func (ve *MemEditor) GetIrSourceHash() string {
 	if ve == nil {
 		return ""
 	}
-	if ve.irSourceHash != "" {
-		return ve.irSourceHash
+	if hash := ve.irSourceHash.Load(); hash != nil {
+		return *hash
 	}
 	programName := ve.GetProgramName()
-	// 确保初始化
-	if ve.folderPath == "" && ve.fileUrl != "" {
-		ve.GetFolderPath()
-	}
-	folderPath := ve.folderPath // 使用内部规范化的路径
+	folderPath := ve.GetFolderPath()
 	fileName := ve.GetFilename()
 
 	var sourceBytes []byte
@@ -462,8 +441,9 @@ func (ve *MemEditor) GetIrSourceHash() string {
 	if len(sourceBytes) > 0 {
 		_, _ = h.Write(sourceBytes)
 	}
-	ve.irSourceHash = hex.EncodeToString(h.Sum(nil))
-	return ve.irSourceHash
+	hash := hex.EncodeToString(h.Sum(nil))
+	ve.irSourceHash.CompareAndSwap(nil, &hash)
+	return hash
 }
 
 func (ve *MemEditor) GetLength() int {
@@ -766,7 +746,7 @@ func (ve *MemEditor) ResetSourceCodeHash() {
 	ve.sourceCodeMd5 = ""
 	ve.sourceCodeSha1 = ""
 	ve.sourceCodeSha256 = ""
-	ve.irSourceHash = ""
+	ve.irSourceHash.Store(nil)
 }
 
 // recalculateLineMappings 重新计算行映射

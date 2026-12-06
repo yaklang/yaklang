@@ -199,6 +199,33 @@ func TestCompileUnitWriterFlushCallbackReportsBatchEviction(t *testing.T) {
 	require.NotNil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, bin.GetId()))
 }
 
+func TestCompileUnitWriterPersistsLaterCallers(t *testing.T) {
+	name := uuid.NewString()
+	db := ssadb.GetDB()
+	t.Cleanup(func() { ssadb.DeleteProgram(db, name) })
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(name))
+	require.NoError(t, err)
+	cfg.SetCompileUnitSplit(true)
+	prog := NewProgram(cfg, ProgramCacheDBWrite, Application, filesys.NewVirtualFs(), "", 1)
+	first := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	callee := first.NewFunc("apply")
+	object := first.EmitMakeWithoutType(nil, nil)
+	key := first.EmitConstInst("apply")
+	object.AddMember(key, callee)
+	AddObjectKeyPair(callee, object, key)
+	first.Finish()
+
+	prog.Cache.FlushCompileUnit("declaration")
+	prog.Cache.FlushInstructionSaver()
+	second := prog.GetAndCreateFunctionBuilder("", "consumer")
+	call := second.EmitCall(second.NewCall(callee, nil))
+	second.Finish()
+	require.NoError(t, prog.Cache.SaveToDatabase())
+	loaded := ssadb.GetIrCodeItemById(db, name, callee.GetId())
+	require.NotNil(t, loaded)
+	require.Contains(t, loaded.Users, call.GetId())
+}
+
 func TestFinalFlushAfterFinishEvictsDeferredTail(t *testing.T) {
 	programName := uuid.NewString()
 	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
@@ -887,12 +914,16 @@ func TestMarshalExternLibHasDefsDoesNotReloadRelationInstructions(t *testing.T) 
 }
 
 func TestDisableInstructionSpillKeepsInstructionResidentUntilFunctionFinish(t *testing.T) {
+	// Use a private catalog so concurrent test binaries cannot delay the
+	// asynchronous spill behind writes to the default SQLite database.
+	db, cleanup := isolatedTestDB(t)
+	defer cleanup()
 	programName := uuid.NewString()
 	ttl := 20 * time.Millisecond
 
-	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
 	vf := filesys.NewVirtualFs()
 	prog := newProgramWithTTL(programName, ttl, ProgramCacheDBWrite, vf)
+	defer prog.Cache.CloseWithoutSave()
 	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
 
 	left := builder.EmitUndefined("spill_guard_left")
@@ -905,7 +936,7 @@ func TestDisableInstructionSpillKeepsInstructionResidentUntilFunctionFinish(t *t
 	require.True(t, prog.Cache.IsInstructionSpillDisabled())
 
 	time.Sleep(ttl * 3)
-	require.Nil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID), "instruction should not spill while spill is disabled")
+	require.Nil(t, ssadb.GetIrCodeItemById(db, programName, instID), "instruction should not spill while spill is disabled")
 
 	resident := prog.Cache.GetInstruction(instID)
 	require.NotNil(t, resident, "instruction should stay resident while spill is disabled")
@@ -915,12 +946,12 @@ func TestDisableInstructionSpillKeepsInstructionResidentUntilFunctionFinish(t *t
 	require.False(t, prog.Cache.IsInstructionSpillDisabled())
 
 	time.Sleep(ttl * 3)
-	require.Nil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID), "instruction should still stay resident before function finish")
+	require.Nil(t, ssadb.GetIrCodeItemById(db, programName, instID), "instruction should still stay resident before function finish")
 
 	builder.Finish()
 
 	require.Eventually(t, func() bool {
-		return ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID) != nil
+		return ssadb.GetIrCodeItemById(db, programName, instID) != nil
 	}, 2*time.Second, ttl, "instruction should spill after function finish enables eviction tracking")
 }
 

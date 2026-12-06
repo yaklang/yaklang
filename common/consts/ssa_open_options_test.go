@@ -2,6 +2,7 @@ package consts
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 
 func TestSSADatabaseOpenOptions(t *testing.T) {
 	opt := ssaDatabaseOpenOptions()
-	require.Equal(t, 8, ssaSQLiteMaxOpenConns)
+	require.Equal(t, 4, ssaSQLiteMaxOpenConns)
 	require.Equal(t, "NORMAL", ssaSQLiteSynchronous)
 	require.Equal(t, "immediate", ssaSQLiteTxLock)
 	require.Equal(t, ssaSQLiteMaxOpenConns, opt.sqliteMaxOpenConns)
@@ -19,8 +20,9 @@ func TestSSADatabaseOpenOptions(t *testing.T) {
 	require.Equal(t, ssaSQLiteTxLock, opt.sqliteTxLock)
 	require.Equal(t, 60000, opt.sqliteBusyTimeoutMS)
 	require.Equal(t, int64(64*1024*1024), opt.sqliteJournalSizeLimitBytes)
-	require.Equal(t, int64(256*1024), opt.sqliteCacheKiB, "SSA compile writes need a 256MB page cache, not the 32MB default")
-	require.Equal(t, int64(512*1024*1024), opt.sqliteMmapBytes)
+	require.Equal(t, int64(16*1024), opt.sqliteCacheKiB)
+	require.True(t, opt.sqliteTempInMemory)
+	require.Equal(t, int64(64*1024*1024), opt.sqliteMmapBytes)
 	require.True(t, opt.sqliteWALAutocheckpointSet)
 	require.Equal(t, 100000, opt.sqliteWALAutocheckpoint)
 
@@ -51,9 +53,16 @@ func TestSSADatabaseOpenOptions(t *testing.T) {
 	// journal_size_limit is applied by the driver hook, so it has to hold on
 	// every pooled connection, not just the one db.Exec happened to reach.
 	ctx := context.Background()
+	var connections []*sql.Conn
+	defer func() {
+		for _, conn := range connections {
+			_ = conn.Close()
+		}
+	}()
 	for i := 0; i < opt.sqliteMaxOpenConns; i++ {
 		conn, err := db.DB().Conn(ctx)
 		require.NoError(t, err)
+		connections = append(connections, conn)
 		var limit int64
 		err = conn.QueryRowContext(ctx, "PRAGMA journal_size_limit").Scan(&limit)
 		require.NoError(t, err)
@@ -61,12 +70,17 @@ func TestSSADatabaseOpenOptions(t *testing.T) {
 		var cacheKiB int64
 		err = conn.QueryRowContext(ctx, "PRAGMA cache_size").Scan(&cacheKiB)
 		require.NoError(t, err)
-		require.Equal(t, int64(-256*1024), cacheKiB, "connection %d cache", i)
+		require.Equal(t, -opt.sqliteCacheKiB, cacheKiB, "connection %d cache", i)
+		var tempStore int
+		require.NoError(t, conn.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&tempStore))
+		require.Equal(t, 2, tempStore, "connection %d temp store", i)
 		var checkpoint int
 		err = conn.QueryRowContext(ctx, "PRAGMA wal_autocheckpoint").Scan(&checkpoint)
-		conn.Close()
 		require.NoError(t, err)
-		require.Equal(t, 100000, checkpoint, "connection %d checkpoint", i)
+		var pageSize int
+		require.NoError(t, conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize))
+		require.Equal(t, ssaSQLitePageSize, pageSize)
+		require.Equal(t, checkpointPages(opt.sqliteWALAutocheckpoint, pageSize), checkpoint, "connection %d checkpoint", i)
 	}
 }
 

@@ -375,6 +375,7 @@ type Program struct {
 	offsetMu          sync.RWMutex
 	OffsetMap         map[int]*OffsetItem
 	OffsetSortedSlice []int
+	offsetsUnsorted   bool
 
 	// package Loader
 	Loader      *ssautil.PackageFileLoader
@@ -1334,6 +1335,7 @@ var (
 // ----------- Make
 type Make struct {
 	anValue
+	declarationContainer atomic.Bool
 
 	// when slice
 	low, high, step int64

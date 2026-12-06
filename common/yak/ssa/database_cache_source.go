@@ -425,7 +425,7 @@ func (s *sourceStore) GetEditorByHash(hash string) (*memedit.MemEditor, bool) {
 	}
 	// ssadb owns a bounded source LRU. Do not repopulate this store's
 	// unbounded editor maps when a later unit reloads a persisted source.
-	editor, err := ssadb.GetEditorByHash(hash)
+	editor, err := ssadb.GetEditorByHashInDB(s.db, hash)
 	return editor, err == nil && editor != nil
 }
 

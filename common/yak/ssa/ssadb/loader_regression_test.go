@@ -160,6 +160,39 @@ func TestYieldIrCodes_A2_UsesNativeBatchRead(t *testing.T) {
 
 // --- from loader_a3_test.go ---
 
+func TestYieldIrCodesPreloadsRelationsBeforeDecode(t *testing.T) {
+	db := setupA2LoaderDB(t)
+	require.NoError(t, db.AutoMigrate(&IrOffset{}).Error)
+	program := t.Name()
+	t.Cleanup(func() { deleteCache(program) })
+	var roots, relations []int64
+	var rows []*IrCode
+	for id := int64(1); id <= 16; id++ {
+		base := id*10 + 100
+		roots = append(roots, id)
+		rows = append(rows, &IrCode{ProgramName: program, CodeID: id, Variable: StringSlice{"x"},
+			ObjectMemberPairs: Int64Map{{base, base + 1}}, ObjectMembers: Int64Map{{base + 2, base + 3}},
+			ObjectOwnerPairs: Int64Map{{base + 4, base + 5}}, ObjectParent: base + 6, ObjectKey: base + 7})
+		for i := base; i < base+8; i++ {
+			relations = append(relations, i)
+			rows = append(rows, &IrCode{ProgramName: program, CodeID: i})
+		}
+	}
+	require.NoError(t, db.CreateInBatches(rows, 16).Error)
+	beforeIR, beforeOffsets := NativeIrCodeBatchReads(), NativeOffsetQueries()
+	var got []int64
+	for row := range yieldIrCodes(context.Background(), program, roots) {
+		got = append(got, row.CodeID)
+	}
+	require.Equal(t, roots, got)
+	require.Equal(t, beforeIR+2, NativeIrCodeBatchReads())
+	require.Equal(t, beforeOffsets+1, NativeOffsetQueries())
+	PreloadIrCodesByIdsFast(db, program, relations)
+	require.NoError(t, PreloadOffsetsByValueIDsForRead(db, program, append(relations, roots...)))
+	require.Equal(t, beforeIR+2, NativeIrCodeBatchReads(), "decoding relations must hit the IR cache")
+	require.Equal(t, beforeOffsets+1, NativeOffsetQueries())
+}
+
 // setupA3ConstDB creates a fresh file-backed DB via consts.CreateSSAProjectDatabaseRaw
 // (SQLiteExtend driver, which registers the `regexp` SQL function used by the
 // ConstType REGEXP path in production).

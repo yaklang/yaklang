@@ -121,17 +121,22 @@ func EnsureIndex(db *gorm.DB, spec IndexSpec) error {
 // equivalent non-unique index is replaced only when installing the IR
 // uniqueness invariant. Existing duplicate data fails before index removal.
 func installDMIRIndexes(db *gorm.DB) error {
-	for _, spec := range []struct {
+	type dmIndex struct {
 		name, table, columns string
 		unique               bool
-	}{
+	}
+	specs := []dmIndex{
 		{"ux_ir_codes_program_code", TableIrCodes, "program_name,code_id", true},
 		{"ux_ir_offsets_program_value_file_range", TableIrOffsets, "program_name,value_id,file_hash,start_offset,end_offset,COALESCE(variable_name,'')", true},
 		{"idx_ir_codes_program_opcode", TableIrCodes, "program_name,opcode", false},
 		{irTypeUniqueIndex, TableIrTypes, "program_name,type_id", true},
 		{"idx_ir_indices_program_value", TableIrIndices, "program_name,value_id", false},
 		{"idx_ir_name_pool_program_name_name", TableIrNamePool, "program_name,name", false},
-	} {
+	}
+	for _, spec := range irSearchIndexes() {
+		specs = append(specs, dmIndex{spec.Name, spec.Table, strings.Join(spec.Columns, ","), false})
+	}
+	for _, spec := range specs {
 		if db.Dialect().HasIndex(spec.table, spec.name) {
 			continue
 		}

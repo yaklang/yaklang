@@ -38,25 +38,25 @@ func main() { println(f0() + f1() + f2()) }`)
 
 	// Count total offsets
 	var totalOffsets int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&totalOffsets)
+	ssadb.GetDBInProgram(programName).Table("ir_offsets").Count(&totalOffsets)
 
 	// Count distinct (value_id, file_hash, start_offset, end_offset)
 	var distinctFullRows int64
-	ssadb.GetDB().Raw(
+	ssadb.GetDBInProgram(programName).New().Raw(
 		"SELECT COUNT(*) FROM (SELECT DISTINCT value_id, file_hash, start_offset, end_offset FROM ir_offsets WHERE program_name = ?) as d",
 		programName,
 	).Row().Scan(&distinctFullRows)
 
 	// Count value_ids with >1 offset
 	var multiValueIDs int64
-	ssadb.GetDB().Raw(
+	ssadb.GetDBInProgram(programName).New().Raw(
 		"SELECT COUNT(*) FROM (SELECT value_id FROM ir_offsets WHERE program_name = ? GROUP BY value_id HAVING COUNT(*) > 1) as m",
 		programName,
 	).Row().Scan(&multiValueIDs)
 
 	// Count truly identical rows (same value_id+file_hash+start+end)
 	var identicalRows int64
-	ssadb.GetDB().Raw(
+	ssadb.GetDBInProgram(programName).New().Raw(
 		"SELECT COALESCE(SUM(c - 1), 0) FROM (SELECT value_id, file_hash, start_offset, end_offset, COUNT(*) as c FROM ir_offsets WHERE program_name = ? GROUP BY value_id, file_hash, start_offset, end_offset HAVING c > 1) as dup",
 		programName,
 	).Row().Scan(&identicalRows)
@@ -72,7 +72,7 @@ func main() { println(f0() + f1() + f2()) }`)
 		EndOffset   int64
 	}
 	var rows []offsetRow
-	dbRows, err := ssadb.GetDB().Raw(
+	dbRows, err := ssadb.GetDBInProgram(programName).New().Raw(
 		`SELECT value_id, file_hash, start_offset, end_offset FROM ir_offsets
 		WHERE program_name = ? AND value_id IN (
 			SELECT value_id FROM ir_offsets WHERE program_name = ? GROUP BY value_id HAVING COUNT(*) > 1 LIMIT 3
@@ -208,7 +208,7 @@ func TestOffsetFix_RestoreAssignPersistsNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	var countAfterCompile int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterCompile)
+	ssadb.GetDBInProgram(programName).Table("ir_offsets").Count(&countAfterCompile)
 	require.Greater(t, countAfterCompile, int64(0))
 
 	// Reload + query 3 times — must NOT increase offset rows
@@ -220,7 +220,7 @@ func TestOffsetFix_RestoreAssignPersistsNothing(t *testing.T) {
 	}
 
 	var countAfterReload int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterReload)
+	ssadb.GetDBInProgram(programName).Table("ir_offsets").Count(&countAfterReload)
 
 	require.Equal(t, countAfterCompile, countAfterReload,
 		"ir_offsets must not increase after 3 reload+query cycles — "+
@@ -263,7 +263,7 @@ func TestOffsetFix_AssignErrorStillClearsFlag(t *testing.T) {
 	require.NoError(t, err)
 
 	var offsetCount int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName2).Count(&offsetCount)
+	ssadb.GetDBInProgram(programName2).Table("ir_offsets").Count(&offsetCount)
 	require.Greater(t, offsetCount, int64(0),
 		"second compile after restore must produce offsets — flag must not leak")
 }
@@ -381,9 +381,9 @@ func TestOffsetFix_LinearGrowthNotQuadratic(t *testing.T) {
 		require.NoError(t, err)
 
 		var totalOffsets int64
-		ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&totalOffsets)
+		ssadb.GetDBInProgram(programName).Table("ir_offsets").Count(&totalOffsets)
 		var totalCodes int64
-		ssadb.GetDB().Table("ir_codes").Where("program_name = ?", programName).Count(&totalCodes)
+		ssadb.GetDBInProgram(programName).Table("ir_codes").Count(&totalCodes)
 
 		ratio := float64(totalOffsets) / float64(totalCodes)
 		results = append(results, result{fileCount + 2, totalCodes, totalOffsets, ratio})
@@ -426,7 +426,7 @@ func TestOffsetFix_RestoreDoesNotIncreaseDBRows(t *testing.T) {
 	require.NoError(t, err)
 
 	var countAfterCompile int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterCompile)
+	ssadb.GetDBInProgram(programName).Table("ir_offsets").Count(&countAfterCompile)
 
 	for i := 0; i < 3; i++ {
 		prog, err := ssaapi.FromDatabase(programName)
@@ -436,7 +436,7 @@ func TestOffsetFix_RestoreDoesNotIncreaseDBRows(t *testing.T) {
 	}
 
 	var countAfterReload int64
-	ssadb.GetDB().Table("ir_offsets").Where("program_name = ?", programName).Count(&countAfterReload)
+	ssadb.GetDBInProgram(programName).Table("ir_offsets").Count(&countAfterReload)
 
 	require.Equal(t, countAfterCompile, countAfterReload,
 		"ir_offsets must not increase after 3 reload+query cycles")

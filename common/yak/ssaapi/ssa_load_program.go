@@ -41,24 +41,26 @@ func FromDatabase(programName string) (p *Program, err error) {
 			prog.Program.Cache.IsClosed()
 		staleIR := false
 		var irProg *ssadb.IrProgram
-		if !closedWrite {
+		if !closedWrite && !prog.closed.Load() {
 			loaded, getErr := ssadb.GetProgram(programName, ssadb.Application)
 			if getErr == nil && loaded != nil {
 				irProg = loaded
-				// Long-lived processes (CI yak grpc, yaklang engine) cache
-				// FromDatabase results for 10m. Recompile in another process
-				// deletes IR rows and writes a new ir_programs.updated_at;
-				// returning the cached Program would scan deleted instruction
-				// IDs and produce 0 matches.
-				if prog.irProgram != nil && !loaded.UpdatedAt.Equal(prog.irProgram.UpdatedAt) {
+				known := prog.irProgram
+				if known == nil && prog.Program != nil && loaded.IrDBPath != "" {
+					known = prog.Program.GetIrProgram()
+				}
+				// A cached program can remain live after its generation has
+				// been replaced. New callers need the current catalog row.
+				if known != nil && (loaded.IrDBPath != known.IrDBPath ||
+					!loaded.UpdatedAt.Equal(known.UpdatedAt)) {
 					staleIR = true
 				}
 			}
 		}
-		if closedWrite || staleIR {
+		if closedWrite || staleIR || prog.closed.Load() {
 			ProgramCache.Remove(programName)
 		} else {
-			if irProg != nil {
+			if irProg != nil && !prog.comeFromDatabase {
 				prog.irProgram = irProg
 				attachOverlayIfNeeded(prog, irProg, make(map[string]bool))
 			}
@@ -86,6 +88,7 @@ func fromDatabase(name string) (*Program, error) {
 //     在内存中聚合为 ProgramOverLay；
 //   - 行是差量层但配方缺失/损坏：加载其 base，重建两层视图兜底；
 //   - 其他（普通全量编译、增量基座层）：返回 nil，无需视图。
+//
 // 这是视图组装的唯一决策点：查询路径（attachOverlayIfNeeded）与编译路径
 // （loadBaseOverlayForDiffCompile）共用本函数，只是失败策略不同。
 func buildOverlayForRow(prog *Program, irProg *ssadb.IrProgram, visited map[string]bool) (*ProgramOverLay, error) {
@@ -146,17 +149,13 @@ func fromDatabaseWithVisited(name string, visited map[string]bool) (*Program, er
 
 	visited[name] = true
 
-	irProg, err := ssadb.GetProgram(name, ssadb.Application)
-	if err != nil {
-		return nil, err
-	}
-
 	prog, err := ssa.GetProgram(name, ssa.Application)
 	if err != nil {
 		return nil, err
 	}
 
 	ret := NewProgram(prog, nil)
+	irProg := prog.GetIrProgram()
 	ret.comeFromDatabase = true
 	ret.enableDatabase = true
 	ret.irProgram = irProg

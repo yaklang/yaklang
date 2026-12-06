@@ -127,7 +127,7 @@ func instruction2IrCode(inst Instruction, ir *ssadb.IrCode) {
 	if ret := inst.GetRange(); ret != nil {
 		codeRange = ret
 	} else if inner := inst.getAnInstruction(); inner != nil {
-		if block := inner.block; block != nil && block.GetRange() != nil {
+		if block := inner.block.Load(); block != nil && block.GetRange() != nil {
 			codeRange = block.GetRange()
 			log.Debugf("Fallback, the %v is not set range, use its resident basic_block instance' ", inst.GetName())
 		}
@@ -135,7 +135,7 @@ func instruction2IrCode(inst Instruction, ir *ssadb.IrCode) {
 
 	if codeRange == nil {
 		if inner := inst.getAnInstruction(); inner != nil {
-			if fun := inner.fun; fun != nil && fun.GetRange() != nil {
+			if fun := inner.GetCachedFunc(); fun != nil && fun.GetRange() != nil {
 				// Do not write the instruction here. Two save workers marshal the
 				// same value, and SetRange races with the other worker's GetRange.
 				log.Debugf("Fallback, the %v is not set range, use its resident function instance' ", inst.GetName())
@@ -210,7 +210,7 @@ func getIRCodeRange(prog *Program, ir *ssadb.IrCode) (*memedit.MemEditor, *memed
 	}
 	if editor == nil {
 		var err error
-		editor, _, _, err = ir.GetStartAndEndPositions()
+		editor, _, _, err = ir.GetStartAndEndPositionsInDB(prog.databaseDB())
 		if err != nil {
 			if errors.Is(err, ssadb.ErrSourceRangeAbsent) {
 				return nil, nil, nil
@@ -323,8 +323,10 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 		return true
 	})
 
+	anValue.relationsMu.Lock()
 	ir.Point = anValue.reference
 	ir.Pointer = anValue.pointer
+	anValue.relationsMu.Unlock()
 
 	if inst.GetOpcode() == SSAOpcodeConstInst {
 		if constInst, ok := ToConstInst(inst); ok {
@@ -418,16 +420,6 @@ func relationInstructionIDs(ir *ssadb.IrCode) []int64 {
 	return ids
 }
 
-func preloadRelationInstructionIDs(cache *ProgramCache, ir *ssadb.IrCode) {
-	if cache == nil || ir == nil {
-		return
-	}
-	ids := relationInstructionIDs(ir)
-	if len(ids) > 0 {
-		cache.PreloadInstructionsByIDsFast(ids)
-	}
-}
-
 func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir *ssadb.IrCode) {
 	value, ok := ToValue(inst)
 	if !ok {
@@ -461,17 +453,27 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	} else if ir.ObjectParent > 0 && ir.ObjectKey > 0 {
 		anValue.appendOwnerPairIDs(ir.ObjectParent, ir.ObjectKey)
 	}
-	preloadRelationInstructionIDs(cache, ir)
+	readOnly := cache != nil && cache.program != nil && cache.program.DatabaseKind == ProgramCacheDBRead
 
 	// variable
+	progName := ""
+	if cache != nil && cache.program != nil {
+		progName = applicationProgramName(cache.program)
+	}
 	for _, name := range ir.Variable {
-		progName := ""
-		if cache != nil && cache.program != nil {
-			progName = applicationProgramName(cache.program)
-		}
-		variable := GetVariableFromDB(ir.GetIdInt64(), name, progName)
-		if variable == nil {
-			continue
+		var variable *Variable
+		if readOnly {
+			// Dataflow needs the binding, while only source-range queries need
+			// the use locations. Defer the offsets until a caller asks for them.
+			variable = NewVariable(0, name, false, nil).(*Variable)
+			variable.skipPersistOffsets = true
+			variable.dbOffsets = &variableDatabaseOffsets{db: cache.db, id: ir.CodeID, program: progName}
+		} else {
+			if cache != nil && cache.db != nil {
+				variable = getVariableFromDBIn(cache.db, ir.GetIdInt64(), name, progName)
+			} else {
+				variable = GetVariableFromDB(ir.GetIdInt64(), name, progName)
+			}
 		}
 		// skipPersistOffsets is true during Assign (suppresses persistAllOffsets
 		// re-persistence). RestoreVariableFinish clears it AFTER Assign so
