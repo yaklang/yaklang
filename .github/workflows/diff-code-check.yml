@@ -285,20 +285,46 @@ jobs:
             exit 1
           fi
 
-          ALL_GO_COUNT=$(unzip -Z1 ./fs.zip | awk '/\.go$/ { count++ } END { print count + 0 }')
-          # code-scan drops *_test.go. A test-only diff still matches /\.go$/,
-          # then the scanner exits with "not found can compiled file".
-          GO_FILE_COUNT=$(unzip -Z1 ./fs.zip | awk '/\.go$/ && !/_test\.go$/ { count++ } END { print count + 0 }')
-          echo "Go files in diff: $ALL_GO_COUNT (compilable, excluding *_test.go: $GO_FILE_COUNT)"
+          # The scanner excludes tests and ANTLR state machines. Inspect the
+          # snapshot headers before deciding whether there is any Go code to scan.
+          GO_FILE_COUNTS=$(python3 - <<'PYGO'
+          import os
+          import re
+          from zipfile import ZipFile
+
+          antlr_header = re.compile(rb"^// Code generated .* by ANTLR .* DO NOT EDIT\.")
+          antlr_files = []
+          go_file_count = 0
+          with ZipFile("fs.zip") as archive:
+              go_files = [entry for entry in archive.infolist() if entry.filename.endswith(".go")]
+              for entry in go_files:
+                  with archive.open(entry) as source:
+                      generated = antlr_header.match(source.readline()) is not None
+                  if generated:
+                      antlr_files.append(entry.filename)
+                  elif not entry.filename.endswith("_test.go"):
+                      go_file_count += 1
+
+          patterns = [pattern for path in sorted(antlr_files) for pattern in (path, f"**/{path}")]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("antlr_gen=" + ",".join(patterns), file=output)
+          print(len(go_files), go_file_count, len(antlr_files))
+          PYGO
+          )
+          read -r ALL_GO_COUNT GO_FILE_COUNT ANTLR_GO_COUNT <<< "$GO_FILE_COUNTS"
+          echo "Go files in diff: $ALL_GO_COUNT (excluding *_test.go and ANTLR-generated files: $GO_FILE_COUNT)"
           if [ "$GO_FILE_COUNT" -eq 0 ]; then
             echo "should_skip=true" >> "$GITHUB_OUTPUT"
             echo "::endgroup::"
             if [ "$ALL_GO_COUNT" -eq 0 ]; then
               echo "skip_reason=no_go_files" >> "$GITHUB_OUTPUT"
               echo "::notice::No .go files found in diff; skipping compilation and security scan"
-            else
+            elif [ "$ANTLR_GO_COUNT" -eq 0 ]; then
               echo "skip_reason=only_test_go_files" >> "$GITHUB_OUTPUT"
               echo "::notice::Diff only changes *_test.go files; skipping compilation and security scan"
+            else
+              echo "skip_reason=only_generated_or_test_go_files" >> "$GITHUB_OUTPUT"
+              echo "::notice::Diff only changes ANTLR-generated Go files or *_test.go files; skipping compilation and security scan"
             fi
             exit 0
           fi
@@ -329,6 +355,8 @@ jobs:
         timeout-minutes: 60
         if: steps.validate.outputs.should_skip != 'true' && steps.generate_prog.outputs.should_skip != 'true' && steps.install_yak.outputs.downloaded != 'false'
         id: scan
+        env:
+          ANTLR_GEN: ${{ steps.generate_prog.outputs.antlr_gen }}
         run: |
           # Leave capacity for the runner agent and log transport. GOMEMLIMIT
           # is a Go GC soft budget, not a hard RSS limit or a scan-size limit.
@@ -377,31 +405,9 @@ jobs:
           # Stream performance output instead of retaining it in a shell
           # variable. Preserve both scanner and log-writer failures.
           EXCLUDE_FILES="**/vendor/**,vendor/**,**/third_party/**,**/*_generated.go,**/classes/**,**/target/**,**include/**,**caches/**,**cache/**,**tmp/**,**alipay/**,**includes/**,**temp/**,**zh_cn/**,**zh_en/**,**plugins/**,**PHPExcel/**,**/tests/**,**/test/**,*.pb.go,*_test.go,**vulinbox/**"
-          # Exclude ANTLR-generated parser/lexer Go files (analogous to *_generated.go / *.pb.go)
-          # so multi-megabyte generated state machines do not OOM the runner in --memory mode.
-          if [ -d fs-artifact ]; then
-            ANTLR_GEN=$(python3 - <<'PYANTLR'
-          from pathlib import Path
-          import re
-          root = Path("fs-artifact")
-          pats = []
-          for p in sorted(root.rglob("*.go")):
-              try:
-                  with p.open("r", encoding="utf-8", errors="ignore") as f:
-                      first = f.readline()
-              except OSError:
-                  continue
-              if re.match(r"^// Code generated .* by ANTLR .* DO NOT EDIT\.", first):
-                  rel = p.relative_to(root).as_posix()
-                  pats.append(rel)
-                  pats.append(f"**/{rel}")
-          print(",".join(pats))
-          PYANTLR
-            )
-            if [ -n "$ANTLR_GEN" ]; then
-              echo "Excluding ANTLR-generated files: $ANTLR_GEN"
-              EXCLUDE_FILES="${EXCLUDE_FILES},${ANTLR_GEN}"
-            fi
+          if [ -n "$ANTLR_GEN" ]; then
+            echo "Excluding ANTLR-generated files: $ANTLR_GEN"
+            EXCLUDE_FILES="${EXCLUDE_FILES},${ANTLR_GEN}"
           fi
           # Build an immutable task-local rule snapshot from the checkout's complete
           # Go builtin rules (including golang/lib/* for <include(...)>), ALL general
@@ -610,10 +616,9 @@ jobs:
       # "Code scanning results" check plus annotations on the changed lines,
       # without needing to post a comment with a token.
       #
-      # The scan itself already writes results.sarif. A diff with no compilable
-      # Go files (none at all, or only *_test.go) never runs it, so an empty run
-      # is written here, carrying just the tool identity. The category is left to
-      # the uploader, which derives it from the `category` input below, so both
+      # The scan itself writes results.sarif. For a diff with no scannable Go
+      # files, write an empty run here carrying just the tool identity.
+      # The uploader derives the category from the `category` input below, so both
       # paths report the same (tool, category) pair and update one alert set.
 
       - name: Write empty SARIF when the diff has nothing to scan

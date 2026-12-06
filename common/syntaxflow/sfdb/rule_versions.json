@@ -3686,8 +3686,8 @@
   {
     "rule_id": "5ef325e1-a59a-4a38-9f82-53007a08a01a",
     "rule_name": "不安全反序列化入口（C#/.NET 库规则）",
-    "hash": "b361f9f6938540740c468c98c31673ad2b27fee21f7fb9c25610e6f34239cf5c",
-    "version": "20261112.0001"
+    "hash": "e95b97bac6f07bb2fd6286e712393f6d532191ac7d31a78f5a291697dc5d76b9",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "71d32214-1bff-45ca-a1ec-d9ed351a840c",
@@ -3698,8 +3698,8 @@
   {
     "rule_id": "73476cde-ff2e-4ba6-affe-249ab2a17977",
     "rule_name": "数据流：检测 C#/.NET BinaryFormatter 不安全反序列化",
-    "hash": "2ab6f6869d8d0e2fa6241cd87ed1a16ea03658eccc5d28050ad11e43fa585e78",
-    "version": "20261112.0001"
+    "hash": "71c8d3c209a7667089440f6626b33308c47e0bc9444bf423f935e3ae73265857",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "73e93408-6f0b-4243-9fee-8a9a22fa34d8",
@@ -3746,8 +3746,8 @@
   {
     "rule_id": "acd5bdca-2638-4666-8ba6-26de044069e2",
     "rule_name": "数据流：检测 C#/.NET HttpClient/WebRequest SSRF",
-    "hash": "7b14432ec02f1da918f5db1fde03cd98988da74a71ab28e5cf68d8e3fedcc213",
-    "version": "20261206.0001"
+    "hash": "e496f4d7db1cf91aa3e22028f17db910b318a7078ed61a93e4fbe44fd97532b5",
+    "version": "20261206.0002"
   },
   {
     "rule_id": "aee62728-fdcb-43c3-ba6d-7905b5d077a2",
@@ -3818,8 +3818,8 @@
   {
     "rule_id": "source-csharp-httpclient-getasync",
     "rule_name": "源码匹配：检测 C# HttpClient.GetAsync",
-    "hash": "3ed39886d0d8ed00636b1a877316d27d031b5d71559375fa4c0ac34f49ff6642",
-    "version": "20261206.0001"
+    "hash": "b35c3a2a640cd3058a8b1de437e0bfa712f095e73f6085ff863e6ae49016cd95",
+    "version": "20261206.0002"
   },
   {
     "rule_id": "source-csharp-md5-create",
@@ -5312,8 +5312,8 @@
   {
     "rule_id": "source-csharp-crlf-injection",
     "rule_name": "源码匹配：检测 C# CRLF 响应头注入",
-    "hash": "c7619f755f1c16c331c10b6453bdbfec20cb47b75f4b1c3e5b91bc136ab72b9a",
-    "version": "20261109.0001"
+    "hash": "ab9a4694b9f833105693156c8db4fe462ffefac64a10d52451f37a1312234058",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "source-csharp-hardcoded-password",

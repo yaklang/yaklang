@@ -51,6 +51,11 @@ using System.Threading.Tasks;
 interface IOrderRepository { Task<Order> GetAsync(int id); }
 interface IRequestProvider { Task<T> GetAsync<T>(string uri); }
 class S {
+    void A(HttpClient c) {}
+    void B(Cache c, string key) {
+        c.GetAsync(key);
+    }
+
     void Ok(HttpClient c, IOrderRepository _orderRepository, IRequestProvider _requestProvider, Cache cache, int orderId, string uri, string key) {
         _orderRepository.GetAsync(orderId);
         _requestProvider.GetAsync<CatalogRoot>(uri);
@@ -61,14 +66,14 @@ class S {
 NEG
 )
 
-// Bind the receiver identifier to a declaration or constructor assignment.
-${*.cs}.pattern_regex(/\b(?:I?HttpClient|HttpMessageInvoker)\??\s+(@?[A-Za-z_]\w*)\s*[,);={][\s\S]*?(?<![\w@.])(?:this\s*\.\s*)?\1\s*\??\.\s*\KGetAsync\s*\(/) as $candidate
-${*.cs}.pattern_regex(/\bvar\s+(@?[A-Za-z_]\w*)\s*=\s*new\s+(?:System\s*\.\s*Net\s*\.\s*Http\s*\.\s*)?HttpClient\s*\([\s\S]*?(?<![\w@.])\1\s*\??\.\s*\KGetAsync\s*\(/) as $candidate
+// Bind the receiver to a nearby declaration without passing a closing brace.
+${*.cs}.pattern_regex(/\b(?:I?HttpClient|HttpMessageInvoker)\??\s+(@?[A-Za-z_]\w*)\s*[,);={][^}]{0,400}?(?<![\w@.])(?:this\s*\.\s*)?\1\s*\??\.\s*\KGetAsync\s*\(/) as $candidate
+${*.cs}.pattern_regex(/\bvar\s+(@?[A-Za-z_]\w*)\s*=\s*new\s+(?:System\s*\.\s*Net\s*\.\s*Http\s*\.\s*)?HttpClient\s*\([^}]{0,400}?(?<![\w@.])\1\s*\??\.\s*\KGetAsync\s*\(/) as $candidate
 // Look back from each nearby call so repeated uses can share one declaration match.
-${*.cs}.pattern_regex(/(?<![\w@.])(?=(?:this\s*\.\s*)?@?[A-Za-z_]\w*\s*\??\.\s*GetAsync\s*\()(*naplb:\b(?:I?HttpClient|HttpMessageInvoker)\??\s{1,8}(@?[A-Za-z_]\w{0,47})\s{0,8}[,);={][\s\S]{0,160})(?:this\s*\.\s*)?\1\s*\??\.\s*\KGetAsync\s*\(/) as $candidate
+${*.cs}.pattern_regex(/(?<![\w@.])(?=(?:this\s*\.\s*)?@?[A-Za-z_]\w*\s*\??\.\s*GetAsync\s*\()(*naplb:\b(?:I?HttpClient|HttpMessageInvoker)\??\s{1,8}(@?[A-Za-z_]\w{0,47})\s{0,8}[,);={][^}]{0,160})(?:this\s*\.\s*)?\1\s*\??\.\s*\KGetAsync\s*\(/) as $candidate
 // Only the call is a finding. The regex engine also returns captured identifiers.
 $candidate?{have: /^GetAsync\s*\($/} as $hit
-${*.cs}.pattern_regex(/\bnew\s+(?:System\s*\.\s*Net\s*\.\s*Http\s*\.\s*)?HttpClient\s*\([^;]*?\)\s*\??\.\s*GetAsync\s*\(/) as $hit
+${*.cs}.pattern_regex(/\bnew\s+(?:System\s*\.\s*Net\s*\.\s*Http\s*\.\s*)?HttpClient\s*\([^;}]{0,400}?\)\s*\??\.\s*GetAsync\s*\(/) as $hit
 ${*.cs}.pattern_regex(/(?<![\w@])@?(?i:_?httpClient|[A-Za-z_]\w*_httpClient)\s*\??\.\s*\KGetAsync\s*\(/) as $hit
 alert $hit for {
 	level: "middle",
