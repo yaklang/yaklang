@@ -1464,15 +1464,23 @@ func (c *converter) foldBinOp(op ssa.BinaryOpcode, left, right ssa.Value) (ssa.V
 
 // constInteger reads the integer payload of one constant.
 func constInteger(constant *ssa.ConstInst) (int64, bool) {
-	switch value := constant.GetRawValue().(type) {
+	var value int64
+	switch raw := constant.GetRawValue().(type) {
 	case int64:
-		return value, true
+		value = raw
 	case int:
-		return int64(value), true
+		value = int64(raw)
 	case uint64:
-		return int64(value), true
+		value = int64(raw)
+	case uint32:
+		value = int64(raw)
+	default:
+		return 0, false
 	}
-	return 0, false
+	if typ := constant.GetType(); typ != nil && strings.HasSuffix(typ.String(), "32") {
+		value = int64(int32(value))
+	}
+	return value, true
 }
 
 // compareCondition turns one architecture condition code into a comparison of the
@@ -1854,7 +1862,11 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	c.recordAddressPlace(instruction.Operands[0])
 	// A cdecl argument lives at a positive frame offset. Reading it is reading
 	// the parameter, not the caller's stack memory.
-	if index, ok := c.stackArgumentIndex(instruction.Operands[0]); ok {
+	width := int64(0)
+	if len(instruction.Results) > 0 {
+		width = int64((instruction.Results[0].Type.Bits + 7) / 8)
+	}
+	if index, ok := c.stackArgumentIndex(instruction.Operands[0], width); ok {
 		parameter := c.stackArgumentParam(index)
 		c.setResult(instruction, parameter)
 		c.recordLoad(instruction, parameter)
@@ -1925,23 +1937,22 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 }
 
 // stackArgumentIndex reports the cdecl argument slot a frame-relative address
-// names. The return address occupies offset 0, so arguments start at one
-// pointer width.
-func (c *converter) stackArgumentIndex(address core.Operand) (int64, bool) {
-	if !c.facts.Registers.StackArguments || c.frameParam == nil || c.pointer < 4 {
-		// 16-bit cdecl has no fixed argument width, so a positive offset does
-		// not name an argument slot.
+// names. The return address occupies c.pointer bytes, then arguments follow in
+// slots as wide as the load. The width matters on 16-bit x86, where cdecl slots
+// are word sized, and on .code16gcc code, where 32-bit loads use dword slots.
+func (c *converter) stackArgumentIndex(address core.Operand, width int64) (int64, bool) {
+	if !c.facts.Registers.StackArguments || c.frameParam == nil || c.pointer <= 0 || width <= 0 {
 		return 0, false
 	}
 	value := c.operandValue(address)
 	offset, ok := c.frameOffsetValue(value, 0)
-	if !ok || offset < c.pointer || c.pointer <= 0 {
+	if !ok || offset < c.pointer {
 		return 0, false
 	}
-	if (offset-c.pointer)%c.pointer != 0 {
+	if (offset-c.pointer)%width != 0 {
 		return 0, false
 	}
-	return (offset - c.pointer) / c.pointer, true
+	return (offset - c.pointer) / width, true
 }
 
 // frameOffsetValue resolves an SSA value to a byte offset from the entry stack
@@ -1994,9 +2005,20 @@ func constIntegerValue(value ssa.Value) (int64, bool) {
 // caller of a later stack argument still names the earlier ones, so the
 // parameters are sorted by slot before the function is finished.
 func (c *converter) stackArgumentParam(index int64) ssa.Value {
+	// Every earlier slot is still passed by the caller, so fill the gap. A
+	// callee that reads only arg2 must not turn the first stack value into p0.
+	for slot := int64(0); slot < index; slot++ {
+		if _, ok := c.stackArgParams[slot]; !ok {
+			c.newStackArgParam(slot)
+		}
+	}
 	if parameter, ok := c.stackArgParams[index]; ok {
 		return parameter
 	}
+	return c.newStackArgParam(index)
+}
+
+func (c *converter) newStackArgParam(index int64) ssa.Value {
 	current := c.builder.CurrentBlock
 	c.builder.CurrentBlock = c.entry
 	parameter := ssa.NewParam(fmt.Sprintf("arg%d", index), false, c.builder)
