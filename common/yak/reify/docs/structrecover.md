@@ -107,6 +107,10 @@ reify structs --func walk ./a.out
 reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust）
 ```
 
+`--func` 会自动加入直接被调函数中接收帧地址的函数体。这样被调函数通过参数
+写回调用者栈聚合时，字段 0、4 等偏移仍能进入同一程序；只接收堆指针的被调函数
+不会加入，避免无关的堆布局污染结果。
+
 ## 测试
 
 `core/structrecover/testdata/*.json` 每个用例包含：
@@ -137,6 +141,9 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - 数组要求至少三次等步长访问，或一次带长度参数的库调用加末字节访问。
   两元素数组会被当作两个标量字段。
 - 宽字段拆分依赖更窄访问的偏移对齐；完全没有窄访问时保持宽字段。
+  例外是重复的“2 字节 + 1 字节”三字节步长序列（打包 RGB），会按字节拆开。
+- 指定 `--func` 时只加入接收帧地址的直接被调函数；只接收堆指针的被调函数
+  不加入，跨过程多层指针仍依赖直接可解析的调用链。
 
 ## 真实二进制
 
@@ -150,10 +157,12 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
   -fsyntax-only`。
 - PHP 8.7 CLI：`php_array_merge` 的 48 字节布局 7 个偏移全部命中
   `_zend_array`；`_Bucket` 元素裁剪为 32 字节，0/8/16/24 字段命中。
+  `_zend_string` 仍会在 8/17 等偏移留下不完整视图，未作为通过条件。
   设置 `REIFY_PHP_BINARY` 可重复运行 `TestPHPStructRecovery`。
 - muxterm release：`ClientTheme` 恢复 81 字节，真实 88 字节；`colors[16]`
-  的 24–71 字节位置正确。设置 `REIFY_MUXTERM_BINARY` 可重复运行
-  `TestMuxtermThemeRecovery`。
+  的 24–71 字节位置正确；16 个三字节 RGB 元素的 48 个字节现在逐个按 1 字节
+  字段恢复，不再把前两个字节合成 `uint16_t`。设置 `REIFY_MUXTERM_BINARY`
+  可重复运行 `TestMuxtermThemeRecovery`。
 - 交叉编译的 amd64、arm64、armv7、riscv64、mips、ppc64、s390x、loong64
   栈聚合由 `TestCrossArchStackLayouts` 检查。
 

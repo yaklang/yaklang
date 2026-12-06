@@ -28,7 +28,7 @@ func (e *commandEnv) structs(c *cli.Context) error {
 		reify.WithProgramName("structs"),
 	}
 	if function := c.String("func"); function != "" {
-		options = append(options, reify.WithFunction(function))
+		options = append(options, reify.WithFunction(function), reify.WithCallees(true))
 	}
 	result, err := reify.Lift(e.ctx, path, options...)
 	if err != nil {
