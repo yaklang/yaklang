@@ -14,6 +14,11 @@ const (
 	MAXTYPELEVEL = 15
 )
 
+// ExternWithReadOnlyArguments marks a host function that does not mutate its arguments.
+type ExternWithReadOnlyArguments struct {
+	Function any
+}
+
 func (b *FunctionBuilder) WithExternSideEffect(es map[string][]uint) {
 	m := make(map[string]func(b *FunctionBuilder, id string, v any) (value Value))
 
@@ -343,6 +348,9 @@ func (prog *Program) TryBuildExternValue(b *FunctionBuilder, id string) Value {
 }
 
 func (prog *Program) BuildValueFromAny(b *FunctionBuilder, id string, v any) (value Value) {
+	if readOnly, ok := v.(ExternWithReadOnlyArguments); ok {
+		v = readOnly.Function
+	}
 	itype := reflect.TypeOf(v)
 	if itype == nil {
 		return nil

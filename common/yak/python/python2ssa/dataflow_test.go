@@ -68,6 +68,7 @@ func TestPythonUnmodeledMutationsInvalidateListFacts(t *testing.T) {
 		{"sort", "xs.sort()"},
 		{"slice setitem", "xs.__setitem__(slice(None), [src])"},
 		{"unknown call with alias", "mutate(alias)"},
+		{"custom println extern", "println(alias)"},
 		{"pop with dynamic index", "xs.pop(index())"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,7 +83,11 @@ length(len(xs))
 xs[0] = "new"
 after(alias[0])
 `, tc.mutation)
-			program, err := ssaapi.Parse(src, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+			program, err := ssaapi.Parse(src,
+				ssaapi.WithLanguage(ssaconfig.PYTHON),
+				ssaapi.WithMemory(),
+				ssaapi.WithExternValue(map[string]any{"println": func(...any) (int, error) { return 0, nil }}),
+			)
 			require.NoError(t, err)
 			result, err := program.SyntaxFlowWithError(`
 before(* as $before)

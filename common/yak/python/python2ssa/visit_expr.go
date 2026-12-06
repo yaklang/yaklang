@@ -1080,7 +1080,7 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	call := b.boundCall(obj, actual, nil)
 	b.bindConfigParserOption(obj, actual, call)
 	result := b.ensureDynamicValueType(b.EmitCall(call))
-	if !isKnownPythonFunction(obj) {
+	if !isKnownPythonFunction(obj) && !isReadOnlyExtern(obj) {
 		for _, arg := range args {
 			// A temporary list literal has no alias to invalidate after the call.
 			// Rewriting its members would make the call appear to receive its own effects.
@@ -1090,6 +1090,14 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		}
 	}
 	return result
+}
+
+func isReadOnlyExtern(value ssa.Value) bool {
+	if !value.IsExtern() || value.GetProgram() == nil {
+		return false
+	}
+	_, readOnly := value.GetProgram().ExternInstance[value.GetName()].(ssa.ExternWithReadOnlyArguments)
+	return readOnly
 }
 
 func isKnownPythonFunction(value ssa.Value) bool {
