@@ -1,71 +1,84 @@
 package ssadb
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 
 	"github.com/yaklang/gorm"
 )
 
-// BeginSQLiteBulkDelete relaxes SQLite durability for a large DELETE and
-// returns a function that restores the compile write profile.
-//
-// Deleting a multi-million-row program with journaling FULL writes every row
-// image through the WAL before the compile can start. The delete is a
-// destructive pre-step of a full recompile: the old rows are gone either way,
-// and a crash leaves the program to be deleted again on the next attempt.
-// Non-SQLite databases keep their defaults.
-func BeginSQLiteBulkDelete(db *gorm.DB) func() {
-	if !isSQLiteDB(db) || db.DB() == nil {
-		return func() {}
+// Deprecated: use WithSQLiteBulkDelete to configure the connection running the delete.
+func BeginSQLiteBulkDelete(db *gorm.DB) func() { return func() {} }
+
+// Deprecated: pool sizing is independent of bulk delete operations.
+func BeginSQLiteSingleConn(db *gorm.DB) func() { return func() {} }
+
+// WithSQLiteBulkDelete runs cleanup in one transaction on a private connection.
+// Restoration uses a fresh context even when the compile was cancelled.
+func WithSQLiteBulkDelete(ctx context.Context, db *gorm.DB, run func(*gorm.DB) error) (err error) {
+	if !isSQLiteDB(db) {
+		return run(db)
 	}
-	pragmas := []struct {
-		name      string
-		temporary int
-		previous  int
-	}{
-		{name: "synchronous", temporary: 0},
-		{name: "wal_autocheckpoint", temporary: 0},
-		{name: "cache_size", temporary: -1048576},
+	pool, ok := db.CommonDB().(*sql.DB)
+	if !ok {
+		return run(db)
 	}
-	for i := range pragmas {
-		p := &pragmas[i]
-		if err := db.Raw("PRAGMA " + p.name).Row().Scan(&p.previous); err != nil {
-			log.Warnf("read SQLite bulk delete setting %s: %v", p.name, err)
-			return func() {}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	settings := []struct {
+		name  string
+		value int
+	}{{"synchronous", 0}, {"wal_autocheckpoint", 0}, {"cache_size", -32768}}
+	for _, setting := range settings {
+		var old int
+		if err = conn.QueryRowContext(ctx, "PRAGMA "+setting.name).Scan(&old); err != nil {
+			return err
 		}
-	}
-	set := func(name string, value int) {
-		if err := db.Exec(fmt.Sprintf("PRAGMA %s = %d", name, value)).Error; err != nil {
-			log.Warnf("set SQLite bulk delete setting %s: %v", name, err)
+		if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA %s=%d", setting.name, setting.value)); err != nil {
+			return err
 		}
+		defer func(name string, previous int) {
+			if _, restoreErr := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA %s=%d", name, previous)); restoreErr != nil {
+				err = errors.Join(err, restoreErr)
+				// Never return a connection with unknown settings to the pool.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+		}(setting.name, old)
 	}
-	for _, p := range pragmas {
-		set(p.name, p.temporary)
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return func() {
-		// Restoring FULL on a NORMAL SSA connection makes every later
-		// instruction transaction wait for a WAL fsync.
-		for _, p := range pragmas {
-			set(p.name, p.previous)
-		}
+	defer tx.Rollback()
+	scoped, err := gorm.Open(db.Dialect().GetName(), tx)
+	if err != nil {
+		return err
 	}
+	if err = run(scoped); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// BeginSQLiteSingleConn pins the pool to one connection so PRAGMAs and the
-// bulk DELETE run on the same connection. SQLite PRAGMAs are per-connection;
-// the SSA pool otherwise has eight connections and the delete could land on
-// one that still has FULL synchronous and WAL autocheckpoint enabled.
-func BeginSQLiteSingleConn(db *gorm.DB) func() {
-	if !isSQLiteDB(db) || db.DB() == nil {
-		return func() {}
+// DeleteProgramIrCodeForCompile tunes only legacy row deletes. Shard file
+// retirement must run after its own catalog transaction commits.
+func DeleteProgramIrCodeForCompile(ctx context.Context, db *gorm.DB, program string) error {
+	if err := validateProgramDeletion(db, program); err != nil {
+		return err
 	}
-	sqlDB := db.DB()
-	original := sqlDB.Stats().MaxOpenConnections
-	if original <= 1 {
-		return func() {}
+	if handled, err := deleteShardedProgram(db, program, false); handled || err != nil {
+		return err
 	}
-	sqlDB.SetMaxOpenConns(1)
-	return func() {
-		sqlDB.SetMaxOpenConns(original)
-	}
+	return WithSQLiteBulkDelete(ctx, db, func(tx *gorm.DB) error {
+		return errors.Join(deleteProgramCodeOnly(tx, program), deleteProgramAuditResult(tx, program))
+	})
 }

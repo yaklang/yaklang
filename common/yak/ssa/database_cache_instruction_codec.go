@@ -127,7 +127,7 @@ func instruction2IrCode(inst Instruction, ir *ssadb.IrCode) {
 	if ret := inst.GetRange(); ret != nil {
 		codeRange = ret
 	} else if inner := inst.getAnInstruction(); inner != nil {
-		if block := inner.block; block != nil && block.GetRange() != nil {
+		if block := inner.block.Load(); block != nil && block.GetRange() != nil {
 			codeRange = block.GetRange()
 			log.Debugf("Fallback, the %v is not set range, use its resident basic_block instance' ", inst.GetName())
 		}
@@ -135,7 +135,7 @@ func instruction2IrCode(inst Instruction, ir *ssadb.IrCode) {
 
 	if codeRange == nil {
 		if inner := inst.getAnInstruction(); inner != nil {
-			if fun := inner.fun; fun != nil && fun.GetRange() != nil {
+			if fun := inner.GetCachedFunc(); fun != nil && fun.GetRange() != nil {
 				// Do not write the instruction here. Two save workers marshal the
 				// same value, and SetRange races with the other worker's GetRange.
 				log.Debugf("Fallback, the %v is not set range, use its resident function instance' ", inst.GetName())
@@ -467,9 +467,13 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 			// the use locations. Defer the offsets until a caller asks for them.
 			variable = NewVariable(0, name, false, nil).(*Variable)
 			variable.skipPersistOffsets = true
-			variable.dbOffsets = &variableDatabaseOffsets{id: ir.CodeID, program: progName}
+			variable.dbOffsets = &variableDatabaseOffsets{db: cache.db, id: ir.CodeID, program: progName}
 		} else {
-			variable = GetVariableFromDB(ir.GetIdInt64(), name, progName)
+			if cache != nil && cache.db != nil {
+				variable = getVariableFromDBIn(cache.db, ir.GetIdInt64(), name, progName)
+			} else {
+				variable = GetVariableFromDB(ir.GetIdInt64(), name, progName)
+			}
 		}
 		// skipPersistOffsets is true during Assign (suppresses persistAllOffsets
 		// re-persistence). RestoreVariableFinish clears it AFTER Assign so

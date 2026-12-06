@@ -83,23 +83,31 @@ func SaveIrOffsetBatch(db *gorm.DB, items []*IrOffset) error {
 			continue
 		}
 		seen[program] = struct{}{}
-		invalidateOffsetCache(program)
+		invalidateOffsetCache(shardCacheKey(db, program))
 	}
 	return nil
 }
 
 func GetOffsetByVariable(name string, valueID int64, programName string) []*IrOffset {
-	if rows, ok := cachedOffsetsByVariable(programName, name, valueID); ok {
-		return rows
+	rows, _ := GetOffsetByVariableChecked(name, valueID, programName)
+	return rows
+}
+
+func GetOffsetByVariableChecked(name string, valueID int64, programName string) ([]*IrOffset, error) {
+	return GetOffsetByVariableInDB(GetDB(), name, valueID, programName)
+}
+func GetOffsetByVariableInDB(db *gorm.DB, name string, valueID int64, programName string) ([]*IrOffset, error) {
+	db = programIRDB(db, programName)
+	if rows, ok := cachedOffsetsByVariable(shardCacheKey(db, programName), name, valueID); ok {
+		return rows, nil
 	}
-	db := GetDB()
 	offsets, err := nativeGetOffsetsByVariable(db, name, valueID, programName)
 	if err == nil {
-		return offsets
+		return offsets, nil
 	}
 	if nativeContextErr(err) {
 		// A timed-out read must not restart as an unbounded GORM query.
-		return nil
+		return nil, err
 	}
 	// Native queries use a fixed column list. Retain the former reader for
 	// legacy schemas/drivers that cannot satisfy it, as with native IR reads.
@@ -109,29 +117,51 @@ func GetOffsetByVariable(name string, valueID int64, programName string) []*IrOf
 		query = query.Where("program_name = ?", p)
 	}
 	if err := query.Find(&ir).Error; err != nil {
-		return nil
+		return nil, err
 	}
-	return ir
+	return ir, nil
 }
 
 func GetValueBeforeEndOffset(DB *gorm.DB, rng *memedit.Range) (int64, error) {
 	// get the last ir code before the end offset, and the source code hash must be the same
 	hash := rng.GetEditor().GetIrSourceHash()
+	if program := rng.GetEditor().GetProgramName(); program != "" {
+		DB = programIRDB(DB, program)
+	}
 	db := DB.Model(&IrOffset{})
 	db = db.Where("end_offset <= ? and  file_hash = ?", rng.GetEndOffset(), hash)
 	var ir IrOffset
 	if err := db.Order("end_offset desc").First(&ir).Error; err != nil {
-		return -1, err
+		if !gorm.IsRecordNotFoundError(err) {
+			return -1, err
+		}
+		shard, findErr := shardForSource(DB, hash, "")
+		if findErr != nil {
+			return -1, err
+		}
+		// A staged rename preserves persisted hashes. Resolve the immutable
+		// file identity when the editor hashes its new public program name.
+		var stored IrSource
+		ed := rng.GetEditor()
+		if err := shard.Where("folder_path=? AND file_name=?", ed.GetGlobalFolderPath(), ed.GetFilename()).First(&stored).Error; err == nil {
+			hash = stored.SourceCodeHash
+		}
+		if err = shard.Where("end_offset<=? AND file_hash=?", rng.GetEndOffset(), hash).Order("end_offset desc").First(&ir).Error; err != nil {
+			return -1, err
+		}
 	}
 	return int64(ir.ValueID), nil
 }
 
 func (r *IrOffset) GetStartAndEndPositions() (*memedit.MemEditor, *memedit.Position, *memedit.Position, error) {
+	return r.GetStartAndEndPositionsInDB(GetDB())
+}
+func (r *IrOffset) GetStartAndEndPositionsInDB(db *gorm.DB) (*memedit.MemEditor, *memedit.Position, *memedit.Position, error) {
 	if r == nil || strings.TrimSpace(r.FileHash) == "" {
 		return nil, nil, nil, ErrSourceRangeAbsent
 	}
 
-	editor, err := GetEditorByHash(r.FileHash)
+	editor, err := GetEditorByHashInDB(db.New(), r.FileHash)
 	if err != nil {
 		return nil, nil, nil, utils.Errorf("GetStartAndEndPositions failed: %v", err)
 	}

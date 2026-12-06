@@ -52,8 +52,11 @@ func releaseIrCode(ic *ssadb.IrCode) {
 // active at a time, and a local interface layer would just mirror the same
 // mode-specific operations without simplifying the control flow.
 type instructionStore struct {
-	readRowsMu sync.Mutex
-	mode       ProgramCacheKind
+	// Built on the first opcode query. Memory-mode writes invalidate the snapshot.
+	opcodeMu    sync.Mutex
+	opcodeIndex map[Opcode][]Instruction
+	readRowsMu  sync.Mutex
+	mode        ProgramCacheKind
 
 	program *Program
 	db      *gorm.DB
@@ -249,6 +252,13 @@ func (s *instructionStore) Set(inst Instruction) {
 	} else {
 		setAtomicMaxIfGreater(s.nextID, id)
 	}
+	if s.mode == ProgramCacheMemory {
+		s.opcodeMu.Lock()
+		s.resident.Set(id, inst)
+		s.opcodeIndex = nil
+		s.opcodeMu.Unlock()
+		return
+	}
 	if s.residentCache != nil {
 		bindInstructionPersistence(inst)
 		s.residentCache.Set(id, inst)
@@ -360,6 +370,11 @@ func (s *instructionStore) reloadPersistedInstruction(id int64) Instruction {
 func (s *instructionStore) Delete(id int64) {
 	if s == nil || id <= 0 {
 		return
+	}
+	if s.mode == ProgramCacheMemory {
+		s.opcodeMu.Lock()
+		defer s.opcodeMu.Unlock()
+		s.opcodeIndex = nil
 	}
 	switch {
 	case s.writer != nil:
@@ -928,11 +943,11 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 	if len(missing) == 0 {
 		return
 	}
-	db := ssadb.GetDB()
+	db := s.db
 	ssadb.PreloadIrCodesByIdsFast(db, s.program.Name, missing)
 	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
 	_ = ssadb.PreloadOffsetsByValueIDsForRead(db, applicationProgramName(s.program), missing)
-	cache := ssadb.GetIrCodeCache(s.program.Name)
+	cache := ssadb.GetIrCodeCacheForDB(db, s.program.Name)
 	for _, id := range missing {
 		if _, ok := s.reader.GetResident(id); ok {
 			continue
@@ -1361,8 +1376,8 @@ func instructionLocationIDs(inst Instruction) (funcID, blockID int64) {
 		}
 		if inner := inst.getAnInstruction(); inner != nil {
 			funcID = inner.funcId
-			if funcID <= 0 && inner.fun != nil {
-				funcID = inner.fun.GetId()
+			if fun := inner.GetCachedFunc(); funcID <= 0 && fun != nil {
+				funcID = fun.GetId()
 			}
 		}
 		return funcID, inst.GetId()

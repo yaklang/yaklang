@@ -85,7 +85,11 @@ func NewLazyInstruction(prog *Program, id int64) (Instruction, error) {
 		ir = ssadb.ReadIrCodeWithNeighbors(prog.Cache.db, prog.GetProgramName(), id)
 	} else {
 		// A compile-time reload may race publication of adjacent rows.
-		ir = ssadb.GetIrCodeByIdFast(ssadb.GetDB(), prog.GetProgramName(), id)
+		db := ssadb.GetDB()
+		if prog.Cache != nil && prog.Cache.db != nil {
+			db = prog.Cache.db
+		}
+		ir = ssadb.GetIrCodeByIdFast(db, prog.GetProgramName(), id)
 	}
 	if ir == nil {
 		return nil, utils.Error("IrCode is nil")

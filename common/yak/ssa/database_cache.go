@@ -49,7 +49,11 @@ func NewDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheK
 	var programName string
 	if databaseKind != ProgramCacheMemory {
 		programName = prog.GetApplication().GetProgramName()
-		cache.db = ssadb.GetDB().Where("program_name = ?", programName)
+		if build := ssadb.ProgramShardFromContext(cfg.GetContext(), programName); build != nil {
+			cache.db = build.Writer().Where("program_name=?", programName)
+		} else {
+			cache.db = ssadb.GetDBInProgram(programName)
+		}
 	}
 	if databaseKind != ProgramCacheMemory && instructionCacheDebugEnabled() {
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
@@ -364,6 +368,12 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 		finalStats.UniquePersisted, finalStats.Resident, finalStats.Pending,
 		midFlushCoverage, finalPressureReduction,
 		sourceRemaining, sourceSaved, typeRemaining, typeSaved, indexRemaining, indexSaved, err)
+	if err == nil && c.program != nil && c.program.compileConfig != nil {
+		ctx := c.program.compileConfig.GetContext()
+		if shard := ssadb.ProgramShardFromContext(ctx, progName); shard != nil {
+			err = shard.Publish(ctx, c.program.GetIrProgram())
+		}
+	}
 	log.Infof("[ssa-ir-cache-save] program=%s SaveToDatabase finished, err=%v", progName, err)
 	return err
 }

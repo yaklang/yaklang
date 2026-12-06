@@ -914,12 +914,16 @@ func TestMarshalExternLibHasDefsDoesNotReloadRelationInstructions(t *testing.T) 
 }
 
 func TestDisableInstructionSpillKeepsInstructionResidentUntilFunctionFinish(t *testing.T) {
+	// Use a private catalog so concurrent test binaries cannot delay the
+	// asynchronous spill behind writes to the default SQLite database.
+	db, cleanup := isolatedTestDB(t)
+	defer cleanup()
 	programName := uuid.NewString()
 	ttl := 20 * time.Millisecond
 
-	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
 	vf := filesys.NewVirtualFs()
 	prog := newProgramWithTTL(programName, ttl, ProgramCacheDBWrite, vf)
+	defer prog.Cache.CloseWithoutSave()
 	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
 
 	left := builder.EmitUndefined("spill_guard_left")
@@ -932,7 +936,7 @@ func TestDisableInstructionSpillKeepsInstructionResidentUntilFunctionFinish(t *t
 	require.True(t, prog.Cache.IsInstructionSpillDisabled())
 
 	time.Sleep(ttl * 3)
-	require.Nil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID), "instruction should not spill while spill is disabled")
+	require.Nil(t, ssadb.GetIrCodeItemById(db, programName, instID), "instruction should not spill while spill is disabled")
 
 	resident := prog.Cache.GetInstruction(instID)
 	require.NotNil(t, resident, "instruction should stay resident while spill is disabled")
@@ -942,12 +946,12 @@ func TestDisableInstructionSpillKeepsInstructionResidentUntilFunctionFinish(t *t
 	require.False(t, prog.Cache.IsInstructionSpillDisabled())
 
 	time.Sleep(ttl * 3)
-	require.Nil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID), "instruction should still stay resident before function finish")
+	require.Nil(t, ssadb.GetIrCodeItemById(db, programName, instID), "instruction should still stay resident before function finish")
 
 	builder.Finish()
 
 	require.Eventually(t, func() bool {
-		return ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID) != nil
+		return ssadb.GetIrCodeItemById(db, programName, instID) != nil
 	}, 2*time.Second, ttl, "instruction should spill after function finish enables eviction tracking")
 }
 

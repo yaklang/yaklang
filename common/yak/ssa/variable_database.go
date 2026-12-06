@@ -2,7 +2,8 @@ package ssa
 
 import (
 	"errors"
-	"strings"
+	"github.com/yaklang/gorm"
+
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -32,36 +33,50 @@ import (
 //	defer RestoreVariableFinish(v)
 //	// use v ...
 func GetVariableFromDB(id int64, name string, programName string) *Variable {
+	return getVariableFromDBIn(ssadb.GetDB(), id, name, programName)
+}
+func getVariableFromDBIn(db *gorm.DB, id int64, name, programName string) *Variable {
 	v := NewVariable(0, name, false, nil).(*Variable)
 	v.skipPersistOffsets = true
-	v.walkDatabaseOffsets(id, programName, func(r *memedit.Range) { v.AddRange(r, true) })
+	v.walkDatabaseOffsets(db, id, programName, func(r *memedit.Range) { v.AddRange(r, true) })
 	return v
 }
 
 type variableDatabaseOffsets struct {
-	once    sync.Once
-	id      int64
-	program string
+	db       *gorm.DB
+	mu       sync.Mutex
+	hydrated bool
+	id       int64
+	program  string
 }
 
-func (v *Variable) walkDatabaseOffsets(id int64, programName string, add func(*memedit.Range)) {
+func (v *Variable) walkDatabaseOffsets(db *gorm.DB, id int64, programName string, add func(*memedit.Range)) bool {
+	if db == nil {
+		db = ssadb.GetDB()
+	}
 	name := v.GetName()
-	offset := ssadb.GetOffsetByVariable(name, id, programName)
+	offset, err := ssadb.GetOffsetByVariableInDB(db, name, id, programName)
+	if err != nil {
+		return false
+	}
+	complete := true
 	for _, o := range offset {
-		editor, start, end, err := o.GetStartAndEndPositions()
+		editor, start, end, err := o.GetStartAndEndPositionsInDB(db)
 		if err != nil {
-			if errors.Is(err, ssadb.ErrSourceRangeAbsent) || strings.Contains(err.Error(), "record not found") {
+			if errors.Is(err, ssadb.ErrSourceRangeAbsent) {
 				continue
 			}
-			log.Errorf("GetStartAndEndPositions failed: %v", err)
+			complete = false
 			continue
 		}
 		if editor == nil || start == nil || end == nil {
+			complete = false
 			continue
 		}
 		rng := editor.GetRangeByPosition(start, end)
 		add(rng)
 	}
+	return complete
 }
 
 // RestoreVariableFinish clears the skipPersistOffsets flag on a variable

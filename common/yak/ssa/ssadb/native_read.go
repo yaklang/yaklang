@@ -182,7 +182,8 @@ func nativeIrCodeColumnsFor(db *gorm.DB) string {
 		} else {
 			projection += `0`
 		}
-		if pool != nil {
+		// Only the complete projection survives an additive migration.
+		if pool != nil && constID != 0 && storageFlags != 0 {
 			nativeSQLiteIrCodeProjections.Store(pool, projection)
 		}
 		return projection
@@ -206,6 +207,10 @@ const nativeIrCodeBatchChunk = 1000
 // failure so callers can fall back to GORM instead of mistaking a DB error for
 // an empty result. nil error + nil rows means "no matching rows".
 func nativeGetIrCodesByIds(db *gorm.DB, progName string, ids []int64) ([]*IrCode, error) {
+	return nativeGetIrCodesByIdsContext(context.Background(), db, progName, ids)
+}
+
+func nativeGetIrCodesByIdsContext(parent context.Context, db *gorm.DB, progName string, ids []int64) ([]*IrCode, error) {
 	if db == nil || len(ids) == 0 {
 		return nil, nil
 	}
@@ -265,7 +270,7 @@ func nativeGetIrCodesByIds(db *gorm.DB, progName string, ids []int64) ([]*IrCode
 		q := bindSQLPlaceholdersDB(db, `SELECT `+nativeIrCodeColumnsFor(db)+` FROM `+QuoteIdent(db, TableIrCodes)+
 			` WHERE program_name = ? AND `+idColumn+` IN (`+joinPlaceholders(placeholders)+`) AND deleted_at IS NULL ORDER BY code_id`)
 		started := time.Now()
-		ctx, cancel := nativeQueryContext(context.Background())
+		ctx, cancel := nativeQueryContext(parent)
 		rows, err := nativeQueryContextDB(db, ctx, q, args...)
 		if err != nil {
 			cancel()
@@ -626,6 +631,9 @@ func nativeQueryContextDB(db *gorm.DB, ctx context.Context, query string, args .
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if db.Error != nil {
+		return nil, db.Error
 	}
 	query = nativePrepareQuery(db, query)
 	common := db.CommonDB()

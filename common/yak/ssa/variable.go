@@ -190,11 +190,13 @@ func (v *Variable) ForEachUseRange(fn func(*memedit.Range)) {
 		return
 	}
 	if offsets := v.dbOffsets; offsets != nil {
-		offsets.once.Do(func() {
-			v.walkDatabaseOffsets(offsets.id, offsets.program, func(r *memedit.Range) {
+		offsets.mu.Lock()
+		if !offsets.hydrated {
+			offsets.hydrated = v.walkDatabaseOffsets(offsets.db, offsets.id, offsets.program, func(r *memedit.Range) {
 				v.recordUseRange(r)
 			})
-		})
+		}
+		offsets.mu.Unlock()
 	}
 	if uses := v.useRanges.Load(); uses != nil {
 		uses.each(fn)

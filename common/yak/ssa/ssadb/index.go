@@ -107,7 +107,7 @@ func scopeLookupSQL(partial bool) string {
 }
 
 func GetScope(programName, scopeName string, cache *NameCache) ([]IrVariable, error) {
-	db := GetDB()
+	db := programIRDB(GetDB(), programName)
 	if db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}

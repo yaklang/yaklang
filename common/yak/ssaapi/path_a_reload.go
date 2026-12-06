@@ -1,12 +1,12 @@
 package ssaapi
 
 import (
+	"fmt"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"strconv"
-
-	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // pathAEnabled returns true when YAK_SSA_PATH_A_RELOAD is set to a
@@ -27,76 +27,42 @@ func PathAEnabled() bool {
 	return err == nil && v > 0
 }
 
-// reloadProgramFromDatabase closes the DBWrite Program's cache and
-// creates a fresh DBRead Program from the database. This releases
-// compile-time SSA objects (instructions, types, variables, scopes,
-// ANTLR tokens, source editors) that are no longer needed for
-// SyntaxFlow scanning.
-//
-// Safety:
-//   - SaveToDatabase must have completed successfully (caller checks).
-//   - The DBWrite cache is closed (Cache.CloseWithoutSave) to release
-//     resident instruction/type/index/source maps.
-//   - The Program is removed from ProgramCache to avoid stale references.
-//   - FromDatabase creates a new Program with ProgramCacheDBRead mode,
-//     which lazily loads instructions from DB during SyntaxFlow queries.
-//   - The program name, types, indices, sources, and all ir_codes are
-//     persisted in the DB and available to the DBRead Program.
-//
-// Returns the new DBRead Program, or the original Program if reload
-// fails (fallback to Path B for safety).
+// ReloadProgramFromDatabase retains the live compile program on reload failure.
 func ReloadProgramFromDatabase(prog *Program) *Program {
-	if prog == nil {
-		return nil
-	}
-
-	programName := prog.GetProgramName()
-	if programName == "" {
-		log.Warnf("[path-a] cannot reload: program name is empty")
-		return prog
-	}
-
-	// CleanBaseline: release ALL compilation state (v3 step E/F).
-	// CloseWithoutSave only closed the instruction store; CleanBaseline
-	// nil's out all stores and program references, allowing GC to
-	// reclaim all compile-time SSA objects.
-	if prog.Program != nil && prog.Program.Cache != nil {
-		if !prog.Program.Cache.IsCleaned() {
-			log.Infof("[path-a] CleanBaseline for program %s to release compile memory", programName)
-			prog.Program.Cache.CleanBaseline()
-		}
-	}
-	// Force collection and return memory to the OS BEFORE the DBRead scan
-	// program starts allocating Values/editors. Without this, compile-time SSA
-	// objects may still be pending GC while scan memory grows, so peak RSS does
-	// not drop even though CleanBaseline released the references.
-	runtime.GC()
-	debug.FreeOSMemory()
-	log.Infof("[path-a] released compile memory for program %s before DBRead reload", programName)
-
-	// Remove from ProgramCache to avoid returning the stale DBWrite Program.
-	ProgramCache.Remove(programName)
-
-	// Load a fresh DBRead Program from the database.
-	newProg, err := FromDatabase(programName)
+	loaded, err := ReloadProgramFromDatabaseChecked(prog)
 	if err != nil {
-		log.Errorf("[path-a] failed to reload program %s from database: %v, falling back to DBWrite Program", programName, err)
-		// Fallback: return the original Program. Its cache is closed,
-		// so SyntaxFlow will lazily load from DB anyway (GetInstruction
-		// falls back to DB when not in resident cache).
+		log.Errorf("[path-a] %v", err)
 		return prog
 	}
-
-	log.Infof("[path-a] reloaded program %s from database (DBRead mode) for scanning", programName)
-
-	// Set diagnostics recorder to nil on the new program to avoid
-	// referencing the compile-time recorder.
-	if newProg.Program != nil {
-		newProg.Program.SetDiagnosticsRecorder(nil)
-	}
-
-	return newProg
+	return loaded
 }
 
-// ensure PathA reload is only called when SaveToDatabase succeeded.
-var _ = ssa.ProgramCacheKind(0) // keep ssa import used
+// ReloadProgramFromDatabaseChecked opens the persisted program before releasing
+// the caller's compile state. Bypass the cache, which can still hold prog.
+func ReloadProgramFromDatabaseChecked(prog *Program) (*Program, error) {
+	if prog == nil || prog.Program == nil || prog.GetProgramName() == "" {
+		return prog, fmt.Errorf("reload requires a named SSA program")
+	}
+	loaded, err := fromDatabase(prog.GetProgramName())
+	if err != nil {
+		return prog, fmt.Errorf("reload program %q: %w", prog.GetProgramName(), err)
+	}
+	db := ssadb.GetDBInProgram(prog.GetProgramName())
+	if db.Error != nil {
+		return prog, db.Error
+	}
+	rows, err := db.Model(&ssadb.IrCode{}).Select("code_id").Limit(1).Rows()
+	if err != nil {
+		return prog, fmt.Errorf("open IR for program %q: %w", prog.GetProgramName(), err)
+	}
+	if err = rows.Close(); err != nil {
+		return prog, err
+	}
+	SetProgramCache(loaded)
+	if prog.Program.Cache != nil && !prog.Program.Cache.IsCleaned() {
+		prog.Program.Cache.CleanBaseline()
+		runtime.GC()
+		debug.FreeOSMemory()
+	}
+	return loaded, nil
+}

@@ -1,7 +1,10 @@
 package memedit
 
 import (
+	"crypto/md5"
+	"fmt"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,6 +12,32 @@ import (
 	"github.com/davecgh/go-spew/spew"
 	"github.com/yaklang/yaklang/common/utils"
 )
+
+func TestEditorConcurrentPathAndHashReads(t *testing.T) {
+	editor := NewMemEditorWithFileUrl("content", "/app/src/main.yak")
+	editor.SetProgramName("app")
+	wantHash := fmt.Sprintf("%x", md5.Sum([]byte("app/src/main.yak|content")))
+	start := make(chan struct{})
+	var readers sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			<-start
+			assert.Equal(t, "main.yak", editor.GetFilename())
+			assert.Equal(t, "src", editor.GetFolderPath())
+			assert.Equal(t, "/app/src/main.yak", editor.GetUrl())
+			assert.Equal(t, "/src/main.yak", editor.GetFilePath())
+			assert.Equal(t, wantHash, editor.GetIrSourceHash())
+		}()
+	}
+	close(start)
+	readers.Wait()
+
+	editor.SetFileName("renamed.yak")
+	assert.Equal(t, "/app/src/renamed.yak", editor.GetUrl())
+	assert.Equal(t, fmt.Sprintf("%x", md5.Sum([]byte("app/src/renamed.yak|content"))), editor.GetIrSourceHash())
+}
 
 func TestNewMemEditor_SMOCKING(t *testing.T) {
 	editor := NewMemEditor("Hello\nWorld\nThis is a test")

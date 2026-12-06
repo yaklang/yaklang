@@ -109,3 +109,16 @@ func TestLegacySQLiteArchive(t *testing.T) {
 	require.NotEmpty(t, expected)
 	require.ElementsMatch(t, expected, actual)
 }
+
+func TestLegacyProjectionAfterSamePoolMigration(t *testing.T) {
+	db, err := gorm.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	defer db.Close()
+	db.DB().SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&IrCode{}).Error)
+	require.NoError(t, db.Exec("ALTER TABLE ir_codes DROP COLUMN storage_flags").Error)
+	legacy := nativeIrCodeColumnsFor(db)
+	require.NoError(t, db.AutoMigrate(&IrCode{}).Error)
+	require.NotEqual(t, legacy, nativeIrCodeColumnsFor(db))
+	require.Contains(t, nativeIrCodeColumnsFor(db), "COALESCE(storage_flags,0)")
+}

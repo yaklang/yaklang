@@ -1,10 +1,15 @@
 package consts
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 
@@ -30,7 +35,7 @@ const (
 
 const (
 	ssaSQLiteDriver       = "yak_ssa_sqlite3"
-	ssaSQLiteMaxOpenConns = 8
+	ssaSQLiteMaxOpenConns = 4
 	ssaSQLiteSynchronous  = "NORMAL"
 	ssaSQLiteTxLock       = "immediate"
 	// Smaller pages limit the WAL bytes touched by a sparse update. Existing
@@ -47,8 +52,8 @@ const (
 	ssaSQLiteJournalSizeLimitBytes int64 = 64 * 1024 * 1024
 	// SQLite gives each connection its own page cache. Size it for a write
 	// batch while leaving headroom for concurrent compile and scan readers.
-	ssaSQLiteCacheKiB  int64 = 64 * 1024
-	ssaSQLiteMmapBytes int64 = 512 * 1024 * 1024
+	ssaSQLiteCacheKiB  int64 = 16 * 1024
+	ssaSQLiteMmapBytes int64 = 64 * 1024 * 1024
 	// 100000 pages is about 400MB. hue-cache-01 checkpointed every ~80MB and
 	// rewrote the growing file (2127s). Turning the checkpoint off entirely
 	// (hue-wal-01) let the WAL reach 13GB and made compile reads slower, so the
@@ -60,10 +65,7 @@ const (
 var (
 	SSA_PROJECT_DB_RAW     = "default-yakssa.db"
 	SSA_PROJECT_DB_DIALECT = SQLiteExtend
-	// Plain pointer, same as profileDatabase. initYakitDatabaseOnce is the
-	// only guard: the handle is published when it is still unset, and later
-	// SetGormSSAProjectDatabase calls are explicit rebinds.
-	ssaDatabase *gorm.DB
+	ssaDatabase            atomic.Pointer[gorm.DB]
 )
 
 const (
@@ -134,6 +136,10 @@ func SetGormSSAProjectDatabaseByInfo(raw string) error {
 	if err != nil {
 		return err
 	}
+	// Debug telemetry profiles this explicitly redirected file directly.
+	if strings.EqualFold(filepath.Base(raw), "ssadb.db") {
+		db = db.Set("ssa:standalone-debug", true)
+	}
 	SetGormSSAProjectDatabase(db)
 	return nil
 }
@@ -200,12 +206,119 @@ func GetTempSSADataBase() (*gorm.DB, error) {
 func SetGormSSAProjectDatabase(db *gorm.DB) {
 	// schema 里的句柄只是这里的镜像，一起赋值。
 	schema.SetDefaultSSADatabase(db)
-	ssaDatabase = db
+	ssaDatabase.Store(db)
 }
 
 func GetGormSSAProjectDataBase() *gorm.DB {
-	if ssaDatabase == nil {
-		initYakitDatabase()
+	if db := ssaDatabase.Load(); db != nil {
+		return db
 	}
-	return ssaDatabase
+	initYakitDatabase()
+	return ssaDatabase.Load()
+}
+
+type shardConnector struct {
+	profile atomic.Pointer[shardConnectionProfile]
+}
+type shardConnectionProfile struct {
+	initSQL []string
+	driver  driver.Driver
+	dsn     string
+}
+
+func (c *shardConnector) Driver() driver.Driver { return c.profile.Load().driver }
+func (c *shardConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p := c.profile.Load()
+	conn, err := p.driver.Open(p.dsn)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range p.initSQL {
+		if _, err := conn.(driver.Execer).Exec(q, nil); err != nil {
+			conn.Close()
+			return nil, err
+		}
+	}
+	return conn, nil
+}
+
+func shardProfile(path string, building bool) (*shardConnectionProfile, error) {
+	RegisterDriverOnce.Do(registerDriver)
+	filePath := filepath.ToSlash(path)
+	if filepath.VolumeName(path) != "" {
+		filePath = "/" + filePath
+	}
+	uri := url.URL{Scheme: "file", Path: filePath}
+	opts := url.Values{"mode": {"ro"}, "cache": {"private"}, "_busy_timeout": {"30000"}, "_synchronous": {"NORMAL"}}
+	cacheSizeKiB := 32768
+	if building {
+		cacheSizeKiB = 65536
+		opts.Set("mode", "rw")
+		opts.Set("_journal_mode", "MEMORY")
+		opts.Set("_locking_mode", "EXCLUSIVE")
+		opts.Set("_synchronous", "OFF")
+	}
+	uri.RawQuery = opts.Encode()
+	source, err := sql.Open(SQLiteExtend, uri.String())
+	if err != nil {
+		return nil, err
+	}
+	defer source.Close()
+	return &shardConnectionProfile{
+		initSQL: []string{
+			"PRAGMA temp_store=MEMORY;",
+			fmt.Sprintf("PRAGMA cache_size=-%d;", cacheSizeKiB),
+			"PRAGMA mmap_size=268435456;",
+		},
+		driver: source.Driver(),
+		dsn:    uri.String(),
+	}, nil
+}
+
+// OpenSSAProgramShard keeps GORM scopes valid after a generation is sealed.
+// Closing idle connections at the save barrier releases SQLite's exclusive lock.
+func OpenSSAProgramShard(path string, building bool, extraInitSQL ...string) (*gorm.DB, error) {
+	profile, err := shardProfile(path, building)
+	if err != nil {
+		return nil, err
+	}
+	profile.initSQL = append(profile.initSQL, extraInitSQL...)
+	connector := &shardConnector{}
+	connector.profile.Store(profile)
+	pool := sql.OpenDB(connector)
+	connections := 4
+	if building {
+		connections = 1
+	}
+	pool.SetMaxOpenConns(connections)
+	pool.SetMaxIdleConns(connections)
+	db, err := gorm.Open(SQLite, pool)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return db.Set("ssa:shard:connector", connector), nil
+}
+
+func SealSSAProgramShard(db *gorm.DB, path string) error {
+	value, ok := db.Get("ssa:shard:connector")
+	if !ok {
+		return fmt.Errorf("missing shard connector")
+	}
+	profile, err := shardProfile(path, false)
+	if err != nil {
+		return err
+	}
+	pool := db.DB()
+	pool.SetMaxIdleConns(0)
+	if pool.Stats().InUse != 0 {
+		return fmt.Errorf("shard writer still in use")
+	}
+	value.(*shardConnector).profile.Store(profile)
+	pool.SetMaxOpenConns(4)
+	pool.SetMaxIdleConns(4)
+	return nil
 }

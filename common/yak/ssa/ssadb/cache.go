@@ -113,6 +113,10 @@ func GetIrCodeCache(progName string) *utils.CacheExWithKey[int64, *IrCode] {
 	return getProgramRowCache(irCodeCaches, progName)
 }
 
+func GetIrCodeCacheForDB(db *gorm.DB, name string) *utils.CacheExWithKey[int64, *IrCode] {
+	return GetIrCodeCache(shardCacheKey(db, name))
+}
+
 func dbKey(programName string, id int64) string {
 	return fmt.Sprintf("%s_%d", programName, id)
 }
@@ -122,7 +126,8 @@ func GetIrCodeById(db *gorm.DB, progName string, id int64) *IrCode {
 		return nil
 	}
 
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 
 	// 先检查缓存
 	if ir, ok := cache.Get(id); ok {
@@ -130,7 +135,7 @@ func GetIrCodeById(db *gorm.DB, progName string, id int64) *IrCode {
 	}
 
 	// 使用singleflight确保同时只有一个协程查询相同的key
-	key := dbKey(progName, id)
+	key := dbKey(shardCacheKey(db, progName), id)
 	result, _, _ := irCodeSingleFlight.Do(key, func() (interface{}, error) {
 		// 再次检查缓存，防止在等待期间其他协程已经加载了数据
 		if ir, ok := cache.Get(id); ok {
@@ -207,7 +212,8 @@ func ExistsIrCodeById(db *gorm.DB, progName string, id int64) bool {
 	if id <= 0 || db == nil || progName == "" {
 		return false
 	}
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 	if cache != nil {
 		if _, ok := cache.Get(id); ok {
 			return true
@@ -229,12 +235,13 @@ func GetIrCodeByIdFast(db *gorm.DB, progName string, id int64) *IrCode {
 		return nil
 	}
 
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 	if ir, ok := cache.Get(id); ok {
 		return ir
 	}
 
-	key := dbKey(progName, id)
+	key := dbKey(shardCacheKey(db, progName), id)
 	result, _, _ := irCodeSingleFlight.Do(key, func() (interface{}, error) {
 		if ir, ok := cache.Get(id); ok {
 			return ir, nil
@@ -259,13 +266,14 @@ func ReadIrCodeWithNeighbors(db *gorm.DB, program string, id int64) *IrCode {
 	if id <= 0 || !isSQLiteDB(db) {
 		return GetIrCodeByIdFast(db, program, id)
 	}
-	cache := GetIrCodeCache(program)
+	db = programIRDB(db, program)
+	cache := GetIrCodeCacheForDB(db, program)
 	if row, ok := cache.Get(id); ok {
 		return row
 	}
 	const width = 16
 	base := (id - 1) / width * width
-	_, _, _ = irCodeReadAhead.Do(dbKey(program, base), func() (any, error) {
+	_, _, _ = irCodeReadAhead.Do(dbKey(shardCacheKey(db, program), base), func() (any, error) {
 		if _, ok := cache.Get(id); !ok {
 			var ids [width]int64
 			for i := range ids {
@@ -284,7 +292,8 @@ func PreloadIrCodesByIdsFast(db *gorm.DB, progName string, ids []int64) {
 	if len(ids) == 0 {
 		return
 	}
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 	if cache == nil {
 		return
 	}
@@ -330,7 +339,8 @@ func GetIrTypeById(db *gorm.DB, progName string, id int64) *IrType {
 		return nil
 	}
 
-	cache := GetIrTypeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrTypeCache(shardCacheKey(db, progName))
 
 	// 先检查缓存
 	if ir, ok := cache.Get(id); ok {
@@ -338,7 +348,7 @@ func GetIrTypeById(db *gorm.DB, progName string, id int64) *IrType {
 	}
 
 	// 使用 singleflight 确保并发场景下同一个 type 只查询一次
-	key := dbKey(progName, id)
+	key := dbKey(shardCacheKey(db, progName), id)
 	result, _, _ := irTypeSingleFlight.Do(key, func() (interface{}, error) {
 		// 再次检查缓存，防止在等待期间其他协程已经加载了数据
 		if ir, ok := cache.Get(id); ok {

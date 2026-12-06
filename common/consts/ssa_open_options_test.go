@@ -11,7 +11,7 @@ import (
 
 func TestSSADatabaseOpenOptions(t *testing.T) {
 	opt := ssaDatabaseOpenOptions()
-	require.Equal(t, 8, ssaSQLiteMaxOpenConns)
+	require.Equal(t, 4, ssaSQLiteMaxOpenConns)
 	require.Equal(t, "NORMAL", ssaSQLiteSynchronous)
 	require.Equal(t, "immediate", ssaSQLiteTxLock)
 	require.Equal(t, ssaSQLiteMaxOpenConns, opt.sqliteMaxOpenConns)
@@ -20,9 +20,9 @@ func TestSSADatabaseOpenOptions(t *testing.T) {
 	require.Equal(t, ssaSQLiteTxLock, opt.sqliteTxLock)
 	require.Equal(t, 60000, opt.sqliteBusyTimeoutMS)
 	require.Equal(t, int64(64*1024*1024), opt.sqliteJournalSizeLimitBytes)
-	require.Equal(t, int64(64*1024), opt.sqliteCacheKiB)
+	require.Equal(t, int64(16*1024), opt.sqliteCacheKiB)
 	require.True(t, opt.sqliteTempInMemory)
-	require.Equal(t, int64(512*1024*1024), opt.sqliteMmapBytes)
+	require.Equal(t, int64(64*1024*1024), opt.sqliteMmapBytes)
 	require.True(t, opt.sqliteWALAutocheckpointSet)
 	require.Equal(t, 100000, opt.sqliteWALAutocheckpoint)
 

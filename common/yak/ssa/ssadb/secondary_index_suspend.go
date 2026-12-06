@@ -18,6 +18,7 @@ var secondaryIndexTables = []string{
 	TableIrCodes,
 	TableIrConsts,
 	TableIrConstPool,
+	TableIrTypes,
 	TableIrOffsets,
 	TableIrIndices,
 	TableIrNamePool,

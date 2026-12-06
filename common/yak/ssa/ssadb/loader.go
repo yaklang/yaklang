@@ -15,8 +15,11 @@ import (
 
 // Read just the projected IDs. GORM's Pluck builds a reflected value and
 // grows a reflected slice for each row, including large opcode buckets.
-func readInstructionIDs(ctx context.Context, db *gorm.DB, column string) ([]int64, error) {
-	rows, err := db.Select(column).Rows()
+func readInstructionIDsOn(ctx context.Context, db, target *gorm.DB, column string) ([]int64, error) {
+	scope := db.NewScope(db.Value)
+	scope.InstanceSet("skip_bindvar", true)
+	query := "SELECT " + column + " FROM " + scope.QuotedTableName() + " " + scope.CombinedConditionSql()
+	rows, err := nativeQueryContextDB(target, ctx, query, scope.SQLVars...)
 	if err != nil {
 		return nil, err
 	}
@@ -40,17 +43,21 @@ func scanInstructionIDs(ctx context.Context, rows *sql.Rows) ([]int64, error) {
 }
 
 func YieldIrCode(db *gorm.DB, ctx context.Context, progName string) <-chan *IrCode {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if db == nil {
 		db = GetDB()
 	}
 	query := db.Model(&IrCode{}).Where(TableIrCodes+".program_name = ?", progName)
-	ids, err := readInstructionIDs(ctx, query, TableIrCodes+".code_id")
+	target := programIRDBContext(ctx, db, progName)
+	ids, err := readInstructionIDsOn(ctx, query, target, TableIrCodes+".code_id")
 	if err != nil {
 		reportQueryError(ctx, err)
 		log.Errorf("failed to get ids: %v", err)
 		return emptyIrCodeChan()
 	}
-	return yieldIrCodes(ctx, progName, ids)
+	return yieldIrCodesFromDB(target.New(), ctx, progName, ids)
 }
 
 type deferredOffsetsKey struct{}
@@ -65,6 +72,10 @@ func WithDeferredSearchOffsets(ctx context.Context) context.Context {
 }
 
 func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrCode {
+	return yieldIrCodesFromDB(GetDB(), ctx, progName, ids)
+}
+
+func yieldIrCodesFromDB(db *gorm.DB, ctx context.Context, progName string, ids []int64) <-chan *IrCode {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -74,7 +85,7 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 		defer outC.Close()
 		_ = diagnostics.TrackLow("ssadb.yieldIrCodes", func() error {
 			idsToLoad := make([]int64, 0, len(ids))
-			cache := GetIrCodeCache(progName)
+			cache := GetIrCodeCacheForDB(db, progName)
 			var cached []*IrCode
 			for _, id := range ids {
 				if ir, ok := cache.Get(id); ok {
@@ -88,7 +99,7 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 					n := min(len(rows), 256)
 					batch := rows[:n]
 					if len(ids) >= 16 {
-						preloadYieldRelations(progName, batch, deferOffsets)
+						preloadYieldRelations(db, progName, batch, deferOffsets)
 					}
 					for _, ir := range batch {
 						if ir != nil {
@@ -108,17 +119,21 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 			// (FastPagination built Scope.Fields/search.clone/DB.clone per page).
 			// On any native error, fall back to the old FastPagination path so a
 			// DB error is never mistaken for an empty result.
-			irs, err := nativeGetIrCodesByIds(GetDB(), progName, idsToLoad)
+			irs, err := nativeGetIrCodesByIdsContext(ctx, db, progName, idsToLoad)
+			if nativeContextErr(err) {
+				reportQueryError(ctx, err)
+				return err
+			}
 			if err != nil {
-				db := GetDB().Model(&IrCode{}).Where("program_name = ?", progName)
-				ch := bizhelper.FastPagination[*IrCode](ctx, db, nil,
+				query := db.Model(&IrCode{}).Where("program_name = ?", progName)
+				ch := bizhelper.FastPagination[*IrCode](ctx, query, nil,
 					bizhelper.WithFastPaginator_IDs(idsToLoad), bizhelper.WithFastPaginator_IndexField("code_id"),
 				)
 				irs = nil
 				for ir := range ch {
 					irs = append(irs, ir)
 				}
-				warmIrConstValues(GetDB(), progName, irs)
+				warmIrConstValues(db, progName, irs)
 			}
 			for _, ir := range irs {
 				if ir == nil {
@@ -136,7 +151,7 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 
 // Warm one hop before publishing the roots. Lazy instruction decoding can
 // then resolve keys, members and owners from the same raw-row cache.
-func preloadYieldRelations(program string, roots []*IrCode, deferOffsets bool) {
+func preloadYieldRelations(db *gorm.DB, program string, roots []*IrCode, deferOffsets bool) {
 	var related, offsets []int64
 	addPair := func(a, b int64) {
 		related = append(related, a, b)
@@ -155,7 +170,6 @@ func preloadYieldRelations(program string, roots []*IrCode, deferOffsets bool) {
 			addPair(ir.ObjectParent, ir.ObjectKey)
 		}
 	}
-	db := GetDB()
 	PreloadIrCodesByIdsFast(db, program, related)
 	if !deferOffsets {
 		_ = PreloadOffsetsByValueIDsForRead(db, program, append(offsets, related...))
@@ -208,12 +222,12 @@ func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName str
 		// This query is already the complete ConstType search. Retrying with
 		// an unbounded GORM Pluck after timeout both repeats expensive work
 		// and loses rule cancellation. Surface failures to the scan instead.
-		ids, err := nativeGetIrCodeIDsByConstTypeContext(ctx, GetDB(), progName, compareMode, value)
+		ids, err := nativeGetIrCodeIDsByConstTypeContext(ctx, programIRDBContext(ctx, db, progName), progName, compareMode, value)
 		if err != nil {
 			reportQueryError(ctx, err)
 			return emptyIrCodeChan()
 		}
-		return filterLoaded(yieldIrCodes(ctx, progName, ids))
+		return filterLoaded(yieldIrCodesFromDB(programIRDBContext(ctx, db, progName).New(), ctx, progName, ids))
 	}
 
 	names := cache.GetIDsByPattern(value, compareMode)
@@ -226,7 +240,7 @@ func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName str
 		log.Errorf("failed to get matched ids: %v", err)
 		return emptyIrCodeChan()
 	}
-	return filterLoaded(yieldIrCodes(ctx, progName, ids))
+	return filterLoaded(yieldIrCodesFromDB(programIRDBContext(ctx, db, progName).New(), ctx, progName, ids))
 }
 
 func symbolFields(mod MatchMode) []string {
@@ -259,7 +273,7 @@ func lookupSymbolIDs(ctx context.Context, db *gorm.DB, program string, mod Match
 				predicates = append(predicates, field+" IN (?)")
 				args = append(args, names)
 			}
-			return readInstructionIDs(ctx, base.Where(strings.Join(predicates, " OR "), args...), "DISTINCT "+TableIrIndices+".value_id")
+			return readInstructionIDsOn(ctx, base.Where(strings.Join(predicates, " OR "), args...), programIRDBContext(ctx, db, program), "DISTINCT "+TableIrIndices+".value_id")
 		}
 	}
 	// Each UNION arm binds its own list. Keep individual IN lists below
@@ -269,7 +283,7 @@ func lookupSymbolIDs(ctx context.Context, db *gorm.DB, program string, mod Match
 	for start := 0; start < len(names); start += chunkSize {
 		chunk := names[start:min(start+chunkSize, len(names))]
 		query, args := symbolLookupSQL(scope.QuotedTableName(), condition, scope.SQLVars, fields, chunk)
-		rows, err := nativeQueryContextDB(db, ctx, query, args...)
+		rows, err := nativeQueryContextDB(programIRDBContext(ctx, db, program), ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}

@@ -105,6 +105,7 @@ func CompileDiffProgramAndSaveToDB(
 	}
 
 	diffOpts := []ssaconfig.Option{
+		ssaconfig.WithContext(ctx),
 		WithLanguage(language),
 		WithFileSystem(diffFS),
 	}
@@ -133,6 +134,11 @@ func CompileDiffProgramAndSaveToDB(
 		return nil, utils.Wrap(err, "failed to create config")
 	}
 
+	build, release, err := config.beginIRBuild(config.GetProgramName())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	diffProgram, err := config.parseProjectWithFS(diffFS, func(f float64, s string, a ...any) {
 		config.Processf(f, s, a...)
 	})
@@ -140,7 +146,16 @@ func CompileDiffProgramAndSaveToDB(
 		if !errors.Is(err, ErrNoFoundCompiledFile) || !hasDeleteEntries(fileHashMap) {
 			return nil, utils.Wrap(err, "failed to compile diff file system")
 		}
-		diffProgram = createDeleteOnlyProgram(ctx, config.GetLatestProgramName(), projectID)
+		if build != nil {
+			meta := &ssadb.IrProgram{ProgramName: config.GetLatestProgramName(), ProgramKind: ssadb.Application, ProjectID: projectID}
+			if err = build.Publish(config.GetContext(), meta); err != nil {
+				return nil, err
+			}
+			diffProgram = NewProgram(ssa.NewProgramFromDB(meta), config)
+			diffProgram.irProgram = meta
+		} else {
+			diffProgram = createDeleteOnlyProgram(ctx, config.GetLatestProgramName(), projectID)
+		}
 	}
 	if diffProgram == nil {
 		return nil, utils.Errorf("diff file system compilation produced no program")
@@ -219,14 +234,7 @@ func (c *Config) cleanupProgramBeforeCompile(programName string, forced bool) er
 		stage = "recompile project, delete old data for existing program"
 	}
 	c.Processf(0, "%s...", stage)
-	// Pin the connection only when there are rows to remove. The delete
-	// profile and the original pool size must also be restored on panic.
-	db := ssadb.GetDB()
-	restorePool := ssadb.BeginSQLiteSingleConn(db)
-	defer restorePool()
-	restorePragmas := ssadb.BeginSQLiteBulkDelete(db)
-	defer restorePragmas()
-	if err := ssadb.DeleteProgramIrCode(db, programName); err != nil {
+	if err := ssadb.DeleteProgramIrCodeForCompile(c.ctx, ssadb.GetDB(), programName); err != nil {
 		return utils.Wrap(err, "failed to clear old IR data before compile")
 	}
 	ProgramCache.Remove(programName)
@@ -281,6 +289,25 @@ func (c *Config) limitLocalSQLiteCompileHeap() func() {
 	}
 }
 
+func (c *Config) beginIRBuild(name string) (*ssadb.ProgramShard, func(), error) {
+	noop := func() {}
+	if c.databaseKind != ssa.ProgramCacheDBWrite || c.GetCompilePeepholeSize() != 0 || c.GetCompileAstOnly() {
+		return nil, noop, nil
+	}
+	if build := ssadb.ProgramShardFromContext(c.GetContext(), name); build != nil {
+		return build, noop, nil
+	}
+	build, err := ssadb.BeginProgramShard(ssadb.GetDB(), name)
+	if err != nil || build == nil {
+		return nil, noop, err
+	}
+	previous, outer := c.GetContext(), c.ctx
+	ctx := build.Context(previous)
+	_ = ssaconfig.WithContext(ctx)(c.Config)
+	c.ctx = ctx
+	return build, func() { c.ctx = outer; _ = ssaconfig.WithContext(previous)(c.Config); build.Close() }, nil
+}
+
 func (c *Config) parseProject() (progs Programs, err error) {
 	// Wire up debug/pprof output when debug_dir is set.
 	// Keep the shared Postgres SSA IR DB (redirectSSADB=false) so the
@@ -313,6 +340,11 @@ func (c *Config) parseProject() (progs Programs, err error) {
 	}
 	// Non-unique IR indexes are rebuilt once, after the inserts, instead of
 	// being maintained row by row. The captured DDL is what gets replayed.
+	build, release, err := c.beginIRBuild(programNameToDelete)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var suspendedIndexes []string
 	defer func() {
 		c.Cleanup()
@@ -321,19 +353,19 @@ func (c *Config) parseProject() (progs Programs, err error) {
 			err = utils.Errorf("compile panic: %v", r)
 			log.Errorf("compile panic: %v", r)
 			utils.PrintCurrentGoroutineRuntimeStack()
-			if !memoryOnly && programNameToDelete != "" {
+			if build == nil && !memoryOnly && programNameToDelete != "" {
 				log.Infof("cleaning up program data due to panic: %s", programNameToDelete)
 				ssadb.DeleteProgram(ssadb.GetDB(), programNameToDelete)
 			}
 		} else if err != nil {
-			if !memoryOnly && programNameToDelete != "" {
+			if build == nil && !memoryOnly && programNameToDelete != "" {
 				log.Infof("cleaning up program data due to error: %s", programNameToDelete)
 				ssadb.DeleteProgram(ssadb.GetDB(), programNameToDelete)
 			}
 		}
 		// Rebuild after a failed compile's cleanup so a shared database is not
 		// left without the indexes other programs are queried through.
-		if memoryOnly {
+		if memoryOnly || build != nil {
 			return
 		}
 		if restoreErr := ssadb.RestoreSecondaryIndexes(ssadb.GetDB(), suspendedIndexes); restoreErr != nil {
@@ -356,14 +388,14 @@ func (c *Config) parseProject() (progs Programs, err error) {
 		if c.GetCompileReCompile() {
 			c.Processf(0, "recompile incremental project, keep base program...")
 		}
-	} else if !memoryOnly {
+	} else if !memoryOnly && build == nil {
 		err := c.cleanupProgramBeforeCompile(programName, c.GetCompileReCompile())
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	if !memoryOnly {
+	if !memoryOnly && build == nil {
 		// SSA sets the WAL and page cache profile on every SQLite connection
 		// at open. Reapplying the generic tuner here changes just one writer.
 		var suspendErr error

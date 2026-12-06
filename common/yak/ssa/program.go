@@ -51,6 +51,12 @@ func NewProgram(
 ) *Program {
 	cfg = ensureProgramConfig(cfg)
 	programName := cfg.GetProgramName()
+	var names *ssadb.NameCache
+	if build := ssadb.ProgramShardFromContext(cfg.GetContext(), programName); build != nil && databaseKind != ProgramCacheMemory {
+		names = ssadb.NewNameCacheWithDB(programName, build.Writer())
+	} else {
+		names = ssadb.NewNameCache(programName, databaseKind != ProgramCacheMemory)
+	}
 	prog := &Program{
 		Name:                    programName,
 		ProgramKind:             kind,
@@ -76,7 +82,7 @@ func NewProgram(
 		Template:                make(map[string]tl.TemplateGeneratedInfo),
 		CurrentIncludingStack:   utils.NewStack[string](),
 		config:                  NewLanguageConfig(),
-		NameCache:               ssadb.NewNameCache(programName, databaseKind != ProgramCacheMemory),
+		NameCache:               names,
 		compileConfig:           cfg,
 		deferredBuilds:          omap.NewEmptyOrderedMap[string, *deferredBuildTask](),
 	}
@@ -457,8 +463,8 @@ func (prog *Program) SearchIndexAndOffsetByOffset(searchOffset int) (index int, 
 }
 
 func (prog *Program) GetFrontValueByOffset(searchOffset int) (offset int, value Value) {
-	prog.offsetMu.RLock()
-	defer prog.offsetMu.RUnlock()
+	prog.OffsetRLock()
+	defer prog.OffsetRUnlock()
 	index, offset := prog.SearchIndexAndOffsetByOffset(searchOffset)
 	// 如果二分查找的结果是大于目标值的，那么就需要回退一个
 	if offset > searchOffset {

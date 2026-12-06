@@ -375,6 +375,7 @@ type Program struct {
 	offsetMu          sync.RWMutex
 	OffsetMap         map[int]*OffsetItem
 	OffsetSortedSlice []int
+	offsetsUnsorted   bool
 
 	// package Loader
 	Loader      *ssautil.PackageFileLoader

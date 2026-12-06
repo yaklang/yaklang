@@ -325,6 +325,9 @@ func DeleteProgramChecked(db *gorm.DB, program string) error {
 	if err := validateProgramDeletion(db, program); err != nil {
 		return err
 	}
+	if handled, err := deleteShardedProgram(db, program, true); handled || err != nil {
+		return err
+	}
 	err := errors.Join(
 		deleteProgramCodeOnly(db, program),
 		deleteProgramAuditResult(db, program),
@@ -342,6 +345,9 @@ func DeleteProgramChecked(db *gorm.DB, program string) error {
 // It returns the collected failures only after all tables have been attempted.
 func DeleteProgramIrCode(db *gorm.DB, program string) error {
 	if err := validateProgramDeletion(db, program); err != nil {
+		return err
+	}
+	if handled, err := deleteShardedProgram(db, program, false); handled || err != nil {
 		return err
 	}
 	return errors.Join(

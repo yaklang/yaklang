@@ -104,6 +104,7 @@ func preloadOffsets(db *gorm.DB, programName string, valueIDs []int64, readOnly 
 	if db == nil {
 		db = GetDB()
 	}
+	db = programIRDB(db, programName)
 	program := strings.TrimSpace(programName)
 	if program == "" {
 		_, err := nativeGetOffsetsByValueIDs(db, program, valueIDs)
@@ -111,13 +112,14 @@ func preloadOffsets(db *gorm.DB, programName string, valueIDs []int64, readOnly 
 	}
 	// Capture the generation before the query. A write that races the read
 	// must retire its result even if the read publishes last.
-	generation := offsetCacheGeneration(program)
+	key := shardCacheKey(db, program)
+	generation := offsetCacheGeneration(key)
 	cache := offsetReadCache()
 	if readOnly {
 		var missing []int64
 		for _, id := range valueIDs {
 			if id > 0 {
-				if _, ok := cache.Get(offsetCacheKey{program, generation, id}); !ok {
+				if _, ok := cache.Get(offsetCacheKey{key, generation, id}); !ok {
 					missing = append(missing, id)
 				}
 			}
@@ -144,7 +146,7 @@ func preloadOffsets(db *gorm.DB, programName string, valueIDs []int64, readOnly 
 		grouped[row.ValueID] = append(grouped[row.ValueID], cloneOffset(row))
 	}
 	for valueID, bindings := range grouped {
-		cache.Set(offsetCacheKey{program: program, generation: generation, valueID: valueID}, bindings)
+		cache.Set(offsetCacheKey{program: key, generation: generation, valueID: valueID}, bindings)
 	}
 	return nil
 }

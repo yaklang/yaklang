@@ -21,6 +21,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -1716,7 +1717,9 @@ Exports structured report (sarif/irify).`,
 				restoreAnalyzeGC()
 			}
 		}()
-		tuneAnalyzeGC := !config.GetCompileMemory() && !config.GetSyntaxFlowMemory() &&
+		memoryScan := config.GetCompileMemory() && config.GetSyntaxFlowMemory()
+		databaseScan := !config.GetCompileMemory() && !config.GetSyntaxFlowMemory()
+		tuneAnalyzeGC := (memoryScan || databaseScan) &&
 			strings.TrimSpace(os.Getenv("GOGC")) == "" && strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == ""
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
@@ -1724,17 +1727,42 @@ Exports structured report (sarif/irify).`,
 			syntaxflow_scan.WithStageCallback(func(stage syntaxflow_scan.ProductStage, overall, progress float64, info *syntaxflow_scan.RuleProcessInfoList) {
 				if tuneAnalyzeGC && stage == syntaxflow_scan.StageAnalyze && progress == 0 {
 					analyzeGC.Do(func() {
-						db := ssadb.GetDB()
-						if db == nil || db.DB() == nil || db.Dialect().GetName() != "sqlite3" {
+						if memorybudget.Usable() < 4<<30 {
 							return
 						}
-						var path string
-						if err := db.DB().QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path); err != nil {
-							return
-						}
-						file, err := os.Stat(path)
-						if err != nil || file.Size() < 256<<20 || memorybudget.Usable() < 4<<30 {
-							return
+						if memoryScan {
+							var stats runtime.MemStats
+							runtime.ReadMemStats(&stats)
+							// Tune large resident graphs only when the analysis budget leaves room for allocations.
+							if stats.HeapAlloc < 512<<20 || stats.HeapAlloc > 2<<30 {
+								return
+							}
+						} else {
+							db := ssadb.GetDB()
+							if db == nil || db.DB() == nil || db.Dialect().GetName() != "sqlite3" {
+								return
+							}
+							var path string
+							if err := db.DB().QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path); err != nil {
+								return
+							}
+							file, err := os.Stat(path)
+							if err != nil {
+								return
+							}
+							totalSize := file.Size()
+							shards, _ := os.ReadDir(filepath.Join(filepath.Dir(path), "programs"))
+							for _, shard := range shards {
+								if filepath.Ext(shard.Name()) != ".ssadb" || !shard.Type().IsRegular() {
+									continue
+								}
+								if info, err := shard.Info(); err == nil {
+									totalSize += info.Size()
+								}
+							}
+							if totalSize < 256<<20 {
+								return
+							}
 						}
 						// The CLI's low default GOGC suits startup but repeatedly
 						// traces the live instruction graph during parallel analysis.

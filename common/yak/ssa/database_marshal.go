@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"github.com/yaklang/gorm"
 	"reflect"
 
 	"github.com/yaklang/yaklang/common/go-funk"
@@ -461,7 +462,11 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		// const_id. GetIrConstValue answers from the program's short-const
 		// cache, so this is a map lookup unless the value is long.
 		if ir.ConstID != 0 {
-			if value := ssadb.GetIrConstValue(nil, ir.ProgramName, ir.ConstID); value != nil {
+			var db *gorm.DB
+			if cache != nil {
+				db = cache.db
+			}
+			if value := ssadb.GetIrConstValue(db, ir.ProgramName, ir.ConstID); value != nil {
 				raw := value.Raw()
 				c := newConstByMap(raw)
 				if c == nil {
