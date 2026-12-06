@@ -49,6 +49,11 @@ func (task compileBatchCleanup) run() error {
 	if task.structScan {
 		index := &structResidentOpcodeIndex{prog: task.program}
 		for _, unit := range task.batch.units {
+			if unit != nil {
+				index.files = append(index.files, unit.Files...)
+			}
+		}
+		for _, unit := range task.batch.units {
 			if unit == nil {
 				continue
 			}

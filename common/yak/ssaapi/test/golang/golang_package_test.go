@@ -141,12 +141,8 @@ func TestPackage_muti_file_init(t *testing.T) {
 		"hello world",
 	}
 
-	func main() {
-		if true {
-
-		}else{
-			println(str[0])
-		}
+	func run() {
+		println(str[0])
 	}
 	`)
 

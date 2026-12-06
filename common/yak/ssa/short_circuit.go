@@ -23,15 +23,15 @@ func (b *FunctionBuilder) BuildShortCircuit(left, right func() Value, isAnd bool
 		b.AssignVariable(b.CreateVariable(name), value)
 	}
 	leftValue := left()
-	if constant, ok := ToConstInst(leftValue); ok && constant.IsBoolean() {
+	if constant, ok := ConstantBoolean(leftValue); ok {
 		if isAnd {
-			if !constant.Boolean() {
-				return constant
+			if !constant {
+				return leftValue
 			}
 			return right()
 		}
-		if constant.Boolean() {
-			return constant
+		if constant {
+			return leftValue
 		}
 		return right()
 	}

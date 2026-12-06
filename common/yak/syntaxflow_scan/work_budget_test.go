@@ -138,3 +138,17 @@ func TestEffectiveRuleWorkLimitAutoScale(t *testing.T) {
 	require.Equal(t, int64(0), effectiveRuleWorkLimit(0, 5_000_000),
 		"disabled work limit stays disabled")
 }
+
+func TestProjectIncludeWorkLimit(t *testing.T) {
+	defaults, err := ssaconfig.New(ssaconfig.ModeAll)
+	require.NoError(t, err)
+	require.Zero(t, defaults.GetScanIncludeWorkLimit())
+	for _, limit := range []int64{-1, 0, 17} {
+		root, err := ssaconfig.New(ssaconfig.ModeAll, ssaconfig.WithScanIncludeWorkLimit(limit))
+		require.NoError(t, err)
+		cfg := &Config{Config: root, ScanTaskCallback: &ScanTaskCallback{}}
+		stage, err := ssaconfig.New(ssaconfig.ModeAll, sharedScanCallbackOptions(cfg)...)
+		require.NoError(t, err)
+		require.Equal(t, max(int64(0), limit), stage.GetScanIncludeWorkLimit())
+	}
+}

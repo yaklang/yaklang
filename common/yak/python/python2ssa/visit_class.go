@@ -194,9 +194,13 @@ func (b *singleFileBuilder) visitClassConstant(exprStmt *pythonparser.Expr_stmtC
 	}
 
 	var value ssa.Value
+	var annotation ssa.Type
 	if assignPart := exprStmt.Assign_part(); assignPart != nil {
 		assignPartCtx, ok := assignPart.(*pythonparser.Assign_partContext)
 		if ok {
+			if assignPartCtx.COLON() != nil && assignPartCtx.Test() != nil {
+				annotation = b.resolveAnnotationType(assignPartCtx.Test().GetText())
+			}
 			rhsExprs := assignPartCtx.AllTestlist_star_expr()
 			if len(rhsExprs) > 0 {
 				rhs := b.VisitTestlistStarExpr(rhsExprs[0])
@@ -209,6 +213,9 @@ func (b *singleFileBuilder) visitClassConstant(exprStmt *pythonparser.Expr_stmtC
 
 	if value == nil {
 		value = b.EmitUndefined("class_member")
+	}
+	if annotation != nil {
+		value.SetType(annotation)
 	}
 
 	for _, target := range targets {
@@ -275,10 +282,14 @@ func (b *singleFileBuilder) visitClassMethodWithModifier(funcdef *pythonparser.F
 		b.syncBlueprintContainerMember(blueprint, methodName, newFunc)
 	}
 
+	b.recordSignature(newFunc, funcdef.Typedargslist())
+	if isClassMethod && len(b.signatures[newFunc]) > 0 {
+		b.signatures[newFunc] = b.signatures[newFunc][1:]
+	}
 	store := b.StoreFunctionBuilder()
 	params := ssa.DetachAST(funcdef.Typedargslist())
 	bodySuite := ssa.DetachAST(funcdef.Suite())
-	blueprint.AddLazyBuilder(func() {
+	newFunc.AddLazyBuilder(func() {
 		switchHandler := b.SwitchFunctionBuilder(store)
 		defer switchHandler()
 
@@ -288,49 +299,57 @@ func (b *singleFileBuilder) visitClassMethodWithModifier(funcdef *pythonparser.F
 			b.MarkedThisClassBlueprint = nil
 		}()
 
-		if isConstructor {
-			// $self is a placeholder matching the call-site's prepended Undefined argument.
-			// The real instance is created separately and bound to "self".
-			b.NewParam("$self")
-			instance := b.EmitMakeWithoutType(nil, nil)
-			instance.SetType(blueprint)
-			selfVar := b.CreateVariable("self")
-			b.AssignVariable(selfVar, instance)
-
-			if params != nil {
-				b.buildFuncParamsSkipFirst(params)
-			}
-		} else if isStaticMethod {
-			if params != nil {
-				b.buildFuncParams(params)
-			}
-		} else if isClassMethod {
-			if params != nil {
-				b.buildFuncParamsSkipFirst(params)
-			}
+		var receiver ssa.Value
+		if isStaticMethod {
+			b.buildFuncParams(params)
 		} else {
-			selfParam := b.NewParam("self")
-			selfParam.SetType(blueprint)
-			selfVar := b.CreateVariable("self")
-			b.AssignVariable(selfVar, selfParam)
-
-			if params != nil {
-				b.buildFuncParamsSkipFirst(params)
+			selfName := "self"
+			if p, ok := params.(*pythonparser.TypedargslistContext); ok {
+				if names := collectParamNames(p); len(names) > 0 {
+					selfName = names[0]
+				}
 			}
+			if !isClassMethod {
+				self := b.NewParam(selfName)
+				self.SetType(blueprint)
+				receiver = self
+			}
+			b.buildFuncParamsSkipFirst(params)
 		}
 
 		if bodySuite != nil {
 			b.VisitSuite(bodySuite)
 		}
 
-		if isConstructor {
-			selfVal := b.ReadValue("self")
-			if selfVal != nil {
-				b.EmitReturn([]ssa.Value{selfVal})
-			}
+		if isConstructor && receiver != nil {
+			b.EmitReturn([]ssa.Value{receiver})
 		}
 
 		b.Finish()
 		b.FunctionBuilder = b.PopFunction()
 	})
+	blueprint.AddLazyBuilder(newFunc.Build)
+}
+
+// The SSA call emitter obtains implicit self from the callee value. Each
+// descriptor access needs its own bound method, including inherited methods.
+func (b *singleFileBuilder) instanceMethod(obj ssa.Value, name string) ssa.Value {
+	bp, ok := ssa.ToBluePrintType(obj.GetType())
+	if !ok || bp.Container() == obj {
+		return nil
+	}
+	method, ok := ssa.ToFunction(bp.GetNormalMethod(name))
+	if !ok {
+		return nil
+	}
+	key := b.EmitConstInstPlaceholder(name)
+	proxy := b.EmitUndefined("$python.bound." + name)
+	proxy.Kind = ssa.UndefinedMemberValid
+	proxy.SetType(method.GetType())
+	ssa.AddObjectKeyPair(proxy, obj, key)
+	if user, ok := obj.(ssa.User); ok {
+		key.AddUser(user)
+	}
+	ssa.Point(proxy, method)
+	return proxy
 }

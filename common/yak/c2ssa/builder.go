@@ -110,6 +110,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.C
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

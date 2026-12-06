@@ -125,6 +125,11 @@ type Builder interface {
 	BuildFromAST(FrontAST, *FunctionBuilder) error
 	FilterFile(string) bool
 	GetLanguage() ssaconfig.Language
+	// GetRuleLanguages names the languages whose SyntaxFlow rules also apply to
+	// programs this frontend compiles. A frontend that is a superset of another
+	// language declares it: C++ returns C, so a C++ project runs the C rule set
+	// as well. nil means only GetLanguage's rules run.
+	GetRuleLanguages() []ssaconfig.Language
 	PreHandlerAnalyzer
 	UnitPartitioner
 }
@@ -150,6 +155,12 @@ func (d *PreHandlerBase) AfterPreHandlerProject(builder *FunctionBuilder) {
 
 func (*PreHandlerBase) UsesDeferredFileBuild() bool {
 	return false
+}
+
+// GetRuleLanguages defaults to no extra language: a frontend runs only the
+// rules written for the language its GetLanguage reports.
+func (*PreHandlerBase) GetRuleLanguages() []ssaconfig.Language {
+	return nil
 }
 
 // PartitionCompileUnits is the default directory-based partition. Language

@@ -24,7 +24,7 @@ println(b);
 func TestCSharp_IfPrintln(t *testing.T) {
 	CheckCSharpPrintlnValue(`
 int a = 1;
-if (true) {
+if (check()) {
     a = 2;
 } else {
     a = 3;

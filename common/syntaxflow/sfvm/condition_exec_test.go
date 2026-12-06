@@ -85,6 +85,25 @@ func TestBuildFilterMask_DerivesMaskFromSourceValueBitVector(t *testing.T) {
 	require.Equal(t, []bool{false, true, false}, mask)
 }
 
+func TestFilterScopeDoesNotReuseCapturedAnchorSlots(t *testing.T) {
+	frame := newSfFrameEx(nil, "", nil, nil, NewConfig())
+	frame.Flush()
+	call := newBitVectorValue("call")
+	arg := newBitVectorValue("arg")
+	unrelated := newBitVectorValue("unrelated")
+	first := frame.beginAnchorScope(ValuesOf(call, unrelated))
+	MergeAnchor(call, arg)
+	frame.restoreAnchorScope(first)
+
+	// A call's captured argument can retain the call's slot. A later
+	// predicate over a different list must not select that slot by mistake.
+	second := frame.beginAnchorScope(ValuesOf(unrelated, arg))
+	defer frame.restoreAnchorScope(second)
+	mask, err := buildFilterMask(second, ValuesOf(arg))
+	require.NoError(t, err)
+	require.Equal(t, []bool{false, true}, mask)
+}
+
 func TestApplyCondition_Mask(t *testing.T) {
 	a := newBitVectorValue("a")
 	b := newBitVectorValue("b")

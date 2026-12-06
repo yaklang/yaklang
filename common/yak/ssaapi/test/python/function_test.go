@@ -94,9 +94,9 @@ p = Point(3, 4)
 sink(p.x)
 sink(p.y)`
 		ssatest.CheckSyntaxFlow(t, code,
-			"sink(* as $param)",
+			"sink(* #-> * as $param)",
 			map[string][]string{
-				"param": {"Undefined-p.x(valid)", "Undefined-p.y(valid)"},
+				"param": {"3", "4"},
 			},
 			ssaapi.WithLanguage(ssaconfig.PYTHON))
 	})
@@ -112,11 +112,11 @@ func TestPython_ClassMethodFlow(t *testing.T) {
         return 100
 
 c = Counter()
-x = c.get_val()`
+sink(c.get_val())`
 		ssatest.CheckSyntaxFlow(t, code,
-			"get_val() as $ret",
+			"sink(* #-> * as $ret)",
 			map[string][]string{
-				"ret": {"Undefined-c.get_val(Function-Counter.Counter(Undefined-Counter))"},
+				"ret": {"100"},
 			},
 			ssaapi.WithLanguage(ssaconfig.PYTHON))
 	})

@@ -8,6 +8,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast"
 	"github.com/yaklang/yaklang/common/yak/typescript/frontend/core"
@@ -173,7 +174,7 @@ func (b *builder) VisitStatement(node *ast.Node) interface{} {
 	if b.IsBlockFinish() {
 		return nil
 	}
-	b.AppendBlockRange()
+	b.extendBlockRange()
 
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
@@ -235,6 +236,29 @@ func (b *builder) VisitStatement(node *ast.Node) interface{} {
 		b.NewError(ssa.Error, TAG, UnhandledStatement())
 	}
 	return nil
+}
+
+func (b *builder) extendBlockRange() {
+	current := b.CurrentRange
+	if current == nil {
+		return
+	}
+	block := b.CurrentBlock
+	previous := block.GetRange()
+	if previous == nil {
+		block.SetRange(current)
+		return
+	}
+	editor := previous.GetEditor()
+	if editor == nil || editor != current.GetEditor() {
+		return
+	}
+	start := min(previous.GetStartOffset(), current.GetStartOffset())
+	end := max(previous.GetEndOffset(), current.GetEndOffset())
+	if start != previous.GetStartOffset() || end != previous.GetEndOffset() {
+		// Construct the span from offsets and leave source text lazy.
+		block.SetRange(memedit.NewRangeFromOffsets(editor, start, end))
+	}
 }
 
 func (b *builder) VisitVariableStatement(node *ast.VariableStatement) interface{} {
@@ -362,7 +386,7 @@ func (b *builder) VisitUndefinedLiteral(node *ast.Node) ssa.Value {
 	defer recoverRange()
 
 	// 创建undefined常量
-	return b.EmitUndefined("")
+	return b.emitJSUndefined()
 }
 
 // VisitIfStatement 访问if语句
@@ -376,6 +400,7 @@ func (b *builder) VisitIfStatement(node *ast.IfStatement) interface{} {
 
 	// 创建if构建器
 	ifBuilder := b.CreateIfBuilder()
+	ifBuilder.PruneConstantBranches = true
 
 	// 辅助结构体
 	type conditionBlock struct {
@@ -1812,8 +1837,8 @@ func (b *builder) VisitExpression(node *ast.Expression, isLval bool) (*ssa.Varia
 			return b.CreateJSVariable(identifierName), nil
 		}
 		// undefined 是一个 identifier
-		if identifierName == "undefined" {
-			return nil, b.EmitUndefined("")
+		if identifierName == "undefined" && utils.IsNil(readValue) {
+			return nil, b.emitJSUndefined()
 		}
 
 		// 如果当前正在构建类 在这个构建类的上下文环境中(比如你在构建某个类的方法) 则采用这套机制
@@ -1922,6 +1947,9 @@ func (b *builder) VisitExpression(node *ast.Expression, isLval bool) (*ssa.Varia
 		}
 	case ast.KindElementAccessExpression:
 		obj, arg := b.VisitElementAccessExpression(node.AsElementAccessExpression())
+		if arg == nil && isJSUndefined(obj) {
+			return nil, obj
+		}
 		if obj == nil || arg == nil {
 			return nil, nil
 		}
@@ -2066,6 +2094,23 @@ func (b *builder) VisitBinaryExpression(node *ast.BinaryExpression) ssa.Value {
 	}
 
 	left := b.VisitRightValueExpression(node.Left)
+	if node.OperatorToken.Kind == ast.KindQuestionQuestionToken && !utils.IsNil(left) {
+		readRight := func() ssa.Value { return b.VisitRightValueExpression(node.Right) }
+		if isJSUndefined(left) {
+			return readRight()
+		}
+		if literal, ok := ssa.ReachingConstant(left); ok {
+			if literal.GetRawValue() == nil {
+				return readRight()
+			}
+			return left
+		}
+		return handlerJumpExpression(
+			func(string) ssa.Value {
+				return b.EmitBinOp(ssa.OpLogicOr, b.EmitBinOp(ssa.OpEq, left, b.EmitConstInstNil()), b.EmitBinOp(ssa.OpEq, left, b.EmitUndefined("")))
+			}, readRight, func() ssa.Value { return left }, ssa.OrExpressionVariable,
+		)
+	}
 	right := b.VisitRightValueExpression(node.Right)
 
 	if left == nil || right == nil {
@@ -2130,20 +2175,6 @@ func (b *builder) VisitBinaryExpression(node *ast.BinaryExpression) ssa.Value {
 				return right
 			},
 			ssa.OrExpressionVariable,
-		)
-	// Nullish Coalescing ??
-	case ast.KindQuestionQuestionToken:
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return b.EmitBinOp(ssa.OpLogicOr, b.EmitBinOp(ssa.OpEq, left, ssa.NewNil()), b.EmitBinOp(ssa.OpEq, left, ssa.NewUndefined("")))
-			},
-			func() ssa.Value {
-				return right
-			},
-			func() ssa.Value {
-				return left
-			},
-			ssa.AndExpressionVariable,
 		)
 	// Arithmetic Assignment += -= *= /= %= **=
 	case ast.KindPlusEqualsToken, ast.KindMinusEqualsToken, ast.KindAsteriskEqualsToken, ast.KindSlashEqualsToken, ast.KindPercentEqualsToken, ast.KindAsteriskAsteriskEqualsToken:
@@ -2274,6 +2305,15 @@ func (b *builder) VisitCallExpression(node *ast.CallExpression) ssa.Value {
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
 
+	callee := b.VisitRightValueExpression(node.Expression)
+	if utils.IsNil(callee) {
+		b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, InvalidFunctionCallee())
+		return b.EmitUndefined("")
+	}
+	if b.shortCircuitsOptionalChain(node.AsNode(), node.Expression, node.QuestionDotToken != nil, callee) {
+		return b.emitJSUndefined()
+	}
+
 	// 处理参数列表
 	var args []ssa.Value
 	if node.AsNode().ArgumentList() != nil && len(node.Arguments.Nodes) > 0 {
@@ -2286,13 +2326,6 @@ func (b *builder) VisitCallExpression(node *ast.CallExpression) ssa.Value {
 				args = append(args, b.EmitUndefined(""))
 			}
 		}
-	}
-
-	var callee ssa.Value
-	callee = b.VisitRightValueExpression(node.Expression)
-	if utils.IsNil(callee) {
-		b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, InvalidFunctionCallee())
-		return b.EmitUndefined("")
 	}
 
 	// 检查是否是 Promise 的特殊方法调用（then, catch, finally）
@@ -2362,15 +2395,15 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 
 	var values []ssa.Value
 	var keys []ssa.Value
-	hasNamedProperty := false
+	var spreadSources []ssa.Value
 
 	// 没有属性的情况下，创建一个空对象
 	if objLiteral.Properties == nil || len(objLiteral.Properties.Nodes) == 0 {
-		b.CreateObjectWithMap(keys, values)
+		return b.CreateObjectWithMap(keys, values)
 	}
 
 	// 处理所有属性
-	for i, prop := range objLiteral.Properties.Nodes {
+	for _, prop := range objLiteral.Properties.Nodes {
 		if prop == nil {
 			continue
 		}
@@ -2388,11 +2421,28 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 			spreadAssignment := prop.AsSpreadAssignment()
 			if spreadAssignment.Expression != nil {
 				expressionValue := b.VisitRightValueExpression(spreadAssignment.Expression)
-				if expressionValue != nil {
-					// TODO: 处理展开运算符
-					// 将展开对象的属性合并到当前对象中
-					// 这需要运行时支持
-					b.NewErrorWithPos(ssa.Warn, TAG, b.CurrentRange, "Spread properties not fully implemented yet")
+				if !utils.IsNil(expressionValue) {
+					_, concrete := ssa.ToMake(expressionValue)
+					if !concrete || len(expressionValue.GetMask()) > 0 {
+						spreadSources = append(spreadSources, expressionValue)
+						// Unknown own keys can override any preceding property.
+						// Keep both possible origins for a previously known key.
+						for idx, key := range keys {
+							previous := values[idx]
+							maybe := b.EmitUndefined("")
+							maybe.AddMask(previous)
+							maybe.AddMask(b.ReadMemberCallValue(expressionValue, key))
+							values[idx] = maybe
+						}
+					}
+					if !concrete {
+						continue
+					}
+					// Snapshot known own properties before evaluating later initializers.
+					for _, pair := range ssa.GetLastWinsMemberPairs(expressionValue) {
+						keys = append(keys, pair.Key)
+						values = append(values, b.ReadMemberCallValue(expressionValue, pair.Key))
+					}
 				}
 			}
 			continue
@@ -2400,15 +2450,6 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 
 		// 处理属性赋值
 		if ast.IsPropertyAssignment(prop) {
-			if i == 0 {
-				hasNamedProperty = true
-			}
-
-			if !hasNamedProperty {
-				b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, "Unexpected token ':'")
-				return nil
-			}
-
 			propAssignment := prop.AsPropertyAssignment()
 			var key ssa.Value
 			var value ssa.Value
@@ -2430,11 +2471,6 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 			}
 		} else if ast.IsShorthandPropertyAssignment(prop) {
 			// 处理简写属性 { x } 等价于 { x: x }
-			if hasNamedProperty {
-				b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, "Unexpected token ':'")
-				return nil
-			}
-
 			shorthand := prop.AsShorthandPropertyAssignment()
 
 			// 属性名和变量名相同
@@ -2470,11 +2506,6 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 			}
 		} else if ast.IsMethodDeclaration(prop) {
 			// 处理方法声明
-			if hasNamedProperty {
-				b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, "Unexpected token ':'")
-				return nil
-			}
-
 			methodDecl := prop.AsMethodDeclaration()
 
 			var methodName string
@@ -2547,13 +2578,13 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 	}
 
 	// 创建对象
-	//if len(keys) == 0 {
-	//	// 没有命名属性，使用数组方式创建
-	//	return b.CreateObjectWithSlice(values)
-	//} else {
-	// 有命名属性，使用map方式创建
-	return b.CreateObjectWithMap(keys, values)
-	//}
+	result := b.CreateObjectWithMap(keys, values)
+	if result != nil {
+		for _, source := range spreadSources {
+			result.AddMask(source)
+		}
+	}
+	return result
 }
 
 // VisitArrayLiteralExpression 访问数组字面量表达式
@@ -2752,6 +2783,35 @@ func (b *builder) VisitPostfixUnaryExpression(node *ast.PostfixUnaryExpression) 
 }
 
 // VisitPropertyAccessExpression 访问属性访问表达式
+// A missing receiver skips the rest of the same chain, including computed
+// keys and call arguments. Parentheses terminate the chain.
+func (b *builder) shortCircuitsOptionalChain(node, receiver *ast.Node, optional bool, value ssa.Value) bool {
+	if optional && isKnownJSNullish(value) || ast.IsOptionalChain(node) && receiver != nil && b.shortCircuited == receiver {
+		b.shortCircuited = node
+		return true
+	}
+	b.shortCircuited = nil
+	return false
+}
+
+func (b *builder) emitJSUndefined() ssa.Value {
+	value := b.EmitUndefined("undefined")
+	value.SetType(ssa.CreateUndefinedType())
+	return value
+}
+
+func isJSUndefined(value ssa.Value) bool {
+	return !utils.IsNil(value) && value.IsUndefined() && value.GetName() == "undefined" &&
+		value.GetType() != nil && value.GetType().GetTypeKind() == ssa.UndefinedTypeKind
+}
+
+func isKnownJSNullish(value ssa.Value) bool {
+	if literal, ok := ssa.ReachingConstant(value); ok {
+		return literal.GetRawValue() == nil
+	}
+	return isJSUndefined(value)
+}
+
 func (b *builder) VisitPropertyAccessExpressionRight(node *ast.PropertyAccessExpression) ssa.Value {
 	if node == nil || b.IsStop() {
 		return nil
@@ -2767,6 +2827,9 @@ func (b *builder) VisitPropertyAccessExpressionRight(node *ast.PropertyAccessExp
 	}
 
 	obj := b.VisitRightValueExpression(node.Expression)
+	if b.shortCircuitsOptionalChain(node.AsNode(), node.Expression, node.QuestionDotToken != nil, obj) {
+		return b.emitJSUndefined()
+	}
 	if utils.IsNil(obj) {
 		var objName string
 		if ast.IsIdentifier(node.Expression) {
@@ -2818,6 +2881,9 @@ func (b *builder) VisitElementAccessExpression(node *ast.ElementAccessExpression
 	defer recoverRange()
 
 	obj := b.VisitRightValueExpression(node.Expression)
+	if b.shortCircuitsOptionalChain(node.AsNode(), node.Expression, node.QuestionDotToken != nil, obj) {
+		return b.emitJSUndefined(), nil
+	}
 	if obj == nil {
 		b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, UnexpectedRightValueForElementAccess())
 		return nil, nil
@@ -3714,17 +3780,16 @@ func (b *builder) MergeTypeWithAnnotation(inferredType, explicitType ssa.Type) s
 
 	// 如果两个类型相同，直接返回
 	if inferredType.GetTypeKind() == explicitType.GetTypeKind() {
-		// 合并完整类型名
-		mergedType := ssa.NewBasicType(explicitType.GetTypeKind(), explicitType.String())
-		mergedType.SetFullTypeNames(explicitType.GetFullTypeNames())
-
-		// 添加推断类型的类型名（如果不同）
-		for _, name := range inferredType.GetFullTypeNames() {
-			if !contains(mergedType.GetFullTypeNames(), name) {
-				mergedType.AddFullTypeName(name)
-			}
+		// A composite type's Go representation carries its fields and
+		// methods. Keep it intact when applying the annotation.
+		mergedType := explicitType
+		if _, ok := explicitType.(*ssa.BasicType); ok {
+			mergedType = ssa.NewBasicType(explicitType.GetTypeKind(), explicitType.String())
+			mergedType.SetFullTypeNames(explicitType.GetFullTypeNames())
 		}
-
+		for _, name := range inferredType.GetFullTypeNames() {
+			mergedType.AddFullTypeName(name)
+		}
 		return mergedType
 	}
 
@@ -3732,16 +3797,6 @@ func (b *builder) MergeTypeWithAnnotation(inferredType, explicitType ssa.Type) s
 	b.NewError(ssa.Warn, TAG, "Type mismatch: inferred type %s vs explicit type %s",
 		inferredType.String(), explicitType.String())
 	return explicitType
-}
-
-// contains 检查字符串切片是否包含指定字符串
-func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
 }
 
 // VisitYieldExpression 访问yield表达式
@@ -5406,6 +5461,9 @@ func (b *builder) ExtractPromiseResolvedValue(promiseValue ssa.Value) ssa.Value 
 	if utils.IsNil(promiseValue) {
 		return b.EmitUndefined("")
 	}
+	if !b.IsPromiseType(promiseValue.GetType()) {
+		return promiseValue
+	}
 	if resolvedValue := b.extractSingleCallReturnValue(promiseValue); resolvedValue != nil {
 		return resolvedValue
 	}
@@ -5420,10 +5478,7 @@ func (b *builder) ExtractPromiseResolvedValue(promiseValue ssa.Value) ssa.Value 
 	resolvedType := b.ExtractPromiseResolvedType(promiseType)
 
 	// 创建一个具有解析类型的值（代表 Promise 的解析结果）
-	resolvedValue := b.EmitUndefined("")
-	resolvedValue.SetType(resolvedType)
-
-	return resolvedValue
+	return b.EmitTypeCast(promiseValue, resolvedType)
 }
 
 func (b *builder) extractSingleCallReturnValue(value ssa.Value) ssa.Value {
@@ -5478,10 +5533,7 @@ func (b *builder) WrapInPromise(value ssa.Value) ssa.Value {
 	}
 
 	// 创建 Promise 值
-	promiseValue := b.EmitUndefined("")
-	promiseValue.SetType(promiseType)
-
-	return promiseValue
+	return b.EmitTypeCast(value, promiseType)
 }
 
 // CreateTypeByName 根据类型名称字符串创建类型

@@ -22,6 +22,50 @@ const pythonModuleBuildDepthLimit = 32
 
 type pyBusyImportKey struct{}
 
+type pyImportPlaceholdersKey struct{}
+
+func pythonImportPlaceholders(prog *ssa.Program) *sync.Map {
+	if prog == nil {
+		return nil
+	}
+	if app := prog.GetApplication(); app != nil {
+		prog = app
+	}
+	if imports, ok := prog.AnalysisCache.Load(pyImportPlaceholdersKey{}); ok {
+		return imports.(*sync.Map)
+	}
+	imports, _ := prog.AnalysisCache.LoadOrStore(pyImportPlaceholdersKey{}, new(sync.Map))
+	return imports.(*sync.Map)
+}
+
+// Keep qualified members when a closure reads an unresolved import. A method
+// can be built by a different compilation unit from the import it captures,
+// so the marker follows the SSA instruction across builders.
+func resolvePythonCapturedImport(value ssa.Value) ssa.Value {
+	if value.GetOpcode() != ssa.SSAOpcodeFreeValue {
+		return value
+	}
+	origin := value
+	for origin.GetOpcode() == ssa.SSAOpcodeFreeValue {
+		captured, ok := ssa.ToParameter(origin)
+		if !ok {
+			return value
+		}
+		parent := captured.GetDefault()
+		// A capture points to a value already defined in an enclosing scope.
+		if parent == nil || parent.GetId() >= origin.GetId() {
+			return value
+		}
+		origin = parent
+	}
+	if imports := pythonImportPlaceholders(origin.GetProgram()); imports != nil {
+		if _, imported := imports.Load(origin.GetId()); imported {
+			return origin
+		}
+	}
+	return value
+}
+
 // pyBeginImportBuild marks a module file as being compiled on demand. It
 // returns false when the file is already busy (import cycle in progress).
 // Busy state is scoped to app.AnalysisCache so completed programs are reclaimed by GC.
@@ -79,7 +123,7 @@ func (b *singleFileBuilder) pythonImportFallbackEnabled() bool {
 //   - the sub-program builds under its own main function builder, and its
 //     module-level exports (defs via predeclare, variables via the
 //     assignToTarget publish) land in the module's virtual library, which
-//     lookupPyImportedValue re-queries.
+//     bindImportedName re-queries.
 func (b *singleFileBuilder) ensurePythonModuleBuilt(sourceName string) {
 	if b == nil || sourceName == "" || b.FunctionBuilder == nil {
 		return

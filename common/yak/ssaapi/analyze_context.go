@@ -90,6 +90,25 @@ type AnalyzeContext struct {
 	widen *widenTrace
 }
 
+type workNode struct {
+	program *Program
+	id      int64
+	frame   string
+	typeOf  AnalysisType
+}
+
+func (a *AnalyzeContext) exceedsWorkBudget(v *Value) bool {
+	budget := a.config.workBudget
+	if budget == nil || budget.Limit() <= 0 {
+		return false
+	}
+	id := v.GetId()
+	if id <= 0 {
+		return budget.EnterWork()
+	}
+	return budget.EnterDistinctWork(workNode{v.ParentProgram, id, a.crossProcessStack.Peek(), a.direct})
+}
+
 // widenTrace records object/member widening for one descent. A descent runs on
 // one goroutine; the atomics only guard against an aborted descent leaving a
 // half-updated trace behind.
@@ -343,6 +362,26 @@ func (a *AnalyzeContext) getResolvedValue(inst ssa.Instruction, id int64) (ssa.V
 	return v, true
 }
 
+// boundCallable resolves a callback formal using the call site that supplied
+// it. Its parameter index belongs to the containing function, not the call
+// through the callback.
+func (a *AnalyzeContext) boundCallable(callee ssa.Value, caller *ssa.Call) ssa.Value {
+	if member, ok := ssa.ToParameterMember(callee); ok {
+		if actual, ok := member.GetActualCallParam(caller); ok {
+			return actual
+		}
+		return nil
+	}
+	if parameter, ok := ssa.ToParameter(callee); ok && !parameter.IsFreeValue {
+		index := parameter.FormalParameterIndex
+		if index >= 0 && index < len(caller.Args) {
+			value, _ := a.getResolvedValue(caller, caller.Args[index])
+			return value
+		}
+	}
+	return nil
+}
+
 func (a *AnalyzeContext) pushCall(call *ssa.Call) {
 	a.callStack.Push(call)
 }
@@ -468,7 +507,7 @@ func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
 	// bound that prevents N-sources × 5000 node visits on heavy rules. When
 	// exceeded it also cancels the rule ctx (budget.cancel) so execRule / other
 	// native loops bail via their existing ctx.Done() checks.
-	if a.config.workBudget != nil && a.config.workBudget.EnterWork() {
+	if a.exceedsWorkBudget(v) {
 		a.reachedDepthLimited = true
 		return
 	}
@@ -494,7 +533,6 @@ func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
 	ctx := a.getContext()
 	select {
 	case <-ctx.Done():
-		log.Warnf("context is done, stop it")
 		return true, recoverStack
 	default:
 	}

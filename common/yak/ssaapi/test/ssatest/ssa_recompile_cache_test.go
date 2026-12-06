@@ -176,9 +176,11 @@ func TestFromDatabaseReloadsWhenIrUpdatedAtChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, cached == again, "same IR revision should stay cached")
 
-	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrProgram{}).
+	update := ssadb.GetDB().Model(&ssadb.IrProgram{}).
 		Where("program_name = ?", progName).
-		Update("updated_at", time.Now().Add(2*time.Second)).Error)
+		UpdateColumn("updated_at", time.Now().Add(2*time.Second))
+	require.NoError(t, update.Error)
+	require.EqualValues(t, 1, update.RowsAffected)
 
 	reloaded, err := ssaapi.FromDatabase(progName)
 	require.NoError(t, err)

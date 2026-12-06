@@ -25,12 +25,12 @@ func TestJava_LocalType_Declaration(t *testing.T) {
 		int a[] = {};
 		println(a);
 		int a[] = {1,2,3};
-		println(a);
 	    string s[] = {"world","hello"};
 		println(s[1]);
 		println(a[2]);
 		int c=a[1]+a[0];
 		println(c);
+		println(a);
 		int[] numbers = {1,2,3};
 		println(numbers);
 		`, []string{"make([]number)", "make([]number)", "\"hello\"", "3", "3", "make([]number)"}, t)

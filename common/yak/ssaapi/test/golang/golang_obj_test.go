@@ -92,11 +92,11 @@ func TestBasic_Phi(t *testing.T) {
 	ssatest.CheckSyntaxFlowContain(t,
 		`package main
 
-	func main(){
+	func test(n int){
 		a := 0
-		if (a > 0) {
+		if (n > 1) {
 			a = 1
-		} else if (a > 1) {
+		} else if (n > 0) {
 			a = 2
 		} else {
 			a = 4

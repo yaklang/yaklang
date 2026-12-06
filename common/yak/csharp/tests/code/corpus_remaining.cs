@@ -164,6 +164,14 @@ public class MoreAlts
 
 public class Box<T> { }
 
+public class ModernLiteralsAndLambdas<T>
+{
+    public T? First(T? value) => value;
+    public object?[] Empty(int size) => new object?[size];
+    public System.Func<int, int> Increment() => static (value) => value + 1;
+    public System.ReadOnlySpan<byte> Prefix() => "prefix"u8;
+}
+
 public class Constraints<T, U, V>
     where T : notnull
     where U : unmanaged
