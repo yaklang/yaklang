@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gopacket/gopacket"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
@@ -122,19 +121,12 @@ func (b *protocolBatch) flush(ctx context.Context, tx *gorm.DB) error {
 	}
 	b.config.timing.add(&b.config.timing.sessionInsert, sessionStart)
 	messageStart := b.config.timing.begin()
-	if err := tx.CreateInBatches(&b.messages).Error; err != nil {
+	if err := insertProtocolMessagesBatch(ctx, tx, b.messages); err != nil {
 		return err
-	}
-	if len(b.messages) > 0 {
-		if err := tx.Model(&PCAPProtocolMessage{}).Where("id >= ? AND id <= ?", b.messages[0].ID, b.messages[len(b.messages)-1].ID).UpdateColumns(map[string]interface{}{
-			"fields": gorm.Expr("jsonb(CAST(fields AS TEXT))"), "session": gorm.Expr("jsonb(CAST(session AS TEXT))"), "source_bytes": gorm.Expr("jsonb(CAST(source_bytes AS TEXT))"),
-		}).Error; err != nil {
-			return err
-		}
 	}
 	b.config.timing.add(&b.config.timing.messageInsert, messageStart)
 	referenceStart := b.config.timing.begin()
-	err := tx.CreateInBatches(&b.references).Error
+	err := insertMessagePacketsBatch(ctx, tx, b.references)
 	b.config.timing.add(&b.config.timing.referenceInsert, referenceStart)
 	return err
 }
@@ -276,7 +268,9 @@ func (m *InstanceManager) indexProtocols(ctx context.Context, db *gorm.DB, meta 
 	}
 	if config.streams {
 		options = append(options,
-			pcaputil.WithBeforeTransportPacket(func(packet gopacket.Packet) { consume(func() error { return sessions.datagram(packet) }) }),
+			pcaputil.WithOnUDPDatagram(func(obs pcaputil.UDPDatagramObservation) {
+				consume(func() error { return sessions.datagramObservation(obs) })
+			}),
 			pcaputil.WithOnTrafficFlowPacket(func(flow *pcaputil.TrafficFlow, conn *pcaputil.TrafficConnection, refs []pcaputil.PacketReference, ts time.Time) {
 				consume(func() error { return sessions.tcpPacket(flow, conn, refs, ts) })
 			}),

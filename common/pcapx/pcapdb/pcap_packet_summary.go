@@ -63,6 +63,29 @@ func packetNetworkLayer(ip string) string {
 }
 
 func limitPacketSummary(summary string) string {
+	if len(summary) <= packetSummaryLimit {
+		clean := true
+		prevSpace := true
+		for i := 0; i < len(summary); i++ {
+			b := summary[i]
+			if b < 0x20 || b >= 0x7f {
+				clean = false
+				break
+			}
+			if b == ' ' {
+				if prevSpace || i == len(summary)-1 {
+					clean = false
+					break
+				}
+				prevSpace = true
+			} else {
+				prevSpace = false
+			}
+		}
+		if clean {
+			return summary
+		}
+	}
 	summary = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '

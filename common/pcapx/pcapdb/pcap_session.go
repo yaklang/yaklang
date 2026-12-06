@@ -173,18 +173,30 @@ func (s *sessionIndexer) datagram(packet gopacket.Packet) error {
 	if udp == nil || srcIP == "" {
 		return nil
 	}
-	refs := pcaputil.CapturePacketReferences(packet)
-	if len(refs) == 0 {
+	return s.datagramObservation(pcaputil.UDPDatagramObservation{
+		Refs:            pcaputil.CapturePacketReferences(packet),
+		SourceIP:        srcIP,
+		DestinationIP:   dstIP,
+		SourcePort:      uint16(udp.SrcPort),
+		DestinationPort: uint16(udp.DstPort),
+		Length:          udp.Length,
+		Payload:         udp.Payload,
+		Truncated:       packet.Metadata().Truncated,
+		Timestamp:       packet.Metadata().Timestamp,
+	})
+}
+func (s *sessionIndexer) datagramObservation(obs pcaputil.UDPDatagramObservation) error {
+	if len(obs.Refs) == 0 || obs.SourceIP == "" {
 		return nil
 	}
-	ref := refs[0]
-	a := net.JoinHostPort(srcIP, fmt.Sprint(udp.SrcPort))
-	b := net.JoinHostPort(dstIP, fmt.Sprint(udp.DstPort))
+	ref := obs.Refs[0]
+	a := net.JoinHostPort(obs.SourceIP, fmt.Sprint(obs.SourcePort))
+	b := net.JoinHostPort(obs.DestinationIP, fmt.Sprint(obs.DestinationPort))
 	if a > b {
 		a, b = b, a
 	}
 	key := fmt.Sprintf("%d/%d/%s/%s/%s", ref.Domain.Section, ref.Domain.Interface, ref.Domain.Encapsulation, a, b)
-	ts := packet.Metadata().Timestamp
+	ts := obs.Timestamp
 	element := s.udp[key]
 	if element != nil && ts.Sub(element.Value.(*udpSession).state.last) > 30*time.Second {
 		s.closeUDP(element, "idle")
@@ -194,24 +206,24 @@ func (s *sessionIndexer) datagram(packet gopacket.Packet) error {
 		if s.lru.Len() >= maxActiveSessions {
 			s.closeUDP(s.lru.Back(), "resource-limit")
 		}
-		state := s.newSession("udp", ref.Domain, srcIP, dstIP, int(udp.SrcPort), int(udp.DstPort), false)
+		state := s.newSession("udp", ref.Domain, obs.SourceIP, obs.DestinationIP, int(obs.SourcePort), int(obs.DestinationPort), false)
 		element = s.lru.PushFront(&udpSession{key: key, state: state})
 		s.udp[key] = element
 	} else {
 		s.lru.MoveToFront(element)
 	}
 	state := element.Value.(*udpSession).state
-	if packet.Metadata().Truncated || int(udp.Length) > len(udp.Payload)+8 {
+	if obs.Truncated || int(obs.Length) > len(obs.Payload)+8 {
 		state.session.HasGaps = true
 	}
 	direction := 0
-	if state.session.SourceIP != srcIP || state.session.SourcePort != int(udp.SrcPort) {
+	if state.session.SourceIP != obs.SourceIP || state.session.SourcePort != int(obs.SourcePort) {
 		direction = 1
 	}
-	if err := s.packet(state, direction, refs, ts); err != nil {
+	if err := s.packet(state, direction, obs.Refs, ts); err != nil {
 		return err
 	}
-	return s.data(state, direction, udp.Payload, 0, ts, refs)
+	return s.data(state, direction, obs.Payload, 0, ts, obs.Refs)
 }
 func (s *sessionIndexer) closeUDP(element *list.Element, reason string) {
 	entry := element.Value.(*udpSession)
@@ -242,16 +254,20 @@ func (s *sessionIndexer) flush(ctx context.Context, db *gorm.DB) error {
 		summaries = append(summaries, state.session)
 		streams = append(streams, state.streams[:]...)
 	}
-	if err := indexWithContext(ctx, db).OnConflictDoUpdate("id", "updated_at", "first_timestamp_ns", "last_timestamp_ns", "packet_count", "byte_count", "has_gaps", "complete", "close_reason").CreateInBatches(&summaries).Error; err != nil {
+	if err := upsertSessionsBatch(ctx, db, summaries); err != nil {
 		return err
 	}
-	if err := indexWithContext(ctx, db).OnConflictDoUpdate("id", "updated_at", "byte_count", "chunk_count").CreateInBatches(&streams).Error; err != nil {
+	if err := upsertStreamsBatch(ctx, db, streams); err != nil {
 		return err
 	}
-	for _, rows := range []interface{}{&s.packets, &s.chunks, &s.chunkPackets} {
-		if err := db.CreateInBatches(rows).Error; err != nil {
-			return err
-		}
+	if err := insertSessionPacketsBatch(ctx, db, s.packets); err != nil {
+		return err
+	}
+	if err := insertStreamChunksBatch(ctx, db, s.chunks); err != nil {
+		return err
+	}
+	if err := insertStreamChunkPacketsBatch(ctx, db, s.chunkPackets); err != nil {
+		return err
 	}
 	return ctx.Err()
 }

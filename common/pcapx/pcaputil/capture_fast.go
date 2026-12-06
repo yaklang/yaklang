@@ -19,7 +19,7 @@ import (
 // type and avoiding process-wide changes to the dependency's metadata table.
 func captureLinkDecoder(link layers.LinkType) gopacket.Decoder {
 	switch link {
-	case layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL, layers.LinkTypeRaw, layers.LinkTypeNull, layers.LinkTypeLoop:
+	case layers.LinkTypeEthernet, layers.LinkTypeLinuxSLL, layers.LinkTypeLinuxSLL2, layers.LinkTypeRaw, layers.LinkTypeNull, layers.LinkTypeLoop:
 		return captureCarrierDecoder{inner: link}
 	case layers.LinkType(274): // LINKTYPE_ETHERNET_MPACKET
 		return captureMPacketDecoder{}
@@ -35,6 +35,43 @@ func captureLinkDecoder(link layers.LinkType) gopacket.Decoder {
 		return captureCarrierDecoder{inner: layers.LayerTypeIPv6}
 	default:
 		return link
+	}
+}
+
+func (c *CaptureConfig) emitUDPDatagramFromPacket(packet gopacket.Packet) {
+	var srcIP, dstIP string
+	var udp *layers.UDP
+	for _, layer := range packet.Layers() {
+		if network, ok := layer.(gopacket.NetworkLayer); ok {
+			srcIP, dstIP = network.NetworkFlow().Src().String(), network.NetworkFlow().Dst().String()
+		}
+		switch transport := layer.(type) {
+		case *layers.UDP:
+			udp = transport
+		case *layers.TCP:
+			udp = nil
+		}
+	}
+	if udp == nil || srcIP == "" {
+		return
+	}
+	refs := CapturePacketReferences(packet)
+	if len(refs) == 0 {
+		return
+	}
+	obs := UDPDatagramObservation{
+		Refs:            refs,
+		SourceIP:        srcIP,
+		DestinationIP:   dstIP,
+		SourcePort:      uint16(udp.SrcPort),
+		DestinationPort: uint16(udp.DstPort),
+		Length:          udp.Length,
+		Payload:         udp.Payload,
+		Truncated:       packet.Metadata().Truncated,
+		Timestamp:       packet.Metadata().Timestamp,
+	}
+	for _, h := range c.onUDPDatagram {
+		h(obs)
 	}
 }
 
@@ -103,6 +140,20 @@ func (d *offlineDecoder) feedWithEvidence(ctx context.Context, raw []byte, ci go
 			return
 		}
 		ethernet, ipBytes, next = &d.ethernet, d.ethernet.Payload, d.ethernet.NextLayerType()
+	case layers.LinkTypeLinuxSLL:
+		if len(raw) >= 16 {
+			et := layers.EthernetType(binary.BigEndian.Uint16(raw[14:16]))
+			if et == layers.EthernetTypeIPv4 || et == layers.EthernetTypeIPv6 {
+				ipBytes, next = raw[16:], et.LayerType()
+			}
+		}
+	case layers.LinkTypeLinuxSLL2:
+		if len(raw) >= 20 {
+			et := layers.EthernetType(binary.BigEndian.Uint16(raw[0:2]))
+			if et == layers.EthernetTypeIPv4 || et == layers.EthernetTypeIPv6 {
+				ipBytes, next = raw[20:], et.LayerType()
+			}
+		}
 	case layers.LinkTypeNull, layers.LinkTypeLoop:
 		if err := d.loopback.DecodeFromBytes(raw, d); err != nil {
 			d.conf.trafficPool.malformedPacket(err.Error())
@@ -163,21 +214,46 @@ func (d *offlineDecoder) feedWithEvidence(ctx context.Context, raw []byte, ci go
 		d.conf.trafficPool.feedEvidence(ethernet, network, &d.tcp, evidence, ci.Timestamp)
 		return true
 	}
-	if network != nil && transport == layers.IPProtocolUDP && d.conf.binParser != nil {
+	if network != nil && transport == layers.IPProtocolUDP && (d.conf.binParser != nil || len(d.conf.onUDPDatagram) > 0) {
 		if err := d.udp.DecodeFromBytes(network.(gopacket.NetworkLayer).LayerPayload(), d); err == nil {
-			selected := d.conf.binParser.datagramDecodeAs[uint16(d.udp.DstPort)] != "" || d.conf.binParser.datagramDecodeAs[uint16(d.udp.SrcPort)] != ""
+			selected := d.conf.binParser != nil && (d.conf.binParser.datagramDecodeAs[uint16(d.udp.DstPort)] != "" || d.conf.binParser.datagramDecodeAs[uint16(d.udp.SrcPort)] != "")
 			gpe := d.udp.DstPort == 4790 && d.udp.DstPort.LayerType() == gopacket.LayerTypePayload && observedVXLANGPE(d.udp.LayerPayload())
 			if !selected && (udpEncapsulation(d.udp.NextLayerType()) || gpe) {
 				return fallback()
 			}
-			if d.conf.binParser.l2tp3UDPNeedsPacket(network.(gopacket.NetworkLayer), &d.udp, evidence.Ref.Domain) {
+			if d.conf.binParser != nil && d.conf.binParser.l2tp3UDPNeedsPacket(network.(gopacket.NetworkLayer), &d.udp, evidence.Ref.Domain) {
 				return fallback()
 			}
 			feeding = true
-			if !d.conf.binParser.config.DisableCrossTransportSync {
-				d.conf.trafficPool.synchronizeProtocolContext()
+			if len(d.conf.onUDPDatagram) > 0 {
+				refs := evidence.refs
+				if len(refs) == 0 && evidence.Ref.Number != 0 {
+					refs = []PacketReference{evidence.Ref}
+				}
+				if len(refs) > 0 {
+					nl := network.(gopacket.NetworkLayer)
+					obs := UDPDatagramObservation{
+						Refs:            refs,
+						SourceIP:        nl.NetworkFlow().Src().String(),
+						DestinationIP:   nl.NetworkFlow().Dst().String(),
+						SourcePort:      uint16(d.udp.SrcPort),
+						DestinationPort: uint16(d.udp.DstPort),
+						Length:          d.udp.Length,
+						Payload:         d.udp.Payload,
+						Truncated:       d.truncated,
+						Timestamp:       ci.Timestamp,
+					}
+					for _, h := range d.conf.onUDPDatagram {
+						h(obs)
+					}
+				}
 			}
-			d.conf.binParser.datagramFields(network.(gopacket.NetworkLayer), &d.udp, withEvidence(ci, evidence), d.truncated)
+			if d.conf.binParser != nil {
+				if !d.conf.binParser.config.DisableCrossTransportSync {
+					d.conf.trafficPool.synchronizeProtocolContext()
+				}
+				d.conf.binParser.datagramFields(network.(gopacket.NetworkLayer), &d.udp, withEvidence(ci, evidence), d.truncated)
+			}
 			return false
 		}
 		// A partial UDP layer can still produce an incomplete event through

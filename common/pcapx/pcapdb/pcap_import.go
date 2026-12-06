@@ -3,11 +3,13 @@ package pcapdb
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -583,17 +585,17 @@ func (m *InstanceManager) ingestCapture(ctx context.Context, db *gorm.DB, file *
 		defer tx.Rollback()
 		scoped := indexWithContext(ctx, tx)
 		packetInsertStart := config.timing.begin()
-		if err := scoped.CreateInBatches(&interfaces).Error; err != nil {
+		if err := insertCaptureInterfacesBatch(ctx, scoped, interfaces); err != nil {
 			return err
 		}
 		config.timing.add(&config.timing.interfaceInsert, packetInsertStart)
 		packetRowStart := config.timing.begin()
-		if err := scoped.CreateInBatches(&packets).Error; err != nil {
+		if err := insertPacketsBatch(ctx, scoped, packets); err != nil {
 			return err
 		}
 		config.timing.add(&config.timing.packetRowInsert, packetRowStart)
 		captureRecordStart := config.timing.begin()
-		if err := scoped.CreateInBatches(&records).Error; err != nil {
+		if err := insertCaptureRecordsBatch(ctx, scoped, records); err != nil {
 			return err
 		}
 		config.timing.add(&config.timing.captureRecordInsert, captureRecordStart)
@@ -718,7 +720,9 @@ func (m *InstanceManager) ingestCapture(ctx context.Context, db *gorm.DB, file *
 		}
 		if config.streams {
 			options = append(options,
-				pcaputil.WithBeforeTransportPacket(func(packet gopacket.Packet) { consume(func() error { return analysis.sessions.datagram(packet) }) }),
+				pcaputil.WithOnUDPDatagram(func(obs pcaputil.UDPDatagramObservation) {
+					consume(func() error { return analysis.sessions.datagramObservation(obs) })
+				}),
 				pcaputil.WithOnTrafficFlowPacket(func(flow *pcaputil.TrafficFlow, conn *pcaputil.TrafficConnection, refs []pcaputil.PacketReference, ts time.Time) {
 					consume(func() error { return analysis.sessions.tcpPacket(flow, conn, refs, ts) })
 				}),
@@ -768,15 +772,21 @@ func (m *InstanceManager) ingestCapture(ctx context.Context, db *gorm.DB, file *
 			analysis.mu.Unlock()
 			return "", err
 		}
-		prefix, err := readSpan(location.recordOffset, location.dataOffset)
-		if err != nil {
-			analysis.mu.Unlock()
-			return "", err
+		prefix := location.prefix
+		if prefix == nil {
+			prefix, err = readSpan(location.recordOffset, location.dataOffset)
+			if err != nil {
+				analysis.mu.Unlock()
+				return "", err
+			}
 		}
-		suffix, err := readSpan(location.dataOffset+int64(len(raw)), location.endOffset)
-		if err != nil {
-			analysis.mu.Unlock()
-			return "", err
+		suffix := location.suffix
+		if suffix == nil {
+			suffix, err = readSpan(location.dataOffset+int64(len(raw)), location.endOffset)
+			if err != nil {
+				analysis.mu.Unlock()
+				return "", err
+			}
 		}
 		// The PCAPNG reader reuses its packet buffer. Own the bytes before the
 		// next read, including a zero-length packet's non-NULL empty BLOB.
@@ -871,8 +881,15 @@ func timestampNano(timestamp time.Time) *int64 {
 }
 
 func packetMetadata(raw []byte, link layers.LinkType) Packet {
+	if result, ok := fastPacketMetadata(raw, link); ok {
+		return result
+	}
 	result := Packet{}
-	packet := gopacket.NewPacket(raw, link, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
+	var decoder gopacket.Decoder = link
+	if link == layers.LinkTypeLinuxSLL2 {
+		decoder = layers.LayerTypeLinuxSLL2
+	}
+	packet := gopacket.NewPacket(raw, decoder, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
 	// Store the outer Ethernet observation. Destination MAC is still retained
 	// for packet evidence, but endpoint summaries use only source MAC/IP pairs.
 	if ethernet, ok := packet.Layer(layers.LayerTypeEthernet).(*layers.Ethernet); ok {
@@ -915,4 +932,296 @@ func packetMetadata(raw []byte, link layers.LinkType) Packet {
 	}
 	result.Summary = packetFrameSummary(packet, result)
 	return result
+}
+
+const fastHexDigits = "0123456789abcdef"
+
+func formatMAC6(b []byte) string {
+	var buf [17]byte
+	for i := 0; i < 6; i++ {
+		if i > 0 {
+			buf[i*3-1] = ':'
+		}
+		buf[i*3] = fastHexDigits[b[i]>>4]
+		buf[i*3+1] = fastHexDigits[b[i]&0x0f]
+	}
+	return string(buf[:])
+}
+
+func validFastTCPOptions(opts []byte) bool {
+	for i := 0; i < len(opts); {
+		kind := opts[i]
+		if kind == 0 { // EOL
+			return true
+		}
+		if kind == 1 { // NOP
+			i++
+			continue
+		}
+		if i+1 >= len(opts) {
+			return false
+		}
+		l := int(opts[i+1])
+		if l < 2 || i+l > len(opts) {
+			return false
+		}
+		i += l
+	}
+	return true
+}
+
+func fastPacketMetadata(raw []byte, link layers.LinkType) (Packet, bool) {
+	var res Packet
+	var ipBytes []byte
+	var ipVer int
+
+	switch link {
+	case layers.LinkTypeEthernet:
+		if len(raw) < 14 {
+			return res, false
+		}
+		et := binary.BigEndian.Uint16(raw[12:14])
+		if et <= 1500 {
+			return res, false
+		}
+		off := 14
+		var vlanBuf [32]byte
+		vlanLen := 0
+		for et == 0x8100 {
+			if len(raw)-off < 4 {
+				return res, false
+			}
+			vid := binary.BigEndian.Uint16(raw[off:off+2]) & 0x0fff
+			if vlanLen > 0 {
+				if vlanLen+1 >= len(vlanBuf) {
+					return res, false
+				}
+				vlanBuf[vlanLen] = ','
+				vlanLen++
+			}
+			tmp := strconv.AppendUint(vlanBuf[vlanLen:vlanLen], uint64(vid), 10)
+			vlanLen += len(tmp)
+			et = binary.BigEndian.Uint16(raw[off+2 : off+4])
+			off += 4
+		}
+		if et == 0x0800 {
+			ipVer = 4
+		} else if et == 0x86dd {
+			ipVer = 6
+		} else {
+			return res, false
+		}
+		res.DestinationMAC = formatMAC6(raw[0:6])
+		res.SourceMAC = formatMAC6(raw[6:12])
+		if vlanLen > 0 {
+			res.VLANStack = string(vlanBuf[:vlanLen])
+		}
+		ipBytes = raw[off:]
+	case layers.LinkTypeLinuxSLL:
+		if len(raw) < 16 {
+			return res, false
+		}
+		et := binary.BigEndian.Uint16(raw[14:16])
+		if et == 0x0800 {
+			ipVer = 4
+		} else if et == 0x86dd {
+			ipVer = 6
+		} else {
+			return res, false
+		}
+		ipBytes = raw[16:]
+	case layers.LinkTypeLinuxSLL2:
+		if len(raw) < 20 {
+			return res, false
+		}
+		et := binary.BigEndian.Uint16(raw[0:2])
+		if et == 0x0800 {
+			ipVer = 4
+		} else if et == 0x86dd {
+			ipVer = 6
+		} else {
+			return res, false
+		}
+		ipBytes = raw[20:]
+	case layers.LinkTypeNull, layers.LinkTypeLoop:
+		if len(raw) < 4 {
+			return res, false
+		}
+		fam := binary.LittleEndian.Uint32(raw[:4])
+		if link == layers.LinkTypeLoop {
+			fam = binary.BigEndian.Uint32(raw[:4])
+		}
+		if fam == 2 {
+			ipVer = 4
+		} else if fam == 24 || fam == 28 || fam == 30 {
+			ipVer = 6
+		} else {
+			return res, false
+		}
+		ipBytes = raw[4:]
+	case layers.LinkTypeRaw:
+		if len(raw) == 0 {
+			return res, false
+		}
+		if raw[0]>>4 == 4 {
+			ipVer = 4
+		} else if raw[0]>>4 == 6 {
+			ipVer = 6
+		} else {
+			return res, false
+		}
+		ipBytes = raw
+	case layers.LinkTypeIPv4:
+		ipVer, ipBytes = 4, raw
+	case layers.LinkTypeIPv6:
+		ipVer, ipBytes = 6, raw
+	default:
+		return res, false
+	}
+
+	var proto byte
+	var l4 []byte
+	if ipVer == 4 {
+		if len(ipBytes) < 20 || ipBytes[0]>>4 != 4 {
+			return res, false
+		}
+		ihl := int(ipBytes[0]&0x0f) * 4
+		if ihl < 20 || ihl > len(ipBytes) {
+			return res, false
+		}
+		if ihl > 20 {
+			return res, false // IPv4 options can trigger DecodeError; use gopacket
+		}
+		totalLen := int(binary.BigEndian.Uint16(ipBytes[2:4]))
+		if totalLen == 0 {
+			totalLen = len(ipBytes)
+		} else if totalLen < ihl {
+			return res, false
+		} else if totalLen > len(ipBytes) {
+			totalLen = len(ipBytes)
+		}
+		frag := binary.BigEndian.Uint16(ipBytes[6:8])
+		if frag&0x3fff != 0 {
+			return res, false // fragmented
+		}
+		proto = ipBytes[9]
+		if proto != 6 && proto != 17 {
+			return res, false
+		}
+		res.SourceIP = netip.AddrFrom4([4]byte(ipBytes[12:16])).String()
+		res.DestinationIP = netip.AddrFrom4([4]byte(ipBytes[16:20])).String()
+		l4 = ipBytes[ihl:totalLen]
+	} else {
+		if len(ipBytes) < 40 || ipBytes[0]>>4 != 6 {
+			return res, false
+		}
+		proto = ipBytes[6]
+		if proto != 6 && proto != 17 {
+			return res, false
+		}
+		payloadLen := int(binary.BigEndian.Uint16(ipBytes[4:6]))
+		if 40+payloadLen > len(ipBytes) {
+			payloadLen = len(ipBytes) - 40
+		}
+		// Avoid IPv4-mapped IPv6 string mismatch vs net.IP.String().
+		src16, dst16 := [16]byte(ipBytes[8:24]), [16]byte(ipBytes[24:40])
+		srcAddr, dstAddr := netip.AddrFrom16(src16), netip.AddrFrom16(dst16)
+		if srcAddr.Is4In6() || dstAddr.Is4In6() {
+			return res, false
+		}
+		res.SourceIP = srcAddr.String()
+		res.DestinationIP = dstAddr.String()
+		l4 = ipBytes[40 : 40+payloadLen]
+	}
+
+	if proto == 6 {
+		if len(l4) < 20 {
+			return res, false
+		}
+		dataOff := int(l4[12]>>4) * 4
+		if dataOff < 20 || dataOff > len(l4) {
+			return res, false
+		}
+		if dataOff > 20 && !validFastTCPOptions(l4[20:dataOff]) {
+			return res, false
+		}
+		res.Transport = "tcp"
+		res.SourcePort = int(binary.BigEndian.Uint16(l4[0:2]))
+		res.DestinationPort = int(binary.BigEndian.Uint16(l4[2:4]))
+		seq := binary.BigEndian.Uint32(l4[4:8])
+		ack := binary.BigEndian.Uint32(l4[8:12])
+		win := binary.BigEndian.Uint16(l4[14:16])
+		payloadLen := len(l4) - dataOff
+		ns := l4[12]&0x01 != 0
+		flags := l4[13]
+		var sb [128]byte
+		b := append(sb[:0], '[')
+		first := true
+		addFlag := func(set bool, name string) {
+			if !set {
+				return
+			}
+			if !first {
+				b = append(b, ", "...)
+			}
+			first = false
+			b = append(b, name...)
+		}
+		addFlag(flags&0x02 != 0, "SYN")
+		addFlag(flags&0x10 != 0, "ACK")
+		addFlag(flags&0x01 != 0, "FIN")
+		addFlag(flags&0x04 != 0, "RST")
+		addFlag(flags&0x08 != 0, "PSH")
+		addFlag(flags&0x20 != 0, "URG")
+		addFlag(flags&0x40 != 0, "ECE")
+		addFlag(flags&0x80 != 0, "CWR")
+		addFlag(ns, "NS")
+		if first {
+			b = append(b, "None"...)
+		}
+		b = append(b, "] Seq="...)
+		b = strconv.AppendUint(b, uint64(seq), 10)
+		b = append(b, " Ack="...)
+		b = strconv.AppendUint(b, uint64(ack), 10)
+		b = append(b, " Win="...)
+		b = strconv.AppendUint(b, uint64(win), 10)
+		b = append(b, " Len="...)
+		b = strconv.AppendInt(b, int64(payloadLen), 10)
+		res.Summary = string(b)
+		return res, true
+	}
+
+	// UDP
+	if len(l4) < 8 {
+		return res, false
+	}
+	srcPort := binary.BigEndian.Uint16(l4[0:2])
+	dstPort := binary.BigEndian.Uint16(l4[2:4])
+	udpLen := binary.BigEndian.Uint16(l4[4:6])
+	if udpLen != 0 && udpLen < 8 {
+		return res, false
+	}
+	// If gopacket has an application/tunnel decoder on either port, keep full
+	// gopacket decode so DecodeError and inner VLANs stay 100% identical.
+	if layers.UDPPort(dstPort).LayerType() != gopacket.LayerTypePayload || layers.UDPPort(srcPort).LayerType() != gopacket.LayerTypePayload {
+		return res, false
+	}
+	payloadLen := len(l4) - 8
+	if udpLen >= 8 && int(udpLen)-8 < payloadLen {
+		payloadLen = int(udpLen) - 8
+	}
+	res.Transport = "udp"
+	res.SourcePort = int(srcPort)
+	res.DestinationPort = int(dstPort)
+	var sb [96]byte
+	b := append(sb[:0], "SrcPort="...)
+	b = strconv.AppendUint(b, uint64(srcPort), 10)
+	b = append(b, " DstPort="...)
+	b = strconv.AppendUint(b, uint64(dstPort), 10)
+	b = append(b, " Len="...)
+	b = strconv.AppendUint(b, uint64(udpLen), 10)
+	b = append(b, " Payload="...)
+	b = strconv.AppendInt(b, int64(payloadLen), 10)
+	res.Summary = string(b)
+	return res, true
 }

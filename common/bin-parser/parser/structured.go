@@ -68,6 +68,42 @@ func ParseStructured(data []byte, rule string, keys ...string) (map[string]any, 
 					return map[string]any{"fields": value, "metadata": nil}, nil
 				}
 			}
+		case "application-layer.extended_protocols", "application-layer/extended_protocols":
+			if len(keys) == 1 {
+				if value, ok := captureExtendedProtocolStructured(data, keys[0]); ok {
+					return map[string]any{"fields": value, "metadata": nil}, nil
+				}
+			}
+		case "session_envelopes":
+			if len(keys) == 1 {
+				if value, ok := captureSessionEnvelopeStructured(data, keys[0]); ok {
+					return map[string]any{"fields": value, "metadata": nil}, nil
+				}
+			}
+		case "application-layer.ftp", "application-layer/ftp":
+			if len(keys) == 1 {
+				if value, ok := captureFTPStructured(data, keys[0]); ok {
+					return map[string]any{"fields": value, "metadata": nil}, nil
+				}
+			}
+		case "syslog":
+			if len(keys) == 1 && keys[0] == "Syslog" {
+				if value, ok := captureSyslogStructured(data); ok {
+					return map[string]any{"fields": value, "metadata": nil}, nil
+				}
+			}
+		case "tftp":
+			if len(keys) == 1 && keys[0] == "TFTP" {
+				if value, ok := captureTFTPStructured(data); ok {
+					return map[string]any{"fields": value, "metadata": nil}, nil
+				}
+			}
+		case "rtp":
+			if len(keys) == 1 {
+				if value, ok := captureRTPStructured(data, keys[0]); ok {
+					return map[string]any{"fields": value, "metadata": nil}, nil
+				}
+			}
 		}
 	}
 	if len(keys) == 1 && base.ParserRegistration("default") == defaultParserRegistration {
