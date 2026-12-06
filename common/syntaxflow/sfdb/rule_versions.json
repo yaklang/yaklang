@@ -3704,8 +3704,8 @@
   {
     "rule_id": "73e93408-6f0b-4243-9fee-8a9a22fa34d8",
     "rule_name": "出站 HTTP 请求入口（C#/.NET 库规则）",
-    "hash": "b0964cca270e33b63939312363a3fcb630a6f0b124fbd5116a76f07c2f725434",
-    "version": "20261112.0001"
+    "hash": "59654b087b333af4b32a7eba5e862617c7a5ec5e3f32d531403ed6b9b083f2e8",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "845b0419-37c5-48c3-be7c-1ddfbda0ecf3",
@@ -3746,8 +3746,8 @@
   {
     "rule_id": "acd5bdca-2638-4666-8ba6-26de044069e2",
     "rule_name": "数据流：检测 C#/.NET HttpClient/WebRequest SSRF",
-    "hash": "30da7327cd9fb4b01380f0ca37fb10f96d945b45d5f63491d82ab53dd4d373dd",
-    "version": "20261112.0001"
+    "hash": "7b14432ec02f1da918f5db1fde03cd98988da74a71ab28e5cf68d8e3fedcc213",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "aee62728-fdcb-43c3-ba6d-7905b5d077a2",
@@ -3818,8 +3818,8 @@
   {
     "rule_id": "source-csharp-httpclient-getasync",
     "rule_name": "源码匹配：检测 C# HttpClient.GetAsync",
-    "hash": "ef9bc4f1206153f7764aca8cb8245169bb8a702c57e13c08771ff213484b2e7a",
-    "version": "20261109.0001"
+    "hash": "3ed39886d0d8ed00636b1a877316d27d031b5d71559375fa4c0ac34f49ff6642",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "source-csharp-md5-create",
@@ -4268,8 +4268,8 @@
   {
     "rule_id": "struct-csharp-httpclient-getasync",
     "rule_name": "结构匹配：C# HttpClient.GetAsync",
-    "hash": "61c527c3ae14c3b9ba02f3b158843cefaccc38fdd2660a7787e19d94878da171",
-    "version": "20261109.0001"
+    "hash": "8c8759573a78a596041b9c6bf7c456e53b0d738cf26382aed224c1d3b87916cf",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "struct-csharp-md5-create",

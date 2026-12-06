@@ -47,7 +47,9 @@ REFERENCE
 <include("csharp-user-input")> as $input
 <include("csharp-http-request-sink")> as $sink
 
-$sink(* #{until: `* & $input`}->) as $high
+$sink() as $request
+$request<getCallee><getObject> as $receiver
+$request?{<getActualParams>?{!opcode: const && !(* & $receiver)}?{<self> #{until: `* & $input`}-> & $input}} as $high
 
 alert $high for {
 	title: "C#/.NET SSRF via outbound HTTP",
@@ -61,23 +63,35 @@ alert $high for {
 
 desc(
 	lang: csharp
-	alert_min: 1
+	alert_exact: 3
 	'file://unsafe_ssrf.cs': <<<UNSAFE
+using System.Net;
 using System.Net.Http;
 using System.Web;
 
 public class Controller {
     public void Handle(HttpRequest Request) {
-        string q = Request.QueryString["url"];
         HttpClient c = new HttpClient();
-        c.GetAsync(q);
+        c.GetAsync(Request.QueryString["clientUrl"]);
+        WebRequest.Create(Request.QueryString["requestUrl"]);
+        new WebClient().DownloadString(Request.QueryString["downloadUrl"]);
     }
 }
 UNSAFE
 	'safefile://safe_ssrf.cs': <<<SAFE
+using System.Net.Http;
+using System.Web;
+
 class SafeSsrf {
-    static string Fetch() {
-        return "static";
+    void Handle(HttpRequest Request, HttpClient client, OrderRepository _orderRepository, IRequestProvider _requestProvider, Cache cache, Mediator _mediator) {
+        string orderId = Request.QueryString["orderId"];
+        string uri = Request.QueryString["uri"];
+        string key = Request.QueryString["key"];
+        _orderRepository.GetAsync(orderId);
+        _requestProvider.GetAsync<CatalogRoot>(uri);
+        cache.GetAsync(key);
+        _mediator.SendAsync(orderId);
+        client.GetAsync("https://example.com/fixed");
     }
 }
 SAFE
