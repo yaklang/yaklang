@@ -217,6 +217,11 @@ func trimArrayBase(fields []Field, pointerSize int64) []Field {
 		}
 	}
 	var best int64
+	// A dense layout is a normal structure, not an array base with skipped
+	// elements. Only sparse access maps reach the stride search.
+	if int64(len(fields))*pointerSize >= maxOffset {
+		return fields
+	}
 	for stride := pointerSize * 3; stride*2 <= maxOffset; stride += pointerSize {
 		repeats := 0
 		valid := true
