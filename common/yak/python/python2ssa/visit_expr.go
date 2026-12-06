@@ -994,9 +994,7 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 										}
 									}
 								}
-								idxVal = b.sequenceIndex(obj, idxVal)
-								obj = b.ensureDynamicObjectType(obj)
-								return b.ensureDynamicValueType(b.ReadMemberCallValue(obj, idxVal))
+								return b.readPythonSubscript(obj, idxVal)
 							}
 						}
 					}
@@ -1081,7 +1079,31 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	}
 	call := b.boundCall(obj, actual, nil)
 	b.bindConfigParserOption(obj, actual, call)
-	return b.ensureDynamicValueType(b.EmitCall(call))
+	result := b.ensureDynamicValueType(b.EmitCall(call))
+	if !isKnownPythonFunction(obj) {
+		for _, arg := range args {
+			// A temporary list literal has no alias to invalidate after the call.
+			// Rewriting its members would make the call appear to receive its own effects.
+			if arg.GetLastVariable() != nil {
+				b.invalidateListFacts(arg, result, 0)
+			}
+		}
+	}
+	return result
+}
+
+func isKnownPythonFunction(value ssa.Value) bool {
+	if fn, ok := ssa.ToFunction(value); ok {
+		return !fn.IsExtern()
+	}
+	if fn, ok := ssa.ToFunction(value.GetReference()); ok {
+		return !fn.IsExtern()
+	}
+	if captured, ok := ssa.ToFreeValue(value); ok && captured.IsFreeValue {
+		fn, known := ssa.ToFunction(captured.GetDefault())
+		return known && !fn.IsExtern()
+	}
+	return false
 }
 
 // VisitArglist visits an arglist node.

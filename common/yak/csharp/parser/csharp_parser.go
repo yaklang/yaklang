@@ -16,6 +16,7 @@ var _ = sync.Once{}
 
 type CSharpParser struct {
 	CSharpParserBase
+	statementPredictionTest *statementPredictionTestHook
 }
 
 var CSharpParserParserStaticData struct {
@@ -35974,7 +35975,7 @@ func (p *CSharpParser) Block() (localctx IBlockContext) {
 	p.SetState(2336)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 204, p.GetParserRuleContext()) == 1 {
+	if p.predictBlockStatements() == 1 {
 		{
 			p.SetState(2335)
 			p.Statement_list()
@@ -36132,7 +36133,7 @@ func (p *CSharpParser) Statement_list() (localctx IStatement_listContext) {
 
 		p.SetState(2344)
 		p.GetErrorHandler().Sync(p)
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext())
+		_alt = p.predictStatementListContinuation()
 		if p.HasError() {
 			goto errorExit
 		}

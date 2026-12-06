@@ -284,6 +284,8 @@ func (y *singleFileBuilder) registerJavaConstructorOverload(
 	if y == nil || class == nil || function == nil {
 		return
 	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
 	candidate := &javaCallableCandidate{
 		function:     function,
 		paramTypeKey: make([]string, 0, len(params)),
@@ -296,8 +298,6 @@ func (y *singleFileBuilder) registerJavaConstructorOverload(
 		candidate.paramTypeKey = append(candidate.paramTypeKey, param.key)
 		candidate.paramType = append(candidate.paramType, param.typ)
 	}
-	y.mu.Lock()
-	defer y.mu.Unlock()
 	y.constructorOverloads[class] = append(y.constructorOverloads[class], candidate)
 }
 
@@ -345,7 +345,7 @@ func (y *singleFileBuilder) resolveJavaConstructorOverload(class *ssa.Blueprint,
 		return nil
 	}
 	y.mu.RLock()
-	candidates := y.constructorOverloads[class]
+	candidates := slices.Clone(y.constructorOverloads[class])
 	y.mu.RUnlock()
 	best, ambiguous := y.selectBestJavaCallable(candidates, args)
 	if ambiguous {
@@ -362,32 +362,65 @@ func (y *singleFileBuilder) selectBestJavaCallable(
 	candidates []*javaCallableCandidate,
 	args []ssa.Value,
 ) (*javaCallableCandidate, bool) {
-	var (
-		best          *javaCallableCandidate
-		bestScore     = -1
-		hasAmbiguous  = false
-		bestArityDiff = -1
-	)
+	var first [1]*javaCallableCandidate
+	tied := first[:0]
+	bestScore, bestArityDiff := -1, -1
 	for _, candidate := range candidates {
 		score, arityDiff, ok := y.scoreJavaCallableCandidate(candidate, args)
 		if !ok {
 			continue
 		}
-		if best == nil ||
-			score > bestScore ||
-			(score == bestScore && (bestArityDiff == -1 || arityDiff < bestArityDiff)) ||
-			(score == bestScore && arityDiff == bestArityDiff && candidate.order < best.order) {
-			best = candidate
+		if len(tied) == 0 || score > bestScore || (score == bestScore && arityDiff < bestArityDiff) {
+			tied = tied[:0]
 			bestScore = score
 			bestArityDiff = arityDiff
-			hasAmbiguous = false
-			continue
 		}
 		if score == bestScore && arityDiff == bestArityDiff {
-			hasAmbiguous = true
+			tied = append(tied, candidate)
 		}
 	}
-	return best, hasAmbiguous
+
+	// JLS 15.12.2.5: discard every overload with a strictly more specific
+	// competitor. Declaration order is the fallback among the remaining ties.
+	var best *javaCallableCandidate
+	maximal := 0
+	for _, candidate := range tied {
+		if slices.ContainsFunc(tied, func(other *javaCallableCandidate) bool {
+			return other != candidate && javaCallableMoreSpecific(other, candidate)
+		}) {
+			continue
+		}
+		maximal++
+		if best == nil || candidate.order < best.order {
+			best = candidate
+		}
+	}
+	return best, maximal > 1
+}
+
+func javaCallableMoreSpecific(a, b *javaCallableCandidate) bool {
+	aCount, bCount := len(a.paramType), len(b.paramType)
+	if aCount == 0 || bCount == 0 || a.variadic != b.variadic || (!a.variadic && aCount != bCount) {
+		return false
+	}
+	strict := false
+	for i := 0; i < max(aCount, bCount); i++ {
+		ai, bi := min(i, aCount-1), min(i, bCount-1)
+		child, childOK := ssa.ToBluePrintType(a.paramType[ai])
+		parent, parentOK := ssa.ToBluePrintType(b.paramType[bi])
+		if childOK && parentOK {
+			if child == parent {
+				continue
+			}
+			if !slices.Contains(child.GetAllParentsBlueprint(), parent) || slices.Contains(parent.GetAllParentsBlueprint(), child) {
+				return false
+			}
+			strict = true
+		} else if a.paramTypeKey[ai] != b.paramTypeKey[bi] {
+			return false
+		}
+	}
+	return strict
 }
 
 func (y *singleFileBuilder) scoreJavaCallableCandidate(candidate *javaCallableCandidate, args []ssa.Value) (int, int, bool) {

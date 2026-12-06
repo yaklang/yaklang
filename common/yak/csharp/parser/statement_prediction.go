@@ -3,13 +3,21 @@ package csharpparser
 import "github.com/yaklang/antlr/v4"
 
 const (
-	blockStatementListDecision = 193
-	statementListLoopDecision  = 194
+	blockStatementListDecision = 204
+	statementListLoopDecision  = 205
 )
+
+type statementPredictionTestHook struct {
+	disable                                 bool
+	blockFastPathHits, stmtListFastPathHits int
+}
 
 func (p *CSharpParser) predictBlockStatements() int {
 	input := p.GetTokenStream()
 	if alt := p.statementListPrefix(input, false); alt != 0 {
+		if hook := p.statementPredictionTest; hook != nil {
+			hook.blockFastPathHits++
+		}
 		return alt
 	}
 	return p.GetInterpreter().AdaptivePredict(p.BaseParser, input, blockStatementListDecision, p.GetParserRuleContext())
@@ -18,20 +26,26 @@ func (p *CSharpParser) predictBlockStatements() int {
 func (p *CSharpParser) predictStatementListContinuation() int {
 	input := p.GetTokenStream()
 	ctx := p.GetParserRuleContext()
+	var alt int
 	switch ctx.GetParent().(type) {
 	case *BlockContext:
-		if alt := p.statementListPrefix(input, false); alt != 0 {
-			return alt
-		}
+		alt = p.statementListPrefix(input, false)
 	case *Switch_sectionContext:
-		if alt := p.statementListPrefix(input, true); alt != 0 {
-			return alt
+		alt = p.statementListPrefix(input, true)
+	}
+	if alt != 0 {
+		if hook := p.statementPredictionTest; hook != nil {
+			hook.stmtListFastPathHits++
 		}
+		return alt
 	}
 	return p.GetInterpreter().AdaptivePredict(p.BaseParser, input, statementListLoopDecision, ctx)
 }
 
 func (p *CSharpParser) statementListPrefix(input antlr.TokenStream, inSwitch bool) int {
+	if hook := p.statementPredictionTest; hook != nil && hook.disable {
+		return 0
+	}
 	switch p.GetInterpreter().GetPredictionMode() {
 	case antlr.PredictionModeSLL, antlr.PredictionModeLL:
 	default:

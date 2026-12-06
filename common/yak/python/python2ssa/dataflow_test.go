@@ -1,6 +1,8 @@
 package python2ssa_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -52,6 +54,92 @@ observe(v)`, `"right"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkObserved(t, tc.code, "observe(* as $value)", tc.want) })
 	}
+}
+
+func TestPythonUnmodeledMutationsInvalidateListFacts(t *testing.T) {
+	for _, tc := range []struct {
+		name, mutation string
+	}{
+		{"extend", "xs.extend([src])"},
+		{"insert", "alias.insert(0, src)"},
+		{"clear", "xs.clear()"},
+		{"remove", `xs.remove("safe")`},
+		{"reverse", "xs.reverse()"},
+		{"sort", "xs.sort()"},
+		{"slice setitem", "xs.__setitem__(slice(None), [src])"},
+		{"unknown call with alias", "mutate(alias)"},
+		{"pop with dynamic index", "xs.pop(index())"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`src = source()
+xs = ["safe"]
+alias = xs
+before(xs[-1])
+%s
+sink(xs[-1])
+first(alias[0])
+length(len(xs))
+xs[0] = "new"
+after(alias[0])
+`, tc.mutation)
+			program, err := ssaapi.Parse(src, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+			require.NoError(t, err)
+			result, err := program.SyntaxFlowWithError(`
+before(* as $before)
+sink(* as $last)
+first(* as $first)
+length(* as $length)
+after(* as $after)
+source() as $source
+sink(* #{until: "* & $source"}-> as $origin)
+`)
+			require.NoError(t, err)
+			for _, name := range []string{"last", "first", "length"} {
+				values := result.GetValues(name)
+				require.Len(t, values, 1, name)
+				require.False(t, values[0].IsConstInst(), "%s resolved to %s", name, values[0])
+			}
+			require.Len(t, result.GetValues("before"), 1)
+			require.Len(t, result.GetValues("after"), 1)
+			require.Equal(t, `"safe"`, result.GetValues("before")[0].String())
+			require.Equal(t, `"new"`, result.GetValues("after")[0].String())
+			if tc.name == "extend" {
+				require.Len(t, result.GetValues("source"), 1)
+				require.Len(t, result.GetValues("origin"), 1)
+				require.Equal(t, result.GetValues("source")[0].GetId(), result.GetValues("origin")[0].GetId())
+			}
+		})
+	}
+}
+
+func TestPythonListPopShiftBudget(t *testing.T) {
+	for _, size := range []int{256, 257} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			src := `xs = ["removed", "next",` + strings.Repeat(`"tail",`, size-2) + `]
+xs.pop(0)
+observe(xs[0])`
+			checkObserved(t, src, "observe(* as $value)", `"next"`)
+		})
+	}
+
+	src := `xs = ["prefix", "removed", source(),` + strings.Repeat(`"tail",`, 257) + `]
+xs.pop(1)
+observe(xs[0])
+sink(xs[1])`
+	program, err := ssaapi.Parse(src, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+	require.NoError(t, err)
+	result, err := program.SyntaxFlowWithError(`
+observe(* as $prefix)
+sink(* as $shifted)
+source() as $source
+sink(* #{until: "* & $source"}-> as $origin)
+`)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("prefix"), 1)
+	require.Equal(t, `"prefix"`, result.GetValues("prefix")[0].String())
+	require.Len(t, result.GetValues("shifted"), 1)
+	require.False(t, result.GetValues("shifted")[0].IsConstInst())
+	require.Len(t, result.GetValues("origin"), 1)
 }
 
 func TestPythonCallBinding(t *testing.T) {

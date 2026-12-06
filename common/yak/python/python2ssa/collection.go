@@ -73,6 +73,107 @@ func (b *singleFileBuilder) sequenceIndex(obj, index ssa.Value) ssa.Value {
 	return index
 }
 
+func (b *singleFileBuilder) readPythonSubscript(obj, index ssa.Value) ssa.Value {
+	index = b.sequenceIndex(obj, index)
+	obj = b.ensureDynamicObjectType(obj)
+	value := b.ReadMemberCallValue(obj, index)
+	if missing, ok := ssa.ToUndefined(value); ok && (missing.Kind == ssa.UndefinedMemberValid || missing.Kind == ssa.UndefinedMemberInValid) {
+		size := b.PeekValueInThisFunction(listLengthName(obj))
+		if _, known := constantInt(size); size != nil && !known {
+			return b.EmitCall(b.NewCall(b.newDynamicPlaceholder("operator.getitem"), []ssa.Value{obj, index, size}))
+		}
+	}
+	return b.ensureDynamicValueType(value)
+}
+
+func (b *singleFileBuilder) invalidateListFacts(obj, effect ssa.Value, firstAffected int64) {
+	name := listLengthName(obj)
+	size := b.PeekValueInThisFunction(name)
+	if size == nil {
+		return
+	}
+
+	// Keep the mutation and the previous element values as origins while
+	// replacing the precise mappings from indices to elements.
+	var keys []ssa.Value
+	origins := []ssa.Value{effect}
+	if _, known := constantInt(size); !known {
+		origins = append(origins, size)
+	}
+	for _, pair := range ssa.GetLastWinsMemberPairs(obj) {
+		if i, known := constantInt(pair.Key); known && i >= 0 && i < firstAffected {
+			continue
+		}
+		keys = append(keys, pair.Key)
+		origins = append(origins, b.ReadMemberCallValue(obj, pair.Key))
+	}
+	items := b.EmitCall(b.NewCall(b.newDynamicPlaceholder("list.items"), origins))
+	for _, key := range keys {
+		b.AssignVariable(b.CreateMemberCallVariable(obj, key), items)
+	}
+	length := b.EmitCall(b.NewCall(b.newDynamicPlaceholder("list.length"), []ssa.Value{obj, items}))
+	length.SetType(ssa.CreateNumberType())
+	b.AssignVariable(b.CreateVariable(name), length)
+}
+
+func isListMutator(method string) bool {
+	switch method {
+	case "append", "pop", "extend", "insert", "clear", "remove", "reverse", "sort",
+		"__init__", "__setitem__", "__delitem__", "__iadd__", "__imul__":
+		return true
+	}
+	return false
+}
+
+func (b *singleFileBuilder) builtinListMutation(obj ssa.Value, method string, call *pythonparser.ArgumentsContext) ssa.Value {
+	name := listLengthName(obj)
+	actual := b.callArguments(call.Arglist())
+	args := actual.values()
+	fallback := func() ssa.Value {
+		return b.EmitCall(b.NewCall(b.newDynamicPlaceholder("list."+method), append([]ssa.Value{obj}, args...)))
+	}
+	size := b.PeekValueInThisFunction(name)
+	n, known := constantInt(size)
+	onePositional := len(actual) == 1 && actual[0].name == "" && actual[0].unpacked == ""
+	if method == "append" && known && onePositional {
+		b.AssignVariable(b.CreateMemberCallVariable(obj, size), args[0])
+		b.AssignVariable(b.CreateVariable(name), b.EmitConstInst(n+1))
+		return b.EmitConstInstNil()
+	}
+	var firstAffected int64
+	if method == "pop" && known && n > 0 && (len(args) == 0 || onePositional) {
+		idx := n - 1
+		if len(args) == 1 {
+			idx, known = constantInt(args[0])
+			if idx < 0 {
+				idx += n
+			}
+		}
+		if known && idx >= 0 && idx < n {
+			const maxShifts = 256
+			firstAffected = idx
+			if n-1-idx <= maxShifts {
+				// Bound the number of shifts. A 257-element pop at index zero
+				// still needs only 256 shifts, and large tail pops need fewer.
+				if n > maxShifts {
+					fallback()
+				}
+				ret := b.ReadMemberCallValue(obj, b.EmitConstInst(idx))
+				for i := idx; i+1 < n; i++ {
+					next := b.ReadMemberCallValue(obj, b.EmitConstInst(i+1))
+					b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(i)), next)
+				}
+				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(n-1)), b.EmitUndefined("deleted list item"))
+				b.AssignVariable(b.CreateVariable(name), b.EmitConstInst(n-1))
+				return ret
+			}
+		}
+	}
+	effect := fallback()
+	b.invalidateListFacts(obj, effect, firstAffected)
+	return effect
+}
+
 func (b *singleFileBuilder) pythonSlice(obj ssa.Value, sub *pythonparser.SubscriptContext) ssa.Value {
 	var bounds [3]ssa.Value
 	for _, raw := range sub.AllTest() {
@@ -148,40 +249,10 @@ func (b *singleFileBuilder) builtinMethod(obj ssa.Value, method string, call *py
 	}
 	kind := obj.GetType().GetTypeKind()
 	switch {
-	case kind == ssa.SliceTypeKind && (method == "append" || method == "pop"):
-		name := listLengthName(obj)
-		size := b.PeekValueInThisFunction(name)
-		if size == nil {
-			return nil, false
+	case kind == ssa.SliceTypeKind && isListMutator(method):
+		if b.PeekValueInThisFunction(listLengthName(obj)) != nil {
+			return b.builtinListMutation(obj, method, call), true
 		}
-		args := b.VisitArglist(call.Arglist())
-		if method == "append" && len(args) == 1 {
-			b.AssignVariable(b.CreateMemberCallVariable(obj, size), args[0])
-			b.AssignVariable(b.CreateVariable(name), b.EmitBinOp(ssa.OpAdd, size, b.EmitConstInst(int64(1))))
-			return b.EmitConstInstNil(), true
-		}
-		n, known := constantInt(size)
-		if method == "pop" && known && n > 0 && n <= 256 && len(args) <= 1 {
-			idx := n - 1
-			if len(args) == 1 {
-				idx, known = constantInt(args[0])
-				if idx < 0 {
-					idx += n
-				}
-			}
-			if known && idx >= 0 && idx < n {
-				ret := b.ReadMemberCallValue(obj, b.EmitConstInst(idx))
-				for i := idx; i+1 < n; i++ {
-					next := b.ReadMemberCallValue(obj, b.EmitConstInst(i+1))
-					b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(i)), next)
-				}
-				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(n-1)), b.EmitUndefined("deleted list item"))
-				b.AssignVariable(b.CreateVariable(name), b.EmitConstInst(n-1))
-				return ret, true
-			}
-		}
-		b.AssignVariable(b.CreateVariable(name), b.EmitUndefined("list length"))
-		return b.EmitCall(b.NewCall(b.newDynamicPlaceholder("list."+method), append([]ssa.Value{obj}, args...))), true
 	case kind == ssa.MapTypeKind && method == "get" && obj.GetOpcode() == ssa.SSAOpcodeMake:
 		args := b.VisitArglist(call.Arglist())
 		if len(args) == 1 || len(args) == 2 {

@@ -1,6 +1,7 @@
 package java2ssa
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -161,6 +162,84 @@ func TestResolveJavaMethodOverloadTieBreakByDeclarationOrder(t *testing.T) {
 	fb := newJavaFunctionBuilderForUnitTest(t)
 	arg := fb.EmitConstInst(3)
 	require.Equal(t, first, y.resolveJavaMethodOverload(class, "pick", []ssa.Value{arg}))
+}
+
+func TestResolveJavaNullOverloadByMostSpecificType(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		childFirst bool
+	}{
+		{name: "parent first"},
+		{name: "child first", childFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			y := newJavaBuilderForUnitTest()
+			prog := newJavaUnitTestProgram(t, "java-most-specific-test")
+			owner := ssa.NewBlueprint("Overloaded")
+			parent := ssa.NewBlueprint("Parent")
+			middle := ssa.NewBlueprint("Middle")
+			child := ssa.NewBlueprint("Child")
+			middle.AddParentBlueprint(parent)
+			child.AddParentBlueprint(middle)
+			parentPick, childPick := prog.NewFunction("pick_parent"), prog.NewFunction("pick_child")
+			parentCtor, childCtor := prog.NewFunction("ctor_parent"), prog.NewFunction("ctor_child")
+			register := func(param *ssa.Blueprint, pick, ctor *ssa.Function) {
+				params := []javaParamSignature{{key: param.Name, typ: param}}
+				y.registerJavaMethodOverload(owner, "pick", pick, params, false)
+				y.registerJavaConstructorOverload(owner, ctor, params, false)
+			}
+			if tc.childFirst {
+				register(child, childPick, childCtor)
+				register(parent, parentPick, parentCtor)
+			} else {
+				register(parent, parentPick, parentCtor)
+				register(child, childPick, childCtor)
+			}
+			null := newJavaFunctionBuilderForUnitTest(t).EmitConstInstNil()
+			require.Equal(t, ssa.NullTypeKind, null.GetType().GetTypeKind())
+			args := []ssa.Value{null}
+			best, ambiguous := y.selectBestJavaCallable(y.methodOverloads[owner]["pick"], args)
+			require.False(t, ambiguous)
+			require.Same(t, childPick, best.function)
+			require.Same(t, childPick, y.resolveJavaMethodOverload(owner, "pick", args))
+			require.Same(t, childCtor, y.resolveJavaConstructorOverload(owner, args))
+		})
+	}
+}
+
+func TestJavaConstructorOverloadsConcurrentRegistrationAndResolution(t *testing.T) {
+	writer, reader := newJavaBuilderForUnitTest(), newJavaBuilderForUnitTest()
+	reader.javaCallableRegistry = writer.javaCallableRegistry
+	prog := newJavaUnitTestProgram(t, "java-concurrent-overload-test")
+	class := ssa.NewBlueprint("Overloaded")
+	intCtor, stringCtor := prog.NewFunction("ctor_int"), prog.NewFunction("ctor_string")
+	intParams := []javaParamSignature{{key: "int", typ: ssa.CreateNumberType()}}
+	stringParams := []javaParamSignature{{key: "String", typ: ssa.CreateStringType()}}
+	writer.registerJavaConstructorOverload(class, intCtor, intParams, false)
+	args := []ssa.Value{newJavaFunctionBuilderForUnitTest(t).EmitConstInst(1)}
+	intCtor.Build()
+
+	const workers, iterations = 8, 64
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < iterations; j++ {
+				writer.registerJavaConstructorOverload(class, stringCtor, stringParams, false)
+				if got := reader.resolveJavaConstructorOverload(class, args); got != intCtor {
+					t.Errorf("resolved %p, want %p", got, intCtor)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	require.Len(t, writer.constructorOverloads[class], 1+workers*iterations)
+	require.Equal(t, 1+workers*iterations, writer.callableDeclOrder)
 }
 
 func newJavaBuilderForUnitTest() *singleFileBuilder {
