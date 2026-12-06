@@ -16,7 +16,6 @@ func refine(structs []*Struct, pointerSize int64) {
 		candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		candidate.Fields = splitOverlaps(candidate.Fields)
 		candidate.Fields = foldArrays(candidate.Fields)
-		candidate.Fields = foldTwoElementArrays(candidate.Fields)
 		candidate.Fields = splitTrailingByteArrays(candidate.Fields)
 		candidate.Fields = splitByteRuns(candidate.Fields)
 		candidate.Union = candidate.Union || overlapping(candidate.Fields) || len(candidate.UnionMembers) > 0
@@ -357,35 +356,4 @@ func splitTrailingByteArrays(fields []Field) []Field {
 		}
 	}
 	return mergeFields(result)
-}
-
-// foldTwoElementArrays models a read-only four-byte or wider pair at offset
-// zero as an array of two elements. Without debug types a read-only pair is
-// indistinguishable from a two-member struct; C array indexing and a struct
-// with two members produce the same loads. Write evidence keeps a two-member
-// struct as two fields. The byte-wide case is excluded because packed tables
-// and RGB values are not two-element integer arrays.
-func foldTwoElementArrays(fields []Field) []Field {
-	if len(fields) != 2 {
-		return fields
-	}
-	start, next := fields[0], fields[1]
-	if start.Offset != 0 || start.Size < 4 || start.Size != next.Size || next.Offset != start.Size {
-		return fields
-	}
-	if start.Kind == KindPointer || next.Kind == KindPointer || start.Kind == KindArray || next.Kind == KindArray {
-		return fields
-	}
-	if start.Write || next.Write || !start.Read || !next.Read {
-		return fields
-	}
-	return []Field{{
-		Offset: 0,
-		Size:   start.Size,
-		Kind:   KindArray,
-		Stride: start.Size,
-		Count:  2,
-		Read:   true,
-		Hits:   start.Hits + next.Hits,
-	}}
 }

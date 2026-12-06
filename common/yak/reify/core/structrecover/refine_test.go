@@ -78,31 +78,3 @@ func TestSplitTrailingByteArrayKeepsCharArray(t *testing.T) {
 		t.Fatalf("char array was split: %+v", got)
 	}
 }
-
-func TestFoldTwoElementArraysReadOnly(t *testing.T) {
-	fields := []Field{
-		{Offset: 0, Size: 4, Kind: KindInt, Read: true},
-		{Offset: 4, Size: 4, Kind: KindInt, Read: true},
-	}
-	got := foldTwoElementArrays(fields)
-	if len(got) != 1 || got[0].Kind != KindArray || got[0].Count != 2 || got[0].Stride != 4 {
-		t.Fatalf("read-only pair was not folded: %+v", got)
-	}
-}
-
-func TestFoldTwoElementArraysKeepsWritesAndBytes(t *testing.T) {
-	written := []Field{
-		{Offset: 0, Size: 4, Kind: KindInt, Read: true, Write: true},
-		{Offset: 4, Size: 4, Kind: KindInt, Read: true},
-	}
-	if got := foldTwoElementArrays(written); len(got) != 2 {
-		t.Fatalf("written pair was folded: %+v", got)
-	}
-	bytes := []Field{
-		{Offset: 0, Size: 1, Kind: KindUInt, Read: true},
-		{Offset: 1, Size: 1, Kind: KindUInt, Read: true},
-	}
-	if got := foldTwoElementArrays(bytes); len(got) != 2 {
-		t.Fatalf("byte pair was folded: %+v", got)
-	}
-}

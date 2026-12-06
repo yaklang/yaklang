@@ -27,7 +27,7 @@
     "; captured from lowir2ssa text"
   ],
   "source": [
-    "struct alpha { int a[2]; };",
+    "struct alpha { int a; int b; };",
     "struct beta { int64_t a; int b; };"
   ],
   "expected": {
@@ -37,9 +37,12 @@
           {
             "offset": 0,
             "size": 4,
-            "kind": "array",
-            "stride": 4,
-            "count": 2
+            "kind": "int"
+          },
+          {
+            "offset": 4,
+            "size": 4,
+            "kind": "int"
           }
         ],
         "members": 1
