@@ -47,6 +47,9 @@ func TestAdaptivePrediction(t *testing.T) {
 		"void f(int x) { if (x) SWAP(int, a, b) else SWAP(char, a, b) }",
 		"void f(void) { static _Atomic int i; while (i++, i < 3) {} }",
 		"extern \"C\" { int f(int n) { return n; } }",
+		"void f(void) { T *p = NULL; T *const q = NULL; T *r = {0}; }",
+		"void f(const uint8_t *data, size_t size) {}",
+		"CHECK(25)\nCHECK(125)\nvoid f(int n)\n{}",
 	} {
 		antlrdifftest.Check(t, source, true, NewCLexer, NewCParser, (*CParser).CompilationUnit)
 	}
@@ -70,4 +73,8 @@ func TestPredictionCorpus(t *testing.T) {
 
 func BenchmarkPredictionCorpus(b *testing.B) {
 	antlrdifftest.BenchmarkCorpus(b, "C", NewCLexer, NewCParser, (*CParser).CompilationUnit)
+}
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "int f(void) { return 1; }", predictionDispatch, predictStatement, NewCLexer, NewCParser, (*CParser).CompilationUnit)
 }

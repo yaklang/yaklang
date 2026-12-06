@@ -1,7 +1,6 @@
 package antlrdifftest
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,26 +60,35 @@ func treeString(t treeWithParser) string {
 // LL may report lexical diagnostics in a different order on a fresh stream.
 func CheckCorpus[L antlr.Lexer, P parser, T treeWithParser](t *testing.T, lang string, newLexer func(antlr.CharStream) L, newParser func(antlr.TokenStream) P, entry func(P) T) {
 	t.Helper()
+	var llDFAs []*antlr.DFA
+	llContexts := antlr.NewPredictionContextCache()
 	for _, file := range loadCorpus(t, lang) {
 		t.Run(filepath.Base(file.path), func(t *testing.T) {
-			parse := func(fast bool) (T, error) {
-				return antlr4util.ParseASTWithSLLFirst(file.text, newLexer, newParser, nil, func(_ L, p P) { p.SetFastPrediction(fast) }, entry)
-			}
-			original, originalErr := parse(false)
-			fast, fastErr := parse(true)
+			fast, _ := antlr4util.ParseASTWithSLLFirst(file.text, newLexer, newParser, nil, nil, entry)
 			got := treeString(fast)
-			if got != treeString(original) || fmt.Sprint(originalErr) != fmt.Sprint(fastErr) {
-				t.Fatal("SLL-first tree or diagnostics changed")
-			}
 			lexer := newLexer(antlr.NewZeroCopyInputStream(file.text))
 			lexer.RemoveErrorListeners()
 			p := newParser(antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel))
 			p.RemoveErrorListeners()
-			freshPredictionCache(p)
+			atn := p.GetATN()
+			if llDFAs == nil {
+				llDFAs = make([]*antlr.DFA, len(atn.DecisionToState))
+				for i, state := range atn.DecisionToState {
+					llDFAs[i] = antlr.NewDFA(state, i)
+				}
+			}
+			*p.GetInterpreter() = *antlr.NewParserATNSimulator(p, atn, llDFAs, llContexts)
 			p.SetFastPrediction(false)
 			p.GetInterpreter().SetPredictionMode(antlr.PredictionModeLL)
-			if want := treeString(entry(p)); got != want {
-				t.Fatal("SLL-first tree differs from the original LL tree")
+			ll := entry(p)
+			p.GetInterpreter().DetachCaches()
+			if want := treeString(ll); got != want {
+				i := 0
+				for i < min(len(got), len(want)) && got[i] == want[i] {
+					i++
+				}
+				t.Fatalf("%s: SLL-first tree differs from LL at byte %d\nSLL: %s\n LL: %s", file.path, i,
+					got[max(0, i-60):min(len(got), i+120)], want[max(0, i-60):min(len(want), i+120)])
 			}
 		})
 	}

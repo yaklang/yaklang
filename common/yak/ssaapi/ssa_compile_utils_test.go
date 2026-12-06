@@ -139,6 +139,22 @@ func TestAntlrASTParseWorker_ResetRuntimeCachesBySourceBytes(t *testing.T) {
 	require.NotSame(t, firstDFA, cache.ParserDfaCache[0])
 }
 
+func TestAntlrASTParseWorker_PreservesSmallCacheAtWatermarkCheck(t *testing.T) {
+	cache := newTestAntlrCache()
+	firstDFA := cache.ParserDfaCache[0]
+	worker := &antlrASTParseWorker{
+		language:        &fakeAntlrAnalyzer{cache: cache},
+		languageName:    "test",
+		resetEveryBytes: 4,
+		cacheMaxBytes:   antlrCacheMaxRuntimeBytes,
+	}
+	store := worker.initWorker()
+	_, err := worker.parseFileAST("a.test", "1234", store)
+	require.NoError(t, err)
+	require.Same(t, firstDFA, cache.ParserDfaCache[0])
+	require.Zero(t, worker.workerState(store).bytesSinceReset)
+}
+
 func newASTWindowTestConfig(t *testing.T, language ssaconfig.Language, concurrency int, projectBytes int64, diag bool) *Config {
 	t.Helper()
 

@@ -815,16 +815,15 @@ func FrontendWithCache(src string, caches ...*ssa.AntlrCache) (pythonparser.IRoo
 		cache = caches[0]
 	}
 	lexicalErrors := antlr4util.NewErrorListener()
-	ast, err := antlr4util.ParseASTWithSLLFirst(
+	ast, err := antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		func(input antlr.CharStream) *frontendPythonLexer {
 			return &frontendPythonLexer{pythonparser.NewPythonLexer(input), lexicalErrors}
 		},
 		pythonparser.NewPythonParser,
 		nil,
-		func(lexer *frontendPythonLexer, parser *pythonparser.PythonParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *frontendPythonLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *pythonparser.PythonParser) { cache.BindParser(parser) },
 		func(parser *pythonparser.PythonParser) pythonparser.IRootContext {
 			return parser.Root()
 		},

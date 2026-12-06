@@ -70,6 +70,8 @@ type ErrorListener struct {
 	cachedMeditor *memedit.MemEditor
 }
 
+func (*ErrorListener) IgnoresPredictionReports() bool { return true }
+
 type handlerFunc func(self *ErrorListener, recognizer antlr.Recognizer, offendingSymbol interface{}, line, column int, msg string, e antlr.RecognitionException)
 
 func (el *ErrorListener) SyntaxError(recognizer antlr.Recognizer, offendingSymbol interface{}, line, column int, msg string, e antlr.RecognitionException) {

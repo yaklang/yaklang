@@ -1,6 +1,36 @@
 package javaparser
 
-import "github.com/yaklang/antlr/v4"
+import (
+	"github.com/yaklang/antlr/v4"
+	"github.com/yaklang/yaklang/common/yak/antlr4util"
+)
+
+const (
+	predictExpression uint8 = iota + 1
+	predictPrimary
+	predictStatement
+	predictBlockStatement
+	predictMemberDeclaration
+	predictLambdaParameters
+	predictTypeArguments
+	predictQualifiedType
+)
+
+var predictionDispatch []uint8
+
+func init() {
+	JavaParserInit()
+	atn := JavaParserParserStaticData.atn
+	predictionDispatch = make([]uint8, len(atn.DecisionToState))
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictExpression, JavaParserRULE_expression, antlr.ATNStateBlockStart, 14, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictPrimary, JavaParserRULE_primary, antlr.ATNStateBlockStart, 7, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStatement, JavaParserRULE_statement, antlr.ATNStateBlockStart, 19, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictBlockStatement, JavaParserRULE_blockStatement, antlr.ATNStateBlockStart, 3, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictMemberDeclaration, JavaParserRULE_memberDeclaration, antlr.ATNStateBlockStart, 10, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictLambdaParameters, JavaParserRULE_lambdaParameters, antlr.ATNStateBlockStart, 4, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictTypeArguments, JavaParserRULE_classOrInterfaceType, antlr.ATNStateBlockStart, 2, 2, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictQualifiedType, JavaParserRULE_classOrInterfaceType, antlr.ATNStateStarLoopEntry, 2, 1, nil)
+}
 
 // SetFastPrediction selects the original ATN predictor for differential tests.
 // Recovering strategies, LL and exact ambiguity diagnostics retain the ATN.
@@ -42,75 +72,55 @@ func (p *JavaParser) SetInputStream(input antlr.TokenStream) { p.SetTokenStream(
 // ambiguous prefixes, scans on other token streams and exceeded bounds use ATN.
 func (p *JavaParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStream, decision int, ctx antlr.ParserRuleContext) int {
 	interpreter := p.GetInterpreter()
-	if p.disableFastPrediction || !p.compilationUnitPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL {
+	strategy, ok := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
+	if p.disableFastPrediction || !p.compilationUnitPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL || !ok || !strategy.BailsOnSyntaxError() {
 		return interpreter.AdaptivePredict(base, input, decision, ctx)
 	}
-	strategy, marked := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
-	bail := marked && strategy.BailsOnSyntaxError()
-	if bail {
-		state := p.GetATN().DecisionToState[decision]
-		if state.GetStateType() == antlr.ATNStateBlockStart {
-			switch state.GetRuleIndex() {
-			case JavaParserRULE_expression:
-				if len(state.GetTransitions()) == 14 {
-					if alt := expressionPrefix(input); alt != 0 {
-						return alt
-					}
-					if alt := typeReferencePrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case JavaParserRULE_primary:
-				if len(state.GetTransitions()) == 7 {
-					if alt := primaryPrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case JavaParserRULE_statement:
-				if len(state.GetTransitions()) == 19 {
-					if alt := statementPrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case JavaParserRULE_blockStatement:
-				if len(state.GetTransitions()) == 3 {
-					if alt := p.blockStatementPrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case JavaParserRULE_memberDeclaration:
-				if len(state.GetTransitions()) == 10 {
-					switch input.LA(1) {
-					case JavaParserCLASS:
-						return 9
-					case JavaParserINTERFACE:
-						return 7
-					}
-					if alt := p.declarationPrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case JavaParserRULE_lambdaParameters:
-				if len(state.GetTransitions()) == 4 {
-					if isIdentifier(input.LA(1)) {
-						return 1
-					}
-					if input.LA(1) == JavaParserLPAREN && input.LA(2) == JavaParserRPAREN {
-						return 2
-					}
-				}
-			case JavaParserRULE_classOrInterfaceType:
-				if len(state.GetTransitions()) == 2 {
-					if input.LA(1) == JavaParserLT {
-						return 1
-					}
-					return 2
-				}
-			}
-		} else if state.GetStateType() == antlr.ATNStateStarLoopEntry && len(state.GetTransitions()) == 2 && state.GetRuleIndex() == JavaParserRULE_classOrInterfaceType {
-			if alt := qualifiedTypePrefix(input); alt != 0 {
-				return alt
-			}
+	switch predictionDispatch[decision] {
+	case predictExpression:
+		if alt := expressionPrefix(input); alt != 0 {
+			return alt
+		}
+		if alt := typeReferencePrefix(input); alt != 0 {
+			return alt
+		}
+	case predictPrimary:
+		if alt := primaryPrefix(input); alt != 0 {
+			return alt
+		}
+	case predictStatement:
+		if alt := statementPrefix(input); alt != 0 {
+			return alt
+		}
+	case predictBlockStatement:
+		if alt := p.blockStatementPrefix(input); alt != 0 {
+			return alt
+		}
+	case predictMemberDeclaration:
+		switch input.LA(1) {
+		case JavaParserCLASS:
+			return 9
+		case JavaParserINTERFACE:
+			return 7
+		}
+		if alt := p.declarationPrefix(input); alt != 0 {
+			return alt
+		}
+	case predictLambdaParameters:
+		if isIdentifier(input.LA(1)) {
+			return 1
+		}
+		if input.LA(1) == JavaParserLPAREN && input.LA(2) == JavaParserRPAREN {
+			return 2
+		}
+	case predictTypeArguments:
+		if input.LA(1) == JavaParserLT {
+			return 1
+		}
+		return 2
+	case predictQualifiedType:
+		if alt := qualifiedTypePrefix(input); alt != 0 {
+			return alt
 		}
 	}
 	return interpreter.AdaptivePredict(base, input, decision, ctx)

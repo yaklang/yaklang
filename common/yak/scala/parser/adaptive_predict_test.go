@@ -39,3 +39,7 @@ func TestPredictionCorpus(t *testing.T) {
 func BenchmarkPredictionCorpus(b *testing.B) {
 	antlrdifftest.BenchmarkCorpus(b, "Scala", NewScalaLexer, NewScalaParser, (*ScalaParser).CompilationUnit)
 }
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "object A { def f(x: Int): Int = x }", predictionDispatch, predictObjectDef, NewScalaLexer, NewScalaParser, (*ScalaParser).CompilationUnit)
+}

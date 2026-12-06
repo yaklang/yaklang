@@ -170,14 +170,13 @@ func (b *astbuilder) nextGoStableName(prefix string) string {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*gol.SourceFileContext, error) {
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		gol.NewGoLexer,
 		gol.NewGoParser,
 		nil,
-		func(lexer *gol.GoLexer, parser *gol.GoParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *gol.GoLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *gol.GoParser) { cache.BindParser(parser) },
 		func(parser *gol.GoParser) *gol.SourceFileContext {
 			return parser.SourceFile().(*gol.SourceFileContext)
 		},

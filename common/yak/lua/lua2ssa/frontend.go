@@ -12,14 +12,13 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (luaparser.IChunkContext, e
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		luaparser.NewLuaLexer,
 		luaparser.NewLuaParser,
 		nil,
-		func(lexer *luaparser.LuaLexer, parser *luaparser.LuaParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *luaparser.LuaLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *luaparser.LuaParser) { cache.BindParser(parser) },
 		func(parser *luaparser.LuaParser) luaparser.IChunkContext {
 			return parser.Chunk()
 		},

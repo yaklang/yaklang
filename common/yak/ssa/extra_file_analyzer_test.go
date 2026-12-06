@@ -4,9 +4,38 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/antlr/v4"
 	javaparser "github.com/yaklang/yaklang/common/yak/java/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+func TestAntlrCache_TrimRetainsSmallDFA(t *testing.T) {
+	warmDFA := func(states int) *antlr.DFA {
+		dfa := antlr.NewDFA(antlr.NewBaseDecisionState(), 0)
+		state := antlr.NewBasicState()
+		for i := 1; i <= states; i++ {
+			configs := antlr.NewATNConfigSet(false)
+			configs.Add(antlr.NewATNConfig6(state, i, antlr.BasePredictionContextEMPTY), nil)
+			dfa.Put(antlr.NewDFAState(i, configs))
+		}
+		return dfa
+	}
+	large, small, lexer := warmDFA(20), warmDFA(2), warmDFA(3)
+	cache := &ssa.AntlrCache{
+		ParserDfaCache: []*antlr.DFA{small, large},
+		LexerDfaCache:  []*antlr.DFA{lexer},
+	}
+	before := cache.ApproxBytes()
+	cache.TrimOversizedCaches(before)
+	require.Equal(t, 20, large.Len())
+
+	budget := before - large.ApproxBytes()/2
+	cache.TrimOversizedCaches(budget)
+	require.LessOrEqual(t, cache.ApproxBytes(), budget)
+	require.Zero(t, large.Len())
+	require.Equal(t, 2, small.Len())
+	require.Equal(t, 3, lexer.Len())
+}
 
 func TestAntlrCache_ResetRuntimeCaches(t *testing.T) {
 	base := ssa.NewPreHandlerBase()

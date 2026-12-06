@@ -25,6 +25,9 @@
 
 parser grammar CPPParser;
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 options {
     superClass = CPPParserBase;
     tokenVocab = CPPLexer;

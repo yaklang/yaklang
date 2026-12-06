@@ -11,14 +11,13 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (kotlinparser.IKotlinFileCo
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		kotlinparser.NewKotlinLexer,
 		kotlinparser.NewKotlinParser,
 		nil,
-		func(lexer *kotlinparser.KotlinLexer, parser *kotlinparser.KotlinParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *kotlinparser.KotlinLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *kotlinparser.KotlinParser) { cache.BindParser(parser) },
 		func(parser *kotlinparser.KotlinParser) kotlinparser.IKotlinFileContext {
 			return parser.KotlinFile()
 		},
@@ -31,14 +30,13 @@ func ScriptFrontend(src string, caches ...*ssa.AntlrCache) (kotlinparser.IScript
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		kotlinparser.NewKotlinLexer,
 		kotlinparser.NewKotlinParser,
 		nil,
-		func(lexer *kotlinparser.KotlinLexer, parser *kotlinparser.KotlinParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *kotlinparser.KotlinLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *kotlinparser.KotlinParser) { cache.BindParser(parser) },
 		func(parser *kotlinparser.KotlinParser) kotlinparser.IScriptContext {
 			return parser.Script()
 		},

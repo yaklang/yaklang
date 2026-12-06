@@ -1,6 +1,42 @@
 package pythonparser
 
-import "github.com/yaklang/antlr/v4"
+import (
+	"github.com/yaklang/antlr/v4"
+	"github.com/yaklang/yaklang/common/yak/antlr4util"
+)
+
+const (
+	predictRoot uint8 = iota + 1
+	predictTuple
+	predictStatement
+	predictCompound
+	predictSmall
+	predictAtom
+	predictExpression
+	predictWalrus
+	predictConditional
+	predictTrailer
+)
+
+var predictionDispatch []uint8
+
+func init() {
+	PythonParserInit()
+	atn := PythonParserParserStaticData.atn
+	predictionDispatch = make([]uint8, len(atn.DecisionToState))
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictRoot, PythonParserRULE_root, antlr.ATNStateBlockStart, 4, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictTuple, PythonParserRULE_testlist_star_expr, antlr.ATNStateBlockStart, 2, 2, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStatement, PythonParserRULE_stmt, antlr.ATNStateBlockStart, 2, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictCompound, PythonParserRULE_compound_stmt, antlr.ATNStateBlockStart, 7, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictSmall, PythonParserRULE_small_stmt, antlr.ATNStateBlockStart, 16, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictAtom, PythonParserRULE_atom, antlr.ATNStateBlockStart, 11, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictExpression, PythonParserRULE_expr, antlr.ATNStateBlockStart, 2, 2, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictWalrus, PythonParserRULE_test, antlr.ATNStateBlockStart, 2, 1, antlr4util.PredictionStartsWith(PythonParserCOLON_ASSIGN))
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictConditional, PythonParserRULE_test, antlr.ATNStateBlockStart, 2, 1, func(set *antlr.IntervalSet) bool {
+		return antlr4util.PredictionHasToken(set, PythonParserIF) && !antlr4util.PredictionHasToken(set, PythonParserCOLON_ASSIGN)
+	})
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictTrailer, PythonParserRULE_expr, antlr.ATNStateStarLoopEntry, 2, 1, antlr4util.PredictionStartsWith(PythonParserDOT))
+}
 
 // SetFastPrediction permits differential testing against the original ATN.
 // Recovering strategies, LL and exact ambiguity diagnostics retain the ATN.
@@ -13,88 +49,64 @@ func (p *PythonParser) SetFastPrediction(enabled bool) { p.disableFastPrediction
 // alternative-count guards keep unrelated decisions on the ATN.
 func (p *PythonParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStream, decision int, ctx antlr.ParserRuleContext) int {
 	interpreter := p.GetInterpreter()
-	if p.disableFastPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL {
+	strategy, ok := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
+	if p.disableFastPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL || !ok || !strategy.BailsOnSyntaxError() {
 		return interpreter.AdaptivePredict(base, input, decision, ctx)
 	}
-	strategy, marked := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
-	bail := marked && strategy.BailsOnSyntaxError()
-	if bail {
-		state := p.GetATN().DecisionToState[decision]
-		if state.GetStateType() == antlr.ATNStateBlockStart {
-			switch state.GetRuleIndex() {
-			case PythonParserRULE_root:
-				if len(state.GetTransitions()) == 4 {
-					if alt := rootPrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case PythonParserRULE_testlist_star_expr:
-				if len(state.GetTransitions()) == 2 {
-					if alt := tuplePrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case PythonParserRULE_stmt:
-				if len(state.GetTransitions()) == 2 {
-					if compoundPrefix(input) != 0 {
-						return 2
-					}
-					if smallPrefix(input.LA(1)) != 0 {
-						return 1
-					}
-				}
-			case PythonParserRULE_compound_stmt:
-				if len(state.GetTransitions()) == 7 {
-					if alt := compoundPrefix(input); alt != 0 {
-						return alt
-					}
-				}
-			case PythonParserRULE_small_stmt:
-				if len(state.GetTransitions()) == 16 {
-					if alt := smallPrefix(input.LA(1)); alt != 0 {
-						return alt
-					}
-				}
-			case PythonParserRULE_atom:
-				if len(state.GetTransitions()) == 11 {
-					if alt := atomPrefix(input.LA(1)); alt != 0 {
-						return alt
-					}
-				}
-			case PythonParserRULE_expr:
-				if len(state.GetTransitions()) == 2 {
-					switch input.LA(1) {
-					case PythonParserADD, PythonParserNOT_OP:
-						return 2
-					case PythonParserAWAIT:
-						return 1
-					default:
-						if atomPrefix(input.LA(1)) != 0 {
-							return 1
-						}
-					}
-				}
-			case PythonParserRULE_test:
-				// Both optional branches have two alternatives. IF also starts a
-				// comprehension filter, so a present IF retains ATN prediction.
-				if len(state.GetTransitions()) == 2 {
-					if decision == 95 && input.LA(1) != PythonParserCOLON_ASSIGN {
-						return 2
-					}
-					if decision == 96 && input.LA(1) != PythonParserIF {
-						return 2
-					}
-				}
-			}
-		} else if state.GetStateType() == antlr.ATNStateStarLoopEntry && state.GetRuleIndex() == PythonParserRULE_expr && decision == 117 && len(state.GetTransitions()) == 2 {
-			// Only the non-precedence trailer loop; arithmetic recursion and
-			// every precedence predicate stay with the original simulator.
-			switch input.LA(1) {
-			case PythonParserDOT, PythonParserOPEN_PAREN, PythonParserOPEN_BRACKET:
+	switch predictionDispatch[decision] {
+	case predictRoot:
+		if alt := rootPrefix(input); alt != 0 {
+			return alt
+		}
+	case predictTuple:
+		if alt := tuplePrefix(input); alt != 0 {
+			return alt
+		}
+	case predictStatement:
+		if compoundPrefix(input) != 0 {
+			return 2
+		}
+		if smallPrefix(input.LA(1)) != 0 {
+			return 1
+		}
+	case predictCompound:
+		if alt := compoundPrefix(input); alt != 0 {
+			return alt
+		}
+	case predictSmall:
+		if alt := smallPrefix(input.LA(1)); alt != 0 {
+			return alt
+		}
+	case predictAtom:
+		if alt := atomPrefix(input.LA(1)); alt != 0 {
+			return alt
+		}
+	case predictExpression:
+		switch input.LA(1) {
+		case PythonParserADD, PythonParserNOT_OP:
+			return 2
+		case PythonParserAWAIT:
+			return 1
+		default:
+			if atomPrefix(input.LA(1)) != 0 {
 				return 1
-			default:
-				return 2
 			}
+		}
+	case predictWalrus:
+		if input.LA(1) != PythonParserCOLON_ASSIGN {
+			return 2
+		}
+	case predictConditional:
+		// IF also starts a comprehension filter.
+		if input.LA(1) != PythonParserIF {
+			return 2
+		}
+	case predictTrailer:
+		switch input.LA(1) {
+		case PythonParserDOT, PythonParserOPEN_PAREN, PythonParserOPEN_BRACKET:
+			return 1
+		default:
+			return 2
 		}
 	}
 	return interpreter.AdaptivePredict(base, input, decision, ctx)

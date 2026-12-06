@@ -170,14 +170,13 @@ func (b *astbuilder) emitMemberKey(key string) ssa.Value {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContext, error) {
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		cparser.NewCLexer,
 		cparser.NewCParser,
 		nil,
-		func(lexer *cparser.CLexer, parser *cparser.CParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *cparser.CLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *cparser.CParser) { cache.BindParser(parser) },
 		func(parser *cparser.CParser) *cparser.CompilationUnitContext {
 			return parser.CompilationUnit().(*cparser.CompilationUnitContext)
 		},

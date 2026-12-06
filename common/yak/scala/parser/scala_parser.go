@@ -15,8 +15,9 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type ScalaParser struct {
-	disableFastPrediction bool
 	ScalaParserBase
+	// Grammar author supplied members of the instance struct
+	disableFastPrediction bool
 }
 
 var ScalaParserParserStaticData struct {
@@ -1636,7 +1637,7 @@ func (p *ScalaParser) ColonTripleOpen() (localctx IColonTripleOpenContext) {
 		p.SetState(336)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(335)
 				p.Match(ScalaParserINDENT)
@@ -1743,7 +1744,7 @@ func (p *ScalaParser) TripleOpen() (localctx ITripleOpenContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 3, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 3, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -1877,7 +1878,7 @@ func (p *ScalaParser) TripleClose() (localctx ITripleCloseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 4, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 4, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -2220,7 +2221,7 @@ func (p *ScalaParser) End_of_stat() (localctx IEnd_of_statContext) {
 
 			p.SetState(359)
 			p.GetErrorHandler().Sync(p)
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -2442,7 +2443,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 8, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 8, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2481,7 +2482,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 8, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 8, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -2974,7 +2975,7 @@ func (p *ScalaParser) TopStat() (localctx ITopStatContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 12, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 12, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -3239,7 +3240,7 @@ func (p *ScalaParser) Packaging() (localctx IPackagingContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 13, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 13, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(409)
@@ -3652,7 +3653,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 15, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 15, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -4294,7 +4295,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 19, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 19, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -4306,7 +4307,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4331,7 +4332,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -4511,7 +4512,7 @@ func (p *ScalaParser) ImportSpec() (localctx IImportSpecContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -4691,7 +4692,7 @@ func (p *ScalaParser) NamedSelector() (localctx INamedSelectorContext) {
 	p.SetState(490)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(483)
 			p.Match(ScalaParserAS)
@@ -4730,7 +4731,7 @@ func (p *ScalaParser) NamedSelector() (localctx INamedSelectorContext) {
 
 	} else if p.HasError() { // JIM
 		goto errorExit
-	} else if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 2 {
+	} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 2 {
 		{
 			p.SetState(488)
 			p.Match(ScalaParserARROW)
@@ -4858,7 +4859,7 @@ func (p *ScalaParser) WildCardSelector() (localctx IWildCardSelectorContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 24, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 24, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -4900,7 +4901,7 @@ func (p *ScalaParser) WildCardSelector() (localctx IWildCardSelectorContext) {
 		p.SetState(497)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(496)
 				p.infixType(0)
@@ -5053,7 +5054,7 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5078,7 +5079,7 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5214,7 +5215,7 @@ func (p *ScalaParser) ImportSelector() (localctx IImportSelectorContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -5393,7 +5394,7 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 31, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 31, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -6062,7 +6063,7 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 36, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 36, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(557)
@@ -6561,7 +6562,7 @@ func (p *ScalaParser) Type_() (localctx IType_Context) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 38, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 38, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -6747,7 +6748,7 @@ func (p *ScalaParser) FunType() (localctx IFunTypeContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 39, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 39, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -6932,7 +6933,7 @@ func (p *ScalaParser) FunTypeArgs() (localctx IFunTypeArgsContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 41, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 41, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -6953,7 +6954,7 @@ func (p *ScalaParser) FunTypeArgs() (localctx IFunTypeArgsContext) {
 		p.SetState(599)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 40, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 40, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(598)
 				p.FunArgTypes()
@@ -7616,7 +7617,7 @@ func (p *ScalaParser) infixType(_p int) (localctx IInfixTypeContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 43, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 43, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7649,7 +7650,7 @@ func (p *ScalaParser) infixType(_p int) (localctx IInfixTypeContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 43, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 43, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7799,7 +7800,7 @@ func (p *ScalaParser) RefinedType() (localctx IRefinedTypeContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 44, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 44, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7816,7 +7817,7 @@ func (p *ScalaParser) RefinedType() (localctx IRefinedTypeContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 44, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 44, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7966,7 +7967,7 @@ func (p *ScalaParser) AnnotType() (localctx IAnnotTypeContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 45, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 45, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7983,7 +7984,7 @@ func (p *ScalaParser) AnnotType() (localctx IAnnotTypeContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 45, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 45, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8306,7 +8307,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 48, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 48, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(653)
@@ -8345,7 +8346,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		p.SetState(659)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 46, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 46, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(658)
 				p.TypeBounds()
@@ -8506,7 +8507,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 50, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 50, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8522,7 +8523,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 				goto errorExit
 			}
 
-			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 49, p.GetParserRuleContext()) {
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 49, p.GetParserRuleContext()) {
 			case 1:
 				localctx = NewSimpleType_Context(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, ScalaParserRULE_simpleType_)
@@ -8569,7 +8570,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 50, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 50, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8739,7 +8740,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 51, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 51, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(701)
@@ -8761,7 +8762,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 52, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 52, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8798,7 +8799,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 52, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 52, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9033,7 +9034,7 @@ func (p *ScalaParser) FunArgType() (localctx IFunArgTypeContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 53, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 53, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -9319,7 +9320,7 @@ func (p *ScalaParser) ParamType() (localctx IParamTypeContext) {
 	p.SetState(731)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 55, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 55, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(730)
 			p.Match(ScalaParserARROW)
@@ -9949,7 +9950,7 @@ func (p *ScalaParser) TypeBounds() (localctx ITypeBoundsContext) {
 	p.SetState(759)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 59, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 59, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(757)
 			p.Match(ScalaParserSUPERTYPE)
@@ -9969,7 +9970,7 @@ func (p *ScalaParser) TypeBounds() (localctx ITypeBoundsContext) {
 	p.SetState(763)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 60, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 60, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(761)
 			p.Match(ScalaParserSUBTYPE)
@@ -10281,7 +10282,7 @@ func (p *ScalaParser) ContextBounds() (localctx IContextBoundsContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 64, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 64, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -10968,7 +10969,7 @@ func (p *ScalaParser) TypeCaseClause() (localctx ITypeCaseClauseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 68, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 68, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(810)
@@ -11173,7 +11174,7 @@ func (p *ScalaParser) Expr() (localctx IExprContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 70, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 70, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -11867,7 +11868,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 87, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 87, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(846)
@@ -11947,7 +11948,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.SetState(864)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 76, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 76, p.GetParserRuleContext()) == 1 {
 			p.SetState(860)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
@@ -12054,7 +12055,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.SetState(884)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 80, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 80, p.GetParserRuleContext()) == 1 {
 			p.SetState(880)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
@@ -12221,7 +12222,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.SetState(914)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 83, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 83, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(912)
 				p.Match(ScalaParserFINALLY)
@@ -12256,7 +12257,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.SetState(920)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 84, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 84, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(918)
 				p.Match(ScalaParserFINALLY)
@@ -12302,7 +12303,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.SetState(926)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 85, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 85, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(925)
 				p.Expr()
@@ -12524,7 +12525,7 @@ func (p *ScalaParser) Ascription() (localctx IAscriptionContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 89, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 89, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -12571,7 +12572,7 @@ func (p *ScalaParser) Ascription() (localctx IAscriptionContext) {
 
 			p.SetState(947)
 			p.GetErrorHandler().Sync(p)
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 88, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 88, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -12839,7 +12840,7 @@ func (p *ScalaParser) PostfixExpr() (localctx IPostfixExprContext) {
 	p.SetState(958)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 91, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 91, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(957)
 			p.Id()
@@ -13056,7 +13057,7 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 93, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 93, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13072,7 +13073,7 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 				goto errorExit
 			}
 
-			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 92, p.GetParserRuleContext()) {
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 92, p.GetParserRuleContext()) {
 			case 1:
 				localctx = NewInfixExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, ScalaParserRULE_infixExpr)
@@ -13133,7 +13134,7 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 93, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 93, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13399,7 +13400,7 @@ func (p *ScalaParser) PrefixExpr() (localctx IPrefixExprContext) {
 	p.SetState(984)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 94, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 94, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(983)
 			p.PrefixOperator()
@@ -13982,7 +13983,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 99, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 99, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -14052,7 +14053,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 96, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 96, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -14077,7 +14078,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 96, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 96, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -14085,7 +14086,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.SetState(1013)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 97, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 97, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1012)
 				p.TemplateBody()
@@ -14375,7 +14376,7 @@ func (p *ScalaParser) SimpleExprSuffix() (localctx ISimpleExprSuffixContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 100, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 100, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -14611,7 +14612,7 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 105, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 105, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -14646,7 +14647,7 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 			goto errorExit
 		}
 
-		switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 102, p.GetParserRuleContext()) {
+		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 102, p.GetParserRuleContext()) {
 		case 1:
 			{
 				p.SetState(1050)
@@ -14705,7 +14706,7 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 			goto errorExit
 		}
 
-		switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 104, p.GetParserRuleContext()) {
+		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 104, p.GetParserRuleContext()) {
 		case 1:
 			{
 				p.SetState(1061)
@@ -15034,7 +15035,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 107, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 107, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -15238,7 +15239,7 @@ func (p *ScalaParser) ExprsInParens() (localctx IExprsInParensContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 108, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 108, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15263,7 +15264,7 @@ func (p *ScalaParser) ExprsInParens() (localctx IExprsInParensContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 108, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 108, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15403,7 +15404,7 @@ func (p *ScalaParser) ExprInParens() (localctx IExprInParensContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 109, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 109, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -15700,7 +15701,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 111, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 111, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -15787,7 +15788,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		p.SetState(1123)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 110, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 110, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1120)
 				p.ExprsInParens()
@@ -16112,7 +16113,7 @@ func (p *ScalaParser) BlockExpr() (localctx IBlockExprContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 113, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 113, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(1136)
@@ -16328,7 +16329,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 120, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 120, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -16344,7 +16345,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 115, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 115, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16381,7 +16382,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 115, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 115, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -16416,7 +16417,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 118, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 118, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16431,7 +16432,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 				if p.HasError() {
 					goto errorExit
 				}
-				_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 117, p.GetParserRuleContext())
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 117, p.GetParserRuleContext())
 				if p.HasError() {
 					goto errorExit
 				}
@@ -16448,7 +16449,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 					if p.HasError() {
 						goto errorExit
 					}
-					_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 117, p.GetParserRuleContext())
+					_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 117, p.GetParserRuleContext())
 					if p.HasError() {
 						goto errorExit
 					}
@@ -16460,7 +16461,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 118, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 118, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -16735,7 +16736,7 @@ func (p *ScalaParser) BlockStat() (localctx IBlockStatContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -17123,7 +17124,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 135, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 135, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -17159,7 +17160,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 124, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 124, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17180,7 +17181,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 124, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 124, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -17188,7 +17189,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.SetState(1206)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 125, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 125, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1205)
 				p.Match(ScalaParserINDENT)
@@ -17253,7 +17254,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.SetState(1219)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 128, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 128, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1218)
 				p.Match(ScalaParserDEDENT)
@@ -17445,7 +17446,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17482,7 +17483,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -17905,7 +17906,7 @@ func (p *ScalaParser) Enumerators() (localctx IEnumeratorsContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 138, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 138, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17936,7 +17937,7 @@ func (p *ScalaParser) Enumerators() (localctx IEnumeratorsContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 138, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 138, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18121,7 +18122,7 @@ func (p *ScalaParser) Enumerator() (localctx IEnumeratorContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 140, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 140, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -18152,7 +18153,7 @@ func (p *ScalaParser) Enumerator() (localctx IEnumeratorContext) {
 
 			p.SetState(1298)
 			p.GetErrorHandler().Sync(p)
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 139, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 139, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -19305,7 +19306,7 @@ func (p *ScalaParser) Pattern1() (localctx IPattern1Context) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 147, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 147, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -19472,7 +19473,7 @@ func (p *ScalaParser) Pattern2() (localctx IPattern2Context) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 148, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 148, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -19673,7 +19674,7 @@ func (p *ScalaParser) InfixPattern() (localctx IInfixPatternContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 149, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 149, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19694,7 +19695,7 @@ func (p *ScalaParser) InfixPattern() (localctx IInfixPatternContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 149, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 149, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19929,7 +19930,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 152, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 152, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -20002,7 +20003,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		p.SetState(1388)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1387)
 				p.TypeArgs()
@@ -20014,7 +20015,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		p.SetState(1391)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 151, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 151, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1390)
 				p.ArgumentPatterns()
@@ -20195,7 +20196,7 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 153, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 153, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20232,7 +20233,7 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 153, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 153, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20640,7 +20641,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 156, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 156, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -20652,7 +20653,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20677,7 +20678,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20694,7 +20695,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 155, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 155, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20719,7 +20720,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 155, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 155, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20863,7 +20864,7 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 159, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 159, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -20910,7 +20911,7 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		p.SetState(1441)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 158, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 158, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1438)
 				p.Patterns()
@@ -21348,7 +21349,7 @@ func (p *ScalaParser) ClsTypeParam() (localctx IClsTypeParamContext) {
 	p.SetState(1467)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 162, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 162, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1466)
 			p.Variance()
@@ -22607,7 +22608,7 @@ func (p *ScalaParser) HkTypeParam() (localctx IHkTypeParamContext) {
 	p.SetState(1542)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 173, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 173, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1541)
 			p.Variance()
@@ -22904,7 +22905,7 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22921,7 +22922,7 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -22929,7 +22930,7 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 	p.SetState(1566)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 177, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 177, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1561)
 			p.Match(ScalaParserLPAREN)
@@ -23092,7 +23093,7 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 180, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 180, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -23150,7 +23151,7 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 			goto errorExit
 		}
 
-		switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 179, p.GetParserRuleContext()) {
+		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 179, p.GetParserRuleContext()) {
 		case 1:
 			{
 				p.SetState(1575)
@@ -23555,7 +23556,7 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 183, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 183, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23572,7 +23573,7 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 183, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 183, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23742,7 +23743,7 @@ func (p *ScalaParser) DefParamClauses() (localctx IDefParamClausesContext) {
 
 		p.SetState(1611)
 		p.GetErrorHandler().Sync(p)
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 185, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 185, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23877,7 +23878,7 @@ func (p *ScalaParser) DefParamClause() (localctx IDefParamClauseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 186, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 186, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -24042,7 +24043,7 @@ func (p *ScalaParser) ConstrParamClauses() (localctx IConstrParamClausesContext)
 
 		p.SetState(1621)
 		p.GetErrorHandler().Sync(p)
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 187, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 187, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -24160,7 +24161,7 @@ func (p *ScalaParser) ConstrParamClause() (localctx IConstrParamClauseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 188, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 188, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -24456,7 +24457,7 @@ func (p *ScalaParser) UsingParamClause() (localctx IUsingParamClauseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 190, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 190, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(1635)
@@ -24939,7 +24940,7 @@ func (p *ScalaParser) DefTermParam() (localctx IDefTermParamContext) {
 	p.SetState(1661)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1660)
 			p.Match(ScalaParserINLINE)
@@ -25910,7 +25911,7 @@ func (p *ScalaParser) AccessModifier() (localctx IAccessModifierContext) {
 	p.SetState(1703)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 200, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 200, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1702)
 			p.AccessQualifier()
@@ -26243,7 +26244,7 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 202, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 202, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26260,7 +26261,7 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 202, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 202, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26268,7 +26269,7 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 	p.SetState(1721)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 203, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 203, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1720)
 			p.End_of_stat()
@@ -27104,7 +27105,7 @@ func (p *ScalaParser) Def_() (localctx IDef_Context) {
 		p.SetState(1752)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1751)
 				p.HkTypeParamClause()
@@ -27118,7 +27119,7 @@ func (p *ScalaParser) Def_() (localctx IDef_Context) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 206, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 206, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27135,7 +27136,7 @@ func (p *ScalaParser) Def_() (localctx IDef_Context) {
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 206, p.GetParserRuleContext())
+			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 206, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27337,7 +27338,7 @@ func (p *ScalaParser) PatDef() (localctx IPatDefContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 213, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 213, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -27678,7 +27679,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 219, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 219, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -28051,7 +28052,7 @@ func (p *ScalaParser) DefSig() (localctx IDefSigContext) {
 	p.SetState(1836)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 221, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 221, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1835)
 			p.DefImplicitClause()
@@ -28256,7 +28257,7 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 225, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 225, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1839)
@@ -28369,7 +28370,7 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 			goto errorExit
 		}
 
-		switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 224, p.GetParserRuleContext()) {
+		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 224, p.GetParserRuleContext()) {
 		case 1:
 			{
 				p.SetState(1853)
@@ -28662,7 +28663,7 @@ func (p *ScalaParser) ClassConstr() (localctx IClassConstrContext) {
 	p.SetState(1865)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 227, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 227, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1864)
 			p.ClsTypeParamClause()
@@ -28674,7 +28675,7 @@ func (p *ScalaParser) ClassConstr() (localctx IClassConstrContext) {
 	p.SetState(1868)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 228, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 228, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1867)
 			p.ConstrMods()
@@ -28830,7 +28831,7 @@ func (p *ScalaParser) ConstrMods() (localctx IConstrModsContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 229, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 229, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28847,7 +28848,7 @@ func (p *ScalaParser) ConstrMods() (localctx IConstrModsContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 229, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 229, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -29434,7 +29435,7 @@ func (p *ScalaParser) GivenSig() (localctx IGivenSigContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 233, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 233, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -29647,7 +29648,7 @@ func (p *ScalaParser) GivenImpl() (localctx IGivenImplContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 235, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 235, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -29657,7 +29658,7 @@ func (p *ScalaParser) GivenImpl() (localctx IGivenImplContext) {
 		p.SetState(1911)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 234, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 234, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1908)
 				p.Match(ScalaParserASSIGN)
@@ -29673,7 +29674,7 @@ func (p *ScalaParser) GivenImpl() (localctx IGivenImplContext) {
 
 		} else if p.HasError() { // JIM
 			goto errorExit
-		} else if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 234, p.GetParserRuleContext()) == 2 {
+		} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 234, p.GetParserRuleContext()) == 2 {
 			{
 				p.SetState(1910)
 				p.TemplateBody()
@@ -29854,7 +29855,7 @@ func (p *ScalaParser) GivenConditional() (localctx IGivenConditionalContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 236, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 236, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -30073,7 +30074,7 @@ func (p *ScalaParser) GivenType() (localctx IGivenTypeContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 237, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 237, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30094,7 +30095,7 @@ func (p *ScalaParser) GivenType() (localctx IGivenTypeContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 237, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 237, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30251,7 +30252,7 @@ func (p *ScalaParser) OldGivenDef() (localctx IOldGivenDefContext) {
 	p.SetState(1937)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 238, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 238, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1936)
 			p.OldGivenSig()
@@ -30266,7 +30267,7 @@ func (p *ScalaParser) OldGivenDef() (localctx IOldGivenDefContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 240, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 240, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(1939)
@@ -30675,7 +30676,7 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 244, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 244, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30700,7 +30701,7 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 244, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 244, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30941,7 +30942,7 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 247, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 247, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30958,7 +30959,7 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 247, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 247, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -31738,7 +31739,7 @@ func (p *ScalaParser) Template() (localctx ITemplateContext) {
 		p.SetState(2039)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 256, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 256, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(2030)
 				p.Match(ScalaParserDERIVES)
@@ -31786,7 +31787,7 @@ func (p *ScalaParser) Template() (localctx ITemplateContext) {
 		p.SetState(2042)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 257, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 257, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(2041)
 				p.TemplateBody()
@@ -31841,7 +31842,7 @@ func (p *ScalaParser) Template() (localctx ITemplateContext) {
 		p.SetState(2054)
 		p.GetErrorHandler().Sync(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 259, p.GetParserRuleContext()) == 1 {
+		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 259, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(2053)
 				p.TemplateBody()
@@ -32476,7 +32477,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 266, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 266, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32493,7 +32494,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 266, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 266, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32503,7 +32504,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 267, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 267, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32520,7 +32521,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 267, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 267, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32947,7 +32948,7 @@ func (p *ScalaParser) SelfInvocation() (localctx ISelfInvocationContext) {
 
 		p.SetState(2116)
 		p.GetErrorHandler().Sync(p)
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 270, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 270, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -33172,7 +33173,7 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 	p.SetState(2120)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 271, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 271, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2119)
 			p.End_of_stat()
@@ -33184,7 +33185,7 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 	p.SetState(2123)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 272, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 272, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2122)
 			p.SelfType()
@@ -33474,7 +33475,7 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 	p.SetState(2143)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 276, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 276, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2142)
 			p.End_of_stat()
@@ -33486,7 +33487,7 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 	p.SetState(2146)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 277, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 277, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2145)
 			p.SelfType()
@@ -33512,7 +33513,7 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 	p.SetState(2152)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 279, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 279, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2151)
 			p.Match(ScalaParserINDENT)
@@ -33836,7 +33837,7 @@ func (p *ScalaParser) TemplateStat() (localctx ITemplateStatContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 284, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 284, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -34345,7 +34346,7 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 	p.SetState(2203)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 287, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 287, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2202)
 			p.End_of_stat()
@@ -34357,7 +34358,7 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 	p.SetState(2206)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 288, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 288, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2205)
 			p.SelfType()
@@ -34623,7 +34624,7 @@ func (p *ScalaParser) EnumStat() (localctx IEnumStatContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 294, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 294, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -34849,7 +34850,7 @@ func (p *ScalaParser) EnumCase() (localctx IEnumCaseContext) {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 296, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 296, p.GetParserRuleContext()) {
 	case 1:
 		{
 			p.SetState(2241)

@@ -70,6 +70,12 @@ options {
     tokenVocab=LuaLexer;
 }
 
+@parser::structmembers {
+    disableFastPrediction bool
+}
+
+@parser::adaptivePredict {}
+
 chunk
     : block EOF
     ;
