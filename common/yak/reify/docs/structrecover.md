@@ -49,10 +49,12 @@
 ## P2 约束与概率细化
 
 - **数组**：连续三个以上等宽、等步长的字段折叠为一个数组字段，记录 `Stride`
-  与 `Count`；带索引的访问直接记录数组证据。
+  与 `Count`；`MemOpIndexAddr` 的常量索引同时给出 `Count`，因此两元素数组
+  也能保留为数组字段。
 - **指针**：载入值被当作地址使用时，来源字段标记为指针，并记录 `PointerTo`。
 - **递归类型**：指针目标与自身签名相同时标记 `Recursive`。
-- **联合/重叠**：重叠布局标记 `Union`，C 输出退化为字节区间。
+- **联合/重叠**：重叠布局标记 `Union`；宽度冲突的较窄访问保存在
+  `UnionMembers`，C 输出按真实成员宽度打印 `/* union: ... */` 注释和共享字节区间。
 - **指针深度**：沿 `PointerTo` 链记录 `1`（`char *`）、`2`（`char **`）等；
   字符串调用直接给出深度 `1`。
 - **语言布局**：`WithLanguage` 接收 `golang`/`rust`/`cpp`，识别切片、字符串、
@@ -137,9 +139,12 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - Go/Rust/C++ 二进制常用 C 关键字、`_` 作为成员名，也引用与 libc 头同名的结构
   （`timeval`、`timespec`、`_IO_FILE`）。生成的 C 现在重命名这些成员和结构，并且
   不再包含 `<stdlib.h>`，改为声明所需原型。
-- 联合只记录重叠，不还原成员的精确偏移组合；C 输出使用字节区间。
-- 数组要求至少三次等步长访问，或一次带长度参数的库调用加末字节访问。
-  两元素数组会被当作两个标量字段。
+- 联合保留冲突成员的偏移、宽度和类型；同名成员的**语义名**仍由命名器推断，
+  不从调试信息读取。
+- 数组要求三次等步长访问、索引事实，或一次带长度参数的库调用加末字节访问。
+  纯 C 的常量下标 `a[0]`/`a[1]` 没有 `MemOpIndexAddr`，与两个相邻标量在 LowIR
+  中不可区分，仍会保留为两个字段；带索引事实的数组按真实 `Count` 建模。
+- 只有 `MemOpIndexAddr` 的常量索引能给出两元素数组的 `Count`。
 - 宽字段拆分依赖更窄访问的偏移对齐；完全没有窄访问时保持宽字段。
   例外是重复的“2 字节 + 1 字节”三字节步长序列（打包 RGB），会按字节拆开。
 - 指定 `--func` 时只加入接收帧地址的直接被调函数；只接收堆指针的被调函数
@@ -157,12 +162,15 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
   -fsyntax-only`。
 - PHP 8.7 CLI：`php_array_merge` 的 48 字节布局 7 个偏移全部命中
   `_zend_array`；`_Bucket` 元素裁剪为 32 字节，0/8/16/24 字段命中。
-  `_zend_string` 仍会在 8/17 等偏移留下不完整视图，未作为通过条件。
+  `_zend_string` 的 `8:8/17:8` 视图会归一化为 32 字节头：`gc 0:8`、
+  `h 8:8`、`len 16:8`、`val 24:1`；通过条件包含这 4 个字段。
   设置 `REIFY_PHP_BINARY` 可重复运行 `TestPHPStructRecovery`。
 - muxterm release：`ClientTheme` 恢复 81 字节，真实 88 字节；`colors[16]`
-  的 24–71 字节位置正确；16 个三字节 RGB 元素的 48 个字节现在逐个按 1 字节
-  字段恢复，不再把前两个字节合成 `uint16_t`。设置 `REIFY_MUXTERM_BINARY`
-  可重复运行 `TestMuxtermThemeRecovery`。
+  的 24–71 字节位置正确；16 个三字节 RGB 元素的 48 个字节逐个按 1 字节
+  字段恢复，背景/前景/光标 72–80 也补齐为 9 个字节字段。设置
+  `REIFY_MUXTERM_BINARY` 可重复运行 `TestMuxtermThemeRecovery`。
+- MIPS o32 的 `main` 不再把正帧偏移 20 的出参槽报成 32 字节结构；
+  `TestMIPSFrameCalleeStruct` 只接受 8 字节 pair。
 - 交叉编译的 amd64、arm64、armv7、riscv64、mips、ppc64、s390x、loong64
   栈聚合由 `TestCrossArchStackLayouts` 检查。
 
