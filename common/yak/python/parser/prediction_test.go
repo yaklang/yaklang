@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/yak/antlr4util/antlrdifftest"
+
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
 )
@@ -313,4 +315,8 @@ func TestPredictionGrammarRuleCoverage(t *testing.T) {
 			t.Errorf("grammar rule has no accepted adversarial instance: %s", name)
 		}
 	}
+}
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "x = f(2)\n", predictionDispatch, predictTrailer, NewPythonLexer, NewPythonParser, (*PythonParser).Root)
 }

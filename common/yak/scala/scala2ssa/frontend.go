@@ -11,14 +11,13 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (scalaparser.ICompilationUn
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		scalaparser.NewScalaLexer,
 		scalaparser.NewScalaParser,
 		nil,
-		func(lexer *scalaparser.ScalaLexer, parser *scalaparser.ScalaParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *scalaparser.ScalaLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *scalaparser.ScalaParser) { cache.BindParser(parser) },
 		func(parser *scalaparser.ScalaParser) scalaparser.ICompilationUnitContext {
 			return parser.CompilationUnit()
 		},

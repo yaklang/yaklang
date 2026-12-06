@@ -383,28 +383,6 @@ func pasteMacroTokens(left, right []macroToken) []macroToken {
 	return combined
 }
 
-// macroParenBalance counts unmatched '(' minus ')' in text. Comments and
-// string/char literals are ignored, so a parenthesis inside either does not
-// change the result. The caller uses it to join a macro invocation that spans
-// several source lines before expansion.
-func macroParenBalance(text string) int {
-	depth := 0
-	for _, t := range tokenizeMacroSource(text) {
-		if t.kind != macroTokPunct {
-			continue
-		}
-		switch t.text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		}
-	}
-	return depth
-}
-
 // sanitizeMacroBodyTokens turns comments into one space. Translation phase 3
 // removes comments before macro expansion; leaving a // comment in a body would
 // comment out the rest of the expansion and swallow the caller's semicolon.

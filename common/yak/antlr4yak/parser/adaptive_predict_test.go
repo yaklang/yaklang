@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/yak/antlr4util/antlrdifftest"
+
 	"github.com/yaklang/antlr/v4"
 )
 
@@ -78,4 +80,8 @@ func TestPredictionHiddenCommentBoundaries(t *testing.T) {
 	if program.StatementList().(*StatementListContext).Statement(0).(*StatementContext).AssignExpressionStmt() == nil {
 		t.Fatal("hidden-channel input lost its assignment")
 	}
+}
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "x = 1\nprintln(x)\n", predictionDispatch, predictStatement, NewYaklangLexer, NewYaklangParser, (*YaklangParser).Program)
 }

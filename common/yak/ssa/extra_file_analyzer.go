@@ -3,8 +3,10 @@ package ssa
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/yaklang/antlr/v4"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -99,6 +101,70 @@ func (a *AntlrCache) ResetRuntimeCaches() {
 		}
 		a.LexerDfaCache = decisionToDFA
 		a.LexerPredictionContextCache = antlr.NewPredictionContextCache()
+	}
+}
+
+// ApproxBytes estimates the runtime tables owned by this cache. The ATNs are
+// shared across workers and are excluded.
+func (a *AntlrCache) ApproxBytes() int64 {
+	if a == nil {
+		return 0
+	}
+	bytes := int64(cap(a.ParserDfaCache)+cap(a.LexerDfaCache)) * int64(unsafe.Sizeof((*antlr.DFA)(nil)))
+	for _, dfa := range a.ParserDfaCache {
+		bytes += dfa.ApproxBytes()
+	}
+	for _, dfa := range a.LexerDfaCache {
+		bytes += dfa.ApproxBytes()
+	}
+	return bytes + a.ParserPredictionContextCache.ApproxBytes() + a.LexerPredictionContextCache.ApproxBytes()
+}
+
+// TrimOversizedCaches evicts the largest runtime tables first on an idle
+// cache. It preserves lexer tables while parser evictions can meet the budget.
+func (a *AntlrCache) TrimOversizedCaches(maxBytes int64) {
+	bytes := a.ApproxBytes()
+	if a == nil || bytes <= maxBytes {
+		return
+	}
+
+	trim := func(dfas []*antlr.DFA, contexts *antlr.PredictionContextCache) {
+		type table struct {
+			dfa   *antlr.DFA
+			bytes int64
+		}
+		tables := make([]table, 0, len(dfas)+1)
+		tables = append(tables, table{bytes: contexts.ApproxBytes()})
+		for _, dfa := range dfas {
+			if dfa != nil && dfa.Len() > 0 {
+				tables = append(tables, table{dfa: dfa, bytes: dfa.ApproxBytes()})
+			}
+		}
+		slices.SortFunc(tables, func(a, b table) int {
+			if a.bytes > b.bytes {
+				return -1
+			}
+			if a.bytes < b.bytes {
+				return 1
+			}
+			return 0
+		})
+		for _, entry := range tables {
+			if bytes <= maxBytes {
+				return
+			}
+			if entry.dfa != nil {
+				entry.dfa.Clear()
+				bytes -= entry.bytes - entry.dfa.ApproxBytes()
+			} else if contexts != nil {
+				contexts.Clear()
+				bytes -= entry.bytes - contexts.ApproxBytes()
+			}
+		}
+	}
+	trim(a.ParserDfaCache, a.ParserPredictionContextCache)
+	if bytes > maxBytes {
+		trim(a.LexerDfaCache, a.LexerPredictionContextCache)
 	}
 }
 
@@ -310,8 +376,9 @@ func createAntlrCache(lexer, parser []int32) *AntlrCache {
 }
 
 const (
-	includeAntlrCacheResetUses  = 32
-	includeAntlrCacheResetBytes = 4 * 1024 * 1024
+	includeAntlrCacheCheckUses  = 32
+	includeAntlrCacheCheckBytes = 4 * 1024 * 1024
+	includeAntlrCacheMaxBytes   = 16 * 1024 * 1024
 )
 
 type includeAntlrPoolKey struct {
@@ -333,8 +400,7 @@ func (p *Program) BorrowIncludeAntlrCache(builder PreHandlerAnalyzer) (*AntlrCac
 }
 
 // BorrowIncludeAntlrCacheForSource returns a warm per-Program AntlrCache for
-// builder and resets its runtime DFA/prediction caches after bounded usage so
-// large include/directory scans do not retain unbounded DFA tables.
+// builder and checks its runtime tables periodically to bound memory usage.
 func (p *Program) BorrowIncludeAntlrCacheForSource(builder PreHandlerAnalyzer, sourceBytes int) (*AntlrCache, func()) {
 	if builder == nil || !WorkerAntlrCacheEnabled() {
 		return nil, func() {}
@@ -371,8 +437,8 @@ func (p *Program) BorrowIncludeAntlrCacheForSource(builder PreHandlerAnalyzer, s
 		if sourceBytes > 0 {
 			pooled.bytes += sourceBytes
 		}
-		if pooled.uses >= includeAntlrCacheResetUses || pooled.bytes >= includeAntlrCacheResetBytes {
-			pooled.cache.ResetRuntimeCaches()
+		if pooled.uses >= includeAntlrCacheCheckUses || pooled.bytes >= includeAntlrCacheCheckBytes {
+			pooled.cache.TrimOversizedCaches(includeAntlrCacheMaxBytes)
 			pooled.uses = 0
 			pooled.bytes = 0
 		}
@@ -395,9 +461,20 @@ type LexerOrParser interface {
 // ParserSetAntlrCache sets up ANTLR cache for the parser to improve performance
 // If builder has existing cache, use it; otherwise create new cache and store in builder if available
 func ParserSetAntlrCache(parser, lexer LexerOrParser, cache *AntlrCache) {
-	if cache.Empty() {
-		return
+	cache.BindParser(parser)
+	LexerSetAntlrCache(lexer, cache)
+}
+
+// BindParser installs the parser's runtime cache when a parser ATN is available.
+func (a *AntlrCache) BindParser(parser LexerOrParser) {
+	if a != nil && a.ParserATN != nil {
+		parser.SetInterpreter(a.ParserATN, a.ParserDfaCache, a.ParserPredictionContextCache)
 	}
-	parser.SetInterpreter(cache.ParserATN, cache.ParserDfaCache, cache.ParserPredictionContextCache)
-	lexer.SetInterpreter(cache.LexerATN, cache.LexerDfaCache, cache.LexerPredictionContextCache)
+}
+
+// LexerSetAntlrCache installs the lexer cache before the first token is read.
+func LexerSetAntlrCache(lexer LexerOrParser, cache *AntlrCache) {
+	if cache != nil && cache.LexerATN != nil {
+		lexer.SetInterpreter(cache.LexerATN, cache.LexerDfaCache, cache.LexerPredictionContextCache)
+	}
 }

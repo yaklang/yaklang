@@ -211,16 +211,15 @@ func parseFrontend(src string, caches ...*ssa.AntlrCache) (javaparser.ICompilati
 		cache = caches[0]
 	}
 	lexicalErrors := antlr4util.NewErrorListener()
-	ast, err := antlr4util.ParseASTWithSLLFirst(
+	ast, err := antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		func(input antlr.CharStream) *frontendJavaLexer {
 			return &frontendJavaLexer{javaparser.NewJavaLexer(input), lexicalErrors}
 		},
 		javaparser.NewJavaParser,
 		nil,
-		func(lexer *frontendJavaLexer, parser *javaparser.JavaParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *frontendJavaLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *javaparser.JavaParser) { cache.BindParser(parser) },
 		func(parser *javaparser.JavaParser) javaparser.ICompilationUnitContext {
 			ast := parser.CompilationUnit()
 			if parser.GetTokenStream().LA(1) != antlr.TokenEOF {

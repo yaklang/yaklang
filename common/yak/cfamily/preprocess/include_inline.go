@@ -16,6 +16,7 @@ type tuExpandCtx struct {
 	typeAcc      headerStmtAcc
 	// pendingExpand holds a macro invocation split over several source lines.
 	pendingExpand []string
+	pendingScan   macroParenScan
 }
 
 func (tu *tuProcessor) run(src string) string {
@@ -99,11 +100,13 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 			}
 			if len(ctx.pendingExpand) > 0 {
 				ctx.pendingExpand = append(ctx.pendingExpand, line)
-				joined := strings.Join(ctx.pendingExpand, "\n")
-				if macroParenBalance(joined) <= 0 {
+				ctx.pendingScan.feed(line)
+				if ctx.pendingScan.depth == 0 {
+					joined := strings.Join(ctx.pendingExpand, "\n")
 					expanded := ctx.expandEnv.expandSourceWithState(joined, ctx.commentState)
 					outLines = append(outLines, strings.Split(expanded, "\n")...)
 					ctx.pendingExpand = nil
+					ctx.pendingScan = macroParenScan{}
 				}
 				continue
 			}
@@ -111,10 +114,13 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 				outLines = append(outLines, line)
 				continue
 			}
-			if macroParenBalance(line) > 0 {
+			var scan macroParenScan
+			scan.feed(line)
+			if scan.depth > 0 {
 				// A macro invocation may span lines (TEST_CASE("x" * tag(...))).
 				// Join until the parentheses balance, then expand once.
 				ctx.pendingExpand = []string{line}
+				ctx.pendingScan = scan
 				continue
 			}
 			expanded := ctx.expandEnv.expandSourceWithState(line, ctx.commentState)
@@ -125,6 +131,7 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 		// Unbalanced to EOF: keep the original text instead of dropping code.
 		outLines = append(outLines, ctx.pendingExpand...)
 		ctx.pendingExpand = nil
+		ctx.pendingScan = macroParenScan{}
 	}
 	if ctx.collectOnly > 0 {
 		if _, lines, keep := ctx.typeAcc.flush(); keep {

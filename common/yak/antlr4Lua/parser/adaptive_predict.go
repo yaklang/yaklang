@@ -1,6 +1,28 @@
 package parser
 
-import "github.com/yaklang/antlr/v4"
+import (
+	"github.com/yaklang/antlr/v4"
+	"github.com/yaklang/yaklang/common/yak/antlr4util"
+)
+
+const (
+	predictStat uint8 = iota + 1
+	predictArguments
+	predictVarOrExp
+	predictVarSuffix
+)
+
+var predictionDispatch []uint8
+
+func init() {
+	LuaParserInit()
+	atn := LuaParserParserStaticData.atn
+	predictionDispatch = make([]uint8, len(atn.DecisionToState))
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStat, LuaParserRULE_stat, antlr.ATNStateBlockStart, 15, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictArguments, LuaParserRULE_explist, antlr.ATNStateStarLoopEntry, 2, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictVarOrExp, LuaParserRULE_varOrExp, antlr.ATNStateBlockStart, 2, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictVarSuffix, LuaParserRULE_var, antlr.ATNStateStarLoopEntry, 2, 1, nil)
+}
 
 // SetFastPrediction enables bounded lookahead for SLL passes that cancel on error.
 func (p *LuaParser) SetFastPrediction(enabled bool) { p.disableFastPrediction = !enabled }
@@ -11,53 +33,44 @@ func (p *LuaParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStr
 	if p.disableFastPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL || !ok || !strategy.BailsOnSyntaxError() {
 		return interpreter.AdaptivePredict(base, input, decision, ctx)
 	}
-	state := p.GetATN().DecisionToState[decision]
-	switch decision {
-	case 6:
-		if state.GetRuleIndex() == LuaParserRULE_stat && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 15 {
-			switch input.LA(1) {
-			case LuaParserNAME:
-				if input.LA(2) == LuaParserAssignEq || input.LA(2) == LuaParserComma {
-					return 2
-				}
-			case LuaParserIf:
-				return 10
-			case LuaParserLocal:
-				switch input.LA(2) {
-				case LuaParserFunction:
-					return 14
-				case LuaParserNAME:
-					return 15
-				}
-			case LuaParserWhile:
-				return 8
-			case LuaParserFunction:
-				return 13
-			}
-		}
-	case 17:
-		if state.GetRuleIndex() == LuaParserRULE_explist && state.GetStateType() == antlr.ATNStateStarLoopEntry && len(state.GetTransitions()) == 2 {
-			if _, ok := ctx.GetParent().(*ArgsContext); ok {
-				if alt := argumentListPrefix(input); alt != 0 {
-					return alt
-				}
-			}
-		}
-	case 23:
-		if state.GetRuleIndex() == LuaParserRULE_varOrExp && state.GetStateType() == antlr.ATNStateBlockStart && len(state.GetTransitions()) == 2 {
-			if input.LA(1) == LuaParserNAME {
-				return 1
-			}
-		}
-	case 25:
-		if state.GetRuleIndex() == LuaParserRULE_var && state.GetStateType() == antlr.ATNStateStarLoopEntry && len(state.GetTransitions()) == 2 {
-			// Calls can belong to varSuffix or the outer prefixexp/functioncall.
-			switch input.LA(1) {
-			case LuaParserDot, LuaParserLBracket:
-				return 1
-			case LuaParserComma, LuaParserAssignEq, LuaParserRParen, LuaParserRBracket, LuaParserRBrace, LuaParserEnd, LuaParserThen, LuaParserSemiColon:
+	switch predictionDispatch[decision] {
+	case predictStat:
+		switch input.LA(1) {
+		case LuaParserNAME:
+			if input.LA(2) == LuaParserAssignEq || input.LA(2) == LuaParserComma {
 				return 2
 			}
+		case LuaParserIf:
+			return 10
+		case LuaParserLocal:
+			switch input.LA(2) {
+			case LuaParserFunction:
+				return 14
+			case LuaParserNAME:
+				return 15
+			}
+		case LuaParserWhile:
+			return 8
+		case LuaParserFunction:
+			return 13
+		}
+	case predictArguments:
+		if _, ok := ctx.GetParent().(*ArgsContext); ok {
+			if alt := argumentListPrefix(input); alt != 0 {
+				return alt
+			}
+		}
+	case predictVarOrExp:
+		if input.LA(1) == LuaParserNAME {
+			return 1
+		}
+	case predictVarSuffix:
+		// Calls can belong to varSuffix or the outer prefixexp/functioncall.
+		switch input.LA(1) {
+		case LuaParserDot, LuaParserLBracket:
+			return 1
+		case LuaParserComma, LuaParserAssignEq, LuaParserRParen, LuaParserRBracket, LuaParserRBrace, LuaParserEnd, LuaParserThen, LuaParserSemiColon:
+			return 2
 		}
 	}
 	return interpreter.AdaptivePredict(base, input, decision, ctx)

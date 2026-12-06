@@ -39,19 +39,13 @@ func Front(code string) (aspparser.IAspDocumentsContext, error) {
 		aspCachePool.Put(pooled)
 	}()
 
-	var setup func(*aspparser.ASPLexer, *aspparser.ASPParser)
-	if !pooled.cache.Empty() {
-		setup = func(lexer *aspparser.ASPLexer, parser *aspparser.ASPParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, pooled.cache)
-		}
-	}
-
-	ast, err := antlr4util.ParseASTWithSLLFirst(
+	ast, err := antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		code,
 		aspparser.NewASPLexer,
 		aspparser.NewASPParser,
 		nil,
-		setup,
+		func(lexer *aspparser.ASPLexer) { ssa.LexerSetAntlrCache(lexer, pooled.cache) },
+		func(parser *aspparser.ASPParser) { pooled.cache.BindParser(parser) },
 		func(parser *aspparser.ASPParser) aspparser.IAspDocumentsContext {
 			return parser.AspDocuments()
 		},

@@ -16,14 +16,13 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (cppparser.ITranslationUnit
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		cppparser.NewCPPLexer,
 		cppparser.NewCPPParser,
 		nil,
-		func(lexer *cppparser.CPPLexer, parser *cppparser.CPPParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *cppparser.CPPLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *cppparser.CPPParser) { cache.BindParser(parser) },
 		func(parser *cppparser.CPPParser) cppparser.ITranslationUnitContext {
 			return parser.TranslationUnit()
 		},

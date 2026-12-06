@@ -16,35 +16,58 @@ type tokenSourcePairer interface {
 
 var (
 	antlrTokenType       = reflect.TypeOf((*antlr.Token)(nil)).Elem()
+	antlrParserType      = reflect.TypeOf((*antlr.Parser)(nil)).Elem()
 	emptyTokenSourcePair = &antlr.TokenSourceCharStreamPair{}
 	ruleCtxMetaCache     sync.Map // reflect.Type -> *ruleCtxFieldMeta
 )
 
 type ruleCtxFieldMeta struct {
-	hasParser bool
-	parserIdx []int
-	tokenIdxs []int
+	hasParserOffset   bool
+	parserOffset      uintptr
+	tokenFieldOffsets []uintptr
+	otherParserIndex  []int
+	otherTokenFields  []reflect.StructField
 }
 
 func getRuleCtxFieldMeta(elemType reflect.Type) *ruleCtxFieldMeta {
-	if elemType.Kind() != reflect.Struct {
-		return &ruleCtxFieldMeta{}
-	}
 	if cached, ok := ruleCtxMetaCache.Load(elemType); ok {
 		return cached.(*ruleCtxFieldMeta)
 	}
 	meta := &ruleCtxFieldMeta{}
 	if f, ok := elemType.FieldByName("parser"); ok {
-		meta.hasParser = true
-		meta.parserIdx = f.Index
+		if len(f.Index) == 1 && f.Type == antlrParserType {
+			meta.hasParserOffset = true
+			meta.parserOffset = f.Offset
+		} else {
+			meta.otherParserIndex = f.Index
+		}
 	}
 	for i := 0; i < elemType.NumField(); i++ {
-		if elemType.Field(i).Type.Implements(antlrTokenType) {
-			meta.tokenIdxs = append(meta.tokenIdxs, i)
+		f := elemType.Field(i)
+		if f.Type == antlrTokenType {
+			meta.tokenFieldOffsets = append(meta.tokenFieldOffsets, f.Offset)
+		} else if f.Type.Implements(antlrTokenType) {
+			meta.otherTokenFields = append(meta.otherTokenFields, f)
 		}
 	}
 	actual, _ := ruleCtxMetaCache.LoadOrStore(elemType, meta)
 	return actual.(*ruleCtxFieldMeta)
+}
+
+// A rule context is a non-empty interface. For pointer-to-struct contexts its
+// data word points to the concrete struct. Use the cached offsets only with
+// fields whose exact interface type was checked when building the metadata.
+type ruleContextInterface struct {
+	_    unsafe.Pointer
+	data unsafe.Pointer
+}
+
+func ruleCtxFields(ctx antlr.ParserRuleContext) (*ruleCtxFieldMeta, unsafe.Pointer) {
+	typ := reflect.TypeOf(ctx)
+	if typ.Kind() != reflect.Pointer || typ.Elem().Kind() != reflect.Struct {
+		return nil, nil
+	}
+	return getRuleCtxFieldMeta(typ.Elem()), (*ruleContextInterface)(unsafe.Pointer(&ctx)).data
 }
 
 // DetachLexerTokenSource clears the tokenSource reference stored in the
@@ -87,7 +110,7 @@ func SlimParserNode[T antlr.Tree](node T) T {
 	}
 	switch n := any(node).(type) {
 	case antlr.ParserRuleContext:
-		slimParserRuleContext(n)
+		slimParserRuleContext(n, false)
 	case antlr.TerminalNode:
 		SlimToken(n.GetSymbol())
 	}
@@ -101,10 +124,11 @@ func DetachParserNode[T antlr.Tree](node T) T {
 	}
 	switch n := any(node).(type) {
 	case antlr.ParserRuleContext:
-		n.SetParent(nil)
-		detachParserRuleContext(n)
+		detachParent(n)
+		meta, ptr := ruleCtxFields(n)
+		detachParserRuleContext(n, meta, ptr)
 	case antlr.TerminalNode:
-		n.SetParent(nil)
+		detachParent(n)
 	}
 	return node
 }
@@ -126,8 +150,7 @@ func slimParserTree(node antlr.Tree) {
 
 	switch n := node.(type) {
 	case antlr.ParserRuleContext:
-		n.SetParent(nil)
-		slimParserRuleContext(n)
+		slimParserRuleContext(n, true)
 	case antlr.TerminalNode:
 		slimTerminalNode(n)
 	}
@@ -137,35 +160,33 @@ func slimParserTree(node antlr.Tree) {
 	}
 }
 
-func slimParserRuleContext(ctx antlr.ParserRuleContext) {
-	if ctx == nil || isTypedNil(ctx) {
-		return
+func slimParserRuleContext(ctx antlr.ParserRuleContext, detach bool) {
+	if detach {
+		detachParent(ctx)
 	}
 	ctx.SetStart(SlimToken(ctx.GetStart()))
 	ctx.SetStop(SlimToken(ctx.GetStop()))
 
-	detachParserRuleContext(ctx)
-	slimTokenFields(ctx)
+	meta, ptr := ruleCtxFields(ctx)
+	detachParserRuleContext(ctx, meta, ptr)
+	slimTokenFields(meta, ptr)
 }
 
-func detachParserRuleContext(ctx antlr.ParserRuleContext) {
-	if ctx == nil || isTypedNil(ctx) {
-		return
-	}
+func detachParserRuleContext(ctx antlr.ParserRuleContext, meta *ruleCtxFieldMeta, ptr unsafe.Pointer) {
 	if parserProvider, ok := ctx.(interface{ GetParser() antlr.Parser }); ok {
 		DetachParserATNSimulatorCaches(parserProvider.GetParser())
 	}
-	v := reflect.ValueOf(ctx)
-	if v.Kind() == reflect.Ptr && !v.IsNil() {
-		elem := v.Elem()
-		if meta := getRuleCtxFieldMeta(elem.Type()); meta.hasParser {
-			field := elem.FieldByIndex(meta.parserIdx)
-			if field.CanAddr() {
-				reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.Zero(field.Type()))
+	if meta != nil {
+		if meta.hasParserOffset {
+			*(*antlr.Parser)(unsafe.Add(ptr, meta.parserOffset)) = nil
+		} else if meta.otherParserIndex != nil {
+			field, err := reflect.ValueOf(ctx).Elem().FieldByIndexErr(meta.otherParserIndex)
+			if err == nil {
+				reflect.NewAt(field.Type(), field.Addr().UnsafePointer()).Elem().SetZero()
 			}
 		}
 	}
-	if clearer, ok := any(ctx).(interface{ ClearException() }); ok {
+	if clearer, ok := ctx.(interface{ ClearException() }); ok {
 		clearer.ClearException()
 	} else if base := baseParserRuleContext(ctx); base != nil {
 		zeroUnexportedField(base, "exception")
@@ -173,11 +194,16 @@ func detachParserRuleContext(ctx antlr.ParserRuleContext) {
 }
 
 func slimTerminalNode(node antlr.TerminalNode) {
-	if node == nil || isTypedNil(node) {
-		return
-	}
 	SlimToken(node.GetSymbol())
-	node.SetParent(nil)
+	detachParent(node)
+}
+
+func detachParent(node antlr.Tree) {
+	if native, ok := node.(interface{ DetachParent() }); ok {
+		native.DetachParent()
+	} else {
+		node.SetParent(nil)
+	}
 }
 
 // SlimToken keeps token text/range metadata but drops lexer/input references.
@@ -196,23 +222,16 @@ func SlimToken[T antlr.Token](token T) T {
 	return token
 }
 
-func slimTokenFields(ctx antlr.ParserRuleContext) {
-	v := reflect.ValueOf(ctx)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
+func slimTokenFields(meta *ruleCtxFieldMeta, ptr unsafe.Pointer) {
+	if meta == nil {
 		return
 	}
-	elem := v.Elem()
-	if elem.Kind() != reflect.Struct {
-		return
+	for _, offset := range meta.tokenFieldOffsets {
+		SlimToken(*(*antlr.Token)(unsafe.Add(ptr, offset)))
 	}
-	meta := getRuleCtxFieldMeta(elem.Type())
-	for _, idx := range meta.tokenIdxs {
-		field := elem.Field(idx)
-		value, ok := fieldInterface(field)
-		if !ok || value == nil {
-			continue
-		}
-		if token, ok := value.(antlr.Token); ok {
+	// Handwritten contexts can declare concrete tokens or extended interfaces.
+	for _, field := range meta.otherTokenFields {
+		if token, ok := reflect.NewAt(field.Type, unsafe.Add(ptr, field.Offset)).Elem().Interface().(antlr.Token); ok {
 			SlimToken(token)
 		}
 	}

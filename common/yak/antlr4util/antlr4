@@ -21,5 +21,31 @@ if [ ! -d "$TEMPLATES_DIR/org/antlr/v4/tool/templates/codegen/Go" ]; then
 	exit 1
 fi
 
+verify_prediction=false
+go_output=.
+previous_arg=
+for arg do
+	if [ "$previous_arg" = -o ]; then
+		go_output=$arg
+	fi
+	case "$arg" in
+		*.g4)
+			if grep -q '@parser::adaptivePredict[[:space:]]*{' "$arg"; then
+				verify_prediction=true
+			fi
+			;;
+	esac
+	previous_arg=$arg
+done
+
 # Patched Go.stg (yaklang/antlr import) must precede the jar on the classpath.
-exec java -cp "$TEMPLATES_DIR:$JAR" org.antlr.v4.Tool "$@"
+classpath="$TEMPLATES_DIR:$JAR"
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*) classpath=$(cygpath -wp "$classpath");;
+esac
+java -cp "$classpath" org.antlr.v4.Tool "$@"
+if "$verify_prediction"; then
+	# Initialization checks the ATN shapes, and the fixture checks that generated
+	# rules still call a working shortcut.
+	(cd "$go_output" && go test -count=1 -run '^TestFastPredictionBinding$' .)
+fi

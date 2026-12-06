@@ -358,14 +358,20 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (csharpparser.ICompilation_
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	var prescanned *csharpparser.CSharpSymbolTable
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		newCSharpLexer,
 		csharpparser.NewCSharpParser,
 		nil,
-		func(lexer *csharpparser.CSharpLexer, parser *csharpparser.CSharpParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-			parser.GetSymTable().PreScan(parser.GetTokenStream())
+		func(lexer *csharpparser.CSharpLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *csharpparser.CSharpParser) {
+			cache.BindParser(parser)
+			if prescanned == nil {
+				prescanned = csharpparser.NewCSharpSymbolTable()
+				prescanned.PreScan(parser.GetTokenStream())
+			}
+			parser.InitSymTableFromPreScan(prescanned)
 		},
 		func(parser *csharpparser.CSharpParser) csharpparser.ICompilation_unitContext {
 			prog := parser.Prog()
@@ -374,7 +380,6 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (csharpparser.ICompilation_
 			}
 			return prog.Compilation_unit()
 		},
-		true,
 	)
 }
 

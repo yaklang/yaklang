@@ -22,8 +22,8 @@ type snapshot struct {
 	cancelled                bool
 }
 
-// Check compares the successful tree and the next input token, or the bail
-// outcome. After cancellation the two-stage frontend discards the SLL tree.
+// Check compares the tree and next token for successful predictions. For
+// malformed input it also compares the bail and recovery behavior.
 func Check[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, source string, valid bool, newLexer func(antlr.CharStream) L, newParser func(antlr.TokenStream) P, entry func(P) T) {
 	t.Helper()
 	parse := func(fast bool, mode int, bail bool) (result snapshot) {
@@ -60,7 +60,9 @@ func Check[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, sou
 	}
 	original := parse(false, antlr.PredictionModeSLL, true)
 	fast := parse(true, antlr.PredictionModeSLL, true)
-	if original != fast {
+	// A shortcut can resolve a cancellation or correct a successful SLL
+	// prediction. Full LL is the reference for valid input.
+	if original != fast && !valid {
 		t.Fatalf("SLL bail mismatch for %q\noriginal %+v\nfast %+v", source, original, fast)
 	}
 	ll := parse(false, antlr.PredictionModeLL, false)
@@ -76,11 +78,67 @@ func Check[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, sou
 	if !fast.cancelled && fast.diagnostics == "" && fast != ll {
 		t.Fatalf("SLL/LL mismatch for %q\nSLL %+v\nLL %+v", source, fast, ll)
 	}
+	if valid && (fast.cancelled || fast.diagnostics != "") {
+		var parser P
+		tree, err := antlr4util.ParseASTWithSLLFirst(source, newLexer, newParser, nil,
+			func(_ L, p P) { parser = p }, entry)
+		if err != nil || tree.ToStringTree(parser.GetRuleNames(), parser) != ll.tree {
+			t.Fatalf("SLL fallback differs from LL for %q: %v", source, err)
+		}
+	}
 	if !valid {
 		ref := parse(false, antlr.PredictionModeSLL, false)
 		if got := parse(true, antlr.PredictionModeSLL, false); got != ref {
 			t.Fatalf("recovering SLL mismatch for %q", source)
 		}
+	}
+}
+
+// CheckFastPrediction verifies that a bound decision is reached through the
+// generated parser and that the shortcut avoids calls to the ATN simulator.
+func CheckFastPrediction[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, source string, dispatch []uint8, code uint8, newLexer func(antlr.CharStream) L, newParser func(antlr.TokenStream) P, entry func(P) T) {
+	t.Helper()
+	wasEnabled := antlr.DecisionProfileEnabled()
+	antlr.SetDecisionProfileEnabled(true)
+	t.Cleanup(func() {
+		antlr.SetDecisionProfileEnabled(wasEnabled)
+		antlr.ResetDecisionProfile()
+	})
+
+	parse := func(fast bool) (tree string, calls uint64) {
+		antlr.ResetDecisionProfile()
+		listener := antlr4util.NewErrorListener()
+		lexer := newLexer(antlr.NewInputStream(source))
+		lexer.RemoveErrorListeners()
+		lexer.AddErrorListener(listener)
+		stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
+		p := newParser(stream)
+		freshPredictionCache(p)
+		p.RemoveErrorListeners()
+		p.AddErrorListener(listener)
+		p.SetErrorHandler(antlr4util.NewBailErrorStrategy())
+		p.GetInterpreter().SetPredictionMode(antlr.PredictionModeSLL)
+		p.SetFastPrediction(fast)
+		node := entry(p)
+		if stream.LA(1) != antlr.TokenEOF || listener.GetErrorString() != "" {
+			t.Fatalf("could not parse fixture with fast prediction %t: %s", fast, listener.GetErrorString())
+		}
+		for _, stat := range antlr.SnapshotDecisionProfile() {
+			if stat.ATN == p.GetATN() && dispatch[stat.Decision] == code {
+				calls += stat.Invocations
+			}
+		}
+		var typedNodes strings.Builder
+		writeNodes(&typedNodes, node)
+		return node.ToStringTree(p.GetRuleNames(), p) + "\n" + typedNodes.String(), calls
+	}
+	original, originalCalls := parse(false)
+	fast, fastCalls := parse(true)
+	if original != fast {
+		t.Fatalf("fast prediction changed the parse tree\noriginal: %s\nfast: %s", original, fast)
+	}
+	if fastCalls >= originalCalls {
+		t.Fatalf("prediction code %d did not bypass the ATN simulator: original calls %d, fast calls %d", code, originalCalls, fastCalls)
 	}
 }
 

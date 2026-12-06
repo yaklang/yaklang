@@ -93,14 +93,13 @@ type astbuilder struct {
 }
 
 func FrontEnd(src string, cache *ssa.AntlrCache) (yak.IProgramContext, error) {
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		yak.NewYaklangLexer,
 		yak.NewYaklangParser,
 		nil,
-		func(lexer *yak.YaklangLexer, parser *yak.YaklangParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *yak.YaklangLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *yak.YaklangParser) { cache.BindParser(parser) },
 		func(parser *yak.YaklangParser) yak.IProgramContext {
 			return parser.Program()
 		},

@@ -9,6 +9,63 @@ type macroScanState struct {
 	inBlockComment bool
 }
 
+// macroParenScan carries the balance and lexical state between logical lines.
+// Each feed is separated from the next by a newline in the pending text.
+type macroParenScan struct {
+	macroScanState
+	depth int
+	quote byte
+}
+
+func (s *macroParenScan) feed(line string) {
+	for i := 0; i < len(line); i++ {
+		if s.inBlockComment {
+			end := strings.Index(line[i:], "*/")
+			if end < 0 {
+				return
+			}
+			i += end + 1
+			s.inBlockComment = false
+			continue
+		}
+		c := line[i]
+		if s.quote != 0 {
+			switch c {
+			case '\\':
+				i++
+			case s.quote:
+				s.quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '/':
+			if i+1 == len(line) {
+				continue
+			}
+			switch line[i+1] {
+			case '*':
+				s.inBlockComment = true
+				i++
+			case '/':
+				end := strings.IndexByte(line[i+2:], '\n')
+				if end < 0 {
+					return
+				}
+				i += end + 2
+			}
+		case '"', '\'':
+			s.quote = c
+		case '(':
+			s.depth++
+		case ')':
+			if s.depth > 0 {
+				s.depth--
+			}
+		}
+	}
+}
+
 // A block comment in a directive can cross physical lines even without a
 // backslash. Keep the whole comment with the directive that consumes it.
 // Ordinary source comments remain available for source mapping.

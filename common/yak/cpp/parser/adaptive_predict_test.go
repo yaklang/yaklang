@@ -38,3 +38,7 @@ func TestPredictionCorpus(t *testing.T) {
 func BenchmarkPredictionCorpus(b *testing.B) {
 	antlrdifftest.BenchmarkCorpus(b, "CPP", NewCPPLexer, NewCPPParser, (*CPPParser).TranslationUnit)
 }
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "int f() { return 1; }", predictionDispatch, predictStatement, NewCPPLexer, NewCPPParser, (*CPPParser).TranslationUnit)
+}

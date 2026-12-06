@@ -2,6 +2,7 @@ package csharpparser
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"unicode"
@@ -543,6 +544,23 @@ func (p *CSharpParserBase) GetSymTable() *CSharpSymbolTable {
 		p.pendingVarType = "?"
 	}
 	return p.symTable
+}
+
+// InitSymTableFromPreScan gives each parse attempt fresh scopes and its own
+// copy of the names and arities found in the shared token stream.
+func (p *CSharpParserBase) InitSymTableFromPreScan(prescanned *CSharpSymbolTable) {
+	arities := make(map[string]map[int]bool, len(prescanned.genericArities))
+	for name, known := range prescanned.genericArities {
+		arities[name] = maps.Clone(known)
+	}
+	global := newCSharpScope(CSharpScopeKindGlobal, nil, "<global>")
+	p.symTable = &CSharpSymbolTable{
+		knownTypeNames: maps.Clone(prescanned.knownTypeNames),
+		genericArities: arities,
+		scopeStack:     []*CSharpScope{global},
+		GlobalScope:    global,
+	}
+	p.pendingVarType = "?"
 }
 
 // EnterNamespaceScope pushes a namespace scope.

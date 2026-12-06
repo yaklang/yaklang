@@ -2,6 +2,12 @@ parser grammar CSharpParser;
 
 options { tokenVocab=CSharpLexer; superClass=CSharpParserBase; }
 
+@parser::adaptivePredict {}
+@parser::structmembers {
+    disableFastPrediction bool
+    statementPredictionTest *statementPredictionTestHook
+}
+
 // Insert here @header for parser.
 
 // Source: §0.0.0 Top Level Rule
@@ -1425,9 +1431,7 @@ selection_statement
 
 // Source: §13.8.2 The if statement
 if_statement
-    : 'if' '(' boolean_expression ')' embedded_statement
-    | 'if' '(' boolean_expression ')' embedded_statement
-      'else' embedded_statement
+    : 'if' '(' boolean_expression ')' embedded_statement ('else' embedded_statement)?
     ;
 
 // Source: §13.8.3 The switch statement

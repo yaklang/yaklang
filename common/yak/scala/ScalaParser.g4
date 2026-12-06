@@ -16,6 +16,9 @@
 
 parser grammar ScalaParser;
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 options { tokenVocab = ScalaLexer; superClass = ScalaParserBase; }
 
 // =====================================================================

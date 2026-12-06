@@ -39,3 +39,7 @@ func TestPredictionCorpus(t *testing.T) {
 func BenchmarkPredictionCorpus(b *testing.B) {
 	antlrdifftest.BenchmarkCorpus(b, "Lua", NewLuaLexer, NewLuaParser, (*LuaParser).Chunk)
 }
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "local x = 1\nreturn x", predictionDispatch, predictStat, NewLuaLexer, NewLuaParser, (*LuaParser).Chunk)
+}

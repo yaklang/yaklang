@@ -373,14 +373,13 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (phpparser.IHtmlDocumentCon
 	if rewritten, ok := rewriteSingleSemicolonNamespaceUseBlock(src); ok {
 		src = rewritten
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		phpparser.NewPHPLexer,
 		phpparser.NewPHPParser,
 		newHTMLCoalescingTokenSource,
-		func(lexer *phpparser.PHPLexer, parser *phpparser.PHPParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *phpparser.PHPLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *phpparser.PHPParser) { cache.BindParser(parser) },
 		func(parser *phpparser.PHPParser) phpparser.IHtmlDocumentContext {
 			return parser.HtmlDocument()
 		},

@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/antlr/v4"
+	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/antlrdifftest"
 )
 
 func TestSerializedATNInitializationIsConcurrentSafe(t *testing.T) {
@@ -29,11 +31,8 @@ func TestSerializedATNInitializationIsConcurrentSafe(t *testing.T) {
 }
 
 func TestStatementPredictionDecisionRules(t *testing.T) {
-	CSharpParserInit()
-	decisions := CSharpParserParserStaticData.atn.DecisionToState
-	require.Greater(t, len(decisions), statementListLoopDecision)
-	require.Equal(t, CSharpParserRULE_block, decisions[blockStatementListDecision].GetRuleIndex())
-	require.Equal(t, CSharpParserRULE_statement_list, decisions[statementListLoopDecision].GetRuleIndex())
+	require.Contains(t, predictionDispatch, predictBlock)
+	require.Contains(t, predictionDispatch, predictStatementList)
 }
 
 type statementPredictionErrors struct {
@@ -47,6 +46,13 @@ func (e *statementPredictionErrors) SyntaxError(_ antlr.Recognizer, _ interface{
 
 func parseStatementPredictionFixture(t *testing.T, src string, hook *statementPredictionTestHook) string {
 	t.Helper()
+	if hook != nil {
+		tree, err := antlr4util.ParseASTWithSLLFirst(src, predictionLexer, predictionParser, nil,
+			func(_ *CSharpLexer, p *CSharpParser) { p.statementPredictionTest = hook }, (*CSharpParser).Prog)
+		require.NoError(t, err)
+		p := tree.GetParser()
+		return tree.ToStringTree(p.GetRuleNames(), p)
+	}
 	listener := &statementPredictionErrors{}
 	lexer := NewCSharpLexer(antlr.NewInputStream(src))
 	lexer.InitCSharpLexer()
@@ -58,7 +64,6 @@ func parseStatementPredictionFixture(t *testing.T, src string, hook *statementPr
 	parser.AddErrorListener(listener)
 	parser.GetSymTable().PreScan(tokens)
 	parser.GetInterpreter().SetPredictionMode(antlr.PredictionModeLL)
-	parser.statementPredictionTest = hook
 	tree := parser.Prog()
 	require.Empty(t, listener.messages)
 	require.Equal(t, antlr.TokenEOF, tokens.LA(1))
@@ -68,12 +73,9 @@ func parseStatementPredictionFixture(t *testing.T, src string, hook *statementPr
 func TestStatementPredictionAgreesWithATN(t *testing.T) {
 	compare := func(t *testing.T, src string) statementPredictionTestHook {
 		t.Helper()
-		baseline := &statementPredictionTestHook{disable: true}
-		want := parseStatementPredictionFixture(t, src, baseline)
+		want := parseStatementPredictionFixture(t, src, nil)
 		var fast statementPredictionTestHook
 		got := parseStatementPredictionFixture(t, src, &fast)
-		require.Zero(t, baseline.blockFastPathHits)
-		require.Zero(t, baseline.stmtListFastPathHits)
 		require.Equal(t, want, got)
 		return fast
 	}
@@ -115,4 +117,39 @@ func TestStatementPredictionAgreesWithATN(t *testing.T) {
 	}))
 	require.Positive(t, count)
 	t.Logf("compared %d saved C# fixtures", count)
+}
+
+func predictionLexer(input antlr.CharStream) *CSharpLexer {
+	lexer := NewCSharpLexer(input)
+	lexer.InitCSharpLexer()
+	return lexer
+}
+
+func predictionParser(tokens antlr.TokenStream) *CSharpParser {
+	parser := NewCSharpParser(tokens)
+	parser.GetSymTable().PreScan(tokens)
+	return parser
+}
+
+func TestAdaptivePrediction(t *testing.T) {
+	for _, source := range []string{
+		"class C { void M() { if (a) if (b) A(); else B(); } }",
+		"class C { void M() { if (a) if (b) A(); else B(); else C(); } }",
+		"class C { void M() { try { A(); } finally { B(); } } }",
+		"class C { void M() { try { A(); } catch { B(); } } }",
+		"class C { void M() { try { A(); } catch (Exception e) when (Filter(e)) { B(); } catch { C(); } finally { D(); } } }",
+		"class C { void M() { try { try { A(); } catch { B(); } finally { C(); } } catch { D(); } } }",
+		"class C { void M() { using (var x = Open()) A(); using (obj) B(); using (IDisposable y = Open()) C(); } }",
+		"class C { void M() { x += 1; y ??= M(); x = x << 2; y?.M(); x = y!.Value; x = x > 1 ? x % 2 : x ^ 3; } }",
+	} {
+		antlrdifftest.Check(t, source, true, predictionLexer, predictionParser, (*CSharpParser).Prog)
+	}
+}
+
+func TestPredictionCorpus(t *testing.T) {
+	antlrdifftest.CheckCorpus(t, "CSHARP", predictionLexer, predictionParser, (*CSharpParser).Prog)
+}
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "class A { void F() {} }", predictionDispatch, predictBlock, predictionLexer, predictionParser, (*CSharpParser).Prog)
 }

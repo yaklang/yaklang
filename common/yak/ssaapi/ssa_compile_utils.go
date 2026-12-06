@@ -28,6 +28,8 @@ var (
 const (
 	antlrWorkerStateKey         = "antlr_worker_state"
 	largeProjectByteCap         = 16 * 1024 * 1024
+	antlrCacheCheckSourceBytes  = 8 * 1024 * 1024
+	antlrCacheMaxRuntimeBytes   = 32 * 1024 * 1024
 	defaultASTMemoryBudgetRatio = 60
 	defaultASTMemoryBudgetMax   = int64(16 * 1024 * 1024 * 1024)
 	minAutoASTMemoryBudget      = int64(2 * 1024 * 1024 * 1024)
@@ -383,6 +385,7 @@ type antlrASTParseWorker struct {
 	languageName    string
 	resetEveryFiles int
 	resetEveryBytes int64
+	cacheMaxBytes   int64
 }
 
 func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
@@ -391,18 +394,18 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 	}
 	resetEveryFiles := antlrCacheResetEveryFiles()
 	resetEveryBytes := antlrCacheResetEveryBytes()
+	var cacheMaxBytes int64
 	if c.GetCompileProjectBytes() >= largeProjectByteCap {
-		// A batch used to keep one DFA for every file. Go's prehandler is
-		// serial, so that one worker cache parsed the whole batch and the
-		// DFA reached about 1.4GiB (NewATNConfig) on the yaklang self-scan.
-		// Reset by bytes instead of by file: the DFA stays warm across a
-		// few files, then drops. YAK_ANTLR_CACHE_RESET_FILES / _BYTES still
-		// override this.
-		if _, ok := os.LookupEnv("YAK_ANTLR_CACHE_RESET_FILES"); !ok {
+		_, filesOverride := os.LookupEnv("YAK_ANTLR_CACHE_RESET_FILES")
+		_, bytesOverride := os.LookupEnv("YAK_ANTLR_CACHE_RESET_BYTES")
+		if !filesOverride {
 			resetEveryFiles = 0
 		}
-		if _, ok := os.LookupEnv("YAK_ANTLR_CACHE_RESET_BYTES"); !ok {
-			resetEveryBytes = 8 * 1024 * 1024
+		if !bytesOverride {
+			resetEveryBytes = antlrCacheCheckSourceBytes
+		}
+		if !filesOverride && !bytesOverride {
+			cacheMaxBytes = antlrCacheMaxRuntimeBytes
 		}
 	}
 	return &antlrASTParseWorker{
@@ -410,6 +413,7 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 		languageName:    string(c.GetLanguage()),
 		resetEveryFiles: resetEveryFiles,
 		resetEveryBytes: resetEveryBytes,
+		cacheMaxBytes:   cacheMaxBytes,
 	}
 }
 
@@ -467,7 +471,11 @@ func (p *antlrASTParseWorker) parseFileAST(path string, source string, store *ut
 	resetByFiles := p.resetEveryFiles > 0 && state.filesParsed%p.resetEveryFiles == 0
 	resetByBytes := p.resetEveryBytes > 0 && state.bytesSinceReset >= p.resetEveryBytes
 	if resetByFiles || resetByBytes {
-		state.cache.ResetRuntimeCaches()
+		if p.cacheMaxBytes > 0 {
+			state.cache.TrimOversizedCaches(p.cacheMaxBytes)
+		} else {
+			state.cache.ResetRuntimeCaches()
+		}
 		state.bytesSinceReset = 0
 	}
 	if err != nil {

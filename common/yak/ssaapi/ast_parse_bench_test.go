@@ -145,6 +145,54 @@ func TestFrontendParseASTCorpusReport(t *testing.T) {
 }
 
 func measureASTCorpus(t *testing.T, root string, fixture astParseFixture) {
+	sample := readASTCorpusSample(t, root, fixture)
+	builder := astParseBuilder(t, fixture.language)
+	cache := builder.GetAntlrCache()
+	_, err := builder.ParseAST(fixture.source, cache)
+	require.NoError(t, err)
+
+	trees := make([]ssa.FrontAST, len(sample.sources))
+	parseErrors := 0
+	var before, after, retained, released runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	for i, source := range sample.sources {
+		ast, err := builder.ParseAST(source, cache)
+		if err != nil || ast == nil {
+			parseErrors++
+			continue
+		}
+		trees[i] = ast
+	}
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+
+	// Allow the same worker cache to survive both GCs. The difference measures
+	// live heap held by the successful AST batch, including parser state they retain.
+	runtime.GC()
+	runtime.ReadMemStats(&retained)
+	clear(trees)
+	runtime.GC()
+	runtime.ReadMemStats(&released)
+	runtime.KeepAlive(cache)
+	runtime.KeepAlive(sample.sources)
+	t.Logf("language=%s corpus=%q sha256=%x files=%d total_kb=%.3f elapsed_ms=%.3f mb_per_sec=%.3f alloc_mb=%.3f parse_errors=%d retained_mb=%.3f",
+		fixture.language, sample.corpus, sample.digest[:], len(sample.paths), float64(sample.totalBytes)/1e3, float64(elapsed)/float64(time.Millisecond),
+		float64(sample.totalBytes)/1e6/elapsed.Seconds(), float64(after.TotalAlloc-before.TotalAlloc)/1e6, parseErrors,
+		float64(int64(retained.HeapAlloc)-int64(released.HeapAlloc))/1e6)
+}
+
+type astCorpusSample struct {
+	corpus     string
+	paths      []string
+	sources    []string
+	totalBytes int
+	digest     [sha256.Size]byte
+}
+
+func readASTCorpusSample(t *testing.T, root string, fixture astParseFixture) astCorpusSample {
+	t.Helper()
 	corpus := astCorpusPath(t, root, fixture)
 	suffixes := strings.Fields(fixture.suffixes)
 	var paths []string
@@ -183,41 +231,7 @@ func measureASTCorpus(t *testing.T, root string, fixture astParseFixture) {
 		fmt.Fprintf(digest, "%q %x\n", path, sha256.Sum256(data))
 	}
 
-	builder := astParseBuilder(t, fixture.language)
-	cache := builder.GetAntlrCache()
-	_, err = builder.ParseAST(fixture.source, cache)
-	require.NoError(t, err)
-
-	trees := make([]ssa.FrontAST, len(sources))
-	parseErrors := 0
-	var before, after, retained, released runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	start := time.Now()
-	for i, source := range sources {
-		ast, err := builder.ParseAST(source, cache)
-		if err != nil || ast == nil {
-			parseErrors++
-			continue
-		}
-		trees[i] = ast
-	}
-	elapsed := time.Since(start)
-	runtime.ReadMemStats(&after)
-
-	// Allow the same worker cache to survive both GCs. The difference measures
-	// live heap held by the successful AST batch, including parser state they retain.
-	runtime.GC()
-	runtime.ReadMemStats(&retained)
-	clear(trees)
-	runtime.GC()
-	runtime.ReadMemStats(&released)
-	runtime.KeepAlive(cache)
-	runtime.KeepAlive(sources)
-	t.Logf("language=%s corpus=%q sha256=%x files=%d total_kb=%.3f elapsed_ms=%.3f mb_per_sec=%.3f alloc_mb=%.3f parse_errors=%d retained_mb=%.3f",
-		fixture.language, corpus, digest.Sum(nil), len(paths), float64(totalBytes)/1e3, float64(elapsed)/float64(time.Millisecond),
-		float64(totalBytes)/1e6/elapsed.Seconds(), float64(after.TotalAlloc-before.TotalAlloc)/1e6, parseErrors,
-		float64(int64(retained.HeapAlloc)-int64(released.HeapAlloc))/1e6)
+	return astCorpusSample{corpus: corpus, paths: paths, sources: sources, totalBytes: totalBytes, digest: [sha256.Size]byte(digest.Sum(nil))}
 }
 
 func astCorpusPath(t *testing.T, root string, fixture astParseFixture) string {

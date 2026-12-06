@@ -11,14 +11,13 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (rustparser.ICrateContext, 
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		rustparser.NewRustLexer,
 		rustparser.NewRustParser,
 		nil,
-		func(lexer *rustparser.RustLexer, parser *rustparser.RustParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *rustparser.RustLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *rustparser.RustParser) { cache.BindParser(parser) },
 		func(parser *rustparser.RustParser) rustparser.ICrateContext {
 			return parser.Crate()
 		},
