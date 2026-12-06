@@ -235,6 +235,9 @@ func TestMIPSFrameCalleeStruct(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 1 && candidate.Fields[0].Offset == 20 {
+			t.Fatalf("outgoing argument slot leaked as a struct: %+v", recovered.Structs)
+		}
 		if len(candidate.Fields) == 2 &&
 			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
 			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
