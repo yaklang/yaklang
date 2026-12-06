@@ -216,6 +216,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 	}
 	frameCleanup := containsPass(names, "remove-stackframe")
 	converted := make([]*ssa.Function, 0, len(ir.Functions))
+	convertedNames := make([]string, 0, len(ir.Functions))
 	for index := range ir.Functions {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, nil, err
@@ -233,13 +234,145 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 		if converter.function != nil {
 			converted = append(converted, converter.function)
+			convertedNames = append(convertedNames, functionName(function))
 		}
 		if settings.ConsumeIR {
 			ir.Functions[index].Blocks = nil
 			ir.Functions[index].Facts = nil
 		}
 	}
+	relinkCallees(program, converted, convertedNames)
 	return converted, machine, converter.diagnostics, nil
+}
+
+// relinkCallees points a pointer-returning call at the converted body with the
+// same source name. A call converted before its callee resolves to an extern
+// stub; the later body receives a suffixed name, so the call would otherwise
+// keep an empty return value. Scalar callees stay on the extern stub: linking
+// them changes no recovered layout and can add frame noise. The relink is local
+// to the converted program and does not need a full call-graph pass.
+func explicitReturns(function *ssa.Function) []ssa.Value {
+	if function == nil || function.ExitBlock <= 0 {
+		return nil
+	}
+	block, ok := function.GetBasicBlockByID(function.ExitBlock)
+	if !ok || block == nil || len(block.Insts) == 0 {
+		return nil
+	}
+	instruction, ok := function.GetInstructionById(block.Insts[len(block.Insts)-1])
+	if !ok || instruction == nil {
+		return nil
+	}
+	ret, ok := ssa.ToReturn(instruction)
+	if !ok || ret == nil {
+		return nil
+	}
+	values := make([]ssa.Value, 0, len(ret.Results))
+	for _, id := range ret.Results {
+		if value, ok := function.GetValueById(id); ok && value != nil {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+func returnsPointer(function *ssa.Function) bool {
+	if function == nil {
+		return false
+	}
+	for _, value := range explicitReturns(function) {
+		if value == nil || value.GetType() == nil {
+			continue
+		}
+		if strings.Contains(value.GetType().String(), "ptr") {
+			return true
+		}
+	}
+	return false
+}
+
+func writesPointer(program *ssa.Program, function *ssa.Function) bool {
+	if program == nil || function == nil || program.MemFacts() == nil {
+		return false
+	}
+	sites := make(map[int64]bool)
+	for _, blockID := range function.Blocks {
+		block, ok := function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, instructionID := range block.Insts {
+			sites[instructionID] = true
+		}
+	}
+	for _, op := range program.MemFacts().AllOps() {
+		if op == nil || !sites[op.SiteID] || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
+			continue
+		}
+		value, ok := function.GetValueById(op.AuxValueID)
+		if !ok || value == nil || value.GetType() == nil {
+			continue
+		}
+		if strings.Contains(value.GetType().String(), "ptr") {
+			return true
+		}
+	}
+	return false
+}
+
+func returnsVoid(function *ssa.Function) bool {
+	if function == nil {
+		return true
+	}
+	values := explicitReturns(function)
+	if len(values) == 0 {
+		return true
+	}
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		if _, ok := ssa.ToUndefined(value); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func relinkCallees(program *ssa.Program, functions []*ssa.Function, names []string) {
+	bodies := make(map[string]*ssa.Function, len(functions))
+	for index, function := range functions {
+		if index < len(names) && names[index] != "" {
+			bodies[names[index]] = function
+		}
+	}
+	for _, function := range functions {
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, instructionID := range block.Insts {
+				instruction, ok := function.GetInstructionById(instructionID)
+				if !ok || instruction == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(instruction)
+				if !ok || call == nil {
+					continue
+				}
+				target, ok := function.GetValueById(call.Method)
+				if !ok || target == nil {
+					continue
+				}
+				if body := bodies[target.GetName()]; body != nil && body != target {
+					if returnsPointer(body) || writesPointer(program, body) || (returnsVoid(body) && len(body.Params) > 0) {
+						call.Method = body.GetId()
+					}
+				}
+			}
+		}
+	}
 }
 
 // convertFunctionSafely turns a conversion panic into an error that names the

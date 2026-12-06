@@ -164,6 +164,8 @@ type recovery struct {
 	baseOf         map[int64]int64
 	uf             *unionFind
 	paramArgs      map[int64][]int64
+	callReturns    map[int64][]int64
+	aliasStores    map[slotKey][]int64
 	frames         map[int64]bool
 	stack          map[stackKey]*objectEvidence
 	escapes        []escapeCall
@@ -228,6 +230,8 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		baseOf:         make(map[int64]int64),
 		uf:             newUnionFind(),
 		paramArgs:      make(map[int64][]int64),
+		callReturns:    make(map[int64][]int64),
+		aliasStores:    make(map[slotKey][]int64),
 		frames:         make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
 		stringValues:   make(map[int64]bool),
@@ -329,10 +333,86 @@ func (r *recovery) indexCalls() {
 					}
 					r.paramArgs[paramID] = append(r.paramArgs[paramID], call.Args[index])
 				}
+				// A pointer return is the callee's return value. Record it
+				// even when the call node itself has no explicit result.
+				if ret := explicitReturn(target); ret != nil {
+					for _, returned := range ret.Results {
+						if returned > 0 {
+							r.callReturns[call.GetId()] = append(r.callReturns[call.GetId()], returned)
+						}
+					}
+				}
+				r.indexOutStores(call, target)
+				// An out-parameter store writes through a callee parameter.
+				// Alias that callee slot back to the caller argument address so
+				// the caller's later load can follow the stored pointer.
 			}
 		}
 		return true
 	})
+}
+
+// indexOutStores maps stores through a callee parameter to the caller's
+// argument slot. The callee may be lifted separately; no full call chain is
+// required for this direct caller/callee link.
+func (r *recovery) indexOutStores(call *ssa.Call, target *ssa.Function) {
+	if call == nil || target == nil {
+		return
+	}
+	paramStores := make(map[int64][]int64)
+	for _, op := range r.ops {
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
+			continue
+		}
+		slot, ok := r.resolveID(op.TargetID, 0)
+		if !ok || slot.offset != 0 || !r.isParam(target, slot.base) {
+			continue
+		}
+		paramStores[slot.base] = append(paramStores[slot.base], op.AuxValueID)
+	}
+	for index, paramID := range target.Params {
+		if index >= len(call.Args) {
+			break
+		}
+		values := paramStores[paramID]
+		if len(values) == 0 {
+			continue
+		}
+		arg, ok := r.resolveID(call.Args[index], 0)
+		if !ok || arg.offset >= 0 {
+			continue
+		}
+		key := slotKey{base: arg.base, offset: arg.offset}
+		r.aliasStores[key] = append(r.aliasStores[key], values...)
+	}
+}
+
+func explicitReturn(function *ssa.Function) *ssa.Return {
+	if function == nil || function.ExitBlock <= 0 {
+		return nil
+	}
+	block, ok := function.GetBasicBlockByID(function.ExitBlock)
+	if !ok || block == nil || len(block.Insts) == 0 {
+		return nil
+	}
+	instruction, ok := function.GetInstructionById(block.Insts[len(block.Insts)-1])
+	if !ok || instruction == nil {
+		return nil
+	}
+	ret, ok := ssa.ToReturn(instruction)
+	if !ok {
+		return nil
+	}
+	return ret
+}
+
+func (r *recovery) isParam(function *ssa.Function, id int64) bool {
+	for _, paramID := range function.Params {
+		if paramID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // collect turns access rows into field evidence.
@@ -762,6 +842,17 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		return address{base: id, ok: true}, true
 	}
 	if _, ok := ssa.ToCall(value); ok {
+		if len(r.callReturns[id]) > 0 {
+		}
+		if returned := r.callReturns[id]; len(returned) > 0 {
+			for _, returnID := range returned {
+				if inner, ok := r.resolveID(returnID, depth+1); ok {
+					r.uf.union(id, inner.base)
+					r.baseOf[id] = inner.base
+					return inner, true
+				}
+			}
+		}
 		r.bases[id] = true
 		return address{base: id, ok: true}, true
 	}
@@ -789,8 +880,12 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 
 // storedValue finds the store that produced the value read from a slot.
 func (r *recovery) storedValue(slot address, load *ssadb.IrMemOp) (int64, bool) {
-	stores := r.slotStore[slotKey{base: slot.base, offset: slot.offset}]
+	key := slotKey{base: slot.base, offset: slot.offset}
+	stores := r.slotStore[key]
 	if len(stores) == 0 {
+		if aliased := r.aliasStores[key]; len(aliased) > 0 {
+			return aliased[len(aliased)-1], true
+		}
 		return 0, false
 	}
 	best := stores[0]
