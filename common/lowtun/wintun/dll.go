@@ -9,12 +9,11 @@ package wintun
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/yaklang/yaklang/common/lowtun/wintun/embedded"
 	"golang.org/x/sys/windows"
 )
 
@@ -22,8 +21,8 @@ func newLazyDLL(name string, onLoad func(d *lazyDLL)) *lazyDLL {
 	return &lazyDLL{Name: name, onLoad: onLoad}
 }
 
-func newLazyAutoReleaseDLL(name string, data []byte, onLoad func(d *lazyDLL)) *lazyDLL {
-	return &lazyDLL{Name: name, autoReleaseData: data, onLoad: onLoad}
+func newLazyAutoReleaseDLL(name string, provider func() []byte, onLoad func(d *lazyDLL)) *lazyDLL {
+	return &lazyDLL{Name: name, autoReleaseData: provider, onLoad: onLoad}
 }
 
 func (d *lazyDLL) NewProc(name string) *lazyProc {
@@ -70,7 +69,7 @@ func (p *lazyProc) Addr() uintptr {
 
 type lazyDLL struct {
 	Name            string
-	autoReleaseData []byte
+	autoReleaseData func() []byte
 	mu              sync.Mutex
 	module          windows.Handle
 	onLoad          func(d *lazyDLL)
@@ -92,23 +91,22 @@ func (d *lazyDLL) Load() error {
 	)
 	module, err := windows.LoadLibraryEx(d.Name, 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32)
 	if err != nil {
-		if len(d.autoReleaseData) > 0 {
-			exePath, err := os.Executable()
-			if err != nil {
-				return fmt.Errorf("Unable to get executable path: %w", err)
-			}
-			dllPath := filepath.Join(filepath.Dir(exePath), d.Name)
-			err = os.WriteFile(dllPath, d.autoReleaseData, 0600)
-			if err != nil {
-				return fmt.Errorf("Unable to write %s on %s: %w", d.Name, filepath.Dir(exePath), err)
-			}
-
-			module, err = windows.LoadLibraryEx(dllPath, 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32)
-			if err != nil {
-				return fmt.Errorf("Unable to load library from temporary file: %w", err)
-			}
-		} else {
+		if d.autoReleaseData == nil {
 			return fmt.Errorf("Unable to load library: %w", err)
+		}
+		// Decompress the embedded DLL only after the normal lookup failed.
+		// This keeps process startup free of a drop-and-load sequence.
+		data := d.autoReleaseData()
+		if len(data) == 0 {
+			return fmt.Errorf("Unable to load library: %w", err)
+		}
+		dllPath, prepareErr := embedded.Ensure(d.Name, data)
+		if prepareErr != nil {
+			return fmt.Errorf("Unable to prepare embedded %s: %w", d.Name, prepareErr)
+		}
+		module, err = windows.LoadLibraryEx(dllPath, 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32)
+		if err != nil {
+			return fmt.Errorf("Unable to load library from embedded copy: %w", err)
 		}
 	}
 

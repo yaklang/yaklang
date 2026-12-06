@@ -3,10 +3,11 @@
 package wintun
 
 import (
+	"bytes"
+	"compress/gzip"
 	_ "embed"
+	"io"
 	"runtime"
-
-	"github.com/yaklang/yaklang/common/utils"
 )
 
 //go:embed wintun_amd64.dll.gz
@@ -15,6 +16,9 @@ var wintunDLLAMD64 []byte
 //go:embed wintun_arm64.dll.gz
 var wintunDLLARM64 []byte
 
+// GetWintunDLLData returns the decompressed Wintun DLL. Callers load it lazily;
+// keeping decompression here (instead of in a package initializer) avoids
+// touching the embedded payload at process startup.
 func GetWintunDLLData() []byte {
 	var compressed []byte
 	switch runtime.GOARCH {
@@ -23,6 +27,14 @@ func GetWintunDLLData() []byte {
 	default:
 		compressed = wintunDLLAMD64
 	}
-	buf, _ := utils.GzipDeCompress(compressed)
-	return buf
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil
+	}
+	return data
 }

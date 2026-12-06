@@ -1,0 +1,12 @@
+{
+  "toolset": "reverse_shell",
+  "tool": "generate_reverse_shell_command",
+  "description": "Generate a reverse shell command",
+  "program_description": "Type of reverse shell",
+  "shell_description": "replace {shell} placeholder",
+  "ip_description": "IP address for the reverse shell, replace {ip} placeholder",
+  "port_description": "Port number for the reverse shell, replace {port} placeholder",
+  "i18n_zh": "生成反弹 Shell 命令",
+  "i18n_en": "Generate a reverse shell command",
+  "error": "failed to generate reverse shell command"
+}
