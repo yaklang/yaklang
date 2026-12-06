@@ -109,6 +109,8 @@ type Config struct {
 	Address     string
 	Size        string
 	Function    string
+	// Callees appends the direct callees of Function to the lifted program.
+	Callees bool
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -176,6 +178,10 @@ func WithAddress(address, size string) Option {
 
 // WithFunction limits decoding to one recovered function.
 func WithFunction(name string) Option { return func(config *Config) { config.Function = name } }
+
+// WithCallees appends the direct callees of WithFunction to the program. The
+// flag is ignored without a function selection.
+func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
 
 // WithFormat forces one loader by format name. It is needed only for a format
 // that carries no magic, such as a COM image.
@@ -334,6 +340,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	parsed, err := asm2lowir.Parse(ctx, artifact, asmOptions...)
 	if err != nil {
 		return nil, err
+	}
+	if settings.Callees && settings.Function != "" {
+		if err := expandCallees(ctx, artifact, parsed); err != nil {
+			return nil, err
+		}
 	}
 	result.IR = parsed.IR
 	result.Assembly = parsed.Assembly
