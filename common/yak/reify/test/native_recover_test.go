@@ -341,19 +341,23 @@ func TestMuxtermThemeRecovery(t *testing.T) {
 		if candidate.Fields[0].Offset != 24 {
 			continue
 		}
-		// The first 48 bytes are sixteen packed three-byte colors. A u16 load
-		// must not widen the first two bytes of an entry.
-		bytesSeen := 0
-		for _, field := range candidate.Fields {
-			if field.Offset >= 24 && field.Offset < 72 {
-				if field.Size != 1 {
-					t.Fatalf("color field at %d has size %d, want 1", field.Offset, field.Size)
+		// The first 48 bytes are sixteen packed three-byte colors, and the
+		// following three ClientRgb values occupy 72-80. A u16 load or a folded
+		// byte array must not hide any of those bytes.
+		for offset := int64(24); offset < 81; offset++ {
+			found := false
+			for _, field := range candidate.Fields {
+				if field.Offset == offset {
+					found = true
+					if field.Size != 1 {
+						t.Fatalf("ClientTheme byte at %d has size %d, want 1", offset, field.Size)
+					}
+					break
 				}
-				bytesSeen++
 			}
-		}
-		if bytesSeen != 48 {
-			t.Fatalf("found %d color bytes, want 48", bytesSeen)
+			if !found {
+				t.Fatalf("ClientTheme byte at %d is missing: %+v", offset, candidate.Fields)
+			}
 		}
 		return
 	}
