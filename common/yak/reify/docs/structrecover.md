@@ -127,9 +127,9 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - 指针目标靠“载入值被再次寻址”判定；经过多层复制或跨过程传递时会漏判。
   参数与实参的并查集只覆盖 LowIR 直接可解析的调用链。
 - Rust/Go/C++ 的布局识别是启发式：只标记常见形状，不做完整语言 ABI 还原。
-- 32 位 x86 的 cdecl 参数放在调用者栈上。`lowir2ssa` 把正帧偏移的读绑定成
-  `arg0`、`arg1`… 参数，调用点按栈顺序传值；16 位 x86 没有固定参数宽度，保持
-  原样。
+- 32 位和 16 位 x86 的 cdecl 参数都放在调用者栈上。`lowir2ssa` 按访问宽度
+  把正帧偏移的读绑定成 `arg0`、`arg1`… 参数；16 位槽宽由 load 宽度决定，
+  缺少的前序槽会补齐。
 - Go/Rust/C++ 二进制常用 C 关键字、`_` 作为成员名，也引用与 libc 头同名的结构
   （`timeval`、`timespec`、`_IO_FILE`）。生成的 C 现在重命名这些成员和结构，并且
   不再包含 `<stdlib.h>`，改为声明所需原型。
@@ -148,6 +148,10 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - Rust / C++ `main`：`::`、`<...>` 符号名和标准库类型。
 - `yak` 的 `main.main` 与 `muxterm` 的 `main`：恢复出的 C 通过 `clang
   -fsyntax-only`。
+- PHP 8.7 CLI：`php_array_merge` 的 48 字节布局 7 个偏移全部命中
+  `_zend_array`；`_Bucket` 的 0/8/16/24 字段命中。
+- 交叉编译的 amd64、arm64、armv7、riscv64、mips、ppc64、s390x、loong64
+  栈聚合由 `TestCrossArchStackLayouts` 检查。
 
 ## 参考
 

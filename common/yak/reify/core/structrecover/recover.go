@@ -569,17 +569,22 @@ func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 // accessWidth reads the width of the value actually transferred. The fact row
 // often carries the pointer width, while the SSA result type names the access.
 func (r *recovery) accessWidth(op *ssadb.IrMemOp, kind ssadb.MemOpKind) int64 {
-	candidates := []int64{op.ByteWidth}
+	width := op.ByteWidth
+	valueWidth := int64(0)
 	if kind == ssadb.MemOpStore && op.AuxValueID > 0 {
-		candidates = append([]int64{r.typeWidth(op.AuxValueID)}, candidates...)
+		valueWidth = r.typeWidth(op.AuxValueID)
 	}
 	if kind == ssadb.MemOpLoad && op.SiteID > 0 {
-		candidates = append([]int64{r.typeWidth(op.SiteID)}, candidates...)
+		valueWidth = r.typeWidth(op.SiteID)
 	}
-	for _, width := range candidates {
-		if width >= 1 && width <= 16 {
-			return width
-		}
+	// Some lifters record the destination register width instead of the
+	// transferred width, and a narrow load into a wide register reports the
+	// register type. The smaller of the two is the byte count both agree on.
+	if valueWidth > 0 && (width <= 0 || valueWidth < width) {
+		width = valueWidth
+	}
+	if width >= 1 && width <= 16 {
+		return width
 	}
 	return r.options.PointerSize
 }
@@ -832,19 +837,27 @@ func constInt(value ssa.Value) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	switch raw := constant.GetRawValue().(type) {
+	var raw int64
+	switch number := constant.GetRawValue().(type) {
 	case int64:
-		return raw, true
+		raw = number
 	case int:
-		return int64(raw), true
+		raw = int64(number)
 	case int32:
-		return int64(raw), true
+		raw = int64(number)
 	case uint64:
-		return int64(raw), true
+		raw = int64(number)
 	case uint32:
-		return int64(raw), true
+		raw = int64(number)
+	default:
+		return 0, false
 	}
-	return 0, false
+	// MIPS encodes a negative displacement as a 32-bit immediate. Keep the
+	// sign when the lifted constant is still an i32.
+	if typ := constant.GetType(); typ != nil && strings.HasSuffix(typ.String(), "32") {
+		raw = int64(int32(raw))
+	}
+	return raw, true
 }
 
 // build converts object evidence into merged structure candidates.

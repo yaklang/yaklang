@@ -1152,7 +1152,15 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 		if !ok || inner == nil {
 			return "0"
 		}
-		return fmt.Sprintf("(%s)(%s)", CTypeName(e.cType(value.GetType())), e.expression(inner))
+		text := e.expression(inner)
+		if constant, ok := ssa.ToConstInst(inner); ok {
+			if _, isString := constant.GetRawValue().(string); isString && !isPointerSSA(value.GetType()) {
+				// An unsupported operation leaves a symbolic marker. Casting
+				// that string to a number is not valid C; an unknown value is 0.
+				text = "0"
+			}
+		}
+		return fmt.Sprintf("(%s)(%s)", CTypeName(e.cType(value.GetType())), text)
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := e.fn.GetValueById(binop.X)
@@ -1958,7 +1966,10 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		indexedBase := base
-		if typ.Kind == TypePointer && !e.namedPointer(base) {
+		if base == "frame" && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
+			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
+		}
+		if typ.Kind == TypePointer && !e.namedPointer(base) && indexedBase == base {
 			cast := CTypeName(typ)
 			if typ.Elem == nil || typ.Elem.Kind == TypeVoid {
 				cast = CTypeName(fallback) + " *"
@@ -1976,7 +1987,11 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
 		elem := elemType(typ)
 		if suffix, _, ok := e.resolveMember(elem, info.disp); ok {
-			base = e.castScalarPointer(base, typ)
+			if base == "frame" && typ.Kind == TypePointer && elem != nil && elem.Kind == TypeStruct {
+				base = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
+			} else {
+				base = e.castScalarPointer(base, typ)
+			}
 			if suffix == "" {
 				return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
 			}
