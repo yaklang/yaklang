@@ -16,6 +16,7 @@ func refine(structs []*Struct, pointerSize int64) {
 		candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		candidate.Fields = splitOverlaps(candidate.Fields)
 		candidate.Fields = foldArrays(candidate.Fields)
+		candidate.Fields = splitTrailingByteArrays(candidate.Fields)
 		candidate.Fields = splitByteRuns(candidate.Fields)
 		candidate.Union = candidate.Union || overlapping(candidate.Fields)
 		for index := range candidate.Fields {
@@ -313,6 +314,39 @@ func splitByteRuns(fields []Field) []Field {
 		for byteOffset := field.Offset; byteOffset < field.End(); byteOffset++ {
 			chunk := field
 			chunk.Offset = byteOffset
+			chunk.Size = 1
+			chunk.Kind = KindInt
+			chunk.Stride = 0
+			chunk.Count = 0
+			chunk.Hits = 0
+			result = append(result, chunk)
+		}
+	}
+	return mergeFields(result)
+}
+
+// splitTrailingByteArrays splits a short byte array when another field starts
+// exactly at its end. A packed color array followed by a three-byte color can
+// otherwise be folded into one array that hides the following members; a real
+// char array has Char set and is preserved.
+func splitTrailingByteArrays(fields []Field) []Field {
+	byOffset := make(map[int64]Field, len(fields))
+	for _, field := range fields {
+		byOffset[field.Offset] = field
+	}
+	var result []Field
+	for _, field := range fields {
+		if field.Kind != KindArray || field.Size != 1 || field.Count < 2 || field.Char {
+			result = append(result, field)
+			continue
+		}
+		if _, ok := byOffset[field.End()]; !ok {
+			result = append(result, field)
+			continue
+		}
+		for offset := field.Offset; offset < field.End(); offset++ {
+			chunk := field
+			chunk.Offset = offset
 			chunk.Size = 1
 			chunk.Kind = KindInt
 			chunk.Stride = 0
