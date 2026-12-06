@@ -13,6 +13,7 @@ func refine(structs []*Struct, pointerSize int64) {
 		}
 	}
 	for _, candidate := range structs {
+		candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		candidate.Fields = splitOverlaps(candidate.Fields)
 		candidate.Fields = foldArrays(candidate.Fields)
 		candidate.Union = candidate.Union || overlapping(candidate.Fields)
@@ -195,4 +196,55 @@ func overlapping(fields []Field) bool {
 		}
 	}
 	return false
+}
+
+// trimArrayBase recognizes an array base whose later fields repeat the first
+// element at a fixed stride. PHP's arData array and the Bucket it points at
+// share a prefix; keeping the element prefix removes the later elements from
+// the element type. A stride below three pointers is too small to distinguish
+// an array element from a normal member.
+func trimArrayBase(fields []Field, pointerSize int64) []Field {
+	if len(fields) < 3 || pointerSize <= 0 {
+		return fields
+	}
+	byOffset := make(map[int64]Field, len(fields))
+	var maxOffset int64
+	for _, field := range fields {
+		byOffset[field.Offset] = field
+		if field.End() > maxOffset {
+			maxOffset = field.End()
+		}
+	}
+	var best int64
+	for stride := pointerSize * 3; stride*2 <= maxOffset; stride += pointerSize {
+		repeats := 0
+		valid := true
+		for offset, field := range byOffset {
+			next, ok := byOffset[offset+stride]
+			if !ok {
+				continue
+			}
+			if next.Size != field.Size {
+				valid = false
+				break
+			}
+			repeats++
+		}
+		if valid && repeats >= 2 {
+			best = stride
+		}
+	}
+	if best == 0 {
+		return fields
+	}
+	var kept []Field
+	for _, field := range fields {
+		if field.Offset < best {
+			kept = append(kept, field)
+		}
+	}
+	if len(kept) < 2 {
+		return fields
+	}
+	return kept
 }
