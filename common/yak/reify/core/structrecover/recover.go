@@ -347,6 +347,8 @@ func (r *recovery) collect() {
 		switch kind {
 		case ssadb.MemOpIndexAddr:
 			r.collectIndex(op)
+		case ssadb.MemOpPtrOffset:
+			r.collectPtrOffset(op)
 		case ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref:
 			r.collectAccess(op, kind)
 		}
@@ -533,6 +535,34 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	if kind == ssadb.MemOpLoad && op.SiteID > 0 {
 		r.siteField[op.SiteID] = fieldRef{base: addr.base, offset: addr.offset}
 	}
+}
+
+// collectPtrOffset records an address inside an object. A field whose address
+// is taken is part of the layout even when no load or store reaches it: a
+// flexible array member such as zend_string.val is passed to memcpy by address.
+func (r *recovery) collectPtrOffset(op *ssadb.IrMemOp) {
+	addr, ok := r.resolveID(op.TargetID, 0)
+	if !ok || addr.offset < 0 {
+		return
+	}
+	offset := addr.offset + op.ConstOffset
+	if offset < 0 || offset > 1<<20 {
+		return
+	}
+	width := op.ByteWidth
+	if width <= 0 || width > 16 {
+		width = 1
+	}
+	evidence := r.object(addr.base)
+	field := evidence.field(offset)
+	field.hits++
+	field.size = mergeSize(field.size, width)
+	if field.minSize == 0 || width < field.minSize {
+		field.minSize = width
+	}
+	field.read = true
+	evidence.hits++
+	r.baseOf[op.TargetID] = addr.base
 }
 
 func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
