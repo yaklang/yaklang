@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify"
+	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
 )
 
 // liftNativeSource lifts one function from a native binary and checks that the
@@ -115,4 +116,82 @@ func TestRecoveredCppMainCompiles(t *testing.T) {
 		t.Skipf("g++ failed: %v\n%s", err, output)
 	}
 	liftNativeSource(t, binary, "main")
+}
+
+// TestCrossArchStackLayouts builds the same stack aggregate for every target
+// whose cross assembler and linker are installed, then checks that recovery
+// sees two four-byte fields. The frame-pointer prologue differs per target, so
+// this exercises the ABI facts and the frame offset resolution together.
+func TestCrossArchStackLayouts(t *testing.T) {
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang is not installed")
+	}
+	if _, err := exec.LookPath("ld.lld"); err != nil {
+		t.Skip("ld.lld is not installed")
+	}
+	targets := []struct {
+		triple string
+		bits   int64
+	}{
+		{"x86_64-linux-gnu", 8}, {"aarch64-linux-gnu", 8}, {"riscv64-linux-gnu", 8},
+		{"armv7-linux-gnueabihf", 4}, {"mips-linux-gnu", 4}, {"mipsel-linux-gnu", 4},
+		{"powerpc64-linux-gnu", 8}, {"powerpc64le-linux-gnu", 8}, {"s390x-linux-gnu", 8},
+		{"loongarch64-linux-gnu", 8},
+	}
+	const code = "struct pair { int first; int second; };\n" +
+		"__attribute__((noinline)) int consume(struct pair *p) { return p->first + p->second; }\n" +
+		"int main(void) { struct pair p = {1, 2}; return consume(&p) == 3 ? 0 : 1; }\n"
+	for _, target := range targets {
+		t.Run(target.triple, func(t *testing.T) {
+			directory := t.TempDir()
+			source := filepath.Join(directory, "pair.c")
+			if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(directory, "pair")
+			build := exec.Command(clang, "--target="+target.triple, "-O0",
+				"-fno-omit-frame-pointer", "-fno-pie", "-fno-stack-protector",
+				"-nostdlib", "-static", "-fuse-ld=lld", "-Wl,-e,main",
+				"-o", binary, source)
+			if output, err := build.CombinedOutput(); err != nil {
+				t.Skipf("cross build failed: %v\n%s", err, output)
+			}
+			result, err := reify.Lift(context.Background(), binary, reify.WithMode(reify.ModeAll))
+			if err != nil {
+				t.Fatalf("lift: %v", err)
+			}
+			defer func() { _ = result.Close() }()
+			if result.Program == nil {
+				t.Fatal("lift produced no SSA program")
+			}
+			if strings.TrimSpace(result.Source) == "" {
+				t.Fatal("lift produced no C source")
+			}
+			cSource := filepath.Join(directory, "recovered.c")
+			if err := os.WriteFile(cSource, []byte(result.Source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			check := exec.Command(clang, "-fsyntax-only", "-Wno-int-conversion",
+				"-Wno-incompatible-pointer-types", cSource)
+			if output, err := check.CombinedOutput(); err != nil {
+				t.Fatalf("clang rejects recovered C: %v\n%s", err, output)
+			}
+			recovered, err := structrecover.RecoverDetailed(result.Program,
+				structrecover.WithPointerSize(target.bits))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, candidate := range recovered.Structs {
+				if len(candidate.Fields) < 2 {
+					continue
+				}
+				first, second := candidate.Fields[0], candidate.Fields[1]
+				if first.Offset == 0 && first.Size == 4 && second.Offset == 4 && second.Size == 4 {
+					return
+				}
+			}
+			t.Fatalf("no pair layout in %+v", recovered.Structs)
+		})
+	}
 }

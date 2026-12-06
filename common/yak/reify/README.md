@@ -197,8 +197,9 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 载入值和堆对象访问因此都能渲染成 `p->field_0`、`p->field_16[i]`，而不是
 裸 `*(int64_t *)(base + 8)`。栈上聚合、`char *` 成员和 `char **` 表也会进入
 C 回退路径；`reify structs` 只是同一流程的诊断入口，可用 `--language cpp` 等
-参数覆盖从产物头推断的语言提示。32 位 x86 的 cdecl 栈参数会绑定成函数参数；
-Go/Rust/C++ 的真实二进制由 `test/native_recover_test.go` 做语法回归。
+参数覆盖从产物头推断的语言提示。32/16 位 x86 的 cdecl 栈参数会绑定成函数
+参数；Go/Rust/C++ 的真实二进制由 `test/native_recover_test.go` 做语法回归，
+交叉架构栈布局由 `TestCrossArchStackLayouts` 验证。
 
 参考实现和论文：
 
