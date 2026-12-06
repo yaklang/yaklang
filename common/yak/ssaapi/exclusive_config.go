@@ -31,9 +31,23 @@ type OperationConfig struct {
 
 	programOverLay *ProgramOverLay // for program overlay analysis
 	structBound    *structBound
+
+	// memoryAlias enables following the supplementary AddrOf/FieldAddr/
+	// PtrOffset/IndirectStore facts recorded in the relational memory store.
+	// Off by default; memory and alias native calls enable it.
+	memoryAlias bool
 }
 
 type OperationOption func(*OperationConfig)
+
+// WithMemoryAlias enables the relational memory bridge during TopDef /
+// BottomUse: indirect stores, pointer offsets and union/byte-interval sibling
+// fields join the normal SSA value flow.
+func WithMemoryAlias() OperationOption {
+	return func(operationConfig *OperationConfig) {
+		operationConfig.memoryAlias = true
+	}
+}
 
 func WithMaxDepth(maxDepth int) OperationOption {
 	return func(operationConfig *OperationConfig) {

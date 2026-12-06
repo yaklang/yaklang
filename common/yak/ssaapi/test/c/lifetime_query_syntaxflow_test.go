@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/lifetime"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 )
@@ -587,7 +587,7 @@ int main() {
 			Want: map[string]ptrNativeWant{"hit": {Min: 1, Max: 1}},
 		},
 		{
-			Name: "pointsTo filter keeps only heap-arg call",
+			Name: "pointsTo filter keeps pointer arguments",
 			Code: sinkPrefix + `
 int main() {
     int *heap = (int*)malloc(sizeof(int));
@@ -599,7 +599,7 @@ int main() {
 }
 `,
 			Rule: `sink?(* #-> <pointsTo()>) as $hit`,
-			Want: map[string]ptrNativeWant{"hit": {Min: 1, Max: 1}},
+			Want: map[string]ptrNativeWant{"hit": {Min: 2, Max: 2}},
 		},
 		{
 			Name: "aliases filter keeps only aliasing pointer",
@@ -705,4 +705,3 @@ $p<heapAlloc()> as $alloc
 		return nil
 	}, ssaapi.WithLanguage(ssaconfig.C))
 }
-

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // Parse builds one program from SSAIR text. An empty input is an error.
@@ -395,8 +396,8 @@ func (r *resolver) emitAssignment(line string) error {
 		return nil
 	case isBinOpLine(right):
 		return r.emitBinOp(name, declaredType, right)
-	case isMemoryReadLine(right):
-		return r.emitMemoryRead(name, declaredType, right)
+	case isMemoryUnary(right):
+		return r.emitMemoryUnary(name, declaredType, right)
 	case r.isStoreLine(right):
 		return r.emitStore(name, declaredType, right)
 	default:
@@ -445,22 +446,39 @@ func (r *resolver) emitBinOp(name, declaredType, text string) error {
 	return nil
 }
 
-// isMemoryReadLine reports whether the line reads memory. The mnemonic comes
-// first and the address operand follows it.
-func isMemoryReadLine(text string) bool {
-	return strings.HasPrefix(text, string(ssa.OpLoad)+" ") || strings.HasPrefix(text, string(ssa.OpSpill)+" ")
+func isMemoryUnary(text string) bool {
+	return strings.HasPrefix(text, "load ") || strings.HasPrefix(text, "spill ") || strings.HasPrefix(text, "value-copy ")
 }
 
-// emitMemoryRead parses a load or spill line. The operand after the mnemonic is
-// the address the instruction reads.
-func (r *resolver) emitMemoryRead(name, declaredType, text string) error {
+// A load can carry an analysis operand after its address. A spill or
+// aggregate copy takes only the operand following the mnemonic.
+func (r *resolver) emitMemoryUnary(name, declaredType, text string) error {
 	op, rest, _ := strings.Cut(text, " ")
+	var reaching ssa.Value
+	if op == "load" {
+		if addr, def, ok := strings.Cut(rest, " reaching "); ok {
+			var err error
+			reaching, err = r.operand(def)
+			if err != nil {
+				return err
+			}
+			rest = addr
+		}
+	}
 	address, err := r.operand(rest)
 	if err != nil {
 		return err
 	}
-	value := r.builder.EmitUnOp(ssa.UnaryOpcode(op), address)
+	value := r.builder.EmitUndefined("memory")
 	setValueType(value, declaredType)
+	if op == "load" || op == "spill" {
+		ssa.RecordMemoryRead(value, address, value.GetType(), op == "spill")
+	} else {
+		ssa.MarkObjectFact(value, ssadb.MemObjectAggregate, -1, 0, 0)
+	}
+	if reaching != nil {
+		ssa.RecordAliasAssign(value, address, ssadb.AliasEdgeReference)
+	}
 	r.set(name, value)
 	return nil
 }
@@ -470,7 +488,7 @@ func (r *resolver) emitMemoryRead(name, declaredType, text string) error {
 // The address must name a value defined earlier, so a string constant that
 // happens to contain the separator is not mistaken for a store.
 func (r *resolver) isStoreLine(text string) bool {
-	left, right, ok := strings.Cut(text, " "+string(ssa.OpStore)+" ")
+	left, right, ok := strings.Cut(text, " store ")
 	if !ok || strings.TrimSpace(right) == "" {
 		return false
 	}
@@ -480,7 +498,7 @@ func (r *resolver) isStoreLine(text string) bool {
 
 // emitStore parses a store line into the address and the stored value.
 func (r *resolver) emitStore(name, declaredType, text string) error {
-	left, right, ok := strings.Cut(text, " "+string(ssa.OpStore)+" ")
+	left, right, ok := strings.Cut(text, " store ")
 	if !ok {
 		return fmt.Errorf("ssairtext: incomplete store: %q", text)
 	}
@@ -492,9 +510,10 @@ func (r *resolver) emitStore(name, declaredType, text string) error {
 	if err != nil {
 		return err
 	}
-	value := r.builder.EmitBinOp(ssa.OpStore, address, stored)
-	setValueType(value, declaredType)
-	r.set(name, value)
+	site := r.builder.EmitUndefined("store")
+	setValueType(site, declaredType)
+	ssa.RecordMemoryWrite(site, address, stored, site.GetType())
+	r.set(name, site)
 	return nil
 }
 

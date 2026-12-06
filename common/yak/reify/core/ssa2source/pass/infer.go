@@ -174,27 +174,9 @@ func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr
 				changed = true
 			}
 		}
-		if typed.Op == ssa.OpStore {
-			// The address a write goes through is a pointer, and a stored value
-			// that has no type yet takes the type the store declares.
-			if setPointerByID(typed, typed.X) {
-				changed = true
-			}
-			stored := valueByID(typed, typed.Y)
-			if stored != nil && typed.GetType() != nil && stored.GetType() != nil && stored.GetType().String() == "any" {
-				stored.SetType(typed.GetType())
-				changed = true
-			}
-		}
 	case *ssa.UnOp:
 		if typed == nil {
 			return false
-		}
-		if typed.Op == ssa.OpLoad || typed.Op == ssa.OpSpill {
-			// The operand of a memory read is the address it dereferences.
-			if setPointerByID(typed, typed.X) {
-				changed = true
-			}
 		}
 	case *ssa.Phi:
 		if typed == nil {

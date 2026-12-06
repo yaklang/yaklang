@@ -30,6 +30,7 @@ type Save[T any] struct {
 
 	wg      *sync.WaitGroup
 	saveWG  *sync.WaitGroup
+	done    chan struct{}
 	saveSem chan struct{}
 	ctx     context.Context    // Context for cancellation
 	cancel  context.CancelFunc // Function to cancel the context
@@ -193,6 +194,7 @@ func NewSaveWithConfig[T any](
 		flush:    make(chan flushRequest),
 		ctx:      ctx,
 		cancel:   cancel,
+		done:     make(chan struct{}),
 		config:   cfg,
 		wg:       &sync.WaitGroup{},
 		saveWG:   &sync.WaitGroup{},
@@ -215,6 +217,7 @@ func NewSaveWithConfig[T any](
 
 // processBuffer runs in a background goroutine and periodically processes items from the buffer.
 func (s *Save[T]) processBuffer() {
+	defer close(s.done)
 	saveTime := s.config.saveTimeout
 	timer := time.NewTimer(saveTime)
 	defer timer.Stop()
@@ -351,6 +354,11 @@ func (s *Save[T]) Flush() error {
 		<-req.done
 		return flushErr
 	case <-s.ctx.Done():
+		return s.recordedErr()
+	case <-s.done:
+		// The buffer was closed and the worker exited before it could serve
+		// this request. Return instead of waiting for a context cancellation
+		// that Close has not performed yet.
 		return s.recordedErr()
 	}
 }

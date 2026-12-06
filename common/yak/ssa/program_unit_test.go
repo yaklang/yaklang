@@ -49,18 +49,21 @@ func TestReleaseCompletedUnitMemoryUsesRecordedUnitKey(t *testing.T) {
 	prog.BeginCompileUnit("dir:pkg")
 	fn := prog.NewFunction("helper")
 	builder := prog.GetAndCreateFunctionBuilder("", "helper")
-	_ = fn
 	builder.Finish()
 	prog.EndCompileUnit()
 
 	require.NotEmpty(t, fn.compileUnitKey, "function must record its compile unit")
-	require.NotEmpty(t, fn.Blocks, "finished function must have blocks before release")
+	ids := append([]int64(nil), fn.Blocks...)
+	require.NotEmpty(t, ids, "finished function must have blocks before release")
 
 	released := prog.ReleaseCompletedUnitMemory([]string{"dir:pkg"})
 	require.Greater(t, released, 0, "function of a completed unit must be released")
-	require.NotEmpty(t, fn.Blocks, "block ids must stay until scope values are unlinked")
 	prog.ReleasePersistedOrdinaryValues()
-	require.Empty(t, fn.Blocks, "private function block ids are dropped after the scope walk")
+	require.Equal(t, ids, fn.Blocks, "the CFG must keep its block IDs in order")
+	for _, id := range ids {
+		_, resident := prog.Cache.instructions.residentInstruction(id)
+		require.False(t, resident, "the saved block object must be evicted")
+	}
 	require.NoError(t, prog.Cache.SaveToDatabase())
 }
 
@@ -88,7 +91,7 @@ func TestReleaseCompletedUnitMemoryDropsPrivateFunctionBuilder(t *testing.T) {
 	require.Greater(t, released, 0)
 	prog.ReleasePersistedOrdinaryValues()
 	require.Nil(t, fn.builder, "private finished function must drop its builder after scope release")
-	require.Empty(t, fn.Blocks)
+	require.Nil(t, builder.CurrentBlock.ScopeTable, "the released block must not retain the build scope")
 	require.NoError(t, prog.Cache.SaveToDatabase())
 }
 

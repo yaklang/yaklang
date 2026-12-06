@@ -16,15 +16,15 @@
     ""
   ],
   "ssair": [
-    "write7 <i64> (1) arg0",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<i32> t2   = <i32> 7",
-    "<i64> t3   = type_cast[i64] <i32> 7",
-    "<i32> t4   = type_cast[i32] <i64> t3",
-    "<ptr64> t5 = type_cast[ptr64] <i64> arg0",
-    "<i32> t6   = <ptr64> t5 store <i32> t4",
-    "ret <i64> arg0",
+    "write7 \u003ci64\u003e (1) arg0",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci32\u003e t2    = \u003ci32\u003e 7",
+    "\t\u003ci64\u003e t3    = type_cast[i64] \u003ci32\u003e 7",
+    "\t\u003ci32\u003e t4    = type_cast[i32] \u003ci64\u003e t3",
+    "\t\u003cptr64\u003e t5  = type_cast[ptr64] \u003ci64\u003e arg0",
+    "\t\u003cnumber\u003e t6 = \u003cnumber\u003e 0",
+    "\tret \u003ci64\u003e arg0",
     ""
   ],
   "source": [

@@ -30,6 +30,7 @@ type ProgramCache struct {
 	types        *typeStore
 	sources      *sourceStore
 	indexes      *indexStore
+	memFacts     *MemFactStore
 
 	// Track last flush statistics for telemetry
 	lastReleasedEditors   int
@@ -65,6 +66,7 @@ func NewDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheK
 	cache.indexes = newIndexStore(cfg, prog, databaseKind, cache.db, saveSize/2)
 	cache.types = newTypeStore(cfg, prog, databaseKind, cache.db, programName, saveSize)
 	cache.instructions = newInstructionStore(cfg, prog, databaseKind, cache.db, saveSize)
+	cache.memFacts = newMemFactStore(databaseKind, programName, cache.db)
 	return cache
 }
 
@@ -127,6 +129,9 @@ func (c *ProgramCache) CloseWithoutSave() {
 	c.types = nil
 	c.indexes = nil
 	c.sources = nil
+	if c.memFacts != nil {
+		c.memFacts.TransitionToDBRead()
+	}
 	if c.program != nil {
 		c.program.initConcurrentMaps()
 		c.program.variableRanges.Clear()
@@ -281,6 +286,11 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 				log.Infof("[ssa-ir-cache-save] program=%s Index store closed, cost=%v", progName, time.Since(start))
 				heapSnapshot("step2_indexes.close.exit")
 			}
+			if c.memFacts != nil {
+				if err := c.memFacts.Flush(); err != nil {
+					return err
+				}
+			}
 			return nil
 		},
 		func() error {
@@ -334,6 +344,14 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 		},
 	}
 	err := c.diagnosticsTrackErr("ssa.ProgramCache.SaveToDatabase", steps...)
+	if err == nil && c.memFacts != nil {
+		if markErr := ssadb.MarkProgramMemoryFactsVersion(c.db, progName); markErr != nil {
+			// A missing marker is safe: the program is reported as uncovered and
+			// the user is asked to recompile. Do not turn a successful IR save
+			// into a failed compile because metadata lags behind the facts.
+			log.Errorf("[ssa-ir-cache-save] program=%s mark memory-facts version failed: %v", progName, markErr)
+		}
+	}
 
 	// Final barrier log (v3 §A.5): mid_flush_coverage and final_pressure_reduction
 	finalStats := InstructionPersistStats{}
@@ -489,6 +507,11 @@ func (c *ProgramCache) FlushAuxSavers() {
 			log.Errorf("FlushAuxSavers: index store flush failed: %v", err)
 		}
 		indexMs = time.Since(started).Milliseconds()
+	}
+	if c.memFacts != nil {
+		if err := c.memFacts.Flush(); err != nil {
+			log.Errorf("FlushAuxSavers: mem facts flush failed: %v", err)
+		}
 	}
 	if c.types != nil {
 		started := time.Now()
@@ -699,6 +722,9 @@ func (c *ProgramCache) CleanBaseline() {
 	c.types = nil
 	c.indexes = nil
 	c.sources = nil
+	if c.memFacts != nil {
+		c.memFacts.TransitionToDBRead()
+	}
 
 	// Nil program reference (breaks reference cycle)
 	c.program = nil

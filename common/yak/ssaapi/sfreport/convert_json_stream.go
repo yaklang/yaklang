@@ -162,6 +162,10 @@ func (r *Report) writeJSONDocument(w io.Writer) error {
 	s.field("scan_start_time", r.ScanStartTime)
 	s.field("scan_end_time", r.ScanEndTime)
 	s.field("RiskNums", r.RiskNums)
+	if len(r.MemoryFactsCoverage) > 0 {
+		s.array("memory_facts_coverage", len(r.MemoryFactsCoverage), false, func(i int) any { return r.MemoryFactsCoverage[i] })
+		s.raw(",\n")
+	}
 	s.array("Rules", len(r.Rules), r.Rules == nil, func(i int) any { return r.Rules[i] })
 	s.raw(",\n")
 	s.riskMap("Risks", r.Risks)

@@ -19,10 +19,10 @@
   ],
   "ssair": [
     "sub_0x9000",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<i64> t1 = <i64> 0",
-    "ret <i64> 0",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci64\u003e t1 = \u003ci64\u003e 0",
+    "\tret \u003ci64\u003e 0",
     ""
   ],
   "source": [

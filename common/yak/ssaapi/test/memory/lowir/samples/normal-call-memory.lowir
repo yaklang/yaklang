@@ -1,0 +1,24 @@
+# case: normal-call-memory
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# layout: Node{value@0x0:i32, next@0x8:ptr64}
+# note: caller allocates and passes a pointer; the callee writes two fields
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function write_node @ 0x3200
+block b1 @ 0x3200
+  0x3200  v1:ptr64 = read_register %rdi [read_register]
+  0x3201  store v1, 0x2a [write_memory]
+  0x3202  v2:ptr64 = add v1, 0x8
+  0x3203  store v2, 0x0 [write_memory]
+  0x3204  return
+function main @ 0x3300
+block b1 @ 0x3300
+  0x3300  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x3301  call @write_node, v1 [call, may_trap]
+  0x3302  v2:i32 = load v1 [read_memory]
+  0x3303  call @free, v1 [call, may_trap]
+  0x3304  return v2

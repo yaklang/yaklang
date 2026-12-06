@@ -4,7 +4,7 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/lifetime"
 )
 
 // NativeCall_DoubleFree finds double-free sites (UAF subtype).
@@ -19,13 +19,13 @@ const NativeCall_DoubleFree = "doubleFree"
 //   - $ptr<heapAlloc()> / <heapAlloc(target=$ptr)>
 const NativeCall_HeapAlloc = "heapAlloc"
 
-// NativeCall_FreeCall returns free / RegisterKill call sites.
+// NativeCall_FreeCall returns free / MarkFree call sites.
 // Usage:
 //   - *<freeCall()> as $free
 //   - $ptr<freeCall()> / <freeCall(target=$ptr)>
 const NativeCall_FreeCall = "freeCall"
 
-// NativeCall_DerefSite returns explicit *p load sites (RegisterDeref).
+// NativeCall_DerefSite returns explicit *p load sites (MarkDeref).
 // Usage:
 //   - *<derefSite()> as $d
 //   - $ptr<derefSite()> / <derefSite(target=$ptr)>
@@ -46,17 +46,17 @@ func nativeCallDoubleFree(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nati
 }
 
 func nativeCallHeapAlloc(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, "heapAlloc",
+	return runLifetimeQueryNativeCall(vs, frame, params, "heapAlloc", true,
 		lifetime.ListHeapAllocs, lifetime.ListHeapAllocsRelated)
 }
 
 func nativeCallFreeCall(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, "freeCall",
+	return runLifetimeQueryNativeCall(vs, frame, params, "freeCall", true,
 		lifetime.ListFreeCalls, lifetime.ListFreeCallsRelated)
 }
 
 func nativeCallDerefSite(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeQueryNativeCall(vs, frame, params, "derefSite",
+	return runLifetimeQueryNativeCall(vs, frame, params, "derefSite", true,
 		lifetime.ListDerefSites, lifetime.ListDerefSitesRelated)
 }
 
@@ -68,12 +68,18 @@ func runLifetimeQueryNativeCall(
 	frame *sfvm.SFFrame,
 	params *sfvm.NativeCallActualParams,
 	opName string,
+	requireFacts bool,
 	listAll lifetimeListFn,
 	listRelated lifetimeListRelatedFn,
 ) (bool, sfvm.Values, error) {
 	prog, err := fetchProgram(vs)
 	if err != nil || prog == nil || prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), utils.Errorf("%s: no program context: %v", opName, err)
+	}
+	if requireFacts {
+		if ok, reason := prog.MemoryFactsCoverage(); !ok {
+			return false, sfvm.NewEmptyValues(), memoryFactsUnavailableError(opName, reason)
+		}
 	}
 
 	targetSeeds, targetSpecified := resolveLifetimeTargetSeeds(frame, params)

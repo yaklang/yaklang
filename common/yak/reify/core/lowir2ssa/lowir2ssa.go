@@ -21,6 +21,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssairtext"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -577,6 +578,7 @@ func (c *converter) bindParameters() {
 		}
 		parameter.FormalParameterIndex = index
 		c.function.Params = append(c.function.Params, parameter.GetId())
+		ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
 		c.assignRegister(name, parameter)
 	}
 }
@@ -1102,6 +1104,8 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		call.SetVerboseName("variadic")
 	}
 	c.setResult(instruction, call)
+	c.markCallMemory(target, call, args)
+	c.applyCallMemoryEffects(target, call, args)
 	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0.
 	c.assignRegister(c.returnRegister(), call)
 }
@@ -1444,6 +1448,98 @@ func (c *converter) opaqueValue(name string, instruction core.Instruction) ssa.V
 	return marker
 }
 
+func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
+	prog := c.builder.GetProgram()
+	if prog == nil || call == nil {
+		return
+	}
+	name := ""
+	if target != nil {
+		name = strings.ToLower(target.GetName())
+	}
+	switch {
+	case strings.Contains(name, "malloc"):
+		var sizeExpr ssa.Value
+		if len(args) > 0 {
+			sizeExpr = args[0]
+		}
+		ssa.MarkHeapAllocWithSize(call, sizeExpr, 1, false)
+	case strings.Contains(name, "calloc"):
+		var sizeExpr ssa.Value
+		elemSize := int64(0)
+		if len(args) >= 2 {
+			sizeExpr = args[0]
+			if n, ok := ssa.EvalConstIntValue(args[1]); ok && n > 0 {
+				elemSize = n
+			}
+		}
+		ssa.MarkHeapAllocWithSize(call, sizeExpr, elemSize, true)
+	case strings.Contains(name, "realloc"):
+		var sizeExpr ssa.Value
+		if len(args) >= 2 {
+			sizeExpr = args[1]
+		}
+		ssa.MarkHeapAllocWithSize(call, sizeExpr, 1, false)
+		if len(args) > 0 {
+			ssa.MarkFree(call, args[0])
+		}
+	case strings.HasPrefix(name, "free"):
+		if len(args) > 0 {
+			ssa.MarkFree(call, args...)
+		}
+	}
+}
+
+func (c *converter) recordAddressPlace(operand core.Operand) {
+	value := c.operandValue(operand)
+	if value == nil {
+		return
+	}
+	bin, ok := ssa.ToBinOp(value)
+	if !ok || bin == nil || (bin.Op != ssa.OpAdd && bin.Op != ssa.OpSub) {
+		return
+	}
+	prog := c.builder.GetProgram()
+	if prog == nil {
+		return
+	}
+	inst, ok := prog.GetInstructionById(bin.X)
+	if !ok {
+		return
+	}
+	base, ok := inst.(ssa.Value)
+	if !ok || base == nil {
+		return
+	}
+	delta := int64(0)
+	if len(binOperands(c, bin)) > 1 {
+		delta = binOperands(c, bin)[1]
+	}
+	if bin.Op == ssa.OpSub {
+		ssa.MarkObjectFact(value, ssadb.MemObjectStack, -1, 0, 0)
+		ssa.RecordPtrOffset(value, base, nil, -delta, 1, true)
+		return
+	}
+	ssa.RecordPtrOffset(value, base, nil, delta, 1, true)
+}
+
+func binOperands(c *converter, bin *ssa.BinOp) [2]int64 {
+	var out [2]int64
+	if bin == nil {
+		return out
+	}
+	for index, id := range []int64{bin.X, bin.Y} {
+		value, ok := bin.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		if raw, ok := ssa.EvalConstIntValue(value); ok {
+			out[index] = raw
+		}
+	}
+	return out
+}
+
 func (c *converter) emitWidthCast(instruction core.Instruction) {
 	value := c.operandValue(firstOperand(instruction.Operands))
 	if value == nil || len(instruction.Results) == 0 {
@@ -1516,10 +1612,148 @@ func (c *converter) emitTrap(instruction core.Instruction) {
 	c.builder.EmitReturn(nil)
 }
 
+func (c *converter) applyCallMemoryEffects(target ssa.Value, call *ssa.Call, args []ssa.Value) {
+	function, ok := ssa.ToFunction(target)
+	if !ok || function == nil || call == nil {
+		return
+	}
+	parameterIndex := make(map[int64]int, len(function.Params))
+	for index, id := range function.Params {
+		parameterIndex[id] = index
+	}
+	store := c.program.MemFacts()
+	callFuncID, callBlockID, callOrder := ssa.InstructionCoordinates(call)
+	for _, record := range store.StoresByFunc(function.GetId()) {
+		index, ok := parameterIndex[record.ObjectID]
+		if !ok || index >= len(args) || args[index] == nil {
+			continue
+		}
+		places := c.program.ResolvePlaces(args[index].GetId())
+		if len(places) == 0 {
+			continue
+		}
+		for _, place := range places {
+			store.RecordStore(ssa.MemStoreRecord{
+				ObjectID:  place.ObjectID,
+				Key:       record.Key,
+				ValueID:   record.ValueID,
+				SiteID:    call.GetId(),
+				FuncID:    callFuncID,
+				BlockID:   callBlockID,
+				InstOrder: callOrder,
+			})
+		}
+	}
+}
+
+func (c *converter) placeKeyOf(place ssa.ResolvedPlace) string {
+	if place.Key != "" {
+		return place.Key
+	}
+	for index := len(place.Path) - 1; index >= 0; index-- {
+		if path := place.Path[index]; path != "" && path[0] != '@' {
+			return path
+		}
+	}
+	if len(place.Path) > 0 {
+		return place.Path[len(place.Path)-1]
+	}
+	return ""
+}
+
+func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, anchor ssa.Value) {
+	address := c.operandValue(operand)
+	if address == nil || value == nil {
+		return
+	}
+	places := c.program.ResolvePlaces(address.GetId())
+	if len(places) == 0 {
+		return
+	}
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(anchor)
+	width := ssa.ComputeTypeByteWidth(value.GetType())
+	for _, place := range places {
+		key := c.placeKeyOf(place)
+		c.program.MemFacts().RecordStore(ssa.MemStoreRecord{
+			ObjectID:  place.ObjectID,
+			Key:       key,
+			ValueID:   value.GetId(),
+			SiteID:    value.GetId(),
+			FuncID:    funcID,
+			BlockID:   blockID,
+			InstOrder: instOrder,
+		})
+	}
+	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:     value.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpStore),
+		TargetID:   address.GetId(),
+		AuxValueID: value.GetId(),
+		ByteWidth:  width,
+		Flags:      int64(ssadb.MemOpFlagIsWrite),
+	})
+	c.program.MemFacts().RecordAliasEdge(ssadb.IrAliasEdge{
+		FuncID:    funcID,
+		DstID:     address.GetId(),
+		SrcID:     value.GetId(),
+		EdgeKind:  int64(ssadb.AliasEdgeIndirectStore),
+		ByteWidth: width,
+	})
+}
+
+func (c *converter) memberValueForAddress(operand core.Operand) ssa.Value {
+	address := c.operandValue(operand)
+	if address == nil {
+		return nil
+	}
+	places := c.program.ResolvePlaces(address.GetId())
+	for _, place := range places {
+		key := c.placeKeyOf(place)
+		record, ok := c.program.MemFacts().LatestStore(place.ObjectID, key)
+		if !ok || record.ValueID <= 0 || record.ValueID == address.GetId() {
+			continue
+		}
+		inst, ok := c.program.GetInstructionById(record.ValueID)
+		if !ok || inst == nil {
+			continue
+		}
+		value, ok := ssa.ToValue(inst)
+		if !ok || value == nil || value.GetId() == address.GetId() {
+			continue
+		}
+		return value
+	}
+	return nil
+}
+
+func (c *converter) addressMemoryKey(operand core.Operand) string {
+	if operand.Kind != core.OperandValue {
+		return valueKey(c.defs, operand.Value)
+	}
+	instruction, ok := c.defs[operand.Value]
+	if !ok || instruction.Kind != core.OpAdd || len(instruction.Operands) < 2 {
+		return valueKey(c.defs, operand.Value)
+	}
+	base := instruction.Operands[0]
+	offset := instruction.Operands[1]
+	if offset.Kind != core.OperandConstant {
+		return valueKey(c.defs, operand.Value)
+	}
+	delta := literalUint64(offset.Literal)
+	if delta == 0 {
+		return c.addressMemoryKey(base)
+	}
+	return fmt.Sprintf("add(%s,%x)", c.addressMemoryKey(base), delta)
+}
+
 func (c *converter) emitLoad(instruction core.Instruction) {
 	if len(instruction.Operands) == 0 {
 		return
 	}
+	c.recordAddressPlace(instruction.Operands[0])
 	// A load from a table of addresses is the address it holds. The target stores
 	// its globals that way, so resolving the table entry is what turns a symbolic
 	// chain into a nameable object.
@@ -1538,7 +1772,7 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			}
 		}
 	}
-	key := valueKey(c.defs, instruction.Operands[0].Value)
+	key := c.addressMemoryKey(instruction.Operands[0])
 	name := c.memoryName(key)
 	variable := c.memoryVariable(name)
 	if variable == nil {
@@ -1557,6 +1791,14 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			}
 		}
 		if value := variable.GetValue(); value != nil {
+			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
+			c.setResult(instruction, value)
+			return
+		}
+	}
+	if !c.memoryInvalidatedAt(key) {
+		if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
+			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
 			return
 		}
@@ -1564,11 +1806,9 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	// A slot inside the current frame holds the lifter's own scratch space, so a
 	// read of a slot no write filled is a spill that lost its value. Memory
 	// outside the frame belongs to the program and the read stands on its own.
-	op := ssa.UnaryOpcode(ssa.OpLoad)
-	if c.classifyMemorySlot(key, address) == memorySlotFrame {
-		op = ssa.OpSpill
-	}
-	c.setResult(instruction, c.emitMemoryRead(instruction, address, op))
+	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame
+	read := c.emitMemoryRead(instruction, address, frameSpill)
+	c.setResult(instruction, read)
 }
 
 func (c *converter) emitStore(instruction core.Instruction) {
@@ -1576,7 +1816,8 @@ func (c *converter) emitStore(instruction core.Instruction) {
 		return
 	}
 	address := instruction.Operands[0]
-	key := valueKey(c.defs, address.Value)
+	c.recordAddressPlace(address)
+	key := c.addressMemoryKey(address)
 	variable := c.memoryVariable(c.memoryName(key))
 	if variable == nil {
 		return
@@ -1589,9 +1830,7 @@ func (c *converter) emitStore(instruction core.Instruction) {
 		c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
 	}
 	c.recordMemoryStore(key, address)
-	if c.classifyMemorySlot(key, address) != memorySlotFrame {
-		c.emitMemoryWrite(instruction, address, value)
-	}
+	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
 	c.markHeaderStore("mem:" + key)
 }
 

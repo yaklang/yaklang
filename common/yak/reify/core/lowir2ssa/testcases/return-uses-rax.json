@@ -13,10 +13,10 @@
   ],
   "ssair": [
     "sub_0x5a00",
-    "type: () -> i64",
-    "entry_0: (<nil condition>)",
-    "<i64> t1 = <i64> 7",
-    "ret <i64> 7",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci64\u003e t1 = \u003ci64\u003e 7",
+    "\tret \u003ci64\u003e 7",
     ""
   ],
   "source": [

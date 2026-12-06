@@ -76,6 +76,12 @@ func (variable *Variable) Assign(value Value) error {
 	if err := variable.Versioned.Assign(value); err != nil {
 		return err
 	}
+	if variable.IsMemberCall() {
+		obj, key := variable.GetMemberCall()
+		if obj != nil && key != nil {
+			recordMemberStore(obj, key, value)
+		}
+	}
 	variable.persistAllOffsets()
 	return nil
 }
