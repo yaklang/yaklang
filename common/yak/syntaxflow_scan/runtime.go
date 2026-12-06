@@ -286,9 +286,8 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				m.processMonitor.UpdateRuleStatus(targetName, rule.RuleName, f, info)
 			}),
 			ssaapi.QueryWithSourceResultCallback(func(batch *ssaapi.SyntaxFlowResult) {
-				if batch != nil {
-					m.notifyResult(batch)
-				}
+				// The monitor dispatches result callbacks for both source batches and completed queries.
+				m.processMonitor.PublishResult(batch)
 			}),
 			ssaapi.QueryWithProjectId(m.Config.GetProjectID()),
 		)

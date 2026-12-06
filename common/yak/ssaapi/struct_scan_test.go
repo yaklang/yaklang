@@ -660,4 +660,123 @@ public class App {
 		"compiled Java unit must have resident IR")
 	require.False(t, idx.hasResidentForBound(progs[0].getStructBound(emptyUnit)),
 		"non-IR resource unit must be skipped by resident struct index")
+	frame, err := sfvm.CompileRule("desc(mode: struct)\n*?{opcode:call} as $hit\nalert $hit")
+	require.NoError(t, err)
+	require.True(t, idx.canSkipResidentRule(frame.Codes), "an opcode-only rule can skip the empty unit")
+
+	for _, bound := range []*structBound{
+		nil,
+		progs[0].getStructBound(javaUnit),
+		progs[0].getStructBound(emptyUnit),
+		{programName: progName, files: map[string]struct{}{"src/App.java": {}}},
+		{programName: progName},
+	} {
+		for opcode, instructions := range idx.index {
+			var want, got []int64
+			for _, inst := range instructions {
+				if bound.Allow(inst) {
+					want = append(want, inst.GetId())
+				}
+			}
+			for _, inst := range idx.get(opcode, bound) {
+				got = append(got, inst.GetId())
+			}
+			require.ElementsMatch(t, want, got, "opcode %v, bound %+v", opcode, bound)
+		}
+	}
+}
+
+func TestStructResidentPruningPreservesResourcesAndExterns(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, expression string
+		language               ssaconfig.Language
+		files                  map[string]string
+	}{
+		{
+			name: "xml marker", file: "resources/meta.xml", language: ssaconfig.JAVA,
+			expression: `${*.xml}.regexp(/fixture-marker/) as $hit`,
+			files:      map[string]string{"Main.java": "class Main {}", "resources/meta.xml": "<root>fixture-marker</root>"},
+		},
+		{
+			name: "extern root", file: "extern/only.yak", language: ssaconfig.Yak,
+			expression: `*?{opcode:externlib} as $hit`,
+			files:      map[string]string{"main.yak": "external.identity(1)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vfs := filesys.NewVirtualFs()
+			for file, content := range tc.files {
+				vfs.AddFile(file, content)
+			}
+			name := strings.ReplaceAll(t.Name(), "/", "-")
+			programs, err := ParseProjectWithFS(vfs, WithLanguage(tc.language), WithProgramName(name), WithMemory(),
+				WithExternLib("external", map[string]any{"identity": func(n int) int { return n }}))
+			require.NoError(t, err)
+			require.Len(t, programs, 1)
+			prog := programs[0]
+			unit := &ssa.CompileUnit{Key: tc.name, Files: []string{tc.file}}
+			rule, err := compileStructRuleContent("desc(mode: struct)\n" + tc.expression + "\nalert $hit")
+			require.NoError(t, err)
+			index := &structResidentOpcodeIndex{prog: prog.Program}
+			require.False(t, index.hasResidentForBound(prog.getStructBound(unit)))
+			run := func(index *structResidentOpcodeIndex) Values {
+				t.Helper()
+				state := &structScanState{ruleLoader: &sfvm.RuleLoader{}, rules: []*schema.SyntaxFlowRule{rule}}
+				state.scanStructWithOpcodeIndex(prog, unit, index)
+				require.Empty(t, state.errs)
+				require.Len(t, state.results, 1)
+				return state.results[0].GetValues("hit")
+			}
+			want := run(nil)
+			require.NotEmpty(t, want)
+			if tc.language == ssaconfig.JAVA {
+				require.Len(t, want, 1)
+				require.Equal(t, "fixture-marker", want[0].GetRange().GetText())
+			}
+			require.Equal(t, want.String(), run(index).String())
+		})
+	}
+}
+
+func TestStructRuleWorkBudgetContinuesAcrossUnits(t *testing.T) {
+	vfs := filesys.NewVirtualFs()
+	vfs.AddFile("a/A.java", `package a; class A { void run() { first("a"); } }`)
+	vfs.AddFile("b/B.java", `package b; class B { void run() { second("b"); } }`)
+	programs, err := ParseProjectWithFS(vfs, WithLanguage(ssaconfig.JAVA), WithProgramName(t.Name()), WithMemory(),
+		WithStructRuleWorkLimit(1), WithStructIncludeWorkLimit(91))
+	require.NoError(t, err)
+	require.Len(t, programs, 1)
+	prog := programs[0]
+	rule, err := compileStructRuleContent(`
+desc(mode: struct, title: "budget continuity")
+first(* as $argOne)
+second(* as $argTwo)
+$argOne<typeName> as $one
+$argTwo<typeName> as $two
+alert $one
+alert $two
+`)
+	require.NoError(t, err)
+	state := prog.config.structScan
+	require.NotNil(t, state)
+	state.rules = []*schema.SyntaxFlowRule{rule}
+	var a, b *ssa.CompileUnit
+	for _, unit := range prog.Program.CompileUnits {
+		switch unit.Key {
+		case "java:a":
+			a = unit
+		case "java:b":
+			b = unit
+		}
+	}
+	require.NotNil(t, a)
+	require.NotNil(t, b)
+	state.ScanStruct(prog, a)
+	budget := state.budgets[rule].work
+	require.EqualValues(t, 1, budget.Visited())
+	require.EqualValues(t, 91, budget.IncludeWorkLimit())
+	require.False(t, budget.Exceeded())
+	state.ScanStruct(prog, b)
+	require.Same(t, budget, state.budgets[rule].work)
+	require.True(t, budget.Exceeded())
 }

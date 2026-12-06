@@ -60,7 +60,7 @@ func TestIncludeFlightConcurrentMissComputesOnce(t *testing.T) {
 	loaderStarted := make(chan struct{})
 	releaseLoader := make(chan struct{})
 	var computations int64
-	compute := func() (Values, error) {
+	compute := func(context.Context) (Values, error) {
 		if atomic.AddInt64(&computations, 1) == 1 {
 			close(loaderStarted)
 		}
@@ -100,6 +100,58 @@ func TestIncludeFlightConcurrentMissComputesOnce(t *testing.T) {
 	}
 }
 
+func TestIncludeFlightCachesEmptyResult(t *testing.T) {
+	key := includeFlightKey{cacheKey: t.Name()}
+	t.Cleanup(func() { includeCache.Remove(key.cacheKey) })
+	calls := 0
+	budget := sfvm.NewScanWorkBudget(0, 0, nil)
+	for range 2 {
+		values, err := includeFlightValues(context.Background(), key, budget, func(context.Context) (Values, error) {
+			calls++
+			return nil, nil
+		})
+		require.NoError(t, err)
+		require.Empty(t, values)
+	}
+	require.Equal(t, 1, calls)
+	require.EqualValues(t, 1, budget.IncludeCacheHits())
+}
+
+func TestIncludeFlightsRejectConcurrentWaitCycle(t *testing.T) {
+	a := includeFlightKey{cacheKey: t.Name() + "/a", ruleName: "a"}
+	b := includeFlightKey{cacheKey: t.Name() + "/b", ruleName: "b"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan error, 2)
+	run := func(own, other includeFlightKey) {
+		_, err := includeFlightValues(ctx, own, nil, func(child context.Context) (Values, error) {
+			started <- struct{}{}
+			<-release
+			return includeFlightValues(child, other, nil, func(context.Context) (Values, error) {
+				return nil, utils.Error("unexpected new owner")
+			})
+		})
+		done <- err
+	}
+	go run(a, b)
+	go run(b, a)
+	<-started
+	<-started
+	close(release)
+	deadline := time.After(2 * time.Second)
+	for range 2 {
+		select {
+		case err := <-done:
+			require.ErrorContains(t, err, "syntaxflow include cycle")
+			require.Regexp(t, "a -> b -> a|b -> a -> b", err.Error())
+		case <-deadline:
+			t.Fatal("concurrent includes did not resolve their wait cycle")
+		}
+	}
+}
+
 // TestIncludeFlightWaiterHonorsItsContext asserts a waiter leaves while the
 // loader is still running: a slow include must not block the waiting rules.
 func TestIncludeFlightWaiterHonorsItsContext(t *testing.T) {
@@ -111,7 +163,7 @@ func TestIncludeFlightWaiterHonorsItsContext(t *testing.T) {
 	releaseLoader := make(chan struct{})
 	loaderDone := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
+		_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, func(context.Context) (Values, error) {
 			close(loaderStarted)
 			<-releaseLoader
 			return Values{}, nil
@@ -123,7 +175,7 @@ func TestIncludeFlightWaiterHonorsItsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := includeFlightValues(ctx, includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
+	_, err := includeFlightValues(ctx, includeFlightKey{cacheKey: key}, nil, func(context.Context) (Values, error) {
 		return nil, utils.Errorf("waiter must not compute")
 	})
 	if err == nil || !strings.Contains(err.Error(), "waiting canceled") {
@@ -159,7 +211,7 @@ func TestIncludeFlightRetriesAfterOwnerHitsWorkLimit(t *testing.T) {
 	started := make(chan struct{})
 	ownerResult := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(owner, includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
+		_, err := includeFlightValues(owner, includeFlightKey{cacheKey: key}, nil, func(context.Context) (Values, error) {
 			close(started)
 			<-owner.Done()
 			// A VM can return partial values on cancellation. Never publish them.
@@ -175,7 +227,7 @@ func TestIncludeFlightRetriesAfterOwnerHitsWorkLimit(t *testing.T) {
 	var retried atomic.Bool
 	waiterResult := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(waiting, includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
+		_, err := includeFlightValues(waiting, includeFlightKey{cacheKey: key}, nil, func(context.Context) (Values, error) {
 			retried.Store(true)
 			return Values{}, nil
 		})
@@ -408,7 +460,7 @@ func TestIncludeFlightLoaderPanicBecomesError(t *testing.T) {
 	GetSFIncludeCache().Purge()
 	t.Cleanup(func() { GetSFIncludeCache().Purge() })
 
-	_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, func() (Values, error) {
+	_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key}, nil, func(context.Context) (Values, error) {
 		panic("boom")
 	})
 	if err == nil || !strings.Contains(err.Error(), "panic") {
@@ -458,7 +510,7 @@ func TestIncludeFlightCoalescesTighterRemainingBudget(t *testing.T) {
 	var runs atomic.Int32
 	ownerErr := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key, remaining: 50000}, nil, func() (Values, error) {
+		_, err := includeFlightValues(context.Background(), includeFlightKey{cacheKey: key, remaining: 50000}, nil, func(context.Context) (Values, error) {
 			runs.Add(1)
 			close(started)
 			<-release
@@ -474,7 +526,7 @@ func TestIncludeFlightCoalescesTighterRemainingBudget(t *testing.T) {
 	waiterBudget := sfvm.NewScanWorkBudget(50000, 0, nil)
 	waiterErr := make(chan error, 1)
 	go func() {
-		_, err := includeFlightValues(waiting, includeFlightKey{cacheKey: key, remaining: 49800}, waiterBudget, func() (Values, error) {
+		_, err := includeFlightValues(waiting, includeFlightKey{cacheKey: key, remaining: 49800}, waiterBudget, func(context.Context) (Values, error) {
 			runs.Add(1)
 			return Values{}, nil
 		})

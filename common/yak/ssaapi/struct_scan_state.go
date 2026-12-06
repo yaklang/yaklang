@@ -40,20 +40,52 @@ type structScanState struct {
 	riskCB     func(*schema.SSARisk)
 	// onRisk is the scan's callbacks. When set, each finding is handed to them
 	// and this compile does not write the risk row.
-	onRisk     []func(*schema.SSARisk, ...func(*gorm.DB) error)
-	taskID     string
-	timeout    time.Duration
-	workLimit  int64
-	errs       []error
-	mu         sync.Mutex
-	results    []*SyntaxFlowResult
-	saveReady  bool
-	saveToDB   bool
-	saves      sync.WaitGroup
-	ranHashes  map[string]struct{}
-	ruleStats  map[string]*structRuleStat
-	skipped    bool
-	skipReason string
+	onRisk       []func(*schema.SSARisk, ...func(*gorm.DB) error)
+	taskID       string
+	timeout      time.Duration
+	workLimit    int64
+	includeLimit *int64
+	budgets      map[*schema.SyntaxFlowRule]*structRuleBudget
+	errs         []error
+	mu           sync.Mutex
+	results      []*SyntaxFlowResult
+	saveReady    bool
+	saveToDB     bool
+	saves        sync.WaitGroup
+	ranHashes    map[string]struct{}
+	ruleStats    map[string]*structRuleStat
+	skipped      bool
+	skipReason   string
+}
+
+// WithStructIncludeWorkLimit forwards the scan's independent include limit
+// through compile-only configuration.
+func WithStructIncludeWorkLimit(limit int64) ssaconfig.Option {
+	return ssaconfig.SetOption("ssa_compile/struct_include_work_limit", func(c *Config, value int64) {
+		c.ensureStructScan().includeLimit = &value
+	})(limit)
+}
+
+// Compile batches run struct queries serially. Each rule keeps its work
+// allowance, while cancellation targets whichever unit is executing it.
+type structRuleBudget struct {
+	work   *sfvm.RuleWorkBudget
+	cancel context.CancelCauseFunc
+}
+
+func (s *structScanState) budgetForRule(rule *schema.SyntaxFlowRule, includeLimit int64) *structRuleBudget {
+	if budget := s.budgets[rule]; budget != nil {
+		return budget
+	}
+	if s.budgets == nil {
+		s.budgets = make(map[*schema.SyntaxFlowRule]*structRuleBudget)
+	}
+	budget := &structRuleBudget{}
+	budget.work = sfvm.NewScanWorkBudget(s.workLimit, includeLimit, func() {
+		budget.cancel(sfvm.ErrRuleWorkLimitExceeded)
+	})
+	s.budgets[rule] = budget
+	return budget
 }
 
 // structRuleStat aggregates one struct-mode rule across compile units so
@@ -400,15 +432,21 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		target.residentIndex = nil
 		target.opcodeIndex = nil
 	}()
-	if !structScanUseDatabase(progAPI.Program) {
-		if index != nil && target.bound != nil && !index.hasResidentForBound(target.bound) {
-			return
-		}
+	noResident := false
+	if index != nil && !structScanUseDatabase(progAPI.Program) {
+		noResident = !index.hasResidentForBound(target.bound)
 		target.opcodeIndex = make(map[ssa.Opcode][]ssa.Instruction)
 		target.residentIndex = index
 	}
+	includeLimit := progAPI.config.GetScanIncludeWorkLimit()
+	if s.includeLimit != nil {
+		includeLimit = *s.includeLimit
+	}
 	for _, rule := range rules {
 		if rule == nil {
+			continue
+		}
+		if budget := s.budgets[rule]; budget != nil && budget.work.Exceeded() {
 			continue
 		}
 		frame, err := s.frameForRule(rule)
@@ -416,29 +454,23 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 			s.addErr(err)
 			continue
 		}
-		ruleCtx, cancel := context.WithCancel(compileCtx)
-		if s.timeout > 0 {
-			ruleCtx, cancel = context.WithTimeout(compileCtx, s.timeout)
+		if noResident && index.canSkipResidentRule(frame.Codes) {
+			continue
 		}
-		var budget *sfvm.RuleWorkBudget
-		if s.workLimit > 0 {
-			budget = sfvm.NewRuleWorkBudget(s.workLimit, cancel)
-		}
+		budget := s.budgetForRule(rule, includeLimit)
 		ruleStartedAt := time.Now()
 		start := ruleStartedAt.Unix()
-		res, err := QuerySyntaxflow(
+		res, err := budget.query(compileCtx, s.timeout,
 			QueryWithValue(target),
 			QueryWithResultProgram(progAPI),
 			QueryWithSSAConfig(progAPI.config.Config),
 			QueryWithStruct(unit),
+			QueryWithSFOption(sfvm.WithRuntimeOption(sfvm.ValueTraversalFilter(target.filterTraversal))),
 			QueryWithFrame(frame),
 			QueryWithMemory(),
 			QueryWithNoFinalize(),
 			QueryWithTaskID(s.taskID),
-			QueryWithContext(ruleCtx),
-			QueryWithWorkBudget(budget),
 		)
-		cancel()
 		finishedAt := time.Now()
 		end := finishedAt.Unix()
 		ruleDuration := finishedAt.Sub(ruleStartedAt)
@@ -458,7 +490,10 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 			found = append(found, res)
 		}
 		if err != nil {
-			riskCount := int64(res.RiskCount())
+			var riskCount int64
+			if res != nil {
+				riskCount = int64(res.RiskCount())
+			}
 			s.noteRule(rule, programName, start, end, riskCount, err)
 			log.Warnf("[struct_scan-rule] unit=%q program=%q rule=%q status=partial duration=%s duration_ms=%d risks=%d error=%q",
 				unit.Key, programName, rule.RuleName, ruleDuration, ruleDuration.Milliseconds(), riskCount, err.Error())
@@ -483,6 +518,59 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		progAPI.ResetInterRuleState()
 	}
 	s.keepResults(found)
+}
+
+func (b *structRuleBudget) query(ctx context.Context, timeout time.Duration, opts ...QueryOption) (*SyntaxFlowResult, error) {
+	if timeout > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, timeout)
+		defer stop()
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	b.cancel = cancel
+	defer func() {
+		b.cancel = nil
+		cancel(nil)
+	}()
+	return QuerySyntaxflow(append(opts, QueryWithContext(ctx), QueryWithWorkBudget(b.work))...)
+}
+
+// Only a positive opcode selection directly on the feed root can prove
+// emptiness. File filters, variable lookups, natives, and additional roots
+// require normal execution even when the unit has no local resident code.
+func (i *structResidentOpcodeIndex) canSkipResidentRule(codes []*sfvm.SFI) bool {
+	var ops []*sfvm.SFI
+	for _, code := range codes {
+		if code == nil {
+			return false
+		}
+		switch code.OpCode {
+		case sfvm.OpEnterStatement, sfvm.OpExitStatement, sfvm.OpAnchorScopeStart, sfvm.OpAnchorScopeEnd:
+		default:
+			ops = append(ops, code)
+		}
+	}
+	if len(ops) == 6 && ops[4].OpCode == sfvm.OpPop {
+		ops = append(ops[:4], ops[5])
+	}
+	if len(ops) != 5 || ops[0].OpCode != sfvm.OpCheckStackTop || ops[1].OpCode != sfvm.OpCompareOpcode ||
+		ops[2].OpCode != sfvm.OpCondition || ops[3].OpCode != sfvm.OpUpdateRef ||
+		ops[4].OpCode != sfvm.OpAlert || ops[3].UnaryStr != ops[4].UnaryStr || len(ops[1].Values) == 0 {
+		return false
+	}
+	for _, name := range ops[1].Values {
+		opcode, _ := sfvm.ParseSSAOpcodeFromSyntaxFlowName(name)
+		switch opcode {
+		case ssa.SSAOpcodeCall, ssa.SSAOpcodePhi, ssa.SSAOpcodeBinOp, ssa.SSAOpcodeUnOp,
+			ssa.SSAOpcodeReturn, ssa.SSAOpcodeIf, ssa.SSAOpcodeLoop, ssa.SSAOpcodeSwitch:
+			if len(i.extern[opcode]) != 0 || len(i.pathless[opcode]) != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // publish builds a result once and forwards its findings to the scan. Direct

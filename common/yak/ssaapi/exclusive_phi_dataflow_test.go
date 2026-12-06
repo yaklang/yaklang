@@ -148,3 +148,35 @@ safeDispatchSink(* #{until: "* & $source"}-> as $safeDispatch)
 		})
 	}
 }
+
+func TestJavaCallPhiKeepsBoxedReferenceBranches(t *testing.T) {
+	const code = `class Example {
+    static String boxed(Object left, Object right, String input) {
+        String result;
+        if (left == right) result = "fixed";
+        else result = input;
+        return result;
+    }
+    static String primitive(int left, long right, String input) {
+        String result;
+        if (left == right) result = "fixed";
+        else result = input;
+        return result;
+    }
+    void run() {
+        String input = source();
+        boxedSink(boxed(1, 1L, input));
+        primitiveSink(primitive(1, 1L, input));
+    }
+}`
+	prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.JAVA), ssaapi.WithMemory())
+	require.NoError(t, err)
+	result, err := prog.SyntaxFlowWithError(`
+source() as $source
+boxedSink(* #{until: "* & $source"}-> as $boxed)
+primitiveSink(* #{until: "* & $source"}-> as $primitive)
+`)
+	require.NoError(t, err)
+	require.Len(t, result.GetValues("boxed"), 1)
+	require.Empty(t, result.GetValues("primitive"))
+}

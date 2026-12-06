@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -101,35 +102,40 @@ func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
 	if !ok {
 		return nil
 	}
-	operand := func(id int64) *ssa.ConstInst {
+	operand := func(id int64, integralCompare bool) (*ssa.ConstInst, bool) {
 		value, ok := a.getResolvedValue(phi, id)
 		if !ok {
-			return nil
+			return nil, false
 		}
-		if param, ok := ssa.ToParameter(value); ok && !param.IsFreeValue {
+		param, isParam := ssa.ToParameter(value)
+		if isParam && !param.IsFreeValue {
+			if integralCompare && !javaPrimitiveIntegralParameter(param) {
+				return nil, false
+			}
 			index := param.FormalParameterIndex
 			if index < 0 || index >= len(call.Args) {
-				return nil
+				return nil, false
 			}
 			value, _ = a.getResolvedValue(call, call.Args[index])
 		}
 		constant, _ := ssa.ReachingConstant(value)
-		return constant
+		return constant, isParam
 	}
-	condition := operand(branch.Cond)
+	condition, _ := operand(branch.Cond, false)
 	if condition == nil {
 		raw, _ := a.getResolvedValue(phi, branch.Cond)
 		if negate, ok := ssa.ToUnOp(raw); ok && negate.Op == ssa.OpNot {
-			if value := operand(negate.X); value != nil && value.IsBoolean() {
+			if value, _ := operand(negate.X, false); value != nil && value.IsBoolean() {
 				condition = ssa.NewConst(!value.Boolean())
 			}
 		}
 		if compare, ok := ssa.ToBinOp(raw); ok && ssa.IsCompareOpcode(compare.Op) {
-			left, right := operand(compare.X), operand(compare.Y)
-			// Use primitive comparisons. Reference equality and numeric
-			// conversions require more type information than these IR operands carry.
+			left, leftParam := operand(compare.X, true)
+			right, rightParam := operand(compare.Y, true)
 			if left != nil && right != nil && left.IsNumber() && right.IsNumber() && !left.IsFloat() && !right.IsFloat() {
-				condition = ssa.CalcConstBinary(left, right, compare.Op)
+				if leftParam || rightParam || reflect.TypeOf(left.GetRawValue()) == reflect.TypeOf(right.GetRawValue()) {
+					condition = ssa.CalcConstBinary(left, right, compare.Op)
+				}
 			}
 		}
 	}
@@ -146,6 +152,25 @@ func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
 	}
 	selected, _ := a.getResolvedValue(phi, phi.Edge[index])
 	return selected
+}
+
+func javaPrimitiveIntegralParameter(param *ssa.Parameter) bool {
+	typ := param.GetType()
+	if typ == nil {
+		return false
+	}
+	// Java's frontend records the declared spelling as a full type name.
+	// A numeric SSA kind alone cannot distinguish primitives from wrappers.
+	names := typ.GetFullTypeNames()
+	if len(names) != 1 {
+		return false
+	}
+	switch names[0] {
+	case "byte", "short", "char", "int", "long":
+		return true
+	default:
+		return false
+	}
 }
 
 func (i *Value) visitedDefs(actx *AnalyzeContext, opt ...OperationOption) (result Values) {

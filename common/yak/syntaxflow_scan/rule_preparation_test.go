@@ -1,14 +1,18 @@
 package syntaxflow_scan
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -121,4 +125,201 @@ func TestProductSourcePreparationUsesActualExtensions(t *testing.T) {
 		project.rulePreparationState().selectStageRules(child)
 		require.ElementsMatch(t, tc.want, child.GetRuleFilter().GetIds())
 	}
+}
+
+func TestTaskLocalPreparationPrunesStageRulesAndKeepsLibraries(t *testing.T) {
+	projectConfig, err := ssaconfig.New(ssaconfig.ModeAll,
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal), ssaconfig.WithCodeSourceLocalFile(t.TempDir()),
+		ssaconfig.WithProjectLanguage(ssaconfig.JAVA))
+	require.NoError(t, err)
+	prog, err := ssaapi.Parse(`class Fixture { void run() { present("value"); } }`,
+		ssaapi.WithLanguage(ssaconfig.JAVA), ssaapi.WithMemory())
+	require.NoError(t, err)
+	inputs := []*ypb.SyntaxFlowRuleInput{
+		{RuleName: "xml", Content: `desc(mode: source, language: general)
+${*.xml}.pattern_regex(/marker/) as $hit
+alert $hit`},
+		{RuleName: "json", Content: `desc(mode: source, language: general)
+${*.json}.pattern_regex(/marker/) as $hit
+alert $hit`},
+		{RuleName: "other-language", Content: `desc(language: python)
+* as $hit
+alert $hit`},
+		{RuleName: "library", Content: `desc(lib: "fixture-library")
+* as $hit
+alert $hit`},
+		{RuleName: "keep", Content: `desc(language: java)
+* as $hit
+alert $hit`},
+	}
+	for _, symbol := range []string{"present", "absent"} {
+		inputs = append(inputs, &ypb.SyntaxFlowRuleInput{RuleName: symbol, Content: fmt.Sprintf(`desc(language: java)
+*?{opcode:undefined}?{have:/s/} as $source
+%s(* as $arg)
+$arg?{opcode:const} as $hit
+alert $hit`, symbol)})
+	}
+	mapper, err := os.ReadFile("../../syntaxflow/sfbuildin/buildin/java/cwe-89-sql-injection/java-mybatis-to-springframework-param.sf")
+	require.NoError(t, err)
+	inputs = append(inputs, &ypb.SyntaxFlowRuleInput{RuleName: "mapper", Content: string(mapper)})
+	rules, libraries, err := parseTaskLocalSyntaxFlowRules(inputs)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		mode   string
+		target *ScanTaskCallback
+		want   []string
+	}{
+		{SourceMode, &ScanTaskCallback{QueryTargets: []ssaapi.SyntaxFlowQueryInstance{
+			ssaapi.NewSourceQueryTarget(t.Name(), map[string]string{"config.xml": "<root>marker</root>"}),
+		}}, []string{"xml"}},
+		{SourceMode, &ScanTaskCallback{QueryTargets: []ssaapi.SyntaxFlowQueryInstance{
+			ssaapi.NewSourceQueryTarget(t.Name(), map[string]string{"app.java": "class Fixture {}"}),
+		}}, nil},
+		{SSAMode, &ScanTaskCallback{Programs: []*ssaapi.Program{prog}}, []string{"keep", "present"}},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			project := &Config{Config: projectConfig, ScanTaskCallback: tc.target}
+			preparation := project.rulePreparationState()
+			preparation.once.Do(func() { preparation.rules, preparation.libraries = rules, libraries })
+			child, err := NewConfig(ssaconfig.WithRuleFilterMode(tc.mode), ssaconfig.WithProjectLanguage(ssaconfig.JAVA))
+			require.NoError(t, err)
+			child.SyntaxFlowRule.TaskLocal = true
+			child.SetRuleFilter(&ypb.SyntaxFlowRuleFilter{RuleNames: []string{"xml", "json", "other-language", "keep", "present", "absent", "mapper"}})
+			child.rulePreparation = preparation
+			preparation.selectStageRules(child)
+			selected, inherited, err := child.preparedRuleInputs()
+			require.NoError(t, err)
+			var names []string
+			for _, rule := range selected {
+				names = append(names, rule.RuleName)
+			}
+			require.ElementsMatch(t, tc.want, names)
+			require.Same(t, libraries["fixture-library"], inherited["fixture-library"])
+			require.Len(t, preparation.rules, len(inputs))
+		})
+	}
+}
+
+func TestScanProjectSkipsKotlinOnlyWithoutApplicableRules(t *testing.T) {
+	db := consts.GetGormProfileDatabase()
+	newRule := func(name string, mode schema.SyntaxFlowRuleModeType, language ssaconfig.Language) uint64 {
+		rule := newStructRuleFilterTestRule(t.Name()+"-"+name, mode, "desc(title: fixture) * as $hit")
+		rule.Language = language
+		require.NoError(t, db.Create(rule).Error)
+		t.Cleanup(func() { db.Unscoped().Delete(rule) })
+		return uint64(rule.ID)
+	}
+	java := newRule("java", schema.SFR_MODE_STRUCT, ssaconfig.JAVA)
+	generalSource := newRule("general-source", schema.SFR_MODE_SOURCE, ssaconfig.General)
+	generalStruct := newRule("general-struct", schema.SFR_MODE_STRUCT, ssaconfig.General)
+	generalSSA := newRule("general-ssa", schema.SFR_MODE_SSA, ssaconfig.General)
+	original := CompileProject
+	t.Cleanup(func() { CompileProject = original })
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		mode string
+		ids  []uint64
+		want bool
+	}{
+		{"unmatched", StructMode, []uint64{java, generalSource}, false},
+		{"general struct", StructMode, []uint64{java, generalStruct}, true},
+		{"general ssa", SSAMode, []uint64{generalSSA}, true},
+		{"unselected ssa mode", StructMode, []uint64{generalSSA}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compiles := 0
+			stop := errors.New("compile was invoked")
+			CompileProject = func(_ context.Context, cfg *ssaconfig.Config, _ ...ssaconfig.Option) (*ssaapi.Program, error) {
+				require.Equal(t, ssaconfig.KOTLIN, cfg.GetLanguage())
+				compiles++
+				return nil, stop
+			}
+			_, err := ScanProject(context.Background(), WithMode(tc.mode),
+				ssaconfig.WithProjectLanguage(ssaconfig.KOTLIN),
+				ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal), ssaconfig.WithCodeSourceLocalFile(dir),
+				ssaconfig.WithRuleFilter(&ypb.SyntaxFlowRuleFilter{Ids: tc.ids}))
+			if tc.want {
+				require.ErrorIs(t, err, stop)
+				require.Equal(t, 1, compiles)
+			} else {
+				require.NoError(t, err)
+				require.Zero(t, compiles)
+			}
+		})
+	}
+}
+
+func TestProjectCompileRulePruningByInputSource(t *testing.T) {
+	db := consts.GetGormProfileDatabase()
+	const javaRule = `desc(mode: ssa, language: java, title: "java fixture")
+* as $hit
+alert $hit`
+	rule := newStructRuleFilterTestRule(t.Name(), schema.SFR_MODE_SSA, javaRule)
+	rule.Language = ssaconfig.JAVA
+	require.NoError(t, db.Create(rule).Error)
+	t.Cleanup(func() { db.Unscoped().Delete(rule) })
+	original := CompileProject
+	t.Cleanup(func() { CompileProject = original })
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name         string
+		allLanguages bool
+		custom       bool
+		want         []ssaconfig.Language
+	}{
+		{name: "builtin single language"},
+		{name: "custom single language", custom: true},
+		{name: "builtin all languages", allLanguages: true, want: []ssaconfig.Language{ssaconfig.JAVA}},
+		{name: "custom all languages", allLanguages: true, custom: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var compiled []ssaconfig.Language
+			CompileProject = func(_ context.Context, cfg *ssaconfig.Config, _ ...ssaconfig.Option) (*ssaapi.Program, error) {
+				compiled = append(compiled, cfg.GetLanguage())
+				return nil, ssaapi.ErrNoFoundCompiledFile
+			}
+			opts := []ssaconfig.Option{
+				WithMode(SSAMode), WithAllLanguages(tc.allLanguages),
+				ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal), ssaconfig.WithCodeSourceLocalFile(dir),
+			}
+			if !tc.allLanguages {
+				opts = append(opts, ssaconfig.WithProjectLanguage(ssaconfig.KOTLIN))
+			}
+			if tc.custom {
+				opts = append(opts, ssaconfig.WithRuleInputRaw(javaRule))
+			} else {
+				opts = append(opts, ssaconfig.WithRuleFilter(&ypb.SyntaxFlowRuleFilter{Ids: []uint64{uint64(rule.ID)}}))
+			}
+			want := tc.want
+			if tc.allLanguages && tc.custom {
+				for language := range ssaapi.LanguageBuilderCreater {
+					want = append(want, language)
+				}
+			}
+			_, err := ScanProject(context.Background(), opts...)
+			if len(want) == 0 {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "no language compiled successfully")
+			}
+			require.ElementsMatch(t, want, compiled)
+		})
+	}
+}
+
+func TestProjectCompileRuleReturnsDatabaseReloadError(t *testing.T) {
+	name := "missing-" + uuid.NewString()
+	original := CompileProject
+	t.Cleanup(func() { CompileProject = original })
+	CompileProject = func(_ context.Context, _ *ssaconfig.Config, _ ...ssaconfig.Option) (*ssaapi.Program, error) {
+		return &ssaapi.Program{Program: &ssa.Program{Name: name, DatabaseKind: ssa.ProgramCacheDBWrite}}, nil
+	}
+	result, err := ScanProject(context.Background(), WithMode(SSAMode),
+		ssaconfig.WithProjectLanguage(ssaconfig.JAVA),
+		ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal), ssaconfig.WithCodeSourceLocalFile(t.TempDir()),
+		ssaconfig.WithRuleInputRaw(`desc(mode: ssa, language: java) * as $hit`))
+	require.ErrorContains(t, err, fmt.Sprintf("reload program %q", name))
+	require.Equal(t, err.Error(), result.Error)
+	require.False(t, result.Succeeded)
 }

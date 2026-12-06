@@ -80,7 +80,7 @@ func TestStructScanReleasesPersistedBatchResults(t *testing.T) {
 	name := uuid.NewString()
 	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
 	var state *structScanState
-	callbacks := 0
+	var callbackSources []string
 	completedBatches := 0
 	progs, err := ParseProjectWithFS(vf, WithLanguage(ssaconfig.JAVA), WithProgramName(name),
 		ssaconfig.WithCompileIrCacheTTL(time.Millisecond), ssaconfig.WithCompileIrCacheMax(1),
@@ -98,9 +98,9 @@ alert $call`),
 					"instruction persistence must settle before a batch is declared complete")
 			}
 		}),
-		WithStructRuleCallback(func(*schema.SSARisk) {
-			callbacks++
-			if callbacks != 2 {
+		WithStructRuleCallback(func(risk *schema.SSARisk) {
+			callbackSources = append(callbackSources, risk.CodeSourceUrl)
+			if len(callbackSources) != 2 {
 				return
 			}
 			require.Len(t, state.results, 1, "previous batch must be saved before the next batch scans")
@@ -110,7 +110,7 @@ alert $call`),
 				"completed batch IR must remain resident until its struct scan finishes")
 		}))
 	require.NoError(t, err)
-	require.Equal(t, 2, callbacks)
+	require.ElementsMatch(t, []string{"/" + name + "/a/A.java", "/" + name + "/b/B.java"}, callbackSources)
 	require.Equal(t, 2, completedBatches)
 	require.Empty(t, progs[0].StructScanErrors())
 	require.Len(t, state.results, 2)

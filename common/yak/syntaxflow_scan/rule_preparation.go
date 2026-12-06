@@ -24,11 +24,12 @@ import (
 // Its nested stages share parsed rules and immutable bytecode; task-local
 // metadata/libraries never leak into another scan or into the profile DB.
 type rulePreparation struct {
-	project   *Config
-	once      sync.Once
-	rules     []*schema.SyntaxFlowRule
-	libraries map[string]*schema.SyntaxFlowRule
-	err       error
+	project    *Config
+	once       sync.Once
+	rules      []*schema.SyntaxFlowRule
+	libraries  map[string]*schema.SyntaxFlowRule
+	err        error
+	stageRules sync.Map // *Config -> []*schema.SyntaxFlowRule, task-local stage selections
 	// loader is owned by this preparation. Source, struct and SSA stages of
 	// one product scan borrow its address; they do not allocate another cache.
 	loader sfvm.RuleLoader
@@ -39,6 +40,10 @@ func (c *Config) rulePreparationState() *rulePreparation {
 		c.rulePreparation = &rulePreparation{project: c}
 	}
 	return c.rulePreparation
+}
+
+func (c *Config) hasExplicitRuleInputs() bool {
+	return c.IsTaskLocalRuleInput() || len(c.GetRuleInput()) > 0
 }
 
 func (c *Config) preparedRuleInputs() ([]*schema.SyntaxFlowRule, map[string]*schema.SyntaxFlowRule, error) {
@@ -67,6 +72,9 @@ func (c *Config) preparedRuleInputs() ([]*schema.SyntaxFlowRule, map[string]*sch
 			p.rules = append(p.rules, rule)
 		}
 	})
+	if rules, ok := p.stageRules.Load(c); ok {
+		return rules.([]*schema.SyntaxFlowRule), p.libraries, p.err
+	}
 	return p.rules, p.libraries, p.err
 }
 
@@ -81,12 +89,12 @@ func withRulePreparation(p *rulePreparation) ssaconfig.Option {
 
 // A product stage fixes its rule set before task indices and resume counts are
 // assigned. Only narrow single-target stages whose input is available
-// here. Explicit rule inputs and overlay scans retain their normal selection.
+// here. Inline rule inputs and overlay scans retain their normal selection.
 func (p *rulePreparation) selectStageRules(c *Config) {
 	project := p.project
 	modes := c.GetRuleFilterMode()
 	if project == nil || project == c || project.ScanTaskCallback == nil ||
-		c.IsTaskLocalRuleInput() || len(c.GetRuleInput()) != 0 || len(modes) != 1 || len(project.QueryTargets) > 1 {
+		(!c.IsTaskLocalRuleInput() && len(c.GetRuleInput()) != 0) || len(modes) != 1 || len(project.QueryTargets) > 1 {
 		return
 	}
 	var src *ssaapi.SourceQueryTarget
@@ -152,6 +160,23 @@ func (p *rulePreparation) selectStageRules(c *Config) {
 	default:
 		return
 	}
+	if c.IsTaskLocalRuleInput() {
+		rules, _, err := project.preparedRuleInputs()
+		if err != nil {
+			return
+		}
+		rules = filterTaskLocalSyntaxFlowRulesByNames(rules, c.SyntaxFlowRule)
+		selected := make([]*schema.SyntaxFlowRule, 0, len(rules))
+		for _, rule := range rules {
+			if string(schema.ValidRuleMode(rule.Mode)) == modes[0] &&
+				scanRuleMatchesLanguage(rule.Language, language, c.GetScanIgnoreLanguage()) &&
+				!compiledRuleAbsent(rule.OpCodes, absent) {
+				selected = append(selected, rule)
+			}
+		}
+		p.stageRules.Store(c, selected)
+		return
+	}
 	db := yakit.ApplySyntaxFlowRuleModeFilter(yakit.FilterSyntaxFlowRule(consts.GetGormProfileDatabase(), c.GetRuleFilter()), modes)
 	rows, err := db.Select("syntax_flow_rules.id, syntax_flow_rules.language, syntax_flow_rules.op_codes").Rows()
 	if err != nil {
@@ -167,15 +192,13 @@ func (p *rulePreparation) selectStageRules(c *Config) {
 			return
 		}
 		ruleLanguage := ssaconfig.Language(declared.String)
-		if !c.GetScanIgnoreLanguage() && language != "" && ruleLanguage != "" && ruleLanguage != ssaconfig.General && !ssaconfig.SameLanguage(ruleLanguage, language) {
+		if !scanRuleMatchesLanguage(ruleLanguage, language, c.GetScanIgnoreLanguage()) {
 			excluded = true
 			continue
 		}
-		if strings.HasPrefix(strings.TrimSpace(raw.String), "{") {
-			if parsed, ok := sfvm.ToOpCodes(raw.String); ok && absent(parsed.Opcode) {
-				excluded = true
-				continue
-			}
+		if compiledRuleAbsent(raw.String, absent) {
+			excluded = true
+			continue
 		}
 		ids = append(ids, id)
 	}
@@ -186,6 +209,19 @@ func (p *rulePreparation) selectStageRules(c *Config) {
 		}
 		c.SetRuleFilter(&ypb.SyntaxFlowRuleFilter{Ids: ids})
 	}
+}
+
+func scanRuleMatchesLanguage(rule, target ssaconfig.Language, ignore bool) bool {
+	return ignore || target == "" || rule == "" || rule == ssaconfig.General || ssaconfig.SameLanguage(rule, target)
+}
+
+func compiledRuleAbsent(raw string, absent func([]*sfvm.SFI) bool) bool {
+	if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		if parsed, ok := sfvm.ToOpCodes(raw); ok {
+			return absent(parsed.Opcode)
+		}
+	}
+	return false
 }
 
 func statementOps(codes []*sfvm.SFI) []*sfvm.SFI {
