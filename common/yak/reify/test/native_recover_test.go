@@ -195,3 +195,79 @@ func TestCrossArchStackLayouts(t *testing.T) {
 		})
 	}
 }
+
+// TestPHPStructRecovery checks a real PHP CLI when REIFY_PHP_BINARY points at
+// one. PHP is a large C program and its HashTable layout is a good no-debug
+// oracle: every accessed offset must match _zend_array.
+func TestPHPStructRecovery(t *testing.T) {
+	binary := os.Getenv("REIFY_PHP_BINARY")
+	if binary == "" {
+		t.Skip("set REIFY_PHP_BINARY to a PHP CLI binary")
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("php_array_merge"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Program == nil {
+		t.Fatal("lift produced no SSA program")
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]int64{0: 8, 8: 4, 16: 8, 24: 4, 28: 4, 36: 4, 40: 8}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) != len(want) {
+			continue
+		}
+		matched := true
+		for _, field := range candidate.Fields {
+			if want[field.Offset] != field.Size {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return
+		}
+	}
+	t.Fatalf("no _zend_array layout in %+v", recovered.Structs)
+}
+
+// TestMuxtermThemeRecovery checks a real Rust muxterm release binary when
+// REIFY_MUXTERM_BINARY points at one. ClientTheme is 88 bytes with sixteen
+// three-byte RGB values; recovery sees the accessed 81-byte prefix.
+func TestMuxtermThemeRecovery(t *testing.T) {
+	binary := os.Getenv("REIFY_MUXTERM_BINARY")
+	if binary == "" {
+		t.Skip("set REIFY_MUXTERM_BINARY to a muxterm binary")
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("<muxterm::frontend::gpui::theme::Theme>::from_palette"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Program == nil {
+		t.Fatal("lift produced no SSA program")
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if candidate.Size != 81 || len(candidate.Fields) < 30 {
+			continue
+		}
+		if candidate.Fields[0].Offset == 24 {
+			return
+		}
+	}
+	t.Fatalf("no ClientTheme layout in %+v", recovered.Structs)
+}
