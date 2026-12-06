@@ -78,20 +78,26 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, opcodes ...Op
 	var insts []Instruction
 	switch prog.DatabaseKind {
 	case ProgramCacheMemory:
-		for _, inst := range prog.Cache.residentInstructions() {
-			if slices.Contains(opcodes, inst.GetOpcode()) {
-				insts = append(insts, inst)
+		store := prog.Cache.instructions
+		store.opcodeMu.Lock()
+		defer store.opcodeMu.Unlock()
+		if store.opcodeIndex == nil {
+			store.opcodeIndex = IndexResidentInstructionsByOpcode(prog, nil)
+		}
+		for i, op := range opcodes {
+			if !slices.Contains(opcodes[:i], op) {
+				insts = append(insts, store.opcodeIndex[op]...)
 			}
 		}
 	case ProgramCacheDBRead, ProgramCacheDBWrite:
-		ch := ssadb.SearchIrCodeByOpcodes(ssadb.GetDBInProgram(prog.Name), ctx,
+		ch := ssadb.SearchIrCodeByOpcodes(prog.Cache.db.New(), ctx,
 			prog.Name,
 			lo.Map(opcodes, func(opcode Opcode, index int) int {
 				return int(opcode)
 			})...,
 		)
 		for ir := range ch {
-			inst, err := NewLazyInstructionFromIrCode(ir, prog)
+			inst, err := instructionFromReadRow(ir, prog)
 			if err != nil {
 				log.Errorf("NewLazyInstructionFromIrCode failed: %v", err)
 				continue
@@ -229,16 +235,10 @@ func matchInstructionsByVariableWithFileFilter(
 			return
 		}
 
-		// Exact name and member lookup is a map read. Scanning every key
-		// repeats the whole index for each syntaxflow variable filter.
-		// Constant-type matches still compare instruction text.
-		if compareMode == ssadb.ExactCompare && matchMode&^ssadb.ConstType != 0 {
-			insts := prog.Cache.findByVariableName(matchMode&^ssadb.ConstType, name)
+		if compareMode == ssadb.ExactCompare {
+			insts := prog.Cache.findByVariableName(matchMode, name)
 			addRes(filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)...)
-			if matchMode&ssadb.ConstType == 0 {
-				return
-			}
-			matchMode = ssadb.ConstType
+			return
 		}
 
 		insts := prog.Cache.findByVariableEx(matchMode, check)
@@ -255,16 +255,17 @@ func matchInstructionsByVariableWithFileFilter(
 		// amplify save -> reload -> rewrite cost. Prefer the live in-memory indexes.
 		loadFromMemory()
 	case ProgramCacheDBRead:
+		ctx = ssadb.WithDeferredSearchOffsets(ctx)
 		var ch <-chan *ssadb.IrCode
 		if len(includeFiles) > 0 {
-			ch = ssadb.SearchVariableWithIncludeFiles(ssadb.GetDBInProgram(prog.Name), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles)
+			ch = ssadb.SearchVariableWithIncludeFiles(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles)
 		} else {
-			ch = ssadb.SearchVariableWithExcludeFiles(ssadb.GetDBInProgram(prog.Name), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, excludeFiles)
+			ch = ssadb.SearchVariableWithExcludeFiles(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, excludeFiles)
 		}
 		for ir := range ch {
 			var inst Instruction
 			var err error
-			inst, err = NewLazyInstructionFromIrCode(ir, prog)
+			inst, err = instructionFromReadRow(ir, prog)
 			if err != nil {
 				log.Errorf("NewLazyInstructionFromIrCode failed: %v", err)
 				continue

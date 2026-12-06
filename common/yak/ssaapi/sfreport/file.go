@@ -32,14 +32,12 @@ func (f *File) SaveToDB(db *gorm.DB, programName string) error {
 	}
 	// 若 content 为空且已有完整内容，避免覆盖导致审计缺失
 	if f != nil && f.Content == "" && f.IrSourceHash != "" {
-		var existing ssadb.IrSource
-		err := db.Where("source_code_hash = ?", f.IrSourceHash).First(&existing).Error
-		if err == nil {
-			if existing.QuotedCode != "" && existing.QuotedCode != "\"\"" {
-				return nil
-			}
-		} else if !gorm.IsRecordNotFoundError(err) {
+		exists, err := ssadb.HasSourceContent(db, programName, f.IrSourceHash)
+		if err != nil {
 			return utils.Wrapf(err, "Save File to DB failed")
+		}
+		if exists {
+			return nil
 		}
 	}
 	editor, err := file2Editor(f, programName)

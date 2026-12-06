@@ -263,7 +263,7 @@ func lookupExtraFileSource(progName, filePath string) (*IrSource, error) {
 	if hash == "" {
 		return nil, utils.Errorf("extra file not found: %v", filePath)
 	}
-	db := GetDB()
+	db := programIRDB(GetDB(), progName)
 	var source IrSource
 	if err := db.Where("program_name = ? AND source_code_hash = ?", progName, hash).First(&source).Error; err != nil {
 		return nil, err

@@ -43,7 +43,7 @@ func main() {
 func countDB(t *testing.T, programName, table string) int64 {
 	t.Helper()
 	var count int64
-	err := ssadb.GetDB().Table(table).Where("program_name = ?", programName).Count(&count).Error
+	err := ssadb.GetDBInProgram(programName).Table(table).Count(&count).Error
 	require.NoError(t, err, "count %s failed", table)
 	return count
 }
@@ -59,7 +59,7 @@ func TestConcurrencyMatrix_InstructionIDUnique(t *testing.T) {
 			require.Greater(t, total, int64(0), "concurrency=%d: should have instructions", conc)
 
 			var dupCount int64
-			err := ssadb.GetDB().Raw(
+			err := ssadb.GetDBInProgram(progName).New().Raw(
 				"SELECT COUNT(*) FROM (SELECT code_id, COUNT(*) as c FROM ir_codes WHERE program_name = ? GROUP BY code_id HAVING c > 1) as dups",
 				progName,
 			).Row().Scan(&dupCount)
@@ -174,7 +174,7 @@ func main() {
 	require.Greater(t, total, int64(0))
 
 	var dupCount int64
-	err = ssadb.GetDB().Raw(
+	err = ssadb.GetDBInProgram(progName).New().Raw(
 		"SELECT COUNT(*) FROM (SELECT code_id, COUNT(*) as c FROM ir_codes WHERE program_name = ? GROUP BY code_id HAVING c > 1) as dups",
 		progName,
 	).Row().Scan(&dupCount)

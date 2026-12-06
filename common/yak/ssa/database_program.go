@@ -17,17 +17,30 @@ func GetLibrary(program, version string) (*Program, error) {
 	}
 }
 func GetProgram(program string, kind ssadb.ProgramKind) (*Program, error) {
-	// rebuild in database
-	if p, err := ssadb.GetProgram(program, kind); err == nil {
-		return NewProgramFromDB(p), nil
-	} else {
+	row, err := ssadb.GetProgram(program, kind)
+	if err != nil {
 		return nil, utils.Errorf("program %s have err: %v", program, err)
+	}
+	for {
+		prog := NewProgramFromDB(row)
+		db := prog.Cache.DB()
+		if db == nil || db.Error == nil {
+			return prog, nil
+		}
+		_ = prog.Close()
+		// The catalog read may have raced retirement. Retry only when the
+		// catalog now points at another generation.
+		next, err := ssadb.GetProgram(program, kind)
+		if err != nil || next.IrDBPath == row.IrDBPath {
+			return nil, db.Error
+		}
+		row = next
 	}
 }
 
 func NewProgramFromDB(p *ssadb.IrProgram) *Program {
 	cfg, _ := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(p.ProgramName))
-	prog := NewProgram(cfg, ProgramCacheDBRead, p.ProgramKind, nil, "", 0)
+	prog := newProgram(cfg, ProgramCacheDBRead, p.ProgramKind, nil, "", 0, p)
 	prog.irProgram = p
 	prog.Language = ssaconfig.Language(p.Language)
 	prog.FileList = p.FileList
@@ -66,6 +79,14 @@ func (prog *Program) UpdateToDatabaseWithWG(wg *sync.WaitGroup) {
 	// the same write lock, which stalls finalization and leaves the database in a
 	// partially persisted state.
 	ir := prog.irProgram
+	var build *ssadb.ProgramShard
+	if prog.compileConfig != nil && prog.ProgramKind == Application {
+		build = ssadb.ProgramShardFromContext(prog.compileConfig.GetContext(), prog.Name)
+	}
+	if build != nil && ir == nil {
+		ir = &ssadb.IrProgram{}
+		prog.irProgram = ir
+	}
 	if ir == nil {
 		existingIr, err := ssadb.GetProgram(prog.Name, prog.ProgramKind)
 		if err == nil && existingIr != nil {
@@ -104,6 +125,9 @@ func (prog *Program) UpdateToDatabaseWithWG(wg *sync.WaitGroup) {
 	// FileHashMap 不为 nil 表示启用了增量编译（即使为空 map，也表示这是增量编译流程的一部分）
 	if prog.BaseProgramName != "" || prog.FileHashMap != nil {
 		ir.IsOverlay = true
+	}
+	if build != nil && ir.ID == 0 {
+		return
 	}
 	if err := ssadb.UpdateProgramWithError(ir); err != nil {
 		log.Errorf("program metadata update failed: id=%d name=%s kind=%s err=%v", ir.ID, ir.ProgramName, ir.ProgramKind, err)

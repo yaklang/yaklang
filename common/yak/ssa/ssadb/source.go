@@ -4,6 +4,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils"
@@ -14,7 +15,14 @@ import (
 // irSourceCache is a bounded LRU cache for source editors.
 // Capacity 2000 entries (~214MB for RuneOffsetMap) prevents all 11K+
 // source editors from being resident simultaneously on large projects.
-var irSourceCache = utils.NewLRUCache[*memedit.MemEditor](2000)
+type editorCacheKey struct {
+	catalog gorm.SQLCommon
+	epoch   uint64
+	hash    string
+}
+
+var sourceDirectoryEpoch atomic.Uint64
+var irSourceCache = utils.NewLRUCacheWithKey[editorCacheKey, *memedit.MemEditor](2000)
 
 type IrSource struct {
 	ProgramName    string `json:"program_name" gorm:"index"`
@@ -35,7 +43,7 @@ func (*IrSource) TableName() string {
 }
 
 func GetIrSourceByPath(path string) ([]*IrSource, error) {
-	db := GetDB()
+	db := programIRDB(GetDB(), progNameFromPath(path))
 	var sources []*IrSource
 	if !strings.HasSuffix(path, "/") {
 		path = path + "/"
@@ -48,17 +56,24 @@ func GetIrSourceByPath(path string) ([]*IrSource, error) {
 }
 
 func GetIrSourceByPathAndName(path, name string) (*IrSource, error) {
-	db := GetDB()
+	db := programIRDB(GetDB(), progNameFromPath(path))
 	var source IrSource
 	if !strings.HasSuffix(path, "/") {
 		path = path + "/"
 	}
-	err := db.Where("folder_path = ? and file_name = ?", path, name).First(&source).Error
+	err := db.Where("folder_path = ? AND file_name = ?", path, name).First(&source).Error
 	if err == nil {
 		return &source, nil
 	}
+	if gorm.IsRecordNotFoundError(err) {
+		shard, findErr := shardForSource(GetDB(), "", path+name)
+		if findErr == nil {
+			if err = shard.Where("folder_path = ? AND file_name = ?", path, name).First(&source).Error; err == nil {
+				return &source, nil
+			}
+		}
+	}
 	return nil, utils.Wrapf(err, "query source via path: %v failed", path)
-
 }
 
 // IrSourceTreeEntry is a directory listing row without QuotedCode.
@@ -75,7 +90,7 @@ func GetIrSourceTreeByProgram(programName string) ([]IrSourceTreeEntry, error) {
 	if programName == "" {
 		return nil, utils.Error("empty program name")
 	}
-	db := GetDB()
+	db := programIRDB(GetDB(), programName)
 	var entries []IrSourceTreeEntry
 	err := db.Model(&IrSource{}).
 		Select("folder_path, file_name, CASE WHEN quoted_code IS NULL OR quoted_code = '' THEN 1 ELSE 0 END AS is_dir").
@@ -122,32 +137,89 @@ func irSource2Editor(source *IrSource) *memedit.MemEditor {
 }
 
 func GetEditorByHash(hash string) (*memedit.MemEditor, error) {
-	db := GetDB()
-	result, ok := irSourceCache.Get(hash)
+	return GetEditorByHashInDB(GetDB(), hash)
+}
+
+// GetEditorByHashInDB can read source from a shard before it is published in the catalog.
+func GetEditorByHashInDB(db *gorm.DB, hash string) (*memedit.MemEditor, error) {
+	if hash == "" {
+		return nil, utils.Error("source code hash is empty")
+	}
+	if db == nil {
+		return nil, utils.Error("source database is unavailable")
+	}
+	key := editorCacheKey{db.CommonDB(), sourceDirectoryEpoch.Load(), hash}
+	result, ok := irSourceCache.Get(key)
 	if ok {
 		return result, nil
 	}
 
-	if hash == "" {
-		return nil, utils.Error("source code hash is empty")
+	source, err := findSourceByHash(db, "", hash)
+	if err != nil {
+		return nil, err
 	}
-
-	var source IrSource
-	if err := db.Where("source_code_hash = ?", hash).First(&source).Error; err != nil {
-		var count int64
-		db.Model(&IrSource{}).Count(&count)
-		log.Debugf("GetEditorByHash: source not found for hash=%s, total_ir_source_count=%d, error=%v (this is expected for external/undefined values)", hash, count, err)
-		return nil, utils.Wrapf(err, "query source via hash: %v failed", hash)
-	}
-
 	log.Debugf("GetEditorByHash: loaded from database, hash=%s, program=%s, path=%s", hash, source.ProgramName, source.FolderPath+source.FileName)
-	editor := irSource2Editor(&source)
-	irSourceCache.Set(hash, editor)
+	editor := irSource2Editor(source)
+	if source.hasContent() {
+		irSourceCache.Set(key, editor)
+	}
 	return editor, nil
 }
 
+// HasSourceContent reports whether a content-bearing source already exists in
+// the supplied catalog or one of its shards. The catalog can be a transaction.
+func HasSourceContent(db *gorm.DB, program, hash string) (bool, error) {
+	source, err := findSourceByHash(db, program, hash)
+	if gorm.IsRecordNotFoundError(err) {
+		return false, nil
+	}
+	return err == nil && source.hasContent(), err
+}
+
+func (s *IrSource) hasContent() bool { return s.QuotedCode != "" && s.QuotedCode != `""` }
+
+func findSourceByHash(db *gorm.DB, program, hash string) (*IrSource, error) {
+	lookup := func(db *gorm.DB) (*IrSource, error) {
+		var source IrSource
+		err := db.Where("source_code_hash = ?", hash).First(&source).Error
+		return &source, err
+	}
+	source, catalogErr := lookup(db)
+	if _, scoped := db.Get(shardGenerationKey); scoped || catalogErr == nil && source.hasContent() {
+		return source, catalogErr
+	}
+	if catalogErr != nil && !gorm.IsRecordNotFoundError(catalogErr) {
+		return nil, catalogErr
+	}
+
+	if program == "" {
+		program = source.ProgramName
+	}
+	if program != "" {
+		ref, err := programShardReference(db, program)
+		if err != nil {
+			return nil, err
+		}
+		if ref != "" {
+			shardSource, err := lookup(shardForRow(db, ref, program))
+			if !gorm.IsRecordNotFoundError(err) {
+				return shardSource, err
+			}
+		}
+	}
+
+	shard, err := shardForSource(db, hash, "")
+	if gorm.IsRecordNotFoundError(err) {
+		return source, catalogErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return lookup(shard)
+}
+
 func GetEditorCountByProgramName(programName string) (int, error) {
-	db := GetDB()
+	db := programIRDB(GetDB(), programName)
 	var count int
 	if err := db.Model(&IrSource{}).Where("program_name = ?", programName).Count(&count).Error; err != nil {
 		return 0, utils.Wrapf(err, "query source via program name: %v failed", programName)
@@ -156,7 +228,7 @@ func GetEditorCountByProgramName(programName string) (int, error) {
 }
 
 func GetEditorByProgramName(programName string) ([]*memedit.MemEditor, error) {
-	db := GetDB()
+	db := programIRDB(GetDB(), programName)
 	var sources []*IrSource
 	if err := db.Where("program_name = ?", programName).Find(&sources).Error; err != nil {
 		return nil, utils.Wrapf(err, "query source via program name: %v failed", programName)
@@ -195,6 +267,9 @@ func MarshalFolder(folderPaths []string) *IrSource {
 		folderPath = folderPath + "/"
 	}
 	programName := folderPaths[0]
+	if programName == "/" && len(folderPaths) == 2 {
+		programName = folderName
+	}
 	irSource := &IrSource{
 		ProgramName:    programName,
 		SourceCodeHash: codec.Md5(folderPaths),

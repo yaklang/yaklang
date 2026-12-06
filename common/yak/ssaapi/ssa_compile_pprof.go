@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // Environment knobs for opt-in SSA compile GC overrides. Large-project parsing
@@ -25,9 +26,82 @@ const (
 const (
 	defaultSSACompileGOGC     = 1000
 	defaultSSACompileMemLimit = 680 * 1024 * 1024
+	smallTypeScriptHeapBudget = 704 << 20
 )
 
 var ssaCompileGCMu sync.Mutex
+
+var compileUnitMemoryLimits struct {
+	sync.Mutex
+	baseline int64
+	active   map[int64]int
+}
+
+// constrainCompileUnits scopes the soft Go heap budget to the compile. A
+// caller's explicit memory limit takes precedence over the defaults.
+func (c *Config) constrainCompileUnits(batches []compileUnitExecutionBatch) func() {
+	if c.GetCompileMemory() || compileMemoryLimitBlockedByEnv() ||
+		(c.SSACompile != nil && c.SSACompile.MemoryLimit > 0) {
+		return nil
+	}
+	var budget int64
+	if size := c.GetCompileProjectBytes(); size > 0 && size <= 2<<20 {
+		switch c.GetLanguage() {
+		case ssaconfig.C:
+			budget = 324 << 20
+		case ssaconfig.CSHARP:
+			budget = 240 << 20
+		case ssaconfig.TS:
+			budget = smallTypeScriptHeapBudget
+		}
+	}
+	for _, batch := range batches {
+		if batch.files > defaultCompileUnitBatchMaxFiles {
+			budget = 3328 << 20
+			break
+		}
+	}
+	if budget == 0 {
+		return nil
+	}
+	compileUnitMemoryLimits.Lock()
+	if len(compileUnitMemoryLimits.active) == 0 {
+		compileUnitMemoryLimits.baseline = debug.SetMemoryLimit(-1)
+		compileUnitMemoryLimits.active = make(map[int64]int)
+	}
+	compileUnitMemoryLimits.active[budget]++
+	updateCompileUnitMemoryLimit()
+	compileUnitMemoryLimits.Unlock()
+	return func() {
+		compileUnitMemoryLimits.Lock()
+		defer compileUnitMemoryLimits.Unlock()
+		compileUnitMemoryLimits.active[budget]--
+		if compileUnitMemoryLimits.active[budget] == 0 {
+			delete(compileUnitMemoryLimits.active, budget)
+		}
+		updateCompileUnitMemoryLimit()
+	}
+}
+
+func updateCompileUnitMemoryLimit() {
+	var largest int64
+	for budget := range compileUnitMemoryLimits.active {
+		if budget > largest {
+			largest = budget
+		}
+	}
+	limit := compileUnitMemoryLimits.baseline
+	if largest > 0 && largest < limit {
+		limit = largest
+	}
+	if localSQLiteCompileHeap.users == 1 && len(compileUnitMemoryLimits.active) == 2 &&
+		compileUnitMemoryLimits.active[smallTypeScriptHeapBudget] == 1 {
+		// The outer SQLite budget is a fallback. A small TypeScript compile
+		// needs room for SQLite's page caches even at the peak of IR encoding.
+		limit = min(limit, smallTypeScriptHeapBudget)
+	}
+	debug.SetMemoryLimit(limit)
+}
 
 // Automatic large-project tuning must not replace an explicit environment or
 // adaptive compile policy. In particular adaptive GC installs its limit before

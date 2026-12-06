@@ -1,8 +1,10 @@
 package ssa
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,7 +52,11 @@ func releaseIrCode(ic *ssadb.IrCode) {
 // active at a time, and a local interface layer would just mirror the same
 // mode-specific operations without simplifying the control flow.
 type instructionStore struct {
-	mode ProgramCacheKind
+	// Built on the first opcode query. Memory-mode writes invalidate the snapshot.
+	opcodeMu    sync.Mutex
+	opcodeIndex map[Opcode][]Instruction
+	readRowsMu  sync.Mutex
+	mode        ProgramCacheKind
 
 	program *Program
 	db      *gorm.DB
@@ -150,6 +156,12 @@ func newInstructionStore(
 		store.resident = utils.NewSafeMapWithKey[int64, Instruction]()
 	case ProgramCacheDBRead:
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
+		if db != nil && db.Dialect().GetName() == "sqlite3" && cacheTTL == time.Second && cacheMax == 5000 {
+			// Concurrent rules revisit the same graph over several seconds.
+			// Keep decoded nodes long enough to share that work while still
+			// bounding the working set independently of database size.
+			cacheTTL, cacheMax = 30*time.Second, 65536
+		}
 		compileUnitSplit := store.compileUnitSplit
 		store.reader = dbcache.NewResidencyCacheWithKey[int64, Instruction](
 			cacheTTL,
@@ -169,6 +181,9 @@ func newInstructionStore(
 				store.saveSize,
 				store.marshalResidentRecord,
 				store.saveInstructionPersistRecords,
+				// Batch adjacent identities together so SQLite can write
+				// each code-id index leaf once as the flush advances.
+				cmp.Compare[int64],
 			)
 			store.resident = store.residentCache.Map()
 			store.residentReloads = utils.NewCacheExWithKey[int64, Instruction](
@@ -182,6 +197,9 @@ func newInstructionStore(
 
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
 		instructionSaveSize, persistLimit := resolveInstructionPersistenceTuning(cfg, saveSize)
+		if db != nil && db.Dialect().GetName() == "sqlite3" && cfg.GetCompileProjectBytes() > 0 {
+			instructionSaveSize = max(instructionSaveSize, largeProjectInstructionSave)
+		}
 		store.saveSize = min(instructionSaveSize, maxInstructionFlushRows)
 		store.residentReloads = utils.NewCacheExWithKey[int64, Instruction](
 			utils.WithCacheCapacity(largeProjectCacheMax), utils.WithCacheTTL(time.Minute))
@@ -233,6 +251,13 @@ func (s *instructionStore) Set(inst Instruction) {
 		inst.SetId(id)
 	} else {
 		setAtomicMaxIfGreater(s.nextID, id)
+	}
+	if s.mode == ProgramCacheMemory {
+		s.opcodeMu.Lock()
+		s.resident.Set(id, inst)
+		s.opcodeIndex = nil
+		s.opcodeMu.Unlock()
+		return
 	}
 	if s.residentCache != nil {
 		bindInstructionPersistence(inst)
@@ -346,6 +371,11 @@ func (s *instructionStore) Delete(id int64) {
 	if s == nil || id <= 0 {
 		return
 	}
+	if s.mode == ProgramCacheMemory {
+		s.opcodeMu.Lock()
+		defer s.opcodeMu.Unlock()
+		s.opcodeIndex = nil
+	}
 	switch {
 	case s.writer != nil:
 		s.writer.Delete(id)
@@ -400,7 +430,8 @@ func (s *instructionStore) Track(ids []int64) {
 }
 
 func (s *instructionStore) TrackFunctionFinish(function *Function) {
-	if s == nil || s.mode != ProgramCacheDBWrite || (s.writer == nil && s.residentCache == nil) {
+	if s == nil || s.mode != ProgramCacheDBWrite ||
+		(s.residentCache == nil && (s.writer == nil || s.writer.IsSaveDisabled())) {
 		return
 	}
 	ids := collectFinishedFunctionInstructionIDs(function)
@@ -507,35 +538,32 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	for _, id := range persistedResident {
 		s.writer.DeleteIfSettled(id)
 	}
-	// Reserve every selected ID before enqueueing it. Unlike MarkDirty's
-	// persistLimit path, MarkDirtyAsync must not reject the overflow and
-	// silently leave ordinary instructions resident until final Close.
-	for _, id := range ids {
-		s.reserveID(id)
+	// Consecutive IDs usually belong to the same file and refer to one
+	// another. Keep them in the same SQLite transactions and let the
+	// database insert into its identity index in key order.
+	slices.Sort(ids)
+	// Keep admission bounded for a large package. MarkDirtyAsync guarantees
+	// each admitted key is queued even if it exceeds the TTL spill limit.
+	// Earlier waves settle before we admit more, so the saver can release
+	// those instructions without competing with millions of queued requests.
+	const maxSpillQueue = 4 * maxInstructionFlushRows
+	for len(ids) != 0 {
+		n := min(len(ids), maxSpillQueue)
+		wave := ids[:n]
+		ids = ids[n:]
+		for _, id := range wave {
+			s.reserveID(id)
+		}
+		s.writer.MarkDirtyAsync(wave, utils.EvictionReasonCapacityReached)
+		if len(ids) == 0 {
+			s.writer.AsyncDrainKeysAndShrink(wave, onComplete)
+			return
+		}
+		if err := s.writer.Barrier(); err != nil {
+			log.Errorf("flush instruction spill wave: %v", err)
+			return
+		}
 	}
-	// Use MarkDirtyAsync (async, no backpressure) instead of FlushKeys (sync).
-	// MarkDirtyAsync enqueues keys for background persistence and returns
-	// immediately — the compile thread is never blocked by serialization or
-	// DB writes. The saver goroutine drains the pipeline and evicts each
-	// saved entry via FinishPersist -> delete(c.data, key), so memory is
-	// released asynchronously while compilation continues.
-	//
-	// FlushKeys was synchronous (Wait for all saves to complete), blocking
-	// compilation during DB writes. MarkDirty (with backpressure) also
-	// blocked when PendingCount exceeded persistLimit. MarkDirtyAsync has
-	// no such blocking — SaveToDatabase's Barrier drains the pipeline.
-	s.writer.MarkDirtyAsync(ids, utils.EvictionReasonCapacityReached)
-	// Asynchronously drain the persist pipeline (wait for saves to finish,
-	// evict saved entries via FinishPersist -> delete) and shrink the map.
-	// This runs in the background so compilation is never blocked, but memory
-	// is actually reclaimed shortly after the flush returns. Without this,
-	// entries stay resident (resident_after == resident_before) and memory
-	// only drops at SaveToDatabase — the Hadoop 21GB peak.
-	// Batch-scoped async drain: wait only for THIS flush's keys to settle so
-	// the callback reports a truthful resident_after and the map shrinks as
-	// soon as this unit's instructions are evicted, even when later units have
-	// already enqueued more work.
-	s.writer.AsyncDrainKeysAndShrink(ids, onComplete)
 }
 
 func (s *instructionStore) GetAllResident() map[int64]Instruction {
@@ -764,6 +792,7 @@ func (s *instructionStore) flushAllUnpersisted() {
 	if len(ids) == 0 {
 		return
 	}
+	slices.Sort(ids)
 	for _, id := range ids {
 		s.reserveID(id)
 	}
@@ -903,14 +932,23 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 	if s == nil || s.mode != ProgramCacheDBRead || s.program == nil || s.reader == nil || len(ids) == 0 {
 		return
 	}
-	ssadb.PreloadIrCodesByIdsFast(ssadb.GetDB(), s.program.Name, ids)
-	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
-	_ = ssadb.PreloadOffsetsByValueIDs(ssadb.GetDB(), applicationProgramName(s.program), ids)
-	cache := ssadb.GetIrCodeCache(s.program.Name)
+	var missing []int64
 	for _, id := range ids {
-		if id <= 0 {
-			continue
+		if id > 0 {
+			if _, ok := s.reader.GetResident(id); !ok {
+				missing = append(missing, id)
+			}
 		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	db := s.db
+	ssadb.PreloadIrCodesByIdsFast(db, s.program.Name, missing)
+	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
+	_ = ssadb.PreloadOffsetsByValueIDsForRead(db, applicationProgramName(s.program), missing)
+	cache := ssadb.GetIrCodeCacheForDB(db, s.program.Name)
+	for _, id := range missing {
 		if _, ok := s.reader.GetResident(id); ok {
 			continue
 		}
@@ -920,6 +958,42 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 			}
 		}
 	}
+}
+
+func (s *instructionStore) preloadReadRows(ids []int64) {
+	if s == nil || s.reader == nil || len(ids) < 8 {
+		return
+	}
+	var missing []int64
+	for _, id := range ids {
+		if id > 0 {
+			if _, resident := s.reader.PeekResident(id); !resident {
+				missing = append(missing, id)
+			}
+		}
+	}
+	if len(missing) >= 2 {
+		ssadb.PreloadIrCodesByIdsFast(s.db, s.program.Name, missing)
+	}
+}
+
+func (s *instructionStore) readRow(ir *ssadb.IrCode, prog *Program) (Instruction, error) {
+	if s.reader == nil {
+		return NewLazyInstructionFromIrCode(ir, prog)
+	}
+	if inst, ok := s.reader.GetResident(ir.CodeID); ok {
+		return inst, nil
+	}
+	s.readRowsMu.Lock()
+	defer s.readRowsMu.Unlock()
+	if inst, ok := s.reader.GetResident(ir.CodeID); ok {
+		return inst, nil
+	}
+	inst, err := NewLazyInstructionFromIrCode(ir, prog)
+	if err == nil {
+		s.reader.Set(ir.CodeID, inst)
+	}
+	return inst, err
 }
 
 func (s *instructionStore) loadInstruction(id int64) (Instruction, error) {
@@ -1097,6 +1171,11 @@ func (s *instructionStore) walkInstructionRecords(
 		if !ok || utils.IsNil(linked) {
 			continue
 		}
+		// Function and namespace declarations can acquire callers or members
+		// from later packages. Save them with their final relations at close.
+		if keepUntilCompileEnd(linked) {
+			continue
+		}
 		ir, err := marshalIrCode(linked)
 		if err != nil {
 			return err
@@ -1166,7 +1245,8 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 		return s.walkInstructionRecords(roots, func(batch []*instructionPersistRecord) error {
 			start := time.Now()
 			err := ssadb.WithIrCodeTransaction(s.db, func(tx *gorm.DB) error {
-				var inserts, updates []*ssadb.IrCode
+				inserts := make([]*ssadb.IrCode, 0, len(batch))
+				var updates []*ssadb.IrCode
 				for _, record := range batch {
 					_, retry := s.incompleteWriteIDs[record.CodeID]
 					if record.UpdateExisting || retry {
@@ -1296,8 +1376,8 @@ func instructionLocationIDs(inst Instruction) (funcID, blockID int64) {
 		}
 		if inner := inst.getAnInstruction(); inner != nil {
 			funcID = inner.funcId
-			if funcID <= 0 && inner.fun != nil {
-				funcID = inner.fun.GetId()
+			if fun := inner.GetCachedFunc(); funcID <= 0 && fun != nil {
+				funcID = fun.GetId()
 			}
 		}
 		return funcID, inst.GetId()
@@ -1329,6 +1409,7 @@ func (s *instructionStore) marshalIrCodeWithReason(inst Instruction, reason util
 	if marshalInstruction(inst, ret, reason) {
 		return ret, nil
 	}
+	releaseIrCode(ret)
 
 	if reason == utils.EvictionReasonDeleted {
 		if s.acknowledgeCloseFlushIfPersisted(inst) {

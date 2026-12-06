@@ -197,7 +197,7 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 			if isLongLivedPackageFunction(fn) || isLiveContainerFunction(fn) {
 				released += releaseFunctionScopeOrdinaryValues(prog, fn, visitedScopes, reload)
 				if fn.builder != nil {
-					fn.builder.placeholderConstants = nil
+					fn.builder.placeholderConstants.Store(nil)
 				}
 			}
 			return

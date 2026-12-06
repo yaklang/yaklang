@@ -22,6 +22,7 @@ func FinalizeStagedProgramChecked(db *gorm.DB, staged, target string, replace bo
 	if err := validateProgramReplacement(db, staged, target); err != nil {
 		return err
 	}
+	var retired string
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&IrProgram{}).Where("program_name = ?", staged).Count(&count).Error; err != nil {
@@ -37,9 +38,34 @@ func FinalizeStagedProgramChecked(db *gorm.DB, staged, target string, replace bo
 			if !replace {
 				return fmt.Errorf("program %q already exists", target)
 			}
-			if err := deleteProgramRowsForReplacement(tx, target); err != nil {
+			ref, err := programShardReference(tx, target)
+			if err != nil {
+				return err
+			}
+			if ref != "" {
+				retired, err = managedShardPath(tx, ref)
+				if err != nil {
+					return err
+				}
+				if err = deleteProgramAuditResult(tx, target); err != nil {
+					return err
+				}
+				if err = deleteProgramRiskAndScanTask(tx, target); err != nil {
+					return err
+				}
+				if err = tx.Unscoped().Where("program_name=?", target).Delete(&IrProgram{}).Error; err != nil {
+					return err
+				}
+			} else if err := deleteProgramRowsForReplacement(tx, target); err != nil {
 				return fmt.Errorf("delete program %q: %w", target, err)
 			}
+		}
+		ref, err := programShardReference(tx, staged)
+		if err != nil {
+			return err
+		}
+		if ref != "" {
+			return tx.Model(&IrProgram{}).Where("program_name=?", staged).Update("program_name", target).Error
 		}
 		if err := renameProgramRowsForReplacement(tx, staged, target); err != nil {
 			return fmt.Errorf("rename program %q to %q: %w", staged, target, err)
@@ -49,8 +75,12 @@ func FinalizeStagedProgramChecked(db *gorm.DB, staged, target string, replace bo
 	if err != nil {
 		return err
 	}
+	invalidateSourceDirectory()
 	forgetProgramCaches(staged)
 	forgetProgramCaches(target)
+	if retired != "" {
+		return retireShard(retired)
+	}
 	return nil
 }
 

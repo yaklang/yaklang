@@ -236,11 +236,22 @@ func (c *Config) resolveASTBuildWindow(concurrency int) astBuildWindowDecision {
 	decision := astBuildWindowDecision{
 		largeProject: c != nil && c.GetCompileProjectBytes() >= largeProjectByteCap,
 	}
-	if !decision.largeProject {
+	if c == nil {
 		return decision
 	}
 	if strings.TrimSpace(os.Getenv("YAK_SSA_AST_BUILD_WINDOW_FILES")) != "" {
 		decision.manualOverride = true
+		return decision
+	}
+	// These grammars allocate independent prediction tables for every parser
+	// worker. Reuse warm tables with a small pool even on small projects.
+	switch c.GetLanguage() {
+	case ssaconfig.C:
+		decision.window = clampASTBuildWindow(2, concurrency)
+	case ssaconfig.CSHARP:
+		decision.window = clampASTBuildWindow(2, concurrency)
+	}
+	if !decision.largeProject {
 		return decision
 	}
 
@@ -251,7 +262,10 @@ func (c *Config) resolveASTBuildWindow(concurrency int) astBuildWindowDecision {
 	}
 
 	decision.slotCostBytes = astSlotCostBytes(c.GetLanguage())
-	decision.window = clampASTBuildWindow(int(decision.budgetBytes/decision.slotCostBytes), concurrency)
+	window := clampASTBuildWindow(int(decision.budgetBytes/decision.slotCostBytes), concurrency)
+	if decision.window == 0 || window < decision.window {
+		decision.window = window
+	}
 	return decision
 }
 
@@ -325,6 +339,14 @@ func (c *Config) resolveCompileProjectGCPercent(totalMemory int64) compileProjec
 		decision.source = "auto:large-project"
 	}
 	decision.percent = defaultLargeProjectGC
+	switch c.GetLanguage() {
+	case ssaconfig.C:
+		decision.percent = 25
+	case ssaconfig.JAVA:
+		decision.percent = 40
+	case ssaconfig.TS:
+		decision.percent = 60
+	}
 	return decision
 }
 
@@ -499,7 +521,7 @@ func (c *Config) GetFileHandler(
 		// Use sync.Once to avoid setting/logging 98 times (once per concurrent worker).
 		gomeMemLimitOnce.Do(func() {
 			totalMem := systemMemoryTotalBytes()
-			if memLimit, enabled := c.resolveCompileMemoryLimit(totalMem); enabled {
+			if memLimit, enabled := c.resolveCompileMemoryLimit(totalMem); enabled && memLimit < debug.SetMemoryLimit(-1) {
 				debug.SetMemoryLimit(memLimit)
 				log.Infof("[ssa-compile] large project: set GOMEMLIMIT=%s (usable of %s system memory, compile_memory_limit)",
 					formatFileSize(int(memLimit)), formatFileSize(int(totalMem)))

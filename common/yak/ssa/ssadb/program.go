@@ -18,6 +18,7 @@ const (
 type IrProgram struct {
 	gorm.Model
 
+	IrDBPath    string `json:"ir_db_path,omitempty" gorm:"column:ir_db_path;type:text"`
 	ProgramName string `json:"program_name" gorm:"unique_index"`
 	// ProjectName string `json:"project_name" gorm:"index"`
 	ProjectID uint64 `json:"project_id" gorm:"index,not null,default:0"`
@@ -204,7 +205,12 @@ func UpdateProgram(prog *IrProgram) {
 }
 
 func GetDBInProgram(program string) *gorm.DB {
-	return GetDB().Where("program_name = ?", program)
+	catalog := GetDB()
+	db := programIRDB(catalog, program)
+	if db == catalog {
+		db = db.Set("ssa:catalog:legacy", true)
+	}
+	return db.Where("program_name = ?", program)
 }
 
 func AllProgramNames(db *gorm.DB) []string {

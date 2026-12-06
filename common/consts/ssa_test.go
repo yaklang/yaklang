@@ -1,6 +1,9 @@
 package consts
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestGetSSADataBaseInfo(t *testing.T) {
 	oldDialect := SSA_PROJECT_DB_DIALECT
@@ -10,8 +13,9 @@ func TestGetSSADataBaseInfo(t *testing.T) {
 		SSA_PROJECT_DB_RAW = oldRaw
 	})
 
-	SetSSADatabaseInfo("sqlite:///tmp/test-ssa.db")
-	if dialect, raw := GetSSADataBaseInfo(); dialect != SQLiteExtend || raw != "/tmp/test-ssa.db" {
+	path := filepath.Join(t.TempDir(), "test-ssa.db")
+	SetSSADatabaseInfo("sqlite://" + path)
+	if dialect, raw := GetSSADataBaseInfo(); dialect != SQLiteExtend || raw != path {
 		t.Fatalf("sqlite db info = (%q, %q)", dialect, raw)
 	}
 

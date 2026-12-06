@@ -1,15 +1,19 @@
 package ssa
 
 import (
+	"context"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // stallSQLiteWrite holds the SSA database write lock from another connection.
@@ -68,6 +72,37 @@ func TestSourceStoreReleaseKeepsEditorLookups(t *testing.T) {
 	require.True(t, ok, "visited URLs need a DB-backed lookup after their editor is released")
 	require.NotNil(t, got)
 	require.Equal(t, editor.GetSourceCode(), got.GetSourceCode())
+}
+
+func TestSourceStoreReadsUnpublishedShard(t *testing.T) {
+	t.Setenv("YAK_SSA_SINGLE_DB", "")
+	catalog, err := consts.CreateSSAProjectDatabaseRaw(filepath.Join(t.TempDir(), "default-yakssa.db"))
+	require.NoError(t, err)
+	defer catalog.Close()
+	name := t.Name()
+	shard, err := ssadb.BeginProgramShard(catalog, name)
+	require.NoError(t, err)
+	require.NotNil(t, shard)
+	defer shard.Close()
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile,
+		ssaconfig.WithSetProgramName(name), ssaconfig.WithContext(shard.Context(context.Background())))
+	require.NoError(t, err)
+	prog := NewProgram(cfg, ProgramCacheDBWrite, Application, filesys.NewVirtualFs(), "", 0)
+	defer prog.Cache.CloseWithoutSave()
+	source := prog.Cache.sources
+	editor := prog.CreateEditor([]byte("class CompletedUnit {}"), "/src/CompletedUnit.java")
+	prog.SetEditor(editor.GetUrl(), editor)
+	require.NoError(t, source.Flush())
+	require.Equal(t, 1, source.ReleasePersistedEditors())
+	for _, lookup := range []func() (*memedit.MemEditor, bool){
+		func() (*memedit.MemEditor, bool) { return prog.GetEditorByHash(editor.GetIrSourceHash()) },
+		func() (*memedit.MemEditor, bool) { return prog.GetEditor(editor.GetUrl()) },
+	} {
+		got, ok := lookup()
+		require.True(t, ok)
+		require.Equal(t, editor.GetSourceCode(), got.GetSourceCode())
+	}
+	require.Zero(t, source.EditorCount(), "source readback must stay in the bounded DB cache")
 }
 
 func TestSourceFlushAsyncDoesNotBlockAndCloseJoins(t *testing.T) {

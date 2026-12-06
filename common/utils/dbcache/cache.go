@@ -1229,23 +1229,31 @@ func (c *residencyCacheCore[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan
 	if c.PendingCount() == 0 {
 		return true
 	}
-	keySet := make(map[K]struct{}, len(keys))
-	for _, key := range keys {
-		keySet[key] = struct{}{}
-	}
+	firstPending := 0
 	for {
 		c.mu.RLock()
-		pending := false
-		for key := range keySet {
-			if item, ok := c.data[key]; ok && item.pending {
-				pending = true
+		next := len(keys)
+		for i := firstPending; i < len(keys); i++ {
+			if item := c.data[keys[i]]; item != nil && item.pending {
+				next = i
 				break
 			}
 		}
+		if next == len(keys) {
+			// A later batch may have requeued a key after we advanced
+			// past it. Check that prefix once under the same read lock.
+			for i := 0; i < firstPending; i++ {
+				if item := c.data[keys[i]]; item != nil && item.pending {
+					next = i
+					break
+				}
+			}
+		}
 		c.mu.RUnlock()
-		if !pending {
+		if next == len(keys) {
 			return true
 		}
+		firstPending = next
 		timer := time.NewTimer(time.Millisecond)
 		select {
 		case <-cancel:

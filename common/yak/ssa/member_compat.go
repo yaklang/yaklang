@@ -5,19 +5,13 @@ package ssa
 // feature/ssa/field-sensitive-analysis.
 
 func (n *anValue) GetObject() Value {
-	pairs := n.GetObjectKeyPairs()
-	if len(pairs) == 0 {
-		return nil
-	}
-	return pairs[len(pairs)-1].Object
+	pair, _ := n.latestObjectKeyPair()
+	return pair.Object
 }
 
 func (n *anValue) GetKey() Value {
-	pairs := n.GetObjectKeyPairs()
-	if len(pairs) == 0 {
-		return nil
-	}
-	return pairs[len(pairs)-1].Key
+	pair, _ := n.latestObjectKeyPair()
+	return pair.Key
 }
 
 //go:noinline

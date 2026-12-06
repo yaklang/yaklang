@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -15,10 +16,11 @@ type anInstruction struct {
 	// The concrete owner lets a mutation requeue an instruction even after its
 	// clean cache entry was released. This self-cycle is collectible by GC.
 	persistState any
-	fun          *Function
-	prog         *Program
-	block        *BasicBlock
-	R            *memedit.Range
+	// Queries can resolve these pointers concurrently after the instruction is loaded.
+	fun   atomic.Pointer[Function]
+	prog  *Program
+	block atomic.Pointer[BasicBlock]
+	R     *memedit.Range
 	// scope *Scope
 
 	name        string
@@ -191,7 +193,7 @@ func NewInstruction() *anInstruction {
 
 // ssa function and block
 func (a *anInstruction) SetFunc(f *Function) {
-	a.fun = f
+	a.fun.Store(f)
 	if f != nil {
 		a.prog = f.GetProgram()
 		a.setLocationIDs(f.GetId(), a.blockId)
@@ -203,12 +205,12 @@ func (a *anInstruction) SetFunc(f *Function) {
 
 func (a *anInstruction) setLocationIDs(funcID, blockID int64) {
 	a.funcId = funcID
-	if a.fun != nil && a.fun.GetId() != funcID {
-		a.fun = nil
+	if f := a.fun.Load(); f != nil && f.GetId() != funcID {
+		a.fun.Store(nil)
 	}
 	a.blockId = blockID
-	if a.block != nil && a.block.GetId() != blockID {
-		a.block = nil
+	if block := a.block.Load(); block != nil && block.GetId() != blockID {
+		a.block.Store(nil)
 	}
 }
 
@@ -225,15 +227,11 @@ func (a *anInstruction) resolveFunctionByID() *Function {
 }
 
 func (a *anInstruction) GetFunc() *Function {
-	// Fast path: if we already have the function pointer, return it
-	if a.fun != nil {
-		f, ok := ToFunction(a.fun)
-		if ok {
-			return f
-		}
+	if f := a.fun.Load(); f != nil {
+		return f
 	}
 	if f := a.resolveFunctionByID(); f != nil {
-		a.fun = f
+		a.fun.CompareAndSwap(nil, f)
 		return f
 	}
 	return nil
@@ -244,11 +242,7 @@ func (a *anInstruction) GetFunc() *Function {
 //
 //go:noinline
 func (a *anInstruction) GetCachedFunc() *Function {
-	if a.fun == nil {
-		return nil
-	}
-	f, _ := ToFunction(a.fun)
-	return f
+	return a.fun.Load()
 }
 
 func (a *anInstruction) GetProgram() *Program {
@@ -284,7 +278,7 @@ func (a *anInstruction) IsAnnotation() bool {
 }
 
 func (a *anInstruction) SetBlock(block *BasicBlock) {
-	a.block = block
+	a.block.Store(block)
 	if block != nil {
 		a.setLocationIDs(a.funcId, block.GetId())
 	} else {
@@ -306,16 +300,11 @@ func (a *anInstruction) resolveBlockByID() *BasicBlock {
 }
 
 func (a *anInstruction) GetBlock() *BasicBlock {
-	// Fast path: if we already have the block pointer, return it
-	if a.block != nil {
-		if block, ok := ToBasicBlock(a.block); ok {
-			return block
-		}
-		log.Warnf("GetBlock: block is not a BasicBlock but: %v", a.block)
-		return nil
+	if block := a.block.Load(); block != nil {
+		return block
 	}
 	if block := a.resolveBlockByID(); block != nil {
-		a.block = block
+		a.block.CompareAndSwap(nil, block)
 		return block
 	}
 	return nil
@@ -420,6 +409,7 @@ type anValue struct {
 
 	memberPairs []memberPairRecord
 	ownerPairs  []ownerPairRecord
+	readMembers *resolvedMemberPairs
 
 	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
 	variablesOnce sync.Once
@@ -608,10 +598,11 @@ func (a *anValue) GetVariable(name string) *Variable {
 	}
 	if a.IsFromDB() {
 		programName := ""
-		if prog := a.GetProgram(); prog != nil {
+		prog := a.GetProgram()
+		if prog != nil {
 			programName = prog.GetProgramName()
 		}
-		v := GetVariableFromDB(a.GetId(), name, programName)
+		v := getVariableFromDBIn(prog.databaseDB(), a.GetId(), name, programName)
 		RestoreVariableFinish(v)
 		a.AddVariable(v)
 		return v
@@ -694,22 +685,34 @@ func (i *anValue) Masked() bool {
 }
 
 func (i *anValue) SetReference(v Value) {
-	i.reference = v.GetId()
+	id := v.GetId()
+	i.relationsMu.Lock()
+	i.reference = id
+	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetReference() Value {
-	ref, _ := i.GetValueById(i.reference)
+	i.relationsMu.Lock()
+	id := i.reference
+	i.relationsMu.Unlock()
+	ref, _ := i.GetValueById(id)
 	return ref
 }
 
 func (i *anValue) AddPointer(v Value) {
-	i.pointer = append(i.pointer, v.GetId())
+	id := v.GetId()
+	i.relationsMu.Lock()
+	i.pointer = append(i.pointer, id)
+	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetPointer() Values {
-	return i.GetValuesByIDs(i.pointer)
+	i.relationsMu.Lock()
+	ids := i.pointer
+	i.relationsMu.Unlock()
+	return i.GetValuesByIDs(ids)
 }
 
 func (i *anValue) AddOccultation(p Value) {

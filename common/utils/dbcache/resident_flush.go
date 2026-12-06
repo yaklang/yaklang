@@ -1,6 +1,7 @@
 package dbcache
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -24,6 +25,7 @@ type ResidentFlushCache[K comparable, T any, D any] struct {
 	saveBatch func([]D) error
 	saveSize  int
 	onSaved   func(K, T)
+	keyOrder  func(K, K) int
 }
 
 // NewResidentFlushCache creates a ResidentFlushCache.
@@ -39,11 +41,12 @@ func NewResidentFlushCache[K comparable, T any, D any](
 	saveSize int,
 	marshal func(T, bool) (D, bool, error),
 	saveBatch func([]D) error,
+	keyOrder ...func(K, K) int,
 ) *ResidentFlushCache[K, T, D] {
 	if saveSize <= 0 {
 		saveSize = 1
 	}
-	return &ResidentFlushCache[K, T, D]{
+	cache := &ResidentFlushCache[K, T, D]{
 		data:      utils.NewSafeMapWithKey[K, T](),
 		persisted: make(map[K]struct{}),
 		dirty:     make(map[K]uint64),
@@ -51,6 +54,10 @@ func NewResidentFlushCache[K comparable, T any, D any](
 		saveBatch: saveBatch,
 		saveSize:  saveSize,
 	}
+	if len(keyOrder) > 0 {
+		cache.keyOrder = keyOrder[0]
+	}
+	return cache
 }
 
 // Map exposes storage for clean reads/reloads. Mutations must use Set/MarkDirty.
@@ -186,11 +193,20 @@ func (c *ResidentFlushCache[K, T, D]) Flush(final bool) error {
 		c.mu.Unlock()
 		return nil
 	}
-	selected := make(map[K]uint64, len(c.dirty))
+	type dirtyKey struct {
+		key     K
+		version uint64
+	}
+	selected := make([]dirtyKey, 0, len(c.dirty))
 	for key, version := range c.dirty {
-		selected[key] = version
+		selected = append(selected, dirtyKey{key, version})
 	}
 	c.mu.Unlock()
+	if c.keyOrder != nil {
+		slices.SortFunc(selected, func(a, b dirtyKey) int {
+			return c.keyOrder(a.key, b.key)
+		})
+	}
 
 	batch := make([]D, 0, c.saveSize)
 	keys := make([]K, 0, c.saveSize)
@@ -226,7 +242,8 @@ func (c *ResidentFlushCache[K, T, D]) Flush(final bool) error {
 		versions = versions[:0]
 	}
 
-	for key, version := range selected {
+	for _, entry := range selected {
+		key, version := entry.key, entry.version
 		value, exists := c.data.Get(key)
 		if !exists {
 			c.mu.Lock()

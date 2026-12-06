@@ -146,7 +146,7 @@ func (s *indexStore) AddConst(inst Instruction) {
 	if s == nil || utils.IsNil(inst) {
 		return
 	}
-	s.appendIndex(s.consts, inst.GetName(), inst.GetId())
+	s.appendIndex(s.consts, inst.String(), inst.GetId())
 }
 
 func (s *indexStore) AddVariable(name string, inst Instruction) {
@@ -323,7 +323,7 @@ func (s *indexStore) appendIndex(index *utils.SafeMapWithKey[string, []int64], n
 // Exact rules used to scan every index key. Hue's struct scan calls that
 // path once per rule while the index grows to hundreds of thousands of names.
 func (s *indexStore) FindByVariableName(mod ssadb.MatchMode, name string, resolve func(id int64) Instruction) []Instruction {
-	if s == nil || resolve == nil || name == "" {
+	if s == nil || resolve == nil {
 		return nil
 	}
 	var ins []Instruction
@@ -345,6 +345,15 @@ func (s *indexStore) FindByVariableName(mod ssadb.MatchMode, name string, resolv
 				ins = append(ins, inst)
 			}
 		}
+	}
+	if mod&ssadb.ConstType != 0 {
+		if ids, ok := s.consts.Get(name); ok {
+			appendIDs(ids)
+		}
+		return ins
+	}
+	if name == "" {
+		return nil
 	}
 	if mod&ssadb.KeyMatch != 0 && s.member != nil {
 		if ids, ok := s.member.Get(name); ok {
@@ -394,16 +403,8 @@ func (s *indexStore) FindByVariableEx(mod ssadb.MatchMode, checkValue func(strin
 		}
 	}
 	if mod&ssadb.ConstType != 0 {
-		for _, ids := range s.consts.Values() {
-			for _, id := range ids {
-				inst := resolveOnce(id)
-				if inst == nil {
-					continue
-				}
-				if checkValue(inst.String()) {
-					ins = append(ins, inst)
-				}
-			}
+		for _, ids := range s.consts.ValuesMatching(checkValue) {
+			appendResolved(ids)
 		}
 		return ins
 	}

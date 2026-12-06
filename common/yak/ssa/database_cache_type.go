@@ -512,8 +512,6 @@ func GetTypeFromDB(cache *ProgramCache, id int64) Type {
 func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 	kind, str, extra := irType.Kind, irType.String, irType.ExtraInformation
 
-	_ = str
-	_ = extra
 	params := make(map[string]any)
 	if err := json.Unmarshal(utils.UnsafeStringToBytes(extra), &params); err != nil {
 		log.Errorf("GetTypeFromDB: %v: extra: %v", err, extra)
@@ -537,9 +535,15 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 
 	switch TypeKind(kind) {
 	case FunctionTypeKind:
-		typ := NewFunctionType("", nil, nil, false)
+		typ := NewFunctionType(getParamStr("name"), nil, nil, false)
 		typ.SetId(int64(irType.TypeId))
 		typ.SetFullTypeNames(utils.InterfaceToStringSlice(params["fullTypeName"]))
+		// The type row already carries the rendered signature. The DB-read
+		// type doesn't hydrate parameter/return types, so preserve the display
+		// name used by SyntaxFlow when there are no qualified type names.
+		if str != "" {
+			typ.stringCache.Store(&str)
+		}
 		return store.remember(typ)
 	case ObjectTypeKind, SliceTypeKind, MapTypeKind, TupleTypeKind, StructTypeKind:
 		typ := NewObjectType()

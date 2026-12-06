@@ -21,6 +21,8 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +45,7 @@ import (
 	cli "github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -1703,10 +1706,50 @@ Exports structured report (sarif/irify).`,
 		scanOpt = append(scanOpt, syntaxflow_scan.WithMode(modes...))
 		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(c.Bool("all-language")))
 
+		var analyzeGC sync.Once
+		var restoreAnalyzeGC func()
+		defer func() {
+			if restoreAnalyzeGC != nil {
+				restoreAnalyzeGC()
+			}
+		}()
+		memoryScan := config.GetCompileMemory() && config.GetSyntaxFlowMemory()
+		databaseScan := !config.GetCompileMemory() && !config.GetSyntaxFlowMemory()
+		tuneAnalyzeGC := (memoryScan || databaseScan) &&
+			strings.TrimSpace(os.Getenv("GOGC")) == "" && strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == ""
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
 			syntaxflow_scan.WithProcessRuleDetail(true),
 			syntaxflow_scan.WithStageCallback(func(stage syntaxflow_scan.ProductStage, overall, progress float64, info *syntaxflow_scan.RuleProcessInfoList) {
+				if tuneAnalyzeGC && stage == syntaxflow_scan.StageAnalyze && progress == 0 {
+					analyzeGC.Do(func() {
+						if memorybudget.Usable() < 4<<30 {
+							return
+						}
+						if memoryScan {
+							var stats runtime.MemStats
+							runtime.ReadMemStats(&stats)
+							// Tune large resident graphs only when the analysis budget leaves room for allocations.
+							if stats.HeapAlloc < 512<<20 || stats.HeapAlloc > 2<<30 {
+								return
+							}
+						} else {
+							totalSize, ok := ssadb.SQLiteStorageBytes(ctx, ssadb.GetDB())
+							if !ok || totalSize < 256<<20 {
+								return
+							}
+						}
+						// The CLI's low default GOGC suits startup but repeatedly
+						// traces the live instruction graph during parallel analysis.
+						limit := min(int64(2624<<20), debug.SetMemoryLimit(-1))
+						previousLimit := debug.SetMemoryLimit(limit)
+						previousGC := debug.SetGCPercent(100)
+						restoreAnalyzeGC = func() {
+							debug.SetGCPercent(previousGC)
+							debug.SetMemoryLimit(previousLimit)
+						}
+					})
+				}
 				log.Infof("[code-scan] %s (%s) stage=%.0f%% overall=%.0f%%",
 					stage.DisplayName(), stage, progress*100, overall*100)
 			}),
