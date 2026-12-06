@@ -75,6 +75,43 @@ func (c *Config) GetRuleFilterMode() []string {
 	return c.SyntaxFlowRule.RuleFilterMode
 }
 
+// GetRuleFilterLanguageSet returns the rule languages the scan explicitly
+// selected through RuleFilter, from both GroupNames and Language. A group name
+// that names a supported language contributes that language; severity, purpose,
+// framework and other taxonomy groups are ignored. Keys are canonical language
+// values, so aliases (js, go, c++) resolve before lookup.
+//
+// An explicit set overrides the frontend's default rule languages, allowing a
+// scan to select rule groups independently of the compiled program's language.
+// A nil result leaves the frontend's defaults in effect.
+func (c *Config) GetRuleFilterLanguageSet() map[Language]struct{} {
+	if c == nil || c.SyntaxFlowRule == nil {
+		return nil
+	}
+	filter := c.SyntaxFlowRule.RuleFilter
+	if filter == nil {
+		return nil
+	}
+	languages := make(map[Language]struct{})
+	add := func(raw string) {
+		language, err := ValidateLanguage(raw)
+		if err != nil || language == "" || language == General {
+			return
+		}
+		languages[language] = struct{}{}
+	}
+	for _, groupName := range filter.GetGroupNames() {
+		add(groupName)
+	}
+	for _, language := range filter.GetLanguage() {
+		add(language)
+	}
+	if len(languages) == 0 {
+		return nil
+	}
+	return languages
+}
+
 // SetRuleFilter 设置规则过滤器
 func (c *Config) SetRuleFilter(filter *ypb.SyntaxFlowRuleFilter) {
 	if c == nil {

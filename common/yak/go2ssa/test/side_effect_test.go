@@ -67,6 +67,8 @@ func Test_SideEffect(t *testing.T) {
 
 	t.Run("value with phi", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		
 	func main(){
 		a := 1
@@ -74,7 +76,7 @@ func Test_SideEffect(t *testing.T) {
 			a = 2
 			a = 3
 			a = 4
-			if a == 1 {
+			if a == threshold() {
 			    a = 5
 			}
 		}
@@ -237,6 +239,8 @@ func Test_SideEffect(t *testing.T) {
 	t.Run("side-effect cross block nesting bind with phi", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func enabled() bool
+
 	func main(){
 		a := 1
 		f1 := func() {
@@ -245,7 +249,7 @@ func Test_SideEffect(t *testing.T) {
 		{
 			a := 3	 
 			f2 := func() {
-				if true{
+				if enabled(){
 					f1()
 				}else{
 					a = 4
@@ -266,6 +270,8 @@ func Test_SideEffect(t *testing.T) {
 	t.Run("side-effect cross block nesting bind with local and phi", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 	func main(){
 		a := 1
 		f1 := func() {
@@ -275,7 +281,7 @@ func Test_SideEffect(t *testing.T) {
 			a := 3	 
 			f2 := func() {
 				a := 4
-				if a == 4 {
+				if a == threshold() {
 				    a = 5
 				}
 				f1()
@@ -407,6 +413,8 @@ func Test_SideEffect_Object(t *testing.T) {
 
 	t.Run("side-effect object assign in if", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func enabled() bool
 		type T struct {
 			a int
 			b int
@@ -414,7 +422,7 @@ func Test_SideEffect_Object(t *testing.T) {
 		func main(){
 			o := &T{a: 1, b: 2}
 			f1 := func() {
-				if true {
+				if enabled() {
 					o = &T{a: 3, b: 4}
 				}
 			}
@@ -429,10 +437,12 @@ func Test_SideEffect_Return(t *testing.T) {
 	t.Run("side-effect with full path", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func enabled() bool
+
 		func main(){
 		    a := 0
 			f := func() {
-			    if true {
+			    if enabled() {
 			        a = 2
 			    }else{
 					a = 3
@@ -451,10 +461,12 @@ func Test_SideEffect_Return(t *testing.T) {
 	t.Run("side-effect with empty path", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func enabled() bool
+
 		func main(){
 		    a := 0
 			f := func() {
-			    if true {
+			    if enabled() {
 			        a = 2
 			    }else{
 	
@@ -473,10 +485,12 @@ func Test_SideEffect_Return(t *testing.T) {
 	t.Run("side-effect with empty path extend", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func enabled() bool
+
 		func main(){
 		    a := 0
 			f := func() {
-			    if true {
+			    if enabled() {
 			        a = 2
 			    }else{
 	
@@ -689,7 +703,7 @@ func Test_SideEffect_MutiReturn(t *testing.T) {
 						f1()
 						return
 					}
-					println(a) // phi(a)[side-effect(2, a),FreeValue-a]
+					println(a) // FreeValue-a
 					a = 4
 					println(a) // 4
 				}
@@ -698,7 +712,7 @@ func Test_SideEffect_MutiReturn(t *testing.T) {
 			}
 			println(a) // side-effect(phi(a)[side-effect(2, a),4], a)
 		}
-		`, []string{"phi(a)[side-effect(2, a),FreeValue-a]", "4", "side-effect(phi(a)[side-effect(2, a),4], a)", "side-effect(phi(a)[side-effect(2, a),4], a)"}, t)
+		`, []string{"FreeValue-a", "4", "side-effect(phi(a)[side-effect(2, a),4], a)", "side-effect(phi(a)[side-effect(2, a),4], a)"}, t)
 	})
 
 	t.Run("different variable(same name) have local", func(t *testing.T) {

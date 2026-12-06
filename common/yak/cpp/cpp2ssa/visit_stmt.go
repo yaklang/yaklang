@@ -354,7 +354,8 @@ func (b *singleFileBuilder) visitForInitStatement(raw cppparser.IForInitStatemen
 	}
 }
 
-func (b *singleFileBuilder) visitJumpStatement(raw cppparser.IJumpStatementContext) {	jump, ok := raw.(*cppparser.JumpStatementContext)
+func (b *singleFileBuilder) visitJumpStatement(raw cppparser.IJumpStatementContext) {
+	jump, ok := raw.(*cppparser.JumpStatementContext)
 	if !ok || jump == nil {
 		return
 	}
@@ -392,6 +393,8 @@ func (b *singleFileBuilder) visitTryBlock(raw cppparser.ITryBlockContext) {
 	if !ok || tryBlock == nil {
 		return
 	}
+	// Finish creates and binds the synthetic exception before visiting the catch body.
+	defer b.SetRange(tryBlock)()
 	builder := b.BuildTry()
 	builder.BuildTryBlock(func() {
 		b.visitCompoundStatement(tryBlock.CompoundStatement())
@@ -408,6 +411,7 @@ func (b *singleFileBuilder) visitTryBlock(raw cppparser.ITryBlockContext) {
 				builder.BuildErrorCatch(func() string {
 					return name
 				}, func() {
+					defer b.SetRange(handler)()
 					b.visitCompoundStatement(handler.CompoundStatement())
 				}, func(value ssa.Value) {
 					value.SetType(ssa.CreateErrorType())

@@ -27,7 +27,15 @@ func (b *singleFileBuilder) VisitLiteral(raw csharpparser.ILiteralContext) ssa.V
 	case i.Real_Literal() != nil:
 		return b.EmitConstInst(parseCSharpReal(i.Real_Literal().GetText()))
 	case i.String_Literal() != nil:
-		return b.EmitConstInst(unquoteCSharpString(i.String_Literal().GetText()))
+		text := i.String_Literal().GetText()
+		if strings.HasSuffix(text, "u8") || strings.HasSuffix(text, "U8") {
+			value := b.EmitConstInst(unquoteCSharpString(text[:len(text)-2]))
+			if value != nil {
+				value.SetType(ssa.CreateBytesType())
+			}
+			return value
+		}
+		return b.EmitConstInst(unquoteCSharpString(text))
 	case i.Character_Literal() != nil:
 		return b.EmitConstInst(unquoteCSharpChar(i.Character_Literal().GetText()))
 	case i.Null_literal() != nil:
@@ -190,9 +198,17 @@ func (b *singleFileBuilder) VisitInterpolatedString(raw csharpparser.IInterpolat
 		}
 		if result == nil {
 			result = v
+			// Start concatenation in the string domain even when the
+			// first two holes are numeric or the only part is a parameter.
+			if v.GetType() == nil || v.GetType().GetTypeKind() != ssa.StringTypeKind {
+				result = b.EmitTypeCast(v, ssa.CreateStringType())
+			}
 			return
 		}
 		result = b.EmitBinOp(ssa.OpAdd, result, v)
+		if !utils.IsNil(result) {
+			result.SetType(ssa.CreateStringType())
+		}
 	}
 	for _, child := range node.GetChildren() {
 		switch c := child.(type) {
@@ -207,11 +223,11 @@ func (b *singleFileBuilder) VisitInterpolatedString(raw csharpparser.IInterpolat
 			}
 		}
 	}
-	if result == nil {
+	if utils.IsNil(result) {
 		return b.EmitConstInst("")
 	}
 	if result.GetType() == nil || result.GetType().GetTypeKind() != ssa.StringTypeKind {
-		result.SetType(ssa.CreateStringType())
+		return b.EmitTypeCast(result, ssa.CreateStringType())
 	}
 	return result
 }

@@ -28,15 +28,161 @@ type StructQueryTarget struct {
 // lazily once, then let each unit cache just its own matching instructions.
 // This index must never survive the batch's scan/persist stage.
 type structResidentOpcodeIndex struct {
-	prog  *ssa.Program
-	index map[ssa.Opcode][]ssa.Instruction
+	prog        *ssa.Program
+	programName string
+	index       map[ssa.Opcode][]ssa.Instruction
+	byFile      map[string]map[ssa.Opcode][]ssa.Instruction
+	byLibrary   map[*ssa.Program]map[ssa.Opcode][]ssa.Instruction
+	extern      map[ssa.Opcode][]ssa.Instruction
+	pathless    map[ssa.Opcode][]ssa.Instruction
+	indexed     bool
+	files       []string
+	matches     map[structVariableQuery][]structVariableMatch
 }
 
-func (i *structResidentOpcodeIndex) get(opcode ssa.Opcode) []ssa.Instruction {
-	if i.index == nil {
-		i.index = ssa.IndexResidentInstructionsByOpcode(i.prog, nil)
+type structVariableQuery struct {
+	compare ssadb.CompareMode
+	mode    ssadb.MatchMode
+	pattern string
+}
+
+type structVariableMatch struct {
+	inst ssa.Instruction
+	path string
+}
+
+func (i *structResidentOpcodeIndex) matchVariable(ctx context.Context, query structVariableQuery, bound *structBound) []ssa.Instruction {
+	matches, found := i.matches[query]
+	if !found {
+		// Glob and regex lookups may reload spilled instructions before
+		// applying the file filter. Resolve the candidates once per batch
+		// and retain only the matches from files in the current batch.
+		insts := ssa.MatchInstructionsByVariableWithIncludeFiles(ctx, i.prog, query.compare, query.mode, query.pattern, i.files)
+		matches = make([]structVariableMatch, 0, len(insts))
+		for _, inst := range insts {
+			matches = append(matches, structVariableMatch{inst: inst, path: ssa.InstructionFilePath(inst)})
+		}
+		if i.matches == nil {
+			i.matches = make(map[structVariableQuery][]structVariableMatch)
+		}
+		i.matches[query] = matches
 	}
-	return i.index[opcode]
+	var insts []ssa.Instruction
+	for _, match := range matches {
+		if ssadb.PathPassesFileFilter(match.path, bound.files, ssadb.FileFilterInclude, bound.programName) {
+			insts = append(insts, match.inst)
+		}
+	}
+	return insts
+}
+
+func (i *structResidentOpcodeIndex) ensureIndex() {
+	if i == nil || i.indexed {
+		return
+	}
+	i.indexed = true
+	i.index = ssa.IndexResidentInstructionsByOpcode(i.prog, nil)
+	i.byFile = make(map[string]map[ssa.Opcode][]ssa.Instruction)
+	i.byLibrary = make(map[*ssa.Program]map[ssa.Opcode][]ssa.Instruction)
+	i.extern = make(map[ssa.Opcode][]ssa.Instruction)
+	i.pathless = make(map[ssa.Opcode][]ssa.Instruction)
+	i.programName = i.prog.GetProgramName()
+	for opcode, insts := range i.index {
+		for _, inst := range insts {
+			if inst.IsExtern() || opcode == ssa.SSAOpcodeExternLib {
+				i.extern[opcode] = append(i.extern[opcode], inst)
+				continue
+			}
+			if fp := ssa.InstructionFilePath(inst); fp != "" {
+				path := ssadb.NormalizeFilePath(fp)
+				appendStructOpcodeBucket(i.byFile, path, opcode, inst)
+				if stripped := ssadb.NormalizeFilePath(utils.StripProgramNamePrefix(fp, i.programName)); stripped != "" && stripped != path {
+					appendStructOpcodeBucket(i.byFile, stripped, opcode, inst)
+				}
+			} else {
+				i.pathless[opcode] = append(i.pathless[opcode], inst)
+			}
+			if p := inst.GetProgram(); p != nil && p.ProgramKind == ssa.Library {
+				appendStructOpcodeBucket(i.byLibrary, p, opcode, inst)
+			}
+		}
+	}
+}
+
+func appendStructOpcodeBucket[K comparable](index map[K]map[ssa.Opcode][]ssa.Instruction, key K, opcode ssa.Opcode, inst ssa.Instruction) {
+	bucket := index[key]
+	if bucket == nil {
+		bucket = make(map[ssa.Opcode][]ssa.Instruction)
+		index[key] = bucket
+	}
+	bucket[opcode] = append(bucket[opcode], inst)
+}
+
+func (i *structResidentOpcodeIndex) get(opcode ssa.Opcode, bound *structBound) []ssa.Instruction {
+	if i == nil {
+		return nil
+	}
+	i.ensureIndex()
+	if bound == nil {
+		return i.index[opcode]
+	}
+	var out []ssa.Instruction
+	seen := make(map[int64]struct{})
+	add := func(insts []ssa.Instruction) {
+		for _, inst := range insts {
+			id := inst.GetId()
+			if _, ok := seen[id]; !ok && bound.Allow(inst) {
+				seen[id] = struct{}{}
+				out = append(out, inst)
+			}
+		}
+	}
+	if bound.programName != i.programName {
+		// Alias buckets were built for the indexed program name.
+		add(i.index[opcode])
+		return out
+	}
+	add(i.extern[opcode])
+	if len(bound.files) != 0 {
+		add(i.pathless[opcode])
+		i.visitBoundFileBuckets(bound, func(bucket map[ssa.Opcode][]ssa.Instruction) bool {
+			add(bucket[opcode])
+			return false
+		})
+	}
+	add(i.byLibrary[bound.lib][opcode])
+	return out
+}
+
+// File buckets have normalized keys. PathInFileSet also accepts each key with
+// its first slash removed, including for buckets whose key starts with //.
+func (i *structResidentOpcodeIndex) visitBoundFileBuckets(bound *structBound, visit func(map[ssa.Opcode][]ssa.Instruction) bool) bool {
+	for path := range bound.files {
+		if bucket := i.byFile[path]; bucket != nil && visit(bucket) {
+			return true
+		}
+		alias := "/" + path
+		if _, exists := bound.files[alias]; !exists {
+			if bucket := i.byFile[alias]; bucket != nil && visit(bucket) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasResidentForBound reports whether at least one non-extern resident
+// instruction with a source path or library in the current batch belongs to
+// the bound. Only proven resident-opcode queries may use it for pruning.
+func (i *structResidentOpcodeIndex) hasResidentForBound(bound *structBound) bool {
+	if i == nil || bound == nil || (len(bound.files) == 0 && bound.lib == nil) {
+		return true
+	}
+	i.ensureIndex()
+	if bound.programName != i.programName || len(i.byLibrary[bound.lib]) > 0 {
+		return true
+	}
+	return i.visitBoundFileBuckets(bound, func(map[ssa.Opcode][]ssa.Instruction) bool { return true })
 }
 
 var _ sfvm.ValueOperator = (*StructQueryTarget)(nil)
@@ -128,6 +274,36 @@ func (t *StructQueryTarget) Recursive(f func(sfvm.ValueOperator) error) error {
 	return f(t)
 }
 
+func (t *StructQueryTarget) allowInstruction(inst ssa.Instruction) bool {
+	if !t.bound.Allow(inst) {
+		return false
+	}
+	index := t.residentIndex
+	if index == nil || len(index.files) == 0 || index.prog.DatabaseKind != ssa.ProgramCacheDBWrite ||
+		t.bound == nil || inst == nil || inst.GetId() <= 0 || inst.IsExtern() || inst.GetOpcode() == ssa.SSAOpcodeExternLib ||
+		inst.GetProgram() == t.bound.lib || ssa.InstructionFilePath(inst) != "" {
+		return true
+	}
+	// A traversal can reload a spilled instruction without its source range.
+	// Its enclosing function can still identify the source of the earlier batch.
+	if function := inst.GetFunc(); function != nil {
+		path := ssa.InstructionFilePath(function)
+		return ssadb.PathPassesFileFilter(path, t.bound.files, ssadb.FileFilterInclude, t.bound.programName)
+	}
+	return true
+}
+
+func (t *StructQueryTarget) filterTraversal(values sfvm.Values) sfvm.Values {
+	var out []sfvm.ValueOperator
+	_ = values.Recursive(func(operator sfvm.ValueOperator) error {
+		if value, ok := operator.(*Value); !ok || value == nil || t.allowInstruction(value.getValue()) {
+			out = append(out, operator)
+		}
+		return nil
+	})
+	return sfvm.NewValues(out)
+}
+
 func (t *StructQueryTarget) allowedInsts(insts []ssa.Instruction) Values {
 	if t == nil || t.prog == nil {
 		return nil
@@ -137,7 +313,7 @@ func (t *StructQueryTarget) allowedInsts(insts []ssa.Instruction) Values {
 		if inst == nil {
 			continue
 		}
-		if t.bound != nil && !t.bound.Allow(inst) {
+		if !t.allowInstruction(inst) {
 			continue
 		}
 		val, err := t.prog.NewValue(inst)
@@ -171,13 +347,7 @@ func (t *StructQueryTarget) matchOpcodes(opcodes ...ssa.Opcode) []ssa.Instructio
 		for _, opcode := range opcodes {
 			if !seen[opcode] {
 				if _, cached := t.opcodeIndex[opcode]; !cached && t.residentIndex != nil {
-					var matching []ssa.Instruction
-					for _, inst := range t.residentIndex.get(opcode) {
-						if t.bound == nil || t.bound.Allow(inst) {
-							matching = append(matching, inst)
-						}
-					}
-					t.opcodeIndex[opcode] = matching
+					t.opcodeIndex[opcode] = t.residentIndex.get(opcode, t.bound)
 				}
 				out = append(out, t.opcodeIndex[opcode]...)
 				seen[opcode] = true
@@ -212,8 +382,14 @@ func (t *StructQueryTarget) CompareString(comparator *sfvm.StringComparator) (sf
 	if t == nil || t.prog == nil {
 		return sfvm.NewEmptyValues(), nil
 	}
-	vals, _ := t.prog.compareStringWithFileFilter(comparator, t.includeFiles(), nil)
-	return filterSFVMValuesByStructBound(t.bound, vals), nil
+	var findCalls func() []ssa.Instruction
+	if t.prog.Program != nil && !structScanUseDatabase(t.prog.Program) {
+		// A compile-time unit can only match its resident calls. The program
+		// opcode search would query the partial DB and miss the current unit.
+		findCalls = func() []ssa.Instruction { return t.matchOpcodes(ssa.SSAOpcodeCall) }
+	}
+	vals, _ := t.prog.compareStringWithCalls(comparator, t.includeFiles(), nil, findCalls)
+	return t.filterTraversal(vals), nil
 }
 
 func (t *StructQueryTarget) ExactMatch(ctx context.Context, mod ssadb.MatchMode, s string) (bool, sfvm.Values, error) {
@@ -237,7 +413,13 @@ func (t *StructQueryTarget) matchVariable(ctx context.Context, compareMode ssadb
 	if t == nil || t.prog == nil || t.prog.Program == nil {
 		return false, sfvm.NewEmptyValues(), nil
 	}
-	insts := ssa.MatchInstructionsByVariableWithIncludeFiles(ctx, t.prog.Program, compareMode, mod, pattern, t.includeFiles())
+	var insts []ssa.Instruction
+	if index := t.residentIndex; index != nil && index.prog.DatabaseKind == ssa.ProgramCacheDBWrite &&
+		t.bound != nil && len(t.bound.files) > 0 && len(index.files) > 0 {
+		insts = index.matchVariable(ctx, structVariableQuery{compareMode, mod, pattern}, t.bound)
+	} else {
+		insts = ssa.MatchInstructionsByVariableWithIncludeFiles(ctx, t.prog.Program, compareMode, mod, pattern, t.includeFiles())
+	}
 	vals := t.allowedInsts(insts)
 	return len(vals) > 0, ToSFVMValues(vals), nil
 }

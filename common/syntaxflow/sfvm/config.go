@@ -3,6 +3,7 @@ package sfvm
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"sync/atomic"
 
@@ -55,73 +56,203 @@ type Config struct {
 	workBudget *RuleWorkBudget
 }
 
-// RuleWorkBudget is a per-rule atomic counter+limit that bounds total fanout
-// work. visited is a work-unit counter (not graph depth/level): EnterWork
-// increments it once per fanout native-call element. cancel, if set, is
-// invoked once when visited first exceeds Limit so the rule ctx (config.ctx)
-// gets cancelled and execRule / native loops bail via their existing
-// ctx.Done() checks. Created per Query in syntaxflow_scan/runtime.go and
-// threaded to the sfvm.Config via QueryWithWorkBudget.
+// RuleWorkBudget charges a rule and its cold includes to the same allowance
+// unless a program-wide cacheable include has an explicit independent limit.
 type RuleWorkBudget struct {
-	visited  int64 // cumulative fanout work units entered, not traversal depth
+	allowance      *workAllowance
+	includes       *includeWorkStats
+	caller         *RuleWorkBudget // non-nil only while computing a cold include
+	truncated      atomic.Bool     // this subtree contained an incomplete include
+	reportAttempts bool
+}
+
+type workAllowance struct {
+	attempts atomic.Int64
 	limit    int64
 	cancel   context.CancelFunc
-	exceeded int32 // set to 1 the first time visited > limit
+	exceeded atomic.Bool
+	seenMu   sync.Mutex
+	seen     map[any]struct{}
 }
 
-// NewRuleWorkBudget builds a per-rule work budget. limit <= 0 means no budget
-// (EnterWork is a no-op). cancel is invoked once when visited first exceeds
-// limit; pass the rule ctx's CancelFunc so overflow cancels the rule and the
-// existing ctx-bail path surfaces partial results.
+type includeWorkStats struct {
+	limit   int64
+	visited atomic.Int64
+	cold    atomic.Int64
+	hits    atomic.Int64
+}
+
+// NewRuleWorkBudget preserves the low-level Visited diagnostic, which counts
+// attempted entries including rejected calls after exhaustion.
 func NewRuleWorkBudget(limit int64, cancel context.CancelFunc) *RuleWorkBudget {
-	return &RuleWorkBudget{limit: limit, cancel: cancel}
+	return &RuleWorkBudget{
+		allowance:      &workAllowance{limit: limit, cancel: cancel},
+		includes:       &includeWorkStats{},
+		reportAttempts: true,
+	}
 }
 
-// EnterWork atomically records one unit of fanout work and returns true if the
-// budget has been exceeded (caller should abort the current loop). On the first
-// overflow it invokes cancel once and marks exceeded. A nil/zero-limit budget
-// (limit <= 0) is a no-op and never overflows.
-func (b *RuleWorkBudget) EnterWork() bool {
-	if b == nil || atomic.LoadInt64(&b.limit) <= 0 {
+// NewScanWorkBudget reports admitted work. A positive includeLimit gives
+// each cold, program-wide cacheable include its own allowance. An unlimited
+// scan still meters work. Use the full counter range as its effective limit
+// because graph walkers skip metering entirely for a disabled allowance.
+func NewScanWorkBudget(limit, includeLimit int64, cancel context.CancelFunc) *RuleWorkBudget {
+	if limit <= 0 {
+		limit = math.MaxInt64
+	}
+	return &RuleWorkBudget{
+		allowance: &workAllowance{limit: limit, cancel: cancel},
+		includes:  &includeWorkStats{limit: max(0, includeLimit)},
+	}
+}
+
+// BeginInclude shares both the remaining allowance and the distinct-work set
+// with the caller. An independent include starts with a fresh set and limit.
+func (b *RuleWorkBudget) BeginInclude(independent bool, cancel context.CancelFunc) *RuleWorkBudget {
+	if b == nil || b.includes == nil {
+		return nil
+	}
+	allowance := b.allowance
+	if independent && b.IncludeWorkLimit() > 0 {
+		allowance = &workAllowance{limit: b.IncludeWorkLimit(), cancel: cancel}
+	}
+	b.includes.cold.Add(1)
+	return &RuleWorkBudget{allowance: allowance, includes: b.includes, caller: b}
+}
+
+// EnterDistinctWork charges a comparable work identity once per allowance.
+func (b *RuleWorkBudget) EnterDistinctWork(key any) bool {
+	if b.Limit() <= 0 {
 		return false
 	}
-	if atomic.AddInt64(&b.visited, 1) > atomic.LoadInt64(&b.limit) {
-		if atomic.CompareAndSwapInt32(&b.exceeded, 0, 1) && b.cancel != nil {
-			b.cancel()
+	if b.Exceeded() {
+		return true
+	}
+	// Publish a key only after reserving its unit. A concurrent visit must
+	// never see a key whose first visit is about to be rejected.
+	a := b.allowance
+	a.seenMu.Lock()
+	if _, seen := a.seen[key]; seen {
+		a.seenMu.Unlock()
+		return b.Exceeded()
+	}
+	attempt := a.attempts.Add(1)
+	if attempt <= a.limit {
+		if a.seen == nil {
+			a.seen = make(map[any]struct{})
+		}
+		a.seen[key] = struct{}{}
+	}
+	a.seenMu.Unlock()
+	return b.finishEntry(attempt)
+}
+
+// EnterWork returns true if the caller must abort before performing this unit.
+func (b *RuleWorkBudget) EnterWork() bool {
+	if b.Limit() <= 0 {
+		return false
+	}
+	return b.finishEntry(b.allowance.attempts.Add(1))
+}
+
+func (b *RuleWorkBudget) finishEntry(attempt int64) bool {
+	a := b.allowance
+	if attempt > a.limit {
+		if b.caller != nil {
+			b.MarkIncludeTruncated()
+		}
+		if a.exceeded.CompareAndSwap(false, true) && a.cancel != nil {
+			a.cancel()
 		}
 		return true
+	}
+	if b.caller != nil {
+		b.includes.visited.Add(1)
 	}
 	return false
 }
 
-// Exceeded reports whether the budget has ever overflowed (i.e. cancel was
-// called). Used by the scan runner to treat the rule as partial-bailed rather
-// than failed.
 func (b *RuleWorkBudget) Exceeded() bool {
-	if b == nil {
-		return false
-	}
-	return atomic.LoadInt32(&b.exceeded) != 0
+	return b != nil && b.allowance != nil && b.allowance.exceeded.Load()
 }
 
-// Visited reports the number of fanout work units entered so far (a counter,
-// not a depth/level). The count can be slightly above Limit when several
-// fanout loops race to enter work at the boundary; that is intentional and
-// is useful in the rule-level diagnostic.
+// Visited reports work charged to this allowance. For scans it includes all
+// admitted cold work in strict mode and excludes independently budgeted work.
+// NewRuleWorkBudget retains its historical attempted-entry count.
 func (b *RuleWorkBudget) Visited() int64 {
-	if b == nil {
+	if b.Limit() <= 0 {
 		return 0
 	}
-	return atomic.LoadInt64(&b.visited)
+	attempts := b.allowance.attempts.Load()
+	if b.reportAttempts {
+		return attempts
+	}
+	return min(attempts, b.Limit())
 }
 
-// Limit reports the configured per-rule work limit. A non-positive value means
-// that the budget is disabled.
 func (b *RuleWorkBudget) Limit() int64 {
-	if b == nil {
+	if b == nil || b.allowance == nil {
 		return 0
 	}
-	return atomic.LoadInt64(&b.limit)
+	return b.allowance.limit
+}
+
+// Remaining returns the number of units still available, or -1 if unlimited.
+func (b *RuleWorkBudget) Remaining() int64 {
+	if b.Limit() <= 0 || b.Limit() == math.MaxInt64 {
+		return -1
+	}
+	return max(0, b.Limit()-b.Visited())
+}
+
+// IncludeWorkLimit is zero when cold includes share the caller's allowance.
+func (b *RuleWorkBudget) IncludeWorkLimit() int64 {
+	if b == nil || b.includes == nil {
+		return 0
+	}
+	return b.includes.limit
+}
+
+// IncludeWorkVisited counts admitted cold work once, including nested libraries.
+func (b *RuleWorkBudget) IncludeWorkVisited() int64 {
+	if b == nil || b.includes == nil {
+		return 0
+	}
+	return b.includes.visited.Load()
+}
+
+func (b *RuleWorkBudget) IncludeColdCount() int64 {
+	if b == nil || b.includes == nil {
+		return 0
+	}
+	return b.includes.cold.Load()
+}
+
+// IncludeCacheHits counts completed cached results and successful flight
+// waiters. In both cases the caller performs zero include graph work.
+func (b *RuleWorkBudget) IncludeCacheHits() int64 {
+	if b == nil || b.includes == nil {
+		return 0
+	}
+	return b.includes.hits.Load()
+}
+
+func (b *RuleWorkBudget) RecordIncludeCacheHit() {
+	if b != nil && b.includes != nil {
+		b.includes.hits.Add(1)
+	}
+}
+
+func (b *RuleWorkBudget) IncludeTruncated() bool {
+	return b != nil && b.truncated.Load()
+}
+
+// MarkIncludeTruncated propagates interruption up the active include chain so
+// even a VM that continues the outer rule cannot publish a partial library.
+func (b *RuleWorkBudget) MarkIncludeTruncated() {
+	for ; b != nil; b = b.caller {
+		b.truncated.Store(true)
+	}
 }
 
 // EnterWork records one unit of fanout work against the config's work budget and

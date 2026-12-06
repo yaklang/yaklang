@@ -100,6 +100,8 @@ func (b *singleFileBuilder) VisitPrimaryExpression(raw csharpparser.IPrimary_exp
 		return b.VisitBaseAccess(i.Base_access())
 	case i.Array_creation_expression() != nil:
 		return b.VisitArrayCreation(i.Array_creation_expression())
+	case i.Collection_expression() != nil:
+		return b.visitCollectionExpression(i.Collection_expression())
 	case i.Object_creation_expression() != nil:
 		return b.VisitObjectCreation(i.Object_creation_expression())
 	case i.Delegate_creation_expression() != nil:
@@ -134,6 +136,21 @@ func (b *singleFileBuilder) VisitPrimaryExpression(raw csharpparser.IPrimary_exp
 		return b.EmitUndefined(i.GetText())
 	}
 	return b.EmitUndefined(i.GetText())
+}
+
+func (b *singleFileBuilder) visitCollectionExpression(raw csharpparser.ICollection_expressionContext) ssa.Value {
+	items := raw.(*csharpparser.Collection_expressionContext).AllCollection_element()
+	size := b.EmitConstInst(len(items))
+	result := b.EmitMakeBuildWithType(ssa.NewSliceType(ssa.CreateAnyType()), size, size)
+	for index, item := range items {
+		// A spread retains the flow from its source collection to the new
+		// collection even when its runtime length cannot be resolved.
+		element := b.VisitExpression(item.(*csharpparser.Collection_elementContext).Expression())
+		if !utils.IsNil(element) {
+			b.AssignVariable(b.CreateMemberCallVariable(result, b.EmitConstInst(index)), element)
+		}
+	}
+	return result
 }
 
 // visitPostfixPrimary handles alternatives of the form `primary_expression <suffix>`.
@@ -371,6 +388,14 @@ func (b *singleFileBuilder) readMember(obj ssa.Value, name string, wantMethod bo
 	var v ssa.Value
 	if wantMethod {
 		v = b.ReadMemberCallMethod(obj, key)
+		if name == "Format" && !utils.IsNil(v) && v.IsUndefined() {
+			if bp, ok := ssa.ToBluePrintType(obj.GetType()); ok && bp.Name == "System.String" {
+				// All framework overloads return string, including those with
+				// an IFormatProvider or a params array. Keep the call operands.
+				anyType := ssa.CreateAnyType()
+				v.SetType(ssa.NewFunctionTypeDefine(name, []ssa.Type{anyType, ssa.NewSliceType(anyType)}, []ssa.Type{ssa.CreateStringType()}, true))
+			}
+		}
 	} else {
 		v = b.ReadMemberCallMethodOrValue(obj, key)
 	}

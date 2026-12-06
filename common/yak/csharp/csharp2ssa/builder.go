@@ -86,6 +86,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CSHARP
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }
@@ -124,7 +128,9 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 			prog.ExtraFile[path] = editor.GetIrSourceHash()
 			return nil
 		}
-		genAST, err := s.ParseAST(cs, s.GetAntlrCache())
+		cache, release := prog.BorrowIncludeAntlrCacheForSource(s, len(cs))
+		defer release()
+		genAST, err := s.ParseAST(cs, cache)
 		if err != nil {
 			log.Debugf("parse generated csharp from %s: %v", path, err)
 			prog.ExtraFile[path] = editor.GetIrSourceHash()

@@ -70,11 +70,13 @@ func TestFunction_GlobalValue(t *testing.T) {
 
 	t.Run("global value phi", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func enabled() bool
 	
 		var count = 1
 	
 		func main(){
-			if true {
+			if enabled() {
 			    count = 2
 				println(count) // 2
 			}
@@ -88,11 +90,13 @@ func TestFunction_GlobalValue(t *testing.T) {
 
 	t.Run("global value phi scope", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func enabled() bool
 	
 		var count = 1
 	
 		func main(){
-			if true {
+			if enabled() {
 			    count = 2
 				count = 3
 				println(count) // 3
@@ -107,11 +111,13 @@ func TestFunction_GlobalValue(t *testing.T) {
 
 	t.Run("global value phi scope sub", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func enabled() bool
 	
 		var count = 1
 	
 		func main(){
-			if true {
+			if enabled() {
 			    count = 2
 				{
 					count = 3
@@ -129,11 +135,13 @@ func TestFunction_GlobalValue(t *testing.T) {
 	t.Run("global value phi merge", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func enabled() bool
+
 		var count = 1
 
 		func main(){
 			count = 2
-			if true {
+			if enabled() {
 			    count = 3
 			}else{
 			    count = 4
@@ -152,10 +160,12 @@ func TestFunction_GlobalValue(t *testing.T) {
 	t.Run("global value phi mergeEX", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func enabled() bool
+
 		var count = 1
 
 		func main(){
-			if true {
+			if enabled() {
 			    count = 3
 			}else{
 			    count = 4
@@ -174,6 +184,8 @@ func TestFunction_GlobalValue(t *testing.T) {
 
 	t.Run("global value phi function", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func enabled() bool
 	
 		var count = 1
 	
@@ -184,7 +196,7 @@ func TestFunction_GlobalValue(t *testing.T) {
 	
 		func main(){
 			println(count) // 1
-			if true {
+			if enabled() {
 			    count = 3
 			}else{
 			    count = 4
@@ -198,6 +210,8 @@ func TestFunction_GlobalValue(t *testing.T) {
 
 	t.Run("global value phi function-if", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func enabled() bool
 	
 		var count = 1
 	
@@ -207,7 +221,7 @@ func TestFunction_GlobalValue(t *testing.T) {
 		}
 
 		func f2(){
-			if true {
+			if enabled() {
 			    count = 3
 			}
 			println(count) // phi(count)[3,1]

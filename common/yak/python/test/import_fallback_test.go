@@ -7,21 +7,21 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
-	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
 // parsePythonProject compiles the virtual FS and returns the application
 // program, failing the test on compile errors.
-func parsePythonProject(t *testing.T, vf *filesys.VirtualFS) *ssaapi.Program {
+func parsePythonProject(t *testing.T, vf *filesys.VirtualFS, opts ...ssaconfig.Option) *ssaapi.Program {
 	t.Helper()
 
-	progs, err := ssaapi.ParseProjectWithFS(
-		vf,
+	opts = append([]ssaconfig.Option{
 		ssaapi.WithLanguage(ssaconfig.PYTHON),
 		ssaapi.WithMemory(true),
-	)
+	}, opts...)
+	progs, err := ssaapi.ParseProjectWithFS(vf, opts...)
 	require.NoError(t, err)
 	require.NotEmpty(t, progs)
 	for _, prog := range progs {
@@ -82,7 +82,10 @@ func TestPythonImportFallback_CompilesModuleOnDemand(t *testing.T) {
 	edges := requirePyUnitEdges(t, vf)
 	require.Empty(t, edges, "same-unit import must not produce unit edges")
 
-	prog := parsePythonProject(t, vf)
+	// Parallel parsing registers deferred file tasks in completion order.
+	// Use one read and parse worker so main.py always builds before settings.py.
+	t.Setenv("YAK_SSA_AST_BUILD_WINDOW_FILES", "1")
+	prog := parsePythonProject(t, vf, ssaconfig.WithCompileConcurrency(1))
 
 	// Direct proof of the on-demand compile: the module file hash lives in
 	// the application UpStream cache.

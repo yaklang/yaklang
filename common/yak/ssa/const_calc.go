@@ -191,6 +191,44 @@ func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
 	return nil
 }
 
+// ConstantBoolean recognizes a Boolean that cannot be replaced by a captured write.
+func ConstantBoolean(value Value) (bool, bool) {
+	if c, ok := ReachingConstant(value); ok {
+		boolean, known := c.GetRawValue().(bool)
+		return boolean, known
+	}
+	return false, false
+}
+
+// ReachingConstant returns a literal that can be used to select control flow.
+func ReachingConstant(value Value) (*ConstInst, bool) {
+	c, ok := ToConstInst(value)
+	if !ok || c == nil || c.ConstType != ConstTypeNormal || c.IsExtern() || valueCapturedByClosure(value) {
+		return nil, false
+	}
+	if !c.IsMember() {
+		return c, true
+	}
+	// Fresh literal containers can supply a constant before the container
+	// reaches an operation that could write to it or retain an alias.
+	owners := c.GetObjectKeyPairs()
+	if len(owners) != 1 {
+		return nil, false
+	}
+	object, key := owners[0].Object, owners[0].Key
+	if object.GetOpcode() != SSAOpcodeMake || object.IsExtern() || object.IsMember() ||
+		object.GetBlock() != c.GetBlock() || object.HasUsers() || valueCapturedByClosure(object) {
+		return nil, false
+	}
+	for _, pair := range object.GetMemberPairs() {
+		if _, known := ToConstInst(pair.Key); !known {
+			return nil, false
+		}
+	}
+	current, ok := GetLatestMemberByKey(object, key)
+	return c, ok && current == c
+}
+
 // foldableShift reports whether a shift count can be folded. Go requires a
 // non-negative count, and a count of 64 or more has no single meaning across
 // the machine widths Reify handles.
@@ -269,21 +307,21 @@ func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
 		}
 	case OpDiv:
 		if x.IsFloat() && y.IsFloat() {
-			if x.Float() == 0 || y.Float() == 0 {
-				return NewConst(0)
+			if y.Float() == 0 {
+				return nil
 			}
 			return NewConst(x.Float() / y.Float())
 		}
 		if x.IsNumber() && y.IsNumber() {
-			if x.Number() == 0 || y.Number() == 0 {
-				return NewConst(0)
+			if y.Number() == 0 {
+				return nil
 			}
 			return NewConst(x.Number() / y.Number())
 		}
 	case OpMod:
 		if x.IsNumber() && y.IsNumber() {
 			if y.Number() == 0 {
-				return NewConst(0)
+				return nil
 			}
 			return NewConst(x.Number() % y.Number())
 		}

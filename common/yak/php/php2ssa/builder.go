@@ -284,6 +284,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.PHP
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }

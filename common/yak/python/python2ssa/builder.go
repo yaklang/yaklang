@@ -111,6 +111,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.PYTHON
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }
@@ -199,6 +203,11 @@ type singleFileBuilder struct {
 	staticLoopControls     []*staticLoopControl
 	wildcardImportPackages []string
 	tryControls            []*tryControl
+	conditionalValues      uint64
+	comprehensionNames     map[string]string
+	signatures             map[*ssa.Function][]pythonParameter
+	skeletonDefaults       map[pythonparser.IStmtContext][]pythonDefault
+	skeletonStmt           pythonparser.IStmtContext
 	// topLevelFuncShells maps each module-level funcdef AST node to its SSA function shell,
 	// pre-created before bodies are built so later-defined callees resolve in earlier defs.
 	topLevelFuncShells map[*pythonparser.FuncdefContext]*ssa.Function
@@ -369,6 +378,9 @@ func (b *singleFileBuilder) resolvePythonSubmoduleImport(bindingName, sourceName
 	}
 	childLib, err := prog.GetOrCreateLibrary(sourceName)
 	if err != nil || childLib == nil {
+		return nil
+	}
+	if childLib.ExportValue.Count() == 0 {
 		return nil
 	}
 	ex := ssa.NewExternLib(bindingName, b.FunctionBuilder, nil)
@@ -636,9 +648,7 @@ func (b *singleFileBuilder) normalizePythonCallArgument(value ssa.Value) ssa.Val
 		ssa.MapTypeKind,
 		ssa.TupleTypeKind:
 		return value
-	case ssa.ClassBluePrintTypeKind,
-		ssa.FunctionTypeKind:
-		value.SetType(ssa.CreateAnyType())
+	case ssa.ClassBluePrintTypeKind, ssa.FunctionTypeKind:
 		return value
 	}
 
@@ -705,6 +715,9 @@ func (b *singleFileBuilder) bindImportedPlaceholder(bindingName, sourceName stri
 	value := b.newDynamicPlaceholder(sourceName)
 	if value == nil || bindingName == "" {
 		return value
+	}
+	if imports := pythonImportPlaceholders(value.GetProgram()); imports != nil {
+		imports.Store(value.GetId(), struct{}{})
 	}
 	b.AssignVariable(b.createVar(bindingName), value)
 	return value

@@ -17,7 +17,7 @@ system($command); //system函数特性 执行结果会自动打印
 	ssatest.CheckSyntaxFlow(t, code,
 		`system( * as $command)`,
 		map[string][]string{
-			"command": {"add(\"ping -c 1 \", Undefined-_GET.ip(valid))"},
+			"command": {`add("ping -c 1 ", castType(string, Undefined-_GET.ip(valid)))`},
 		},
 		ssaapi.WithLanguage(ssaconfig.PHP),
 	)

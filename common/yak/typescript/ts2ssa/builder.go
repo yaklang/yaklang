@@ -45,7 +45,8 @@ func initHandler(fb *ssa.FunctionBuilder) {
 
 type builder struct {
 	*ssa.FunctionBuilder
-	sourceFile *ast.SourceFile
+	sourceFile     *ast.SourceFile
+	shortCircuited *ast.Node
 
 	useStrict         bool
 	contextLabelStack []string
@@ -130,6 +131,10 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 
 func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.TS
+}
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
 }
 
 func (*SSABuilder) UsesDeferredFileBuild() bool {

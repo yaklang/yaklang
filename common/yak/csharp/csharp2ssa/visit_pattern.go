@@ -86,6 +86,20 @@ func (b *singleFileBuilder) emitPatternMatchRaw(value ssa.Value, raw csharpparse
 	if utils.IsNil(value) {
 		value = b.EmitUndefined("subject")
 	}
+	if negated, ok := i.Negated_pattern().(*csharpparser.Negated_patternContext); ok {
+		var condition ssa.Value
+		switch {
+		case negated.Type_() != nil:
+			condition = b.emitIsType(value, b.VisitType(negated.Type_()))
+		case negated.Property_pattern() != nil:
+			condition = b.emitPropertyPatternRaw(value, negated.Property_pattern()).condition
+		case negated.Positional_pattern() != nil:
+			condition = b.emitPositionalPatternRaw(value, negated.Positional_pattern()).condition
+		default:
+			condition = b.binOp(ssa.OpEq, value, b.VisitUnaryExpression(negated.Unary_expression()))
+		}
+		return patternMatchResult{condition: b.EmitUnOp(ssa.OpNot, condition)}
+	}
 	// The grammar's constant-pattern predicate also accepts declaration
 	// expressions, so both `is T x` and `case var x` can arrive wrapped in a
 	// Constant_patternContext. Normalize that recovered shape before treating it

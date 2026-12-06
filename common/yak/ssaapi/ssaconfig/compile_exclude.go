@@ -54,7 +54,6 @@ var DefaultCompileExcludeDirNames = []string{
 	"dist",
 	"obj",
 	"out",
-	"pkg",
 	"target",
 	// C/C++ build machinery
 	"CMakeFiles",
@@ -108,6 +107,8 @@ var DefaultCompileExcludeGlobs = []string{
 	"Vendor/**",
 	"**/vendor/**",
 	"vendor/**",
+	// Go's module cache is a dependency tree. Project pkg/ directories are source.
+	"**/go/pkg/mod/**",
 	"**/target/**",
 	"**include/**",
 	"**caches/**",

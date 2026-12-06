@@ -80,6 +80,7 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 
 	extraDesc := NewExtraDesc()
 	haveFileSystem := false
+	var languages []string
 	for _, item := range i.DescriptionItems().(*sf.DescriptionItemsContext).AllDescriptionItem() {
 		ret, ok := item.(*sf.DescriptionItemContext)
 		if !ok || ret.Comment() != nil { // skip comment
@@ -115,15 +116,7 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 		case SFDescKeyType_Level:
 			y.rule.Severity = schema.ValidSeverityType(value)
 		case SFDescKeyType_Lang:
-			rule, err := ssaconfig.ValidateLanguage(value)
-			if err != nil {
-				log.Warnf("validate language failed: %s", err)
-				continue
-			}
-			if y.rule.Language == "" {
-				y.rule.Language = rule
-			}
-			extraDesc.language = value
+			languages = append(languages, value)
 		case SFDescKeyType_CVE:
 			y.rule.CVE = value
 		case SFDescKeyType_CWE:
@@ -168,10 +161,33 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 		}
 		// y.EmitAddDescription(key, value)
 	}
+	for _, value := range languages {
+		language, err := ssaconfig.ValidateLanguage(value)
+		if err != nil {
+			language = ssaconfig.Language(strings.ToLower(strings.TrimSpace(value)))
+			if !y.rule.IsSourceMode() || !isSourceOnlyLanguage(language) {
+				log.Warnf("validate language failed: %s", err)
+				continue
+			}
+		}
+		if y.rule.Language == "" {
+			y.rule.Language = language
+		}
+		extraDesc.language = value
+	}
 	if haveFileSystem {
 		y.verifyFsInfo = append(y.verifyFsInfo, extraDesc)
 	}
 	return nil
+}
+
+func isSourceOnlyLanguage(language ssaconfig.Language) bool {
+	switch language {
+	case "dockerfile", "kubernetes", "ruby", "solidity", "swift", "terraform":
+		return true
+	default:
+		return false
+	}
 }
 
 func (y *SyntaxFlowVisitor) VisitAlertStatement(raw sf.IAlertStatementContext) {

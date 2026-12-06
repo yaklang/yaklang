@@ -307,12 +307,14 @@ func Test_Pointer_cfg(t *testing.T) {
 
 	t.Run("pointer cfg if", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 	
 		func main(){
 			a := 1
 			p := &a
 
-			if a > 0 {
+			if a > threshold() {
 				*p = 2
 			} else {
 				*p = 3
@@ -374,11 +376,13 @@ func Test_Pointer_cfg(t *testing.T) {
 	t.Run("pointer cfg if local", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 		func main(){
 			a := 1
 			p := &a
 
-			if a > 0 {
+			if a > threshold() {
 				a := 2
 				*p = 4
 			} else {
@@ -460,12 +464,14 @@ func Test_Pointer_cfg(t *testing.T) {
 	t.Run("pointer cfg if address", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
+		func threshold() int
+
 			func main(){
 			a := 1
 			b := 2
 			var p *int
 		
-			if a > b {
+			if a > threshold() {
 				p = &a
 			} else {
 				p = &b

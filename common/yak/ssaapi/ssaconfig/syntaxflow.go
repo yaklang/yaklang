@@ -67,6 +67,9 @@ type SyntaxFlowScanConfig struct {
 	// catches after the fact. 0 means no work budget (legacy: only RuleTimeout).
 	// Default in `yak code-scan` is 50k; tune via --rule-work-limit.
 	RuleWorkLimit int64 `json:"rule_work_limit"`
+	// IncludeWorkLimit optionally bounds each cold, program-wide cacheable
+	// library separately. Zero shares the calling rule's remaining budget.
+	IncludeWorkLimit int64 `json:"include_work_limit"`
 }
 
 // --- SyntaxFlow 配置 Get/Set 方法 ---
@@ -189,6 +192,13 @@ func (c *Config) GetScanRuleWorkLimit() int64 {
 		return 0
 	}
 	return c.SyntaxFlowScan.RuleWorkLimit
+}
+
+func (c *Config) GetScanIncludeWorkLimit() int64 {
+	if c == nil || c.SyntaxFlowScan == nil {
+		return 0
+	}
+	return max(0, c.SyntaxFlowScan.IncludeWorkLimit)
 }
 
 func (c *Config) GetScanIgnoreLanguage() bool {
@@ -345,6 +355,18 @@ func WithScanRuleWorkLimit(limit int64) Option {
 			return err
 		}
 		c.SyntaxFlowScan.RuleWorkLimit = limit
+		return nil
+	}
+}
+
+// WithScanIncludeWorkLimit gives each cold, program-wide cacheable include
+// its own limit. Non-positive values use the rule budget end to end.
+func WithScanIncludeWorkLimit(limit int64) Option {
+	return func(c *Config) error {
+		if err := c.ensureSyntaxFlowScan("Scan Include Work Limit"); err != nil {
+			return err
+		}
+		c.SyntaxFlowScan.IncludeWorkLimit = max(0, limit)
 		return nil
 	}
 }

@@ -9,8 +9,28 @@ import (
 
 type goFieldSelector struct {
 	path      []string
+	method    bool
 	ambiguous bool
 	unknown   bool
+}
+
+// Require the entire named method set before linking a concrete blueprint.
+// Empty interfaces do not introduce any dispatch targets.
+func hasGoInterfaceMethods(typ ssa.Type, iface *ssa.InterfaceType) bool {
+	required := iface.GetMethod()
+	if len(required) == 0 {
+		return false
+	}
+	for name := range required {
+		if typ.GetMethod()[name] != nil {
+			continue
+		}
+		object := goSelectorObjectType(typ)
+		if object == nil || !resolveGoFieldSelector(object, name).method {
+			return false
+		}
+	}
+	return true
 }
 
 func goPointerType(target ssa.Type) *ssa.ObjectType {
@@ -56,8 +76,10 @@ func resolveGoFieldSelector(root *ssa.ObjectType, name string) goFieldSelector {
 				unknown = true
 				continue
 			}
-			if key := typ.GetKeybyName(name); !utils.IsNil(key) {
+			method := typ.GetMethod()[name] != nil
+			if key := typ.GetKeybyName(name); !utils.IsNil(key) || method {
 				matches += item.count
+				found.method = method
 				found.path = append(append([]string(nil), item.path...), name)
 			}
 			for embeddedName, embedded := range typ.AnonymousField {
@@ -150,6 +172,10 @@ func (b *astbuilder) resolveGoSelector(object ssa.Value, name string, wantMethod
 	for _, field := range selector.path[:len(selector.path)-1] {
 		object = b.ReadMemberCallValue(object, b.EmitConstInstPlaceholder(field))
 		object = b.dereferenceGoSelector(object)
+	}
+	if selector.method {
+		// Bind the method to the receiver at the end of the embedding path.
+		return object, nil, false, false
 	}
 	return object, b.EmitConstInstPlaceholder(name), true, true
 }

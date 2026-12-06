@@ -1126,6 +1126,12 @@ func init() {
 			*/
 			var vals []sfvm.ValueOperator
 			var tmpMap = make(map[string]sfvm.ValueOperator)
+			type typedInput struct {
+				program *Program
+				id      int64
+			}
+			ctx := frame.GetContext()
+			budget := frame.GetConfig().GetWorkBudget()
 			addVals := func(val *Value, typ string) {
 				if typ == "" {
 					return
@@ -1148,14 +1154,23 @@ func init() {
 				// Re-check the per-rule ctx + total-work budget here so the
 				// --rule-timeout / --rule-work-limit budgets bail this loop instead
 				// of the rule running for hours inside one opcode.
-				if err := frame.GetConfig().BailCheck(); err != nil {
-					return err
-				}
 				switch val := operator.(type) {
 				case *Value:
+					id := val.GetId()
+					key := typedInput{val.ParentProgram, id}
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if id > 0 {
+						if budget.EnterDistinctWork(key) {
+							return sfvm.ErrRuleWorkLimitExceeded
+						}
+					} else if budget.EnterWork() {
+						return sfvm.ErrRuleWorkLimitExceeded
+					}
 					typ := val.GetType()
 					if typ == nil || typ.t == nil {
-						return utils.Errorf("native call type name failed: the value have %s no type", val.String())
+						return nil
 					}
 					fts := typ.t.GetFullTypeNames()
 					if len(fts) == 0 {
@@ -1166,7 +1181,6 @@ func init() {
 							index := strings.Index(ft, ":")
 							if index != -1 {
 								ft = ft[:index]
-								addVals(val, ft)
 							}
 							lastIndex := strings.LastIndex(ft, ".")
 							if lastIndex != -1 && len(ft) > lastIndex+1 {
@@ -1246,34 +1260,72 @@ func init() {
 	registerNativeCall(
 		NativeCall_GetFormalParams,
 		nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, actualParams *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+			type functionMatch struct {
+				value    *Value
+				function *ssa.Function
+			}
 			var vals []sfvm.ValueOperator
-			v.Recursive(func(operator sfvm.ValueOperator) error {
+			ctx := frame.GetContext()
+			appendParams := func(match functionMatch) {
+				for _, id := range match.function.Params {
+					param, ok := match.function.GetValueById(id)
+					if !ok || param == nil {
+						continue
+					}
+					if newValue := match.value.NewValue(param); newValue != nil {
+						newValue.AppendPredecessor(match.value, frame.WithPredecessorContext("getFormalParams"))
+						sfvm.MergeAnchor(match.value, newValue)
+						vals = append(vals, newValue)
+					}
+				}
+			}
+			const batchSize = 256
+			batch := make([]functionMatch, 0, batchSize)
+			flush := func() {
+				ids := make(map[string][]int64)
+				for _, match := range batch {
+					name := match.function.GetProgram().Name
+					ids[name] = append(ids[name], match.function.Params...)
+				}
+				for name, params := range ids {
+					ssadb.PreloadIrCodesByIdsFast(ssadb.GetDB(), name, params)
+				}
+				for _, match := range batch {
+					appendParams(match)
+				}
+				batch = batch[:0]
+			}
+			_ = v.Recursive(func(operator sfvm.ValueOperator) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				val, ok := operator.(*Value)
+				if !ok || val.getOpcode() != ssa.SSAOpcodeFunction {
+					return nil
+				}
+				function, ok := ssa.ToFunction(val.getValue())
 				if !ok {
 					return nil
 				}
-				if val.getOpcode() == ssa.SSAOpcodeFunction {
-					rets, ok := ssa.ToFunction(val.getValue())
-					if !ok {
-						return nil
+				match := functionMatch{val, function}
+				program := function.GetProgram()
+				if program != nil && program.DatabaseKind == ssa.ProgramCacheDBRead {
+					batch = append(batch, match)
+					if len(batch) == batchSize {
+						flush()
 					}
-					for _, param := range rets.Params {
-						param, ok := rets.GetValueById(param)
-						if !ok || param == nil {
-							continue
-						}
-						newVal := val.NewValue(param)
-						if newVal != nil {
-							newVal.AppendPredecessor(val, frame.WithPredecessorContext("getFormalParams"))
-							sfvm.MergeAnchor(val, newVal)
-							vals = append(vals, newVal)
-						}
+				} else {
+					if len(batch) != 0 {
+						flush()
 					}
+					appendParams(match)
 				}
 				return nil
 			})
+			if len(batch) != 0 && ctx.Err() == nil {
+				flush()
+			}
 			if len(vals) > 0 {
-				// fmt.Println("getFormalParams: ", vals)
 				return true, sfvm.NewValues(vals), nil
 			}
 			return false, nil, utils.Error("no value(formal params) found")
