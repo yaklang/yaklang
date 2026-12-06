@@ -1,0 +1,50 @@
+desc(
+	mode: "ssa"
+	language: "java"
+	title: "Java request data selects a session attribute for a fixed value"
+	title_zh: "Java 请求数据控制 HTTP 会话属性名"
+	type: vuln
+	level: "middle"
+	rule_id: "ssa-java-session-request-attribute-name"
+	risk: "access-control"
+	cwe: "CWE-501"
+	desc: "Request data selects which server-side session attribute receives a fixed value. An unrestricted attribute name can replace application-managed state even when the value is owned by the server."
+	solution: "Choose a fixed server-side attribute name or map allowed client selections to server-owned names."
+	alert_num: 1
+	"file://SessionAttributeName.java": <<<POS
+import jakarta.servlet.http.HttpServletRequest;
+
+class SessionAttributeName {
+    void save(HttpServletRequest request) {
+        request.getSession().setAttribute(request.getParameter("preference"), "enabled");
+    }
+}
+POS
+	"safefile://FixedSessionAttributeName.java": <<<NEG
+import javax.servlet.http.HttpServletRequest;
+
+class FixedSessionAttributeName {
+    void save(HttpServletRequest request) {
+        request.getSession().setAttribute("preference", request.getParameter("preference"));
+        request.setAttribute(request.getParameter("preference"), "enabled");
+        String key = "preference:" + getClass().getName();
+        request.getSession().setAttribute(key, "enabled");
+    }
+}
+NEG
+)
+
+.setAttribute as $attributeMethods;
+.putValue as $attributeMethods;
+$attributeMethods?{<getObject><fullTypeName>?{have: /^(javax|jakarta)\.servlet\.http\.HttpSession$/}} as $sessionMethods;
+.getSession?{<getObject><fullTypeName>?{have: /^(javax|jakarta)\.servlet\.http\.HttpServletRequest(Wrapper)?$/}}() as $requestSessions;
+$attributeMethods?{<getObject> & $requestSessions} as $sessionMethods;
+$sessionMethods() as $writes;
+$writes?{<getActualParams><slice(index=2)>?{opcode: const}} as $fixedValueWrites;
+check $fixedValueWrites;
+<include('java-spring-mvc-param')> as $spring;
+<include('java-servlet-param')> as $servlet;
+$servlet - $requestSessions as $requestInput;
+$spring + $requestInput as $source;
+$fixedValueWrites?{<getActualParams><slice(index=1)>?{!opcode: const}?{<self> #{until: `* & $source`}-> & $source}} as $hit;
+alert $hit

@@ -39,10 +39,19 @@ SOLUTION
 [CWE-20](https://cwe.mitre.org/data/definitions/20.html)
 REFERENCE
 )
+_POST as $param1
 _POST.* as $param1
+_GET as $param2
 _GET.* as $param2
+_REQUEST as $param3
 _REQUEST.* as $param3
+_COOKIE as $param4
 _COOKIE.* as $param4
+_SERVER./^(?:HTTP_[A-Z0-9_]+|QUERY_STRING|REQUEST_URI|PATH_INFO)$/ as $extra
+filter_input()?{<self><getActualParams><slice(index=0)>?{have: /\bINPUT_(?:GET|POST|COOKIE|SERVER)\b|^[0125]$/}} as $extra
+file_get_contents()?{<self><getActualParams><slice(index=0)>?{opcode: const && have: /^"?php:\/\/input"?$/}} as $extra
+getallheaders() as $extra
+apache_request_headers() as $extra
 
 
 $param1 + $param2 + $param3 + $param4 + $extra as $output

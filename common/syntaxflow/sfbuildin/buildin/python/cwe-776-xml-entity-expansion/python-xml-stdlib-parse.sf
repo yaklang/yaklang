@@ -1,0 +1,52 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python standard-library XML parser receives untrusted input"
+	title_zh: "Python ??? XML ??????????"
+	type: audit
+	level: "info"
+	risk: "xml-entity-processing"
+	rule_id: "82dbb9b5-3a2c-40cc-96e2-9e5527fdd59c"
+	desc: <<<DESC
+### Risk
+The standard-library ElementTree parser relies on Expat for input handling. Review the runtime version and input limits for document parsing exposed to untrusted data. External entity behavior depends on the parser and its configuration.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Keep Expat up to date, enforce document size limits and prefer defusedxml when accepting untrusted XML.
+SOLUTION
+)
+
+<include('python-user-input')> as $source;
+xml.etree.ElementTree./^(parse|fromstring|fromstringlist|iterparse|XML|XMLID)$/(* as $data,) as $parse;
+$data?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$parse?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+alert $hit for {
+	title: "Review standard-library XML parsing of untrusted input",
+	title_zh: "?? Python ???????? XML",
+	level: "info",
+	type: "audit",
+	risk: "xml-entity-processing",
+}
+
+desc(
+	lang: python
+	alert_min: 1
+	'file://unsafe_xml.py': <<<UNSAFE
+import xml.etree.ElementTree
+from flask import request
+
+def bad():
+    xml.etree.ElementTree.parse(request.args.get("path", ""))
+    xml.etree.ElementTree.fromstring(request.args.get("xml", "").encode())
+UNSAFE
+	'safefile://safe_xml.py': <<<SAFE
+from flask import request
+from xml.etree import ElementTree
+from defusedxml.ElementTree import fromstring
+
+def ok():
+    ElementTree.fromstring("<local/>")
+    return fromstring(request.get_data())
+SAFE
+)

@@ -1,8 +1,8 @@
 desc(
 	mode: "struct"
 	language: "java"
-	title: "结构匹配：Java MD5 MessageDigest"
-	title_zh: "结构匹配：Java MD5 MessageDigest"
+	title: "结构匹配：Java MD2, MD4 and MD5 MessageDigest"
+	title_zh: "结构匹配：Java MD2, MD4 and MD5 MessageDigest"
 	type: vuln
 	level: "middle"
 	rule_id: "struct-java-md5"
@@ -33,7 +33,7 @@ class HashSafe {
 NEG
 )
 
-MessageDigest.getInstance?(, *?{opcode: const && have: /^MD5$/},) as $call
+MessageDigest.getInstance?(, *?{opcode: const && have: /(?i)^MD[245]$/},) as $call
 alert $call for {
 	level: "middle",
 	title: "Weak MD5 Digest",

@@ -47,10 +47,26 @@ REFERENCE
 <include("csharp-user-input")> as $input
 <include("csharp-http-request-sink")> as $sink
 
-$sink(* #{include: `* & $input`}->) as $high
-$high?{!<self><getActualParams>?{have: /(?i)(EscapeDataString|EscapeUriString|UrlEncode)/}} as $hit
+Uri.EscapeDataString() as $escaped
+WebUtility.UrlEncode() as $escaped
+HttpUtility.UrlEncode() as $escaped
 
-alert $hit for {
+$sink() as $request
+// Instance calls put the receiver before the first explicit argument.
+$request<getCallee><getObject> as $receiver
+$request?{<getActualParams><slice(index=0)> & $receiver} as $instanceCall
+
+.SendAsync() as $send
+$instanceCall?{!(* & $send)}?{<getActualParams><slice(index=1)>?{!opcode: const}?{<self> #{until: `* & $input`, exclude: `* & $escaped`}-> & $input}} as $high
+$request?{!(* & $instanceCall) && !(* & $send)}?{<getActualParams><slice(index=0)>?{!opcode: const}?{<self> #{until: `* & $input`, exclude: `* & $escaped`}-> & $input}} as $high
+
+// SendAsync takes a request with a RequestUri or a URL in its second constructor argument.
+$instanceCall?{* & $send} as $sendRequest
+$sendRequest?{<getActualParams><slice(index=1)> & $input} as $high
+$sendRequest?{<getActualParams><slice(index=1)>.RequestUri?{!opcode: const}?{<self> #{until: `* & $input`, exclude: `* & $escaped`}-> & $input}} as $high
+$sendRequest?{<getActualParams><slice(index=1)>?{<getCallee><name>?{have: /(^|\.)HttpRequestMessage$/}}<getActualParams><slice(index=2)>?{!opcode: const}?{<self> #{until: `* & $input`, exclude: `* & $escaped`}-> & $input}} as $high
+
+alert $high for {
 	title: "C#/.NET SSRF via outbound HTTP",
 	title_zh: "C#/.NET 出站 HTTP SSRF",
 	level: "middle",
@@ -62,35 +78,69 @@ alert $hit for {
 
 desc(
 	lang: csharp
-	alert_min: 1
+	alert_exact: 6
 	'file://unsafe_ssrf.cs': <<<UNSAFE
+using System;
+using System.Net;
 using System.Net.Http;
 using System.Web;
 
 public class Controller {
     public void Handle(HttpRequest Request) {
-        string q = Request.QueryString["url"];
         HttpClient c = new HttpClient();
-        c.GetAsync(q);
+        string getUrl = Request.QueryString["clientUrl"];
+        c.GetAsync(getUrl);
+        WebRequest.Create(Request.QueryString["requestUrl"]);
+        new WebClient().DownloadString(Request.QueryString["downloadUrl"]);
+        string taintedUrl = Request.QueryString["postUrl"];
+        var content = new StringContent("body");
+        c.PostAsync(taintedUrl, content);
+        c.SendAsync(new HttpRequestMessage(HttpMethod.Get, Request.QueryString["sendUrl"]));
+        var message = new HttpRequestMessage();
+        message.RequestUri = new Uri(Request.QueryString["assignedUrl"]);
+        c.SendAsync(message);
     }
 }
 UNSAFE
 	'safefile://safe_ssrf.cs': <<<SAFE
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Web;
+
 class SafeSsrf {
-    static string Fetch() {
-        return "static";
+    void Handle(HttpRequest Request, HttpClient client, OrderRepository _orderRepository, IRequestProvider _requestProvider, Cache cache, Mediator _mediator) {
+        string orderId = Request.QueryString["orderId"];
+        string uri = Request.QueryString["uri"];
+        string key = Request.QueryString["key"];
+        _orderRepository.GetAsync(orderId);
+        _requestProvider.GetAsync<CatalogRoot>(uri);
+        cache.GetAsync(key);
+        _mediator.SendAsync(orderId);
+        client.GetAsync("https://example.com/fixed");
+        var userBody = new StringContent(Request.Form["body"]);
+        var userFileName = Request.QueryString["fileName"];
+        client.PostAsync("https://api.example.com/v1", userBody);
+        new WebClient().DownloadFile("https://cdn.example.com/f.bin", userFileName);
+        var message = new HttpRequestMessage(HttpMethod.Post, "https://api.example.com/v1");
+        message.Content = userBody;
+        client.SendAsync(message);
     }
 }
 SAFE
 	'safefile://safe_fixed_host_ssrf.cs': <<<SAFE_FIXED
 using System;
+using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
+using System.Web;
 
 class Items {
     public async Task Get(HttpClient client, string id) {
         var url = "https://api.example.com/items/" + Uri.EscapeDataString(id);
         await client.GetAsync(url);
+        await client.GetAsync("https://api.example.com/items?q=" + WebUtility.UrlEncode(id));
+        await client.GetAsync("https://api.example.com/items?q=" + HttpUtility.UrlEncode(id));
     }
 }
 SAFE_FIXED

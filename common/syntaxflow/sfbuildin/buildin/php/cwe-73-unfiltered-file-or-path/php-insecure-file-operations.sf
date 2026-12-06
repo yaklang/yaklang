@@ -2,7 +2,7 @@ desc(
 	mode: "ssa"
 	title: "数据流：Check PHP Insecure File Operations"
 	title_zh: "数据流：检测PHP不安全的文件操作"
-	type: vul
+	type: vuln
 	risk: "file-operation"
 	desc: <<<DESC
 ### 漏洞描述

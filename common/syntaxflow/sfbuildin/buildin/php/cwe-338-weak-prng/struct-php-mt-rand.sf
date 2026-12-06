@@ -3,7 +3,7 @@ desc(
 	language: "php"
 	title: "结构匹配：PHP mt_rand"
 	title_zh: "结构匹配：PHP mt_rand"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "struct-php-mt-rand"
 	risk: "weak-randomness"
@@ -38,7 +38,7 @@ NEG
 )
 
 mt_rand() as $call
-mt_rand(* as $a) as $call
+rand() as $call
 alert $call for {
 	level: "middle",
 	title: "Struct scan: PHP mt_rand",

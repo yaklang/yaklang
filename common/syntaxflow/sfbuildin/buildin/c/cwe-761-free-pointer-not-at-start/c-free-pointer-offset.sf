@@ -1,0 +1,47 @@
+desc(
+	mode: "ssa"
+	language: "c"
+	title: "C free of a pointer offset from an allocation"
+	title_zh: "C 释放偏离分配起点的指针"
+	type: vuln
+	level: "high"
+	rule_id: "ssa-c-free-pointer-offset"
+	risk: "resource-cleanup"
+	cwe: "CWE-761"
+	desc: "### Invalid deallocation\nA pointer with a nonzero offset from the allocation base is passed to free."
+	solution: "### Preserve the allocation base\nKeep the original pointer for deallocation and use a separate pointer to traverse the buffer."
+	alert_min: 1
+	"file://offset.c": <<<C
+#include <stdlib.h>
+void release(void) {
+    char *base = malloc(32);
+    if (base) {
+        free(base + 1);
+    }
+}
+C
+	"safefile://base.c": <<<C
+#include <stdlib.h>
+void release(void) {
+    char *base = malloc(32);
+    if (base) {
+        char *cursor = base + 1;
+        *cursor = 0;
+        free(base);
+    }
+}
+C
+)
+
+/^(?:malloc|calloc|realloc|aligned_alloc|strdup|strndup)$/() as $allocation
+free(*<slice(index=0)> as $pointer)
+$pointer?{opcode: add || opcode: sub}?{<self><string>?{have: /^(?:add|sub)\(.*,\s*[1-9][0-9]*\)$/}} as $offset
+
+// The C frontend represents standard allocation calls as heap objects.
+$offset #{hook: '*?{opcode: make} as $objects'}->
+$objects<sourceCode><regexp(<<<ALLOC
+\b(?:malloc|calloc|realloc|aligned_alloc|strdup|strndup)\s*\(
+ALLOC
+)><getPredecessors(depth=2)>?{opcode: make} as $allocation
+$offset?{<self> #{until: '* & $allocation'}->} as $hit
+alert $hit

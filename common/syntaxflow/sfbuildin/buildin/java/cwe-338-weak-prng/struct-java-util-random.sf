@@ -42,9 +42,15 @@ class RndSafe {
 NEG
 )
 
-Random.nextInt as $call
-Random.nextInt(* as $bound) as $call
-Random.nextLong as $call
+Random()?{<fullTypeName>?{have: /(^|\.)java\.util\.Random$/ || have: /^Random$/}} as $random
+/^java\.util\.Random(?:\.java\.util\.Random)?$/() as $random
+$random.nextInt() as $call
+$random.nextLong() as $call
+$random.nextFloat() as $call
+$random.nextDouble() as $call
+$random.nextGaussian() as $call
+$random.nextBytes() as $call
+
 alert $call for {
 	level: "middle",
 	title: "Weak java.util.Random",
@@ -52,3 +58,24 @@ alert $call for {
 	message: "结构扫描：Java java.util.Random",
 	risk: "weak-randomness",
 }
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://Qualified.java": <<<CASE
+class Qualified {
+    void values(byte[] bytes) {
+        java.util.Random r = new java.util.Random();
+        r.nextInt(10);
+        r.nextLong();
+        r.nextFloat();
+        r.nextDouble();
+        r.nextGaussian();
+        r.nextBytes(bytes);
+    }
+}
+CASE
+	"safefile://Secure.java": <<<CASE
+class Secure { long value() { return new java.security.SecureRandom().nextLong(); } }
+CASE
+)

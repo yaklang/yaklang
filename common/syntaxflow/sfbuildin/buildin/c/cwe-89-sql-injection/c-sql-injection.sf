@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	title: "数据流：Check C SQL Injection Vulnerability"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk: "sql-injection"
 	cwe: "CWE-89"
@@ -116,15 +116,12 @@ SOLUTION
 REFERENCE
 )
 
-mysql_query(*<slice(index=1)> #-> as $sink);
-mysql_real_query(*<slice(index=1)> #-> as $sink);
-sqlite3_exec(*<slice(index=1)> #-> as $sink);
-sqlite3_prepare_v2(*<slice(index=1)> #-> as $sink);
+/^(?:mysql_query|mysql_real_query|sqlite3_exec|sqlite3_prepare(?:_v[23])?|PQexec|PQexecParams|PQsendQuery|PQsendQueryParams)$/(*<slice(index=1)> as $query)
+/^(?:PQprepare|PQsendPrepare)$/(*<slice(index=2)> as $query)
 
 <include('c-user-input')> as $user_input;
-$sink?{!opcode:const} as $sql_exec;
-
-$user_input & $sql_exec as $high;
+/^(?:atoi|atol|atoll|strtol|strtoll|strtoul|strtoull|strtod|strtof|strtold)$/() as $number
+$query?{!opcode: const}?{<self> #{until: '* & $user_input', exclude: '* & $number'}->} as $high
 
 alert $high for {
 	level: "middle",

@@ -54,16 +54,11 @@ REFERENCE
 
 <include("csharp-user-input")> as $input
 
-File.ReadAllText as $sink
-File.ReadAllBytes as $sink
-File.WriteAllText as $sink
-File.WriteAllBytes as $sink
-File.Delete as $sink
-File.Open as $sink
-File.OpenRead as $sink
-File.OpenWrite as $sink
+File./^(?:ReadAllText|ReadAllBytes|WriteAllText|WriteAllBytes)(?:Async)?$/ as $sink
+File./^(?:Delete|Open|OpenRead|OpenWrite|Create)$/ as $sink
 
-$sink(* #{until: `* & $input`}->) as $high
+$sink(*<slice(index=0)> as $path)
+$path?{<self> #{until: '* & $input'}->} as $high
 
 alert $high for {
 	title: "C#/.NET Path Traversal via File API",
@@ -91,9 +86,12 @@ public class Controller {
 }
 UNSAFE
 	'safefile://safe_path.cs': <<<SAFE
+using System.IO;
+using System.Web;
+
 class SafePath {
-    static string Name() {
-        return "report.txt";
+    static void Save(HttpRequest Request) {
+        File.WriteAllText("/data/report.txt", Request.Form["body"]);
     }
 }
 SAFE

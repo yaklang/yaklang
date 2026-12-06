@@ -1,0 +1,40 @@
+desc(
+	mode: "ssa"
+	language: "php"
+	title: "PHP request data passed to legacy code evaluation"
+	title_zh: "PHP 旧版求值函数执行来自请求的代码"
+	type: vuln
+	level: "high"
+	risk: "code-injection"
+	cwe: "CWE-94"
+	rule_id: "43d98bb1-1f90-4582-9a43-8570852c2d5b"
+	desc: "### Request-controlled legacy code execution\nThe removed create_function API and string assert in PHP versions before 8.0 can evaluate request data as PHP code."
+	solution: "### Replace dynamic code evaluation\nUse a closure instead of create_function and pass a boolean expression to assert."
+	alert_min: 1
+	"file://legacy.php": <<<PHP
+<?php
+create_function('$value', 'return ' . $_GET['expression'] . ';');
+assert($_POST['expression']);
+PHP
+	"safefile://boolean.php": <<<PHP
+<?php
+assert($_GET['value'] === 'ready');
+$convert = function ($value) { return intval($value); };
+PHP
+)
+
+/^(?:create_function|assert)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
+
+<include('php-injection-input')> as $sources
+<include('php-numeric-value')> as $numeric
+create_function(* as $code)
+assert(*<slice(index=0)> as $assertion)
+$assertion?{!(opcode: eq || opcode: neq || opcode: gt || opcode: lt || opcode: gteq || opcode: lteq || opcode: "and" || opcode: "or" || opcode: "not")} as $code
+
+$code?{<self> #{
+	until: '* & $sources',
+	exclude: '* & $numeric',
+}->} as $potential
+$potential - $validated as $hit
+alert $hit

@@ -1,5 +1,6 @@
 desc(
 	mode: "struct"
+	type: audit
 	language: "java"
 	title_zh: "结构匹配：审计Java 使用System.out输出流"
 	title: "结构匹配：Audit Java Usage of System.out Output Stream"

@@ -40,13 +40,16 @@ void MD5_Init(void *c);
 void bad(void *c) { MD5_Init(c); }
 
 POS
+	"file://digest.c": <<<POS
+#include <openssl/evp.h>
+const EVP_MD *legacy_digest(void) { return EVP_md5(); }
+POS
 	"safefile://ok.c": <<<NEG
 void ok(void) { int n = 1; }
 
 NEG
 )
-MD5_Init as $call
-MD5_Init(* as $arg) as $call
+/^(?:MD5(?:_Init)?|SHA1(?:_Init)?|EVP_(?:md5|md4|sha1))$/() as $call
 alert $call for {
 	level: "middle",
 	title: "结构扫描：C MD5_Init",

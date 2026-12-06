@@ -1,7 +1,7 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "php"
-	title: "结构匹配：PHP unlink"
+	title: "PHP request-controlled file deletion"
 	title_zh: "结构匹配：PHP unlink"
 	type: vuln
 	level: "middle"
@@ -18,7 +18,7 @@ arbitrary-file-delete
 该用法属于已知危险 API 或弱密码学配置，可能被用于绕过校验、执行代码或泄露机密。
 
 ### 检测方式
-结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
+数据流分析检查 unlink 的路径参数是否来自请求。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -27,21 +27,24 @@ SOLUTION
 	alert_min: 1
 	"file://a.php": <<<POS
 <?php
-function d($p) { unlink($p); }
+unlink($_GET['path']);
 
 POS
 	"safefile://s.php": <<<NEG
 <?php
-function d($p) { echo htmlspecialchars($p); }
+$temp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . bin2hex(random_bytes(16));
+unlink($temp);
 
 NEG
 )
 
-unlink(* as $p) as $call
+<include('php-param')> as $request
+unlink() as $candidates
+$candidates?{<self><getActualParams><slice(index=0)> #{until: '* & $request'}->} as $call
 alert $call for {
 	level: "middle",
-	title: "Struct scan: PHP unlink",
+	title: "Request-controlled path passed to unlink",
 	title_zh: "结构扫描：PHP unlink",
-	message: "结构扫描：PHP unlink",
+	message: "检测到请求数据流入 unlink 的路径参数。",
 	risk: "arbitrary-file-delete",
 }

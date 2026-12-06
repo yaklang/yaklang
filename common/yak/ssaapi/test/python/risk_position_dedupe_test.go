@@ -1,7 +1,6 @@
 package python
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,11 +14,11 @@ import (
 // iteration has the same source position, so the result must keep one risk
 // row for that position instead of one row per unrolled call.
 func TestRiskDedupeBySourcePosition(t *testing.T) {
-	rule, err := os.ReadFile("../../../../syntaxflow/sfbuildin/buildin/python/cwe-94-code-injection/python-exec.sf")
-	require.NoError(t, err)
-
+	const rule = `desc(mode: "ssa", language: "python", title: "Loop call")
+record() as $call
+alert $call`
 	vfs := filesys.NewVirtualFs()
-	vfs.AddFile("loop.py", "for i in range(20):\n    exec(\"pass\")\n")
+	vfs.AddFile("loop.py", "for i in range(20):\n    record(i)\n")
 
 	ssatest.CheckWithFS(vfs, t, func(programs ssaapi.Programs) error {
 		// The in-memory pass has no program name; buildSSARisk needs one.
@@ -28,7 +27,7 @@ func TestRiskDedupeBySourcePosition(t *testing.T) {
 				prog.Program.Name = "risk-position-dedupe"
 			}
 		}
-		result, err := programs.SyntaxFlowWithError(string(rule), ssaapi.QueryWithMemory())
+		result, err := programs.SyntaxFlowWithError(rule, ssaapi.QueryWithMemory())
 		require.NoError(t, err)
 
 		// The rule itself still reports every unrolled call...

@@ -3,7 +3,7 @@ desc(
 	risk: "information-exposure"
 	title: "结构匹配：Check Java Information Exposure Through PrintStackTrace"
 	title_zh: "结构匹配：检查Java通过PrintStackTrace泄露信息"
-	type:security
+	type: audit
 	desc: <<<DESC
 ### 漏洞描述
 
