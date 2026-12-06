@@ -118,11 +118,8 @@ func TestIRQueryPlansUseRetainedIndexes(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			plan := queryPlan(t, db, testCase.query)
-			require.NotContains(t, plan, "SCAN ir_codes")
-			require.NotContains(t, plan, "SCAN ir_types_v2")
-			require.NotContains(t, plan, "SCAN ir_offsets")
-			require.NotContains(t, plan, "SCAN ir_indices_v1")
-			require.NotContains(t, plan, "SCAN ir_name_pool_v1")
+			require.NotRegexp(t, `(?i)\bSCAN (?:TABLE )?[\w"]+`, plan)
+			require.NotContains(t, plan, "(program_name=?)")
 			used := false
 			for _, index := range testCase.index {
 				if strings.Contains(plan, index) {
@@ -156,7 +153,7 @@ func seedIRRows(t *testing.T, db *gorm.DB, rows int) {
 	for i := 0; i < rows; i++ {
 		program := fmt.Sprintf("p%d", i%3)
 		codes = append(codes, &IrCode{
-			ProgramName: program, CodeID: int64(i + 1), Opcode: 5,
+			ProgramName: program, CodeID: int64(i + 1), Opcode: int64(i%21 + 1),
 			OpcodeName: "ConstInst", ConstType: irCodeConstTypeNormal,
 			String: fmt.Sprintf("v%d", i+1), Version: "v1.0.0",
 			ProgramCompileHash: fmt.Sprintf("hash%d", i%17),

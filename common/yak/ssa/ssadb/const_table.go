@@ -560,7 +560,8 @@ func GetIrConstValue(db *gorm.DB, program string, constID int64) *IrConstValue {
 	if db == nil {
 		db = GetDB()
 	}
-	cache := getIrConstValueCache(program)
+	db = programIRDB(db, program)
+	cache := getIrConstValueCache(shardCacheKey(db, program))
 	cache.preloadShortConsts(db, program)
 	if value, ok := cache.get(constID); ok {
 		return value
@@ -597,7 +598,7 @@ func warmIrConstValues(db *gorm.DB, progName string, rows []*IrCode) {
 	// on every IR batch is a real cost, and a test counts read queries.
 	for _, ir := range rows {
 		if ir != nil && ir.ConstID != 0 {
-			getIrConstValueCache(progName).preloadShortConsts(db, progName)
+			getIrConstValueCache(shardCacheKey(db, progName)).preloadShortConsts(db, progName)
 			return
 		}
 	}

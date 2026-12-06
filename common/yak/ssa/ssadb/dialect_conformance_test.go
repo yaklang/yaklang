@@ -104,7 +104,7 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 			IndexSpec{Name: irCodeConstIDIndex, Table: TableIrCodes},
 		)
 	}
-	for _, spec := range indexSpecs {
+	for _, spec := range append(indexSpecs, irSearchIndexes()...) {
 		require.True(t, hasNamedIndex(db, spec.Table, spec.Name),
 			"%s: index %s on %s was not created", backend, spec.Name, spec.Table)
 	}
@@ -272,12 +272,14 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	require.NotNil(t, nativeType)
 	require.Equal(t, "second", nativeType.String)
 
-	require.NoError(t, SaveIrIndexBatch(db, []*IrIndex{{ProgramName: program, ValueID: 1}}))
-
 	// Name pool: reserveNamePoolID issues the quoted MAX(name_id) query.
 	cache := NewNameCache(program, true)
 	nameID := cache.GetID("conformance_name")
 	require.NotZero(t, nameID)
+	require.NoError(t, SaveIrIndexBatch(db, []*IrIndex{{ProgramName: program, ValueID: 1, VariableID: &nameID, FieldID: &nameID}}))
+	matches, err := lookupSymbolIDs(context.Background(), db, program, NameMatch|KeyMatch, []int64{nameID})
+	require.NoError(t, err)
+	require.Equal(t, []int64{1}, matches)
 	require.NoError(t, cache.Flush())
 	var nameCount int64
 	require.NoError(t, db.Model(&IrNamePool{}).Where("program_name = ?", program).Count(&nameCount).Error)

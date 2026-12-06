@@ -39,11 +39,12 @@ func GetObjectKeyPairs(member Value) []ObjectKeyPair {
 }
 
 func GetLatestObjectKeyPair(member Value) (ObjectKeyPair, bool) {
-	pairs := GetObjectKeyPairs(member)
-	if len(pairs) == 0 {
-		return ObjectKeyPair{}, false
+	if !utils.IsNil(member) {
+		if value := member.getAnValue(); value != nil {
+			return value.latestObjectKeyPair()
+		}
 	}
-	return pairs[len(pairs)-1], true
+	return ObjectKeyPair{}, false
 }
 
 func GetLatestObject(member Value) Value {
@@ -180,7 +181,16 @@ func GetLatestMemberByKeyString(object Value, key string) (Value, bool) {
 }
 
 func GetLastWinsMemberPairs(object Value) []MemberPair {
-	pairs := GetMemberPairs(object)
+	if utils.IsNil(object) {
+		return nil
+	}
+	if makeValue, ok := object.(*Make); ok {
+		return makeValue.lastWinsMemberPairs()
+	}
+	return lastWinsMemberPairs(GetMemberPairs(object))
+}
+
+func lastWinsMemberPairs(pairs []MemberPair) []MemberPair {
 	if len(pairs) == 0 {
 		return nil
 	}

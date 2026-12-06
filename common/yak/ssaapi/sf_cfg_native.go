@@ -723,16 +723,36 @@ func cfgCtxForFunctionEntry(p *Program, funcID int64) (*CfgCtxValue, error) {
 	}, nil
 }
 
-func firstValueFromPipeForReachability(v sfvm.Values) *Value {
-	var out *Value
+func firstValueFromPipeForReachability(v sfvm.Values, prog *Program, fnAtTarget *ssa.Function) *Value {
+	var first *Value
+	var matched *Value
 	_ = v.Recursive(func(op sfvm.ValueOperator) error {
-		if val, ok := op.(*Value); ok && val != nil && !val.IsNil() {
-			out = val
-			return utils.Error("abort")
+		val, ok := op.(*Value)
+		if !ok || val == nil || val.IsNil() {
+			return nil
 		}
-		return nil
+		if first == nil {
+			first = val
+		}
+		if prog != nil && val.ParentProgram != nil && val.ParentProgram != prog {
+			return nil
+		}
+		if fnAtTarget != nil {
+			if ins := val.getInstruction(); ins != nil {
+				if fnFrom := ins.GetFunc(); fnFrom != nil && fnFrom.GetId() == fnAtTarget.GetId() {
+					matched = val
+					return utils.Error("abort")
+				}
+			}
+			return nil
+		}
+		matched = val
+		return utils.Error("abort")
 	})
-	return out
+	if matched != nil {
+		return matched
+	}
+	return first
 }
 
 // --- reachabilityGuard: const-folded CFG edges (if cond is provably true/false, only follow that side)
@@ -1227,7 +1247,7 @@ func nativeCallReachabilityGuard(v sfvm.Values, frame *sfvm.SFFrame, params *sfv
 		fnAtTarget, _ = getFunctionByID(prog, toCtx.FuncID)
 	}
 
-	fromVal := firstValueFromPipeForReachability(v)
+	fromVal := firstValueFromPipeForReachability(v, prog, fnAtTarget)
 	anchor := anchorValForReachabilityGuard(fromVal, toCtx, prog)
 	if fromVal != nil {
 		if fromVal.ParentProgram != nil && fromVal.ParentProgram != prog {

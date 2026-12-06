@@ -90,8 +90,10 @@ func TestProjectSQLiteConcurrentReaderDoesNotBlockWriter(t *testing.T) {
 	defer cancel()
 	reader, err := db.DB().Conn(ctx)
 	require.NoError(t, err)
+	defer reader.Close()
 	writer, err := db.DB().Conn(ctx)
 	require.NoError(t, err)
+	defer writer.Close()
 	for _, conn := range []*sql.Conn{reader, writer} {
 		var busyTimeout, synchronous, cacheSize int
 		var journalMode string

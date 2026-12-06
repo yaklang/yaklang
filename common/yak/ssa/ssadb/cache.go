@@ -24,12 +24,11 @@ const (
 )
 
 var irTypeSingleFlight singleflight.Group
-var initIrTypeOnce = sync.Once{}
-var irTypeCaches *utils.CacheEx[*utils.CacheExWithKey[int64, *IrType]]
+var irTypeCaches = sync.OnceValue(newProgramRowCache[*IrType])
 
 var irCodeSingleFlight singleflight.Group
-var initIrCodeOnce = sync.Once{}
-var irCodeCaches *utils.CacheEx[*utils.CacheExWithKey[int64, *IrCode]]
+var irCodeReadAhead singleflight.Group
+var irCodeCaches = sync.OnceValue(newProgramRowCache[*IrCode])
 
 var programRowCacheMu sync.Mutex
 
@@ -75,10 +74,7 @@ func getProgramRowCache[T any](parent *utils.CacheEx[*utils.CacheExWithKey[int64
 }
 
 func GetIrTypeCache(progName string) *utils.CacheExWithKey[int64, *IrType] {
-	initIrTypeOnce.Do(func() {
-		irTypeCaches = newProgramRowCache[*IrType]()
-	})
-	return getProgramRowCache(irTypeCaches, progName)
+	return getProgramRowCache(irTypeCaches(), progName)
 }
 
 // dropProgramRowCache removes one program's child cache and stops its workers.
@@ -99,17 +95,18 @@ func dropProgramRowCache[T any](parent *utils.CacheEx[*utils.CacheExWithKey[int6
 }
 
 func deleteCache(progName string) {
-	dropProgramRowCache(irCodeCaches, progName)
-	dropProgramRowCache(irTypeCaches, progName)
+	dropProgramRowCache(irCodeCaches(), progName)
+	dropProgramRowCache(irTypeCaches(), progName)
 	invalidateOffsetCache(progName)
 	forgetOffsetCacheProgram(progName)
 }
 
 func GetIrCodeCache(progName string) *utils.CacheExWithKey[int64, *IrCode] {
-	initIrCodeOnce.Do(func() {
-		irCodeCaches = newProgramRowCache[*IrCode]()
-	})
-	return getProgramRowCache(irCodeCaches, progName)
+	return getProgramRowCache(irCodeCaches(), progName)
+}
+
+func GetIrCodeCacheForDB(db *gorm.DB, name string) *utils.CacheExWithKey[int64, *IrCode] {
+	return GetIrCodeCache(shardCacheKey(db, name))
 }
 
 func dbKey(programName string, id int64) string {
@@ -121,7 +118,8 @@ func GetIrCodeById(db *gorm.DB, progName string, id int64) *IrCode {
 		return nil
 	}
 
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 
 	// 先检查缓存
 	if ir, ok := cache.Get(id); ok {
@@ -129,7 +127,7 @@ func GetIrCodeById(db *gorm.DB, progName string, id int64) *IrCode {
 	}
 
 	// 使用singleflight确保同时只有一个协程查询相同的key
-	key := dbKey(progName, id)
+	key := dbKey(shardCacheKey(db, progName), id)
 	result, _, _ := irCodeSingleFlight.Do(key, func() (interface{}, error) {
 		// 再次检查缓存，防止在等待期间其他协程已经加载了数据
 		if ir, ok := cache.Get(id); ok {
@@ -206,7 +204,8 @@ func ExistsIrCodeById(db *gorm.DB, progName string, id int64) bool {
 	if id <= 0 || db == nil || progName == "" {
 		return false
 	}
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 	if cache != nil {
 		if _, ok := cache.Get(id); ok {
 			return true
@@ -228,12 +227,13 @@ func GetIrCodeByIdFast(db *gorm.DB, progName string, id int64) *IrCode {
 		return nil
 	}
 
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 	if ir, ok := cache.Get(id); ok {
 		return ir
 	}
 
-	key := dbKey(progName, id)
+	key := dbKey(shardCacheKey(db, progName), id)
 	result, _, _ := irCodeSingleFlight.Do(key, func() (interface{}, error) {
 		if ir, ok := cache.Get(id); ok {
 			return ir, nil
@@ -251,13 +251,41 @@ func GetIrCodeByIdFast(db *gorm.DB, progName string, id int64) *IrCode {
 	return result.(*IrCode)
 }
 
+// ReadIrCodeWithNeighbors uses the locality of instruction IDs in an immutable
+// program. A function's operands and users commonly have nearby IDs. Fetching a
+// short run once avoids preparing a new SQL statement for each edge.
+func ReadIrCodeWithNeighbors(db *gorm.DB, program string, id int64) *IrCode {
+	if id <= 0 || !isSQLiteDB(db) {
+		return GetIrCodeByIdFast(db, program, id)
+	}
+	db = programIRDB(db, program)
+	cache := GetIrCodeCacheForDB(db, program)
+	if row, ok := cache.Get(id); ok {
+		return row
+	}
+	const width = 16
+	base := (id - 1) / width * width
+	_, _, _ = irCodeReadAhead.Do(dbKey(shardCacheKey(db, program), base), func() (any, error) {
+		if _, ok := cache.Get(id); !ok {
+			var ids [width]int64
+			for i := range ids {
+				ids[i] = base + int64(i) + 1
+			}
+			PreloadIrCodesByIdsFast(db, program, ids[:])
+		}
+		return nil, nil
+	})
+	return GetIrCodeByIdFast(db, program, id)
+}
+
 // PreloadIrCodesByIdsFast loads ir codes by ids without neighbor prefetch.
 // It only fills the cache and returns nothing.
 func PreloadIrCodesByIdsFast(db *gorm.DB, progName string, ids []int64) {
 	if len(ids) == 0 {
 		return
 	}
-	cache := GetIrCodeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrCodeCacheForDB(db, progName)
 	if cache == nil {
 		return
 	}
@@ -303,7 +331,8 @@ func GetIrTypeById(db *gorm.DB, progName string, id int64) *IrType {
 		return nil
 	}
 
-	cache := GetIrTypeCache(progName)
+	db = programIRDB(db, progName)
+	cache := GetIrTypeCache(shardCacheKey(db, progName))
 
 	// 先检查缓存
 	if ir, ok := cache.Get(id); ok {
@@ -311,7 +340,7 @@ func GetIrTypeById(db *gorm.DB, progName string, id int64) *IrType {
 	}
 
 	// 使用 singleflight 确保并发场景下同一个 type 只查询一次
-	key := dbKey(progName, id)
+	key := dbKey(shardCacheKey(db, progName), id)
 	result, _, _ := irTypeSingleFlight.Do(key, func() (interface{}, error) {
 		// 再次检查缓存，防止在等待期间其他协程已经加载了数据
 		if ir, ok := cache.Get(id); ok {

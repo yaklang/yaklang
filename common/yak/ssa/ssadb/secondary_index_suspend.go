@@ -3,6 +3,8 @@ package ssadb
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ var secondaryIndexTables = []string{
 	TableIrCodes,
 	TableIrConsts,
 	TableIrConstPool,
+	TableIrTypes,
 	TableIrOffsets,
 	TableIrIndices,
 	TableIrNamePool,
@@ -99,9 +102,29 @@ func SuspendSecondaryIndexes(db *gorm.DB) ([]string, error) {
 	return ddls, nil
 }
 
-// RestoreSecondaryIndexes replays CREATE statements captured by
-// SuspendSecondaryIndexes. The sorter spills to disk so a multi-gigabyte
-// index build does not have to fit in the SQLite page cache.
+// limitSQLiteWriteCache temporarily bounds the SSA writer profile on the
+// same physical connection. Positive (page-count) settings belong to other
+// callers, so only lower a larger, explicitly KiB-sized cache.
+func limitSQLiteWriteCache(conn gorm.SQLCommon) (func(), error) {
+	var previous int
+	if err := conn.QueryRow("PRAGMA cache_size").Scan(&previous); err != nil {
+		return nil, err
+	}
+	const limitKiB = 32768
+	if previous >= -limitKiB {
+		return func() {}, nil
+	}
+	if _, err := conn.Exec(fmt.Sprintf("PRAGMA cache_size=%d", -limitKiB)); err != nil {
+		return nil, err
+	}
+	return func() {
+		if _, err := conn.Exec(fmt.Sprintf("PRAGMA cache_size=%d", previous)); err != nil {
+			log.Warnf("restore SQLite page cache: %v", err)
+		}
+	}, nil
+}
+
+// RestoreSecondaryIndexes replays the captured definitions on one connection.
 func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 	if len(ddls) == 0 || !isSQLiteDB(db) || db.DB() == nil {
 		return nil
@@ -112,6 +135,13 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 		return err
 	}
 	defer conn.Close()
+	// A large compile leaves idle Go spans just before SQLite needs memory
+	// for its first sorter. Return them to the OS at this phase boundary.
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+	metrics.Read(samples)
+	if samples[0].Value.Uint64() >= 128<<20 {
+		debug.FreeOSMemory()
+	}
 	// Sorting an index build is small next to the database it indexes: the
 	// widest single index here is a few hundred megabytes. Spilling it to a
 	// temp file costs minutes of extra I/O. Keep it in memory when the host
@@ -120,10 +150,14 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 	if memoryHeadroomForIndexSort() {
 		tempStore = "MEMORY"
 	}
+	var previousTempStore int
+	if err := conn.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&previousTempStore); err != nil {
+		return err
+	}
 	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store="+tempStore); err != nil {
 		return err
 	}
-	defer conn.ExecContext(ctx, "PRAGMA temp_store=MEMORY")
+	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA temp_store=%d", previousTempStore))
 	log.Infof("restoring %d secondary IR indexes with temp_store=%s", len(ddls), tempStore)
 
 	started := time.Now()
@@ -142,20 +176,42 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 		}
 	}
 	log.Infof("restored %d secondary IR indexes in %s", len(ddls), time.Since(started))
+	// Bound sampling on SQLite versions predating the automatic limit in
+	// PRAGMA optimize. Keep this advisory step on the DDL connection.
+	started = time.Now()
+	var previousLimit int
+	if err := conn.QueryRowContext(ctx, "PRAGMA analysis_limit").Scan(&previousLimit); err == nil {
+		if _, err := conn.ExecContext(ctx, "PRAGMA analysis_limit=400"); err == nil {
+			statsCtx, cancel := context.WithTimeout(ctx, 450*time.Millisecond)
+			_, err = conn.ExecContext(statsCtx, "PRAGMA optimize")
+			cancel()
+			if err != nil {
+				log.Warnf("optimize SQLite indexes: %v", err)
+			}
+			if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA analysis_limit=%d", previousLimit)); err != nil {
+				log.Warnf("restore SQLite analysis limit: %v", err)
+			}
+			log.Infof("SQLite index statistics in %s", time.Since(started))
+		}
+	}
 	invalidateConstLookupIndexHint()
 	return nil
 }
 
-// CheckpointSQLiteWAL folds the WAL into the main database once. SSA turns
-// automatic checkpoints off so a multi-gigabyte compile does not copy the
-// database on every commit; this is the single fold before queries.
+// CheckpointSQLiteWAL folds any frames left after automatic checkpoints
+// into the main database and releases the write-phase WAL before queries.
 func CheckpointSQLiteWAL(db *gorm.DB) error {
 	if !isSQLiteDB(db) || db.DB() == nil {
 		return nil
 	}
 	started := time.Now()
-	if err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
+	var busy, frames, checkpointed int
+	if err := db.DB().QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &checkpointed); err != nil {
 		return err
+	}
+	if busy != 0 {
+		log.Infof("sqlite wal checkpoint busy after %s (%d/%d frames checkpointed)", time.Since(started), checkpointed, frames)
+		return nil
 	}
 	log.Infof("sqlite wal checkpoint in %s", time.Since(started))
 	return nil

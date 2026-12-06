@@ -23,8 +23,9 @@ const (
 )
 
 type ProgramCache struct {
-	program *Program
-	db      *gorm.DB
+	program      *Program
+	db           *gorm.DB
+	releaseShard func()
 
 	instructions *instructionStore
 	types        *typeStore
@@ -41,6 +42,10 @@ type ProgramCache struct {
 }
 
 func NewDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheKind, fileSize int) *ProgramCache {
+	return newDBCache(cfg, prog, databaseKind, fileSize, nil)
+}
+
+func newDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheKind, fileSize int, row *ssadb.IrProgram) *ProgramCache {
 	cfg = ensureProgramConfig(cfg)
 	cache := &ProgramCache{
 		program: prog,
@@ -49,7 +54,14 @@ func NewDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheK
 	var programName string
 	if databaseKind != ProgramCacheMemory {
 		programName = prog.GetApplication().GetProgramName()
-		cache.db = ssadb.GetDB().Where("program_name = ?", programName)
+		if build := ssadb.ProgramShardFromContext(cfg.GetContext(), programName); build != nil {
+			cache.db = build.Writer().Where("program_name=?", programName)
+			cache.releaseShard = ssadb.RetainShard(cache.db)
+		} else if row != nil {
+			cache.db, cache.releaseShard = ssadb.OpenProgramRowDBWithLease(row)
+		} else {
+			cache.db, cache.releaseShard = ssadb.OpenProgramDBWithLease(programName)
+		}
 	}
 	if databaseKind != ProgramCacheMemory && instructionCacheDebugEnabled() {
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
@@ -66,6 +78,21 @@ func NewDBCache(cfg *ssaconfig.Config, prog *Program, databaseKind ProgramCacheK
 	cache.types = newTypeStore(cfg, prog, databaseKind, cache.db, programName, saveSize)
 	cache.instructions = newInstructionStore(cfg, prog, databaseKind, cache.db, saveSize)
 	return cache
+}
+
+// DB returns the program's pinned database handle, if any.
+func (c *ProgramCache) DB() *gorm.DB {
+	if c == nil {
+		return nil
+	}
+	return c.db
+}
+
+// ReleaseShard releases the program's generation after its queries finish.
+func (c *ProgramCache) ReleaseShard() {
+	if c != nil && c.releaseShard != nil {
+		c.releaseShard()
+	}
 }
 
 func (c *ProgramCache) HaveDatabaseBackend() bool {
@@ -364,6 +391,12 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 		finalStats.UniquePersisted, finalStats.Resident, finalStats.Pending,
 		midFlushCoverage, finalPressureReduction,
 		sourceRemaining, sourceSaved, typeRemaining, typeSaved, indexRemaining, indexSaved, err)
+	if err == nil && c.program != nil && c.program.compileConfig != nil {
+		ctx := c.program.compileConfig.GetContext()
+		if shard := ssadb.ProgramShardFromContext(ctx, progName); shard != nil {
+			err = shard.Publish(ctx, c.program.GetIrProgram())
+		}
+	}
 	log.Infof("[ssa-ir-cache-save] program=%s SaveToDatabase finished, err=%v", progName, err)
 	return err
 }
@@ -403,9 +436,8 @@ func (c *ProgramCache) FlushCompileUnit(unitKey string) {
 	// and mutations. Batch cleanup persists them through FlushAuxSavers,
 	// which also hands source payloads to their background saver.
 	//
-	// The instruction saver is asynchronous: this method only enqueues the
-	// selected instructions. The completion callback above is the only place
-	// that reports post-persist residency and heap values.
+	// The instruction saver writes asynchronously. Large flushes wait for
+	// each full wave to settle before admitting the next wave.
 	c.diagnosticsTrack("ssa.ProgramCache.FlushCompileUnit",
 		func() error {
 			if c.instructions != nil {
@@ -705,6 +737,7 @@ func (c *ProgramCache) CleanBaseline() {
 
 	// Mark as cleaned
 	c.cleaned.Store(true)
+	c.ReleaseShard()
 
 	// Force GC to reclaim released memory
 	runtime.GC()

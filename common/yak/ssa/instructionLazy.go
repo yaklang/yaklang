@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -25,14 +26,16 @@ type LazyInstruction struct {
 	// ProgramCache, so the compile-unit pipeline can hand the same lazy
 	// instruction to several goroutines; SafeMap owns the locking, and
 	// GetOrLoad's double check restores each name exactly once.
-	variable    *utils.SafeMapWithKey[string, *Variable]
-	ir          *ssadb.IrCode
-	programName string
-	cache       *ProgramCache
-	prog        *Program
-	Modify      bool
+	variable     *utils.SafeMapWithKey[string, *Variable]
+	variableOnce sync.Once
+	ir           *ssadb.IrCode
+	programName  string
+	cache        *ProgramCache
+	prog         *Program
+	Modify       bool
 
-	once sync.Once
+	once         sync.Once
+	materialized atomic.Bool
 }
 
 var (
@@ -79,10 +82,13 @@ func NewInstructionWithCover[T Instruction](prog *Program, id int64, Cover func(
 
 // // NewLazyInstruction : create a new lazy instruction, only create in cache
 func NewLazyInstruction(prog *Program, id int64) (Instruction, error) {
-	// Reload hot-paths should fetch only the target IR row.
-	// Neighbor/user prefetch turns each miss into a heavier DB round-trip and
-	// serializes the main build goroutine on SQLite reads.
-	ir := ssadb.GetIrCodeByIdFast(ssadb.GetDB(), prog.GetProgramName(), id)
+	var ir *ssadb.IrCode
+	if prog.DatabaseKind == ProgramCacheDBRead && prog.Cache != nil && prog.Cache.db != nil {
+		ir = ssadb.ReadIrCodeWithNeighbors(prog.Cache.db, prog.GetProgramName(), id)
+	} else {
+		// A compile-time reload may race publication of adjacent rows.
+		ir = ssadb.GetIrCodeByIdFast(prog.databaseDB(), prog.GetProgramName(), id)
+	}
 	if ir == nil {
 		return nil, utils.Error("IrCode is nil")
 	}
@@ -91,6 +97,13 @@ func NewLazyInstruction(prog *Program, id int64) (Instruction, error) {
 	// log.Errorf("program not found: %s", ir.ProgramName)
 	// return nil, utils.Errorf("program not found: %s", ir.ProgramName)
 	// }
+	return instructionFromReadRow(ir, prog)
+}
+
+func instructionFromReadRow(ir *ssadb.IrCode, prog *Program) (Instruction, error) {
+	if cache := prog.Cache; cache != nil && cache.instructions != nil && ir != nil {
+		return cache.instructions.readRow(ir, prog)
+	}
 	return NewLazyInstructionFromIrCode(ir, prog)
 }
 
@@ -107,7 +120,6 @@ func NewLazyInstructionFromIrCode(ir *ssadb.IrCode, prog *Program, ignoreCache .
 	lz := &LazyInstruction{
 		id:          ir.GetIdInt64(),
 		ir:          ir,
-		variable:    utils.NewSafeMapWithKey[string, *Variable](),
 		programName: ir.ProgramName,
 		cache:       prog.Cache,
 		prog:        prog,
@@ -125,9 +137,7 @@ func (lz *LazyInstruction) SetIsFromDB(isFromDB bool) {
 }
 
 func (lz *LazyInstruction) Self() Instruction {
-	if utils.IsNil(lz.Value) {
-		lz.check()
-	}
+	lz.check()
 	if lz.Value != nil {
 		return lz.Value
 	}
@@ -175,6 +185,7 @@ func (lz *LazyInstruction) check() {
 				lz.User = user
 			}
 		}
+		lz.materialized.Store(true)
 	})
 
 }
@@ -364,7 +375,7 @@ func (lz *LazyInstruction) GetFunc() *Function {
 // GetCachedFunc returns the cached function pointer without accessing the instruction cache.
 // Used by shouldDelayInstructionEviction to avoid deadlock (cache mutex reentrance).
 func (lz *LazyInstruction) GetCachedFunc() *Function {
-	if utils.IsNil(lz.Instruction) {
+	if !lz.materialized.Load() {
 		return nil
 	}
 	type funGetter interface {
@@ -812,8 +823,11 @@ func (lz *LazyInstruction) GetVariable(n string) *Variable {
 	if utils.IsNil(lz.Value) {
 		return nil
 	}
+	lz.variableOnce.Do(func() {
+		lz.variable = utils.NewSafeMapWithKey[string, *Variable]()
+	})
 	v, _ := lz.variable.GetOrLoad(n, func() (*Variable, error) {
-		v := GetVariableFromDB(lz.id, n, lz.programName)
+		v := getVariableFromDBIn(lz.prog.databaseDB(), lz.id, n, lz.programName)
 		v.Assign(lz)
 		RestoreVariableFinish(v)
 		return v, nil

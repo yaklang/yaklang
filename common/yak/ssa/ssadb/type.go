@@ -65,7 +65,7 @@ func SaveIrTypeBatch(db *gorm.DB, items []*IrType) error {
 		if it == nil {
 			continue
 		}
-		if cache := GetIrTypeCache(it.ProgramName); cache != nil {
+		if cache := GetIrTypeCache(shardCacheKey(db, it.ProgramName)); cache != nil {
 			cache.Set(int64(it.TypeId), it)
 		}
 	}
@@ -74,6 +74,7 @@ func SaveIrTypeBatch(db *gorm.DB, items []*IrType) error {
 
 // GetIrTypeItemById returns one stored type body, or nil when the id is absent.
 func GetIrTypeItemById(db *gorm.DB, progName string, id int64) *IrType {
+	db = programIRDB(db, progName)
 	if db == nil || id < 0 {
 		return nil
 	}

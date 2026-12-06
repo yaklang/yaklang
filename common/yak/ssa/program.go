@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yaklang/gorm"
 	tl "github.com/yaklang/yaklang/common/yak/templateLanguage"
 
 	"github.com/yaklang/yaklang/common/sca/dxtypes"
@@ -49,6 +50,18 @@ func NewProgram(
 	programPath string,
 	fileSize int,
 ) *Program {
+	return newProgram(cfg, databaseKind, kind, fs, programPath, fileSize, nil)
+}
+
+func newProgram(
+	cfg *ssaconfig.Config,
+	databaseKind ProgramCacheKind,
+	kind ssadb.ProgramKind,
+	fs fi.FileSystem,
+	programPath string,
+	fileSize int,
+	row *ssadb.IrProgram,
+) *Program {
 	cfg = ensureProgramConfig(cfg)
 	programName := cfg.GetProgramName()
 	prog := &Program{
@@ -76,7 +89,6 @@ func NewProgram(
 		Template:                make(map[string]tl.TemplateGeneratedInfo),
 		CurrentIncludingStack:   utils.NewStack[string](),
 		config:                  NewLanguageConfig(),
-		NameCache:               ssadb.NewNameCache(programName, databaseKind != ProgramCacheMemory),
 		compileConfig:           cfg,
 		deferredBuilds:          omap.NewEmptyOrderedMap[string, *deferredBuildTask](),
 	}
@@ -87,7 +99,10 @@ func NewProgram(
 
 	if kind == Application {
 		prog.Application = prog
-		prog.Cache = NewDBCache(cfg, prog, databaseKind, fileSize)
+		prog.Cache = newDBCache(cfg, prog, databaseKind, fileSize, row)
+		prog.NameCache = ssadb.NewNameCacheWithDB(programName, prog.Cache.db)
+	} else {
+		prog.NameCache = ssadb.NewNameCache(programName, databaseKind != ProgramCacheMemory)
 	}
 	prog.DatabaseKind = databaseKind
 	prog.Loader = ssautil.NewPackageLoader(
@@ -97,6 +112,23 @@ func NewProgram(
 	)
 	prog.ctx = cfg.GetContext()
 	return prog
+}
+
+func (p *Program) databaseDB() *gorm.DB {
+	if p != nil {
+		if db := p.Cache.DB(); db != nil {
+			return db
+		}
+	}
+	return ssadb.GetDB()
+}
+
+// Close releases the database generation when the caller finishes using it.
+func (p *Program) Close() error {
+	if p != nil && (p.Application == nil || p.Application == p) {
+		p.Cache.ReleaseShard()
+	}
+	return nil
 }
 
 // Compile-unit lifecycle (BeginCompileUnit/EndCompileUnit/CurrentCompileUnit,
@@ -457,8 +489,8 @@ func (prog *Program) SearchIndexAndOffsetByOffset(searchOffset int) (index int, 
 }
 
 func (prog *Program) GetFrontValueByOffset(searchOffset int) (offset int, value Value) {
-	prog.offsetMu.RLock()
-	defer prog.offsetMu.RUnlock()
+	prog.OffsetRLock()
+	defer prog.OffsetRUnlock()
 	index, offset := prog.SearchIndexAndOffsetByOffset(searchOffset)
 	// 如果二分查找的结果是大于目标值的，那么就需要回退一个
 	if offset > searchOffset {
@@ -518,7 +550,7 @@ func (p *Program) GetEditorByHash(hash string) (*memedit.MemEditor, bool) {
 			return editor, true
 		}
 	}
-	editor, err := ssadb.GetEditorByHash(hash)
+	editor, err := ssadb.GetEditorByHashInDB(p.databaseDB(), hash)
 	if err != nil || editor == nil {
 		return nil, false
 	}

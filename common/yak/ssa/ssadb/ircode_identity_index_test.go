@@ -3,6 +3,7 @@ package ssadb
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
@@ -107,4 +108,53 @@ func TestNativeInsertIrCodesRoundTrip(t *testing.T) {
 	var total int64
 	require.NoError(t, db.Model(&IrCode{}).Where("program_name = ?", prog).Count(&total).Error)
 	require.Equal(t, int64(2), total)
+}
+
+func TestNativeInsertIrCodesChunksRollback(t *testing.T) {
+	db := setupIdentityDB(t)
+	prog := t.Name()
+	rows := []*IrCode{
+		{ProgramName: prog, CodeID: 1, Users: Int64Slice{2, 3}},
+		{ProgramName: prog, CodeID: 2, Name: "second"},
+		{ProgramName: prog, CodeID: 3, Name: "third"},
+		{ProgramName: prog, CodeID: 4},
+		{ProgramName: prog, CodeID: 1},
+	}
+	write := func() error {
+		return WithIrCodeTransaction(db, func(tx *gorm.DB) error {
+			return InsertIrCodes(tx, rows, 2)
+		})
+	}
+	require.Error(t, write(), "a duplicate in the partial chunk must roll back both full chunks")
+	require.Nil(t, GetIrCodeItemById(db, prog, 1))
+	rows[4].CodeID = 5
+	require.NoError(t, write())
+	require.Equal(t, Int64Slice{2, 3}, GetIrCodeItemById(db, prog, 1).Users)
+	require.Equal(t, "third", GetIrCodeItemById(db, prog, 3).Name)
+	require.NotNil(t, GetIrCodeItemById(db, prog, 5))
+}
+
+func TestSQLiteIRBatchReadsLegacyAndIntegerTimestamps(t *testing.T) {
+	db := setupIdentityDB(t)
+	const program = "mixed"
+	legacy := &IrCode{ProgramName: program, CodeID: 1}
+	require.NoError(t, db.Create(legacy).Error)
+	explicit := time.Date(2025, 5, 5, 12, 0, 0, 987654321, time.UTC)
+	auto := &IrCode{ProgramName: program, CodeID: 2}
+	fractional := &IrCode{Model: Model{CreatedAt: explicit}, ProgramName: program, CodeID: 3}
+	zonedTime := explicit.Truncate(time.Second).In(time.FixedZone("local", 8*3600))
+	zoned := &IrCode{Model: Model{CreatedAt: zonedTime}, ProgramName: program, CodeID: 4}
+	require.NoError(t, InsertIrCodes(db, []*IrCode{auto, fractional, zoned}, 2))
+
+	rows, err := nativeGetIrCodesByIds(db, program, []int64{1, 2, 3, 4})
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	require.True(t, rows[0].CreatedAt.Equal(legacy.CreatedAt))
+	require.True(t, rows[1].CreatedAt.Equal(auto.CreatedAt))
+	require.True(t, rows[2].CreatedAt.Equal(explicit))
+	_, offset := rows[3].CreatedAt.Zone()
+	require.Equal(t, 8*3600, offset)
+	var kinds []string
+	require.NoError(t, db.Model(&IrCode{}).Order("code_id").Pluck("typeof(created_at)", &kinds).Error)
+	require.Equal(t, []string{"text", "integer", "text", "text"}, kinds)
 }

@@ -109,6 +109,8 @@ type IrCode struct {
 	ExtraInformation string `json:"extra_information" gorm:"type:text"`
 
 	ConstType string `json:"const_type"`
+	// StorageFlags identifies derived fields in native SQLite rows. Zero denotes the legacy representation.
+	StorageFlags int64 `json:"-"`
 }
 
 func (*IrCode) TableName() string {
@@ -123,6 +125,7 @@ func EmptyIrCode(progName string, id int64) *IrCode {
 }
 
 func GetIrCodeItemById(db *gorm.DB, progName string, id int64) *IrCode {
+	db = programIRDB(db, progName)
 	if id == -1 {
 		return nil
 	}
@@ -178,7 +181,7 @@ const irCodeBatchChunk = 500
 const IrCodeInlineConstStringLimit = 512
 
 // SaveIrCodeBatch writes IR snapshots as batched in-place upserts on
-// (program_name, code_id) via gorm SaveInBatches (native upsert or DM MERGE).
+// (program_name, code_id) using the native SQLite writer or dialect-specific SaveInBatches.
 // Updating in place keeps row ids and their secondary-index entries
 // stable across the resident-cache flush, and a rejected statement cannot first
 // remove the previous snapshot. The batch still inserts rows that do not exist
@@ -200,7 +203,18 @@ func SaveIrCodeBatch(db *gorm.DB, items []*IrCode) error {
 	if err := flushIrConstPools(db, deduped); err != nil {
 		return fmt.Errorf("upsert IR consts: %w", err)
 	}
-	if err := db.New().SaveInBatches(deduped, irCodeBatchChunk, "program_name", "code_id").Error; err != nil {
+	var err error
+	if isSQLiteDB(db) {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if tx.Error != nil {
+				return tx.Error
+			}
+			return writeNativeIrCodes(tx, deduped, irCodeBatchChunk, true, true)
+		})
+	} else {
+		err = db.New().SaveInBatches(deduped, irCodeBatchChunk, "program_name", "code_id").Error
+	}
+	if err != nil {
 		return fmt.Errorf("upsert IR snapshot: %w", err)
 	}
 	for program, rows := range irCodeRowsByProgram(deduped) {
@@ -268,6 +282,10 @@ func (r *IrCode) GetIdInt() int {
 }
 
 func (r *IrCode) SetExtraInfo(params map[string]any) {
+	if params != nil && len(params) == 0 {
+		r.ExtraInformation = ""
+		return
+	}
 	results, err := json.Marshal(params)
 	if err != nil {
 		log.Warnf("BUG: cannot fetch instruction's extra info: %v, origin: %s", err, spew.Sdump(params))
@@ -287,6 +305,10 @@ func (r *IrCode) GetExtraInfo() map[string]any {
 }
 
 func (r *IrCode) GetStartAndEndPositions() (*memedit.MemEditor, *memedit.Position, *memedit.Position, error) {
+	return r.GetStartAndEndPositionsInDB(GetDB())
+}
+
+func (r *IrCode) GetStartAndEndPositionsInDB(db *gorm.DB) (*memedit.MemEditor, *memedit.Position, *memedit.Position, error) {
 	// instruction2IrCode/fitRange leave the entire tuple empty for IR which
 	// has no source range (e.g. synthetic constants, functions and blocks).
 	// That is an absent optional range, not a failed source lookup. A partial
@@ -297,7 +319,7 @@ func (r *IrCode) GetStartAndEndPositions() (*memedit.MemEditor, *memedit.Positio
 	// Undefined and extern values often have no backing source file.
 	isUndefinedOrExtern := (r.OpcodeName == "Undefined" || r.OpcodeName == "ExternLib") || r.IsExternal
 
-	editor, err := GetEditorByHash(r.SourceCodeHash)
+	editor, err := GetEditorByHashInDB(db, r.SourceCodeHash)
 	if err != nil {
 		if isUndefinedOrExtern {
 			log.Debugf("GetStartAndEndPositions: source code not found for external/undefined value (opcode=%s, name=%s, hash=%s)",
