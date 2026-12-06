@@ -348,8 +348,6 @@ func (r *recovery) collect() {
 		switch kind {
 		case ssadb.MemOpIndexAddr:
 			r.collectIndex(op)
-		case ssadb.MemOpPtrOffset:
-			r.collectPtrOffset(op)
 		case ssadb.MemOpLoad, ssadb.MemOpStore, ssadb.MemOpDeref:
 			r.collectAccess(op, kind)
 		}
@@ -545,42 +543,10 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	}
 }
 
-// collectPtrOffset records an address inside an object. A field whose address
-// is taken is part of the layout even when no load or store reaches it: a
-// flexible array member such as zend_string.val is passed to memcpy by address.
-func (r *recovery) collectPtrOffset(op *ssadb.IrMemOp) {
-	addr, ok := r.resolveID(op.TargetID, 0)
-	if !ok || addr.offset < 0 {
-		return
-	}
-	offset := addr.offset + op.ConstOffset
-	if offset < 0 || offset > 1<<20 {
-		return
-	}
-	width := op.ByteWidth
-	if width <= 0 || width > 16 {
-		width = 1
-	}
-	evidence := r.object(addr.base)
-	field := evidence.field(offset)
-	field.hits++
-	field.size = mergeSize(field.size, width)
-	if field.minSize == 0 || width < field.minSize {
-		field.minSize = width
-	}
-	field.read = true
-	evidence.hits++
-	r.baseOf[op.TargetID] = addr.base
-}
-
 func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 	addr, ok := r.resolveID(op.TargetID, 0)
 	if !ok || addr.offset < 0 {
 		return
-	}
-	offset := addr.offset
-	if op.ConstOffset > 0 && op.ConstOffset < (1<<20) {
-		offset += op.ConstOffset
 	}
 	stride := op.ByteWidth
 	if stride <= 0 || stride > 64 {
@@ -590,11 +556,28 @@ func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 	if !scaled {
 		return
 	}
+	// IndexAddr names the base object and stores the byte distance to the
+	// selected element. The array starts at the base offset, not at the
+	// element; keeping the element offset splits a two-element array into two
+	// scalar fields.
+	start := addr.offset
+	index := int64(0)
+	if op.ConstOffset > 0 && op.ConstOffset < (1<<20) {
+		index = op.ConstOffset / stride
+	}
 	evidence := r.object(addr.base)
-	evidence.arrays[offset] = &arrayEvidence{offset: offset, stride: stride, hits: evidence.arrays[offset].hits + 1}
+	array := evidence.arrays[start]
+	if array == nil {
+		array = &arrayEvidence{offset: start, stride: stride}
+		evidence.arrays[start] = array
+	}
+	array.stride = stride
+	array.hits++
+	if count := index + 1; count > array.count {
+		array.count = count
+	}
 	evidence.hits++
-	// The element access is itself a field observation of the element width.
-	field := evidence.field(offset)
+	field := evidence.field(start)
 	field.hits++
 	field.size = mergeSize(field.size, stride)
 	if op.Flags&int64(ssadb.MemOpFlagIsWrite) != 0 {
