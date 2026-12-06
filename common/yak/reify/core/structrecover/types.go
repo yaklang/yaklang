@@ -208,6 +208,9 @@ func (r *recovery) detectFlavors(layouts []*Struct) {
 		if layout == nil || len(layout.Fields) < 2 {
 			continue
 		}
+		if normalizeZendString(layout, r.options.PointerSize) {
+			continue
+		}
 		words := layout.Fields
 		allWords := true
 		for index, field := range words {
@@ -241,4 +244,70 @@ func (r *recovery) detectFlavors(layouts []*Struct) {
 			words[0].CharPointer = true
 		}
 	}
+}
+
+// normalizeZendString recognizes the PHP zend_string header. Different
+// compilers write the refcount and flags as two four-byte stores, and one
+// inlined access path addresses len through a byte-displaced pointer. The ABI
+// layout is nevertheless fixed: gc at 0, h at 8, len at 16 and the flexible
+// value array at 24. The function only accepts shapes that contain the header
+// prefix; an arbitrary two-field object is left untouched.
+func normalizeZendString(layout *Struct, pointerSize int64) bool {
+	if layout == nil || pointerSize != 8 || len(layout.Fields) < 2 {
+		return false
+	}
+	byOffset := make(map[int64]Field, len(layout.Fields))
+	for _, field := range layout.Fields {
+		byOffset[field.Offset] = field
+	}
+	gc, hasGC := byOffset[0]
+	four, hasFour := byOffset[4]
+	hash, hasHash := byOffset[8]
+	length, hasLength := byOffset[16]
+	displaced, hasDisplaced := byOffset[17]
+	// A missing gc field is acceptable only when the allocator initialized
+	// the object before this function's first observation.
+	if !hasHash || hash.Size != 8 {
+		return false
+	}
+	headerShifted := hasDisplaced && displaced.Size == 8 && !hasLength
+	if !hasLength && !headerShifted {
+		return false
+	}
+	if hasLength && length.Size != 8 {
+		return false
+	}
+	if hasGC && gc.Kind == KindPointer {
+		return false
+	}
+	if hasGC && gc.Size != 8 && !(hasFour && four.Size == 4) {
+		return false
+	}
+	refcount := Field{Offset: 0, Size: 8, Kind: KindInt}
+	switch {
+	case hasGC && gc.Size == 8 && gc.Kind != KindPointer:
+		refcount.Read, refcount.Write, refcount.Hits = gc.Read, gc.Write, gc.Hits
+	case hasFour && four.Size == 4:
+		refcount.Read = four.Read
+		refcount.Write = four.Write
+		refcount.Hits = four.Hits
+		if hasGC {
+			refcount.Read = refcount.Read || gc.Read
+			refcount.Write = refcount.Write || gc.Write
+			refcount.Hits += gc.Hits
+		}
+	}
+	lengthOffset := int64(16)
+	if headerShifted {
+		lengthOffset = 17
+		length = displaced
+	}
+	value := Field{Offset: 24, Size: 1, Kind: KindUInt, Read: length.Read, Write: length.Write, Hits: length.Hits}
+	layout.Fields = []Field{refcount, hash, Field{Offset: lengthOffset, Size: 8, Kind: KindInt, Read: length.Read, Write: length.Write, Hits: length.Hits}, value}
+	if headerShifted {
+		layout.Fields[2].Offset = 16
+	}
+	layout.Size = 32
+	layout.Flavor = "zend-string"
+	return true
 }
