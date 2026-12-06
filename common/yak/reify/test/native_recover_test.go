@@ -196,6 +196,54 @@ func TestCrossArchStackLayouts(t *testing.T) {
 	}
 }
 
+// TestMIPSFrameCalleeStruct checks a MIPS o32 callee that receives the
+// caller's stack aggregate. MIPS keeps locals at positive frame offsets, so
+// the pair must stay a two-field 8-byte layout instead of collapsing into the
+// frame view with only the outgoing argument pointer at offset 20.
+func TestMIPSFrameCalleeStruct(t *testing.T) {
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang is not installed")
+	}
+	if _, err := exec.LookPath("ld.lld"); err != nil {
+		t.Skip("ld.lld is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "pair.c")
+	code := "struct pair { int first; int second; };\n" +
+		"__attribute__((noinline)) int consume(struct pair *p) { p->first = 1; p->second = 2; return p->first + p->second; }\n" +
+		"int main(void) { struct pair p; return consume(&p) == 3 ? 0 : 1; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "pair")
+	build := exec.Command(clang, "--target=mips-linux-gnu", "-O0",
+		"-fno-omit-frame-pointer", "-fno-pie", "-fno-stack-protector",
+		"-nostdlib", "-static", "-fuse-ld=lld", "-Wl,-e,main",
+		"-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("mips cross build failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll), reify.WithFunction("main"), reify.WithCallees(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("MIPS pair layout missing: %+v", recovered.Structs)
+}
+
 // TestPHPStructRecovery checks a real PHP CLI when REIFY_PHP_BINARY points at
 // one. PHP is a large C program and its HashTable layout is a good no-debug
 // oracle: every accessed offset must match _zend_array.
