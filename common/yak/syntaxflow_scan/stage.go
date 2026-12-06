@@ -178,6 +178,28 @@ type stageOutcomeRecorder struct {
 	scale              compileScale
 	sourceStatistics   any
 	compileDiagnostics map[ProductStage]ssa.CompileDiagnostics
+	coverage           []ssaconfig.InputCoverage
+}
+
+// observeCoverage records how much of each input produced a
+// program. Partial inputs keep their scanned classes and carry the reasons.
+func (r *stageOutcomeRecorder) observeCoverage(coverage []ssaconfig.InputCoverage) {
+	if r == nil || len(coverage) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.coverage = append(r.coverage, coverage...)
+}
+
+// Coverage returns a copy of the recorded input coverage.
+func (r *stageOutcomeRecorder) Coverage() []ssaconfig.InputCoverage {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]ssaconfig.InputCoverage(nil), r.coverage...)
 }
 
 // stageMetrics accumulates what one stage actually did while it ran.
@@ -464,6 +486,10 @@ type ProjectResult struct {
 	TotalBytes       int64 `json:"total_bytes,omitempty"`
 	TotalLines       int64 `json:"total_lines,omitempty"`
 	SourceStatistics any   `json:"source_statistics,omitempty"`
+	// Coverage reports per-input coverage. An archive whose member
+	// failed is Partial: the scanned classes are still in the result and the
+	// failed count and reasons say what was left out.
+	Coverage []ssaconfig.InputCoverage `json:"coverage,omitempty"`
 }
 
 // LanguageProgramsJSON returns the language→program mapping as a JSON object.

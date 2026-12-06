@@ -80,20 +80,25 @@ import (
 //   - 内置规则将被排除
 //   - ssa 和 syntaxflow 库使用占位实现，支持前端提示但不提供实际功能
 //   - 测试时需要使用相同的 build tag: go test -tags irify_exclude
-var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
-	ssaconfig.Yak:  yak2ssa.CreateBuilder,
-	ssaconfig.BASH: bash2ssa.CreateBuilder,
+var LanguageBuilderCreater = map[ssaconfig.Language][]LanguageBuilder{
+	ssaconfig.Yak:  {{Kind: LanguageKindSource, Builder: yak2ssa.CreateBuilder}},
+	ssaconfig.BASH: {{Kind: LanguageKindSource, Builder: bash2ssa.CreateBuilder}},
 }
 
-// BuilderCreatorFor returns the frontend factory for a language. This build
-// only registers the yak and bash frontends.
+// BuilderCreatorFor returns the source frontend factory for a language. This
+// build only registers the yak and bash frontends.
 func BuilderCreatorFor(language ssaconfig.Language) (ssa.CreateBuilder, bool) {
-	create, ok := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
-	return create, ok
+	frontends := LanguageBuilderCreater[ssaconfig.CanonicalLanguage(language)]
+	if len(frontends) == 0 || frontends[0].Builder == nil {
+		return nil, false
+	}
+	return frontends[0].Builder, true
 }
 
-// ArchiveCodeSourceOpener opens a code source that is itself an archive.
-type ArchiveCodeSourceOpener func(local string, recursive bool) (fi.FileSystem, error)
+// ArchiveCodeSourceOpener opens a code source that is itself an archive. The
+// coverage collector is optional: when set, the reader records each member it
+// reads so the compile can report per-input coverage.
+type ArchiveCodeSourceOpener func(local string, recursive bool, coverage *ssaconfig.InputCoverageCollector) (fi.FileSystem, error)
 
 // archiveCodeSourceOpeners is empty here: this build has no archive frontend.
 var archiveCodeSourceOpeners = map[ssaconfig.Language]ArchiveCodeSourceOpener{}

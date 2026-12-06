@@ -87,7 +87,7 @@ func (c *Config) openArchiveCodeSource() (fi.FileSystem, error) {
 	if !ok {
 		return nil, utils.Errorf("language %q cannot open an archive code source", c.GetLanguage())
 	}
-	return open(local, c.GetCodeSourceJarRecursiveParse())
+	return open(local, c.GetCodeSourceJarRecursiveParse(), c.GetInputCoverageCollector())
 }
 
 // downloadCodeSourceToTemp fetches url into a temp file and returns its path.

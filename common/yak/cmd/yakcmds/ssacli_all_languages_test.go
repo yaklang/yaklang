@@ -11,16 +11,44 @@ import (
 	"github.com/yaklang/yaklang/common/yak/cmd/yakcmds"
 )
 
+func runCodeScan(t *testing.T, args ...string) error {
+	t.Helper()
+	app := cli.NewApp()
+	addCommands(app, yakcmds.SSACompilerCommands...)
+	return app.Run(args)
+}
+
 func TestCodeScanAllLanguageConflictsWithExplicitLanguage(t *testing.T) {
 	for _, flag := range []string{"-l", "--language"} {
 		for _, language := range []string{"java", ""} {
-			app := cli.NewApp()
-			addCommands(app, yakcmds.SSACompilerCommands...)
-			err := app.Run([]string{"yak", "code-scan", "--all-language", flag, language,
-				"--debug", filepath.Join(t.TempDir(), "debug")})
+			err := runCodeScan(t, "yak", "code-scan", "--all-language", flag, language,
+				"--debug", filepath.Join(t.TempDir(), "debug"))
 			require.ErrorContains(t, err, "mutually exclusive")
 			require.ErrorContains(t, err, "--all-language")
 			require.ErrorContains(t, err, "--language/-l")
 		}
 	}
+}
+
+func TestCodeScanAllLanguageRejectsUnknownKind(t *testing.T) {
+	err := runCodeScan(t, "yak", "code-scan", "--all-language", "bogus",
+		"--debug", filepath.Join(t.TempDir(), "debug"))
+	require.ErrorContains(t, err, `unknown --all-language value "bogus"`)
+}
+
+func TestCodeScanAllLanguageKindConflictsWithExplicitLanguage(t *testing.T) {
+	for _, kind := range []string{"all", "binary"} {
+		err := runCodeScan(t, "yak", "code-scan", "--all-language", kind, "-l", "java",
+			"--debug", filepath.Join(t.TempDir(), "debug"))
+		require.ErrorContains(t, err, "mutually exclusive")
+	}
+}
+
+// A bare --all-language must parse as its default without swallowing the next
+// flag; the missing target error proves flag parsing reached the command.
+func TestCodeScanAllLanguageBareFlagParses(t *testing.T) {
+	err := runCodeScan(t, "yak", "code-scan", "--all-language",
+		"--debug", filepath.Join(t.TempDir(), "debug"))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "flag needs an argument")
 }

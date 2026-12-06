@@ -15,6 +15,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
@@ -150,6 +151,24 @@ func NewSarifReport() (*SarifReport, error) {
 }
 
 var _ IReport = (*SarifReport)(nil)
+
+// sarifCoverageProperty is the run property that carries per-input
+// input coverage. SARIF reserves "properties" for tool-defined metadata, so
+// a reader of the exported log can tell a partial input from a complete one
+// without parsing logs.
+const sarifCoverageProperty = "coverage"
+
+// SetCoverage stores per-input coverage on the run. It is part of
+// the exported SARIF document, not only the in-process scan result.
+func (r *SarifReport) SetCoverage(coverage []ssaconfig.InputCoverage) {
+	if r == nil || r.run == nil {
+		return
+	}
+	if r.run.Properties == nil {
+		r.run.Properties = sarif.Properties{}
+	}
+	r.run.Properties[sarifCoverageProperty] = append([]ssaconfig.InputCoverage(nil), coverage...)
+}
 
 // AddSyntaxFlowResult folds one SyntaxFlow result (one rule) into the run and
 // leaves the report ready to be serialized.
