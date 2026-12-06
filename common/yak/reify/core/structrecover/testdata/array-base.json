@@ -1,0 +1,74 @@
+{
+  "name": "array-base",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi return=rax",
+    "function buckets @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i64 = constant 0x1",
+    "  0x1002  store v1, v2 [write_memory]",
+    "  0x1003  v11:i64 = constant 0x8",
+    "  0x1004  v20:ptr64 = add v1, v11",
+    "  0x1005  v11:i8 = constant 0x2",
+    "  0x1006  store v20, v11 [write_memory]",
+    "  0x1007  v14:i64 = constant 0x10",
+    "  0x1008  v17:ptr64 = add v1, v14",
+    "  0x1009  v20:i64 = constant 0x3",
+    "  0x100a  store v17, v20 [write_memory]",
+    "  0x100b  v9:i64 = constant 0x18",
+    "  0x100c  v10:ptr64 = add v1, v9",
+    "  0x100d  v11:i64 = constant 0x4",
+    "  0x100e  store v10, v11 [write_memory]",
+    "  0x100f  v12:i64 = constant 0x30",
+    "  0x1010  v13:ptr64 = add v1, v12",
+    "  0x1011  v14:i64 = constant 0x5",
+    "  0x1012  store v13, v14 [write_memory]",
+    "  0x1013  v15:i64 = constant 0x38",
+    "  0x1014  v16:ptr64 = add v1, v15",
+    "  0x1015  v17:i64 = constant 0x6",
+    "  0x1016  store v16, v17 [write_memory]",
+    "  0x1017  v18:i64 = constant 0x41",
+    "  0x1018  v19:ptr64 = add v1, v18",
+    "  0x1019  v20:i64 = constant 0x7",
+    "  0x101a  store v19, v20 [write_memory]",
+    "  0x101b  return"
+  ],
+  "ssair": [
+    "; Bucket array base with later elements"
+  ],
+  "source": [
+    "struct bucket { void *value; char type; long hash; void *key; };"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 1,
+            "kind": "uint"
+          },
+          {
+            "offset": 16,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 24,
+            "size": 8,
+            "kind": "int"
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}

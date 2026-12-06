@@ -219,23 +219,34 @@ func TestPHPStructRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int64]int64{0: 8, 8: 4, 16: 8, 24: 4, 28: 4, 36: 4, 40: 8}
+	arrayLayout := map[int64]int64{0: 8, 8: 4, 16: 8, 24: 4, 28: 4, 36: 4, 40: 8}
+	bucketLayout := map[int64]int64{0: 8, 8: 1, 16: 8, 24: 8}
+	foundArray, foundBucket := false, false
 	for _, candidate := range recovered.Structs {
-		if len(candidate.Fields) != len(want) {
-			continue
-		}
-		matched := true
-		for _, field := range candidate.Fields {
-			if want[field.Offset] != field.Size {
-				matched = false
-				break
+		if len(candidate.Fields) == len(arrayLayout) {
+			matched := true
+			for _, field := range candidate.Fields {
+				if arrayLayout[field.Offset] != field.Size {
+					matched = false
+					break
+				}
 			}
+			foundArray = foundArray || matched
 		}
-		if matched {
-			return
+		if len(candidate.Fields) == len(bucketLayout) {
+			matched := true
+			for _, field := range candidate.Fields {
+				if bucketLayout[field.Offset] != field.Size {
+					matched = false
+					break
+				}
+			}
+			foundBucket = foundBucket || matched
 		}
 	}
-	t.Fatalf("no _zend_array layout in %+v", recovered.Structs)
+	if !foundArray || !foundBucket {
+		t.Fatalf("_zend_array=%v _Bucket=%v in %+v", foundArray, foundBucket, recovered.Structs)
+	}
 }
 
 // TestMuxtermThemeRecovery checks a real Rust muxterm release binary when
