@@ -146,6 +146,8 @@ NEG
 /(?i)(escape|sanitize|encode|validate|typeof|instanceof)/ as $sanitizers;
 
 *.find(*<slice(index=0)> as $arg)
+// Legacy Mongo-style collections expose update(filter, update, options).
+/(?i)collection$/.update(*<slice(index=0)> as $arg)
 *.findOne(*<slice(index=0)> as $arg)
 *.findById(*<slice(index=0)> as $arg)
 *.deleteOne(*<slice(index=0)> as $arg)

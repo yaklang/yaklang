@@ -1,0 +1,44 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Python uses a non-cryptographic random generator"
+	title_zh: "Python 使用非密码学随机数生成器"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-random-random"
+	risk: "weak-randomness"
+	cwe: "CWE-338"
+	desc: <<<DESC
+### Risk
+Python's module-level random functions and random.Random use a predictable PRNG.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Use secrets or random.SystemRandom for tokens, keys, and other security-sensitive values.
+SOLUTION
+)
+
+${*.py}.pattern_regex(/\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python uses a non-cryptographic random generator",
+	title_zh: "Python 使用非密码学随机数生成器",
+	risk: "weak-randomness",
+}
+
+desc(
+	lang: python
+	alert_min: 2
+	"file://Positive.py": <<<POS
+import random
+value = random.getrandbits(64)
+other = random.Random().randint(1, 10)
+POS
+	"safefile://Negative.py": <<<NEG
+import random
+import secrets
+value = random.SystemRandom().getrandbits(64)
+other = secrets.randbits(64)
+NEG
+)

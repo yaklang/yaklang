@@ -2,7 +2,7 @@ desc(
 	mode: "ssa"
 	title: "数据流：Detect Java Reflection setAccessible Vulnerability"
 	title_zh: "数据流：检测Java反射setAccessible函数滥用漏洞"
-	type: Vulnerability
+	type: vuln
 	severity: "middle"
 	risk: "reflection-abuse"
 	desc: <<<DESC

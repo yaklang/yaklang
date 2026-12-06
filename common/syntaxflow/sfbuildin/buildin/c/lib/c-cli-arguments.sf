@@ -1,0 +1,31 @@
+desc(
+	mode: "ssa"
+	language: "c"
+	title: "C command-line argument values"
+	type: lib
+	level: "info"
+	lib: "c-cli-arguments"
+	desc: "### Command-line input\nFind the argument vector passed into a C program or forwarded to a command-line handler."
+	solution: "### Use command-line operands as data\nValidate operands before constructing commands, queries or confined file paths."
+	rule_id: "5a41cef4-36e8-4bb2-bb56-358e2134a48f"
+)
+
+main?{opcode: function} as $entry
+$entry #{hook: '*<getFormalParams><slice(index=1)> as $parameter', until: '*'}->
+
+// Array declarators can leave argv member reads unresolved. Synthetic side
+// effect parameters may then occupy the second slot in the formal list.
+$parameter<sourceCode><regexp(<<<ENTRY_PARAMETER
+\bmain\s*\(\s*[^,;\r\n]+,\s*(?:const\s+)?char(?:\s+const)?\s*\*
+ENTRY_PARAMETER
+)><getPredecessors(depth=2)>?{opcode: param} as $output
+argv.*?{<self><getFunc> & $entry} as $output
+
+argv?{opcode: param}<sourceCode><regexp(<<<ARGV
+\bint\s+argc\s*,\s*(?:const\s+)?char(?:\s+const)?\s*(?:\*\s*\*\s*argv\b|\*\s*argv\s*\[)
+ARGV
+)><getPredecessors(depth=2)>?{opcode: param} as $output
+
+alert $output for {
+	name: "output",
+}

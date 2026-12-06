@@ -100,11 +100,10 @@ REFERENCE
 )
 
 // C 里未声明的 malloc/calloc/realloc 会被编译成 make(Pointer)，按返回值类型匹配
-*?{opcode: make} as $makes;
-$makes?{<self><string>?{have: "Pointer"}} as $alloc;
-
-free(* #-> as $safe);
-$alloc - $safe as $low
+*<heapAlloc()> as $alloc
+$alloc?{!(<self><freeCall()>)} as $unreleased
+free(* #-> as $released)
+$unreleased - $released as $low
 
 alert $low for {
 	level: "low",

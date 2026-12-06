@@ -3,7 +3,7 @@ desc(
 	language: "csharp"
 	title: "源码匹配：检测 C# Path.Combine"
 	title_zh: "源码匹配：检测 C# Path.Combine"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "source-csharp-path-combine"
 	risk: "path-traversal"

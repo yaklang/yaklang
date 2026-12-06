@@ -1,0 +1,39 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "C consecutive releases of the same pointer"
+	title_zh: "C 连续重复释放同一指针"
+	type: vuln
+	level: "high"
+	risk: "use-after-free"
+	cwe: "CWE-415"
+	desc: "### Double free\nTwo successive calls to free release the same pointer without an intervening assignment."
+	solution: "### Release each allocation once\nKeep ownership in one place and remove the redundant release."
+	rule_id: "818ab4d1-a1c1-4e5f-846a-7110f0c3ffdc"
+)
+
+${/\.(?:c|h)$/}.pattern_regex(/(?m)(?:(?<=[;{}]\n)|(?<=[;{}]\r\n))^[ \t]*free\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;\s*(?:\/\/[^\r\n]*\s*|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/\s*)*free\s*\(\s*\1\s*\)\s*;/) as $duplicate
+$duplicate?{have: /\bfree\s*\(/} as $match
+alert $match
+
+desc(
+	alert_exact: 1
+	'file://bad.c': <<<C
+void clean(void *buffer) {
+    free(buffer);
+    free(buffer);
+}
+C
+	'safefile://good.c': <<<C
+void clean(void *buffer) {
+    free(buffer);
+    buffer = 0;
+    free(buffer);
+}
+void conditional(void *buffer) {
+    if (0)
+        free(buffer);
+    free(buffer);
+}
+C
+)

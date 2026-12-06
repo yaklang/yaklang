@@ -44,7 +44,7 @@ SOLUTION
 [OpenSSL EVP 对称加密](https://docs.openssl.org/master/man3/EVP_EncryptInit/)
 [NIST SP 800-131A Rev.2](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final)
 REFERENCE
-	alert_num: 5
+	alert_num: 6
 	"file://des_legacy.cpp": <<<POS
 #include <openssl/des.h>
 
@@ -69,6 +69,13 @@ void legacy_md5(const unsigned char* data, unsigned char* digest) {
     MD5_Final(digest, &ctx);
 }
 POS3
+	"file://evp_legacy.cpp": <<<POS4
+#include <openssl/evp.h>
+
+const EVP_CIPHER* legacy_cipher() {
+    return EVP_des_cbc();
+}
+POS4
 	"safefile://modern_evp.cpp": <<<NEG
 #include <openssl/evp.h>
 
@@ -90,7 +97,7 @@ bool encrypt_aes_gcm(const unsigned char* key, const unsigned char* iv,
 NEG
 )
 
-${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\bDES_(?:set_key(?:_unchecked)?|ecb_encrypt|cbc_encrypt|encrypt|decrypt|random_key|string_to_key)\b|\bRC4(?:_set_key)?\s*\(|\bMD5_(?:Init|Update|Final)\b)/) as $hit
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:DES_(?:set_key(?:_checked|_unchecked)?|ecb_encrypt|cbc_encrypt|encrypt|decrypt|random_key|string_to_key)|RC4(?:_set_key)?|MD5(?:_(?:Init|Update|Final))?|EVP_(?:des_(?:ecb|cbc|cfb(?:1|8|64)?|ofb)|rc4(?:_40|_hmac_md5)?|md5|aes_(?:128|192|256)_ecb))\s*\(/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "C++: legacy DES/RC4/MD5 crypto API",

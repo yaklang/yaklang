@@ -118,7 +118,10 @@ $getSession -{
 }-> as $safe
 
 $safe<getPredecessors()> as $safeGetSession;
-$getSession - $safeGetSession as $weak;
+// Resource declarations release the session even when the frontend omits a
+// synthetic close call.
+$getSession<sourceCode(context=1)>?{have: /\btry\s*\(\s*(?:[\w.]+\.)?Session\s+\w+\s*=\s*[\w.]+\.(?:openSession|getSession)\s*\(/}<getPredecessors> as $automaticClose;
+$getSession - $safeGetSession - $automaticClose as $weak;
 alert $weak for {
 	solution: <<<SOLUTION
 ### 修复建议

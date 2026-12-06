@@ -153,7 +153,11 @@ res.send(*<slice(index=0)> as $arg)
 res.write(*<slice(index=0)> as $arg)
 res.end(*<slice(index=0)> as $arg)
 
-$arg?{<self> #{
+// Direct string-like route inputs also reach HTML responses without concatenation.
+req.query.* as $requestText
+req.params.* as $requestText
+$arg & $requestText as $responseText
+$arg?{!opcode: const && <self> #{
     include: <<<CODE
 * & $params as $__next__
 CODE,
@@ -161,7 +165,9 @@ CODE,
     include: <<<CODE
 *?{opcode: add} as $__next__
 CODE,
-}->}?{!(<self> #{
+}->} as $responseText
+
+$responseText?{!(<self> #{
     include: <<<CODE
 *?{opcode: call && (<self><getCallee> & $sanitizers)} as $__next__
 CODE,

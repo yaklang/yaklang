@@ -1,0 +1,40 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "C loop overwrites an unreleased allocation"
+	title_zh: "C 循环覆盖未释放的动态内存分配"
+	type: vuln
+	level: "middle"
+	risk: "memory-leak"
+	cwe: "CWE-401"
+	desc: "### Allocation lost on the next iteration\nAn unconditional allocation at the start of a loop overwrites the pointer from the previous iteration."
+	solution: "### Release or reuse the allocation\nRelease the buffer on all paths before the next iteration or allocate one reusable buffer before the loop."
+	rule_id: "99e2224f-dfd4-48d5-9504-ec0707b72e7f"
+)
+
+${/\.(?:c|h)$/}.pattern_regex(/\bfor\s*\([^;()]*;\s*;[^;()]*\)\s*\{\s*([A-Za-z_]\w*)\s*=\s*(?:\([A-Za-z_]\w*\s*\*+\)\s*)?(?:malloc|calloc)\s*\((?:[^();]|\([^();]*\))*\)\s*;(?:\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/|(?!\b(?:free|break|return|goto)\b|\b\1\s*=)(?:[^{}]|\{(?:\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/|(?!\b(?:free|break|return|goto)\b|\b\1\s*=)[^{}])*\}))*\}/) as $allocation
+$allocation?{have: /\bfor\s*\(/} as $match
+alert $match
+
+desc(
+	alert_exact: 1
+	'file://bad.c': <<<C
+void collect(void) {
+    char *bytes;
+    for (;;) {
+        bytes = malloc(128);
+        if (bytes) { bytes[0] = 1; }
+    }
+}
+C
+	'safefile://good.c': <<<C
+void collect(void) {
+    char *bytes;
+    for (;;) {
+        bytes = malloc(128);
+        if (bytes) { bytes[0] = 1; }
+        free(bytes);
+    }
+}
+C
+)

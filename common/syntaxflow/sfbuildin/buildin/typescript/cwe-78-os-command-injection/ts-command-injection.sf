@@ -10,11 +10,10 @@ desc(
 	cwe: "CWE-78"
 	desc: <<<DESC
 ### 漏洞描述
-函数参数拼接进 shell 命令文本后再由 `exec` 等 API 执行。攻击者可追加 `;`、`|`、`$()` 执行任意命令。
+把用户输入作为 Node.js shell 命令文本执行会让输入改变命令的含义。
 
 ### 检测方式
-定位命令文本常量（如 `ping`），沿使用边找到字符串拼接结果，并确认拼接结果可达函数参数。`execFile` 等参数数组调用不告警。
-
+从 `exec` 和 `execSync` 的命令参数回溯到请求等外部输入。
 ### 风险类型
 command-injection
 DESC
@@ -34,14 +33,15 @@ REFERENCE
 	alert_min: 1
 )
 
-*?{opcode: param} as $src
+exec(*<slice(index=0)> as $command)
+execSync(*<slice(index=0)> as $command)
+child_process.exec(*<slice(index=0)> as $command)
+child_process.execSync(*<slice(index=0)> as $command)
 
-*?{have: /(?i)(ping|nslookup|dig|curl|wget|sh|bash)\b/} as $const
-$const<getUsers()>?{opcode: add} as $cmd
-$cmd?{<self> #{include: <<<CODE
-* & $src as $__next__
-CODE
-}->} as $hit
+<include('js-param')> as $input
+$command?{!opcode: const} as $dynamic
+$dynamic & $input as $hit
+$dynamic?{<self> #{until: `* & $input`}->} as $hit
 
 alert $hit for {
 	level: "high",
@@ -56,15 +56,15 @@ desc(
 	'file://unsafe_command.ts': <<<UNSAFE
 import { exec } from "node:child_process";
 
-export function ping(host: string): void {
-  exec("ping -c 1 " + host);
+export function lookup(req: { query: { host: string } }): void {
+  exec("nslookup " + req.query.host);
 }
 UNSAFE
 	'safefile://safe_command.ts': <<<SAFE
 import { execFile } from "node:child_process";
 
-export function ping(host: string): void {
-  execFile("ping", ["-c", "1", host]);
+export function lookup(req: { query: { host: string } }): void {
+  execFile("nslookup", [req.query.host]);
 }
 SAFE
 )

@@ -24,20 +24,41 @@ DESC
 ### 修复建议
 主机和协议由程序固定，或使用允许列表。
 SOLUTION
-	alert_min: 1
+	alert_exact: 4
 	"file://H.cs": <<<POS
 using System.Net.Http;
 class H { void Bad(HttpClient c, string u) { c.GetAsync(u); } }
 
+class MoreClients {
+    void Bad(IHttpClientFactory factory, dynamic _httpClient, string u) {
+        new HttpClient().GetAsync(u);
+        var c = factory.CreateClient("catalog");
+        c.GetAsync(u);
+        _httpClient.GetAsync(u);
+    }
+}
+
 POS
 	"safefile://S.cs": <<<NEG
-class S { void Ok() {} }
+using System.Net.Http;
+using System.Threading.Tasks;
+
+interface IRequestProvider { Task<T> GetAsync<T>(string uri); }
+class S {
+    void Ok(OrderRepository _orderRepository, IRequestProvider _requestProvider, string orderId, string uri) {
+        _orderRepository.GetAsync(orderId);
+        _requestProvider.GetAsync<CatalogRoot>(uri);
+    }
+}
 
 NEG
 )
 
-GetAsync as $call
-GetAsync(* as $u) as $call
+.CreateClient?{<getObject><typeName>?{have: /(^|\.)IHttpClientFactory$/}}() as $factoryClient
+.GetAsync?{<getObject><typeName>?{have: /(^|\.)(I?HttpClient|HttpMessageInvoker)$/}} as $method
+.GetAsync?{<getObject><getCallee><name>?{have: /(^|\.)HttpClient$/} || <getObject> & $factoryClient} as $method
+.GetAsync?{<getObject><name>?{have: /(?i)(^|[._])httpClient$/}} as $method
+$method() as $call
 alert $call for {
 	level: "middle",
 	title: "Struct scan: C# HttpClient.GetAsync",

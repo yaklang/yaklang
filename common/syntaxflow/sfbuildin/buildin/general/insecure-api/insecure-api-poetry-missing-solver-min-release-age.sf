@@ -47,11 +47,15 @@ version = "0.1.0"
 [tool.poetry.dependencies]
 python = "^3.11"
 NEG
+	"safefile://configured/poetry.toml": <<<CONFIGURED
+[solver]
+min-release-age = 7
+CONFIGURED
 )
 
-${/.*\/poetry\.toml/}.pattern_regex(/(?m)^\[solver\]\n(?:^(?!min-release-age|\[|---).*\n)*(?=^\[|^---|\z)/) as $p0
+${/.*\/poetry\.toml/}.pattern_regex(/(?m)^\[solver\]\r?\n(?:^(?!min-release-age|\[|---)[^\r\n]*\r?\n)*(?=^\[|^---|\z)/) as $p0
 ${/.*\/poetry\.toml/}.pattern_regex(/(?ms)^\[solver\](?:[^\[]*?)min-release-age\s*=\s*(?P<TARGET>"[^"]*"|[0-6](?:\s|#|$)|false)/) as $p1
-${/.*\/config\.toml/}.pattern_regex(/(?m)^\[solver\]\n(?:^(?!min-release-age|\[|---).*\n)*(?=^\[|^---|\z)/) as $p2
+${/.*\/config\.toml/}.pattern_regex(/(?m)^\[solver\]\r?\n(?:^(?!min-release-age|\[|---)[^\r\n]*\r?\n)*(?=^\[|^---|\z)/) as $p2
 ${/.*\/config\.toml/}.pattern_regex(/(?ms)^\[solver\](?:[^\[]*?)min-release-age\s*=\s*(?P<TARGET>"[^"]*"|[0-6](?:\s|#|$)|false)/) as $p3
 $p0 + $p1 + $p2 + $p3 as $hit
 alert $hit for {

@@ -3,7 +3,7 @@ desc(
 	language: "csharp"
 	title: "结构匹配：C# Response.Write"
 	title_zh: "结构匹配：C# Response.Write"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "struct-csharp-response-write"
 	risk: "xss"

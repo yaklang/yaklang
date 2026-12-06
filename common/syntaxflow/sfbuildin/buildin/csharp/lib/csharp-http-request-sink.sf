@@ -21,15 +21,15 @@ REFERENCE
 	rule_id: "73e93408-6f0b-4243-9fee-8a9a22fa34d8"
 )
 
-*.GetAsync as $output
-*.GetStringAsync as $output
-*.PostAsync as $output
-*.PutAsync as $output
-*.SendAsync as $output
-WebClient.DownloadString as $output
-WebClient.DownloadData as $output
-WebClient.DownloadFile as $output
-WebRequest.Create as $output
+// A factory call can lose its return type when the external API is unresolved.
+.CreateClient?{<getObject><typeName>?{have: /(^|\.)IHttpClientFactory$/}}() as $factoryClient
+./^(GetAsync|GetStringAsync|GetByteArrayAsync|GetStreamAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|SendAsync)$/ as $asyncMethod
+$asyncMethod?{<getObject><typeName>?{have: /(^|\.)(I?HttpClient|HttpMessageInvoker|RestClient|FlurlClient|WebClient|HttpWebRequest)$/}} as $output
+$asyncMethod?{<getObject><getCallee><name>?{have: /(^|\.)HttpClient$/} || <getObject> & $factoryClient} as $output
+$asyncMethod?{<getObject><name>?{have: /(?i)(^|[._])(httpClient|webClient|restClient)$/}} as $output
+./^(DownloadString|DownloadData|DownloadFile)$/?{<getObject><typeName>?{have: /(^|\.)WebClient$/} || <getObject><name>?{have: /(?i)(^|[._])webClient$/}} as $output
+./^(Create|CreateHttp)$/?{<getObject><typeName>?{have: /(^|\.)(Http)?WebRequest$/} || <getObject><name>?{have: /(^|\.)(Http)?WebRequest$/}} as $output
+.ExecuteAsync?{<getObject><typeName>?{have: /(^|\.)RestClient$/} || <getObject><name>?{have: /(?i)(^|[._])restClient$/}} as $output
 
 alert $output for {
 	title: "C#/.NET outbound HTTP API",
@@ -43,21 +43,35 @@ alert $output for {
 
 desc(
 	lang: csharp
-	alert_min: 1
+	alert_exact: 8
 	'file://unsafe_http_sink.cs': <<<UNSAFE
+using System.Net;
 using System.Net.Http;
+using RestSharp;
 
 public class Client {
-    public void Run() {
-        HttpClient c = new HttpClient();
-        c.GetAsync("https://example.com");
+    public void Run(HttpClient c, IHttpClientFactory factory, RestClient rest) {
+        c.GetAsync("https://example.com/typed");
+        new HttpClient().GetStringAsync("https://example.com/new");
+        var fromFactory = factory.CreateClient("catalog");
+        fromFactory.GetByteArrayAsync("https://example.com/factory");
+        WebRequest.Create("https://example.com/request");
+        WebRequest.CreateHttp("https://example.com/create-http");
+        HttpWebRequest.Create("https://example.com/http-request");
+        new WebClient().DownloadString("https://example.com/download");
+        rest.ExecuteAsync(new RestRequest("https://example.com/rest"));
     }
 }
 UNSAFE
 	'safefile://safe_http_sink.cs': <<<SAFE
+using System.Net.Http;
+
 public class Client {
-    public void Run() {
-        int n = 1 + 2;
+    public void Run(OrderRepository _orderRepository, IRequestProvider _requestProvider, Cache cache, Mediator _mediator, string orderId, string uri, string key) {
+        _orderRepository.GetAsync(orderId);
+        _requestProvider.GetAsync<CatalogRoot>(uri);
+        cache.GetAsync(key);
+        _mediator.SendAsync(orderId);
     }
 }
 SAFE

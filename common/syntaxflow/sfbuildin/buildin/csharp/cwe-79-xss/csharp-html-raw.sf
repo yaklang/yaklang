@@ -3,7 +3,7 @@ desc(
 	language: "csharp"
 	title: "结构匹配：C# Html.Raw"
 	title_zh: "结构匹配：C# Html.Raw"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "struct-csharp-html-raw"
 	risk: "xss"

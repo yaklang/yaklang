@@ -1,0 +1,46 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "C repeated release of a heap allocation"
+	title_zh: "C 重复释放堆对象"
+	type: vuln
+	level: "high"
+	risk: "use-after-free"
+	cwe: "CWE-415"
+	rule_id: "c-heap-double-free"
+	desc: "### Consecutive heap releases through an alias\nA local alias of a malloc or calloc result is created and both pointers are freed before either can be reassigned."
+	solution: "### Give each allocation one owner\nRelease each allocation once and prevent stale aliases from releasing it again."
+	alert_min: 1
+	"file://release.c": <<<C
+#include <stdlib.h>
+void release(void) {
+    char *p = malloc(8);
+    char *alias = p;
+    free(p);
+    free(alias);
+}
+C
+	"safefile://allocate_again.c": <<<C
+#include <stdlib.h>
+void release(void) {
+    char *p = malloc(8);
+    free(p);
+    p = malloc(16);
+    free(p);
+}
+C
+	"safefile://distinct.c": <<<C
+#include <stdlib.h>
+void release(void) {
+    char *first = malloc(8);
+    char *second = malloc(16);
+    free(first);
+    free(second);
+    free(NULL);
+    free(NULL);
+}
+C
+)
+
+${/\.(?:c|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[A-Za-z_]\w*[ \t]+)+\*+[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*(?:malloc|calloc)\s*\([^;{}]*\)\s*;\s*(?:[A-Za-z_]\w*[ \t]+)+\*+[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*\1\s*;\s*(?:free\s*\(\s*\1\s*\)\s*;\s*free\s*\(\s*\2\s*\)|free\s*\(\s*\2\s*\)\s*;\s*free\s*\(\s*\1\s*\))\s*;/) as $hit
+alert $hit

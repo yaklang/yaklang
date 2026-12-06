@@ -48,14 +48,8 @@ DESC
 REFERENCE
 )
 
-<include('java-spring-mvc-param')> as $entry;
-<include('java-servlet-param')> as $entry;
-
-HttpServletRequest?{opcode: param}?{<typeName>?{have: 'javax.servlet.http.HttpServletRequest'}} as $req
-/(do(Get|Post|Delete|Filter|[A-Z]\w+))|(service)/<getFormalParams>?{!have: this && opcode: param} as $req;
-
-$req.getHeader(, * as $headerKey)
-$headerKey ?{have: "X-Real-IP" || have: "X-Forwarded-For"} as $fakeIp
+// Start at the header lookup rather than expanding all servlet and MVC parameters.
+getHeader?{<getObject><typeName>?{have: /(^|\.)HttpServletRequest$/}}(*<slice(index=1)>?{opcode: const && have: /(?i)^(x-real-ip|x-forwarded-for)$/} as $fakeIp)
 
 alert $fakeIp for {
 	level: "middle",
@@ -168,8 +162,27 @@ CODE
             public static String noProxy(HttpServletRequest request) {
                 return request.getRemoteAddr();
             }
-
-
-
+        }
 CODE
+)
+
+desc(
+	lang: java
+	alert_min: 1
+	"file://Forwarded.java": <<<POS
+class Forwarded {
+    String address(jakarta.servlet.http.HttpServletRequest request) {
+        return request.getHeader("x-forwarded-for");
+    }
+}
+POS
+	"safefile://Unrelated.java": <<<NEG
+class Unrelated {
+    String address(Headers headers, javax.servlet.http.HttpServletRequest request) {
+        headers.getHeader("X-Forwarded-For");
+        return request.getHeader("User-Agent");
+    }
+    interface Headers { String getHeader(String name); }
+}
+NEG
 )

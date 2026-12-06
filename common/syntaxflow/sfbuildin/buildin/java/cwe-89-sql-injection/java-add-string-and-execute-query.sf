@@ -91,23 +91,24 @@ SOLUTION
 [OWASP SQL Injection](https://owasp.org/www-community/attacks/SQL_Injection)
 [CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')](https://cwe.mitre.org/data/definitions/89.html)
 REFERENCE
+	type: audit
+	level: "middle"
 )
 
+// Audit concatenation in query wrappers. JDBC and Spring JDBC have dedicated rules.
+./^(nativeQuery\w*|createNativeQuery|createQuery)$/(*<slice(index=1)> as $query);
+check $query;
 g"SELECT*" as $sqlConst;
 g"select*" as $sqlConst;
+$query #{until: `*?{opcode: add}`}->?{opcode: add} as $concat;
+$concat<getFunc><getFormalParams>?{opcode: param && !have: this} as $formal;
+$concat?{<self> #{until: `* & $sqlConst`}-> & $sqlConst}?{<self> #{until: `* & $formal`}-> & $formal} as $op;
+<include('java-servlet-param')> as $httpInput;
+<include('java-spring-mvc-param')> as $httpInput;
+$op?{<self> #{until: `* & $httpInput`}-> & $httpInput} as $httpExpression;
+$op - $httpExpression as $audit;
 
-// 检测 SQL 字符串被传入到了某一个执行函数中，执行函数符合常见的 SQL 执行命名规范
-$sqlConst -{
-    until: `*?{opcode: call && <getCallee><name>?{have: /(?i)(query)|(execut)|(insert)|(native)|(update)/}}`
-}-> as $sink
-check $sink;
-
-// 检测 SQL 字符串是否被 add 操作拼接，add 操作是字符串拼接的常见操作
-// 这里虽然会不全面，但是可以作为一个案例，可以支持更多规则来实现这个细节检测
-$sqlConst?{* #>?{opcode: add}<var(op)> || *->?{opcode: add}<var(op)>};
-check $op;
-
-alert $op for {
+alert $audit for {
 	level: "middle",
 	type: "audit",
 	title: "Java SQL Statement Concatenation Vulnerability Was Detected",
@@ -388,4 +389,19 @@ public class SafeMyBatisExample {
     }
 }
 CODE
+)
+
+desc(
+	lang: java
+	"safefile://ConstantSql.java": <<<CASE
+import java.sql.*;
+class ConstantSql {
+    void query(Statement stmt, Connection connection, String name) throws SQLException {
+        stmt.executeQuery("SELECT name " + "FROM users");
+        PreparedStatement ps = connection.prepareStatement("SELECT name FROM users " + "WHERE name = ?");
+        ps.setString(1, name);
+        ps.executeQuery();
+    }
+}
+CASE
 )
