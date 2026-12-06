@@ -247,6 +247,54 @@ func TestMIPSFrameCalleeStruct(t *testing.T) {
 	t.Fatalf("MIPS pair layout missing: %+v", recovered.Structs)
 }
 
+// TestCrossProcedureHeapPointer checks the two common ways a pointer crosses a
+// call boundary: a return value and an out-parameter. The callee bodies are
+// appended by the focused call expansion; no full call graph is available.
+func TestCrossProcedureHeapPointer(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "cross.c")
+	code := "struct pair { int first; int second; };\n" +
+		"__attribute__((noinline)) struct pair *make(void) { struct pair *p = __builtin_malloc(sizeof *p); p->first = 1; p->second = 2; return p; }\n" +
+		"__attribute__((noinline)) void get(struct pair **out) { struct pair *p = __builtin_malloc(sizeof *p); p->first = 3; p->second = 4; *out = p; }\n" +
+		"int main(void) { struct pair *p = make(); int x = p->first; struct pair *q; get(&q); return x + q->second; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "cross")
+	build := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-fno-inline", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("main"),
+		reify.WithCallees(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Program == nil {
+		t.Fatal("lift produced no SSA program")
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("cross-procedure pair layout missing: %+v", recovered.Structs)
+}
+
 // TestPHPStructRecovery checks a real PHP CLI when REIFY_PHP_BINARY points at
 // one. PHP is a large C program and its HashTable layout is a good no-debug
 // oracle: every accessed offset must match _zend_array.

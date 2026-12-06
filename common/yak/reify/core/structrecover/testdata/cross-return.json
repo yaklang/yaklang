@@ -1,0 +1,48 @@
+{
+  "name": "cross-return",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function make @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = constant 0x10",
+    "  0x1001  write_register %rdi, v1 [write_register]",
+    "  0x1002  v2:ptr64 = call @malloc [call]",
+    "  0x1003  v3:i32 = constant 0x1",
+    "  0x1004  store v2, v3 [write_memory]",
+    "  0x1005  v4:i64 = constant 0x4",
+    "  0x1006  v5:ptr64 = add v2, v4",
+    "  0x1007  v6:i32 = constant 0x2",
+    "  0x1008  store v5, v6 [write_memory]",
+    "  0x1009  return v2",
+    "function main @ 0x2000",
+    "block b2 @ 0x2000",
+    "  0x2000  v10:ptr64 = call @make [call]",
+    "  0x2001  v11:i32 = load v10 [read_memory]",
+    "  0x2002  v12:i64 = constant 0x4",
+    "  0x2003  v13:ptr64 = add v10, v12",
+    "  0x2004  v14:i32 = load v13 [read_memory]",
+    "  0x2005  return v14"
+  ],
+  "ssair": [
+    "; pointer returned by make() reaches main as a heap aggregate"
+  ],
+  "source": [
+    "struct pair { int first; int second; };",
+    "struct pair *make(void) { struct pair *p = malloc(16); p->first = 1; p->second = 2; return p; }",
+    "int main(void) { struct pair *p = make(); return p->first + p->second; }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {"offset": 0, "size": 4, "kind": "int"},
+          {"offset": 4, "size": 4, "kind": "int"}
+        ],
+        "members": 1
+      }
+    ]
+  }
+}

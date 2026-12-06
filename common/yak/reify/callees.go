@@ -21,7 +21,14 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		return nil
 	}
 	seen := make(map[string]bool)
-	queue := frameCallTargets(parsed.IR)
+	// Frame-addressed callees expose a caller aggregate through a parameter.
+	// A pointer can also come back as a return value, so candidates are checked
+	// after parsing; the LowIR call node does not carry the callee return type.
+	frameTargets := make(map[string]bool)
+	for _, name := range frameCallTargets(parsed.IR) {
+		frameTargets[name] = true
+	}
+	queue := callTargetNames(parsed.IR)
 	for len(queue) > 0 && len(seen) < maxCalleeFunctions {
 		name := queue[0]
 		queue = queue[1:]
@@ -33,10 +40,48 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		if err != nil || callee == nil || callee.IR == nil {
 			continue
 		}
+		if !frameTargets[name] && !returnsPointer(callee.IR) {
+			continue
+		}
 		mergeLowIR(parsed.IR, callee.IR)
-		queue = append(queue, frameCallTargets(callee.IR)...)
+		for _, nested := range frameCallTargets(callee.IR) {
+			frameTargets[nested] = true
+			queue = append(queue, nested)
+		}
 	}
 	return nil
+}
+
+// returnsPointer reports whether a callee publishes a pointer through its
+// return register or a return instruction. The check is local to the callee
+// LowIR, so a focused scan does not need a full type or call-graph pass.
+func returnsPointer(ir *core.LowIR) bool {
+	if ir == nil {
+		return false
+	}
+	returnRegister := strings.ToLower(ir.Registers.Return)
+	for _, function := range ir.Functions {
+		for _, block := range function.Blocks {
+			for _, instruction := range block.Instructions {
+				switch instruction.Kind {
+				case core.OpWriteRegister:
+					if len(instruction.Operands) < 2 || instruction.Operands[0].Kind != core.OperandRegister {
+						continue
+					}
+					if strings.ToLower(instruction.Operands[0].Name) == returnRegister && instruction.Operands[1].Type.Kind == core.TypePointer {
+						return true
+					}
+				case core.OpReturn:
+					for _, operand := range instruction.Operands {
+						if operand.Type.Kind == core.TypePointer {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func callTargetNames(ir *core.LowIR) []string {
