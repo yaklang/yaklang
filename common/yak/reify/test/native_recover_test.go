@@ -276,9 +276,24 @@ func TestMuxtermThemeRecovery(t *testing.T) {
 		if candidate.Size != 81 || len(candidate.Fields) < 30 {
 			continue
 		}
-		if candidate.Fields[0].Offset == 24 {
-			return
+		if candidate.Fields[0].Offset != 24 {
+			continue
 		}
+		// The first 48 bytes are sixteen packed three-byte colors. A u16 load
+		// must not widen the first two bytes of an entry.
+		bytesSeen := 0
+		for _, field := range candidate.Fields {
+			if field.Offset >= 24 && field.Offset < 72 {
+				if field.Size != 1 {
+					t.Fatalf("color field at %d has size %d, want 1", field.Offset, field.Size)
+				}
+				bytesSeen++
+			}
+		}
+		if bytesSeen != 48 {
+			t.Fatalf("found %d color bytes, want 48", bytesSeen)
+		}
+		return
 	}
 	t.Fatalf("no ClientTheme layout in %+v", recovered.Structs)
 }
