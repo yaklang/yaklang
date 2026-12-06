@@ -165,6 +165,18 @@ func TestCrossArchStackLayouts(t *testing.T) {
 			if result.Program == nil {
 				t.Fatal("lift produced no SSA program")
 			}
+			if strings.TrimSpace(result.Source) == "" {
+				t.Fatal("lift produced no C source")
+			}
+			cSource := filepath.Join(directory, "recovered.c")
+			if err := os.WriteFile(cSource, []byte(result.Source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			check := exec.Command(clang, "-fsyntax-only", "-Wno-int-conversion",
+				"-Wno-incompatible-pointer-types", cSource)
+			if output, err := check.CombinedOutput(); err != nil {
+				t.Fatalf("clang rejects recovered C: %v\n%s", err, output)
+			}
 			recovered, err := structrecover.RecoverDetailed(result.Program,
 				structrecover.WithPointerSize(target.bits))
 			if err != nil {
