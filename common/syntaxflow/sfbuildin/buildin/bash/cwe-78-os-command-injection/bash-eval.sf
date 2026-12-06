@@ -27,10 +27,11 @@ eval "$USER_INPUT"
 POS
 	"safefile://neg.sh": <<<NEG
 echo "$USER_INPUT"
+eval 'printf "%s\n" ready'
 NEG
 )
 
-eval(* as $argv) as $hit
+eval()?{<self><getActualParams>?{!opcode: const}} as $hit
 
 alert $hit for {
 	level: "middle",

@@ -1,0 +1,26 @@
+desc(
+	mode: "ssa"
+	language: "python"
+	title: "Python Jinja2 dynamic template compilation (lib)"
+	title_zh: "Jinja2 动态模板编译（Python 库规则）"
+	type: audit
+	lib: "python-jinja2-dynamic-source"
+	risk: "ssti"
+	cwe: "CWE-1336"
+	desc: <<<DESC
+定位 Jinja2 环境中使用非常量模板源码的 from_string 调用。
+DESC
+	solution: <<<SOLUTION
+使用预定义模板，并将动态数据作为渲染参数传入。
+SOLUTION
+	rule_id: "0d47ae9e-7f43-4bbf-91a1-55700a9d0466"
+)
+
+.from_string() as $calls;
+$calls<getCallee><getObject> as $receivers;
+// Resolve both directly imported constructors and constructors called through a module alias.
+$receivers?{<getCallee><name>?{have: /^jinja2\.(?:(?:environment|sandbox)\.)?(?:Environment|SandboxedEnvironment|ImmutableSandboxedEnvironment)$/}} as $environment;
+$receivers?{<getCallee><name>?{have: /(^|\.)(Environment|SandboxedEnvironment|ImmutableSandboxedEnvironment)$/} && <getCallee><getObject><name>?{have: /^jinja2(?:\.(?:environment|sandbox))?$/}} as $environment;
+$receivers?{<fullTypeName>?{have: /^jinja2\.(?:(?:environment|sandbox)\.)?(?:Environment|SandboxedEnvironment|ImmutableSandboxedEnvironment)$/}} as $environment;
+$calls?{<getCallee><getObject> & $environment}?{<getActualParams>?{!(* & $receivers)}<slice(index=0)>?{!opcode: const}} as $output;
+alert $output

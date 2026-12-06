@@ -144,6 +144,25 @@ REFERENCE
 <include('golang-http-sink')> as $output;
 <include('golang-gin-context')> as $output;
 
+<include('golang-http-source')> as $output;
+http.Request.FormValue() as $output
+http.Request.PostFormValue() as $output
+http.Request.PathValue() as $output
+http.Request.Header.Get() as $output
+http.Request.URL.Path as $output
+./^(FormValue|PostFormValue|PathValue)$/?{<getObject><fullTypeName>?{have: "net/http/Request"}}() as $output
+
+// Scope request accessors to their framework receiver before collecting results.
+./^(Param|Query|DefaultQuery|GetQuery|QueryArray|GetQueryArray|QueryMap|GetQueryMap|PostForm|DefaultPostForm|GetPostForm|PostFormArray|GetPostFormArray|PostFormMap|GetPostFormMap|GetHeader|Cookie|GetRawData)$/?{<getObject><fullTypeName>?{have: /github\.com\/gin-gonic\/gin[\/.]Context\b/}}() as $output
+./^(Param|QueryParam|QueryParams|FormValue|FormParams|FormFile|Cookie)$/?{<getObject><fullTypeName>?{have: /github\.com\/labstack\/echo(?:\/v[0-9]+)?[\/.]Context\b/}}() as $output
+./^(Params|Query|Queries|FormValue|FormFile|Get|Cookies|Body|BodyRaw)$/?{<getObject><fullTypeName>?{have: /github\.com\/gofiber\/fiber(?:\/v[0-9]+)?[\/.]Ctx\b/}}() as $output
+
+// Recognize adapters that accept request data as a string between routing
+// metadata and the opaque framework context.
+*?{opcode: param}?{<typeName>?{have: /^"?string"?$/}} as $stringParameter
+$stringParameter?{<getFunc><fullTypeName>?{have: /(?:\(|, )Safety, string, type  interface\{\}\)/}} as $output
+$stringParameter?{<getFunc><fullTypeName>?{have: /^"?\(type  interface\{\}, string\)/}} as $output
+
 .GetString(*<slice(index=0)> #-> as $beego);
 .Ctx.Request.Header.Get #-> as $beego 
 $beego?{<fullTypeName>?{have: 'github.com/beego/beego/v2/server/web'}} as $output;
@@ -174,4 +193,31 @@ func main() {
 	http.HandleFunc("/", handler)
 }
 PARAM
+)
+
+desc(
+	lang: golang
+	alert_min: 3
+	'file://request-input.go': <<<POS
+package edge
+
+import (
+    "github.com/gin-gonic/gin"
+    fiber "github.com/gofiber/fiber/v2"
+    echo "github.com/labstack/echo/v4"
+)
+
+func ginLabel(ctx *gin.Context) string { return ctx.Param("label") }
+func echoLabel(ctx echo.Context) string { return ctx.QueryParam("label") }
+func fiberLabel(ctx *fiber.Ctx) string { return ctx.Query("label") }
+POS
+	'safefile://request-input.go': <<<NEG
+package edge
+
+type settings map[string]string
+
+func (s settings) Query(key string) string { return s[key] }
+
+func label(s settings) string { return s.Query("label") }
+NEG
 )

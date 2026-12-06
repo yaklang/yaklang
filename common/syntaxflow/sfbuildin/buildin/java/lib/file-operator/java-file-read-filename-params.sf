@@ -94,11 +94,15 @@ if (isAllowedPath(file.getAbsolutePath())) {
 SOLUTION
 )
 
+// File(String pathname) and File(String/File parent, String child).
+File?{<fullTypeName>?{have: /(^|\.)java\.io\.File$/ || have: /^File$/}}(*<slice(start=1)> as $javaFile);
+/^java\.io\.File$/(*<slice(start=1)> as $javaFile);
 // FileReader reader = new FileReader("example.txt");
 FileReader(*<slice(index=1)>  as $fileReader);
 
 // FileInputStream inputStream = new FileInputStream("example.txt");
-FileInputStream(,* as $fileInputStream);
+FileInputStream(*<slice(index=1)> as $fileInputStream);
+/^java\.io\.FileInputStream$/(*<slice(index=1)> as $fileInputStream);
 
 // java.nio.file.Files.readAllBytes,java.nio.file.Files.readString etc...
 Files?{<typeName>?{have: 'java.nio'}}.read*(,* as $nioFileRead);
@@ -114,6 +118,7 @@ RandomAccessFile?{*().read*()}(,* as $randomAccessFile);
 
 $randomAccessFile as $output;
 $fileReader as $output;
+$javaFile as $output;
 $fileInputStream as $output;
 $nioFileRead as $output;
 $nioBufferedReader as $output;
@@ -171,3 +176,20 @@ SOLUTION
 	name: "output",
 }
 
+desc(
+	lang: java
+	alert_min: 2
+	"file://ReadPaths.java": <<<POS
+class ReadPaths {
+    void open(String name) throws Exception {
+        new java.io.File(name).exists();
+        new java.io.FileInputStream("data/" + name).close();
+    }
+}
+POS
+	"safefile://OtherPaths.java": <<<NEG
+class OtherPaths {
+    String label(String name) { return name; }
+}
+NEG
+)

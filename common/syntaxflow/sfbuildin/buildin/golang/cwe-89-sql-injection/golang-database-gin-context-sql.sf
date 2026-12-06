@@ -74,21 +74,16 @@ SOLUTION
 REFERENCE
 )
 
-<include('golang-database-sql')> as $sink;
-<include('golang-user-input')> as $input;
+<include('golang-database-sql')> as $sink
+<include('golang-user-input')> as $input
 
-$sink.QueryRow as $func;
-$sink.Query as $func;
-*.QueryRow as $func;
-*.Query as $func;
+$sink.Query as $query
+$sink.QueryRow as $query
+./^(Query|QueryRow)$/?{<getObject><fullTypeName>?{have: /database\/sql[\/.](?:DB|Tx|Conn)\b/}} as $query
 
-$func(* as $param);
-$param #{
-    until: `/Sprintf/`,
-	until: `*?{opcode:add}`,
-}-> as $unsafe;
-
-$unsafe<getCall> *?{*#{until: "* & $input"}-> } as $high;
+// Skip the receiver and inspect only the SQL text argument.
+$query()<getActualParams><slice(index=1)>?{!opcode: const} as $statement
+$statement?{<self> #{until: `* & $input`}->} as $high
 
 alert $high for {
 	desc: <<<DESC
@@ -164,129 +159,29 @@ SOLUTION
 
 desc(
 	lang: golang
-	'file://unsafe.go': <<<UNSAFE
-package main
+	alert_min: 1
+	'file://search.go': <<<POS
+package search
 
 import (
-	"flag"
-	"log"
-
-	"database/sql"
-
-	"github.com/gin-gonic/gin"
-	_ "github.com/go-sql-driver/mysql"
+    "database/sql"
+    "github.com/gin-gonic/gin"
 )
 
-var (
-	Addr = "0.0.0.0:8080"
-)
-
-func init() {
-	flag.StringVar(&Addr, "addr", "0.0.0.0:8080", "Server listen address")
-	flag.Parse()
+func search(db *sql.DB, ctx *gin.Context) {
+    _, _ = db.Query("SELECT id FROM users WHERE name = " + ctx.Query("name"))
 }
-
-func main() {
-	db, err := sql.Open("mysql",
-		"root:root@tcp(127.0.0.1:3306)/test")
-	defer db.Close()
-
-	if err != nil {
-		panic(err)
-	}
-	err = db.Ping()
-	if err != nil {
-		panic(err)
-	}
-	router := gin.Default()
-	router.GET("/inject", func(ctx *gin.Context) {
-		var (
-			username string
-		)
-		// source
-		id := ctx.Query("id")
-		if id == "" {
-			id = "1"
-		}
-
-		id2 := id + "hhhhhh"
-		// sink
-		rows, err := db.Query("select username from users where id = " + id2)
-		if err != nil {
-			log.Panic(err)
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			err := rows.Scan(&username)
-			if err != nil {
-				log.Panic(err)
-			}
-		}
-
-		ctx.String(200, username)
-	})
-	router.Run(Addr)
-}
-UNSAFE
-	'safefile://safe.go': <<<SAFE
-package main
+POS
+	'safefile://search.go': <<<NEG
+package search
 
 import (
-	"flag"
-	"log"
-
-	"database/sql"
-
-	"github.com/gin-gonic/gin"
-	_ "github.com/go-sql-driver/mysql"
+    "database/sql"
+    "github.com/gin-gonic/gin"
 )
 
-var (
-	Addr = "0.0.0.0:8080"
-)
-
-func init() {
-	flag.StringVar(&Addr, "addr", "0.0.0.0:8080", "Server listen address")
-	flag.Parse()
+func search(db *sql.DB, ctx *gin.Context) {
+    _, _ = db.Query("SELECT id FROM users WHERE name = ?", ctx.Query("name"))
 }
-
-func main() {
-	db, err := sql.Open("mysql",
-		"root:root@tcp(127.0.0.1:3306)/test")
-	defer db.Close()
-
-	if err != nil {
-		panic(err)
-	}
-	err = db.Ping()
-	if err != nil {
-		panic(err)
-	}
-	router := gin.Default()
-	router.GET("/inject", func(ctx *gin.Context) {
-		var (
-			username string
-		)
-		// source
-		id2 := "hhhhhh"
-		// sink
-		rows, err := db.Query("select username from users where id = " + id2)
-		if err != nil {
-			log.Panic(err)
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			err := rows.Scan(&username)
-			if err != nil {
-				log.Panic(err)
-			}
-		}
-
-		ctx.String(200, username)
-	})
-	router.Run(Addr)
-}
-SAFE
+NEG
 )

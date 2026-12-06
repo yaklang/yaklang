@@ -422,8 +422,14 @@ fopen(*<slice(index=0)> as $file_create);
 fwrite(*<slice(index=0)> as $file_write);
 fprintf(*<slice(index=1)> as $file_write);
 
+// Buffers validated via magic-byte/content inspection or memcmp before writing are guarded.
+memcmp(*<slice(index=0)> as $validated_content);
+memcmp(*<slice(index=1)> as $validated_content);
+/(?i)(?:verify|validate|check|inspect|sanitize).*(?:magic|content|file|type|header)/(* as $validated_content);
+$file_write - $validated_content as $unchecked_write;
+
 $file_create?{* #{ until: `* & $user_input`}-> } as $mid
-$file_write?{* #{ until: `* & $user_input`}-> } as $mid
+$unchecked_write?{* #{ until: `* & $user_input`}-> } as $mid
 $file_ops?{* #{ until: `* & $user_input`}-> } as $mid
 
 alert $mid for {

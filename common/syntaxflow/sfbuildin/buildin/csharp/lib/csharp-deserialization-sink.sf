@@ -9,7 +9,7 @@ desc(
 	risk: "deserialization"
 	desc: <<<DESC
 ### 说明
-`BinaryFormatter.Deserialize`、`LosFormatter`、`SoapFormatter`、`NetDataContractSerializer`、`JavaScriptSerializer` 以及 Newtonsoft `JsonConvert.DeserializeObject` 会按载荷还原对象。对不可信数据调用这些 API 可导致远程代码执行。
+`BinaryFormatter`、`LosFormatter`、`SoapFormatter`、`NetDataContractSerializer`、`ObjectStateFormatter`、`FsPickler` 和 `SharpSerializer` 的多态反序列化入口可能根据载荷选择类型。对不可信数据调用这些 API 可导致远程代码执行。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -21,11 +21,9 @@ REFERENCE
 	rule_id: "5ef325e1-a59a-4a38-9f82-53007a08a01a"
 )
 
-*.Deserialize as $output
-BinaryFormatter as $output
-LosFormatter as $output
-SoapFormatter as $output
-NetDataContractSerializer as $output
+./^(Deserialize|DeserializeObject)$/ as $deserialize
+$deserialize?{<getObject><typeName>?{have: /(^|\.)(BinaryFormatter|LosFormatter|SoapFormatter|NetDataContractSerializer|ObjectStateFormatter|FsPickler|SharpSerializer)$/} || <getObject><getCallee><name>?{have: /(^|\.)(BinaryFormatter|LosFormatter|SoapFormatter|NetDataContractSerializer|ObjectStateFormatter|FsPickler|SharpSerializer)$/} || <getObject><name>?{have: /(^|\.)(BinaryFormatter|LosFormatter|SoapFormatter|NetDataContractSerializer|ObjectStateFormatter|FsPickler|SharpSerializer)$/}} as $output
+.ReadObject?{<getObject><typeName>?{have: /(^|\.)NetDataContractSerializer$/} || <getObject><getCallee><name>?{have: /(^|\.)NetDataContractSerializer$/} || <getObject><name>?{have: /(^|\.)NetDataContractSerializer$/}} as $output
 
 alert $output for {
 	title: "C#/.NET deserialization API",
@@ -39,22 +37,37 @@ alert $output for {
 
 desc(
 	lang: csharp
-	alert_min: 1
+	alert_exact: 4
 	'file://unsafe_deser_sink.cs': <<<UNSAFE
+using System.Runtime.Serialization;
 using System.Runtime.Serialization.Formatters.Binary;
-using System.IO;
+using System.Runtime.Serialization.Formatters.Soap;
+using System.Web;
 
-public class Ser {
-    public void Run(Stream s) {
-        BinaryFormatter bf = new BinaryFormatter();
-        bf.Deserialize(s);
+public class Controller {
+    public void Handle(HttpRequest Request, BinaryFormatter binary, NetDataContractSerializer netData) {
+        var userInput = Request.InputStream;
+        binary.Deserialize(userInput);
+        new SoapFormatter().Deserialize(userInput);
+        netData.ReadObject(userInput);
+        netData.Deserialize(userInput);
     }
 }
 UNSAFE
 	'safefile://safe_deser_sink.cs': <<<SAFE
-public class Ser {
-    public void Run() {
-        int n = 1 + 2;
+using System.Text.Json;
+using System.Web;
+using System.Xml.Serialization;
+
+public class CatalogEntry {}
+
+public class Controller {
+    public void Handle(HttpRequest Request) {
+        var userInput = Request.InputStream;
+        var type = typeof(CatalogEntry[]);
+        System.Text.Json.JsonSerializer.Deserialize<CatalogEntry[]>(userInput);
+        JsonSerializer.Deserialize(userInput, type);
+        new XmlSerializer(type).Deserialize(userInput);
     }
 }
 SAFE

@@ -1,0 +1,41 @@
+desc(
+	mode: "ssa"
+	language: "php"
+	title: "PHP numeric conversions for taint analysis"
+	type: lib
+	level: "info"
+	lib: "php-numeric-value"
+	desc: "### Numeric conversion\nThese operations produce a numeric value or a conversion failure."
+	solution: "### Use numeric fields as numbers\nValidate the expected range separately."
+	alert_min: 7
+	"file://numeric.php": <<<PHP
+<?php
+$id = filter_var($_GET['id'], FILTER_VALIDATE_INT);
+$price = floatval($_GET['price']);
+$count = (integer) $_POST['count'];
+$enabled = (boolean) $_POST['enabled'];
+$rounded = sprintf('%.2f', $_POST['price']);
+$quantity = filter_input(INPUT_POST, 'quantity', 519);
+$active = filter_var($_GET['active'], 258);
+PHP
+	"safefile://string.php": <<<PHP
+<?php
+$id = filter_var($_GET['id'], FILTER_UNSAFE_RAW);
+$count = (string) $_POST['count'];
+$label = sprintf('%d: %s', $_POST['count'], $_POST['label']);
+PHP
+	rule_id: "e7bc8b2b-d80c-422a-88f4-b91a707c16f6"
+)
+
+/(?i)^(?:intval|floatval|doubleval|boolval|ctype_digit|ctype_alnum|is_numeric|strlen|mb_strlen|strpos|stripos|strrpos|strcmp|strcasecmp|count|sizeof)$/() as $output
+*?{opcode: typecast}?{<self><string>?{have: /^castType\((?:number|boolean),/}} as $output
+*?{opcode: eq || opcode: neq || opcode: gt || opcode: gteq || opcode: lt || opcode: lteq || opcode: "and" || opcode: "or" || opcode: "not" || opcode: sub || opcode: mul || opcode: div || opcode: mod} as $output
+filter_var()?{<self><getActualParams><slice(index=1)>?{have: /\bFILTER_(?:VALIDATE_(?:INT|FLOAT|BOOL(?:EAN)?)|SANITIZE_NUMBER_(?:INT|FLOAT))\b|^(?:257|258|259|519|520)$/}} as $output
+filter_input()?{<self><getActualParams><slice(index=2)>?{have: /\bFILTER_(?:VALIDATE_(?:INT|FLOAT|BOOL(?:EAN)?)|SANITIZE_NUMBER_(?:INT|FLOAT))\b|^(?:257|258|259|519|520)$/}} as $output
+
+// Every conversion must consume a value as a number. An escaped %% consumes no value.
+/^(?:sprintf|vsprintf|printf|vprintf)$/()?{<self><getActualParams><slice(index=0)>?{opcode: const}?{have: /^(?:[^%]|%%|%(?:[0-9]+\$)?[-+ 0-9]*(?:\.[0-9]+)?[bdeEfFgGhouxX])*%(?:[0-9]+\$)?[-+ 0-9]*(?:\.[0-9]+)?[bdeEfFgGhouxX](?:[^%]|%%|%(?:[0-9]+\$)?[-+ 0-9]*(?:\.[0-9]+)?[bdeEfFgGhouxX])*$/}} as $output
+
+alert $output for {
+	name: "output",
+}

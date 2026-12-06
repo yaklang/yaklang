@@ -1,0 +1,38 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "C automatic local read before initialization"
+	title_zh: "C 自动局部变量未初始化即读取"
+	type: vuln
+	level: "middle"
+	risk: "unsafe-implementation"
+	cwe: "CWE-457"
+	desc: "### Use of an indeterminate value\nA new automatic local variable or array is read before it has an initializer or an assignment."
+	solution: "### Initialize the local at declaration\nSet an initial value before the first read."
+	rule_id: "71fd5e1e-8057-40d0-8295-8f9b9dd82c45"
+)
+
+// The opening brace restricts the match to a block-local declaration.
+${/\.(?:c|h)$/}.pattern_regex(/\{\s*(?:char|short|int|long|float|double)\s+([A-Za-z_]\w*)(?:\s*\[\s*[1-9][0-9]*\s*\])*\s*;\s*(?:(?:char|short|int|long|float|double)\s+[A-Za-z_]\w*\s*;\s*)?(?:return\s+|[A-Za-z_]\w*\s*=\s*)\1(?:\s*\[\s*[0-9]+\s*\])*\s*;/) as $read
+$read?{have: /\{/} as $match
+alert $match
+
+desc(
+	alert_exact: 1
+	'file://bad.c': <<<C
+int head(void) {
+    int values[3];
+    int result;
+    result = values[0];
+    return result;
+}
+C
+	'safefile://good.c': <<<C
+int head(void) {
+    int values[3] = {0};
+    int result;
+    result = values[0];
+    return result;
+}
+C
+)

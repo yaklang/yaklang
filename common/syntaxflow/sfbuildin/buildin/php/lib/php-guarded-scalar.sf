@@ -1,0 +1,45 @@
+desc(
+	mode: "ssa"
+	language: "php"
+	title: "PHP strings constrained by a successful scalar check"
+	type: lib
+	level: "info"
+	lib: "php-guarded-scalar"
+	desc: "### Validation on the path to the expression\nRecognize successful numeric conversion and full-string alphanumeric validation of the dynamic value."
+	solution: "### Keep validating at the trust boundary\nReject invalid input and pass the resulting value to an API that binds data separately."
+	rule_id: "275c6a36-a82b-4f17-aa33-9d27b4fb0a0e"
+)
+
+// The caller supplies one expression so that a check is only applied to its own path.
+$input?{<self><cfgGuards><len>?{have: /^1$/}} as $expression
+$expression?{<self><cfgGuards>.polarity?{have: /^true$/}}<cfgConditionValues> as $trueCondition
+$expression?{<self><cfgGuards>.polarity?{have: /^false$/}}<cfgConditionValues> as $falseCondition
+
+$trueCondition?{opcode:call} as $accepted
+$trueCondition?{opcode:eq}?{<self><string>?{have: /^eq\((?:Undefined-|Function-)?(?:ctype_(?:digit|alnum)|preg_match|settype)\(.*,\s*1\)$/}} #{
+	hook: '*?{opcode:call} as $accepted',
+	until: '*?{opcode:call}',
+}->
+$falseCondition?{opcode:"not"}?{<self><string>?{have: /^not\((?:Undefined-|Function-)?(?:ctype_(?:digit|alnum)|preg_match|settype)\(/}} #{
+	hook: '*?{opcode:call} as $accepted',
+	until: '*?{opcode:call}',
+}->
+
+$accepted?{<self><getCallee>?{have: /\bctype_(?:digit|alnum)\b/}}<getActualParams><slice(index=0)> as $checked
+$accepted?{<self><getCallee>?{have: /\bsettype\b/}}?{<self><getActualParams><slice(index=1)>?{opcode:const}?{have: /(?i)^(?:int|integer|float|double|bool|boolean)$/}}<getActualParams><slice(index=0)> as $checked
+$accepted?{<self><getCallee>?{have: /\bpreg_match\b/}} as $regexCheck
+$regexCheck<getActualParams><slice(index=0)>?{opcode:const}<regexp(<<<WHOLE_WORD
+^/(?:\^\[(?:a-z|A-Z|0-9|[A-Za-z0-9_])+\][+*]\$/i?Di?|\\A\[(?:a-z|A-Z|0-9|[A-Za-z0-9_])+\][+*]\\z/i?)$
+WHOLE_WORD
+)><getPredecessors(depth=1)> as $approvedPattern
+$regexCheck?{<self><getActualParams><slice(index=0)> & $approvedPattern}<getActualParams><slice(index=1)> as $checked
+
+// Every dynamic part must come from the checked value. Reject calls that
+// transform that value after validation since they may introduce new characters.
+$expression?{<self> #{until: '* & $checked'}->} as $usesChecked
+$usesChecked?{<self> #{until: '*?{opcode:call}', exclude: '* & $checked'}->} as $transformed
+$usesChecked?{<self> #{exclude: '* & $checked'}->?{!opcode:const}} as $otherInput
+$usesChecked - $transformed - $otherInput as $output
+alert $output for {
+	name: "output",
+}

@@ -13,7 +13,7 @@ desc(
 请求参数进入 `open()` 的文件路径，且未经过规范化与根目录限制。攻击者可用 `../` 读取任意文件。
 
 ### 检测方式
-跟踪 Flask/Django 请求参数到 `open()` 的第一个参数。路径经过 `resolve`、`realpath`、`abspath` 处理时跳过。
+跟踪 Flask/Django 请求参数到 `open()`、`codecs.open()` 或 `pathlib.Path()` 的路径参数。路径经过 `resolve`、`realpath`、`abspath` 处理时跳过。
 
 ### 风险类型
 path-traversal
@@ -37,20 +37,43 @@ REFERENCE
 	alert_min: 1
 )
 
-request.args.get(* as $src)
-request.form.get(* as $src)
-request.values.get(* as $src)
-request.GET.get(* as $src)
-request.POST.get(* as $src)
+<include('python-user-input')> as $source;
+open(* as $arg,) as $open;
+codecs.open(* as $arg,) as $open;
+io.open(* as $arg,) as $open;
+os.open(* as $arg,) as $open;
+os.path./^(exists|isfile|isdir|lexists)$/(* as $arg,) as $open;
+flask.send_file(* as $arg,) as $open;
+send_file(* as $arg,) as $open;
+shutil./^(copy|copy2|copyfile|copytree|move)$/(* as $arg, * as $destination,) as $copy;
+shutil.rmtree(* as $arg,) as $open;
 
-open(* as $arg)
-$arg?{<self> #{include: <<<CODE
-* & $src as $__next__
-CODE
-}->}?{!(<self> #{include: <<<CODE
-*?{opcode: call && (<self><getCallee>?{have: /(?i)(resolve|realpath|abspath)/})} as $__next__
-CODE
-}->)} as $hit
+Path() as $pathRoot;
+pathlib.Path() as $pathRoot;
+$pathRoot<getUsers>?{opcode: div} as $joined;
+$pathRoot.joinpath() as $joined;
+$pathRoot.resolve() as $resolved;
+$joined.resolve() as $resolved;
+$pathRoot + $joined + $resolved as $paths;
+./^(exists|is_file|is_dir|open|read_bytes|read_text|write_bytes|write_text|unlink)$/(* as $receiver,) as $pathOperation;
+$receiver & $paths as $pathArg;
+$pathArg + $destination as $arg;
+
+os.path.basename() as $pathClean;
+ntpath.basename() as $pathClean;
+basename()?{<getCallee>?{!opcode: function}} as $pathClean;
+posixpath.basename() as $pathClean;
+werkzeug.utils.secure_filename() as $pathClean;
+secure_filename()?{<getCallee>?{!opcode: function}} as $pathClean;
+// The path is trusted when a containment check rejects the resolved path.
+$resolved?{<getUsers>?{opcode: neq}} as $compared;
+$pathOperation?{<getActualParams><slice(index=0)> & $compared}?{<cfgGuards()>.text?{have: /\b\w+\s*!=\s*\w+\s+and\s+\w+\s+not\s+in\s+\w+\.parents\b/}} as $guarded;
+$pathOperation - $guarded as $unsafePathOperation;
+$source + $pathClean as $stop;
+$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
+$open?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+$copy?{<getActualParams><slice(index=0)> & $tainted || <getActualParams><slice(index=1)> & $tainted} as $hit;
+$unsafePathOperation?{<getActualParams><slice(index=0)> & $paths & $tainted} as $hit;
 
 alert $hit for {
 	level: "high",
@@ -61,7 +84,7 @@ alert $hit for {
 
 desc(
 	lang: python
-	alert_high: 1
+	alert_min: 3
 	'file://unsafe_path_open.py': <<<UNSAFE
 import os
 from flask import request
@@ -69,6 +92,13 @@ from flask import request
 def read_file():
     name = request.args.get("name", "")
     return open(os.path.join("/var/data", name), "r").read()
+
+import pathlib
+import shutil
+
+def copy_file():
+    shutil.copyfile("/var/data/sample", request.args["destination"])
+    return pathlib.Path(request.args["source"]).read_text()
 UNSAFE
 	'safefile://safe_path_open.py': <<<SAFE
 import pathlib
@@ -81,5 +111,34 @@ def read_file():
     if target != root and root not in target.parents:
         abort(404)
     return target.read_text()
+
+from werkzeug.utils import secure_filename
+
+def read_download():
+    return open(secure_filename(request.args["file"])).read()
 SAFE
+)
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://cookie_path.py": <<<CASE
+import codecs
+import pathlib
+from flask import request
+
+def read_file():
+    name = request.cookies.get("name", "")
+    choices = request.form.getlist("choices")
+    pathlib.Path(choices[0]).exists()
+    return codecs.open(name, "r").read()
+CASE
+	"safefile://fixed_path.py": <<<CASE
+import codecs
+from flask import request
+
+def read_file():
+    request.cookies.get("name", "")
+    return codecs.open("/var/data/default.txt", "r").read()
+CASE
 )

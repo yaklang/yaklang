@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	title: "数据流：Check Golang SQL Injection Vulnerability in Net"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk: "sql-injection"
 	desc: <<<DESC
@@ -80,20 +80,19 @@ SOLUTION
 REFERENCE
 )
 
-<include('golang-database-sql')> as $sink;
-<include('golang-user-input')> as $input;
+<include('golang-user-input')> as $input
 
-$sink.QueryRow as $func;
-$sink.Query as $func;
-*.QueryRow as $func;
-*.Query as $func;
+./^(Exec|Query|QueryRow|Prepare)$/?{<getObject><fullTypeName>?{have: "database/sql" && !have: /[\/.]Stmt\b/}}() as $query
+./^(ExecContext|QueryContext|QueryRowContext|PrepareContext)$/?{<getObject><fullTypeName>?{have: "database/sql" && !have: /[\/.]Stmt\b/}}() as $contextQuery
 
-$func(* as $param);
-$param #{
-    until:`*?{ *?{have: ".Sprintf"} || *?{opcode:add}}`,
-}-> as $unsafe;
+// Inspect statement text only. Bound values are separate arguments.
+$query?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $high
+$contextQuery?{<self><getActualParams><slice(index=2)> #{until: '* & $input'}->} as $high
 
-$unsafe<getCall> *?{*#{until: "* & $input"}-> } as $high;
+// The Go frontend can lose the receiver type when unpacking sql.Open.
+// Require SQL statement text as evidence for these unresolved calls.
+./^(Exec|Query|QueryRow)$/?{<getObject><fullTypeName>?{have: /^"?any"?$/}}() as $unresolved
+$unresolved?{<self><getActualParams><slice(index=1)> #-> ?{opcode: const && have: /(?i)\b(?:SELECT|INSERT|UPDATE|DELETE)\s+\S/}}?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $high
 
 alert $high for {
 	title: "Check Golang SQL Injection Vulnerability",
@@ -267,4 +266,37 @@ func main() {
 }
 
 SAFE
+)
+
+desc(
+	lang: golang
+	alert_min: 1
+	"file://exec.go": <<<CASE
+package main
+
+import (
+    "database/sql"
+    "net/http"
+)
+
+func update(db *sql.DB, r *http.Request) {
+    name := r.URL.Query().Get("name")
+    db.Exec("UPDATE users SET name = '" + name + "'")
+    db.ExecContext(r.Context(), "UPDATE users SET name = '" + name + "'")
+}
+CASE
+	"safefile://exec_bound.go": <<<CASE
+package main
+
+import (
+    "database/sql"
+    "net/http"
+)
+
+func update(db *sql.DB, r *http.Request) {
+    name := r.URL.Query().Get("name")
+    db.Exec("UPDATE users SET name = ?", name)
+    db.ExecContext(r.Context(), "UPDATE users SET name = ?", name)
+}
+CASE
 )

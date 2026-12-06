@@ -19,8 +19,8 @@ crlf-injection
 可以给浏览器种下额外 Cookie，把用户带到外部地址，或让缓存和下游看到被拆开的响应。日志里也会留下被污染的头部。
 
 ### 检测方式
-这条规则使用 ssa 模式。只有实参本身来自另一次调用时告警，常量字符串不报。直接传入的函数参数也不在本次匹配范围内。
-匹配名为 `Add` 的调用，而且实参本身来自另一次调用。任何 `Add` 都可能命中，不限于 `Headers.Add`。常量头值不报，直接传入的函数形参也不报。要和 source 规则一起确认这是响应头。
+匹配头集合上的 `Add`、`Append` 和响应对象上的 `AddHeader`、`AppendHeader`，当实参来自另一次调用时告警。
+对生成 Set-Cookie 响应头的 `Response.Cookies.Add` 和 `Set`，跟踪请求数据是否流入 Cookie 值。
 同一检查还有 source（源码正则）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
 
 ### 参考
@@ -34,17 +34,61 @@ DESC
 - 设置 Location、Content-Disposition 时用框架已经编码过的 API，不要自己拼字符串。
 
 SOLUTION
-	alert_min: 1
+	alert_min: 6
 	"file://bad.cs": <<<POS
-class Bad { void h(Microsoft.AspNetCore.Http.HttpResponse resp, Microsoft.AspNetCore.Http.HttpRequest req) { resp.Headers.Add("X-Name", req.Get("n")); } }
+class Bad {
+    void Write(Microsoft.AspNetCore.Http.HttpResponse response, Microsoft.AspNetCore.Http.HttpRequest request, Microsoft.AspNetCore.Http.IHeaderDictionary headers, System.Web.HttpResponse classicResponse) {
+        response.Headers.Add("X-Name", request.Get("n"));
+        headers.Append("X-Name", request.Get("n"));
+        classicResponse.AddHeader("X-Name", request.Get("n"));
+        classicResponse.AppendHeader("X-Name", request.Get("n"));
+    }
+    void WriteCookies(System.Web.HttpResponse response, System.Web.HttpRequest request) {
+        var cookie = new System.Web.HttpCookie("color");
+        cookie.Value = request.QueryString["color"];
+        response.Cookies.Add(cookie);
+        response.Cookies.Set(new System.Web.HttpCookie("language", request.QueryString["language"]));
+    }
+}
 
 POS
 	"safefile://ok.cs": <<<NEG
 class Ok { void h(Microsoft.AspNetCore.Http.HttpResponse resp) { resp.Headers.Add("X-Name", "fixed"); } }
 
 NEG
+	"safefile://cookies.cs": <<<NEG
+class Cookies {
+    void Write(System.Web.HttpResponse response) {
+        response.Cookies.Add(new System.Web.HttpCookie("color", "blue"));
+    }
+}
+NEG
+	"safefile://collections.cs": <<<NEG
+class Collections {
+    string GetItem() { return "item"; }
+    void AddItems(System.Collections.Generic.List<string> items, System.Collections.Generic.Dictionary<string, string> values, Microsoft.AspNetCore.Http.HttpRequest request) {
+        items.Add(GetItem());
+        values.Add("key", GetItem());
+        request.Headers.Add("X-Name", GetItem());
+    }
+}
+NEG
 )
-Add(*?{opcode: call} as $dyn) as $call
+*.Headers?{<getObject><typeName>?{have: /(^|\.)HttpResponse(Base|Wrapper)?$/} || <getObject><name>?{have: /(^|\.)Response$/}} as $responseHeaders
+./^(Add|Append)$/?{<getObject> & $responseHeaders || <getObject><typeName>?{have: /(^|\.)IHeaderDictionary$/}}() as $headerCall
+./^(AddHeader|AppendHeader)$/?{<getObject><typeName>?{have: /(^|\.)HttpResponse(Base|Wrapper)?$/} || <getObject><name>?{have: /(^|\.)Response$/}}() as $headerCall
+$headerCall<getCallee><getObject> as $receiver
+$headerCall?{<getActualParams>?{opcode: call && !(* & $receiver)}} as $dyn
+
+// The classic HTTP response cookie collection serializes values into Set-Cookie.
+*.Cookies?{<getObject><typeName>?{have: /(^|\.)HttpResponse(Base|Wrapper)?$/} || <getObject><name>?{have: /(^|\.)Response$/}} as $responseCookies
+./^(Add|Set)$/?{<getObject> & $responseCookies}(* as $cookieArg) as $cookieCall
+$cookieArg?{<getCallee><name>?{have: /(^|\.)HttpCookie$/}} as $cookie
+./^(QueryString|Form|Params)$/?{<getObject><typeName>?{have: /(^|\.)HttpRequest(Base|Wrapper)?$/} || <getObject><name>?{have: /(^|\.)Request$/}}[*] as $input
+$cookie?{.Value?{!opcode: const}?{<self> #{depth: 16, until: '* & $input'}-> & $input}} as $taintedCookie
+$cookie?{<getActualParams><slice(index=2)>?{!opcode: const}?{<self> #{depth: 16, until: '* & $input'}-> & $input}} as $taintedCookie
+$cookieCall?{<getActualParams> & $taintedCookie} as $dyn
+
 alert $dyn for {
 	level: "low",
 	title: "C# 响应头写入外部值",

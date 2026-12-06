@@ -5,4 +5,4 @@ package consts
 // ExistedSyntaxFlowEmbedFSHash contains the SHA256 hash of the embedded SyntaxFlow filesystem.
 // This hash is used to verify the integrity of SyntaxFlow rules and templates embedded in the binary.
 // The hash is automatically calculated from the SyntaxFlow rule files during compilation.
-const ExistedSyntaxFlowEmbedFSHash string = "8a3067246b20623cbb574a49b7c92f077b30e551384ea8d8b336726a1519e1ca"
+const ExistedSyntaxFlowEmbedFSHash string = "3ebb17be63769ac0d53957799e89922b3122338925899a5b69c3b9067c6fa371"

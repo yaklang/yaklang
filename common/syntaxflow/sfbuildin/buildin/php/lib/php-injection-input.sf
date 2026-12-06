@@ -1,0 +1,44 @@
+desc(
+	mode: "ssa"
+	language: "php"
+	title: "PHP input sources for injection rules"
+	type: lib
+	level: "info"
+	lib: "php-injection-input"
+	desc: "### Input boundaries\nTrack HTTP input, session values and data read from external streams or child processes."
+	solution: "### Keep input separate from syntax\nTreat externally supplied strings as data when constructing commands, queries and output."
+	rule_id: "5d2ab50a-e01a-46f2-adfd-bfbae4ab6eb2"
+)
+
+<include('php-param')> as $output
+<include('php-tp-all-extern-variable-param-source')> as $output
+_SESSION.* as $output
+
+// The PHP frontend can erase type hints from the SSA parameter type.
+./^(?:input|query|post|get|route|cookie|header|all|json|getContent|getPayload|getQueryParams|getParsedBody|getCookieParams|getHeaderLine)$/(*<slice(index=0)> as $receiver)
+$receiver?{opcode: param}<sourceCode><regexp(<<<HTTP_REQUEST
+(?i)\b(?:Request|ServerRequestInterface)\s+\$[a-z_]\w*\s*[,)]
+HTTP_REQUEST
+)><getPredecessors(depth=2)>?{opcode: param} as $request
+./^(?:input|query|post|get|route|cookie|header|all|json|getContent|getPayload|getQueryParams|getParsedBody|getCookieParams|getHeaderLine)$/()?{<self><getActualParams><slice(index=0)> & $request} as $output
+
+// Child process output and stream contents can carry data from another trust boundary.
+/^(?:shell_exec|exec|system)$/() as $output
+exec(*<slice(index=1)> as $lines)
+$lines.* as $output
+
+// Backtick expressions are represented as constants by the PHP frontend.
+*?{opcode: const}<sourceCode><regexp(<<<SHELL_OUTPUT
+(?m)^[ \t]*\$[A-Za-z_]\w*\s*=\s*\x60[^\x60\r\n]+\x60\s*;\s*$
+SHELL_OUTPUT
+)><getPredecessors(depth=2)>?{opcode: const} as $output
+
+/^(?:fopen|popen|fsockopen|pfsockopen|stream_socket_client)$/() as $handles
+proc_open(*<slice(index=2)> as $pipes)
+$pipes.* as $handles
+/^(?:fread|fgets|fgetss|fgetc|fgetcsv|stream_get_contents|stream_get_line)$/()?{<self><getActualParams><slice(index=0)> #{until: '* & $handles'}->} as $output
+/^(?:fread|fgets|fgetss|fgetc|fgetcsv|stream_get_contents|stream_get_line)$/()?{<self><getActualParams><slice(index=0)>?{have: /\bSTDIN\b/}} as $output
+
+alert $output for {
+	name: "output",
+}

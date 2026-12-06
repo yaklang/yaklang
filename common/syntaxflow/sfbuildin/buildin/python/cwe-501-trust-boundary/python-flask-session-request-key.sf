@@ -1,0 +1,94 @@
+desc(
+	mode: "source"
+	language: "python"
+	title: "Python request data used in a session assignment"
+	title_zh: "Python 请求数据用作 Flask 会话键"
+	type: vuln
+	level: "middle"
+	rule_id: "source-python-flask-session-request-key"
+	risk: "access-control"
+	cwe: "CWE-501"
+	desc: <<<DESC
+### Risk
+A local request value becomes the key or value of a Flask or Django session assignment. This check covers subscript assignments whose operands are missing in SSA.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Use fixed session keys and validate any client-supplied values before storing them.
+SOLUTION
+)
+
+${*.py}.pattern_regex(<<<EXPRESSION
+(?Jmx)
+^(?<indent>[ \t]+)(?:(?<values>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:flask\.)?request\.
+   (?:args|form|values|headers)\.(?:getlist|get_all)\([^\r\n]*?\)[ \t]*\r?\n\k<indent>)?
+(?<raw>[A-Za-z_]\w*)[ \t]*=[ \t]*
+(?(values)
+    (?:""|'')[ \t]*\r?\n\k<indent>if[ \t]+\k<values>:[ \t]*\r?\n
+    \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*\k<values>\[[ \t]*0[ \t]*\]
+  |
+    (?:(?:urllib\.parse\.unquote(?:_plus)?\()?(?:flask\.)?request\.
+    (?:(?:args|form|values|cookies|headers|GET|POST)\.(?:get|getlist|get_all)|get_json|get_data)
+    \([^\r\n]*?\)\)?
+  | [A-Za-z_]\w*\.get_(?:(?:form|query|header|cookie)_parameter|the_parameter|the_value)\([^\r\n]*?\)
+)
+)[ \t]*\r?\n
+[ \t\r\n]*
+(?:\k<indent>if[ \t]+not[ \t]+\k<raw>:[ \t]*\r?\n
+   \k<indent>[ \t]+\k<raw>[ \t]*=[ \t]*(?:""|'')[ \t]*\r?\n)?
+[ \t\r\n]*
+# Track local copies and reads from a freshly initialized mapping at the same key.
+(?:
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<raw>
+    (?:[ \t]*\+[ \t]*["'][^\r\n]*["'])?[ \t]*\r?\n
+  | \k<indent>(?<mapping>[A-Za-z_]\w*)[ \t]*=[ \t]*\{\}[ \t]*\r?\n
+    (?:\k<indent>\k<mapping>\[["'][\w.-]+["']\][ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n){0,4}
+    \k<indent>\k<mapping>\[["'](?<mapkey>[\w.-]+)["']\][ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+    (?:\k<indent>\k<mapping>\[(?!["']\k<mapkey>["'])["'][\w.-]+["']\][ \t]*=[ \t]*["'][^\r\n]*["'][ \t]*\r?\n){0,4}
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*\k<mapping>\[["']\k<mapkey>["']\][ \t]*\r?\n
+  | \k<indent>import[ \t]+base64[ \t]*\r?\n
+    \k<indent>(?<encoded>[A-Za-z_]\w*)[ \t]*=[ \t]*base64\.b64encode\(\k<raw>\.encode\([^\r\n)]*\)\)[ \t]*\r?\n
+    \k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[ \t]*base64\.b64decode\(\k<encoded>\)\.decode\([^\r\n)]*\)[ \t]*\r?\n
+  | # A literal substring guard is feasible only when that substring is present.
+    (?=\k<indent>(?<alias>[A-Za-z_]\w*)[ \t]*=[^\r\n]+\r?\n
+       \k<indent>if[ \t]+["'](?<needle>[\w -]+)["'][ \t]+in[ \t]+\k<alias>[ \t]*:)
+    \k<indent>\k<alias>[ \t]*=[ \t]*["'][^"'\r\n]*\k<needle>[^"'\r\n]*["'][ \t]*\r?\n
+    \k<indent>if[^\r\n]+\r?\n
+    \k<indent>[ \t]+\k<alias>[ \t]*=[ \t]*\k<raw>[ \t]*\r?\n
+)?
+(?:[ \t]*\r?\n|\k<indent>import[ \t]+[\w., \t]+\r?\n){0,6}
+\k<indent>\K(?:flask|request)\.session\[[ \t]*
+(?:
+    (?(alias)\k<alias>|\k<raw>)[ \t]*\][ \t]*=(?!=)
+  | ["'][^"'\r\n]+["'][ \t]*\][ \t]*=[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:\#[^\r\n]*)?\r?$
+)
+EXPRESSION
+) as $hit;
+
+alert $hit for {
+	level: "middle",
+	title: "Python request data used in a session assignment",
+	title_zh: "Python 请求数据用作 Flask 会话键",
+	risk: "access-control",
+}
+
+desc(
+	lang: python
+	alert_min: 2
+	"file://Positive.py": <<<POS
+import flask
+def update():
+    key = flask.request.args.get("key")
+    flask.session[key] = "enabled"
+
+def update_label():
+    label = flask.request.args.get("label")
+    flask.session["label"] = label
+POS
+	"safefile://Negative.py": <<<NEG
+import flask
+def update():
+    key = flask.request.args.get("key")
+    flask.session["feature"] = "enabled"
+NEG
+)

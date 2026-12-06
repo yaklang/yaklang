@@ -20,9 +20,14 @@ SOLUTION
 	alert_min: 1
 	rule_id: "a2b7cbe6-4f5c-4abf-b401-228e4faaaaa9"
 )
-*.getParameter(* as $src)
+*.getParameter() as $src
+check $src;
 info(* as $arg)
-$arg?{<self> #{include: `* & $src`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)replace/}}`}->}?{!(<self><getUsers()>?{have: /(?i)failed/})} as $hit
+$arg?{!opcode: const}?{!(<self><getUsers()>?{have: /(?i)failed/})} as $message
+check $message;
+/(?i)replace/() as $sanitized
+$src + $sanitized as $boundary
+$message?{<self> #{depth: 28, until: `* & $boundary`}-> & $src} as $hit
 alert $hit for {
 	level: "middle",
 	title: "Java log injection via request data",

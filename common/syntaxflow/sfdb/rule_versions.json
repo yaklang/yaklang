@@ -8,20 +8,20 @@
   {
     "rule_id": "0cd61cd7-0085-4152-80e9-9d934386e27c",
     "rule_name": "数据流：检测C语言缓冲区溢出漏洞通用检查",
-    "hash": "aee3b488df8b1a1340bd23d1a3a5b4a4b5f2cb76412479494c5688baf4ea814a",
-    "version": "20261203.0002"
+    "hash": "1fc8b8abaded7aa6e114bf88a4415ccb40b173f4e8b5e8d48a5da7f5df7aa889",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "49b36a64-d6d1-4a78-a5a7-c97fbb9c8bfa",
     "rule_name": "结构匹配：审计C语言中的危险输入函数",
-    "hash": "3eb3d4fe89e2cfb4444a7b357940b82ea3e35c189a8021a968312649c7d858c9",
-    "version": "20261203.0002"
+    "hash": "b8ca7d806b02e1fc5f18957fcda407d98213dab8deb176b3f93f4719e49d41e4",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "254bbfe6-c356-421e-a3e1-a6662e0abb7e",
-    "rule_name": "数据流：审计C语言中的格式化字符串漏洞",
-    "hash": "9499edb9b98d57b9e6f218f4759f73e89bf4144ac52baa10c3504ed13126ebb5",
-    "version": "20261204.0001"
+    "rule_name": "C 使用外部输入作为格式字符串",
+    "hash": "f1356fcc44ac63c5dc2e0a6497418f892ce55fc3b1f07105c28fda340897f3db",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "a7f9c2e1-3b8d-4f6e-9c2a-1e5f8d3b7c9a",
@@ -32,8 +32,8 @@
   {
     "rule_id": "bcac7b40-eb5e-4cab-ae45-96a3e38c0ce4",
     "rule_name": "数据流：检测C语言路径遍历漏洞",
-    "hash": "9ac17f9cdd5e535cb319b296379fa63831f2918eeb4689abdc0f80086ecdce61",
-    "version": "20261203.0001"
+    "hash": "2564f8fdaf4a52238e0b4167b4cf25e8d29f460d74a2063750bba64eca078e00",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "f8b2d4c9-1e5a-4f7b-8c3d-9a6e2b4f8d1c",
@@ -50,8 +50,8 @@
   {
     "rule_id": "f3464649-d789-464e-8394-82135485717e",
     "rule_name": "数据流：检测C语言内存泄漏漏洞",
-    "hash": "4a5401feb8e1e2977158f8d1fa69e341fe379233b0a406a15fdc1c6485509b79",
-    "version": "20261203.0002"
+    "hash": "0640df11f3bd82634192120186ce812db030cc5d6baa9d4849ea660ddbe1b1b6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "a3b8c1d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
@@ -62,8 +62,8 @@
   {
     "rule_id": "f1e8d3b7-4c9a-4f2e-8b1d-6a5c9e2f7b4d",
     "rule_name": "数据流：检测C语言文件上传漏洞",
-    "hash": "5597794e4538c22c6d2aa5da2be4ede0337c27b80f9d657da20541e78bde35fe",
-    "version": "20261203.0003"
+    "hash": "9acb02bc6512edea6ebbeb0078f2b6115adce64291359527a50e73bb966d1f01",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "c5d0e3f6-7a8b-4c9d-0e1f-2a3b4c5d6e7f",
@@ -80,8 +80,8 @@
   {
     "rule_id": "e02361da-8cd0-4c3d-bcce-db14caabe70e",
     "rule_name": "数据流：检测C语言命令注入漏洞",
-    "hash": "ef26553a1e2be634f55c28f390668c4834b2ff4e082fabe7f6565989924aa414",
-    "version": "20261203.0002"
+    "hash": "0259d9895457970cec34e6a7e45b2a9c4274f587845842352d31c2c598fbffb5",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "c8e1f4b2-9d3a-4c7e-8f2b-1a6d9e4c7b8f",
@@ -92,8 +92,8 @@
   {
     "rule_id": "a83edb46-428e-481d-af2b-e5ac45db032e",
     "rule_name": "数据流：检测C语言SQL注入漏洞",
-    "hash": "6a816db69ad931ca49579f37f285031095c3ed22ab45b75f212ba1d265fdf351",
-    "version": "20261203.0002"
+    "hash": "35d35cda67bb482ea535ec46c90362c5edd5e83a38240c6aa71cfe3f0e58e20b",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "b9f7e3a1-2c8d-4e6f-9b1a-7d5c8e2f4a9b",
@@ -104,14 +104,14 @@
   {
     "rule_id": "a9784e29-29cd-44eb-992b-fe914e58476e",
     "rule_name": "审计C语言文件操作函数",
-    "hash": "28e95ade556db0494afa90effcd4e6d4e306781cb04afdce897b88f8b41a4e47",
-    "version": "20261112.0001"
+    "hash": "8154658962a80d0b0c5de9cb969a2478fb02b198ec77a24d6f7abf030d049e6a",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "5b44af50-f3c8-4a40-b411-86cf65ee656b",
     "rule_name": "查找C语言用户输入函数",
-    "hash": "1ff220e92549be099d986cd7176d04fb43582dd8acb3de27906efb78276b22a1",
-    "version": "20261203.0001"
+    "hash": "6abcb0567b3fad643cfeb083c4cc9f3ca524a03dd1144e38febef41f5082ffc7",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567891",
@@ -218,8 +218,8 @@
   {
     "rule_id": "48c2c107-024f-4abc-a940-ed637847f22c",
     "rule_name": "源码匹配：检测通用硬编码凭据",
-    "hash": "acb385f6effb8b681b17fc59bc5e61fdfc26942831870b9d209c1a36a11ef681",
-    "version": "20261202.0001"
+    "hash": "16914aa0b4aeb65aa0a1a1e677834f71408ef5d53586e675dd19f40d5f0d930e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "5b485362-1df1-40df-afc4-a3252bee0150",
@@ -428,8 +428,8 @@
   {
     "rule_id": "1bec797b-053e-4774-a36e-b4241402895e",
     "rule_name": "数据流：检测Golang HTTP命令注入漏洞",
-    "hash": "2fdabb0df6e601f92220238074e91527aee0b0e6cb448883ca7603d9513823b9",
-    "version": "20261112.0001"
+    "hash": "8d7bbb58d848a71af931449aa7ba940d78d2b569ab4e473ac2037a7f97a36fcc",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "c7872ddf-bab4-4cd5-8e12-d470a889dbd1",
@@ -464,14 +464,14 @@
   {
     "rule_id": "137a07c6-00e9-443a-9c2c-f892782d5176",
     "rule_name": "数据流：检测Golang SQL注入漏洞gin.Context",
-    "hash": "c151d49d730ee92fea21f1dfaf6b97c761f9aebb56dafddef7658d4f3b631d25",
-    "version": "20261203.0001"
+    "hash": "fbc3fcf33a40ef021775f06927d3835e33c0aef093da1f7e16fafcea0885faac",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "1c99dff2-ccc4-452a-8a95-2594dd2340d8",
     "rule_name": "数据流：检测Golang SQL注入漏洞database(sql)",
-    "hash": "186ae48d3c1bc0dc989a27bde69901623cc75ffc8f12704bad91868d55cc2fde",
-    "version": "20261203.0001"
+    "hash": "d843c20a44887d022d5d41e01e1207068407e3dad15303674e3b172ace279fc9",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "2edbaa7b-0cfb-4d71-9e9e-0e8771ba70cb",
@@ -524,8 +524,8 @@
   {
     "rule_id": "f1f1a062-fcba-4e12-bf59-64a3bf38269d",
     "rule_name": "数据流：检测Golang HTTP SSRF漏洞",
-    "hash": "5761108e940c07a2d5465f9308d5018de7f66b3d4b67ca208e105b68b838ab5b",
-    "version": "20261203.0001"
+    "hash": "a619f7bffbe5da004630781a017d187f24fb5da71d1677924d7ca8b666ff6427",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "dc8b9d04-3d71-4ca3-9820-95d21c57b945",
@@ -596,8 +596,8 @@
   {
     "rule_id": "ed507ba1-538b-7c40-98b3-f82e7ba8af9c",
     "rule_name": "审计Golang用户输入",
-    "hash": "17bbd88f58041ed6ef4f255d8ad110c7e7e142e71c02a5385f4986bea3840717",
-    "version": "20261112.0001"
+    "hash": "eb52eef2b43f48a9bcc49224f65855b6236dcb9c750f5c015b8e30843078a984",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "cc977fdf-90b8-44e5-a80d-468e05c15276",
@@ -782,8 +782,8 @@
   {
     "rule_id": "e1315696-3f1e-404c-9906-06c1db41a6b0",
     "rule_name": "结构匹配：审计Java 使用System.out输出流",
-    "hash": "63a5a5e96e4f8db4602bd3aa37d38aa5c1bc0c38ae0abdb9f4af9d6b6c77383a",
-    "version": "20261203.0001"
+    "hash": "57b46248656a57d26b626a3fd9bd61acbf88d7a91ac7f777de21cc805af1dda0",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "084c0adc-69ef-42ed-aeb4-5c24603634af",
@@ -830,8 +830,8 @@
   {
     "rule_id": "cd3632dd-a25c-49c4-bf53-7f53fc7610ae",
     "rule_name": "数据流：SCA: 检测Java xlsx-streamer依赖漏洞",
-    "hash": "6f9868050f127f45d4a10ddddd2fd71a57cd08b655fa45b4dee00986f1976e75",
-    "version": "20261203.0001"
+    "hash": "76bbb5101a42fd0aaedba36278a6b4e9d84b3a1881891e5223e1d6baea8a395b",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "e0e6ed1e-aa60-4522-a5c0-ae8f0b121b7e",
@@ -896,14 +896,14 @@
   {
     "rule_id": "833b8047-ac75-4834-adc9-d36a2216357f",
     "rule_name": "结构匹配：检查Java通过PrintStackTrace泄露信息",
-    "hash": "065cd38a0a2f15260bbdc01258f64c207ae4c77e5a461482bd0b00283355d089",
-    "version": "20261203.0001"
+    "hash": "47e5f2516b0ffcd5d1460c78b2bffdb0bff55d9f57f6e646e3bab2872c368371",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "7b798768-13e1-4dcd-8ab5-99a6f9635605",
     "rule_name": "数据流：检测Java路径穿越漏洞",
-    "hash": "11c30fab22be520e780d1cd3b1bc8d700285ca734b5f816e74c5933946ae2a3f",
-    "version": "20261203.0001"
+    "hash": "3855d1c31d741446d05c039d78c1576828094b76b92fe29bd35179a1a0bc9863",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "7501f545-a313-4bb7-b6bb-48aab80cb284",
@@ -920,8 +920,8 @@
   {
     "rule_id": "11d8d5f5-900b-4d88-82f7-88f8b3c67fcd",
     "rule_name": "结构匹配：检测Java Lang库未检查返回值的API",
-    "hash": "49e6870518a6a8dbbbf09fd7afd338522018ccefce1b6afe5974ff83859dee58",
-    "version": "20261203.0001"
+    "hash": "eba7c5fcb256e2718c42580bcec78b9779a2a22be83e618f95037a305a6996c3",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "a3cccdec-1f7c-4392-81fc-a28ad6cfccd2",
@@ -1088,20 +1088,20 @@
   {
     "rule_id": "1a99e8b1-3911-447c-8f92-d13eee1afa70",
     "rule_name": "数据流：检测Java SnakeYAML反序列化漏洞",
-    "hash": "51008c12de1e475f648e44925c65af59992b23261b16da19e27d6b846d54a663",
-    "version": "20261112.0001"
+    "hash": "48c9fccf470586841c5c5556800a8eda170cd2e7b06610428bc40d8111328501",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "200aa9fd-172e-4099-9016-a4a88ef7bdb9",
     "rule_name": "数据流：检测Java XMLDecoder反序列化漏洞",
-    "hash": "6b1a55cf9e1d9fdcc3e34a31e9decbb3be3b979f6e962aa89b9a34cc5765721a",
-    "version": "20261203.0001"
+    "hash": "ffd1d4436bf2f6887016a6332dec110f35445515c6891218bb07f7aa82f3d8ad",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "56a91b23-787c-4c35-a4b9-dcf51521c20f",
     "rule_name": "数据流：检测Java URL重定向漏洞",
-    "hash": "f827122351eb4657191059d065a6bf70e33a99795187f31e6ce3bb9e95f658b8",
-    "version": "20261203.0001"
+    "hash": "1f6d4f21eb0891a28e7f82d8d476e15581b978679eae9407365c92c59e60f34f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "e6095554-52ef-4935-abc4-f9b9774d0671",
@@ -1154,8 +1154,8 @@
   {
     "rule_id": "9f04beb1-fc2d-40b3-b75f-9ea63e9a4338",
     "rule_name": "数据流：检测Java XPath注入漏洞",
-    "hash": "637e7d0c2156db558c29c4d53ce732e5b28a46fc41e60bea5926ba5d3d391c90",
-    "version": "20261203.0001"
+    "hash": "640080e6382ab34df76e38e3904ec29ca5b6959149aa53bd78e4b6b07882b609",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "b381b01b-98e3-44f4-b046-7712dcacbe72",
@@ -1172,8 +1172,8 @@
   {
     "rule_id": "52765bd8-011f-49f1-a492-c8f172b3acdc",
     "rule_name": "数据流：检测 Java Spring Boot 任意文件删除",
-    "hash": "6ef2956763cafeb5e9f05a27faf66b239ae764a27a9485f4fe91093fa9d52539",
-    "version": "20261203.0001"
+    "hash": "142672810c3bac869711b0881aed8802dba01633e43f0da510b0789973721d37",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "41bfcaa6-f47e-4843-8bf0-9575eea4ee7a",
@@ -1190,8 +1190,8 @@
   {
     "rule_id": "718cb86d-8629-4382-be43-03ce36c07a3b",
     "rule_name": "数据流：检测Java反射setAccessible函数滥用漏洞",
-    "hash": "73db16d624a3d6ac471a5e857cfe85af0b1f5ae4f890cbc46d49aca581e33ee2",
-    "version": "20261109.0002"
+    "hash": "cd77f6179381831eec0c7c5bd52116d4e3a0ba928ecfcff9500ffc1f2788ab2f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "40fc9df0-6e95-4b7a-b9f6-202b0356fef4",
@@ -1202,8 +1202,8 @@
   {
     "rule_id": "b70c9711-31ed-4147-a982-35a6b5605078",
     "rule_name": "结构匹配：检测Java Hibernate Session 数据库资源未释放",
-    "hash": "cc35cb6ca4bcdff2a9031af4dba2b218174894f06533f58d7456b8acea144eaa",
-    "version": "20261203.0001"
+    "hash": "02ed6084122119fe566d0c2ef80c7ff3fa51587d3c9a28a5ce0f72bf0c565fb8",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "4dd5053f-36a9-4f35-83a9-aeb40fc43094",
@@ -1226,8 +1226,8 @@
   {
     "rule_id": "31093d24-ee2b-448b-ba5a-111d99bbf77c",
     "rule_name": "数据流：检测Java Servlet和SpringMVC中的命令注入漏洞",
-    "hash": "bf4cba9facb8973408215bb8cd4f3cb78221acb3c6409d56535978203504fdf8",
-    "version": "20261112.0001"
+    "hash": "463963081e92aecfd30aec9991e32044c518922081d28e336757d30db00eff13",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "00b097ac-f408-4a9b-b2e3-88b5c2a0fe3e",
@@ -1238,8 +1238,8 @@
   {
     "rule_id": "91441632-5409-4bfe-8c54-cb49e21c870d",
     "rule_name": "检测Java Servlet XSS漏洞",
-    "hash": "8244c8403fb3411524bad8431d9f255df8fd2c81514c3cf3a348cc1885d46f12",
-    "version": "20261112.0001"
+    "hash": "fbb10615dba33ae779698c74fefc4eb6135c4a59a03c2f4dc71b4fd7669640e5",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "0a730078-cd82-4dc4-8bc9-b19b8a10fee9",
@@ -1262,20 +1262,20 @@
   {
     "rule_id": "eece5652-e36e-413a-a657-abdd4ae55bbd",
     "rule_name": "结构匹配：检测Java中通过不可信请求头导致的IP伪造漏洞",
-    "hash": "9dd3ed4611a0c8682479ad8cb96bf4c480d7a13225aa4bdb0c75236c1f0d88d0",
-    "version": "20261109.0001"
+    "hash": "139bd34ef963065440bf05ce30888453a18022204875bfeba78438a4e047f0b6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "21d79f98-a435-4c84-81be-055ac21b94ef",
     "rule_name": "数据流：检测 Java SQL 语句拼接漏洞",
-    "hash": "747a57ade78519fc274cb7f97ed0613de2829c67e41b1716a6e14f3d327068cd",
-    "version": "20261203.0001"
+    "hash": "005162b6476c9534274dda38eb666a1ef1fcdc7e9abde6ec01cd29915f9056e0",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "b8ede24d-8ff0-4d81-ab97-903495a6cb61",
     "rule_name": "数据流：检测Java SQL注入漏洞",
-    "hash": "f70a2bf89b44db985c57b5d367c768d6586cdeec1ec2acd8b13b61b228d33c42",
-    "version": "20261112.0001"
+    "hash": "9a904105912a743434bc4f9ceea5c37b4d8ca81c660f1108947c92ad219fad04",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "e53aa369-2d16-445a-a9e9-fb2155791246",
@@ -1298,8 +1298,8 @@
   {
     "rule_id": "cbf59495-e46c-45aa-9a10-e7c90559a17c",
     "rule_name": "数据流：检测Java LDAP注入漏洞",
-    "hash": "2c0e433aefb57de6339b49db2aaa7ad6bbb7c8c2d8f3805c75a39fc908653d99",
-    "version": "20261203.0001"
+    "hash": "9ae4e0d2b17a4a521bb07b22cfa40048760d9b51988a69ff01faf4f72831c30b",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "0539f4d4-14b9-4b9d-8a7b-8c72decdf400",
@@ -1310,8 +1310,8 @@
   {
     "rule_id": "44cc5217-5e06-4b5a-b726-d41bc725e934",
     "rule_name": "数据流：检测Java CRLF注入漏洞",
-    "hash": "d24907c15d33951c5e95d541585b008748ac38f4e6f6bbe04646e29af8b52823",
-    "version": "20261112.0001"
+    "hash": "16ef4c7ff52d4deffac667598cf706cd5fd03b8f9b299a8e1f22ee9c7df9b92f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "d45a6fba-7221-4750-8ad5-4566be060827",
@@ -1394,8 +1394,8 @@
   {
     "rule_id": "b6bad1ee-f94a-4a92-a060-90c10b5de529",
     "rule_name": "检测 Java 文件读取接收点",
-    "hash": "3b4a44843ed1a7301daa2a23df38e59bd82518a55a831263a066ac4aebc044eb",
-    "version": "20261203.0001"
+    "hash": "d3bfc73541ab5b606a26f3aba4e3031230c0167c77c3d4e3b718a8dd6a079ef6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "6e39de24-d79a-4475-98b8-f1842417bca1",
@@ -1514,8 +1514,8 @@
   {
     "rule_id": "a258e671-339e-4d8f-af91-e2493a4e91dd",
     "rule_name": "审计Java Servlet用户输入",
-    "hash": "e1e631c1ce2a013ee2dbbb6f4dc3b09b304cf47a58d48c6140b524eee32b0b0c",
-    "version": "20261203.0001"
+    "hash": "331b36c61fbc759409aa495f5756db270c2fca8ffc22d1a62200e6653acf0505",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "1314089e-e030-4436-89d2-2aabe2758683",
@@ -1628,8 +1628,8 @@
   {
     "rule_id": "dbe0c15c-9321-4281-b9a1-937077a41efa",
     "rule_name": "结构匹配：检测PHP LDAP硬编码密码漏洞",
-    "hash": "e8b2f546c322edd3b5ffd168425dc336c69eae7154f461f4d96359770db4a26a",
-    "version": "20261203.0001"
+    "hash": "1efdfcff8aade1819d800e07a4a08b1bdbae502ef8f38d1c120f2845afa17d94",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "fa195860-525b-4e35-b2a1-358f76db51ad",
@@ -1646,44 +1646,44 @@
   {
     "rule_id": "4e4aa781-f02e-48f2-9d71-2e17b89b218c",
     "rule_name": "数据流：检测PHP未验证FTP参数",
-    "hash": "e89cd7e8a3aed31ceebdefa8f332b97e6be844cd663278851f830a5382934f11",
-    "version": "20261203.0001"
+    "hash": "578d92ed91916f43322ae1cee8b48f9936f9650468ee281e040a72ccf0928ad4",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "87df2d7a-5473-4438-aa85-706657accf5f",
     "rule_name": "数据流：检测PHP FTP信息泄露漏洞",
-    "hash": "ea02b10223939cdbf5a1f54a5350e5d63b6a5205736b2f3c211be4ed0a3a5a0e",
-    "version": "20261203.0001"
+    "hash": "725e144e15a03bc61f5c7372fa91d3817d344f398c9b666d9be55537943a0ede",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "8bf5c4b5-51c2-49b5-b30c-c7552a7be29b",
     "rule_name": "数据流：检测PHP信息泄漏漏洞",
-    "hash": "94fd023c919d599dd039a78f23ddedf829e29275852ee8b3d110e520f82f8594",
-    "version": "20261203.0001"
+    "hash": "2c34bacf097120b7060a3db267fe30973fc83fe3df838dc4f4ea26c3e243f917",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "082ac5f8-c196-4312-8c0f-0244f7ffa8d1",
     "rule_name": "数据流：检测PHP信息泄露风险",
-    "hash": "4e71957bb3bf666154b9b3512aa8523d4531972faf607eda37ceb9ba9288b850",
-    "version": "20261203.0001"
+    "hash": "3d9b31e7ff525a80f75b6dd25745d034d607458992ea3d703dcba75af1b42594",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "7138efeb-bd0b-4dd1-a728-a5d84c3bfa61",
     "rule_name": "数据流：检测PHP不安全的文件上传漏洞",
-    "hash": "7de5c2f91fb417fb7c9854fcd3510cdfd2921c5838aad9e7941abe241d963396",
-    "version": "20261203.0001"
+    "hash": "1cddd876fd11198bbef51139e5d35ac9f8c1f8a97fa1a20bf8c0db546ae8d7f9",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "1265a300-b3a3-4f8f-acac-731ec80c5906",
     "rule_name": "数据流：检测PHP ThinkPHP框架不安全文件上传漏洞",
-    "hash": "6885b239227b5646e2ce01b93441329edd7140019d449c8264e3e22bba30c723",
-    "version": "20261203.0001"
+    "hash": "570a4b57a4ba661b362c8876638260f756ed55cee19a7f540218cbc1b14eaede",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "43175d39-14f0-42bc-a054-3e29998a802a",
     "rule_name": "数据流：检测PHP反序列化漏洞",
-    "hash": "cc1d41091842e0b84ffa54e0e158c4f6c3cdfd27eb62a35fb2eb417413c98e19",
-    "version": "20261203.0001"
+    "hash": "931044d02b874d22c3cf5770d6bb32668e551a7b0548f131f643473dc3235746",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "20b78d2c-a8a9-47d0-b932-610c8f67cb97",
@@ -1712,8 +1712,8 @@
   {
     "rule_id": "205248b2-d141-4e53-882b-ca29d2a49653",
     "rule_name": "数据流：检测PHP路径遍历漏洞",
-    "hash": "eff54a24a33a4c8cb961791a9633e2958ef6f544ca53a67dbeb694854e23dd6e",
-    "version": "20261203.0001"
+    "hash": "74f402b96063ae30a034fc84c77b56cbd0a4323fed3a14c6e57994fd5c5ba0e6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "bf141248-59ef-4fb0-b521-ff7c8339d44d",
@@ -1724,8 +1724,8 @@
   {
     "rule_id": "7e2c4412-9a6f-4095-a84f-beb680e56fbf",
     "rule_name": "数据流：检测PHP不安全的文件操作",
-    "hash": "7729af1b91d3764bdae068ff862b702edd756c5a21e7af5afa3b0ef653ff798d",
-    "version": "20261203.0001"
+    "hash": "56b19a3cf63f8174b40f882c9af4831630ec6464b8d2ab4a6926795cc6deea2d",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "7962164f-28ca-4570-9660-07a2a274a0c7",
@@ -1736,44 +1736,44 @@
   {
     "rule_id": "b9d4a55d-8805-4955-a4d2-d58439fc6ead",
     "rule_name": "数据流：检测PHP文件解压漏洞",
-    "hash": "8b2379f960b4997039262a1bfd18d836251d864d84e0447742584ba5d0bcd213",
-    "version": "20261203.0001"
+    "hash": "8423fb798b257860a83d4dff7b1ba41e9cbb24895ef03d8107307431811228ac",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "43694a01-6ffc-4839-bd32-69d612484ddc",
     "rule_name": "数据流：检测PHP Zip文件路径遍历漏洞",
-    "hash": "81c74942f1523eb81fc2ee27dffba5a5ebb2f86cc28dfc0cccdc3dbbf0376fe0",
-    "version": "20261203.0001"
+    "hash": "d1c7afe6515d0f79e5fe6ec34ebe25e8202ae9edb4e2a3a48ae3da61eee2d603",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "0528aab2-8f17-40d9-a58a-fb83a632d377",
     "rule_name": "数据流：检测PHP命令注入漏洞",
-    "hash": "e0b65966cbbbfe730ddff04e84aea4cf3d1c1e5dd8d36f71b802a08d6cdf853a",
-    "version": "20261120.0001"
+    "hash": "188a2e112c5ef8eb9e1432e531496f97bab72bb10200de07ffd299f25bd5093c",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "43d98bb1-1f90-4582-9a43-8570852c2d5b",
-    "rule_name": "数据流：检测PHP代码执行漏洞",
-    "hash": "2e0ade978e4697cfb00e26e5e90c379c5248441c99308e11c5e1e959fe938bb7",
-    "version": "20261203.0002"
+    "rule_name": "PHP 旧版求值函数执行来自请求的代码",
+    "hash": "f35de33ed52b43886c2e644e781a8c7bbf0de3cd784266ece45b71b806a9bfb7",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "d54faf3f-f4a3-4d19-a882-c29abf9b7901",
     "rule_name": "数据流：检测PHP跨站脚本漏洞",
-    "hash": "9faf005512263c55a470234a061a901422d611fa5597c037c39a52312ff7c7c2",
-    "version": "20261109.0001"
+    "hash": "5610f4684e231f37584169a46c95075746f92828131e70b6b845b941ff85f73c",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "746fdb55-f824-4633-a6f4-4d71fb471ea3",
-    "rule_name": "数据流：检测PHP MySQL注入漏洞",
-    "hash": "a099091b44e5052f10de03fb07ccc96f09c126f027d1eb4a8120559bcdd259f7",
-    "version": "20261112.0001"
+    "rule_name": "数据流：检测 PHP MySQL 注入漏洞",
+    "hash": "c5e344acefbfb784afdd02c1b57a31e87c5aae072cbdf8d7ddb87ea5b50536c9",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "62323f1d-76c2-40da-9058-f497ae7cfc60",
-    "rule_name": "数据流：检测PHP PostgreSQL注入漏洞",
-    "hash": "0d51395cd80629997491b933d24a5e635cc9f5319febc2557e12b98c52977d75",
-    "version": "20261203.0001"
+    "rule_name": "数据流：检测 PHP PostgreSQL 注入漏洞",
+    "hash": "117105065f360059139ed742f35a2f1d45b1988f700bd02b3e04b8c4e5c68139",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "df78b6fe-a4ca-4ef0-91ee-d9f23b651e3f",
@@ -1783,21 +1783,21 @@
   },
   {
     "rule_id": "c773c9e1-71f1-4aed-b71f-68b8e468786f",
-    "rule_name": "数据流：检测PHP LDAP注入漏洞",
-    "hash": "c9cd729629df9b8be7b9bdcb1e6e1db57bdd5009ef388778b7e800701ea9c9e3",
-    "version": "20261203.0001"
+    "rule_name": "数据流：检测 PHP LDAP 注入漏洞",
+    "hash": "2d4bfb1bc7befb2a4e46136cb68c92d2a194e72cc9bf9b0a3cc03902996b3d8d",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "e34d9140-393e-4774-9793-118ea6cc54aa",
     "rule_name": "审计PHP自定义过滤函数使用情况",
-    "hash": "f0c800d92f0f9870e969ae9fe0952e0d8033d6e1f737f226b0f7f3a09205bb1e",
-    "version": "20261112.0001"
+    "hash": "e8153e0dae330d6ac6520d612a2d9547347c1bcb9e99a10afc56e1ac62c84582",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "83318452-912f-4761-9874-e3a10c4e8716",
     "rule_name": "审计PHP自定义外部变量使用",
-    "hash": "ab8b5a7ec6e9d7bc519148d516b8b9029701ae1d0f03aea8cfd5c6530c1eccf0",
-    "version": "20261112.0001"
+    "hash": "46fc3d073acda6f45087a15fb81cb667875bd062caac33cd10e673d61ef9c12f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "83111614-77e4-4376-996f-734c017a6e0a",
@@ -1838,14 +1838,14 @@
   {
     "rule_id": "51cb7fc1-9432-40d3-86ec-cb4c14cd52fc",
     "rule_name": "结构匹配：检测PHP Cookie安全设置",
-    "hash": "3b38d51c7a91fb8d27179a1d45c481b7096d575aad4c718bdfa34fe40403b7bb",
-    "version": "20261109.0001"
+    "hash": "0b8203a6448879433d92c0a64d4cdb0ac3c0f0b81659e701c138f53da0f9ff8d",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "b072f796-18df-495b-b705-68be589a0e2c",
     "rule_name": "可预测的Cookie值（伪随机）",
-    "hash": "9bf203e869585779f6e6b5d27fd42b4cccfafb2a5a118580737a2cd4fc3094b4",
-    "version": "20261112.0001"
+    "hash": "02d817078c1af3cd9212ab26a3cf37d39d81795059a1158e6a903d96b8b3ed86",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "e8bd0b9e-97e6-4179-9e38-03b80026a0db",
@@ -1856,26 +1856,26 @@
   {
     "rule_id": "7e9783e9-58c5-46b4-96d7-0cfa184ae67a",
     "rule_name": "结构匹配：检测Python Jinja2 from_string SSTI漏洞",
-    "hash": "9efc78fbc53a7acd697706a3c18e891d21a3b21d9522dfe299e0975078c2b722",
-    "version": "20261109.0002"
+    "hash": "8214ad3b8480319fe2e24ea254c6a4daf3097f2fd341cec7dec8d38b43e613d3",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "b0e529e8-d502-4178-81d6-c2554863f2e6",
     "rule_name": "结构匹配：检测Python tarfile模块路径遍历漏洞",
-    "hash": "e517f379a946d878ed63a8ded7d1c1fc1c993a0a288b8c38d88001c83b8af27f",
-    "version": "20261109.0001"
+    "hash": "18adc6baf690e105c9533e46c88bdff8a5854b51e3df0ac54becb740e996617e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "c1ea6466-8eab-4f25-828a-b50a1556307c",
     "rule_name": "数据流：检测Python不安全反序列化漏洞",
-    "hash": "99314f481d3c161be39508b86e95946216c63760531681228c87ebb696996d77",
-    "version": "20261112.0001"
+    "hash": "41a615ac79b866332169a9d9dec6cccb9178a8a218eaba315ef2863a6626ef2e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "82dbb9b5-3a2c-40cc-96e2-9e5527fdd59c",
-    "rule_name": "结构匹配：检测Python标准库XML解析XXE漏洞",
-    "hash": "ebe4de5c8f7423166c679966bb7e54d910e1f7987959a9d6da0d24b659acc334",
-    "version": "20261203.0001"
+    "rule_name": "Python ??? XML ??????????",
+    "hash": "6c54809309b1ffbf8c8406f7f237d7873570a1f8a6c446c4023e005c8c41fe0f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "python-cmd-injection-user-input",
@@ -1888,12 +1888,6 @@
     "rule_name": "Python SQL ??????????",
     "hash": "6ca787e3f724d826dba09daf08a69f4efa631ee33562ec3a27afe796a0e4390c",
     "version": "20261206.0001"
-  },
-  {
-    "rule_id": "de8fe36b-568d-4b52-b223-7694ffe2014f",
-    "rule_name": "结构匹配：检测Python eval/exec/compile代码注入漏洞",
-    "hash": "fe64f33c91a5985b2eb98fd20f18fccbc4872646abd83fe499b4d47bd297d8ce",
-    "version": "20261109.0001"
   },
   {
     "rule_id": "c1d2e3f4-a5b6-7890-cdef-112233445566",
@@ -2174,8 +2168,8 @@
   {
     "rule_id": "source-insecure-api-poetry-missing-solver-min-release-age",
     "rule_name": "检测到 Poetry 缺少求解器最低发布时限",
-    "hash": "498a8833fca9ba8554ef4604ff40aef46045aa537603d3966a671418825e9b45",
-    "version": "20261112.0001"
+    "hash": "e12c0b968ab0df7b6dddcca17741f84528ba60d6590dc21ad5a03b2741eed2dd",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-insecure-api-template-and-attributes",
@@ -2244,34 +2238,10 @@
     "version": "20261112.0001"
   },
   {
-    "rule_id": "source-java-md5",
-    "rule_name": "检测 Java MD5 消息摘要",
-    "hash": "dc3952898795a54523d0d9714070e2dafe2fca32c4c6f2e58a01f1cfcf94583c",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-java-runtime-exec",
-    "rule_name": "检测 Java Runtime.exec 调用",
-    "hash": "dd3c296db9c2a134a42f447f26233794eb0e6c17c0f32551d8b96f9bbdeda891",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-js-eval",
     "rule_name": "检测 JavaScript eval 调用",
     "hash": "adc4f377cf9dd065ab246c6a1c361d70af6ca91fefe54127d68027c71ec7940f",
     "version": "20261126.0001"
-  },
-  {
-    "rule_id": "source-python-eval",
-    "rule_name": "检测 Python eval 调用",
-    "hash": "57a14b3853130de3de25620ef894a599d344ad31588614d31fbcfbc17175852c",
-    "version": "20261202.0001"
-  },
-  {
-    "rule_id": "source-python-pickle-load",
-    "rule_name": "检测 Python pickle.load",
-    "hash": "418918f258ec0376695cbc2833c32aed5fa43aae758ba2f02c29c5f80ff256d8",
-    "version": "20261109.0001"
   },
   {
     "rule_id": "source-scala-slick-sql-non-literal",
@@ -2330,8 +2300,8 @@
   {
     "rule_id": "source-secret-password-assignment",
     "rule_name": "检测硬编码密码赋值",
-    "hash": "9bb29cd541abb0909b1e93db1126a97c217a44fb94eb2fc1c93f35eaead95e1d",
-    "version": "20261109.0002"
+    "hash": "a81b6f7c9f10900b458c76669d2a9d075f60b9a725d99f3f78061fccf452846e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-secret-stripe",
@@ -3295,9 +3265,9 @@
   },
   {
     "rule_id": "source-insecure-api-use-defused-xml",
-    "rule_name": "源码匹配：检测到未使用 defusedxml",
-    "hash": "2d8ddecfc1c0b6273d47b3e8589e243d6e01eeb91c85e11075fc4fd8d30364cd",
-    "version": "20261109.0001"
+    "rule_name": "Python ?? Expat ?????????",
+    "hash": "a58806264dd951474a232f4e02428c85b1031bdd09a32f8fbb091698efc74fdd",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-insecure-api-use-defused-xmlrpc",
@@ -3674,8 +3644,8 @@
   {
     "rule_id": "353125c8-5cc7-4d67-99a5-0406727f6d51",
     "rule_name": "数据流：检测 C#/.NET Response.Write 跨站脚本",
-    "hash": "52c74288d9a870bc1ff87a4e8e35d9dab19d557f7206eaa59570ced19c84e676",
-    "version": "20261204.0003"
+    "hash": "043ab9c0e0f8a7f656460db969ba1ec47b29613c49885884d28d95ea11ad6f42",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "449e1b9b-15ff-47f2-860c-3ef3e5d1d917",
@@ -3710,8 +3680,8 @@
   {
     "rule_id": "5ef325e1-a59a-4a38-9f82-53007a08a01a",
     "rule_name": "不安全反序列化入口（C#/.NET 库规则）",
-    "hash": "b361f9f6938540740c468c98c31673ad2b27fee21f7fb9c25610e6f34239cf5c",
-    "version": "20261112.0001"
+    "hash": "e95b97bac6f07bb2fd6286e712393f6d532191ac7d31a78f5a291697dc5d76b9",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "71d32214-1bff-45ca-a1ec-d9ed351a840c",
@@ -3722,14 +3692,14 @@
   {
     "rule_id": "73476cde-ff2e-4ba6-affe-249ab2a17977",
     "rule_name": "数据流：检测 C#/.NET BinaryFormatter 不安全反序列化",
-    "hash": "2ab6f6869d8d0e2fa6241cd87ed1a16ea03658eccc5d28050ad11e43fa585e78",
-    "version": "20261112.0001"
+    "hash": "71c8d3c209a7667089440f6626b33308c47e0bc9444bf423f935e3ae73265857",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "73e93408-6f0b-4243-9fee-8a9a22fa34d8",
     "rule_name": "出站 HTTP 请求入口（C#/.NET 库规则）",
-    "hash": "b0964cca270e33b63939312363a3fcb630a6f0b124fbd5116a76f07c2f725434",
-    "version": "20261112.0001"
+    "hash": "59654b087b333af4b32a7eba5e862617c7a5ec5e3f32d531403ed6b9b083f2e8",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "845b0419-37c5-48c3-be7c-1ddfbda0ecf3",
@@ -3770,8 +3740,8 @@
   {
     "rule_id": "acd5bdca-2638-4666-8ba6-26de044069e2",
     "rule_name": "数据流：检测 C#/.NET HttpClient/WebRequest SSRF",
-    "hash": "ef5bcc4b0dfbd1f8cb03b011b410ff2c5005273b9e4e28ebd4620aadaaabce5c",
-    "version": "20261204.0001"
+    "hash": "ca70363b2cf70ea472818841f11939f2cc805a9383b763fb8b402609e5ae0449",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "aee62728-fdcb-43c3-ba6d-7905b5d077a2",
@@ -3787,15 +3757,15 @@
   },
   {
     "rule_id": "de762792-0e19-4fb8-8600-c0b6859338a4",
-    "rule_name": "结构匹配：检测 C#/.NET SqlCommand SQL 注入",
-    "hash": "12d051fbd301dd8d66f97df633e2601b046e11fc70fd39060362b70f8e7a47c0",
-    "version": "20261109.0001"
+    "rule_name": "C# SQL 命令文本拼接请求数据",
+    "hash": "db9fe74f29276e9b15fb05bce27d360e8c2b9550b213e50b8ab44629ec3d316d",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "f8af00eb-c45b-4a4d-92c8-bb9eadca701c",
     "rule_name": "数据流：检测 C#/.NET 文件路径遍历",
-    "hash": "6efd2847b1706a93d6abc8b03d8209fd296df3e63a6513c5c2573ee72a18b60e",
-    "version": "20261112.0001"
+    "hash": "789c7877825a903024c059c5f5e2c832d5d5ce012dc48c8f33060d55e85769d2",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ff961a70-dac1-4d9f-9058-7be6c54e8754",
@@ -3805,15 +3775,9 @@
   },
   {
     "rule_id": "struct-java-md5",
-    "rule_name": "结构匹配：Java MD5 MessageDigest",
-    "hash": "e773b6231e9849e183e5ae8b1ec6f3a65feb4e3a846471c46a883c42bb099770",
-    "version": "20261203.0001"
-  },
-  {
-    "rule_id": "struct-java-runtime-exec",
-    "rule_name": "结构匹配：Java Runtime.exec 调用",
-    "hash": "2ab449de9493d8247809568ee6bc9a807d2abf361c70fb9e1d9675476f5b1f3c",
-    "version": "20261109.0001"
+    "rule_name": "结构匹配：Java MD2, MD4 and MD5 MessageDigest",
+    "hash": "15179d9717d3270f6e93705d40df4ad935218211526bcea7a3dac325764ad761",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-js-eval",
@@ -3822,22 +3786,10 @@
     "version": "20261126.0001"
   },
   {
-    "rule_id": "struct-python-eval",
-    "rule_name": "结构匹配：Python eval 调用",
-    "hash": "07a1be36851e0c8ae60471253d4eac970089784888e7eafffa86931ff0fcd8ce",
-    "version": "20261202.0001"
-  },
-  {
-    "rule_id": "struct-python-os-system",
-    "rule_name": "结构匹配：Python os.system 调用",
-    "hash": "b17a177fb332e91107cf6af83884998cde9c01001015d7da05b47ff39ed13358",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "struct-python-pickle-load",
-    "rule_name": "结构匹配：Python pickle.load",
-    "hash": "62684ee6acd8649b20369d61c2c4af2c7c8b2ac7df329b577228b86e52c5f56d",
-    "version": "20261109.0001"
+    "rule_name": "Python pickle ?????????",
+    "hash": "e20c755fa0fc7d4a7b5ec99b2a4bd874217598ab3b9808fd8bcadda08d18852d",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-csharp-ciphermode-ecb",
@@ -3860,8 +3812,8 @@
   {
     "rule_id": "source-csharp-httpclient-getasync",
     "rule_name": "源码匹配：检测 C# HttpClient.GetAsync",
-    "hash": "ef9bc4f1206153f7764aca8cb8245169bb8a702c57e13c08771ff213484b2e7a",
-    "version": "20261109.0001"
+    "hash": "b35c3a2a640cd3058a8b1de437e0bfa712f095e73f6085ff863e6ae49016cd95",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-csharp-md5-create",
@@ -3872,8 +3824,8 @@
   {
     "rule_id": "source-csharp-path-combine",
     "rule_name": "源码匹配：检测 C# Path.Combine",
-    "hash": "8380ccef78fc4e5eb74c9f24466930fac44a356bfc36add7c28d118cb5ac1a3d",
-    "version": "20261109.0001"
+    "hash": "a107151327dd019d107deaead7dc03f4cf53702ce326f5391fce8c9784bd8567",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-csharp-response-redirect",
@@ -3930,12 +3882,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-go-md5-sum",
-    "rule_name": "源码匹配：检测 Go crypto/md5",
-    "hash": "e48afa6a37cf27106d5def63e7e60d813b5de77bbf7de08b2a221dbfa682bb3f",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-go-pprof-import",
     "rule_name": "源码匹配：检测 Go 导入 net/http/pprof",
     "hash": "9c66ec48e333ba2c18aa19d2124be4a9fa00b937ac7cea674d2abcd7ee637182",
@@ -3954,24 +3900,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-java-aes-cbc-pkcs5",
-    "rule_name": "源码匹配：检测 Java AES CBC PKCS5Padding",
-    "hash": "b9a4e67e33a37275e20de2041ac54a2f7a866be6b91c55a55f2e899bcce7f7fb",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-java-aes-ecb",
-    "rule_name": "源码匹配：检测 Java AES/ECB 模式",
-    "hash": "80610180dddf9cf494e5c9937212a230c4bea8dd2d9bce0e25f5bfc3fa5e356e",
-    "version": "20261203.0001"
-  },
-  {
-    "rule_id": "source-java-blowfish-cipher",
-    "rule_name": "源码匹配：检测 Java Blowfish 加密",
-    "hash": "ccb9085ac232c4e4bb9f31beb461ccf8b2699ac02ec50305d3ea25d9a5b4c46b",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-java-cookie-httponly-false",
     "rule_name": "源码匹配：检测 Java Cookie HttpOnly 关闭",
     "hash": "c4dbaacd2634f6641810a8b9f1f64616ad5453c846bfeb9a98b881cbfd97c21c",
@@ -3987,18 +3915,6 @@
     "rule_id": "source-java-defaulthttpclient",
     "rule_name": "源码匹配：检测 Java DefaultHttpClient",
     "hash": "28f9ba2ae18d4228699745c3f75add4c2f7f7f8d36592b45483b218b4f8d856e",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-java-desede-cipher",
-    "rule_name": "源码匹配：检测 Java 3DES 加密",
-    "hash": "67ecdaa7396e59288df57cb664eb2c80d330c996e5b20587249834d0825f738e",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-java-digestutils-md5",
-    "rule_name": "源码匹配：检测 Java DigestUtils MD5",
-    "hash": "a3599f5af43128b87063585c65de90cc8ac0dec54a75060fe4c9f0b4c6621903",
     "version": "20261109.0001"
   },
   {
@@ -4038,12 +3954,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-java-math-random",
-    "rule_name": "源码匹配：检测 Java Math.random",
-    "hash": "133f8c24a67d0f79342368b4523f8a767786a5ca36b4db8ef58bee5e717fda4a",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-java-plain-socket",
     "rule_name": "源码匹配：检测 Java 明文 Socket",
     "hash": "b15dd584ed9c84f9fc57c92c3157a943b4c2d1267d52161f1be8dc6a17a4d875",
@@ -4054,12 +3964,6 @@
     "rule_name": "源码匹配：检测 Java 全局可写权限",
     "hash": "0fe659ff1863450df2b0abf830d97383e3b98299aa075ec624ee9630f43ae53b",
     "version": "20261203.0002"
-  },
-  {
-    "rule_id": "source-java-rc4-cipher",
-    "rule_name": "源码匹配：检测 Java RC4 Cipher",
-    "hash": "fb8a13439c23b018be1f05197d0be8ad70a210e272c96aa2c29d3b59e36d79ae",
-    "version": "20261109.0001"
   },
   {
     "rule_id": "source-java-rsa-pkcs1",
@@ -4074,12 +3978,6 @@
     "version": "20261118.0001"
   },
   {
-    "rule_id": "source-java-sha1",
-    "rule_name": "源码匹配：检测 Java SHA-1 消息摘要",
-    "hash": "9a16eb80e7a9babf4637c7838590ca9f53b8615198966f7c8d525ba81e612c8c",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-java-sha224",
     "rule_name": "源码匹配：检测 Java SHA-224",
     "hash": "5ca4bfdc958358e49da77ad55faab750976de9e01ef8b50837070eac3850d014",
@@ -4090,12 +3988,6 @@
     "rule_name": "源码匹配：检测 Java Thread.stop",
     "hash": "a3cdb70533887d8249eec4785a0a34dbcafb380b442fb689a886d35e0bd9db8f",
     "version": "20261202.0001"
-  },
-  {
-    "rule_id": "source-java-util-random",
-    "rule_name": "源码匹配：检测 Java java.util.Random",
-    "hash": "a19ad8a9434963535876824fe8e8d577f1003ff168bcca992d468f87927d5cf6",
-    "version": "20261109.0001"
   },
   {
     "rule_id": "source-java-xxe-doctype-false",
@@ -4220,8 +4112,8 @@
   {
     "rule_id": "source-php-ldap-bind",
     "rule_name": "源码匹配：检测 PHP ldap_bind",
-    "hash": "4c25eb3b632ff49fc55f20557e98472a97dfa5dd5f32e8b4e5d1594d9d7c8495",
-    "version": "20261109.0001"
+    "hash": "41f14a89f240fff26375f18d40b11d1fd6516a9aea4eccdc6648b30437ffa896",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-php-mcrypt",
@@ -4232,14 +4124,8 @@
   {
     "rule_id": "source-php-md5",
     "rule_name": "源码匹配：检测 PHP md5 调用",
-    "hash": "c69d22ff7be99beb11e27ccf65e53369cb44c8e6a73d638ee760cea740095145",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-php-mt-rand",
-    "rule_name": "源码匹配：检测 PHP mt_rand",
-    "hash": "35f9040ca302a87a813959addc86dcf7bc881fae2744bee1f7cf3f256668b93d",
-    "version": "20261109.0001"
+    "hash": "468a7e80ab59d4220013f0590aa39697016f2a1cdb0853cc6aebd88bd86dee6e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-php-phpinfo",
@@ -4250,31 +4136,13 @@
   {
     "rule_id": "source-php-preg-replace-e",
     "rule_name": "源码匹配：检测 PHP preg_replace /e 修饰符",
-    "hash": "5c2507be8a75347658f15b4c9976c30017c9a36b37c88ad25cb213b19b2f3392",
-    "version": "20261109.0001"
+    "hash": "79e7fcdf71262db8c438c09dac37b7e377f4c4d459f6852f59925b5477a160dd",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-php-sha1",
     "rule_name": "源码匹配：检测 PHP sha1",
     "hash": "97c17ced5d01da3064abaf8c0d4c4024160b527b1e78f8735c5e657882d0aa88",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-python-compile",
-    "rule_name": "源码匹配：检测 Python compile 调用",
-    "hash": "9278ad4e9e91e0fcf4786e1afa21f225cf617f33e2803618f5b3db61d5253289",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-python-cryptography-ecb",
-    "rule_name": "源码匹配：检测 Python cryptography ECB",
-    "hash": "e32475117b76f93ccae9b1ba606c8204c343642c6f3e16bf05868a5e08219edc",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-python-cryptography-md5",
-    "rule_name": "源码匹配：检测 Python cryptography MD5",
-    "hash": "37844d8174c1acf89fee893c83a21a647b508f975ecff2e37b9986d4b918ee27",
     "version": "20261109.0001"
   },
   {
@@ -4285,15 +4153,15 @@
   },
   {
     "rule_id": "source-python-django-mark-safe",
-    "rule_name": "源码匹配：检测 Python Django mark_safe",
-    "hash": "f92fea5a5ef56c7189ac091531e60d17545db89d6c27c8827f0e361475a67fcf",
-    "version": "20261109.0001"
+    "rule_name": "Python Django mark_safe ????? HTML ???",
+    "hash": "dfba9d953c32dbcd0f30f28caddcb63ed05ec50a40020a9c9a221eab7f92fddd",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-python-django-raw",
-    "rule_name": "结构匹配：检测 Python Django raw SQL",
-    "hash": "b89add3b901ca9288a31ce763f92d29eab6e380e6472e42b4cd5e7e3c1e6f05d",
-    "version": "20261109.0001"
+    "rule_name": "Python Django ?? SQL ?????????",
+    "hash": "0ab19ab1a2b3821e2b287f2de7892a082859ae0e8738f6cbb5d007464cf9569e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-python-flask-debug",
@@ -4308,28 +4176,16 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-python-hashlib-md5",
-    "rule_name": "源码匹配：检测 Python hashlib.md5",
-    "hash": "cd5193654915315a21be261a10d6945abda3bd28f437f426ad51ce7e0875442c",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-python-hashlib-new-md5-sha1",
     "rule_name": "源码匹配：检测 Python hashlib.new 弱哈希",
     "hash": "b626199889cb2923b670b0729c0a2e55b4622da7ad5c7f5c3d1afe5ffc50d7b0",
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-python-hashlib-sha1",
-    "rule_name": "源码匹配：检测 Python hashlib.sha1",
-    "hash": "7effea67fe4d6bae56f95d5c1f817e1c800e013401a8df3df1fabfab4c2479d1",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-python-jinja2-from-string",
     "rule_name": "源码匹配：检测 Python jinja2 字符串模板",
-    "hash": "0d74f56d2c190e6e35ae9d118a518affdcdbb1f5b4d6e98f0aae54fb58d624b5",
-    "version": "20261109.0001"
+    "hash": "e265a9adfd5bf86c71efab12182a0b5995319486da231b69324277c0b58dbd22",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-python-pycrypto-des",
@@ -4339,20 +4195,14 @@
   },
   {
     "rule_id": "source-python-random-random",
-    "rule_name": "源码匹配：检测 Python random.random",
-    "hash": "26fd3d132ad3e6d19bb8d763fa3305a28a6784f7b23e7a29ea929d5fa954515b",
-    "version": "20261109.0001"
+    "rule_name": "Python 使用非密码学随机数生成器",
+    "hash": "eaf6124cb82ae532f59d755adc6fafa2dbc5cf3b23e67415f80c5e8a8a682ef3",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-python-requests-verify-false",
     "rule_name": "源码匹配：检测 Python requests verify=False",
     "hash": "705ec884448044d13a868d588e6010c799c4d58a20d283b5c1fce7b7354c2361",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-python-subprocess-shell-true",
-    "rule_name": "源码匹配：检测 Python subprocess shell=True",
-    "hash": "358344425c922eb45001a704ac52546b92c2c0bad04dfbac9d04f4bb15f9d426",
     "version": "20261109.0001"
   },
   {
@@ -4362,16 +4212,10 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-python-xml-etree",
-    "rule_name": "源码匹配：检测 Python xml.etree 解析",
-    "hash": "9dbca60dbedd94ace89f685308790cea861b8fff6c45cd7a860492bf860f9849",
-    "version": "20261202.0001"
-  },
-  {
     "rule_id": "source-python-xml-sax",
-    "rule_name": "源码匹配：检测 Python xml.sax 解析",
-    "hash": "1f657ca824ecdfd7e9e597b096ea27a91ef570583848eee85f594148cb11ff20",
-    "version": "20261109.0001"
+    "rule_name": "Python SAX 启用外部实体解析请求 XML",
+    "hash": "492583d6324352799359019dc560bd6303181d5ed2e72d3fcd0b61754d8c508a",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-csharp-assembly-load",
@@ -4412,14 +4256,14 @@
   {
     "rule_id": "struct-csharp-html-raw",
     "rule_name": "结构匹配：C# Html.Raw",
-    "hash": "56fe9b1adac6293877a7bc2766a04567404b965fa7126c208900114cad993e9d",
-    "version": "20261109.0001"
+    "hash": "42f177bb76c4a7b44fbc56d102b434c436785a8808912bf9edf5eee86ca28b23",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-csharp-httpclient-getasync",
     "rule_name": "结构匹配：C# HttpClient.GetAsync",
-    "hash": "61c527c3ae14c3b9ba02f3b158843cefaccc38fdd2660a7787e19d94878da171",
-    "version": "20261109.0001"
+    "hash": "8c8759573a78a596041b9c6bf7c456e53b0d738cf26382aed224c1d3b87916cf",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-csharp-md5-create",
@@ -4430,8 +4274,8 @@
   {
     "rule_id": "struct-csharp-path-combine",
     "rule_name": "结构匹配：C# Path.Combine",
-    "hash": "77c19a5617434660721ddd73e343aca5a12fa063859763fb6c4213edf4f8440c",
-    "version": "20261109.0001"
+    "hash": "1dc7c9dd48ef8f9158f141f74cd60916b51d578af61382cd85810b502bdd8bfa",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-csharp-process-start",
@@ -4454,8 +4298,8 @@
   {
     "rule_id": "struct-csharp-response-write",
     "rule_name": "结构匹配：C# Response.Write",
-    "hash": "f0b3aaa8a1715a49545101d0db2cb75da16afc20679759bfdfc893e9ba467949",
-    "version": "20261109.0001"
+    "hash": "7dc372aabc3be2efae0daaa0c15cc35e627c24a63eede46ec26208ec70b41c3e",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-csharp-rsa-pkcs1",
@@ -4479,12 +4323,6 @@
     "rule_id": "struct-csharp-soap-los-formatter",
     "rule_name": "结构匹配：C# SoapFormatter 或 LosFormatter",
     "hash": "bef41394916d6d093d46155daa2a760de6fcc97bc0bedb2051390301ce806b65",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-csharp-sqlcommand",
-    "rule_name": "结构匹配：C# SqlCommand",
-    "hash": "f6b173866208bbf94a85ed0c81a6a50551aae4402f611338ccc4121b961af2d0",
     "version": "20261109.0001"
   },
   {
@@ -4527,12 +4365,6 @@
     "rule_id": "struct-go-gob-decode",
     "rule_name": "结构匹配：Go gob.Decode",
     "hash": "dd4268e3ddf01a702b54cce56c36230bbe0226e867c030bd5264fe3526378767",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-go-md5-sum",
-    "rule_name": "结构匹配：Go md5.Sum/New",
-    "hash": "dec5d178ef69ad8dd8f0874766ef122fb45e40903c7436fb6ab41acd9419af9c",
     "version": "20261109.0001"
   },
   {
@@ -4598,8 +4430,8 @@
   {
     "rule_id": "struct-java-desede-cipher",
     "rule_name": "结构匹配：Java 3DES 加密",
-    "hash": "63c0a7ccd6d25e411771936ac2a366353f3b4b9b4066bb5ab12a882a1492db8a",
-    "version": "20261203.0001"
+    "hash": "2673a49e3a7c1c2e4b1f756cb180d6a67ef281708661f592976ae7c9f7a045a0",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-java-digestutils-md5",
@@ -4706,8 +4538,8 @@
   {
     "rule_id": "struct-java-sha1",
     "rule_name": "结构匹配：Java SHA-1 消息摘要",
-    "hash": "9882c5bcdc6c5c0b31838409c05a5d2b92c4571c1c9ad363b4fdd2144b4c45b1",
-    "version": "20261203.0001"
+    "hash": "c1a4f18efd114adfa35fe8587213d6739da8794254abb1c600d67508fe044382",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-java-snakeyaml-load",
@@ -4736,8 +4568,8 @@
   {
     "rule_id": "struct-java-util-random",
     "rule_name": "结构匹配：Java java.util.Random",
-    "hash": "a5a32e44be0e13f8c301cd5370c094d9912f45a3f2884e3f82df9948e69bd766",
-    "version": "20261109.0001"
+    "hash": "0e2dabf170f6a3b22cfe191702c959d5073ec7ddd051b3f8cfcdf1d07a54ed71",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-java-xmldecoder",
@@ -4749,12 +4581,6 @@
     "rule_id": "struct-java-xmlinputfactory",
     "rule_name": "结构匹配：Java XMLInputFactory 默认实例",
     "hash": "d97fa15297e5645b67292e7c81dec05063c61368324b2eb851a7e36251dc130f",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-java-xpath-evaluate",
-    "rule_name": "结构匹配：Java XPath.evaluate",
-    "hash": "26363ab35e5b879d66383c8ae19bde5f57081492986cbff4b443d59cf36bbb3f",
     "version": "20261109.0001"
   },
   {
@@ -4819,9 +4645,9 @@
   },
   {
     "rule_id": "struct-php-eval",
-    "rule_name": "结构匹配：PHP eval 调用",
-    "hash": "b9a43445caed6d14de93b171973c8b1ea994e6fb65f114f3320abd1b3d2782dd",
-    "version": "20261109.0001"
+    "rule_name": "PHP 执行来自请求的代码",
+    "hash": "1074ec86e95a8511b7bb95c9218ee503a5f88f1e4375ee1ddff029b3e84e1520",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-php-extract",
@@ -4844,8 +4670,8 @@
   {
     "rule_id": "struct-php-ldap-bind",
     "rule_name": "结构匹配：PHP ldap_bind",
-    "hash": "62c898e9a5d10916796b393785986c779cfa1747212b55f5ec4215c039e2a327",
-    "version": "20261109.0001"
+    "hash": "c02f0532e8be1b5ea5818a4768985d3fd90185c068bf1d495abc4e0ef624852c",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-php-mb-ereg-replace",
@@ -4856,20 +4682,14 @@
   {
     "rule_id": "struct-php-mt-rand",
     "rule_name": "结构匹配：PHP mt_rand",
-    "hash": "e8db1963ed7fa9fa94a24d8bf7aa10b829addad5f59273d8c7ed32326a1df6fe",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-php-mysql-query",
-    "rule_name": "结构匹配：PHP mysql_query",
-    "hash": "5a0a62cc3c03e7769f21e7df136fd0443e3430bd7c3522f7bd622d7477dbf1b7",
-    "version": "20261109.0001"
+    "hash": "681c763e4e23cab2cceaf5a207ee3ab22c1f0e3df643f5584df76636b1b9c2b0",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-php-parse-str",
     "rule_name": "结构匹配：PHP parse_str",
-    "hash": "903c5efe4c02a866c0c26b1093ef091beb3fa055d0e5d69961672e9ef85e7d12",
-    "version": "20261109.0001"
+    "hash": "722d4c5ec47f115b99b07079e09c0e689296f6a018d4f4490087895e774d859f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-php-phpinfo",
@@ -4886,26 +4706,8 @@
   {
     "rule_id": "struct-php-unlink",
     "rule_name": "结构匹配：PHP unlink",
-    "hash": "43315e0b2ceb7b22e56a1870b3679c209dfa6d189c1dd8898928a0c95e8e9a35",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-php-unserialize",
-    "rule_name": "结构匹配：PHP unserialize",
-    "hash": "74f9c21d21e18ed9ef63f56e252dddbc74b2fd1303ccddc1f550910e57bbd21a",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-python-asyncio-shell",
-    "rule_name": "结构匹配：Python asyncio 子进程 shell",
-    "hash": "4cdddd58fbc120292e81ebd80f0cbb46aa39e3ff7c0f8f1fab4c8b3b5d7eea53",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-python-compile",
-    "rule_name": "结构匹配：Python compile 调用",
-    "hash": "d363d10543267c7d2cf250c15196e86fa026333fc72a6e8f4e5c500e5088966a",
-    "version": "20261202.0001"
+    "hash": "a4b71c75a4cd42fa3864873aa7456c4babf1c4be71a9b96a0c61ae670fe13b6a",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-python-cryptography-ecb",
@@ -4917,12 +4719,6 @@
     "rule_id": "struct-python-cryptography-md5",
     "rule_name": "结构匹配：Python cryptography MD5",
     "hash": "868a0d0cf208a5bea842b94dd8bf7fe8f6e5e1f04596482d4050c540cf4aa1f3",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-python-exec",
-    "rule_name": "结构匹配：Python exec 调用",
-    "hash": "6c29e989b9e5006323dc977e3c82e2cddfb548079206d06c613c932729e938e9",
     "version": "20261109.0001"
   },
   {
@@ -4946,8 +4742,8 @@
   {
     "rule_id": "struct-python-jinja2-from-string",
     "rule_name": "结构匹配：Python jinja2 from_string",
-    "hash": "2547d6ced02a67bc88c7f398c5ba0a986051edae34751601f06dfc3767e76cd8",
-    "version": "20261109.0001"
+    "hash": "4094b2e6e97d60922cd03005acec871da3e1abbd9e5e2dc173615ca2c70f0d21",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-python-jsonpickle",
@@ -4965,12 +4761,6 @@
     "rule_id": "struct-python-os-execl",
     "rule_name": "结构匹配：Python os.execl",
     "hash": "36e5492af00c883c5d1b62f8dcaa6faf5addc2a4cfa2277ae5155973dd4cd6b1",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "struct-python-os-popen",
-    "rule_name": "结构匹配：Python os.popen 调用",
-    "hash": "e7fb859c2435926fe28e70d270199558e620e933dd9ee6d7b7bc98a19ac43cd2",
     "version": "20261109.0001"
   },
   {
@@ -4992,12 +4782,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "struct-python-random-random",
-    "rule_name": "结构匹配：Python random.random",
-    "hash": "024def7e12577b695bd90f49a54620e3b012d6b2332857909b2ff9835ef643e4",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "struct-python-shelve-open",
     "rule_name": "结构匹配：Python shelve.open",
     "hash": "9071126bd0cf25deecad21131df3f85f7fe652fdf86cc344a75b0029803a1933",
@@ -5010,40 +4794,16 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "struct-python-subprocess-popen",
-    "rule_name": "结构匹配：Python subprocess.Popen",
-    "hash": "88512a0c1b39eed3dcdf244fb8f1b70b3335f384109d1bb6934e66f7d4603f4a",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "struct-python-telnetlib",
     "rule_name": "结构匹配：Python telnetlib",
     "hash": "1ca8641bceef3e561b755f82f8c944b871f3bab07d723c8b67d1ae53ed2c48bd",
     "version": "20261109.0001"
   },
   {
-    "rule_id": "struct-python-xml-etree",
-    "rule_name": "结构匹配：Python xml.etree 解析",
-    "hash": "a9db97317a8576197bb172ae99d20ab6764ec3a90ee951467f5046c759ce2e77",
-    "version": "20261202.0001"
-  },
-  {
-    "rule_id": "struct-python-xml-sax",
-    "rule_name": "结构匹配：Python xml.sax 解析",
-    "hash": "e8e8fe00882f5243ad83732bb7b82095aa22cc71e0d997ede9e631c8ce8239fd",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "struct-python-yaml-load",
-    "rule_name": "结构匹配：Python yaml.load",
-    "hash": "ab7a0ac76b63e228f20249c5d98e6ccf9877fa7e5cd1e3275bedc02c19c56b1b",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-c-rand-call",
-    "rule_name": "源码匹配：C rand 弱随机数",
-    "hash": "c36261f36ae6143625d20af3fe5572855ba815c35ef1d4b33d5535dfac8db16a",
-    "version": "20261109.0002"
+    "rule_name": "Python yaml.load ????? Loader ?????????",
+    "hash": "2b3aa8f4d68d1d570dae28be706f2558e8630d2784e4442c186493f98dacb850",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-csharp-allow-any-origin",
@@ -5124,12 +4884,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-java-session-set-request",
-    "rule_name": "源码匹配：Java 会话写入请求参数",
-    "hash": "dc833124ae3cfebee9979ba539ebe9229f41c065d6a7e5bf7809084fd53893bc",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-js-console-log-req",
     "rule_name": "源码匹配：JavaScript 日志写入请求数据",
     "hash": "cda85e7fb320a6386a40c370aa61c5a2e12bc3317cf2f71ed777fc5ce1b0a25a",
@@ -5203,9 +4957,9 @@
   },
   {
     "rule_id": "source-python-model-create-request",
-    "rule_name": "源码匹配：Python 模型批量接收请求体",
-    "hash": "1b6bad81a207dd42683b4fc81fb12c45485b5a508bc3a95941a3444dd2a1baf0",
-    "version": "20261109.0001"
+    "rule_name": "Django ?????????????",
+    "hash": "e6de9cef448ab182575d095127777eff242ef9cc8b196e75beb441ff14e1f2e5",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-python-set-cookie-httponly-false",
@@ -5223,12 +4977,6 @@
     "rule_id": "source-python-set-cookie-secure-false",
     "rule_name": "源码匹配：Python Cookie secure=False",
     "hash": "9b2474fef26d756ccc3e640171c45e5fa75b54b4691e0242679e68100e39f37f",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "source-python-xpath-query",
-    "rule_name": "源码匹配：Python XPath 拼接",
-    "hash": "5a0c532e7dc2587b2bd0d1f5b7662735d3c04763f7533dae268a4a7bca07f66d",
     "version": "20261109.0001"
   },
   {
@@ -5312,14 +5060,14 @@
   {
     "rule_id": "ssa-csharp-log-concat",
     "rule_name": "结构匹配：C# 日志拼接外部数据",
-    "hash": "41dd2b19303d298d9949c70e44dada3a083ef248ca88698dd070339e26486a28",
-    "version": "20261109.0001"
+    "hash": "47525ce5376fd1614599c0613b968ea88d9be5e0e50b6bf9add678cadee059ff",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-csharp-response-header",
     "rule_name": "结构匹配：C# 响应头写入外部值",
-    "hash": "ada8abc42f4a6e67b9cf8749a6ff9946286cf634f4ddc56561f56d4cded2a8df",
-    "version": "20261109.0001"
+    "hash": "90c277cdaa344fc09d13350a61e54457200fae4f70d4c10cfb3b26f848846165",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-csharp-try-update-model",
@@ -5353,9 +5101,9 @@
   },
   {
     "rule_id": "ssa-java-session-set-request",
-    "rule_name": "结构匹配：Java 会话写入请求参数",
-    "hash": "b188b22657e0c228fe897f1dac3252275a0942080ed8c81b69fc530e75853dac",
-    "version": "20261109.0001"
+    "rule_name": "数据流：Java 会话写入请求参数",
+    "hash": "f10668b7ec981ba358072a73ae33d74b88b1632d611d581bd89116822b78c0b6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-java-socket-host",
@@ -5383,9 +5131,9 @@
   },
   {
     "rule_id": "ssa-php-xpath-query",
-    "rule_name": "结构匹配：PHP XPath query 拼接",
-    "hash": "8fe70f5e13244045b0899ff38715c5e8319ce791b43df2ef59a5fc262cc3df29",
-    "version": "20261109.0001"
+    "rule_name": "PHP XPath 表达式拼接请求数据",
+    "hash": "3816b3240a753bb629b10b3f7fb3aa0f33d555db0a2e2acb570ffe91b286ea3a",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-python-log-concat",
@@ -5396,8 +5144,8 @@
   {
     "rule_id": "ssa-python-redirect-request",
     "rule_name": "数据流：Python redirect 使用请求数据",
-    "hash": "2b4e33d39cbc4828f2d1ac95459167ecfae17acf43bb6b229cda0a72f46366c9",
-    "version": "20261204.0001"
+    "hash": "a1075ee1289bc571f6c9a49ca2ef3402447cc745b7578e219c37403dd33c1dab",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-python-response-header",
@@ -5406,28 +5154,22 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "ssa-python-xpath-query",
-    "rule_name": "结构匹配：Python XPath 拼接",
-    "hash": "465880adc0795bfa25a60ac1fc73371535c36f7f821231d6286d6d18703e21f5",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "struct-c-des-set-key",
     "rule_name": "结构匹配：C DES_set_key",
-    "hash": "ecf6536669c345af7d5d5c9c295a463e280f983876247a74652243ec04d27a60",
-    "version": "20261109.0001"
+    "hash": "3b911715b68346d4edbd4c5c5451d77b8e976675adcc121ee704fe68da5d76ca",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-c-md5-init",
     "rule_name": "结构匹配：C MD5_Init",
-    "hash": "66e0e28ff3c773744bdd905fc2b662e9e72fa19c9af27eb55494e575aa984832",
-    "version": "20261109.0001"
+    "hash": "7056e399c3c6acb2966052c2bf3b93460a987c2c71731ae473912f188b187441",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-c-rand-call",
     "rule_name": "结构匹配：C rand 弱随机数",
-    "hash": "ce34b537eca8447eb34739d0106d97774b57046464dc4a0992e14f51b312bf47",
-    "version": "20261109.0001"
+    "hash": "e75d962c73ca4bafb3e946471a24e05ce62b5add5309f93c6a86c3c988925740",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-csharp-allow-any-origin",
@@ -5461,9 +5203,9 @@
   },
   {
     "rule_id": "struct-python-model-create-request",
-    "rule_name": "结构匹配：Python 模型批量接收请求体",
-    "hash": "cdeceba8a9adec40572aec632173cd8de4f63e635ee34bd254615c0a2f8f2743",
-    "version": "20261202.0001"
+    "rule_name": "Django ??????????????",
+    "hash": "332538cb74ab5670a4beafd967129caaee6ebb8e0f47cffc37e49607cfd56929",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "a7c2d9e0-3f5b-4c6a-9d35-7e9f1a5c3b80",
@@ -5545,9 +5287,9 @@
   },
   {
     "rule_id": "source-c-system-popen",
-    "rule_name": "结构匹配：C system/popen 命令执行",
-    "hash": "3a8804e56c5776cd68681175e86f0659106e5b170b688736428b5d7e369e6dcf",
-    "version": "20261109.0001"
+    "rule_name": "C Shell 命令拼接外部输入",
+    "hash": "a4f9a88acaa70d12b3d3a68aa17abe1f2da4e11d6b521ea37a77d9c5f32600a2",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-c-tls-verify-none",
@@ -5564,8 +5306,8 @@
   {
     "rule_id": "source-csharp-crlf-injection",
     "rule_name": "源码匹配：检测 C# CRLF 响应头注入",
-    "hash": "c7619f755f1c16c331c10b6453bdbfec20cb47b75f4b1c3e5b91bc136ab72b9a",
-    "version": "20261109.0001"
+    "hash": "ab9a4694b9f833105693156c8db4fe462ffefac64a10d52451f37a1312234058",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-csharp-hardcoded-password",
@@ -5712,21 +5454,9 @@
     "version": "20261202.0001"
   },
   {
-    "rule_id": "22cfc2fd-15cb-43e8-9e3e-4b7083057fe5",
-    "rule_name": "数据流：Java XSS：请求参数写入响应",
-    "hash": "77e527742d1b67fa012c3f02225426b2600381186b71e1a682e410a9077cd051",
-    "version": "20261109.0002"
-  },
-  {
     "rule_id": "2e647662-b6b3-4b00-92af-722e7fa73f12",
     "rule_name": "源码匹配：Java 敏感值写入日志",
     "hash": "26359d87792ada2cec83ad96ef4597ee6a3f7befd8cbbcb7cc56d639339e4fee",
-    "version": "20261109.0001"
-  },
-  {
-    "rule_id": "2f3c369e-28bd-461f-b9f8-6ebd28eafd2e",
-    "rule_name": "源码匹配：Java LDAP 注入：请求参数拼进过滤器",
-    "hash": "268d272ff6c00d127e92a6cfc8f5b6216522e77bb0eb35f4f8e727ee383fb416",
     "version": "20261109.0001"
   },
   {
@@ -5738,8 +5468,8 @@
   {
     "rule_id": "3b587d42-f300-4196-8b4c-a0982ac0ad4b",
     "rule_name": "数据流：Go 开放重定向",
-    "hash": "8e31a56af6d7938aecfe833deddec5e82f4fd639305d26b05676a94eacab363d",
-    "version": "20261109.0002"
+    "hash": "e201e45aef0ef3612ed8544d11aa90a253012bcc6b2432e812dbb00360e6f8a6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "4fb8800d-2e78-447d-b2c8-0c5d862310a5",
@@ -5755,9 +5485,9 @@
   },
   {
     "rule_id": "52d82bb3-9388-44fc-b9f2-4d97ccbef0cb",
-    "rule_name": "源码匹配：Python XML 解析器启用外部实体",
-    "hash": "afcbd424a394a42cd2551969f712047ddc68c8052f0457297a883b547c191525",
-    "version": "20261109.0001"
+    "rule_name": "Python lxml ????? XML ??????",
+    "hash": "e366663bf676379e8e8b69699960630cf1bbd28cd252a60e6ff5673aa9c3f759",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "6704547f-92a2-412b-b3c9-735bf14ed763",
@@ -5774,8 +5504,8 @@
   {
     "rule_id": "6dad1845-3f01-42af-800a-4c8ca80f099a",
     "rule_name": "数据流：Python 批量赋值：请求体直接更新对象",
-    "hash": "33dc5fde05df23b55ee624a476c6046eec3d53c428f4f83fe846d15eee8ffbdf",
-    "version": "20261204.0001"
+    "hash": "7aa7ec0596e3f1dcc28a27f4073e7b3bf378d968a3c423981bf48e04f37026bd",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "6e35f78c-5131-463b-92fd-53e874152873",
@@ -5822,8 +5552,8 @@
   {
     "rule_id": "88359376-3def-4abb-a1e4-bbf91d08c59b",
     "rule_name": "数据流：TypeScript XSS：请求参数拼进 HTML 模板",
-    "hash": "15a0bf3b5fe8424f5ce1e3830bc4463aa7a91b3df46032f3e8603fb7421ee75f",
-    "version": "20261126.0001"
+    "hash": "53c97a33854e169b6ae37fba5b96c11a847df3b8c9756dbaa3b674c933f4cd84",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "8b5666b4-db0b-4fe8-9fdc-0911a22cf8f4",
@@ -5840,8 +5570,8 @@
   {
     "rule_id": "a2b7cbe6-4f5c-4abf-b401-228e4faaaaa9",
     "rule_name": "数据流：Java 日志注入：请求数据写入日志",
-    "hash": "fd80c9e2d4c091b1c201f0673d1a30cbf3ae0550f1adba6f9df9b52b7dc51688",
-    "version": "20261109.0003"
+    "hash": "bf96d8ba1f6b7e324fcefddcf135560bfc68de878893393da25147bd848b5abb",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ab28df7c-c941-49cd-9a0e-eeaa17ada85e",
@@ -5864,8 +5594,8 @@
   {
     "rule_id": "c1a6cf43-e697-443f-b7f2-26ea69b7f16c",
     "rule_name": "数据流：Go shell 命令注入",
-    "hash": "c30e2360775f7361efc7a1e5e98a61016bd58d91fe3d6284341b5300bdb67bb3",
-    "version": "20261202.0001"
+    "hash": "c7e750c15f25138ebd2a08f9a05625f5a8c613e7eba6e571245ea898ab01f3ec",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "c5ac9430-7f7b-4ca3-9078-6d9f1c3de141",
@@ -5876,8 +5606,8 @@
   {
     "rule_id": "cf914a21-475f-4840-98af-65d845cbdef9",
     "rule_name": "数据流：Go 路径穿越：请求参数进入文件路径",
-    "hash": "e8b43b91e65c50ea9ad6a01ca0b57f987d74aed1cd1b3dd3bea0d67080f51980",
-    "version": "20261109.0002"
+    "hash": "e4e3ec285f24623cd927960bd9f1775872fe24d264b91a6d9c0f8b67f339f41c",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "d0cbc12a-cc76-4fed-bb16-174f5b8aca08",
@@ -5930,8 +5660,8 @@
   {
     "rule_id": "source-php-open-redirect",
     "rule_name": "源码匹配：检测PHP未验证重定向漏洞",
-    "hash": "3d95d82a5e907df67afb2bb8325f05a40e5fd43e7721ad6635a8dba15e88c684",
-    "version": "20261109.0001"
+    "hash": "56d11104d2c397bfe7799401da4e3a4924fe33584935c67c0eb8f2f9f85e7a30",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-js-command-exec-concat",
@@ -5960,8 +5690,8 @@
   {
     "rule_id": "ssa-js-nosql-injection",
     "rule_name": "数据流：Node.js NoSQL 注入：用户可控对象流入查询",
-    "hash": "192fa28bfc849f5dfda039df2c5b13ff97ee247c8ec9a693e0a4a7a8ecbdc2ed",
-    "version": "20261126.0001"
+    "hash": "7a6482cab280fb0f97779b7ad5614831e8d8a58b8020f0a4d2198cd4458b74af",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-js-open-redirect",
@@ -5984,8 +5714,8 @@
   {
     "rule_id": "ssa-js-prototype-pollution-merge",
     "rule_name": "数据流：Node.js 原型污染：用户对象递归合并",
-    "hash": "ac9a2c00daf0aef9e1713c0388dd49149c00d676ecbc5d3a0d63ab6bd0b16aa9",
-    "version": "20261126.0001"
+    "hash": "5cf7a7190698ea8c2cdf01062241df93c3a582dbedb43d9b56175f67e5957efb",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-js-sensitive-logging",
@@ -6002,8 +5732,8 @@
   {
     "rule_id": "ssa-js-ssrf-request",
     "rule_name": "数据流：Node.js SSRF：用户输入作为请求地址",
-    "hash": "e66bcd57e2a04409bdbcd9831cf12b56eb93aa4a02cabe652359afea9b51def7",
-    "version": "20261126.0001"
+    "hash": "69695089d81163e5b6c2ac1d4f1f9380d86b2246f9882f47292c39ab1d316a3f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-js-template-injection-render",
@@ -6020,26 +5750,26 @@
   {
     "rule_id": "ssa-js-xss-response-concat",
     "rule_name": "数据流：Node.js XSS：用户输入拼接到 HTML 响应",
-    "hash": "31a7dfa09778d198d83bb99bf7140e1d7642d3a1ae04335119e3fa00fe24220d",
-    "version": "20261126.0001"
+    "hash": "6e9ae6630cac74db334d8e40d22951e9ea5699fb6703734bfbdd9f168e5db2b6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-python-command-injection",
-    "rule_name": "数据流：Python OS 命令注入：用户输入进入 Shell 命令",
-    "hash": "83a6f5cfbf0abc667b2a2c89deb90bed27c5aea344d150ee957d595293e243f8",
-    "version": "20261109.0003"
+    "rule_name": "Python 请求数据进入 shell 命令",
+    "hash": "eda7739acb5b8b0fde44df9e383fbf84ee1e34e5854e6fc115be922cfa435186",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-python-path-traversal-open",
     "rule_name": "数据流：Python 路径穿越：用户输入作为文件路径",
-    "hash": "e4399f1a9a8cb27d37a0579b53f66d2a5ba1888b4c6870ecbf9ba85b6498c01f",
-    "version": "20261109.0002"
+    "hash": "9f3bba8ccfbd8bb6fb5068f79019280c4be5b2fd15ecad398acefecbdc189383",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-python-sql-concat",
     "rule_name": "数据流：Python SQL 注入：用户输入拼接进查询语句",
-    "hash": "9d07541006237dc9ee68c53053bd4d108b2c8ecef6caca37e59bc4749819796c",
-    "version": "20261109.0002"
+    "hash": "18cb8d5b0c659661eb4df218b0d40fd1a720dd131d26da31433a74e5960e74d1",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-python-ssrf-request",
@@ -6050,20 +5780,20 @@
   {
     "rule_id": "ssa-ts-command-injection",
     "rule_name": "数据流：TypeScript 命令注入：用户输入进入 Shell 命令",
-    "hash": "e68fc510e146f1c8e44dbbe19151e6189486de6c9008d3fdc283e3c101070d10",
-    "version": "20261126.0001"
+    "hash": "ad928a4fd45a89372a2c4a797ef67f9ae0110285cce90ce0d6b28e3124a8fe87",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-ts-path-traversal",
     "rule_name": "数据流：TypeScript 路径穿越：用户输入作为文件路径",
-    "hash": "8b939fdd9bbc954301f49dcdd9de07910b5af45e6cbff873cf15cbe5d12ca92a",
-    "version": "20261126.0001"
+    "hash": "1235ae56937c2270f4c1d949e247eacb25f95e47f2ab2381c8127b3ff689d242",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "ssa-ts-sql-injection",
     "rule_name": "数据流：TypeScript SQL 注入：用户输入拼接进查询语句",
-    "hash": "6fdd6783dfa1efbb774543ef79427dbb67beeb4f83ff1a3b9d40e352b2433f6f",
-    "version": "20261126.0001"
+    "hash": "6f1bb0d8eda6054d1087ff19a819f30d11d318597316cb3ec39658339c0f91a6",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "struct-js-clear-text-cookie",
@@ -6134,8 +5864,8 @@
   {
     "rule_id": "bash-eval",
     "rule_name": "Bash：eval 执行命令字符串",
-    "hash": "ef0b7c6fede39f01d19c5ce48762bb8f28cfa339c27adce2f2c749db16b321e8",
-    "version": "20261118.0001"
+    "hash": "90f653aa969e6085cf455aee885208520a47dd2c042ca08a9f08005041d54588",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "bash-exfiltration",
@@ -6260,8 +5990,8 @@
   {
     "rule_id": "source-c-integer-overflow-allocation",
     "rule_name": "源码匹配：C 整数溢出导致分配不足",
-    "hash": "cf1dcf467236045c93bcb5f6dcfa5848b6481f69936e8b522829a0bad9d06f8a",
-    "version": "20261203.0001"
+    "hash": "6ed56e4b4d3ee9bc731a5684bf3836046d5e776e50556f4c11ddc04260d953ef",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "source-c-toctou",
@@ -6439,9 +6169,9 @@
   },
   {
     "rule_id": "cpp-gets-unbounded-input",
-    "rule_name": "源码匹配：C++ gets 读取无界输入",
-    "hash": "012b286f2fd98b4b7d11cef739ade735b71de5fa7730ac2620e04514adb47cd8",
-    "version": "20261203.0001"
+    "rule_name": "C++ gets input",
+    "hash": "7be74715111c11d0adba27eac619954d362a70a3dcef4cf3843d0b0bbc7ad93c",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "cpp-ifstream-dynamic-path",
@@ -6452,8 +6182,8 @@
   {
     "rule_id": "cpp-legacy-des-rc4-md5-api",
     "rule_name": "源码匹配：C++ OpenSSL 使用 DES/RC4/MD5 遗留接口",
-    "hash": "ea6e88ab06d3d2b13af22f991ee8537fff79143ddc8d486b7276187fd89f7a74",
-    "version": "20261203.0001"
+    "hash": "058eb8a96938f61145d7948b9838b9221069f9bd3932d8a2be05f1da20a73482",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "cpp-malloc-multiply-overflow",
@@ -6554,8 +6284,8 @@
   {
     "rule_id": "cpp-scanf-unbounded-string",
     "rule_name": "源码匹配：C++ scanf 系列无宽度字符串转换",
-    "hash": "224834a78b0f9ba3632997964982f13d6d04a86a8b22a32865e5cbf6bb8de9ae",
-    "version": "20261203.0001"
+    "hash": "f5c0e48bef9aea108c774b1032ba299cef4e6818ad5ea34d5f9ea57cd38faaa4",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "cpp-sprintf-unbounded-write",
@@ -6920,14 +6650,14 @@
   {
     "rule_id": "rust-command-shell",
     "rule_name": "源码匹配：Rust 通过 shell -c 执行命令",
-    "hash": "95553fc3304b03508b8cd6c429d38e6b0933b524aade7f69f22a237910065812",
-    "version": "20261203.0001"
+    "hash": "4e3491c2dd3e5ad20f9a179512987571ec4e9b5d48d5e61a392eddc36ed914a0",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "rust-command-shell-args-array",
     "rule_name": "源码匹配：Rust 通过 shell -c 参数数组执行命令",
-    "hash": "dca89613b215dfb9072b5caa1d81ea11c7af93bba981541e832e79b613ef38c1",
-    "version": "20261203.0001"
+    "hash": "d2ee648baf01804974d683b20054cfd7456e745f9cf6b93138195b6ef2252abc",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "rust-des-cipher",
@@ -7154,8 +6884,8 @@
   {
     "rule_id": "rust-sql-inline-format-query",
     "rule_name": "源码匹配：Rust 内联 format! 作为查询参数",
-    "hash": "dbfa0447c7212defe60c9dacf6d0ad64834ba93d72560ccb237d589dc82f372a",
-    "version": "20261203.0001"
+    "hash": "8dad59c4d6d59a231c5ff2f1ac3e027276ec9409fbb6c6bfb4a7734be2ca389f",
+    "version": "20261207.0001"
   },
   {
     "rule_id": "rust-ssrf-request-variable",
@@ -7665,6 +7395,252 @@
     "rule_id": "source-python-flask-request-fstring-response",
     "rule_name": "Flask 响应插入未转义的请求数据",
     "hash": "6e347e936f19a27fb18db844d55fca429ec790c17cc582a414d52f1a7c16c0e3",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "06ce6dbc-2021-41ff-90ef-869c5acfcdfb",
+    "rule_name": "php-restricted-text",
+    "hash": "866d0d524d315b3c95f100c6861974e1c3cbfb158516b65ee1fbe465370323a3",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "0d47ae9e-7f43-4bbf-91a1-55700a9d0466",
+    "rule_name": "Jinja2 动态模板编译（Python 库规则）",
+    "hash": "5b1606974e419e0951ee44d11a95715b5f43dd91f4f4f96c3294cff1b23c4b4a",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "1fa316c8-c885-4bee-a099-214c222d9fc6",
+    "rule_name": "TypeScript libxml2 enables external entities",
+    "hash": "8ee6b3d8d97807087f6371167d877634876db33084a1bfa445033726462ec562",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "26bfe66b-6c19-4eb2-b207-2905a04b5a0f",
+    "rule_name": "Go routing callback passes request text to a redirect",
+    "hash": "3090c2c9870533b3e341ab0913e46380b6e28d0afb6831d58f766ed2da194ac7",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "275c6a36-a82b-4f17-aa33-9d27b4fb0a0e",
+    "rule_name": "php-guarded-scalar",
+    "hash": "cabd2e1a1a823be474b374b1292a3c26212c7d4571b449e92e79b0c1fed94311",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "2981b2dc-56fe-44b3-8c0d-3b32c6c03b5b",
+    "rule_name": "Express route adapter forwards an unchecked redirect target",
+    "hash": "5cc0af47d8116f7774c681f0ffe2cd1170369bd296b2a65dcd481da32f93b615",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "41269f86-ee86-4150-825c-375c94be5a7f",
+    "rule_name": "php-sql-quoted-expression",
+    "hash": "56b34bd31e88a43498d1703632bea1f4b3e0a8013d7b6c482f5cc9acbc610a3d",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "447cc3de-f2a3-407e-b752-489f5bf1519d",
+    "rule_name": "C++ exception caught with an incompatible scalar type",
+    "hash": "e305e6282b99baf4a266878885b5ab7991176e7cee425a6598601f4fe541b237",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "5a41cef4-36e8-4bb2-bb56-358e2134a48f",
+    "rule_name": "c-cli-arguments",
+    "hash": "c24ff711465bc518e247ad50e752102bc70337dd1ae0b15f15bdd2317cd7bbb3",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "5d2ab50a-e01a-46f2-adfd-bfbae4ab6eb2",
+    "rule_name": "php-injection-input",
+    "hash": "fc1eabaea1b4d6211c3d7165a0e6143f8b68214f153f122940e57f451a4788b9",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "71fd5e1e-8057-40d0-8295-8f9b9dd82c45",
+    "rule_name": "C 自动局部变量未初始化即读取",
+    "hash": "b3504e77bd4cf03c06d6d19c99c401a09e00c369c4316a7805910d27e64a2cb5",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "79c9747e-4d07-4bf1-a194-c86dd8f2b770",
+    "rule_name": "Go callback returns request text as raw HTML",
+    "hash": "8dda40837d3cbac39217732f9eafa1c671663c32e0a9df2815f9d3da983daafe",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "818ab4d1-a1c1-4e5f-846a-7110f0c3ffdc",
+    "rule_name": "C 连续重复释放同一指针",
+    "hash": "fbb86c64ef15411611b424044fde13ee822e3ad35f607ae391e3951304308ee0",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "89d477e6-6a9f-4daf-863a-34d5185235e9",
+    "rule_name": "C 空指针初始化后立即解引用",
+    "hash": "b9c83052d35153182e15fed8da05c1179d325dc5824d6d1d21595b72bac6d6d1",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "99e2224f-dfd4-48d5-9504-ec0707b72e7f",
+    "rule_name": "C 循环覆盖未释放的动态内存分配",
+    "hash": "16941b9171796e86825c122fc0ae4a1a8e029931693297be3738d736b9d990f3",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "a4c6e719-f87c-4421-89a7-407c41140929",
+    "rule_name": "C 固定数组越界写入",
+    "hash": "b383ca99b82b899b62b849e42f5af2fe78d937d18180a2e4a6c21e2b19e3a99d",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "b559b3c5-2830-4e97-b9c6-19e720b71285",
+    "rule_name": "PHP request data used as an include path",
+    "hash": "12c717a023e6b8f5434ad150329cb48f44001e6468fa22087122af034035312b",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "c-heap-double-free",
+    "rule_name": "C 重复释放堆对象",
+    "hash": "e1437c251e81bdcca01674384fb8c9073b2d86472563071cd4860105640f7a1a",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "d43fff73-d48c-4601-b0f5-a6c0b6b9e183",
+    "rule_name": "C 闭区间循环越界写入 calloc 缓冲区",
+    "hash": "65e48630b5c50d48c661cdca61896d6b81fab6eab787671a234d63a50d20a534",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "dbacbf20-85b6-42ee-a50f-d30126f10a25",
+    "rule_name": "TypeScript request data used as a response header",
+    "hash": "3f6bf0c9a0c796d3a71a62bd9751565149177e9e9eb27b2c9ef08402d0e40113",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "df2ef29e-abe5-4e9b-9d51-e36eb08bec15",
+    "rule_name": "Express sendFile resolves an unchecked route parameter",
+    "hash": "40e05a834d57a84b06fdfb84d74bcef715ae5ef05de61180def1ed6791235615",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "e7bc8b2b-d80c-422a-88f4-b91a707c16f6",
+    "rule_name": "php-numeric-value",
+    "hash": "5db2d4ab6e2927188d691a2c9b27caca11434ab120e388ecf218b4fe85459e40",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-flask-session-request",
+    "rule_name": "Python 请求数据写入 Flask 会话",
+    "hash": "11ddfb7d3e21fe03415363bd0af6dbdc1a702319af5f3a2936c43c506ec944a8",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-flask-session-request-key",
+    "rule_name": "Python 请求数据用作 Flask 会话键",
+    "hash": "b5a76db986fb40cfd1add6cdbdef25eb656f30334bc8fa5b7127fdde5484a76d",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-ldap3-filter-concat",
+    "rule_name": "Python 请求数据进入 LDAP 查询过滤器",
+    "hash": "b92824cc54b4ff77ac085b1593632e0d3454a430cf1fbd946b2c3d0755169f5b",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-request-fstring-file-path",
+    "rule_name": "Python 请求数据被插入文件路径",
+    "hash": "d3b7dfe9b4be61c8f5d452e71aac5ff58a3e2a4867d633915ffdaead80d5f4c0",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-request-fstring-ldap",
+    "rule_name": "Python 请求数据插入 LDAP 查询过滤器",
+    "hash": "2c228cbd07c277e4b4267925011b384c1c2f02f49b5ea6a03484e8d64e566ca1",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-request-fstring-shell",
+    "rule_name": "Python 请求数据插入 shell 命令",
+    "hash": "6809a32c17e3a9a7129e5c43bb31c5c8393e226e7121dbeeeb5557e5d84552cc",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "source-python-request-fstring-xpath",
+    "rule_name": "Python 请求数据插入 XPath 表达式",
+    "hash": "cf0835236e0147bc6b7b234b3e2b95e630772e6b6ef8bfeb4c63c9d4f8580eee",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-c-free-pointer-offset",
+    "rule_name": "C 释放偏离分配起点的指针",
+    "hash": "4c870a92b99e84d8a7f5e36eb0af09aabbdf5b51c53abca0190e34f13e7a6138",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-c-rsa-no-padding",
+    "rule_name": "C OpenSSL RSA 未配置安全填充",
+    "hash": "238d6d7cc88dae64eca5980477a363c4862a492b892bf443542fa7560f4507e6",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-digester-untrusted-xml",
+    "rule_name": "Java Commons Digester 解析不可信 XML 时允许外部实体",
+    "hash": "7e5511c1d2401bf8d05325badea9df0b18f0617d6e6fa8b21c955e64a310ec0a",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-direct-password-digest",
+    "rule_name": "Java MessageDigest 直接对 HTTP 请求密码计算摘要",
+    "hash": "96e63120c9145858dfa13d4db921b9ae1b01bf09f7029fdd70e2745249e02571",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-jdbc-hardcoded-password",
+    "rule_name": "Java JDBC 认证使用硬编码密码",
+    "hash": "a4a9e41b1647258194460e619be41f4f92d88523acd32eb6548f10aa13e4f3b5",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-message-digest-properties",
+    "rule_name": "Java MessageDigest 使用配置中的弱摘要算法",
+    "hash": "7d31fe8b00f4512d80acad30d463e768c229bad418a6a49d23fcf9d1a01b72c7",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-request-sql-injection",
+    "rule_name": "Java 请求数据进入 SQL 语句",
+    "hash": "d78ee23810fc716bb88d9363a56b81c881bc022ba106d834a4c28c4fb646f74d",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-sensitive-cookie-secure-missing",
+    "rule_name": "Java 响应发送敏感 Cookie 时未设置 Secure",
+    "hash": "7d1d2f2b96d7b064dda9d45c4ecaeaa5419297a92f8bcab8338e1ae875e30409",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-java-session-request-attribute-name",
+    "rule_name": "Java 请求数据控制 HTTP 会话属性名",
+    "hash": "72874cf177179f5fec4aff8640b9058435f48a21f8cd793605fc6323db4007ab",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "ssa-ts-angular-bypass-security-trust-html",
+    "rule_name": "数据流：Angular 绕过 HTML 净化",
+    "hash": "75f38a66870c79222aeb69195187641b1da48c4cf2a01c712f6776969c500692",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "struct-python-eval-exec-compile",
+    "rule_name": "Python 请求数据进入 eval、exec 或 compile",
+    "hash": "51a222e6c1f4921af959c075485b5e18f54ce0013917f44cd32a4695883dd6f1",
+    "version": "20261207.0001"
+  },
+  {
+    "rule_id": "struct-python-xpath-query",
+    "rule_name": "Python 请求数据进入 XPath 表达式",
+    "hash": "8f467cfd040b50cb1de496d311ce1c9067cd462cd5afc23b041b4fe142b173df",
     "version": "20261207.0001"
   }
 ]

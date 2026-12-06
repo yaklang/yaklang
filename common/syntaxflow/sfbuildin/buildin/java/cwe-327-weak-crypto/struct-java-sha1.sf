@@ -44,7 +44,7 @@ class HashSafe {
 NEG
 )
 
-MessageDigest.getInstance?(, *?{opcode: const && have: /^SHA-?1$/},) as $call
+MessageDigest.getInstance?(, *?{opcode: const && have: /(?i)^SHA(?:-?1)?$/},) as $call
 alert $call for {
 	level: "middle",
 	title: "Weak SHA-1 Digest",

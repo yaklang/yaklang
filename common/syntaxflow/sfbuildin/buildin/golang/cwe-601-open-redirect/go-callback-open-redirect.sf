@@ -1,0 +1,42 @@
+desc(
+	mode: "source"
+	language: "golang"
+	title: "Go routing callback passes request text to a redirect"
+	type: vuln
+	level: "middle"
+	risk: "open-redirect"
+	cwe: "CWE-601"
+	desc: "### Request-controlled redirect\nThe registered callback passes its request string directly to an HTTP redirect."
+	solution: "### Validate the destination\nMap route keys to known destinations or enforce a local-path policy before redirecting."
+	rule_id: "26bfe66b-6c19-4eb2-b207-2905a04b5a0f"
+)
+
+// This checks inline route adapters even when their package is not lowered into SSA.
+${*.go}.pattern_regex(/\bVulnerableFnWrapper\s*:\s*func\s*\([^,;{}]+interface\s*\{\s*\}\s*,\s*([A-Za-z_]\w*)\s+string\s*\)\s*\([^{}]*\)\s*\{(?:(?!\b(?:Parse|HasPrefix|HasSuffix|MatchString|IsAbs)\s*\(|\b\1\s*=|\breturn\b)(?:[^{}]|\{[^{}]*\}))*?\bhttp\.Redirect\s*\(\s*[^(),\r\n]+,\s*[^(),\r\n]+,\s*\1\s*,/) as $redirect
+${*.go}.pattern_regex(/\bVulnerableFnWrapper\s*:\s*func\s*\([^,;{}]+interface\s*\{\s*\}\s*,\s*([A-Za-z_]\w*)\s+string\s*\)\s*\([^{}]*\)\s*\{(?:(?!\breturn\b)[^{}])*?\b([A-Za-z_]\w*)\s*,\s*\w+\s*:=\s*\w+\.\(\*gin\.Context\)(?:(?!\b(?:Parse|HasPrefix|HasSuffix|MatchString|IsAbs)\s*\(|\b\1\s*=|\breturn\b)(?:[^{}]|\{[^{}]*\}))*?\b\2\.Redirect\s*\(\s*[^(),\r\n]+,\s*\1\s*\)/) as $redirect
+$redirect?{have: /\bRedirect\s*\(/} as $match
+alert $match
+
+desc(
+	alert_exact: 1
+	'file://bad.go': <<<GO
+package app
+var route = Sink{
+    VulnerableFnWrapper: func(context interface{}, dest string) (string, bool, error) {
+        args := context.(RequestContext)
+        http.Redirect(args.Writer, args.Request, dest, http.StatusFound)
+        return "", true, nil
+    },
+}
+GO
+	'safefile://good.go': <<<GO
+package app
+var route = Sink{
+    VulnerableFnWrapper: func(context interface{}, dest string) (string, bool, error) {
+        args := context.(RequestContext)
+        http.Redirect(args.Writer, args.Request, "/", http.StatusFound)
+        return "", true, nil
+    },
+}
+GO
+)

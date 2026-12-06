@@ -42,11 +42,7 @@ REFERENCE
 )
 
 <include("csharp-user-input")> as $input
-
-BinaryFormatter.Deserialize as $sink
-*.Deserialize as $sink
-LosFormatter as $sink
-SoapFormatter as $sink
+<include("csharp-deserialization-sink")> as $sink
 
 $sink(* #{until: `* & $input`}->) as $high
 
@@ -62,25 +58,38 @@ alert $high for {
 
 desc(
 	lang: csharp
-	alert_min: 1
-	alert_high: 1
+	alert_exact: 4
+	alert_high: 4
 	'file://unsafe_deser.cs': <<<UNSAFE
+using System.Runtime.Serialization;
 using System.Runtime.Serialization.Formatters.Binary;
+using System.Runtime.Serialization.Formatters.Soap;
 using System.Web;
 
 public class Controller {
-    public void Handle(HttpRequest Request) {
-        BinaryFormatter bf = new BinaryFormatter();
-        bf.Deserialize(Request.InputStream);
+    public void Handle(HttpRequest Request, BinaryFormatter binary, NetDataContractSerializer netData) {
+        var userInput = Request.InputStream;
+        binary.Deserialize(userInput);
+        new SoapFormatter().Deserialize(userInput);
+        netData.ReadObject(userInput);
+        netData.Deserialize(userInput);
     }
 }
 UNSAFE
 	'safefile://safe_deser.cs': <<<SAFE
-using System.IO;
+using System.Text.Json;
+using System.Web;
+using System.Xml.Serialization;
+
+public class CatalogEntry {}
 
 public class Controller {
-    public void Handle() {
-        string s = File.ReadAllText("data.json");
+    public void Handle(HttpRequest Request) {
+        var userInput = Request.InputStream;
+        var type = typeof(CatalogEntry[]);
+        System.Text.Json.JsonSerializer.Deserialize<CatalogEntry[]>(userInput);
+        JsonSerializer.Deserialize(userInput, type);
+        new XmlSerializer(type).Deserialize(userInput);
     }
 }
 SAFE

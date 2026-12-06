@@ -20,13 +20,31 @@ DESC
 SOLUTION
 	alert_min: 1
 )
-request.* as $src
-redirect(* as $arg)
-$arg?{!have: /phi\(/}?{!have: /url_for/}?{!(<self><getUsers()>?{opcode: undefined && <name>?{have: /(?i)startswith/}})}?{<self> #{include: `* & $src`}->} as $hit
+
+<include('python-user-input')> as $source;
+redirect(* as $arg,) as $call;
+flask.redirect(* as $arg,) as $call;
+werkzeug.utils.redirect(* as $arg,) as $call;
+django.shortcuts.redirect(* as $arg,) as $call;
+django.http./^(HttpResponseRedirect|HttpResponsePermanentRedirect)$/(* as $arg,) as $call;
+/^(HttpResponseRedirect|HttpResponsePermanentRedirect|RedirectResponse)$/(* as $arg,) as $call;
+starlette.responses.RedirectResponse(* as $arg,) as $call;
+fastapi.responses.RedirectResponse(* as $arg,) as $call;
+url_for() as $local;
+flask.url_for() as $local;
+$source + $local as $stop;
+// Recognize an allowlist that rejects both an unapproved authority and scheme.
+.urlparse()?{<getCallee><name>?{have: /(^|\.)urllib\.parse\.urlparse$/}} as $parsed;
+$parsed<sourceCode(context=6)>?{have: /\bif[ \t]+\w+\.netloc[ \t]+not[ \t]+in[ \t]+\[["'][a-zA-Z0-9.-]+["'](?:[ \t]*,[ \t]*["'][a-zA-Z0-9.-]+["'])*\][ \t]+or[ \t]+\w+\.scheme[ \t]*!=[ \t]*["']https["'][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $allowlisted;
+$arg?{<getUsers> & $allowlisted} as $validated;
+$arg - $validated as $candidate;
+$candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
+$call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+
 alert $hit for {
 	level: "middle",
-	title: "数据流：Python redirect 使用请求数据",
-	title_zh: "数据流：Python redirect 使用请求数据",
+	title: "Python request data used as redirect target",
+	title_zh: "Python 请求数据用作重定向目标",
 	risk: "open-redirect",
 }
 
@@ -63,9 +81,9 @@ app = Flask(__name__)
 @app.route("/next")
 def next_url():
     target = request.args.get("next", "/")  # wb:source id=src
-    if not target.startswith("/") or target.startswith("//"):
-        target = "/"
-    return redirect(target)  # wb:sink id=sink
+    if target == "account":
+        return redirect("/account/")
+    return redirect("/")  # wb:sink id=sink
 
 @app.route("/health")
 def wb_health():
@@ -92,5 +110,43 @@ def wb_health():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
+NEG
+)
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://cookie_redirect.py": <<<CASE
+import flask
+
+def redirect_user():
+    return flask.redirect(flask.request.cookies.get("next", "/"))
+CASE
+	"safefile://fixed_redirect.py": <<<CASE
+import flask
+
+def redirect_user():
+    flask.request.cookies.get("next", "/")
+    return flask.redirect("/home")
+CASE
+)
+
+
+desc(
+	lang: python
+	alert_min: 1
+	"file://django_redirect.py": <<<POS
+from django.shortcuts import redirect
+
+def go(request):
+    target = request.GET.get("next")
+    return redirect(target)
+POS
+	"safefile://django_redirect.py": <<<NEG
+from django.shortcuts import redirect
+
+def go(request):
+    request.GET.get("next")
+    return redirect("/account/")
 NEG
 )
