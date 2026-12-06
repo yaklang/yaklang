@@ -368,8 +368,8 @@
   {
     "rule_id": "e4420d8f-b1f9-4c46-8de7-f4998091d973",
     "rule_name": "数据流：检测Golang文件上传漏洞",
-    "hash": "e50cbd16c8e00856fe97515639b8b4ebc7903f04c4b6d66260036aca62fbeb2a",
-    "version": "20261203.0001"
+    "hash": "7eb4f62168f95208cd87daeaf94e437a2cbbc10036cee0275242fbfbb61428eb",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "f34ff7d8-9bbd-4b35-8de2-4178289ce41f",
@@ -5696,8 +5696,8 @@
   {
     "rule_id": "1862c448-545c-4394-9d8f-8314dbbf3b0f",
     "rule_name": "数据流：Go zip-slip：压缩包文件名作为解压路径",
-    "hash": "89cc9c3eccfaf50c9d67efacde4e7a003d43e2426868046c1c74a89a459ec19f",
-    "version": "20261109.0002"
+    "hash": "095b08d3842a5c9341b1f488a55995a1d267f2d12cf18da3778d4856683ddfdf",
+    "version": "20261206.0001"
   },
   {
     "rule_id": "1943387c-171d-413b-ba24-434bdebf0327",
