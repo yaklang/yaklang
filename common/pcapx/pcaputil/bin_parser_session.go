@@ -345,6 +345,20 @@ func (f *binFlow) detectDirection(dir int, wire []byte) {
 		f.msgpackRPC = &binMsgpackRPC{clientDir: dir, pending: make(map[uint32]string), maxPending: f.a.budget.MaxCollectionElements}
 		return
 	}
+	if p := probeFastCGI(wire, min(f.a.budget.MaxFrameBytes, f.a.config.MaxMessageBytes), f.port(9000)); p.Verdict == ProbeAccept {
+		f.protocol = "fastcgi"
+		f.fastcgi = &binFastCGI{clientDir: dir, requests: make(map[uint16]*fcgiRequestState), maxPending: f.a.budget.MaxCollectionElements}
+		return
+	} else if p.Verdict == ProbeNeedMore {
+		return
+	}
+	if p := probeSOCKS4(wire, min(f.a.budget.MaxFrameBytes, f.a.config.MaxMessageBytes), f.port(1080) || f.port(1081) || f.port(9050) || f.port(9150)); p.Verdict == ProbeAccept {
+		f.protocol = "socks4"
+		f.socks4 = &binSOCKS4{client: dir, phase: socks4Request}
+		return
+	} else if p.Verdict == ProbeNeedMore {
+		return
+	}
 	// ISO 8583 is a weak length-prefixed candidate: a TLS record or HTTP/2
 	// frame can open with bytes that look like a declared message length. Only
 	// claim the flow after every strong signature above has declined, and only
@@ -1266,6 +1280,34 @@ func (f *binFlow) consumeSession(dir int, e *ProtocolEvent, result map[string]an
 			e.Profile, e.Completeness = "scgi-netstring-bounded", "message"
 			e.Admission = "wire-and-port-hint"
 		}
+	case "fastcgi":
+		var summary string
+		e.Session, summary, err = f.fastcgi.consume(dir, e.Raw, f.a.budget.MaxCollectionElements)
+		if err == nil {
+			e.semanticFields = cloneSession(e.Session)
+			e.semanticSession = cloneSession(e.Session)
+			e.nativeSessionMessage = true
+			e.Profile, e.Completeness = "fastcgi-v1-bounded", "message"
+			e.Admission = "wire-signature"
+			e.Summary = summary
+		}
+	case "socks4":
+		var summary string
+		e.Session, summary, err = f.socks4.consume(dir, e.Raw)
+		if err == nil {
+			e.semanticFields = cloneSession(e.Session)
+			e.semanticSession = cloneSession(e.Session)
+			e.nativeSessionMessage = true
+			e.Profile, e.Completeness = "socks4-negotiated", "message"
+			e.Admission = "wire-signature"
+			e.Summary = summary
+			if f.socks4.connectAccepted {
+				// After a successful CONNECT reply, subsequent bytes carry the
+				// tunneled application protocol and return to normal detection.
+				f.socks4 = nil
+				f.protocol = ""
+			}
+		}
 	case "msgpack-rpc":
 		e.Session, err = f.msgpackRPC.consume(dir, e.Raw, f.a.budget.MaxCollectionElements)
 		if err == nil {
@@ -1659,13 +1701,13 @@ func (f *binFlow) closeSession() {
 	f.stratum = nil
 	f.gearman = nil
 	f.beanstalk = nil
-	f.scgi, f.msgpackRPC = nil, nil
+	f.scgi, f.fastcgi, f.msgpackRPC = nil, nil, nil
 	f.textInternet = nil
 	f.dnp3, f.c37118, f.goose, f.syslog = nil, nil, nil, nil
 	f.h2, f.mysql, f.pg, f.ws, f.ldap, f.redis, f.mqtt, f.mongo, f.kafka, f.tds, f.amqp, f.smb2, f.dcerpc, f.ssh, f.nfs, f.snmp, f.rdp, f.dot, f.doh, f.sip, f.rtp, f.quic, f.smtp, f.imap, f.pop3, f.ftp, f.tns, f.radius, f.dhcp, f.ntp, f.coap, f.modbus = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	f.nats = nil
 	f.stomp = nil
-	f.zookeeper, f.clickhouse, f.socks5 = nil, nil, nil
+	f.zookeeper, f.clickhouse, f.socks5, f.socks4 = nil, nil, nil, nil
 	f.a.buffered.Add(-f.sessionBytes)
 	f.sessionBytes = 0
 }

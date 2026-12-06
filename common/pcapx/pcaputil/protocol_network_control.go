@@ -46,6 +46,9 @@ func (a *binParser) decodeControlDatagram(e *ProtocolEvent, w []byte, src, dst u
 	if a.decodeNetFlowV9Datagram(e, w, src, dst, explicit) {
 		return true
 	}
+	if a.decodeSFlowDatagram(e, w, src, dst, explicit) {
+		return true
+	}
 	if a.decodeRIPngDatagram(e, w, src, dst, explicit) {
 		return true
 	}

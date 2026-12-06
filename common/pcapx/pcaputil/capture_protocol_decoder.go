@@ -65,6 +65,10 @@ func (d protocolPacketDecoder) Decode(data []byte, builder gopacket.PacketBuilde
 	if _, ipv4 := d.network.(*layers.IPv4); ipv4 && (decoder == layers.LayerTypeOSPF || decoder == layers.IPProtocolOSPF) {
 		decoder = gopacket.LayerTypePayload
 	}
+	if decoder == layers.LayerTypeVRRP || decoder == layers.IPProtocol(112) {
+		// Native admission owns bounded VRRPv2 (IPv4) and VRRPv3 (IPv4/IPv6).
+		decoder = gopacket.LayerTypePayload
+	}
 	if decoder == layers.LayerTypeGRE {
 		decoder = captureGREDecoder{}
 	}
@@ -185,12 +189,12 @@ func (b *protocolPacketBuilder) NextDecoder(next gopacket.Decoder) error {
 	}
 	// These complete Ethernet PDUs have bounded native codecs. Do not invoke
 	// gopacket's unknown-EtherType decoder before their ingress can run.
-	if kind, ok := next.(layers.EthernetType); ok && (kind == 0x88ba || kind == 0x88a4) {
+	if kind, ok := next.(layers.EthernetType); ok && (kind == 0x88ba || kind == 0x88a4 || kind == 0x888e) {
 		next = gopacket.LayerTypePayload
 	}
-	// The bounded native LLDP codec validates its own complete TLV layout.
+	// The bounded native LLDP/EAPOL codecs validate their own complete layouts.
 	// Observer packets retain the original gopacket view.
-	if layer, ok := next.(gopacket.LayerType); ok && layer == layers.LayerTypeLinkLayerDiscovery {
+	if layer, ok := next.(gopacket.LayerType); ok && (layer == layers.LayerTypeLinkLayerDiscovery || layer == layers.LayerTypeEAPOL) {
 		next = gopacket.LayerTypePayload
 	}
 	if b.udp != nil {
