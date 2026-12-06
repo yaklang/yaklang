@@ -18,24 +18,59 @@ REFERENCE
 	rule_id: "f1a2b3c4-d5e6-7890-abcd-ef1111111111"
 )
 
-request.args.get as $output
-request.form.get as $output
-request.get_json as $output
-request.values.get as $output
-request.cookies.get as $output
-request.headers.get as $output
-request.POST.get as $output
-request.GET.get as $output
-*.args.get as $output
-*.form.get as $output
-*.get_json as $output
-*.values.get as $output
-*.cookies.get as $output
-*.headers.get as $output
-*.POST.get as $output
-*.GET.get as $output
-input as $output
-sys.argv as $output
+// Match collection access on the Flask or Django request, including indexing.
+request./^(args|form|values|cookies|headers|GET|POST|FILES|files|query_params|path_params|query_string|data|json|body|stream)$/ as $collection;
+flask.request./^(args|form|values|cookies|headers|files|query_string|data|json|stream)$/ as $collection;
+$collection as $output;
+$collection<getMembers>?{opcode: paramMember} as $output;
+// Find getter calls by member name before qualifying the receiver. Resolving
+// a single request.args.get object can miss imports in other modules.
+.get() as $getters;
+.getlist() as $getters;
+.get_all() as $getters;
+.keys() as $getters;
+.items() as $getters;
+.values() as $getters;
+.get_json() as $getters;
+.get_data() as $getters;
+.body() as $getters;
+.json() as $getters;
+.form() as $getters;
+.decode() as $getters;
+$getters?{<getCallee><name>?{have: /(^|\.)request\.((args|form|values|cookies|headers|GET|POST|FILES|files|query_params|path_params)\.(get|getlist|get_all|keys|items|values)|get_json|get_data|body|json|form|query_string\.decode)$/}} as $output;
+
+input() as $output;
+sys.argv as $output;
+
+request.path as $output;
+flask.request.path as $output;
+
+request as $request;
+flask.request as $request;
+.request_wrapper?(* & $request,) as $wrapped;
+$wrapped./^(get_form_parameter|get_query_parameter|get_header_parameter|get_cookie_parameter|get_the_parameter|get_the_value)$/() as $output;
+// A resolved instance method carries the request wrapper at argument zero.
+./^(get_form_parameter|get_query_parameter|get_header_parameter|get_cookie_parameter|get_the_parameter|get_the_value)$/?(* & $wrapped,) as $output;
+
+// A local ConfigParser round-trip preserves external data at the same section
+// and option. Require one write on the object so overrides and defaults remain
+// distinct from the stored value.
+configparser.ConfigParser() as $settings;
+$settings.set() as $writes;
+$writes<getActualParams><slice(index=3)> as $stored;
+$stored?{!opcode: const}?{<self> #{depth_max: 6, until: `* & $output`}-> & $output} as $untrustedSetting;
+$writes?{<getActualParams><slice(index=3)> & $untrustedSetting} as $taintedWrite;
+$settings.get()?{<getCallee><getObject><getUsers> & $taintedWrite} as $reads;
+$reads?{<getCallee><getObject><getUsers>?{* & $writes}<len>?{== 1}} as $readsWithOneWrite;
+$readsWithOneWrite?{<getCallee><getObject><getUsers>?{* & $reads}<len>?{== 1}} as $singleRead;
+$singleRead<sourceCode(context=4)><regexp(<<<CONFIG_ROUND_TRIP
+(?mx)
+\A(?:[^\r\n]*\r?\n){0,4}
+(?<indent>[ \t]*)(?<config>\w+)\.set\([ \t]*(?<section>["'][^"'\r\n]+["'])[ \t]*,[ \t]*(?<option>["'][^"'\r\n]+["'])[ \t]*,[^\r\n]+\r?\n
+(?:[ \t]*\r?\n)*\k<indent>(?:return[ \t]+|\w+[ \t]*=[ \t]*)?\k<config>\.get\([ \t]*\k<section>[ \t]*,[ \t]*\k<option>[ \t]*\)[ \t]*(?:\#[^\r\n]*)?\r?\n
+(?:[^\r\n]*\r?\n){0,4}\z
+CONFIG_ROUND_TRIP
+)><getPredecessors(depth=2)> & $singleRead as $output;
 
 alert $output for {
 	title: "User input source",
@@ -43,7 +78,6 @@ alert $output for {
 	level: "info",
 	type: "audit",
 	risk: "input-validation",
-	message: "可能存在用户可控的输入来源。",
 	name: "output",
 }
 
@@ -57,6 +91,7 @@ def h():
     request.form.get("b")
     request.get_json()
     request.values.get("c")
+    request.files["document"].read()
 x = input("?")
 UNSAFE
 	'safefile://safe_user_input.py': <<<SAFE
