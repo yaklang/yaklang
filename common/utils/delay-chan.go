@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	cryptorand "crypto/rand"
 	"encoding/binary"
 	"math"
@@ -61,7 +62,26 @@ func NewDelayWaiter(min int32, max int32) (*DelayWaiter, error) {
 }
 
 func (d *DelayWaiter) Wait() {
+	time.Sleep(d.takeDelay())
+}
+
+// WaitWithContext waits for the next delay or for ctx to be cancelled.
+func (d *DelayWaiter) WaitWithContext(ctx context.Context) {
+	delay := d.takeDelay()
+	if delay <= 0 {
+		return
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+func (d *DelayWaiter) takeDelay() time.Duration {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	delay := d.nextDelay
 	// 先计算下一次延迟再释放锁；sleep 在锁外进行（修复并发读写 nextDelay 的数据竞态）
 	if abs(d.max, d.min) > 0 {
@@ -69,8 +89,7 @@ func (d *DelayWaiter) Wait() {
 	} else {
 		d.nextDelay = time.Duration(int(d.min) * int(time.Second))
 	}
-	d.mu.Unlock()
-	time.Sleep(delay)
+	return delay
 }
 
 func (d *DelayWaiter) WaitWithProbabilityPercent(raw float64) {

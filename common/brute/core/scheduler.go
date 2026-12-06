@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"fmt"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -442,7 +441,7 @@ func (s *Scheduler) Run(ctx context.Context, source CombinationSource) (*Stats, 
 // 只记录结构化类别与固定描述。
 func (s *Scheduler) probeWithRecover(ctx context.Context, comb Combination) (res Result) {
 	defer func() {
-		if r := recover(); r != nil {
+		if recover() != nil {
 			res = Result{
 				Outcome:        OutcomeUnknown,
 				Transport:      TransportUnknown,
@@ -450,8 +449,8 @@ func (s *Scheduler) probeWithRecover(ctx context.Context, comb Combination) (res
 				ErrDetail:      "probe panicked; details suppressed (see logs)",
 				UserEliminated: false,
 			}
-			log.Errorf("brute probe panic (protocol=%s target=%s cred#%d): %s", s.Protocol, comb.Target, comb.Index,
-				RedactText(fmt.Sprintf("%v", r), comb.Password))
+			log.Errorf("brute probe panic (protocol=%s target=%s cred#%d)\nstack:\n%s", s.Protocol,
+				RedactText(comb.Target, comb.Password), comb.Index, debug.Stack())
 		}
 	}()
 
@@ -460,7 +459,7 @@ func (s *Scheduler) probeWithRecover(ctx context.Context, comb Combination) (res
 		return Result{
 			Outcome:   OutcomeProtocolMismatch,
 			Err:       ErrProtocolParse,
-			ErrDetail: "invalid target: " + redactSecret(err.Error()),
+			ErrDetail: "invalid target: " + RedactText(err.Error(), comb.Password),
 		}
 	}
 
@@ -473,14 +472,14 @@ func (s *Scheduler) probeWithRecover(ctx context.Context, comb Combination) (res
 		TLSPolicy: s.TLSPolicy,
 	})
 	// 兜底脱敏：即使探针犯错也不让明文密码外泄。
-	res.ErrDetail = redactSecret(res.ErrDetail)
+	res.ErrDetail = RedactText(res.ErrDetail, comb.Password)
 	return res
 }
 
 func (s *Scheduler) safeSink(res *Result) {
 	defer func() {
-		if r := recover(); r != nil {
-			log.Errorf("brute result sink panic (protocol=%s): %v\nstack:\n%v", s.Protocol, r, debug.Stack())
+		if recover() != nil {
+			log.Errorf("brute result sink panic (protocol=%s)\nstack:\n%s", s.Protocol, debug.Stack())
 		}
 	}()
 	s.Sink(*res)

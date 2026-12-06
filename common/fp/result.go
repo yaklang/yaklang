@@ -20,6 +20,8 @@ import (
 )
 
 type FingerprintInfo struct {
+	confirmedPlainHTTP bool
+
 	protocolFields    map[string]any
 	IP                string                   `json:"ip"`
 	Port              int                      `json:"port"`
@@ -295,49 +297,43 @@ func MatcherResultsToAnalysis(res []*MatchResult) *MatcherResultAnalysis {
 	}
 
 	for _, r := range res {
+		if r == nil {
+			continue
+		}
 		result.TotalScannedPort++
+		if r.State == OPEN && r.Fingerprint == nil {
+			continue
+		}
 
 		var portTag string
-		if r.Fingerprint != nil {
-			if len(r.Fingerprint.HttpFlows) > 0 || strings.HasPrefix(r.GetBanner(), "HTTP/") {
-				var schema = "http"
-				if len(r.Fingerprint.HttpFlows) > 0 && r.Fingerprint.HttpFlows[0].IsHTTPS {
-					schema = "https"
-				}
-				portTag = fmt.Sprintf("%s://%s", schema, utils.HostPort(r.Fingerprint.IP, r.Fingerprint.Port))
-			} else {
-				schema := r.Fingerprint.ServiceName
-				if schema == "" {
-					schema = string(r.Fingerprint.Proto)
-				}
-				portTag = fmt.Sprintf("%s://%s", schema, utils.HostPort(r.Fingerprint.IP, r.Fingerprint.Port))
+		if f := r.Fingerprint; f != nil {
+			scheme := f.ServiceName
+			if scheme == "" {
+				scheme = string(f.Proto)
 			}
+			for _, flow := range f.HttpFlows {
+				if flow == nil {
+					continue
+				}
+				scheme = "http"
+				if flow.IsHTTPS {
+					scheme = "https"
+				}
+				break
+			}
+			portTag = scheme + "://" + utils.HostPort(f.IP, f.Port)
 		} else {
-			portTag = fmt.Sprintf("%s/%v", utils.HostPort(r.Target, r.Port), r.Reason)
+			portTag = utils.HostPort(r.Target, r.Port) + "/" + r.Reason
 		}
 
 		if r.State != OPEN {
-			_, ok := result.TargetClosedPortCountMap[r.Target]
-			if !ok {
-				result.TargetClosedPortCountMap[r.Target] = 1
-			} else {
-				result.TargetClosedPortCountMap[r.Target]++
-			}
+			result.TargetClosedPortCountMap[r.Target]++
 			result.ClosedPort = append(result.ClosedPort, portTag)
 			continue
 		}
 
-		if r.Fingerprint == nil {
-			continue
-		}
-
 		result.TotalOpenPort++
-		_, ok := result.TargetOpenPortCountMap[r.Target]
-		if !ok {
-			result.TargetOpenPortCountMap[r.Target] = 1
-		} else {
-			result.TargetOpenPortCountMap[r.Target]++
-		}
+		result.TargetOpenPortCountMap[r.Target]++
 
 		result.OpenPortCPEMap[portTag] = r.GetCPEs()
 		result.OpenPortServiceMap[portTag] = strings.ReplaceAll(r.GetServiceName(), "[*]", "")

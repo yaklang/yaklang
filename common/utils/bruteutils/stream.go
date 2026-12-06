@@ -31,7 +31,6 @@ func (b *BruteUtil) StreamBruteContext(
 	if b.callback == nil {
 		return errNilCallback
 	}
-	b.SetResultCallback(resultCallback)
 	log.Infof("brute task with target[%v] user[%v] password[%v]", len(target), len(users), len(pass))
 
 	// 兼容旧 delayer 语义（每次尝试后随机等待 [min,max] 秒）：
@@ -85,15 +84,8 @@ func (b *BruteUtil) StreamBruteContext(
 			legacy.Username = ""
 		}
 		legacy.ExtraInfo = res.Extra
-		if b.resultCallback != nil {
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						log.Errorf("resultCallback panic: %v", r)
-					}
-				}()
-				b.resultCallback(legacy)
-			}()
+		if resultCallback != nil {
+			resultCallback(legacy)
 		}
 	}
 
@@ -177,6 +169,7 @@ func coreResultFromLegacy(ctx context.Context, item *BruteItem, legacy *BruteIte
 	}
 	if legacy.ProbeResult != nil {
 		result = *legacy.ProbeResult
+		result.ErrDetail = RedactText(result.ErrDetail, item.Password)
 		result.Protocol, result.TargetID = item.Type, item.Target
 		result.CredID = core.Credential{Username: legacy.Username, Password: legacy.Password}.ID()
 		result.Extra, result.Attempts = legacy.ExtraInfo, unauthAttemptMark(legacy)

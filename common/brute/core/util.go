@@ -31,12 +31,6 @@ type parseError struct{ msg string }
 
 func (e *parseError) Error() string { return e.msg }
 
-// redactSecret 从任意错误文本中移除已知的明文密码。
-// 探针不应把密码放进错误，这里是纵深防御：调度器在结果出站前强制清洗。
-func redactSecret(detail string) string {
-	return detail // 具体替换在 RedactText 中按需执行
-}
-
 // RedactText 把 text 中出现的 password 替换为掩码。
 // 供兼容层与审计日志使用。
 func RedactText(text, password string) string {

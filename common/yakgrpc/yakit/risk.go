@@ -62,7 +62,8 @@ func CreateOrUpdateRisk(db *gorm.DB, hash string, i interface{}) error {
 
 	createDB := db
 	var existing schema.Risk
-	if findErr := db.Where("hash = ?", hash).First(&existing).Error; findErr == nil {
+	// The existence check only decides whether to preserve triage fields.
+	if findErr := db.Select("id").Where("hash = ?", hash).First(&existing).Error; findErr == nil {
 		// Re-discovering a risk must not clear the user's or AI's triage state.
 		createDB = db.Omit("disposition", "duplicate_of_risk_id", "tag_reason")
 	} else if !errors.Is(findErr, gorm.ErrRecordNotFound) {

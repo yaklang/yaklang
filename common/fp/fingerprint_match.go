@@ -4,8 +4,8 @@ import (
 	"context"
 	"net"
 	"sync"
+	"time"
 
-	"github.com/jinzhu/copier"
 	"github.com/pkg/errors"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/netx"
@@ -13,6 +13,8 @@ import (
 )
 
 const webPorts = "1,70,79,80-85,88,113,139,143,280,443,497,505,514,515,540,554,591,620,631,783,888,898,900,901,1026,1080,1042,1214,1220,1234,1314,1344,1503,1610,1611,1830,1900,2001,2002,2030,2064,2160,2306,2396,2525,2715,2869,3000,3002,3052,3128,3280,3372,3531,3689,3872,4000,4444,4567,4660,4711,5000,5427,5060,5222,5269,5280,5432,5800-5803,5900,5985,6103,6346,6544,6600,6699,6969,7002,7007,7070,7100,7402,7776,8000-8010,8080-8085,8088,8118,8181,8530,8880-8888,9000,9001,9030,9050,9080,9090,9999,10000,10001,10005,11371,13013,13666,13722,14534,15000,17988,18264,31337,40193,50000,55555"
+
+var webPortsFilter = utils2.NewPortsFilter(webPorts)
 
 func (f *Matcher) log(fmtlog string, items ...any) {
 	if !f.Config.DebugLog {
@@ -75,10 +77,9 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		return nil, utils2.Errorf("[IGNORE] %v is filtered by servicescan.excludeHosts/Ports", addr)
 	}
 
-	// 是否需要适配 ConfigOption
-	config := NewConfig()
-	if len(options) > 0 {
-		err := copier.Copy(config, f.Config)
+	config := f.Config
+	if len(options) > 0 || proto == "udp" {
+		config, err = f.Config.copyForMatch()
 		if err != nil {
 			return nil, errors.Errorf("copy config failed: %s", err)
 		}
@@ -86,34 +87,29 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		for _, p := range options {
 			p(config)
 		}
-	} else {
-		config = f.Config
 	}
 
 	if proto == "udp" {
-		// Encoded UDP ports used to overwrite the matcher's shared transport
-		// list. A later TCP target on the same matcher then dialed UDP.
-		if config == f.Config {
-			copied := NewConfig()
-			if err := copier.Copy(copied, f.Config); err != nil {
-				return nil, errors.Errorf("copy config failed: %s", err)
-			}
-			config = copied
-		}
 		config.TransportProtos = []TransportProto{UDP}
 	}
 
 	cacheProto := fingerprintCacheProto(proto, config)
 	cacheKey := fingerprintCacheAddr(host, port, cacheProto)
+	legacyCacheKey := addr
+	if config.PreferVerifiedHTTP {
+		// Inventory results can omit TLS certificates, so they need their own cache entries.
+		cacheKey = "verified-http/" + cacheKey
+		legacyCacheKey = ""
+	}
 	if config.EnableCache {
-		if result := cachedMatchResult(GetMatchResultCache, cacheKey, addr, cacheProto); result != nil {
+		if result := cachedMatchResult(GetMatchResultCache, cacheKey, legacyCacheKey, cacheProto); result != nil {
 			f.reportFinished(result)
 			return result, nil
 		}
 	}
 
 	if config.EnableDatabaseCache {
-		if result := cachedMatchResult(GetMatchResultDatabaseCache, cacheKey, addr, cacheProto); result != nil {
+		if result := cachedMatchResult(GetMatchResultDatabaseCache, cacheKey, legacyCacheKey, cacheProto); result != nil {
 			f.reportFinished(result)
 			return result, nil
 		}
@@ -136,7 +132,7 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 	f.log("try to parse ip from host: %v", host)
 	if ip == nil {
 		f.log("found host:%s is a domain, resolve it to ip", host)
-		ipStr := netx.LookupFirst(host, netx.WithTimeout(config.ProbeTimeout))
+		ipStr := netx.LookupFirstWithContext(ctx, host, netx.WithTimeout(config.ProbeTimeout))
 		if ipStr == "" {
 			f.log("resolve %v failed: no available ip", host)
 			dataErr := errors.Errorf("resolve %s failed: %s", host, "no available ip")
@@ -218,7 +214,7 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		serviceName := result.GetServiceName()
 		f.log("service name detected: %v", serviceName)
 
-		if f.Config.DisableWebFingerprint || result.GetProto() == UDP || config.CanOnlyScanUDP() {
+		if ctx.Err() != nil || f.Config.DisableWebFingerprint || result.GetProto() == UDP || config.CanOnlyScanUDP() {
 			return result, nil
 		}
 
@@ -248,8 +244,7 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		matchResult, err = webFirst()
 	} else {
 		// 使用预定义的端口范围来决定扫描策略
-		webPortsFilter := utils2.ParseStringToPorts(webPorts)
-		if utils2.IntArrayContains(webPortsFilter, port) {
+		if webPortsFilter.Contains(port) {
 			f.log("web-detect first for: %v", utils2.HostPort(host, port))
 			matchResult, err = webFirst()
 		} else {
@@ -264,16 +259,20 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		return nil, err
 	}
 
-	// if port open, check tls...
-	if matchResult.State == OPEN && matchResult.Fingerprint != nil && matchResult.GetProto() != UDP && (len(matchResult.Fingerprint.TLSInspectResults) == 0 && !matchResult.Fingerprint.CheckedTLS) {
+	fingerprint := matchResult.Fingerprint
+	verifiedHTTP := config.PreferVerifiedHTTP && fingerprint != nil && fingerprint.confirmedPlainHTTP && len(fingerprint.HttpFlows) > 0
+	if ctx.Err() == nil && matchResult.State == OPEN && fingerprint != nil && matchResult.GetProto() != UDP && !verifiedHTTP &&
+		len(fingerprint.TLSInspectResults) == 0 && !fingerprint.CheckedTLS {
 		f.log("start TLS inspection for %v", utils2.HostPort(host, port))
-		matchResult.Fingerprint.TLSInspectResults, _ = netx.TLSInspectTimeout(utils2.HostPort(host, port), 5)
+		tlsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		matchResult.Fingerprint.TLSInspectResults, _ = netx.TLSInspectContext(tlsCtx, utils2.HostPort(host, port))
+		cancel()
 		f.log("TLS inspection completed")
 	}
 
 	f.log("tidying match result")
 	matchResult.Tidy()
-	if matchResult.State == OPEN {
+	if matchResult.State == OPEN && ctx.Err() == nil {
 		if config.EnableCache {
 			f.log("saving result to memory cache")
 			SetMatchResultCache(cacheKey, matchResult)

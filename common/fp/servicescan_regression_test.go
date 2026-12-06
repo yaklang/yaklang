@@ -2,6 +2,8 @@ package fp
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/fnv"
 	"runtime"
 	"testing"
 
@@ -9,6 +11,23 @@ import (
 	"github.com/jinzhu/copier"
 	"github.com/stretchr/testify/require"
 )
+
+func TestServiceRuleHashMatchesFNVEncoding(t *testing.T) {
+	hash := newServiceRuleHasher()
+	want := fnv.New64a()
+	var number [8]byte
+	for _, text := range []string{"", "fingerprint", "中文", "\x00\x80\xff"} {
+		hash.text(text)
+		binary.LittleEndian.PutUint64(number[:], uint64(len(text)))
+		_, _ = want.Write(number[:])
+		_, _ = want.Write([]byte(text))
+	}
+	const value = 0x1234567890abcdef
+	hash.number(value)
+	binary.LittleEndian.PutUint64(number[:], value)
+	_, _ = want.Write(number[:])
+	require.Equal(t, want.Sum64(), uint64(hash))
+}
 
 func regressionProbeRules(t *testing.T, data string) map[*NmapProbe][]*NmapMatch {
 	t.Helper()
