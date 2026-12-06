@@ -403,37 +403,106 @@ jobs:
               EXCLUDE_FILES="${EXCLUDE_FILES},${ANTLR_GEN}"
             fi
           fi
-          # Stage the checkout's current Go builtin + CI rules (excluding lib/) so rule fixes
-          # in the PR take effect immediately instead of relying on stale embedded rules in
-          # the pre-released yak binary (e.g. legacy full-DB wildcard scans that OOM runners).
-          RULES_DIR="$RUNNER_TEMP/diff-check-rules"
-          rm -rf "$RULES_DIR"
-          mkdir -p "$RULES_DIR"
-          python3 - "$RULES_DIR" <<'PYRULES'
+          # Build an immutable task-local rule snapshot from the checkout's complete
+          # Go builtin rules (including golang/lib/* for <include(...)>), ALL general
+          # security/secret rules, and CI rules. Using task_local via --config ensures:
+          # 1) PR rule & library fixes take effect immediately instead of stale pre-release
+          #    embedded rules (which previously caused legacy full-DB wildcard OOM kills),
+          # 2) zero Go/General/CI rules or golang/lib helpers are omitted, and
+          # 3) every [code-scan-rule] log line reports its real rule name (never rule="").
+          BUNDLE_JSON="$RUNNER_TEMP/diff-check-rules.json"
+          SCAN_CFG_JSON="$RUNNER_TEMP/diff-check-config.json"
+          python3 - "$BUNDLE_JSON" "$SCAN_CFG_JSON" <<'PYRULES'
           from pathlib import Path
-          import shutil, sys
-          out = Path(sys.argv[1])
-          idx = 0
-          for src_root in (Path("common/syntaxflow/sfbuildin/buildin/golang"), Path("common/ssa_bootstrapping/ci_rule")):
+          import hashlib, json, os, re, sys
+
+          bundle_path = Path(sys.argv[1])
+          cfg_path = Path(sys.argv[2])
+
+          def parse_desc_field(text: str, key: str) -> str:
+              m = re.search(rf'^\s*{key}\s*:\s*(?:"([^"]*)"|\'([^\']*)\'|([A-Za-z0-9_.-]+))', text, re.M)
+              if not m:
+                  return ""
+              return next((g for g in m.groups() if g is not None), "").strip()
+
+          rules = []
+          metadata = {}
+          exec_names = []
+          seen = set()
+
+          for lang_default, src_root in (
+              ("golang", Path("common/syntaxflow/sfbuildin/buildin/golang")),
+              ("general", Path("common/syntaxflow/sfbuildin/buildin/general")),
+              ("golang", Path("common/ssa_bootstrapping/ci_rule")),
+          ):
               if not src_root.exists():
                   continue
               for sf in sorted(src_root.rglob("*.sf")):
-                  if "lib" in sf.parts:
-                      continue
-                  shutil.copy2(sf, out / f"{idx:03d}_{sf.name}")
-                  idx += 1
-          for extra in (
-              Path("common/syntaxflow/sfbuildin/buildin/general/cwe-798-hardcoded-credentials/general-hardcoded-credentials.sf"),
-              Path("common/syntaxflow/sfbuildin/buildin/general/cwe-295-certificate-validation/source-ssh-ignore-host-key.sf"),
-          ):
-              if extra.exists():
-                  shutil.copy2(extra, out / f"{idx:03d}_{extra.name}")
-                  idx += 1
-          print(f"Staged {idx} Go + CI rules into {out}")
+                  content = sf.read_text(encoding="utf-8", errors="ignore")
+                  title_zh = parse_desc_field(content, "title_zh")
+                  title = parse_desc_field(content, "title")
+                  rule_id = parse_desc_field(content, "rule_id") or sf.stem
+                  lib_name = parse_desc_field(content, "lib")
+                  mode = parse_desc_field(content, "mode").lower()
+                  lang = parse_desc_field(content, "language").lower() or lang_default
+                  purpose = parse_desc_field(content, "type").lower() or "audit"
+                  risk_type = parse_desc_field(content, "risk")
+                  severity = parse_desc_field(content, "level").lower()
+                  name = title_zh or title or sf.name
+                  if name in seen:
+                      name = f"{name} ({sf.stem})"
+                  seen.add(name)
+                  tag = "source" if mode == "source" else ""
+                  rules.append({
+                      "RuleName": name,
+                      "Content": content,
+                      "Language": lang,
+                  })
+                  metadata[name] = {
+                      "asset_id": rule_id,
+                      "source_rule_id": rule_id,
+                      "title": title or name,
+                      "title_zh": title_zh or title or name,
+                      "language": lang,
+                      "purpose": purpose,
+                      "type": "sf",
+                      "risk_type": risk_type,
+                      "severity": severity,
+                      "tag": tag,
+                      "is_builtin": True,
+                      "verified": True,
+                      "allow_included": bool(lib_name),
+                      "included_name": lib_name,
+                  }
+                  if not lib_name:
+                      exec_names.append(name)
+
+          bundle = {
+              "version": "syntaxflow_rule_input.v1",
+              "rules": rules,
+              "metadata": metadata,
+          }
+          bundle_bytes = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+          bundle_path.write_bytes(bundle_bytes)
+          os.chmod(bundle_path, 0o600)
+          digest = hashlib.sha256(bundle_bytes).hexdigest()
+
+          cfg = {
+              "Mode": 127,
+              "SyntaxFlowRule": {
+                  "rule_names": exec_names,
+                  "task_local": True,
+                  "task_local_input_file": str(bundle_path),
+                  "task_local_input_sha256": digest,
+                  "task_local_input_count": len(rules),
+              },
+          }
+          cfg_path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+          print(f"Prepared task-local rule snapshot: total={len(rules)} (libs={len(rules)-len(exec_names)}, executable={len(exec_names)})")
           PYRULES
           SCAN_LOG="$RUNNER_TEMP/diff-code-scan.log"
           set +e
-          yak code-scan -t ./fs.zip -l golang --syntaxflow "$RULES_DIR" --format sarif -o results --memory --file-perf-log --rule-perf-log --exclude-file "$EXCLUDE_FILES" 2>&1 | tee "$SCAN_LOG"
+          yak code-scan --config "$SCAN_CFG_JSON" -t ./fs.zip -l golang --format sarif -o results --memory --file-perf-log --rule-perf-log --exclude-file "$EXCLUDE_FILES" 2>&1 | tee "$SCAN_LOG"
           SCAN_STATUSES=("${PIPESTATUS[@]}")
           set -e
           if [ "${SCAN_STATUSES[1]}" -ne 0 ]; then
