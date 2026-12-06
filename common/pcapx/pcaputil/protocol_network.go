@@ -434,6 +434,9 @@ func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
 	if a.observeSTP(p, e) {
 		return nil, true
 	}
+	if a.observeCDP(p, e) {
+		return nil, true
+	}
 	if a.observeISIS(p, e) {
 		return nil, true
 	}
@@ -467,6 +470,10 @@ func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
 		}
 		if etherType == layers.EthernetType(0x88cc) {
 			a.decodeLLDPEthernet(eth, payload, e, ci)
+			return nil, true
+		}
+		if etherType == layers.EthernetType(0x888e) {
+			a.decodeEAPOLEthernet(eth, payload, e, ci)
 			return nil, true
 		}
 		if etherType == layers.EthernetType(0x88b8) {
@@ -562,7 +569,7 @@ func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
 		}
 		return nil, true
 	}
-	if a.observeOSPFv2(p, e) || a.observeOSPFv3(p, e) || a.observeRSVP(p, e) {
+	if a.observeOSPFv2(p, e) || a.observeOSPFv3(p, e) || a.observeRSVP(p, e) || a.observeVRRP(p, e) {
 		return nil, true
 	}
 
@@ -1180,6 +1187,8 @@ func completeFragmentFirstHeader(next byte, b []byte) bool {
 			return len(b) >= 16
 		case 103: // Only the PIM common header, not its type-specific body.
 			return len(b) >= 4
+		case 112: // Selected VRRP fixed header.
+			return len(b) >= 8
 		case 115:
 			if len(b) < 4 {
 				return false
