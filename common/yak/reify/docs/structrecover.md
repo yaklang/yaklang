@@ -149,8 +149,8 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - `yak` 的 `main.main` 与 `muxterm` 的 `main`：恢复出的 C 通过 `clang
   -fsyntax-only`。
 - PHP 8.7 CLI：`php_array_merge` 的 48 字节布局 7 个偏移全部命中
-  `_zend_array`；`_Bucket` 的 0/8/16/24 字段命中。设置
-  `REIFY_PHP_BINARY` 可重复运行 `TestPHPStructRecovery`。
+  `_zend_array`；`_Bucket` 元素裁剪为 32 字节，0/8/16/24 字段命中。
+  设置 `REIFY_PHP_BINARY` 可重复运行 `TestPHPStructRecovery`。
 - muxterm release：`ClientTheme` 恢复 81 字节，真实 88 字节；`colors[16]`
   的 24–71 字节位置正确。设置 `REIFY_MUXTERM_BINARY` 可重复运行
   `TestMuxtermThemeRecovery`。
