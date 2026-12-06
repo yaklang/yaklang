@@ -33,11 +33,12 @@ POS
 	"safefile://app-safe.php": <<<NEG
 <?php
 function run($s) { return preg_replace('/.+/', 'x', $s); }
+function trim_suffix($s) { return preg_replace('/e$/i', '', $s); }
 
 NEG
 )
 
-${*.php}.pattern_regex(/preg_replace\s*\(\s*['"][^'"]*e['"]/) as $hit
+${*.php}.pattern_regex(/(?i)\bpreg_replace\s*\(\s*['"](?:\/(?:\\.|[^\/'"\\\r\n])*\/|~(?:\\.|[^~'"\\\r\n])*~|#(?:\\.|[^#'"\\\r\n])*#|%(?:\\.|[^%'"\\\r\n])*%)[imsxADSUXJun]*e[imsxADSUXJun]*['"]/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 PHP preg_replace /e 修饰符",

@@ -76,9 +76,9 @@ SOLUTION
 REFERENCE
 )
 
-gets()    as $high;
+gets() as $high;
 scanf(*<slice(index=0)>?{have: "%s"} as $high);
-vscanf(*<slice(index=1)>?{have: "%s"} as $high);
+vscanf(*<slice(index=0)>?{have: "%s"} as $high);
 fscanf(*<slice(index=1)>?{have: "%s"} as $high);
 vfscanf(*<slice(index=1)>?{have: "%s"} as $high);
 sscanf(*<slice(index=1)>?{have: "%s"} as $high);
@@ -191,6 +191,7 @@ void safer_function() {
     
     printf("Enter your input: ");
     fgets(buffer, sizeof(buffer), stdin); 
+    sscanf(buffer, "%63s", buffer);
     
     buffer[strcspn(buffer, "\n")] = '\0';
     printf("Buffer contents: %s\n", buffer);

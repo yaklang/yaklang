@@ -3,7 +3,7 @@ desc(
 	language: "php"
 	title: "源码匹配：检测 PHP md5 调用"
 	title_zh: "源码匹配：检测 PHP md5 调用"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "source-php-md5"
 	risk: "weak-hash"

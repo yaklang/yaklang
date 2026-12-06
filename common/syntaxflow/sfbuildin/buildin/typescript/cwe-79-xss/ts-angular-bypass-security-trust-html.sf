@@ -1,0 +1,64 @@
+desc(
+	mode: "ssa"
+	language: "typescript"
+	title: "Angular sanitizer bypass with untrusted HTML"
+	title_zh: "数据流：Angular 绕过 HTML 净化"
+	type: vuln
+	level: "middle"
+	rule_id: "ssa-ts-angular-bypass-security-trust-html"
+	risk: "xss"
+	cwe: "CWE-79"
+	desc: <<<DESC
+### Risk
+Angular trusts HTML passed to `DomSanitizer.bypassSecurityTrustHtml`. User input sent to this API can reach an HTML rendering context without Angular stripping unsafe markup.
+DESC
+	solution: <<<SOLUTION
+### Remediation
+Bind untrusted HTML through Angular’s normal HTML sanitization. Use the trust bypass only for HTML fully controlled by the application.
+SOLUTION
+	alert_min: 1
+	"file://preview.ts": <<<POS
+import { DomSanitizer } from "@angular/platform-browser";
+export function preview(sanitizer: DomSanitizer, html: string) {
+    return sanitizer.bypassSecurityTrustHtml(html);
+}
+POS
+	"safefile://preview.ts": <<<NEG
+import { DomSanitizer } from "@angular/platform-browser";
+export function preview(sanitizer: DomSanitizer, html: string) {
+    sanitizer.sanitize(1, html);
+    return sanitizer.bypassSecurityTrustHtml("<p>About this app</p>");
+}
+NEG
+)
+
+bypassSecurityTrustHtml(*<slice(index=0)>?{!opcode: const} as $html);
+.queryParams as $routeInput;
+.queryParamMap as $routeInput;
+.paramMap as $routeInput;
+$html?{<self> #{
+    until: `*?{opcode: param,parammember}`,
+    until: `* & $routeInput`,
+}->} as $hit;
+alert $hit for {
+	level: "middle",
+	title: "Untrusted Angular HTML sanitizer bypass",
+	title_zh: "Angular 信任未净化的 HTML",
+	risk: "xss",
+}
+
+desc(
+	lang: typescript
+	alert_min: 1
+	"file://route.ts": <<<POS
+import { ActivatedRoute } from "@angular/router";
+import { DomSanitizer } from "@angular/platform-browser";
+export class Preview {
+    constructor(private route: ActivatedRoute, private sanitizer: DomSanitizer) {}
+    render() {
+        const query = this.route.snapshot.queryParams.q;
+        return this.sanitizer.bypassSecurityTrustHtml(query.trim());
+    }
+}
+POS
+)

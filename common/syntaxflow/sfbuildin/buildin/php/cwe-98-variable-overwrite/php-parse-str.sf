@@ -32,12 +32,12 @@ function p($s) { parse_str($s); }
 POS
 	"safefile://s.php": <<<NEG
 <?php
-function p($s) { return $s; }
+function p($s) { parse_str($s, $fields); return $fields; }
 
 NEG
 )
 
-parse_str(* as $s) as $call
+parse_str()?{<self><getActualParams><slice(index=0)>&&!(<self><getActualParams><slice(index=1)>)} as $call
 alert $call for {
 	level: "middle",
 	title: "Struct scan: PHP parse_str",

@@ -2,7 +2,7 @@ desc(
 	mode: "ssa"
 	title: "数据流：Detect Golang Command Injection Vulnerability in HTTP"
 	title_zh: "数据流：检测Golang HTTP命令注入漏洞"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk: "command-injection"
 	desc: <<<DESC
@@ -66,15 +66,11 @@ REFERENCE
 )
 
 <include("golang-user-input")> as $user_input
-
-exec?{<fullTypeName()>?{have: "os/exec"}} as $exec;
-
-$exec.CommandContext(*<slice(index=1)> -> as $sink);
-$exec.CommandContext(*<slice(index=2)> -> as $sink);
-
-$sink #{
-    until: '* & $user_input'
-}-> as $high;
+exec?{<fullTypeName>?{have: "os/exec"}} as $exec
+$exec.Command() as $command
+$exec.CommandContext() as $contextCommand
+$command?{<self><getActualParams><slice(index=0)> #-> & $user_input} as $high
+$contextCommand?{<self><getActualParams><slice(index=1)> #-> & $user_input} as $high
 
 alert $high for {
 	level: "middle",

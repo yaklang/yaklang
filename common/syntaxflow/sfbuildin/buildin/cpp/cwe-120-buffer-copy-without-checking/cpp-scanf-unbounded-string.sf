@@ -53,11 +53,12 @@ POS
 void read_name(const char* line) {
     char buffer[32];
     sscanf(line, "%31s", buffer);
+    sscanf(line, "%%s %31s", buffer);
 }
 NEG
 )
 
-${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:scanf|fscanf|sscanf)\s*\([^;\n]*"[^"\n]*%[^0-9*"\n]*s/) as $hit
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:v?w?scanf\s*\(\s*|v?(?:f|s)w?scanf\s*\(\s*[^,;\n]+,\s*)L?"(?:[^"\\%\r\n]|\\.|%%|%(?!%|l?(?:s|\[)))*%l?(?:s|\[)/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "C++: scanf %s without field width",

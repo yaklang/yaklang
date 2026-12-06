@@ -157,7 +157,23 @@ http.get(*<slice(index=0)> as $arg)
 https.get(*<slice(index=0)> as $arg)
 axios.get(*<slice(index=0)> as $arg)
 axios(*<slice(index=0)> as $arg)
-fetch(*<slice(index=0)> as $arg)
+// Request options may hold the authority separately from the path or body.
+http.request(*<slice(index=0)> as $nodeTarget)
+https.request(*<slice(index=0)> as $nodeTarget)
+http.get(*<slice(index=0)> as $nodeOptions)
+https.get(*<slice(index=0)> as $nodeOptions)
+$nodeTarget + $nodeOptions as $nodeOptions
+$nodeOptions.hostname as $endpoint
+$nodeOptions.host as $endpoint
+$nodeTarget?{!opcode: make} as $endpoint
+
+axios.request(*<slice(index=0)> as $axiosOptions)
+axios(*<slice(index=0)> as $axiosOptions)
+$axiosOptions.url as $endpoint
+$axiosOptions.baseURL as $endpoint
+
+fetch(*<slice(index=0)> as $fetchURL)
+globalThis.fetch(*<slice(index=0)> as $fetchURL)
 
 $arg?{<self> #{
     include: <<<CODE
@@ -165,9 +181,63 @@ $arg?{<self> #{
 CODE,
 }->}?{!(<getUsers()>?{opcode: call && <getCallee>?{have: /(?i)(startsWith|includes|has|test|match|indexOf|equals|parse|resolve|protocol|hostname|URL)/}})}?{!(<getUsers()>?{opcode: eq})}?{!(<getUsers()>?{opcode: neq})}?{!(<getUsers()>?{opcode: call && <getActualParams>?{<getMembers>?{have: "rejectUnauthorized"}}})} as $hit
 
+// A comparison or match on the URL may belong to unrelated logic.
+$fetchURL?{<self> #{until: `* & $params`}->} as $fetchHit;
+$endpoint?{!opcode: const && <self> #{until: `* & $params`}->} as $endpointHit
+$hit + $fetchHit + $endpointHit as $hit
+
 alert $hit for {
 	level: "high",
 	title: "Node.js SSRF：用户输入作为请求地址",
 	title_zh: "Node.js SSRF：用户输入作为请求地址",
 	risk: "ssrf",
 }
+
+desc(
+	lang: typescript
+	alert_min: 1
+	"file://fetch.ts": <<<CASE
+export async function preview(req: { body: { imageUrl?: string } }) {
+    if (req.body.imageUrl !== undefined) {
+        const url = req.body.imageUrl;
+        if (url.match(/preview/) !== null) {
+            console.log("preview requested");
+        }
+        return await fetch(url);
+    }
+}
+CASE
+	"safefile://fetch-safe.ts": <<<CASE
+export async function preview(req: { body: { imageUrl?: string } }) {
+    return await fetch("https://example.com/default.png", { body: JSON.stringify(req.body) });
+}
+CASE
+)
+
+desc(
+	lang: typescript
+	alert_min: 1
+	"file://outbound-options.ts": <<<POS
+import https from "node:https";
+
+export function preview(req) {
+    return https.request({
+        hostname: req.query.host,
+        path: "/health",
+        method: "GET",
+    });
+}
+POS
+	"safefile://outbound-options.ts": <<<NEG
+import https from "node:https";
+
+export function preview(req) {
+    const path = "/status?region=" + encodeURIComponent(req.query.region);
+    return https.request({
+        hostname: "status.example.com",
+        path,
+        method: "GET",
+    });
+}
+NEG
+)

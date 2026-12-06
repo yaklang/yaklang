@@ -3,7 +3,7 @@ desc(
 	risk: "deserialization"
 	title_zh: "数据流：检测Java SnakeYAML反序列化漏洞"
 	title: "数据流：Check Java SnakeYAML Unserialization Vulnerability"
-	type:vul
+	type:vuln
 	reference: <<<REFERENCE
 https://javadoc.io/doc/org.yaml/snakeyaml/latest/org/yaml/snakeyaml/Yaml.html
 REFERENCE

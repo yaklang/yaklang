@@ -51,12 +51,16 @@ fn run(user_input: &str) {
         .args(["-c", user_input])
         .output();
 }
+fn run_login_shell(script: &str) {
+    let out = Command::new("/bin/dash").args(["-c", script]).output();
+}
 POS
 	"safefile://command_shell_args_safe.rs": <<<NEG
 use std::process::Command;
 
 fn fixed() {
     let out = Command::new("sh").args(["-c", "echo hi"]).output();
+    let login = Command::new("/bin/bash").args(["-lc", r"echo hi"]).output();
 }
 
 fn not_a_shell() {
@@ -67,7 +71,7 @@ fn not_a_shell() {
 NEG
 )
 
-${*.rs}.pattern_regex(/\b(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:sh|bash|zsh|dash|ksh)"\s*\)\s*\.args\(\s*&?\s*\[\s*"-c"\s*,\s*[A-Za-z_&(]/) as $hit
+${*.rs}.pattern_regex(/\bCommand::new\(\s*"(?:[^"\r\n]*\/)?(?:sh|bash|zsh|dash|ksh|ash)"\s*\)\s*\.args\(\s*&?\s*\[\s*"-(?:c|lc|cl)"\s*,\s*(?!r\#*")([A-Za-z_&(])/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "Rust: shell -c in args array",

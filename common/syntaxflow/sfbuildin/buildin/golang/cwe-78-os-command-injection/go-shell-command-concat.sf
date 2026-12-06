@@ -21,10 +21,16 @@ SOLUTION
 	rule_id: "c1a6cf43-e697-443f-b7f2-26ea69b7f16c"
 )
 <include('golang-user-input')> as $input
-exec?{<fullTypeName>?{have: "os/exec"}}.Command() as $candidate
+exec?{<fullTypeName>?{have: "os/exec"}} as $exec
+$exec.Command() as $candidate
 $candidate?{<self><getActualParams><slice(index=0)>?{have: /(?i)^"?(?:[^"]*\/)?(sh|bash|cmd|powershell|pwsh)"?$/}} as $shell
 $shell?{<self><getActualParams><slice(index=1)>?{have: /^"?-c"?$/}} as $command
 $command?{<self><getActualParams><slice(index=2)> #{until: `* & $input`}->} as $hit
+
+$exec.CommandContext() as $contextCandidate
+$contextCandidate?{<self><getActualParams><slice(index=1)>?{have: /(?i)^"?(?:[^"]*\/)?(sh|bash|cmd|powershell|pwsh)"?$/}} as $contextShell
+$contextShell?{<self><getActualParams><slice(index=2)>?{have: /^"?-c"?$/}} as $contextCommand
+$contextCommand?{<self><getActualParams><slice(index=3)> #{until: `* & $input`}->} as $hit
 alert $hit for {
 	level: "high",
 	title: "Golang shell command injection",

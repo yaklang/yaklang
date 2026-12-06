@@ -83,25 +83,15 @@ SOLUTION
 REFERENCE
 )
 
-system(* #-> as $cmd_sink);
-syscall(* #-> as $cmd_sink);
-popen(* #-> as $cmd_sink);
-execl(* #-> as $cmd_sink);
-execlp(* #-> as $cmd_sink);
-execle(* #-> as $cmd_sink);
-execv(* #-> as $cmd_sink);
-execvp(* #-> as $cmd_sink);
-execvpe(* #-> as $cmd_sink);
-spawnl(* #-> as $cmd_sink);
-spawnlp(* #-> as $cmd_sink);
-spawnle(* #-> as $cmd_sink);
-spawnv(* #-> as $cmd_sink);
-spawnvp(* #-> as $cmd_sink);
-spawnvpe(* #-> as $cmd_sink);
+// A process execution API with a caller-controlled executable path.
+/^_?exec(?:l|le|lp|lpe|v|ve|vp|vpe)$/(*<slice(index=0)> as $executable)
+/^_?spawn(?:l|le|lp|lpe|v|ve|vp|vpe)$/(*<slice(index=1)> as $executable)
+posix_spawn(*<slice(index=1)> as $executable)
+posix_spawnp(*<slice(index=1)> as $executable)
 
 <include('c-user-input')> as $user_input;
 
-$cmd_sink & $user_input as $high;
+$executable?{!opcode: const}?{<self> #{until: '* & $user_input'}->} as $high
 
 alert $high for {
 	level: "middle",
@@ -239,7 +229,7 @@ int main(int argc, char **argv) {
     }
     
     // 直接使用命令行参数，没有验证
-    vulnerable_file_list(argv[1]);
+    execlp(argv[1], argv[1], (char *)0);
     
     // 从环境变量获取进程名
     char *process = getenv("PROCESS_NAME");

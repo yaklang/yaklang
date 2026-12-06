@@ -1,0 +1,39 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "C++ exception caught with an incompatible scalar type"
+	type: vuln
+	level: "middle"
+	risk: "exception-handling"
+	cwe: "CWE-755"
+	desc: "### Incompatible exception handler\nA handler for a scalar type does not catch an exception of a different scalar type. C++ does not apply numeric conversions when matching exception handlers."
+	solution: "### Match the thrown type\nCatch the declared type of the exception, or throw and catch a consistent application exception type."
+	rule_id: "447cc3de-f2a3-407e-b752-489f5bf1519d"
+)
+
+// Restrict matching to fundamental types, a local declaration and one handler.
+// Class hierarchies, typedefs and alternative handlers require semantic analysis.
+${/\.(?:cpp|cc|cxx|hpp|hh|hxx)$/}.pattern_regex(/\btry\s*\{\s*(?:const\s+)?(bool|char|short|int|long|float|double)\s+([A-Za-z_]\w*)\s*=[^;{}]+;(?:[^{}]|\{[^{}]*\})*?\bthrow\s*\(?\s*\2\s*\)?\s*;(?:[^{}]|\{[^{}]*\})*?\}\s*catch\s*\(\s*(?:const\s+)?(?!\1\b)(?:bool|char|short|int|long|float|double)\s*&?\s*(?:[A-Za-z_]\w*)?\s*\)\s*\{(?:[^{}]|\{[^{}]*\})*\}(?!\s*catch\b)/) as $mismatch
+$mismatch?{have: /\bcatch\s*\(/} as $match
+alert $match
+
+desc(
+	alert_exact: 1
+	'file://bad.cpp': <<<CPP
+void run() {
+    try { float value = 0.0; if (value == 0.0) throw(value); }
+    catch (int error) { report(error); }
+}
+CPP
+	'safefile://good.cpp': <<<CPP
+void run() {
+    try { float value = 0.0; if (value == 0.0) throw(value); }
+    catch (const float &error) { report(error); }
+}
+void fallback() {
+    try { float value = 0.0; throw value; }
+    catch (int error) { report(error); }
+    catch (...) { reportFailure(); }
+}
+CPP
+)

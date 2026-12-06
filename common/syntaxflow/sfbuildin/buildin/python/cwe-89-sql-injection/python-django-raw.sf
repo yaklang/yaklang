@@ -1,46 +1,55 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "python"
-	title: "结构匹配：检测 Python Django raw SQL"
-	title_zh: "结构匹配：检测 Python Django raw SQL"
+	title: "Python Django raw SQL receives untrusted query text"
+	title_zh: "Python Django ?? SQL ?????????"
 	type: vuln
 	level: "middle"
 	rule_id: "source-python-django-raw"
 	risk: "sql-injection"
+	cwe: "CWE-89"
 	desc: <<<DESC
-### 规则说明
-检测到 Manager.raw 或 extra 调用点。调用参数是否可控需要后续数据流规则判断。
-
-### 风险类型
-sql-injection
-
-### 影响
-该用法属于已知危险 API 或弱密码学配置，可能被用于绕过校验、执行代码或泄露机密。
-
-### 检测方式
-结构模式匹配调用点，不做数据流分析。
+### Risk
+The Django ORM accepts raw SQL through `raw()` and SQL fragments through `extra()`. Untrusted values in those query strings change the SQL statement.
 DESC
 	solution: <<<SOLUTION
-### 修复建议
-使用 ORM 或参数化 raw。
+### Remediation
+Use QuerySet filters or pass a fixed SQL statement and bind user values with placeholders and a separate parameter list.
 SOLUTION
-	alert_min: 1
-	"file://q.py": <<<POS
-def q(Model, s):
-    return Model.objects.raw(s)
+	alert_min: 2
+	"file://django_sql.py": <<<POS
+from .models import Account
+
+def lookup(request):
+    return Account.objects.raw("SELECT * FROM account WHERE name = '%s'" % request.GET.get("name"))
+
+def search(request):
+    return Account.objects.extra(where=["name = '" + request.GET.get("name") + "'"])
 POS
-	"safefile://s.py": <<<NEG
-def q(Model):
-    return Model.objects.all()
+	"safefile://django_sql.py": <<<NEG
+from .models import Account
+
+def lookup(request):
+    return Account.objects.raw("SELECT * FROM account WHERE name = %s", [request.GET.get("name")])
+
+def search(request):
+    return Account.objects.extra(where=["name = %s"], params=[request.GET.get("name")])
 NEG
 )
 
-*.raw(* as $sql) as $hit
-*.extra(* as $sql) as $hit
+<include('python-user-input')> as $source;
+*.objects.raw(* as $query,) as $raw;
+*.objects.extra() as $extra;
+// For an explicit first where= keyword, the first operand is the fragment list.
+// A later params= argument supplies values and does not change the SQL text.
+$extra<sourceCode>?{have: /\bextra\(\s*where\s*=/}<getPredecessors> as $where;
+$where<getActualParams><slice(index=0)><getMembers> as $query;
+$query?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$raw?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+$where?{<getActualParams><slice(index=0)><getMembers> & $tainted} as $hit;
 alert $hit for {
 	level: "middle",
-	title: "检测 Python Django raw SQL",
-	title_zh: "检测 Python Django raw SQL",
-	message: "检测 Python Django raw SQL",
+	title: "Untrusted input changes Django raw SQL",
+	title_zh: "??????? Django ?? SQL",
 	risk: "sql-injection",
 }

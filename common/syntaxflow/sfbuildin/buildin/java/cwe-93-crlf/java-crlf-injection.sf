@@ -63,16 +63,38 @@ if (!userInput.matches("^[a-zA-Z0-9_]+$")) {
 SOLUTION
 )
 
+/^(addHeader|setHeader)$/?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse(Wrapper)?$/}}(*<slice(start=1)> as $headerContent) as $headerCall;
+.addCookie?{<getObject><typeName>?{have: /(^|\.)HttpServletResponse(Wrapper)?$/}}(*<slice(index=1)> as $cookieArg) as $cookieCall;
+$headerCall + $cookieCall as $responseCall;
+check $responseCall;
+
 <include('java-spring-mvc-param')> as $entry;
 <include('java-servlet-param')> as $entry;
-HttpServletResponse?{<typeName()>?{have:"javax.servlet.http.HttpServletResponse"}} as $response
-$response./addHeader|setHeader/(, , * as $headerContent)
-$response.addCookie(, * as $headerContent)
+// Trace cookie name and value strings at construction and at setValue.
+Cookie() as $cookieCtor;
+/^(javax|jakarta)\.servlet\.http\.Cookie$/() as $cookieCtor;
+$cookieCtor & $cookieArg as $responseCookie;
+$responseCookie?{<getActualParams><slice(start=1)><var(cookieContent)>};
+$cookieArg.setValue(*<slice(index=1)> as $cookieContent);
+$headerContent?{!opcode: const}?{<self> #{
+    depth: 10,
+    until: `* & $entry`,
+    exclude: `*?{<cfgGuards(opcode: return)>}`,
+}-> & $entry} as $taintedHeader;
 
-$headerContent #{
-    until: "* & $entry",
-    exclude:`*?{<cfgGuards(opcode: return)>} `
-}-> as $nocheckControledHeader
+// Cookie values are usually assigned locally. Bound their trace to avoid
+// expanding unrelated session and response state behind the value.
+$cookieContent?{!opcode: const}?{<self> #{
+    depth: 4,
+    until: `* & $entry`,
+    exclude: `*?{<cfgGuards(opcode: return)>}`,
+}-> & $entry} as $taintedCookieContent;
+$headerCall?{<getActualParams><slice(start=1)> & $taintedHeader} as $nocheckControledHeader;
+$responseCookie?{<getActualParams><slice(start=1)> & $taintedCookieContent} as $taintedCookie;
+$cookieArg?{.setValue()?{<getActualParams><slice(index=1)> & $taintedCookieContent}} as $taintedCookie;
+// A cookie drawn directly from the request array is also response data.
+$cookieArg?{<getObject> & $entry} as $taintedCookie;
+$cookieCall?{<getActualParams><slice(index=1)> & $taintedCookie} as $nocheckControledHeader;
 
 alert $nocheckControledHeader for {
 	level: "middle",

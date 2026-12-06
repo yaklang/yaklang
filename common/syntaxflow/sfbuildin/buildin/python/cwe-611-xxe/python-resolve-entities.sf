@@ -1,72 +1,58 @@
 desc(
-	mode: "source"
+	mode: "ssa"
 	language: "python"
-	title: "源码匹配：Python XML parser resolves external entities"
-	title_zh: "源码匹配：Python XML 解析器启用外部实体"
+	title: "Python lxml resolves external entities in untrusted XML"
+	title_zh: "Python lxml ????? XML ??????"
 	type: vuln
 	level: "high"
 	risk: "xxe"
 	cwe: "CWE-611"
+	rule_id: "52d82bb3-9388-44fc-b9f2-4d97ccbef0cb"
 	desc: <<<DESC
-`resolve_entities=True` 允许 XML 引用外部实体，可能导致文件读取或 SSRF。
-
-### 检测方式
-源码正则匹配显式开启外部实体的解析器参数。
+### Risk
+A parser configured with `resolve_entities=True` receives untrusted XML. `no_network=True` limits network access and still permits local entity resolution.
 DESC
 	solution: <<<SOLUTION
-- 设置 `resolve_entities=False` 和 `no_network=True`。
-- 使用 `defusedxml` 解析不可信 XML。
+### Remediation
+Disable external entity resolution with `resolve_entities=False` or parse untrusted XML with defusedxml.
 SOLUTION
 	alert_min: 1
-	rule_id: "52d82bb3-9388-44fc-b9f2-4d97ccbef0cb"
+	"file://lxml_request.py": <<<POS
+from flask import request
+from lxml import etree
+
+def parse():
+    parser = etree.XMLParser(resolve_entities=True, no_network=True)
+    return etree.fromstring(request.get_data(), parser=parser)
+POS
+	"safefile://lxml_request.py": <<<NEG
+from flask import request
+from lxml import etree
+from defusedxml.ElementTree import fromstring
+
+def parse():
+    contents = request.get_data()
+    etree.fromstring(contents, parser=etree.XMLParser(resolve_entities=False))
+    etree.fromstring(contents, parser=etree.XMLParser(no_network=True, resolve_entities="internal"))
+    etree.fromstring("<local/>", parser=etree.XMLParser(resolve_entities=True))
+    return fromstring(contents)
+NEG
 )
-${*.py}.pattern_regex(/\bresolve_entities\s*=\s*True\b/) as $hit
+
+<include('python-user-input')> as $source;
+lxml.etree./^(XMLParser|XMLPullParser|ETCompatXMLParser)$/() as $parser;
+etree./^(XMLParser|XMLPullParser|ETCompatXMLParser)$/() as $parser;
+$parser<sourceCode>?{have: /\bresolve_entities\s*=\s*True\b/}<getPredecessors> as $enabled;
+lxml.etree./^(fromstring|parse|XML|fromstringlist)$/(* as $data, * as $configuration,) as $parse;
+etree./^(fromstring|parse|XML|fromstringlist)$/(* as $data, * as $configuration,) as $parse;
+$parse?{<getActualParams><slice(index=1)> & $enabled} as $configured;
+$enabled.feed(*, * as $data,) as $feed;
+$data?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
+$configured?{<getActualParams><slice(index=0)> & $tainted} as $hit;
+$feed?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 alert $hit for {
 	level: "high",
-	title: "Python XML parser resolves external entities",
-	title_zh: "Python XML 解析器启用外部实体",
+	title: "Untrusted XML reaches an lxml parser with external entities enabled",
+	title_zh: "??? XML ?????????? lxml ???",
 	risk: "xxe",
 }
-
-desc(
-	lang: python
-	alert_min: 1
-	'file://bench_unsafe.py': <<<UNSAFE
-from lxml import etree
-import os
-from flask import Flask, request
-
-app = Flask(__name__)
-
-@app.route("/xml", methods=["POST"])
-def xml():
-    parser = etree.XMLParser(resolve_entities=True, no_network=False)
-
-@app.route("/health")
-def wb_health():
-    return "ok"
-
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
-UNSAFE
-	'safefile://bench_safe.py': <<<SAFE
-from lxml import etree
-import os
-from flask import Flask, request
-
-app = Flask(__name__)
-
-@app.route("/xml", methods=["POST"])
-def xml():
-    parser = etree.XMLParser(resolve_entities=False, no_network=True, dtd_validation=False)
-
-@app.route("/health")
-def wb_health():
-    return "ok"
-
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
-SAFE
-)

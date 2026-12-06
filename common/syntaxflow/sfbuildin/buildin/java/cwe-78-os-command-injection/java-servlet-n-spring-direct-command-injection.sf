@@ -88,64 +88,47 @@ SOLUTION
 	reference: <<<REFERENCE
 [CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')](https://cwe.mitre.org/data/definitions/78.html)
 REFERENCE
+	cwe: "CWE-78"
+	level: "middle"
 )
 
-// ======================== Rule Body ========================
-
-<include('java-servlet-param')> as $source;
 <include('java-spring-mvc-param')> as $source;
-check $source;
+<include('java-servlet-param')> as $source;
+// Runtime.exec accepts a command and, in its two- and three-argument overloads,
+// an array of environment assignments supplied to the child process.
+Runtime.getRuntime().exec(*<slice(index=1)> as $runtimeArg) as $runtimeCall;
+Runtime.getRuntime().exec(*<slice(index=2)> as $runtimeArg);
+.exec?{<getObject><typeName>?{have: /(^|\.)Runtime$/}} as $runtimeExec;
+$runtimeExec(*<slice(index=1)> as $runtimeArg) as $runtimeCall;
+$runtimeExec(*<slice(index=2)> as $runtimeArg);
+/^(java\.lang\.)?ProcessBuilder$/(*<slice(start=1)> as $builderArg) as $builderCall;
+.command?{<getObject><typeName>?{have: /(^|\.)ProcessBuilder$/}}(*<slice(start=1)> as $builderArg) as $builderCall;
+// A command list may be populated after construction.
+$builderArg./^(add|addAll)$/(*<slice(start=1)> as $listElement);
 
-<include('java-runtime-exec-sink')> as $sink;
-<include('java-command-exec-sink')> as $sink;
-check $sink;
+<include('java-command-exec-sink')> as $otherArg;
+$runtimeArg + $builderArg + $listElement + $otherArg as $arg;
+.encodeForOS() as $encoded;
+$source + $encoded as $boundary;
+$arg?{!opcode: const}?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
 
-$sink #{
-    until: "* & $source"
-}-> as $controlled_source_site 
+$runtimeCall?{<getActualParams><slice(index=1)> & $tainted} as $runtimeHit;
+$runtimeCall?{<getActualParams><slice(index=2)> & $tainted} as $runtimeHit;
+$tainted as $controlledCommand;
+$builderArg?{./^(add|addAll)$/()?{<getActualParams><slice(start=1)> & $tainted}} as $controlledCommand;
+$builderCall?{<getActualParams><slice(start=1)> & $controlledCommand} as $builderHit;
+$runtimeHit<getActualParams> as $reportedArg;
+$builderHit<getActualParams> as $reportedArg;
+$otherArg & $tainted as $otherHit;
+$otherHit - $reportedArg as $remainingHit;
+$runtimeHit + $builderHit + $remainingHit as $hit;
 
-$controlled_source_site<dataflow(
-    exclude: "*?{(opcode: call) && !(* & $source)}"
-)> as $high_source_site 
-
-
-alert $high_source_site for {
-	title: "Java Command Injection Vulnerability Was Detected",
-	title_zh: "检测到Java命令注入漏洞",
+alert $hit for {
 	level: "middle",
-	message: "发现Java代码中存在命令注入漏洞，并且数据流中间没有进行任何过滤。",
-	risk: "command-injection",
-	name: "high_source_site",
-}
-
-
-$controlled_source_site - $high_source_site as $normal_source_side 
-
-alert $normal_source_side for {
-	message: "发现Java代码存在命令注入漏洞，数据流中存在过滤",
-	title: "Java Command Injection Vulnerability Was Detected",
-	title_zh: "检测到Java命令注入漏洞",
-	level: "middle",
-	name: "normal_source_side",
+	title: "Java request data reaches command execution",
+	title_zh: "Java 请求数据进入命令执行",
 	risk: "command-injection",
 }
-
-
-$controlled_source_site<getPredecessors()>  as $controlled_sink_site 
-$sink - $controlled_sink_site as $low_risk_sink 
-
-
-alert $low_risk_sink for {
-	title_zh: "检测Java Servlet和SpringMVC中的命令注入漏洞",
-	level: "low",
-	message: "发现Java代码中可能存在命令注入，但并没有发现参数可控。",
-	title: "Check Java Command Injection from Servlet and SpringMVC",
-	risk: "command-injection",
-	name: "low_risk_sink",
-}
-
-
-// ======================== Test Cases ========================
 
 desc(
 	language: java

@@ -10,7 +10,7 @@ desc(
 	desc: <<<DESC
 ### 规则说明
 检测到 `std::process::Command` 启动 `sh`、`bash`、`zsh`、`dash` 或 `ksh`，
-并在同一调用链上使用 `.arg("-c")` 传入命令字符串。`-c` 的参数会被 shell
+并在同一调用链上使用 `.arg("-c")` 或登录 shell 选项传入命令字符串。`-c` 的参数会被 shell
 当作脚本重新解析，引号、分号、管道和命令替换都会生效。
 
 ### 风险类型
@@ -54,6 +54,9 @@ fn run(user_input: &str) {
         .arg(user_input)
         .output();
 }
+fn run_login_shell(script: &str) {
+    let out = Command::new("/bin/bash").arg("-lc").arg(script).output();
+}
 POS
 	"safefile://command_safe.rs": <<<NEG
 use std::process::Command;
@@ -68,11 +71,12 @@ fn script() {
 
 fn fixed_command() {
     let out = Command::new("sh").arg("-c").arg("echo hi").output();
+    let login = Command::new("/bin/bash").arg("-lc").arg(r"echo hi").output();
 }
 NEG
 )
 
-${*.rs}.pattern_regex(/\b(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:sh|bash|zsh|dash|ksh)"\s*\)\s*\.arg\(\s*"-c"\s*\)\s*\.arg\(\s*[A-Za-z_&(]/) as $hit
+${*.rs}.pattern_regex(/\bCommand::new\(\s*"(?:[^"\r\n]*\/)?(?:sh|bash|zsh|dash|ksh|ash)"\s*\)\s*\.arg\(\s*"-(?:c|lc|cl)"\s*\)\s*\.arg\(\s*(?!r\#*")([A-Za-z_&(])/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "Rust: shell -c command execution",

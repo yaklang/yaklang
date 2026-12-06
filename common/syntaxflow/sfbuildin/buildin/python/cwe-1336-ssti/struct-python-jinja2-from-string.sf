@@ -38,8 +38,8 @@ def render(user):
 NEG
 )
 
-jinja2.Template(* as $src) as $call
-from_string(* as $src) as $call
+jinja2.Template(*?{!opcode: const} as $src,) as $call
+<include("python-jinja2-dynamic-source")> as $call
 alert $call for {
 	level: "middle",
 	title: "Jinja2 Template from string",
