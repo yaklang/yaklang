@@ -269,7 +269,8 @@ func TestPHPStructRecovery(t *testing.T) {
 	}
 	arrayLayout := map[int64]int64{0: 8, 8: 4, 16: 8, 24: 4, 28: 4, 36: 4, 40: 8}
 	bucketLayout := map[int64]int64{0: 8, 8: 1, 16: 8, 24: 8}
-	foundArray, foundBucket := false, false
+	zendStringLayout := map[int64]int64{0: 8, 8: 8, 16: 8, 24: 1}
+	foundArray, foundBucket, foundZendString := false, false, false
 	for _, candidate := range recovered.Structs {
 		if len(candidate.Fields) == len(arrayLayout) {
 			matched := true
@@ -291,9 +292,19 @@ func TestPHPStructRecovery(t *testing.T) {
 			}
 			foundBucket = foundBucket || matched
 		}
+		if len(candidate.Fields) == len(zendStringLayout) && candidate.Flavor == "zend-string" {
+			matched := true
+			for _, field := range candidate.Fields {
+				if zendStringLayout[field.Offset] != field.Size {
+					matched = false
+					break
+				}
+			}
+			foundZendString = foundZendString || matched
+		}
 	}
-	if !foundArray || !foundBucket {
-		t.Fatalf("_zend_array=%v _Bucket=%v in %+v", foundArray, foundBucket, recovered.Structs)
+	if !foundArray || !foundBucket || !foundZendString {
+		t.Fatalf("_zend_array=%v _Bucket=%v _zend_string=%v in %+v", foundArray, foundBucket, foundZendString, recovered.Structs)
 	}
 }
 
