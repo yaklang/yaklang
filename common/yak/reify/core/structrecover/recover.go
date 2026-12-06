@@ -976,15 +976,47 @@ func constInt(value ssa.Value) (int64, bool) {
 	return raw, true
 }
 
-// filterInteriorOnly drops a layout whose only surviving access is at a
-// nonzero offset. Such a view is a frame or argument slot, not a declaration:
-// C cannot express a member that starts before offset zero. Two-field views
-// with an offset-zero member are kept.
+// filterInteriorOnly drops a layout whose fields all start after offset zero.
+// Such a view is a frame, argument or absolute-address slot, not a declaration:
+// C cannot express a member that starts before offset zero. A layout with an
+// offset-zero member is kept, even when it also has a conflicting union member.
+//
+// A sparse layout that spans more than one MiB without an array is an absolute
+// address view, not a declaration. The cap is deliberately far above any
+// ordinary aggregate; it removes the multi-megabyte noise seen on stripped
+// system binaries without hiding a real large array.
 func filterInteriorOnly(layouts []*Struct) []*Struct {
+	const maxSparseSpan = 1 << 16
 	result := layouts[:0]
 	for _, layout := range layouts {
-		if layout != nil && len(layout.Fields) == 1 && layout.Fields[0].Offset > 0 && !layout.Stack {
+		if layout == nil {
 			continue
+		}
+		if !layout.Stack {
+			hasZero := false
+			for _, field := range layout.Fields {
+				if field.Offset == 0 {
+					hasZero = true
+				}
+			}
+			if !hasZero {
+				continue
+			}
+			if layout.Size > maxSparseSpan {
+				// A real large aggregate is dominated by its array field. A
+				// small array followed by a far-away byte is an absolute-address
+				// view, not one declaration.
+				covered := false
+				for _, field := range layout.Fields {
+					if field.Kind == KindArray && field.End()*4 >= layout.Size {
+						covered = true
+						break
+					}
+				}
+				if !covered {
+					continue
+				}
+			}
 		}
 		result = append(result, layout)
 	}
