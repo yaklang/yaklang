@@ -29,6 +29,9 @@ options
     superClass = RustParserBase;
 }
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 // entry point
 // 4
 crate
@@ -1050,7 +1053,7 @@ typePath
     ;
 
 typePathSegment
-    : pathIdentSegment PATHSEP? (genericArgs | typePathFn)?
+    : pathIdentSegment (PATHSEP? (genericArgs | typePathFn))?
     ;
 
 typePathFn

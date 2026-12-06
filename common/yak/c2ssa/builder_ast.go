@@ -1,4 +1,4 @@
-﻿package c2ssa
+package c2ssa
 
 import (
 	"strconv"
@@ -65,6 +65,10 @@ func (b *astbuilder) prebuildExternalDeclaration(ast *cparser.ExternalDeclaratio
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	if unit := ast.TranslationUnit(); unit != nil {
+		b.prebuildTranslationUnit(unit.(*cparser.TranslationUnitContext))
+		return
+	}
 	if fod := ast.FunctionOrDeclaration(); fod != nil {
 		b.buildFunctionOrDeclaration(fod.(*cparser.FunctionOrDeclarationContext))
 		return
@@ -85,7 +89,9 @@ func (b *astbuilder) buildExternalDeclaration(ast *cparser.ExternalDeclarationCo
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	if fod := ast.FunctionOrDeclaration(); fod != nil {
+	if unit := ast.TranslationUnit(); unit != nil {
+		b.buildTranslationUnit(unit.(*cparser.TranslationUnitContext))
+	} else if fod := ast.FunctionOrDeclaration(); fod != nil {
 		b.buildFunctionOrDeclaration(fod.(*cparser.FunctionOrDeclarationContext))
 	} else if e := ast.Expression(); e != nil {
 		b.buildExpression(e.(*cparser.ExpressionContext), false)
@@ -191,9 +197,9 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 		b.AssignVariable(variable, newFunc)
 	}
 	store := b.StoreFunctionBuilder()
-	capturedDecl := decl
-	capturedDL := dl
-	capturedBody := body
+	capturedDecl := ssa.DetachAST(decl)
+	capturedDL := ssa.DetachAST(dl)
+	capturedBody := ssa.DetachAST(body)
 	log.Debugf("add function funcName = %s", funcName)
 	newFunc.AddLazyBuilder(func() {
 		log.Debugf("build function funcName = %s", funcName)
@@ -1524,6 +1530,7 @@ func (b *astbuilder) buildIterationStatement(ast *cparser.IterationStatementCont
 	if e := ast.Expression(); e != nil {
 		var condition ssa.Value
 		cond := e
+		tail := ast.ExpressionList()
 		loop.SetCondition(func() ssa.Value {
 			if utils.IsNil(cond) {
 				condition = b.EmitConstInst(true)
@@ -1531,6 +1538,11 @@ func (b *astbuilder) buildIterationStatement(ast *cparser.IterationStatementCont
 				// recoverRange := b.SetRange(&cond.BaseParserRuleContext)
 				// defer recoverRange()
 				condition, _ = b.buildExpression(cond.(*cparser.ExpressionContext), false)
+			}
+			if tail != nil {
+				for _, expr := range tail.AllExpression() {
+					condition, _ = b.buildExpression(expr.(*cparser.ExpressionContext), false)
+				}
 			}
 			if utils.IsNil(condition) {
 				condition = b.EmitConstInst(true)
@@ -1753,18 +1765,24 @@ func (b *astbuilder) buildSwitchStatement(ast *cparser.SelectionStatementContext
 		return ssa.Values{value}
 	})
 
-	Switchbuilder.BuildBody(func(i int) {
-		for _, statement := range casepList[i].AllStatement() {
-			b.buildStatement(statement.(*cparser.StatementContext))
+	buildBody := func(label *cparser.LabeledStatementContext) {
+		for _, child := range label.GetChildren() {
+			switch item := child.(type) {
+			case *cparser.StatementContext:
+				b.buildStatement(item)
+			case *cparser.DeclarationContext:
+				b.buildDeclaration(item)
+			}
 		}
+	}
+	Switchbuilder.BuildBody(func(i int) {
+		buildBody(casepList[i])
 	})
 
 	// default
 	if defaultp != nil {
 		Switchbuilder.BuildDefault(func() {
-			for _, statement := range defaultp.AllStatement() {
-				b.buildStatement(statement.(*cparser.StatementContext))
-			}
+			buildBody(defaultp)
 		})
 	}
 

@@ -51,11 +51,15 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return nil
+	return s.CreateAntlrCache(luaparser.GetLuaLexerSerializedATN(), luaparser.GetLuaParserSerializedATN())
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*luaparser.LuaParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {

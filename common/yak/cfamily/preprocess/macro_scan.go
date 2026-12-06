@@ -9,6 +9,37 @@ type macroScanState struct {
 	inBlockComment bool
 }
 
+// A block comment in a directive can cross physical lines even without a
+// backslash. Keep the whole comment with the directive that consumes it.
+// Ordinary source comments remain available for source mapping.
+func directiveLogicalLines(src string) []string {
+	lines := JoinLogicalLines(src)
+	out := lines[:0]
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if strings.Contains(line, "/*") {
+			var state macroScanState
+			start := i
+			advanceMacroScanState(line, &state)
+			for state.inBlockComment && i+1 < len(lines) {
+				i++
+				advanceMacroScanState(lines[i], &state)
+			}
+			if i > start {
+				line = strings.Join(lines[start:i+1], "\n")
+			}
+		}
+		if strings.Contains(line, "#") && (strings.Contains(line, "/*") || strings.Contains(line, "//")) {
+			withoutComments := tokensToString(sanitizeMacroBodyTokens(tokenizeMacroSource(line)))
+			if DirectiveName(withoutComments) != "" {
+				line = withoutComments
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
 // joinLogicalLines merges physical lines connected by trailing backslash continuations.
 func joinLogicalLines(src string) []string {
 	src = normalizeLineEndings(src)
@@ -75,7 +106,7 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 				out = append(out, macroToken{macroTokComment, src[start:]})
 				return out
 			}
-			out = append(out, macroToken{macroTokComment, src[start:i+2+j+2]})
+			out = append(out, macroToken{macroTokComment, src[start : i+2+j+2]})
 			i = start + 2 + j + 2
 			continue
 		}
@@ -86,7 +117,7 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 				out = append(out, macroToken{macroTokComment, src[start:]})
 				return out
 			}
-			out = append(out, macroToken{macroTokComment, src[start:i+j]})
+			out = append(out, macroToken{macroTokComment, src[start : i+j]})
 			i += j
 			continue
 		}

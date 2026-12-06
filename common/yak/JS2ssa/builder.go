@@ -24,7 +24,7 @@ type SSABuild struct {
 // }
 
 func (*SSABuild) Build(src string, builder *ssa.FunctionBuilder) error {
-	ast, err := Frontend(src)
+	ast, err := ParseAST(src)
 	if err != nil {
 		return err
 	}
@@ -53,6 +53,15 @@ type astbuilder struct {
 	*ssa.FunctionBuilder
 	lmap map[string]struct{}
 	cmap map[string]struct{}
+}
+
+// ParseAST parses JavaScript for the legacy ANTLR SSA builder.
+func ParseAST(src string) (*JS.ProgramContext, error) {
+	tree, err := Frontend(src)
+	if tree != nil {
+		tree.GetParser().(*JS.JavaScriptParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func Frontend(src string, _ ...*ssa.AntlrCache) (*JS.ProgramContext, error) {

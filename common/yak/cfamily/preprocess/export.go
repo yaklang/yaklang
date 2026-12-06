@@ -101,11 +101,7 @@ func ExpandSourceWithTablesState(src string, tables MacroTables, st *macroScanSt
 // ExpandAndStripDefines collects local #define/#undef, merges base tables, expands, strips defines.
 func ExpandAndStripDefines(src string, base MacroTables) (string, MacroTables) {
 	collected := collectFunctionMacros(src, exportToMacroTables(base))
-	env := &macroEnv{
-		tables: collected.tables,
-	}
-	expanded := env.expandSource(collected.output)
-	expanded = CollapsePreprocessorContinuations(expanded)
+	expanded := CollapsePreprocessorContinuations(collected.output)
 	return expanded, MacroTablesFromInternal(collected.tables)
 }
 

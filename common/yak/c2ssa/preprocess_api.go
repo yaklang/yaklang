@@ -24,7 +24,11 @@ func BuildCPreprocessProject(fs fi.FileSystem, config PreprocessConfig) *CPrepro
 
 // PreprocessCSource preprocesses a single source string without filesystem include context.
 func PreprocessCSource(src string) (string, error) {
-	return preprocess.ExpandFunctionMacros(src)
+	out, err := preprocess.ExpandFunctionMacros(src)
+	if err != nil {
+		return "", err
+	}
+	return preprocess.PrepareCParserSource(out), nil
 }
 
 // ExpandFunctionMacros expands function-like and object-like macros in src.

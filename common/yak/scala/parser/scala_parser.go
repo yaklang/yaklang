@@ -15,6 +15,7 @@ var _ = strconv.Itoa
 var _ = sync.Once{}
 
 type ScalaParser struct {
+	disableFastPrediction bool
 	ScalaParserBase
 }
 
@@ -13643,7 +13644,7 @@ func (p *ScalaParser) SimpleExpr() (localctx ISimpleExprContext) {
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 95, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 95, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13660,7 +13661,7 @@ func (p *ScalaParser) SimpleExpr() (localctx ISimpleExprContext) {
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 95, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 95, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28038,7 +28039,7 @@ func (p *ScalaParser) DefSig() (localctx IDefSigContext) {
 	p.SetState(1833)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 220, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 220, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1832)
 			p.DefParamClauses()
@@ -28524,7 +28525,7 @@ func (p *ScalaParser) ClassDef() (localctx IClassDefContext) {
 	p.SetState(1862)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 226, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 226, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1861)
 			p.Template()
@@ -28980,7 +28981,7 @@ func (p *ScalaParser) ObjectDef() (localctx IObjectDefContext) {
 	p.SetState(1883)
 	p.GetErrorHandler().Sync(p)
 
-	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 231, p.GetParserRuleContext()) == 1 {
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 231, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1882)
 			p.Template()

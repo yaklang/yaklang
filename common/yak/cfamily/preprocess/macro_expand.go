@@ -15,12 +15,7 @@ func ExpandFunctionMacros(src string) (string, error) {
 // ExpandFunctionMacrosWithTables expands macros using a project-wide base table plus local #define/#undef.
 func ExpandFunctionMacrosWithTables(src string, base MacroTables) (string, error) {
 	collected := collectFunctionMacros(src, exportToMacroTables(base))
-	env := &macroEnv{
-		tables: collected.tables,
-	}
-	expanded := env.expandSource(collected.output)
-	expanded = collapsePreprocessorContinuations(expanded)
-	return expanded, nil
+	return collapsePreprocessorContinuations(collected.output), nil
 }
 
 type macroEnv struct {
