@@ -179,3 +179,41 @@ func readImageBytes(artifact *core.Artifact, address, size uint64) ([]byte, bool
 	}
 	return data, true
 }
+
+// ClassBasesFromIR returns the class hierarchy a class-scope lift recorded in
+// the low-level IR. A binary built without RTTI has no typeinfo; there the
+// constructor calls are the only base-class evidence.
+func ClassBasesFromIR(ir *core.LowIR, class string) []ClassBase {
+	if ir == nil {
+		return nil
+	}
+	recorded := ir.ClassBases[class]
+	if len(recorded) == 0 {
+		return nil
+	}
+	bases := make([]ClassBase, 0, len(recorded))
+	for _, base := range recorded {
+		bases = append(bases, ClassBase{Class: base.Class, Offset: base.Offset})
+	}
+	return bases
+}
+
+// HasTypeInfo reports whether the image defines RTTI for a class. A class with
+// typeinfo but no bases is a leaf, not an unknown hierarchy; constructor-call
+// evidence must not override that.
+func HasTypeInfo(artifact *core.Artifact, class string) bool {
+	if artifact == nil || artifact.Image == nil {
+		return false
+	}
+	suffix, ok := classMangledSuffix(class)
+	if !ok {
+		return false
+	}
+	want := map[string]bool{"_ZTI" + suffix: true, "__ZTI" + suffix: true}
+	for _, entry := range artifact.Image.Symbols {
+		if want[entry.Name] || want[entry.Mangled] {
+			return true
+		}
+	}
+	return false
+}

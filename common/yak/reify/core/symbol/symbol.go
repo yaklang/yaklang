@@ -175,36 +175,14 @@ func looksEncoded(name string) bool {
 // constness qualifies the member function, not the class. A name that is not a
 // nested mangled name has no class scope.
 func ClassScope(name string) string {
-	prefix := ""
-	switch {
-	case strings.HasPrefix(name, "_ZNK"): // const method
-		prefix, name = "_ZN", name[len("_ZNK"):]
-	case strings.HasPrefix(name, "__ZNK"):
-		prefix, name = "__ZN", name[len("__ZNK"):]
-	case strings.HasPrefix(name, "_ZN"):
-		prefix, name = "_ZN", name[len("_ZN"):]
-	case strings.HasPrefix(name, "__ZN"):
-		prefix, name = "__ZN", name[len("__ZN"):]
-	default:
+	prefix, components, rest, ok := splitMangled(name)
+	if !ok {
 		return ""
-	}
-	var components []string
-	for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
-		length := 0
-		for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
-			length = length*10 + int(name[0]-'0')
-			name = name[1:]
-		}
-		if length <= 0 || length > len(name) {
-			return ""
-		}
-		components = append(components, name[:length])
-		name = name[length:]
 	}
 	// Constructors and destructors have no name component of their own: the
 	// encoding appends C1/C2/C3 or D0/D1/D2 directly after the class. Every
 	// parsed component therefore belongs to the class.
-	if ctorOrDtor(name) {
+	if ctorOrDtor(rest) {
 		if len(components) == 0 {
 			return ""
 		}
@@ -220,6 +198,44 @@ func ClassScope(name string) string {
 		class.WriteString(component)
 	}
 	return class.String()
+}
+
+// IsCtorOrDtor reports whether a mangled name is a constructor or destructor.
+// The encoding marks them with C1/C2/C3 or D0/D1/D2 where a method name would
+// be length-prefixed.
+func IsCtorOrDtor(name string) bool {
+	_, _, rest, ok := splitMangled(name)
+	return ok && ctorOrDtor(rest)
+}
+
+// splitMangled parses an Itanium nested name into its prefix, length-prefixed
+// components and the encoding remainder (a method name or a ctor/dtor marker).
+func splitMangled(name string) (prefix string, components []string, rest string, ok bool) {
+	switch {
+	case strings.HasPrefix(name, "_ZNK"): // const method
+		prefix, name = "_ZN", name[len("_ZNK"):]
+	case strings.HasPrefix(name, "__ZNK"):
+		prefix, name = "__ZN", name[len("__ZNK"):]
+	case strings.HasPrefix(name, "_ZN"):
+		prefix, name = "_ZN", name[len("_ZN"):]
+	case strings.HasPrefix(name, "__ZN"):
+		prefix, name = "__ZN", name[len("__ZN"):]
+	default:
+		return "", nil, "", false
+	}
+	for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+		length := 0
+		for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+			length = length*10 + int(name[0]-'0')
+			name = name[1:]
+		}
+		if length <= 0 || length > len(name) {
+			return "", nil, "", false
+		}
+		components = append(components, name[:length])
+		name = name[length:]
+	}
+	return prefix, components, name, true
 }
 
 // ctorOrDtor reports whether an encoding remainder starts with a constructor

@@ -2592,7 +2592,13 @@ func (r *recovery) uniteClassViews(candidates []*Struct) []*Struct {
 			kept = append(kept, candidate)
 			continue
 		}
-		class = roots[class]
+		root := roots[class]
+		if root.offset != 0 {
+			// A multiple-inheritance base subobject starts after the primary
+			// base; its fields move by that offset.
+			shiftLayout(candidate, root.offset)
+		}
+		class = root.class
 		existing := byClass[class]
 		if existing == nil {
 			candidate.class = class
@@ -2624,7 +2630,16 @@ func (r *recovery) uniteClassViews(candidates []*Struct) []*Struct {
 // that observes it. A base class with exactly one derived class in the program
 // is part of that derived object; an ambiguous base (two derived classes, or
 // none) keeps its own identity.
-func (r *recovery) classRoots(candidates []*Struct) map[string]string {
+// classRoot is the most derived class that observes a base class, and the byte
+// offset of the base subobject inside it. A multiple-inheritance base starts at
+// a nonzero offset, so its fields must shift before they join the derived
+// layout.
+type classRoot struct {
+	class  string
+	offset int64
+}
+
+func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 	present := make(map[string]bool, len(candidates))
 	classes := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -2636,52 +2651,89 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]string {
 		classes = append(classes, class)
 	}
 	sort.Strings(classes)
-	roots := make(map[string]string, len(classes))
+	roots := make(map[string]classRoot, len(classes))
 	for _, class := range classes {
-		derived, ambiguous := "", false
+		derived := ""
+		var offset int64
+		ambiguous := false
 		for _, other := range classes {
-			if other == class || !r.classDerives(other, class) {
+			if other == class {
 				continue
 			}
-			if derived != "" {
+			offsets := r.classOffsets(other, class)
+			if len(offsets) == 0 {
+				continue
+			}
+			// Two derived classes, or two inheritance paths with different
+			// offsets, make the base's owner ambiguous.
+			if len(offsets) > 1 || (derived != "" && derived != other) {
 				ambiguous = true
 				break
 			}
-			derived = other
+			derived, offset = other, offsets[0]
 		}
 		if derived != "" && !ambiguous {
-			roots[class] = derived
+			roots[class] = classRoot{class: derived, offset: offset}
 			continue
 		}
-		roots[class] = class
+		roots[class] = classRoot{class: class}
 	}
 	return roots
 }
 
-// classDerives reports whether derived has base in its base-class closure.
-func (r *recovery) classDerives(derived, base string) bool {
-	if r.options.ClassBases == nil {
-		return false
+// classOffsets returns the byte offset of base inside derived for every
+// inheritance path. More than one offset means the hierarchy is ambiguous.
+func (r *recovery) classOffsets(derived, base string) []int64 {
+	if r.options.ClassBases == nil || derived == base {
+		return nil
 	}
-	seen := map[string]bool{derived: true}
-	queue := []string{derived}
-	for depth := 0; depth < 8 && len(queue) > 0; depth++ {
+	offsets := map[string][]int64{derived: {0}}
+	found := make(map[int64]bool)
+	frontier := []string{derived}
+	for depth := 0; depth < 8 && len(frontier) > 0; depth++ {
 		var next []string
-		for _, current := range queue {
+		for _, current := range frontier {
 			for _, parent := range r.classBases(current) {
-				if parent.Class == base {
-					return true
+				for _, prefix := range offsets[current] {
+					sum := prefix + parent.Offset
+					if parent.Class == base {
+						found[sum] = true
+						continue
+					}
+					if containsOffset(offsets[parent.Class], sum) {
+						continue
+					}
+					offsets[parent.Class] = append(offsets[parent.Class], sum)
+					next = append(next, parent.Class)
 				}
-				if seen[parent.Class] {
-					continue
-				}
-				seen[parent.Class] = true
-				next = append(next, parent.Class)
 			}
 		}
-		queue = next
+		frontier = next
+	}
+	result := make([]int64, 0, len(found))
+	for offset := range found {
+		result = append(result, offset)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i] < result[j] })
+	return result
+}
+
+func containsOffset(offsets []int64, want int64) bool {
+	for _, offset := range offsets {
+		if offset == want {
+			return true
+		}
 	}
 	return false
+}
+
+// shiftLayout moves a base-subobject view to its offset inside the derived
+// object.
+func shiftLayout(layout *Struct, delta int64) {
+	for index := range layout.Fields {
+		layout.Fields[index].Offset += delta
+	}
+	layout.Size += delta
 }
 
 func (r *recovery) classBases(class string) []ClassBase {
@@ -2710,8 +2762,9 @@ func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
 	// a parameter location has a synthetic negative id with no instruction of
 	// its own. The parameters unioned into the object still name the class.
 	classes := make(map[string]bool)
+	root := r.uf.find(id)
 	for param := range r.params {
-		if r.uf.find(param) != id {
+		if r.uf.find(param) != root {
 			continue
 		}
 		if class, ok := r.thisClassOfID(param); ok {
@@ -2750,7 +2803,7 @@ func (r *recovery) thisClassOfID(id int64) (string, bool) {
 // needs neither a language hint nor debug information. A free function view
 // keeps the shape merge: it could observe either class.
 func (r *recovery) foreignMethodViews(left, right *Struct) bool {
-	if left == nil || right == nil || !left.Interior || !right.Interior || identicalLayout(left, right) {
+	if left == nil || right == nil || identicalLayout(left, right) {
 		return false
 	}
 	leftClass, rightClass := r.methodClassOf(left), r.methodClassOf(right)
