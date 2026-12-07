@@ -61,3 +61,23 @@ func TestMatchesNameKeepsDisplayAndMangled(t *testing.T) {
 		t.Fatal("unrelated name matched")
 	}
 }
+
+func TestClassScopeOfConstructorsAndDestructors(t *testing.T) {
+	for name, want := range map[string]string{
+		"_ZN5AlphaC1Ev": "_ZN5Alpha",
+		"_ZN5AlphaC2Ev": "_ZN5Alpha",
+		"_ZN5AlphaD1Ev": "_ZN5Alpha",
+		"_ZN5AlphaD0Ev": "_ZN5Alpha",
+		"_ZN4node11EnvironmentC1EPNS_11IsolateDataE": "_ZN4node11Environment",
+		"_ZN4node11Environment5TimerC1Ev":            "_ZN4node11Environment5Timer",
+		"_ZN5Alpha4set0Em":                           "_ZN5Alpha",
+		"_ZNK5Alpha4get0Ev":                          "_ZN5Alpha",
+		"__ZNK5Alpha4get0Ev":                         "__ZN5Alpha",
+		"_Z3addii":                                   "",
+		"main":                                       "",
+	} {
+		if got := ClassScope(name); got != want {
+			t.Fatalf("ClassScope(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

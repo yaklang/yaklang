@@ -114,6 +114,9 @@ type Config struct {
 	// ClassScope appends every method of Function's C++ class so the class
 	// layout collects accesses from the whole class, not one call graph.
 	ClassScope bool
+	// ClassScopeLimit bounds the methods a class-scope lift appends. Zero uses
+	// the default.
+	ClassScopeLimit int
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -190,6 +193,15 @@ func WithCallees(enabled bool) Option { return func(config *Config) { config.Cal
 // The mangled class scope proves each method's arg0 is a this value of that
 // class, so the extra bodies observe the same layout.
 func WithClassScope(enabled bool) Option { return func(config *Config) { config.ClassScope = enabled } }
+
+// WithClassScopeLimit bounds the class-scope expansion.
+func WithClassScopeLimit(limit int) Option {
+	return func(config *Config) {
+		if limit > 0 {
+			config.ClassScopeLimit = limit
+		}
+	}
+}
 
 // WithFormat forces one loader by format name. It is needed only for a format
 // that carries no magic, such as a COM image.
@@ -355,7 +367,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		}
 	}
 	if settings.ClassScope && settings.Function != "" {
-		if err := expandClassScope(ctx, artifact, settings.Function, parsed); err != nil {
+		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
 			return nil, err
 		}
 	}
