@@ -407,6 +407,18 @@ func (c *Call) handlerReturnType() {
 }
 
 // handler if method, set object for first argument
+// parameterMemberBudgetExhausted reports whether synthesizing one more member
+// hop would exceed the depth or per-function quota.
+func parameterMemberBudgetExhausted(object Value, function *Function) bool {
+	if function != nil && len(function.ParameterMembers) >= maxFunctionParameterMembers {
+		return true
+	}
+	if member, ok := ToParameterMember(object); ok && member.depth >= maxParameterMemberDepth {
+		return true
+	}
+	return false
+}
+
 func (c *Call) handleCalleeFunction() {
 	defer c.markPersistenceDirty()
 	function := c.GetFunc()
@@ -453,6 +465,14 @@ func (c *Call) handleCalleeFunction() {
 	defer func() {
 		recoverBuilder()
 	}()
+
+	// A self-recursive callee grows its own ParameterMembers every recursion:
+	// Walk(v, n.left) inside Walk(v, n) turns the members produced by the
+	// previous recursion into new ones. common/javascript/walk.go:Walk reached
+	// 3.88M members and 6.4GB before the OOM killer, and ir_offsets grew to
+	// 8.2M rows from that one 400-byte function. Stop synthesizing hops for a
+	// self-recursive callee and for chains past the depth/quota caps.
+	selfRecursive := funcTyp.This != nil && funcTyp.This == function
 
 	members := funcTyp.LiveParameterMembers()
 	for true {
@@ -568,6 +588,12 @@ func (c *Call) handleCalleeFunction() {
 			}
 
 			if utils.IsNil(val) {
+				if selfRecursive || parameterMemberBudgetExhausted(object, function) {
+					// Stop here: ArgMember[0..k-1] stays aligned with the callee's
+					// existing ParameterMembers[0..k-1], and the deeper hops only
+					// exist because the callee keeps appending to its own list.
+					break
+				}
 				if wantFunction {
 					val = builder.ReadMemberCallMethod(object, actualKey)
 				} else {

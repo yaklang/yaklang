@@ -505,9 +505,14 @@ func (c *Config) GetFileHandler(
 		// Use sync.Once to avoid setting/logging 98 times (once per concurrent worker).
 		gomeMemLimitOnce.Do(func() {
 			totalMem := systemMemoryTotalBytes()
-			if memLimit, enabled := c.resolveCompileMemoryLimit(totalMem); enabled && memLimit < debug.SetMemoryLimit(-1) {
-				debug.SetMemoryLimit(memLimit)
-				log.Infof("[ssa-compile] large project: set GOMEMLIMIT=%s (usable of %s system memory, compile_memory_limit)",
+			if memLimit, enabled := c.resolveCompileMemoryLimit(totalMem); enabled {
+				// Record the budget through the compile-unit path instead of
+				// setting the runtime limit here: limitLocalSQLiteCompileHeap
+				// already registered a smaller budget before the project size was
+				// known, and a direct SetMemoryLimit would be overwritten by the
+				// next unit registration.
+				setLargeProjectHeapLimit(memLimit)
+				log.Infof("[ssa-compile] large project: GOMEMLIMIT=%s (usable of %s system memory, compile_memory_limit)",
 					formatFileSize(int(memLimit)), formatFileSize(int(totalMem)))
 			}
 		})

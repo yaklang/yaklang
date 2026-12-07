@@ -11,15 +11,16 @@ import (
 var offsetKeyComparisonSink bool
 
 func TestOffsetDedupKeyDoesNotAllocateStrings(t *testing.T) {
-	key := offsetDedupKey(123456, "source-content-hash", 12345, 54321)
+	key := offsetDedupKey(123456, 7, 3, 12345, 54321)
 	n := testing.AllocsPerRun(100, func() {
-		offsetKeyComparisonSink = key == offsetDedupKey(123456, "source-content-hash", 12345, 54321)
+		offsetKeyComparisonSink = key == offsetDedupKey(123456, 7, 3, 12345, 54321)
 	})
 	require.Zero(t, n, "checking a saved offset should not allocate ID strings or a joined key")
-	require.NotEqual(t, key, offsetDedupKey(123457, "source-content-hash", 12345, 54321))
-	require.NotEqual(t, key, offsetDedupKey(123456, "other-source", 12345, 54321))
-	require.NotEqual(t, key, offsetDedupKey(123456, "source-content-hash", 12346, 54321))
-	require.NotEqual(t, key, offsetDedupKey(123456, "source-content-hash", 12345, 54322))
+	require.NotEqual(t, key, offsetDedupKey(123457, 7, 3, 12345, 54321))
+	require.NotEqual(t, key, offsetDedupKey(123456, 8, 3, 12345, 54321))
+	require.NotEqual(t, key, offsetDedupKey(123456, 7, 4, 12345, 54321))
+	require.NotEqual(t, key, offsetDedupKey(123456, 7, 3, 12346, 54321))
+	require.NotEqual(t, key, offsetDedupKey(123456, 7, 3, 12345, 54322))
 }
 
 func TestOffsetDedupPreservesVariableAliases(t *testing.T) {

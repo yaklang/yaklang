@@ -131,6 +131,9 @@ func (task compileBatchCleanup) run() error {
 			// would enqueue evictions ahead of the bounded explicit flush.
 			task.program.Cache.EnableInstructionSpill()
 		}
+		// The live heap grows across batches; re-apply the budget so it keeps a
+		// GC goal above it instead of pinning next_gc to heap_alloc.
+		refreshCompileUnitMemoryLimit()
 		task.program.CheckMemoryPressure(task.batchIndex+1, task.batchCount)
 		memPressure := step()
 		if stats := task.program.Cache.InstructionCacheStats(); true {

@@ -41,7 +41,7 @@ func TestReleaseSettledDropsResidentMembershipOnly(t *testing.T) {
 	var programName string
 	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
 		if key.value == oldValue.GetId() {
-			programName = key.program
+			programName = prog.GetProgramName()
 			return false
 		}
 		return true
@@ -115,7 +115,7 @@ func TestReleaseSettledKeepsUnflushedIndexWritable(t *testing.T) {
 
 	var programName string
 	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
+		programName = prog.GetProgramName()
 		return false
 	})
 	require.NotEmpty(t, programName)
@@ -143,7 +143,7 @@ func TestAddVariableAfterSettledReleaseStaysFindable(t *testing.T) {
 
 	var programName string
 	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
+		programName = prog.GetProgramName()
 		return false
 	})
 	require.NotEmpty(t, programName)
@@ -172,7 +172,7 @@ func TestFindByVariableExSurvivesSettledRelease(t *testing.T) {
 	require.NoError(t, store.Flush())
 	var programName string
 	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
+		programName = prog.GetProgramName()
 		return false
 	})
 	require.Greater(t, store.ReleaseSettled(programName), 0)
@@ -202,7 +202,7 @@ func TestVariableRegisteredAfterSettledReleaseIsSaved(t *testing.T) {
 	var programName string
 	var variableID int64
 	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
-		programName = key.program
+		programName = prog.GetProgramName()
 		return false
 	})
 	require.NotEmpty(t, programName)

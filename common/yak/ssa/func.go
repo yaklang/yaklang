@@ -186,6 +186,16 @@ func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Va
 }
 func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterMember, key Value) *ParameterMember {
 	defer f.Function.markPersistenceDirty()
+	// The same member path is read repeatedly (a loop body re-visits n.left),
+	// and each miss used to append another identical member to the function.
+	// Reuse the one already in scope when the key matches.
+	if f.Function != nil {
+		if existing := f.PeekValueInThisFunction(name); existing != nil {
+			if pm, ok := ToParameterMember(existing); ok && pm.MemberCallKey == key.GetId() {
+				return pm
+			}
+		}
+	}
 	paraMember := NewMoreParamMember(name, f, member, key)
 	variable := f.CreateVariable(name)
 	f.AssignVariable(variable, paraMember)
