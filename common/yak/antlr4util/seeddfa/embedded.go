@@ -1,5 +1,31 @@
 //go:build !irify_exclude
 
+// Package seeddfa embeds zstd-compressed pre-warmed SLL parser DFA snapshots
+// (assets/*.dfa.zst) for heavy ANTLR frontends (C, C++, C#, Go, Java, Kotlin, Rust).
+//
+// Grammar (.g4) Update & Maintenance Guide:
+//  1. Runtime Safety (Stale Assets Never Break Parsing):
+//     Every .dfa.zst header contains SHA256(serializedATN). If a .g4 grammar is
+//     modified and regenerated before refreshing its .dfa.zst asset, ImportSeedDFA
+//     detects the fingerprint mismatch in <1µs, ignores the stale seed without
+//     error, and transparently falls back to dynamic ATN construction.
+//  2. Automatic Refresh via Codegen Wrapper:
+//     Running ./common/yak/antlr4util/antlr4 (or antlr4.bat) on any seeded
+//     *Parser.g4 automatically refreshes assets/<lang>.dfa.zst (set
+//     YAK_SKIP_SEED_DFA=1 to skip during intermediate edits).
+//  3. One-Command Cross-Platform Regeneration (No External Repo Required):
+//       go generate ./common/yak/antlr4util/seeddfa
+//     Or refresh a single language (c, cpp, csharp, golang, java, kotlin, rust):
+//       go test -count=1 -run ^TestGenerateSeedDFA$ ./common/yak/ssaapi -args -seeddfa.regen -seeddfa.lang=golang
+//     If YAK_AST_BENCH_ROOT is set on the machine, extended benchmark corpora are
+//     included automatically; otherwise in-repo test corpora are used.
+//  4. CI Staleness Gate:
+//     TestEmbeddedSeedDFA in ./common/yak/ssaapi verifies all 7 embedded seeds
+//     match the current generated parser ATNs and prints the exact regeneration
+//     command if a .g4 change forgot to update its .dfa.zst file.
+//
+//go:generate go test -count=1 -run ^TestGenerateSeedDFA$ github.com/yaklang/yaklang/common/yak/ssaapi -args -seeddfa.regen
+
 package seeddfa
 
 import (

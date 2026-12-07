@@ -8,11 +8,13 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -55,6 +57,11 @@ type seedGrammar struct {
 // decisions in complex grammars like Rust and Kotlin.
 const seedDFACompressedBudget = 220 * 1024
 
+var (
+	seedDFARegenFlag = flag.Bool("seeddfa.regen", false, "write zstd seed DFA assets into common/yak/antlr4util/seeddfa/assets")
+	seedDFALangFlag  = flag.String("seeddfa.lang", "", "optional comma/space-separated subset of seed languages to regenerate")
+)
+
 var seedGrammars = map[ssaconfig.Language]seedGrammar{
 	ssaconfig.C:      {cparser.GetLexerATN, cparser.GetParserATN, cparser.GetParserSerializedATN, "c2ssa/test/code"},
 	ssaconfig.CPP:    {cppparser.GetCPPLexerATN, cppparser.GetCPPParserATN, cppparser.GetCPPParserSerializedATN, "cpp/cpp2ssa/test/code"},
@@ -87,7 +94,9 @@ func TestEmbeddedSeedDFA(t *testing.T) {
 			require.NotSame(t, shared, fresh)
 			require.NotSame(t, shared.ParserPredictionContextCache, fresh.ParserPredictionContextCache)
 			require.NotSame(t, shared.ParserDfaCache[0], fresh.ParserDfaCache[0])
-			require.True(t, slices.ContainsFunc(shared.ParserDfaCache, func(dfa *antlr.DFA) bool { return dfa.Len() > 0 }))
+			require.Truef(t, slices.ContainsFunc(shared.ParserDfaCache, func(dfa *antlr.DFA) bool { return dfa.Len() > 0 }),
+				"embedded seed DFA for %s did not populate any parser DFA (stale after a .g4 / serializedATN update; runtime safely fell back to dynamic ATN, please refresh common/yak/antlr4util/seeddfa/assets/%s.dfa.zst via: go generate ./common/yak/antlr4util/seeddfa)",
+				fixture.language, fixture.language)
 
 			var group sync.WaitGroup
 			for i := 0; i < 8; i++ {
@@ -106,21 +115,60 @@ func TestEmbeddedSeedDFA(t *testing.T) {
 	}
 }
 
-// TestGenerateSeedDFA writes reproducible snapshots from benchmark and test
-// fixtures. Set YAK_AST_BENCH_ROOT and YAK_ANTLR_SEED_OUT to run it.
-// YAK_ANTLR_SEED_REPORT optionally records compression and import timings.
+// TestGenerateSeedDFA writes reproducible snapshots into common/yak/antlr4util/seeddfa/assets
+// (via `go generate ./common/yak/antlr4util/seeddfa` or `-args -seeddfa.regen`) or into
+// YAK_ANTLR_SEED_OUT. When YAK_AST_BENCH_ROOT is present it includes benchmark corpora;
+// otherwise it trains self-contained on in-repo source/test fixtures.
 func TestGenerateSeedDFA(t *testing.T) {
 	out := os.Getenv("YAK_ANTLR_SEED_OUT")
-	if out == "" {
-		t.Skip("set YAK_ANTLR_SEED_OUT to generate the parser seeds")
+	if out == "" && *seedDFARegenFlag {
+		out = repoRootPath(t, "common/yak/antlr4util/seeddfa/assets")
 	}
-	root := os.Getenv("YAK_AST_BENCH_ROOT")
-	require.NotEmpty(t, root)
+	if out == "" {
+		t.Skip("pass -args -seeddfa.regen (or go generate ./common/yak/antlr4util/seeddfa) or set YAK_ANTLR_SEED_OUT to generate parser seeds")
+	}
+	langFilterRaw := strings.TrimSpace(*seedDFALangFlag)
+	if langFilterRaw == "" {
+		langFilterRaw = strings.TrimSpace(os.Getenv("YAK_ANTLR_SEED_LANG"))
+	}
+	var langFilter []string
+	if langFilterRaw != "" {
+		langFilter = strings.FieldsFunc(langFilterRaw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+		for _, name := range langFilter {
+			require.Containsf(t, seedGrammars, ssaconfig.Language(name), "unknown seeddfa language %q", name)
+		}
+	}
+	generateSeedDFAAssets(t, out, os.Getenv("YAK_AST_BENCH_ROOT"), os.Getenv("YAK_ANTLR_SEED_REPORT"), langFilter)
+}
+
+func TestSeedDFAInRepoFallbackGeneration(t *testing.T) {
+	out := t.TempDir()
+	generateSeedDFAAssets(t, out, "", "", []string{ssaconfig.CPP.String()})
+	data, err := os.ReadFile(filepath.Join(out, "cpp.dfa.zst"))
+	require.NoError(t, err)
+	require.NotEmpty(t, data)
+}
+
+func generateSeedDFAAssets(t *testing.T, out, benchRoot, reportPath string, langFilter []string) {
+	t.Helper()
+	hasBenchRoot := false
+	if benchRoot != "" {
+		if info, err := os.Stat(benchRoot); err == nil && info.IsDir() {
+			hasBenchRoot = true
+		}
+	}
 	require.NoError(t, os.MkdirAll(out, 0o755))
 	var reports []seedDFAReport
+	expectedCount := len(seedGrammars)
+	if len(langFilter) > 0 {
+		expectedCount = len(langFilter)
+	}
 	for _, fixture := range astParseFixtures {
 		grammar, ok := seedGrammars[fixture.language]
 		if !ok {
+			continue
+		}
+		if len(langFilter) > 0 && !slices.Contains(langFilter, fixture.language.String()) {
 			continue
 		}
 		t.Run(fixture.language.String(), func(t *testing.T) {
@@ -141,13 +189,30 @@ func TestGenerateSeedDFA(t *testing.T) {
 				// shipped with ITC and headers for its small C++ corpus.
 				training.suffixes += " .c .h .hpp"
 			}
-			sample := readASTCorpusSampleSize(t, root, training, 24)
-			fixtures := training
-			fixtures.corpus = grammar.fixtures
-			local := readASTCorpusSampleSize(t, repoRootPath(t, "common/yak"), fixtures, 16)
-			sources := append(sample.sources, local.sources...)
 			digest := sha256.New()
-			fmt.Fprintf(digest, "%x\n%x\n%x\n", sha256.Sum256([]byte(fixture.source)), sample.digest, local.digest)
+			fmt.Fprintf(digest, "%x\n", sha256.Sum256([]byte(fixture.source)))
+			var sources []string
+			if hasBenchRoot {
+				sample := readASTCorpusSampleSize(t, benchRoot, training, 24)
+				fixtures := training
+				fixtures.corpus = grammar.fixtures
+				local := readASTCorpusSampleSize(t, repoRootPath(t, "common/yak"), fixtures, 16)
+				sources = append(sample.sources, local.sources...)
+				fmt.Fprintf(digest, "%x\n%x\n", sample.digest, local.digest)
+			} else {
+				fixtures := training
+				fixtures.corpus = grammar.fixtures
+				local := readASTCorpusSampleSize(t, repoRootPath(t, "common/yak"), fixtures, 64)
+				sources = append(sources, local.sources...)
+				fmt.Fprintf(digest, "%x\n", local.digest)
+				if fixture.language == ssaconfig.GO {
+					goExtra := training
+					goExtra.corpus = "antlr4util"
+					extra := readASTCorpusSampleSize(t, repoRootPath(t, "common/yak"), goExtra, 16)
+					sources = append(sources, extra.sources...)
+					fmt.Fprintf(digest, "%x\n", extra.digest)
+				}
+			}
 			parseErrors := 0
 			for _, source := range sources {
 				if _, err := builder.ParseAST(source, cache); err != nil {
@@ -156,7 +221,16 @@ func TestGenerateSeedDFA(t *testing.T) {
 			}
 			antlr.SetDecisionProfileEnabled(false)
 			raw := selectSeedDecisions(t, serialized, cache, antlr.SnapshotDecisionProfile())
-			gzipData, zstdData, gzipUS, zstdUS := compareSeedCompression(t, raw)
+			var gzipData, zstdData []byte
+			var gzipUS, zstdUS, importUS float64
+			if reportPath != "" {
+				gzipData, zstdData, gzipUS, zstdUS = compareSeedCompression(t, raw)
+			} else {
+				zstdEncoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
+				require.NoError(t, err)
+				zstdData = zstdEncoder.EncodeAll(raw, nil)
+				require.NoError(t, zstdEncoder.Close())
+			}
 			require.LessOrEqual(t, len(zstdData), seedDFACompressedBudget)
 			fresh := ssa.NewAntlrCacheFromATN(lexerATN, parserATN)
 			installed, err := antlr.ImportSeedDFA(serialized, fresh.ParserDfaCache, fresh.ParserPredictionContextCache, raw)
@@ -169,29 +243,32 @@ func TestGenerateSeedDFA(t *testing.T) {
 					states += n
 				}
 			}
-			importTime := testing.Benchmark(func(b *testing.B) {
-				for i := 0; i < b.N; i++ {
-					fresh := ssa.NewAntlrCacheFromATN(lexerATN, parserATN)
-					if ok, err := antlr.ImportSeedDFA(serialized, fresh.ParserDfaCache, fresh.ParserPredictionContextCache, raw); !ok || err != nil {
-						b.Fatalf("seed import failed: %v", err)
+			if reportPath != "" {
+				importTime := testing.Benchmark(func(b *testing.B) {
+					for i := 0; i < b.N; i++ {
+						fresh := ssa.NewAntlrCacheFromATN(lexerATN, parserATN)
+						if ok, err := antlr.ImportSeedDFA(serialized, fresh.ParserDfaCache, fresh.ParserPredictionContextCache, raw); !ok || err != nil {
+							b.Fatalf("seed import failed: %v", err)
+						}
 					}
-				}
-			})
+				})
+				importUS = float64(importTime.NsPerOp()) / 1000
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(out, fixture.language.String()+".dfa.zst"), zstdData, 0o644))
 			reports = append(reports, seedDFAReport{
 				Language: fixture.language, CorpusSHA256: fmt.Sprintf("%x", digest.Sum(nil)),
 				FilesTrained: len(sources) + 1, ParseErrors: parseErrors,
 				RawBytes: len(raw), GzipBytes: len(gzipData), ZstdBytes: len(zstdData),
-				GzipDecodeUS: gzipUS, ZstdDecodeUS: zstdUS, ImportUS: float64(importTime.NsPerOp()) / 1000,
+				GzipDecodeUS: gzipUS, ZstdDecodeUS: zstdUS, ImportUS: importUS,
 				Decisions: decisions, States: states,
 			})
 		})
 	}
-	require.Len(t, reports, len(seedGrammars))
-	if path := os.Getenv("YAK_ANTLR_SEED_REPORT"); path != "" {
+	require.Len(t, reports, expectedCount)
+	if reportPath != "" {
 		data, err := json.MarshalIndent(reports, "", "  ")
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(path, append(data, '\n'), 0o644))
+		require.NoError(t, os.WriteFile(reportPath, append(data, '\n'), 0o644))
 	}
 }
 
