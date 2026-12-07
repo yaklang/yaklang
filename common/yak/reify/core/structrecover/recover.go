@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -115,6 +116,9 @@ type fieldEvidence struct {
 	read    bool
 	write   bool
 	pointer bool
+	// unsignedHits and signedHits count uses that prove one signedness.
+	unsignedHits int
+	signedHits   int
 	// value is the last value stored through this field, used to type frame
 	// slots that hold a pointer to a recovered object.
 	value int64
@@ -1077,6 +1081,146 @@ func (r *recovery) collect() {
 			r.pointerTarget[ref] = id
 		}
 	}
+	r.collectSignedness()
+}
+
+// collectSignedness marks a field unsigned or signed from the uses of the value
+// loaded from it. The machine carries the operation, not the C type, so the
+// evidence is the operation: an unsigned comparison, division, modulo or
+// logical shift, a zero extension, or a low-bit mask is unsigned; a sign
+// extension, an arithmetic shift or a signed division is signed. A field with
+// no such use stays an int, because the machine cannot tell.
+func (r *recovery) collectSignedness() {
+	for site, ref := range r.siteField {
+		_, value := r.valueOf(site)
+		if value == nil {
+			continue
+		}
+		evidence := r.objects[ref.base]
+		if evidence == nil {
+			continue
+		}
+		field := evidence.fields[ref.offset]
+		if field == nil {
+			continue
+		}
+		unsigned, signed := signednessEvidence(value, fieldBits(field))
+		field.unsignedHits += unsigned
+		field.signedHits += signed
+	}
+}
+
+// signednessEvidence counts the users that prove one signedness for a loaded
+// value.
+func signednessEvidence(value ssa.Value, bits int64) (unsigned, signed int) {
+	seen := make(map[int64]bool)
+	var walk func(current ssa.Value, depth int)
+	walk = func(current ssa.Value, depth int) {
+		if current == nil || depth > 4 || seen[current.GetId()] {
+			return
+		}
+		seen[current.GetId()] = true
+		for _, user := range current.GetUsers() {
+			switch instruction := user.(type) {
+			case *ssa.TypeCast:
+				if instruction.Value != current.GetId() {
+					continue
+				}
+				name := ssaTypeName(instruction.GetType())
+				source := widthOfTypeName(ssaTypeName(current.GetType()))
+				target := widthOfTypeName(name)
+				if isSignedIntegerName(name) && (source == 0 || target == 0 || target >= source) {
+					// The converter inserts an intN cast when it treats the
+					// value as signed. A zero extension to iN is only the
+					// register model, so it is not evidence.
+					signed++
+				}
+				walk(instruction, depth+1)
+			case *ssa.BinOp:
+				if instruction.X != current.GetId() && instruction.Y != current.GetId() {
+					continue
+				}
+				operandType := ssaTypeName(current.GetType())
+				if widthOfTypeName(operandType) != bits {
+					// The operation runs at another width after a widening;
+					// only the field's own width describes the field.
+					continue
+				}
+				switch instruction.Op {
+				case ssa.OpDiv, ssa.OpMod, ssa.OpShr:
+					switch {
+					case isSignedIntegerName(operandType):
+						signed++
+					case isUnsignedIntegerName(operandType):
+						unsigned++
+					}
+				case ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
+					// A signed ordering compare normalizes its operand to intN,
+					// so a direct use is the unsigned form.
+					unsigned++
+				}
+			}
+		}
+	}
+	walk(value, 0)
+	if signed > 0 {
+		// A signed use rules out the field: a bit pattern can be read both
+		// ways, and only the signed read is definite.
+		return 0, signed
+	}
+	return unsigned, 0
+}
+
+// fieldBits returns the width of the value a field holds.
+func fieldBits(field *fieldEvidence) int64 {
+	if field == nil || field.size <= 0 {
+		return 0
+	}
+	return field.size * 8
+}
+
+// ssaTypeName returns the name a type is spelled with, empty for nil.
+func ssaTypeName(typ ssa.Type) string {
+	if typ == nil {
+		return ""
+	}
+	return typ.String()
+}
+
+// isSignedIntegerName reports the converter's signed integer spelling: int32,
+// int64, int16, int8.
+func isSignedIntegerName(name string) bool {
+	return strings.HasPrefix(name, "int") && widthOfTypeName(name) > 0
+}
+
+// isUnsignedIntegerName reports the converter's unsigned integer spelling:
+// i32, i64. The name starts with i and is digits after that.
+func isUnsignedIntegerName(name string) bool {
+	if len(name) < 2 || name[0] != 'i' {
+		return false
+	}
+	for _, char := range name[1:] {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// widthOfTypeName reads the bit width from a type name such as i32 or int64.
+func widthOfTypeName(name string) int64 {
+	start := len(name)
+	for start > 0 && name[start-1] >= '0' && name[start-1] <= '9' {
+		start--
+	}
+	if start == len(name) {
+		return 0
+	}
+	width, err := strconv.ParseInt(name[start:], 10, 32)
+	if err != nil {
+		return 0
+	}
+	return width
 }
 
 // unify folds the evidence of every aliased base into one object and rewrites
@@ -2256,6 +2400,9 @@ func mergeEvidence(into, from *Struct) {
 		field.Read = field.Read || other.Read
 		field.Write = field.Write || other.Write
 		field.Hits += other.Hits
+		field.unsignedHits += other.unsignedHits
+		field.signedHits += other.signedHits
+		field.Unsigned = field.unsignedHits > field.signedHits
 		switch {
 		case other.Kind == KindPointer:
 			field.Kind = KindPointer
@@ -2353,6 +2500,9 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 			Write:      entry.write,
 			Hits:       entry.hits,
 			Confidence: confidence(entry.hits, 0),
+			// Only a use that proves one signedness names it. A field with
+			// equal or zero evidence stays a plain int.
+			Unsigned: entry.unsignedHits > entry.signedHits,
 		}
 		if target, ok := targets[fieldRef{base: evidence.object, offset: offset}]; ok {
 			field.PointerTo = target

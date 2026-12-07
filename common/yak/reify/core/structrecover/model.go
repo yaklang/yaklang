@@ -69,6 +69,11 @@ type Field struct {
 	Write      bool    `json:"write,omitempty"`
 	Hits       int     `json:"hits"`
 	Confidence float64 `json:"confidence"`
+	// unsignedHits and signedHits count the uses that show the field's
+	// signedness. They are internal: the model exposes the decision, not the
+	// tally.
+	unsignedHits int
+	signedHits   int
 }
 
 // End returns the first byte after the field. An array field stores the
