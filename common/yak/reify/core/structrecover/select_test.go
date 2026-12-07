@@ -126,3 +126,44 @@ func TestRenderCExactUnionMembers(t *testing.T) {
 		t.Fatalf("field after union missing:\n%s", source)
 	}
 }
+
+func TestUnnamedFieldsKeepLayout(t *testing.T) {
+	structs := []*Struct{{
+		Name:    "outer",
+		Size:    24,
+		Members: []int64{7},
+		Fields: []Field{
+			{Offset: 0, Size: 4, Kind: KindInt},
+			{Offset: 4, Size: 8, Kind: KindInt},
+			{Offset: 16, Size: 4, Kind: KindInt},
+		},
+	}}
+	if err := (HeuristicNamer{}).Name(context.Background(), structs); err != nil {
+		t.Fatal(err)
+	}
+	for index, want := range []struct {
+		name   string
+		offset int64
+		size   int64
+	}{
+		{"field_0", 0, 4},
+		{"field_4", 4, 8},
+		{"field_16", 16, 4},
+	} {
+		field := structs[0].Fields[index]
+		if field.Name != want.name || field.Offset != want.offset || field.Size != want.size {
+			t.Fatalf("field[%d] = %+v, want name=%q offset=%d size=%d", index, field, want.name, want.offset, want.size)
+		}
+	}
+	source := RenderC(structs)
+	for _, want := range []string{
+		"int32_t field_0;",
+		"int64_t field_4;",
+		"uint8_t pad_12[4];",
+		"int32_t field_16;",
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("unnamed layout lacks %q:\n%s", want, source)
+		}
+	}
+}
