@@ -85,7 +85,7 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	// The schema patches run on open; call them again to prove index
 	// maintenance is idempotent on every dialect.
 	patchIrCodeIndex(db)
-	patchIrTypeIndexes(db)
+	require.NoError(t, patchIrTypeIndexes(db))
 	require.NoError(t, db.Error)
 	indexSpecs := []IndexSpec{
 		{Name: "idx_ir_codes_program_opcode", Table: TableIrCodes},
@@ -93,7 +93,6 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		{Name: "idx_ir_name_pool_program_name_name", Table: TableIrNamePool},
 		{Name: "ux_ir_codes_program_code", Table: TableIrCodes},
 		{Name: "ux_ir_offsets_program_value_file_range", Table: TableIrOffsets},
-		{Name: irTypeUniqueIndex, Table: TableIrTypes},
 	}
 	if backend != "dm" {
 		// installDMIRIndexes deliberately does not manage the const-pool
@@ -108,6 +107,16 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	for _, spec := range append(indexSpecs, irSearchIndexes()...) {
 		require.True(t, hasNamedIndex(db, spec.Table, spec.Name),
 			"%s: index %s on %s was not created", backend, spec.Name, spec.Table)
+	}
+	// The type key is checked by columns, not by name: on SQLite its name is
+	// database-wide and a legacy ir_types index may already own it.
+	if backend == "dm" {
+		require.True(t, hasNamedIndex(db, TableIrTypes, irTypeUniqueIndex),
+			"dm: index %s on %s was not created", irTypeUniqueIndex, TableIrTypes)
+	} else {
+		found, err := irTypeConflictTargetExists(db)
+		require.NoError(t, err)
+		require.True(t, found, "%s: %s has no usable unique key (program_name, type_id)", backend, TableIrTypes)
 	}
 
 	// Every dialect resolves column types through tableColumnType; a direct

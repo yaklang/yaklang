@@ -230,7 +230,7 @@ func TestRenamedShardLookupQueryPlans(t *testing.T) {
 		{"code", TableIrCodes, "code_id = ?", []any{1}, "ux_ir_codes_program_code (program_name=? AND code_id=?)"},
 		{"offset", TableIrOffsets, "value_id = ?", []any{1}, "ux_ir_offsets_program_value_file_range (program_name=? AND value_id=?)"},
 		{"index", TableIrIndices, "value_id = ?", []any{1}, "idx_ir_indices_program_value (program_name=? AND value_id=?)"},
-		{"type", TableIrTypes, "type_id = ?", []any{1}, "ux_ir_types_program_type (program_name=? AND type_id=?)"},
+		{"type", TableIrTypes, "type_id = ?", []any{1}, irTypeUniqueIndex + " (program_name=? AND type_id=?)"},
 		{"constant", TableIrConstPool, "const_id = ?", []any{1}, "ux_ir_const_pool_program_const (program_name=? AND const_id=?)"},
 		{"name", TableIrNamePool, "name = ?", []any{"symbol"}, "idx_ir_name_pool_program_name_name (program_name=? AND name=?)"},
 		{"source hash", TableIrSources, "source_code_hash = ?", []any{source.SourceCodeHash}, "(source_code_hash=?)"},

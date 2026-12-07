@@ -207,7 +207,9 @@ func BeginProgramShard(db *gorm.DB, name string) (*ProgramShard, error) {
 		return nil, err
 	}
 	patchIrCodeIndex(db)
-	patchIrTypeIndexes(db)
+	if err := patchIrTypeIndexes(db); err != nil {
+		return nil, err
+	}
 	if db.Error != nil {
 		return nil, db.Error
 	}

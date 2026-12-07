@@ -59,7 +59,10 @@ func init() {
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrSourceQuotedCode)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchMySQLIRTextColumns)
 	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, patchIrCodeIndex)
-	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrTypeIndexes)
+	// A type table without the upsert conflict target cannot accept writes at
+	// all, so its failure is reported through ErrRequiredSchemaPatch and the
+	// open fails instead of leaving a database that breaks late in a compile.
+	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, patchIrTypeIndexes)
 	// gorm.Open copies gorm.DefaultCallback exactly once and never re-reads
 	// it, so the timing callbacks have to be on the default before the SSA
 	// database opens. Importing ssadb is what triggers the open.
@@ -1054,15 +1057,16 @@ func pruneRedundantIRIndexes(db *gorm.DB) {
 }
 
 // patchIrTypeIndexes installs the UNIQUE key the type writes conflict on.
-func patchIrTypeIndexes(db *gorm.DB) {
+func patchIrTypeIndexes(db *gorm.DB) error {
 	if db == nil || db.Dialect() == nil {
-		return
+		return nil
 	}
 	if damenggorm.IsDM(db) {
 		// installDMIRIndexes creates this key for the DM dialect.
-		return
+		return nil
 	}
 	if err := ensureIrTypeIndexes(db); err != nil {
-		log.Warnf("[ir-type] index patch: %v", err)
+		return fmt.Errorf("%w: %v", schema.ErrRequiredSchemaPatch, err)
 	}
+	return nil
 }
