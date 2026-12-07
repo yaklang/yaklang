@@ -1,7 +1,9 @@
 package schema
 
 import (
+	"errors"
 	"fmt"
+
 	"github.com/samber/lo"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/log"
@@ -98,7 +100,7 @@ var databaseSchemas = map[uint8][]any{
 	KEY_SCHEMA_SSA_DATABASE:             nil,
 }
 
-var databasePatches = map[uint8][]func(db *gorm.DB){
+var databasePatches = map[uint8][]func(db *gorm.DB) error{
 	KEY_SCHEMA_YAKIT_DATABASE:           nil,
 	KEY_SCHEMA_PROFILE_DATABASE:         nil,
 	KEY_SCHEMA_CVE_DATABASE:             nil,
@@ -189,7 +191,21 @@ func AutoMigrateChecked(db *gorm.DB, key uint8) error {
 	return db.AutoMigrate(models...).Error
 }
 
+// RegisterDatabasePatch registers a patch that cannot fail. Failures are
+// reported with RegisterDatabasePatchChecked instead.
 func RegisterDatabasePatch(key uint8, patch func(db *gorm.DB)) {
+	if patch == nil {
+		return
+	}
+	RegisterDatabasePatchChecked(key, func(db *gorm.DB) error {
+		patch(db)
+		return nil
+	})
+}
+
+// RegisterDatabasePatchChecked registers a patch whose failure can be reported
+// instead of only logged. ApplyPatchesChecked returns the joined errors.
+func RegisterDatabasePatchChecked(key uint8, patch func(db *gorm.DB) error) {
 	if _, ok := databasePatches[key]; !ok {
 		panic("Database schema key invalid")
 	}
@@ -197,15 +213,32 @@ func RegisterDatabasePatch(key uint8, patch func(db *gorm.DB)) {
 	databasePatches[key] = append(databasePatches[key], patch)
 }
 
+// ApplyPatches runs every registered patch and ignores errors, preserving the
+// historical behavior for callers that cannot act on a migration failure.
+// New callers that must distinguish a completed migration use
+// ApplyPatchesChecked.
 func ApplyPatches(db *gorm.DB, key uint8) {
-	if patches, ok := databasePatches[key]; ok {
-		for _, patch := range patches {
-			if patch == nil {
-				continue
-			}
-			patch(db)
+	_ = ApplyPatchesChecked(db, key)
+}
+
+// ApplyPatchesChecked runs every registered patch in registration order and
+// returns all failures. Lagging patches still run, because each one maintains a
+// different index or column.
+func ApplyPatchesChecked(db *gorm.DB, key uint8) error {
+	patches, ok := databasePatches[key]
+	if !ok {
+		return fmt.Errorf("database schema key %d is unavailable", key)
+	}
+	var errs []error
+	for _, patch := range patches {
+		if patch == nil {
+			continue
+		}
+		if err := patch(db); err != nil {
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // set from consts package

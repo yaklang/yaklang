@@ -34,37 +34,9 @@ func (s IndexSpec) BuildIndexDDL(db *gorm.DB) (string, error) {
 	}
 
 	kind := dialectOf(db)
-	var parts []string
-	for _, column := range s.Columns {
-		if column == "" {
-			return "", fmt.Errorf("index %s has an empty column", s.Name)
-		}
-		part := QuoteIdent(db, column)
-		if kind == sqlDialectMySQL {
-			if prefix := s.Prefixes[column]; prefix > 0 {
-				part += fmt.Sprintf("(%d)", prefix)
-			}
-		}
-		parts = append(parts, part)
-	}
-	for _, expression := range s.Expressions {
-		if expression == "" {
-			return "", fmt.Errorf("index %s has an empty expression", s.Name)
-		}
-		if !supportsExpressionIndex(kind) {
-			return "", fmt.Errorf("dialect %s does not support expression index %s", kind, s.Name)
-		}
-		if kind == sqlDialectMySQL {
-			// MySQL functional key parts need one pair of parentheses around
-			// the expression; BuildIndexDDL's outer pair is the key list.
-			// The rendered form is: (column, (COALESCE(column, ''))).
-			parts = append(parts, "("+expression+")")
-			continue
-		}
-		parts = append(parts, expression)
-	}
-	if len(parts) == 0 {
-		return "", fmt.Errorf("index %s has no columns", s.Name)
+	parts, err := s.buildIndexKeyParts(db)
+	if err != nil {
+		return "", err
 	}
 
 	var b strings.Builder
@@ -88,6 +60,76 @@ func (s IndexSpec) BuildIndexDDL(db *gorm.DB) (string, error) {
 		b.WriteString(s.Where)
 	}
 	return b.String(), nil
+}
+
+// BuildMySQLReplaceIndexDDL renders a single ALTER TABLE that drops oldIndex and
+// adds this index under the same statement. MySQL applies an ALTER TABLE
+// atomically: if the new index cannot be built, the old one stays in place.
+// Callers must not split this into a separate DROP followed by a CREATE.
+func (s IndexSpec) BuildMySQLReplaceIndexDDL(db *gorm.DB, oldIndex string) (string, error) {
+	if dialectOf(db) != sqlDialectMySQL {
+		return "", fmt.Errorf("atomic index replacement needs MySQL, got %s", dialectOf(db))
+	}
+	if s.Name == "" || s.Table == "" || oldIndex == "" {
+		return "", fmt.Errorf("index replacement needs a table, an index name and the old index name")
+	}
+	parts, err := s.buildIndexKeyParts(db)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("ALTER TABLE ")
+	b.WriteString(QuoteIdent(db, s.Table))
+	b.WriteString(" DROP INDEX ")
+	b.WriteString(QuoteIdent(db, oldIndex))
+	b.WriteString(", ADD ")
+	if s.Unique {
+		b.WriteString("UNIQUE ")
+	}
+	b.WriteString("INDEX ")
+	b.WriteString(QuoteIdent(db, s.Name))
+	b.WriteString(" (")
+	b.WriteString(strings.Join(parts, ", "))
+	b.WriteString(")")
+	return b.String(), nil
+}
+
+// buildIndexKeyParts renders the key list shared by CREATE INDEX and the MySQL
+// ALTER TABLE ... ADD INDEX form.
+func (s IndexSpec) buildIndexKeyParts(db *gorm.DB) ([]string, error) {
+	kind := dialectOf(db)
+	var parts []string
+	for _, column := range s.Columns {
+		if column == "" {
+			return nil, fmt.Errorf("index %s has an empty column", s.Name)
+		}
+		part := QuoteIdent(db, column)
+		if kind == sqlDialectMySQL {
+			if prefix := s.Prefixes[column]; prefix > 0 {
+				part += fmt.Sprintf("(%d)", prefix)
+			}
+		}
+		parts = append(parts, part)
+	}
+	for _, expression := range s.Expressions {
+		if expression == "" {
+			return nil, fmt.Errorf("index %s has an empty expression", s.Name)
+		}
+		if !supportsExpressionIndex(kind) {
+			return nil, fmt.Errorf("dialect %s does not support expression index %s", kind, s.Name)
+		}
+		if kind == sqlDialectMySQL {
+			// MySQL functional key parts need one pair of parentheses around
+			// the expression; the caller adds the outer key-list pair.
+			parts = append(parts, "("+expression+")")
+			continue
+		}
+		parts = append(parts, expression)
+	}
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("index %s has no columns", s.Name)
+	}
+	return parts, nil
 }
 
 // EnsureIndex creates spec when an index of that name does not exist. It

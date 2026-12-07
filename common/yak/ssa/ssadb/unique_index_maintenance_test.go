@@ -51,7 +51,8 @@ func TestUniqueIndexPatch_KeepsDuplicateRows(t *testing.T) {
 		}).Error)
 	}
 
-	patchIrCodeIndex(db)
+	require.Error(t, patchIrCodeIndex(db),
+		"duplicate rows must fail the unique-index migration loudly, not silently")
 
 	var codeCount int64
 	require.NoError(t, db.Model(&IrCode{}).Where("program_name = ?", prog).Count(&codeCount).Error)
