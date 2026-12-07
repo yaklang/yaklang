@@ -172,13 +172,21 @@ func filterSSARiskByIncremental(db *gorm.DB, runtimeId ...string) *gorm.DB {
 			return db
 		}
 		var validFeatureHashes []string
+		// 继承只来自更早的批次。同批次里同一 feature hash 可能对应同一规则的
+		// 多处检出，按 hash 继承会把一条误报传到其它行；同批次改由
+		// sameBatchDisposedRiskIDs 按精确位置处理。没有批次号的历史任务
+		// 保持原有的宽松语义。
+		batchOp := "<"
+		if baseTask.ScanBatch == 0 {
+			batchOp = "<="
+		}
 		subWhere := `
 		NOT EXISTS (
 			SELECT 1
 			FROM ` + disposalTable + `
 			JOIN ` + taskTable + ` base_task ON ` + disposalTable + `.task_id = base_task.task_id
 			WHERE ` + disposalTable + `.risk_feature_hash = ` + riskTable + `.risk_feature_hash
-			  AND base_task.scan_batch <= ?
+			  AND base_task.scan_batch ` + batchOp + ` ?
 		)
 	`
 		err := db.New().
@@ -190,9 +198,117 @@ func filterSSARiskByIncremental(db *gorm.DB, runtimeId ...string) *gorm.DB {
 			log.Errorf("Failed to query valid feature hashes: %v", err)
 			return db
 		}
-		return db.Where("risk_feature_hash IN (?)", validFeatureHashes)
+		db = db.Where("risk_feature_hash IN (?)", validFeatureHashes)
+		if baseTask.ScanBatch == 0 {
+			return db
+		}
+
+		sameBatchDisposed, err := sameBatchDisposedRiskIDs(db, runtimeId[0], baseTask.ScanBatch)
+		if err != nil {
+			log.Errorf("Failed to query same-batch disposals: %v", err)
+			return db
+		}
+		if len(sameBatchDisposed) > 0 {
+			db = db.Where("id NOT IN (?)", sameBatchDisposed)
+		}
+		return db
 	}
 	return db
+}
+
+// sameBatchDisposedRiskIDs 返回当前 runtime 中会被同批次处置命中的风险 ID。
+// 同批次处置只命中被直接处置的风险，或与其 feature hash、源码位置都相同的风险。
+func sameBatchDisposedRiskIDs(db *gorm.DB, runtimeID string, batch uint64) ([]int64, error) {
+	disposalTable := schema.TableSSARiskDisposals
+	taskTable := schema.TableSyntaxFlowScanTask
+
+	type disposalRow struct {
+		SSARiskID       int64
+		RiskFeatureHash string
+	}
+	var rows []disposalRow
+	if err := db.New().Table(disposalTable).
+		Select(disposalTable+".ssa_risk_id, "+disposalTable+".risk_feature_hash").
+		Joins("JOIN "+taskTable+" ON "+disposalTable+".task_id = "+taskTable+".task_id").
+		Where(taskTable+".scan_batch = ?", batch).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+
+	riskIds := make([]int64, 0, len(rows))
+	features := make([]string, 0, len(rows))
+	seenRisk := make(map[int64]struct{}, len(rows))
+	seenFeature := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if row.SSARiskID != 0 {
+			if _, ok := seenRisk[row.SSARiskID]; !ok {
+				seenRisk[row.SSARiskID] = struct{}{}
+				riskIds = append(riskIds, row.SSARiskID)
+			}
+		}
+		if _, ok := seenFeature[row.RiskFeatureHash]; !ok {
+			seenFeature[row.RiskFeatureHash] = struct{}{}
+			features = append(features, row.RiskFeatureHash)
+		}
+	}
+
+	locations := make(map[int64]string, len(riskIds))
+	if len(riskIds) > 0 {
+		var risks []schema.SSARisk
+		if err := db.New().Model(&schema.SSARisk{}).
+			Select("id, code_source_url, code_range, program_name, line").
+			Where("id IN (?)", riskIds).
+			Find(&risks).Error; err != nil {
+			return nil, err
+		}
+		for i := range risks {
+			locations[int64(risks[i].ID)] = risks[i].SourceLocation()
+		}
+	}
+
+	// feature hash -> 已被同批次处置的源码位置集合
+	disposedLocations := make(map[string]map[string]struct{}, len(features))
+	for _, row := range rows {
+		if row.RiskFeatureHash == "" {
+			continue
+		}
+		location := locations[row.SSARiskID]
+		if location == "" {
+			continue
+		}
+		if disposedLocations[row.RiskFeatureHash] == nil {
+			disposedLocations[row.RiskFeatureHash] = make(map[string]struct{})
+		}
+		disposedLocations[row.RiskFeatureHash][location] = struct{}{}
+	}
+
+	var targets []schema.SSARisk
+	if err := db.New().Model(&schema.SSARisk{}).
+		Select("id, code_source_url, code_range, program_name, line, risk_feature_hash").
+		Where("runtime_id = ? AND risk_feature_hash IN (?)", runtimeID, features).
+		Find(&targets).Error; err != nil {
+		return nil, err
+	}
+
+	excluded := make([]int64, 0, len(targets))
+	for i := range targets {
+		target := &targets[i]
+		if _, ok := seenRisk[int64(target.ID)]; ok {
+			excluded = append(excluded, int64(target.ID))
+			continue
+		}
+		location := target.SourceLocation()
+		if location == "" {
+			continue
+		}
+		if _, ok := disposedLocations[target.RiskFeatureHash][location]; ok {
+			excluded = append(excluded, int64(target.ID))
+		}
+	}
+	return excluded, nil
 }
 
 func filterSSARiskByCompare(db *gorm.DB, baselineTaskID, compareTaskID string) *gorm.DB {
