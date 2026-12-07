@@ -532,7 +532,7 @@ func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBounda
 		return find(entry)
 	}
 	for _, symbol := range artifact.Image.Symbols {
-		if symbol.Name != name && symbol.Mangled != name {
+		if !sym.MatchesName(symbol, name) {
 			continue
 		}
 		return find(symbol)

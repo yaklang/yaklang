@@ -2,7 +2,12 @@
 // It has no dependency on the core package, so core types can embed symbols.
 package symbol
 
-import "github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
+import (
+	"strings"
+
+	"github.com/ianlancetaylor/demangle"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
+)
 
 // SymbolKind classifies a named address from a file-format symbol table.
 type SymbolKind string
@@ -121,3 +126,44 @@ func Lookup(name string) (Definition, bool) { return funcdefs.Lookup(name) }
 
 // All returns every known C function signature.
 func All() []Definition { return funcdefs.All() }
+
+// MatchesName reports whether a caller-supplied function name names entry. A
+// user types the language spelling, such as a C++ signature, while the image
+// keeps the compiler-encoded name, so both spellings are compared after
+// demangling and whitespace folding.
+func MatchesName(entry Symbol, name string) bool {
+	if entry.Name == name || entry.Mangled == name {
+		return true
+	}
+	wanted := nameKey(name)
+	if wanted == "" {
+		return false
+	}
+	if nameKey(entry.Name) == wanted || (entry.Mangled != "" && nameKey(entry.Mangled) == wanted) {
+		return true
+	}
+	if entry.Name != "" && looksEncoded(entry.Name) {
+		if decoded := demangle.Filter(entry.Name); decoded != "" && nameKey(decoded) == wanted {
+			return true
+		}
+	}
+	if entry.Mangled != "" && looksEncoded(entry.Mangled) {
+		if decoded := demangle.Filter(entry.Mangled); decoded != "" && nameKey(decoded) == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+// nameKey folds the whitespace a demangler inserts around parameters, so a
+// typed signature and the decoded one compare equal.
+func nameKey(name string) string {
+	return strings.Join(strings.Fields(name), "")
+}
+
+// looksEncoded reports whether a name is a C++ or Rust encoding a demangler can
+// decode. A plain C name is left alone, so a focused scan does not pay for
+// demangling every symbol of a large image.
+func looksEncoded(name string) bool {
+	return strings.HasPrefix(name, "_Z") || strings.HasPrefix(name, "__Z") || strings.HasPrefix(name, "_R")
+}
