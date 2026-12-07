@@ -450,26 +450,58 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		coveredInRegion := false
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
 			}
+			coveredInRegion = true
+		}
+		// .init and .fini are separate one-function regions. Their first
+		// instruction is usually endbr64 followed by sub rsp, and neither
+		// has an FDE. Treat the region start as one function instead of
+		// scanning every 16-byte boundary inside its body.
+		if !coveredInRegion && region.Size > 0 && region.Size < 64 &&
+			s.hasFunctionPrologue(&region, region.Address) {
+			s.add(region.Address, 0, "", core.BoundaryScan, priorityScan)
+			continue
+		}
+		cursor := start
+		for index, function := range covered {
+			if function.Address < start || function.Address >= end {
+				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
+			}
 			funcEnd := function.Address + function.Size
+			if next := index + 1; next < len(covered) {
+				nextAddress := covered[next].Address
+				if nextAddress > function.Address && nextAddress < end && nextAddress < funcEnd {
+					funcEnd = nextAddress
+				}
+			}
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
 }
 
 func (s *boundaryScanner) scanGap(start, end uint64) {
-	for address := start; address+16 <= end; {
+	for address := start; address < end; {
 		region := s.regionFor(address)
 		if region == nil {
+			return
+		}
+		if s.hasFunctionPrologue(region, address) {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
 			return
 		}
 		data := s.readBytesAt(region, address, 1)
@@ -490,6 +522,23 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			continue
 		}
 		s.add(address, 0, "", core.BoundaryScan, priorityScan)
-		address += 16
+		// A textual gap can contain a function whose prologue is absent. Add
+		// the first plausible start and stop; continuing would turn every
+		// 16-byte aligned instruction in its body into a function.
+		return
 	}
+}
+
+// hasFunctionPrologue recognizes the two prologue markers emitted by GCC and
+// Clang for x86-64: endbr64 (CET) and push rbp; mov rbp,rsp. The scanner only
+// uses this as a fallback for gaps not covered by .eh_frame or a symbol.
+func (s *boundaryScanner) hasFunctionPrologue(region *core.Region, address uint64) bool {
+	data := s.readBytesAt(region, address, 8)
+	if len(data) >= 4 && data[0] == 0xf3 && data[1] == 0x0f && data[2] == 0x1e && (data[3] == 0xfa || data[3] == 0xfb) {
+		return true
+	}
+	if len(data) >= 4 && data[0] == 0x55 && data[1] == 0x48 && data[2] == 0x89 && data[3] == 0xe5 {
+		return true
+	}
+	return false
 }
