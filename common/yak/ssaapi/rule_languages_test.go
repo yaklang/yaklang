@@ -12,8 +12,10 @@ import (
 // rules, and a C++ program additionally runs C rules. General rules are never
 // part of the set because they run for every language.
 func TestRuleLanguagesForDeclaredFrontends(t *testing.T) {
-	for language, create := range LanguageBuilderCreater {
-		builder := create()
+	for _, frontend := range LanguageFrontends(LanguageKindSource) {
+		language := frontend.Language
+		require.NotNil(t, frontend.Builder, "%s must register a source builder", language)
+		builder := frontend.Builder()
 		require.NotNil(t, builder)
 		if language == ssaconfig.CPP {
 			require.Equal(t, []ssaconfig.Language{ssaconfig.C}, builder.GetRuleLanguages())
