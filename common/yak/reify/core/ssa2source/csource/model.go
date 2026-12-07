@@ -150,7 +150,7 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 		if language == "go" {
 			language = "golang"
 		}
-		model.loadRecovered(artifact, program, p, language)
+		model.loadRecovered(artifact, ir, program, p, language)
 	}
 	model.finishOrder()
 	return model
@@ -158,7 +158,7 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 
 // loadRecovered installs the aggregate layouts recovered from memory facts.
 // A candidate is usable only when it has no overlapping members.
-func (m *Model) loadRecovered(artifact *core.Artifact, program *ssa.Program, p *platform, language string) {
+func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *ssa.Program, p *platform, language string) {
 	if program == nil || p == nil {
 		return
 	}
@@ -186,7 +186,10 @@ func (m *Model) loadRecovered(artifact *core.Artifact, program *ssa.Program, p *
 		}
 		options = append(options, structrecover.WithRelocationHints(hints))
 		options = append(options, structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
-			return structrecover.ClassBases(artifact, class)
+			if bases := structrecover.ClassBases(artifact, class); len(bases) > 0 {
+				return bases
+			}
+			return structrecover.ClassBasesFromIR(ir, class)
 		}))
 	}
 	result, err := structrecover.RecoverDetailed(program, options...)
