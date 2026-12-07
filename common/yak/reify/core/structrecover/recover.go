@@ -1547,7 +1547,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	r.visiting[id] = true
 	defer delete(r.visiting, id)
-	fn, value := r.valueOf(id)
+	_, value := r.valueOf(id)
 	if value == nil {
 		return address{base: id, ok: true}, true
 	}
@@ -1584,8 +1584,8 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		return address{base: id, offset: 0, ok: true}, true
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
-		left, _ := fn.GetValueById(binop.X)
-		right, _ := fn.GetValueById(binop.Y)
+		_, left := r.valueOf(binop.X)
+		_, right := r.valueOf(binop.Y)
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
 			if literal, ok := constOf(right); ok {
@@ -1738,20 +1738,29 @@ func (r *recovery) constValue(id int64, depth int) (int64, bool) {
 }
 
 func (r *recovery) valueOf(id int64) (*ssa.Function, ssa.Value) {
+	// Instruction ids live in the program cache, so every function returns the
+	// same value for an id. The owner is the value's own function: taking the
+	// first function that answers attributes every value to the wrong body.
+	if instruction, ok := r.program.GetInstructionById(id); ok {
+		if value, ok := ssa.ToValue(instruction); ok && value != nil {
+			return value.GetFunc(), value
+		}
+	}
 	var found ssa.Value
-	var owner *ssa.Function
 	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
 		if fn == nil {
 			return true
 		}
 		if value, ok := fn.GetValueById(id); ok && value != nil {
 			found = value
-			owner = fn
 			return false
 		}
 		return true
 	})
-	return owner, found
+	if found == nil {
+		return nil, nil
+	}
+	return found.GetFunc(), found
 }
 
 func constOf(value ssa.Value) (int64, bool) {
@@ -2179,6 +2188,19 @@ func (r *recovery) build() []*Struct {
 			if identified && existing.origin != candidate.origin && !identicalLayout(existing, candidate) {
 				continue
 			}
+			// A parameter view of one C++ class must not extend another class's
+			// layout by shape alone: a v8::internal::Heap parameter shares
+			// offsets with node::Environment, and merging them would name Heap
+			// offsets as Environment members.
+			if r.foreignMethodViews(existing, candidate) {
+				continue
+			}
+			// A method's this and its argument are different objects even when
+			// the observed offsets line up. Without a call site that proves
+			// they are one pointer, keep two parameters of one body apart.
+			if r.splitSameBodyParams(existing, candidate) {
+				continue
+			}
 			if relatedByPointer(existing, candidate) {
 				if !identicalLayout(existing, candidate) || !r.samePointerDepths(existing, candidate) {
 					continue
@@ -2221,6 +2243,112 @@ func (r *recovery) build() []*Struct {
 		return result[i].Members[0] < result[j].Members[0]
 	})
 	return result
+}
+
+// foreignMethodViews reports whether two parameter views belong to methods of
+// different C++ classes. The mangled name itself names the class, so the guard
+// needs neither a language hint nor debug information. A free function view
+// keeps the shape merge: it could observe either class.
+func (r *recovery) foreignMethodViews(left, right *Struct) bool {
+	if left == nil || right == nil || !left.Interior || !right.Interior || identicalLayout(left, right) {
+		return false
+	}
+	leftClass, rightClass := r.methodClassOf(left), r.methodClassOf(right)
+	return leftClass != "" && rightClass != "" && leftClass != rightClass
+}
+
+// splitSameBodyParams reports whether two views are distinct parameters of one
+// function. Both views must be interior parameter views; identical layouts are
+// still one type. Call-site origin merging runs before this guard, so a caller
+// that passes one pointer twice still joins the two parameters.
+func (r *recovery) splitSameBodyParams(left, right *Struct) bool {
+	if left == nil || right == nil || !left.Interior || !right.Interior || identicalLayout(left, right) {
+		return false
+	}
+	leftBodies, rightBodies := r.viewBodies(left), r.viewBodies(right)
+	if len(leftBodies) != 1 || len(rightBodies) != 1 {
+		return false
+	}
+	for body := range leftBodies {
+		if _, ok := rightBodies[body]; !ok {
+			return false
+		}
+	}
+	for _, member := range left.Members {
+		for _, other := range right.Members {
+			if member == other {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// viewBodies lists the functions that observe a view's base values.
+func (r *recovery) viewBodies(layout *Struct) map[*ssa.Function]bool {
+	bodies := make(map[*ssa.Function]bool, len(layout.Members))
+	for _, member := range layout.Members {
+		if function, _ := r.valueOf(member); function != nil {
+			bodies[function] = true
+		}
+	}
+	return bodies
+}
+
+// methodClassOf returns the mangled class scope of the method that observes one
+// parameter view. Members are base values; valueOf returns the body that owns
+// each base.
+func (r *recovery) methodClassOf(layout *Struct) string {
+	for _, member := range layout.Members {
+		if function, _ := r.valueOf(member); function != nil {
+			if class := methodClass(function.GetName()); class != "" {
+				return class
+			}
+		}
+	}
+	return ""
+}
+
+// methodClass reads the class scope from an Itanium C++ mangled name. The final
+// length-prefixed component is the method itself; the rest is the class. A name
+// that is not a nested mangled name has no class.
+func methodClass(name string) string {
+	prefix := ""
+	switch {
+	case strings.HasPrefix(name, "_ZNK"): // const method
+		prefix, name = "_ZNK", name[len("_ZNK"):]
+	case strings.HasPrefix(name, "__ZNK"):
+		prefix, name = "__ZNK", name[len("__ZNK"):]
+	case strings.HasPrefix(name, "_ZN"):
+		prefix, name = "_ZN", name[len("_ZN"):]
+	case strings.HasPrefix(name, "__ZN"):
+		prefix, name = "__ZN", name[len("__ZN"):]
+	default:
+		return ""
+	}
+	var components []string
+	for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+		length := 0
+		for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+			length = length*10 + int(name[0]-'0')
+			name = name[1:]
+		}
+		if length <= 0 || length > len(name) {
+			return ""
+		}
+		components = append(components, name[:length])
+		name = name[length:]
+	}
+	if len(components) < 2 {
+		return ""
+	}
+	var class strings.Builder
+	class.WriteString(prefix)
+	for _, component := range components[:len(components)-1] {
+		class.WriteString(strconv.Itoa(len(component)))
+		class.WriteString(component)
+	}
+	return class.String()
 }
 
 // originOf reports the fixed location a candidate came from. An absolute or

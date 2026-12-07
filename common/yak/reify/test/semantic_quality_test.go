@@ -30,6 +30,8 @@ type qualitySample struct {
 	// exposes, not the whole type. Extra recovered fields are expected and are
 	// not scored as mismatches.
 	partial bool
+	// maxRecovered bounds a partial view so a foreign class cannot enlarge it.
+	maxRecovered int
 }
 
 func qualitySamples() []qualitySample {
@@ -82,11 +84,15 @@ func qualitySamples() []qualitySample {
 	return []qualitySample{
 		{name: "ls-fileinfo", binaryEnv: "REIFY_LS_BINARY", function: "print_dir", size: 208, expectedTotal: 28, fields: fileinfo},
 		{name: "git-commit", binaryEnv: "REIFY_GIT_BINARY", function: "parse_commit_buffer", size: 80, expectedTotal: 9, fields: commit},
-		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, partial: true, fields: []expectedField{
+		// GetNow observes three Environment offsets. 1784 is Environment's
+		// cpu_prof_interval_ in the class layout, but this call graph never
+		// touches it; v8::internal::Heap::RecordStats does, and its view must
+		// stay a separate type. maxRecovered catches a regression that merges
+		// the Heap view back in.
+		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, partial: true, maxRecovered: 4, fields: []expectedField{
 			{offset: 200, size: 8, kind: structrecover.KindPointer, name: "isolate_", pointee: "v8::Isolate"},
 			{offset: 208, size: 8, kind: structrecover.KindPointer, name: "isolate_data_", pointee: "node::IsolateData"},
 			{offset: 1552, size: 8, kind: structrecover.KindInt, name: "timer_base_", unsigned: true},
-			{offset: 1784, size: 8, kind: structrecover.KindInt, name: "cpu_prof_interval_", unsigned: true},
 		}},
 	}
 }
@@ -210,6 +216,9 @@ func TestSemanticQualitySamples(t *testing.T) {
 			100*nameRate, 100*typeRate, 100*pointerRate)
 		expectedKnown := countExpectedFields(sample.fields)
 		if sample.partial {
+			if sample.maxRecovered > 0 && counts.recovered > sample.maxRecovered {
+				t.Fatalf("%s: recovered %d fields, want at most %d: the focused method pulled in another class", sample.name, counts.recovered, sample.maxRecovered)
+			}
 			if counts.matched != expectedKnown {
 				t.Fatalf("%s: only %d/%d listed fields match", sample.name, counts.matched, expectedKnown)
 			}
