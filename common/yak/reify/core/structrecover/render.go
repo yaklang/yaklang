@@ -85,6 +85,9 @@ func renderFields(out *strings.Builder, candidate *Struct, names map[int64]strin
 		position = end
 		index = next
 	}
+	if candidate.Size > position {
+		fmt.Fprintf(out, "    uint8_t pad_%d[%d];\n", position, candidate.Size-position)
+	}
 }
 
 func renderField(out *strings.Builder, field Field, names map[int64]string) {
