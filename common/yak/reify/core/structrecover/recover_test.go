@@ -16,13 +16,22 @@ import (
 // fixture is one JSON case: the LowIR input, the converted forms for context,
 // and the layouts the evidence must produce.
 type fixture struct {
-	Name        string        `json:"name"`
-	Language    string        `json:"language"`
-	PointerSize int64         `json:"pointer_size"`
-	LowIR       []string      `json:"lowir"`
-	SSAIR       []string      `json:"ssair"`
-	Source      []string      `json:"source"`
-	Expect      fixtureExpect `json:"expected"`
+	Name        string          `json:"name"`
+	Language    string          `json:"language"`
+	PointerSize int64           `json:"pointer_size"`
+	Symbols     []fixtureSymbol `json:"symbols"`
+	LowIR       []string        `json:"lowir"`
+	SSAIR       []string        `json:"ssair"`
+	Source      []string        `json:"source"`
+	Expect      fixtureExpect   `json:"expected"`
+}
+
+// fixtureSymbol names one global object the way the image symbol table does.
+// The CLI passes the same ranges through WithAddressBase, so a fixture without
+// symbols exercises the stripped-image clustering path instead.
+type fixtureSymbol struct {
+	Address int64 `json:"address"`
+	Size    int64 `json:"size"`
 }
 
 type fixtureExpect struct {
@@ -109,6 +118,9 @@ func recoverFixture(t *testing.T, testCase fixture) ([]*Struct, []*StackVar) {
 	if pointerSize > 0 {
 		options = append(options, WithPointerSize(pointerSize))
 	}
+	if len(testCase.Symbols) > 0 {
+		options = append(options, WithAddressBase(fixtureAddressBase(testCase.Symbols)))
+	}
 	result, err := RecoverDetailed(converted.Program, options...)
 	if err != nil {
 		t.Fatalf("recover: %v", err)
@@ -125,6 +137,28 @@ func joinLines(lines []string) string {
 		result += line
 	}
 	return result
+}
+
+// fixtureAddressBase maps an address to the symbol that contains it. The CLI
+// builds the same resolver from image.SymbolAt for object symbols.
+func fixtureAddressBase(symbols []fixtureSymbol) func(uint64) (uint64, uint64, bool) {
+	return func(address uint64) (uint64, uint64, bool) {
+		for _, entry := range symbols {
+			if entry.Address <= 0 {
+				continue
+			}
+			start := uint64(entry.Address)
+			if address < start {
+				continue
+			}
+			size := uint64(entry.Size)
+			if size > 0 && address >= start+size {
+				continue
+			}
+			return start, size, true
+		}
+		return 0, 0, false
+	}
 }
 
 func assertLayouts(t *testing.T, testCase fixture, structs []*Struct) {
