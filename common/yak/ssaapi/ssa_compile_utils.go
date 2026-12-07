@@ -334,6 +334,14 @@ func (c *Config) resolveCompileProjectGCPercent(totalMemory int64) compileProjec
 		decision.percent = 40
 	case ssaconfig.TS:
 		decision.percent = 60
+	case ssaconfig.GO:
+		// Go projects build the largest live graphs of any front end here: a
+		// yaklang scan held 9.2 GiB live while compiling 9.0M instructions. At
+		// GOGC=100 that goal sits 9.2 GiB above the live set, so the collector
+		// only returns dead objects after another 9 GiB of garbage accumulated.
+		// 40 keeps the goal close enough to reclaim between batches without
+		// re-marking the live graph continuously.
+		decision.percent = 40
 	}
 	return decision
 }

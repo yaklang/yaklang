@@ -301,6 +301,19 @@ type indexRelationshipKey struct {
 	present                                       uint8
 }
 
+// internNameID maps a scope name to its NameCache id. Scope names are one per
+// function, so keeping them in the pool costs little; variables are the entries
+// that must not go through it.
+func (s *indexStore) internNameID(name string) int64 {
+	if name == "" {
+		return 0
+	}
+	if s != nil && s.program != nil && s.program.NameCache != nil {
+		return s.program.NameCache.GetID(name)
+	}
+	return 0
+}
+
 func (s *indexStore) indexRelationship(row *ssadb.IrIndex) indexRelationshipKey {
 	k := indexRelationshipKey{scopeID: s.internNameID(row.ScopeName), value: row.ValueID, version: row.VersionID}
 	for i, id := range []*int64{row.VariableID, row.ClassID, row.FieldID, row.OwnerValueID} {
@@ -488,12 +501,16 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 		return
 	}
 	if s.program != nil && s.program.NameCache != nil {
+		// Only the file hash is interned: there is one per source file. Variable
+		// names were interned here too, which pushed 3.1M rows into
+		// ir_name_pool_v1 for a single yaklang scan. The dedup key hashes the name
+		// instead, so the pool now only holds names something resolves by id.
 		offset.FileHash = s.program.NameCache.Intern(offset.FileHash)
-		offset.VariableName = s.program.NameCache.Intern(offset.VariableName)
 	}
-	key := offsetDedupKey(offset.ValueID,
-		s.internNameID(offset.FileHash), s.internNameID(offset.VariableName),
-		offset.StartOffset, offset.EndOffset)
+	fileHash, fileHash2 := nameHashPair(offset.FileHash)
+	varHash, varHash2 := nameHashPair(offset.VariableName)
+	key := offsetDedupKey(offset.ValueID, offset.StartOffset, offset.EndOffset,
+		fileHash, fileHash2, varHash, varHash2)
 	fresh := false
 	s.offsetSaved.Update(key, func(_ struct{}, exists bool) (struct{}, bool) {
 		fresh = !exists
@@ -504,27 +521,36 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 	}
 }
 
-// offsetLocationKey mirrors the DB unique key with interned name ids instead of
-// strings: 40 bytes and no pointers, so a table with millions of entries adds no
+// offsetLocationKey mirrors the DB unique key with 128-bit hashes instead of
+// names: 56 bytes and no pointers, so a table with millions of entries adds no
 // pointer-scan work to the collector.
 type offsetLocationKey struct {
-	value, fileID, varID, start, end int64
+	value, start, end   int64
+	fileHash, fileHash2 uint64
+	varHash, varHash2   uint64
 }
 
-func offsetDedupKey(valueID, fileID, varID, start, end int64) offsetLocationKey {
-	return offsetLocationKey{value: valueID, fileID: fileID, varID: varID, start: start, end: end}
+func offsetDedupKey(valueID, start, end int64, fileHash, fileHash2, varHash, varHash2 uint64) offsetLocationKey {
+	return offsetLocationKey{
+		value: valueID, start: start, end: end,
+		fileHash: fileHash, fileHash2: fileHash2,
+		varHash: varHash, varHash2: varHash2,
+	}
 }
 
-// internNameID maps a name to its NameCache id. The cache interns the same
-// string once, so the id is stable for the lifetime of the compile.
-func (s *indexStore) internNameID(name string) int64 {
-	if name == "" {
-		return 0
+// nameHashPair hashes a name without allocating. Two independent FNV-1a passes
+// give a 128-bit key: a 64-bit key alone would let two different variable names
+// collide and silently skip a legitimate offset row, and the variable name is the
+// part that collides most (it is a short, highly repetitive string).
+func nameHashPair(name string) (uint64, uint64) {
+	const prime = 1099511628211
+	h1, h2 := uint64(14695981039346656037), uint64(1099511628211)
+	for i := 0; i < len(name); i++ {
+		c := uint64(name[i])
+		h1 = (h1 ^ c) * prime
+		h2 = (h2 ^ (c + 0x9e3779b97f4a7c15)) * prime
 	}
-	if s != nil && s.program != nil && s.program.NameCache != nil {
-		return s.program.NameCache.GetID(name)
-	}
-	return 0
+	return h1, h2
 }
 
 func appendResidentIndex(index *utils.SafeMapWithKey[string, []int64], key string, id int64) {

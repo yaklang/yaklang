@@ -91,3 +91,41 @@ func (v *Variable) internRange(r *memedit.Range) *memedit.Range {
 	shared, _ := ranges.GetOrLoad(key, func() (*memedit.Range, error) { return r.Clone(), nil })
 	return shared
 }
+
+// ClearVariableRanges drops the interned variable ranges of a program and every
+// library it links. The registry keys on *MemEditor, so keeping it alive pins
+// each parsed file's editor and SafeString plus one clone per recorded range for
+// the whole compile; on a yaklang scan the first 14 batches alone retained about
+// 230 MB that way. Ranges are only shared while a unit is being built, so the
+// batch barrier can drop them without changing any saved IR.
+func (p *Program) ClearVariableRanges() int {
+	if p == nil {
+		return 0
+	}
+	cleared := 0
+	seen := make(map[*Program]struct{}, 8)
+	var visit func(*Program)
+	visit = func(prog *Program) {
+		if prog == nil {
+			return
+		}
+		if _, ok := seen[prog]; ok {
+			return
+		}
+		seen[prog] = struct{}{}
+		prog.initConcurrentMaps()
+		if prog.variableRanges != nil {
+			cleared += prog.variableRanges.Count()
+			prog.variableRanges.Clear()
+		}
+		if prog.UpStream == nil {
+			return
+		}
+		prog.UpStream.ForEach(func(_ string, child *Program) bool {
+			visit(child)
+			return true
+		})
+	}
+	visit(p)
+	return cleared
+}

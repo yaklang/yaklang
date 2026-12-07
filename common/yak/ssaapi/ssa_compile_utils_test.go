@@ -398,8 +398,13 @@ func TestResolveCompileProjectGCPercent_TunesSmallANTLRProjects(t *testing.T) {
 		require.True(t, decision.eligible, language)
 		require.Equal(t, "auto:ssa-compile", decision.source)
 		percent := 100
-		if language == ssaconfig.C {
+		switch language {
+		case ssaconfig.C:
 			percent = 80
+		case ssaconfig.GO:
+			// Go builds the largest live graphs here; 40 keeps the GC goal close
+			// to the live set instead of waiting for another live-set of garbage.
+			percent = 40
 		}
 		require.Equal(t, percent, decision.percent)
 	}
