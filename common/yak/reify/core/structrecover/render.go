@@ -104,6 +104,9 @@ func renderField(out *strings.Builder, field Field, names map[int64]string) {
 			count = 1
 		}
 		elem := scalarType(field.Size)
+		if field.Unsigned {
+			elem = unsignedType(field.Size)
+		}
 		if field.Char && field.Size == 1 {
 			elem = "char"
 		}
@@ -117,7 +120,11 @@ func renderField(out *strings.Builder, field Field, names map[int64]string) {
 		}
 		fmt.Fprintf(out, "    uint8_t %s[%d];\n", name, field.Size)
 	default:
-		fmt.Fprintf(out, "    %s %s;\n", scalarType(field.Size), name)
+		kind := scalarType(field.Size)
+		if field.Unsigned {
+			kind = unsignedType(field.Size)
+		}
+		fmt.Fprintf(out, "    %s %s;\n", kind, name)
 	}
 }
 
@@ -131,7 +138,12 @@ func pointerType(field Field, names map[int64]string) string {
 		depth = 1
 	}
 	base := "void"
-	if field.CharPointer {
+	if field.Pointee != "" {
+		base = field.Pointee
+		if strings.Contains(base, "::") {
+			base = "struct " + strings.ReplaceAll(base, "::", "_")
+		}
+	} else if field.CharPointer {
 		base = "char"
 	} else if names != nil {
 		if target := names[field.PointerTo]; target != "" {
@@ -155,6 +167,21 @@ func CTypeOf(field Field) string {
 		return "struct"
 	default:
 		return scalarType(field.Size)
+	}
+}
+
+func unsignedType(size int64) string {
+	switch size {
+	case 1:
+		return "uint8_t"
+	case 2:
+		return "uint16_t"
+	case 4:
+		return "uint32_t"
+	case 8:
+		return "uint64_t"
+	default:
+		return scalarType(size)
 	}
 }
 

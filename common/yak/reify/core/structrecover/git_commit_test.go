@@ -26,11 +26,11 @@ func TestGitCommitLayout(t *testing.T) {
 	}
 	source := RenderC([]*Struct{layout})
 	for _, want := range []string{
-		"} field_0;",
-		"int64_t field_48;",
-		"void *field_56;",
-		"void *field_64;",
-		"int32_t field_72;",
+		"} object;",
+		"int64_t date;",
+		"struct commit_list *parents;",
+		"struct tree *maybe_tree;",
+		"uint32_t index;",
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("commit C lacks %q:\n%s", want, source)
