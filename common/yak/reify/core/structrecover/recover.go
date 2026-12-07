@@ -180,6 +180,7 @@ type recovery struct {
 	callReturns    map[int64][]int64
 	aliasStores    map[slotKey][]int64
 	frames         map[int64]bool
+	params         map[int64]bool
 	stack          map[stackKey]*objectEvidence
 	escapes        []escapeCall
 	stringValues   map[int64]bool
@@ -246,6 +247,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		callReturns:    make(map[int64][]int64),
 		aliasStores:    make(map[slotKey][]int64),
 		frames:         make(map[int64]bool),
+		params:         make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
 		stringValues:   make(map[int64]bool),
 		stringAddrs:    make(map[fieldRef]bool),
@@ -483,6 +485,9 @@ func (r *recovery) unify() {
 		roots[root] = evidence
 	}
 	r.objects = roots
+	for id := range r.params {
+		r.params[r.uf.find(id)] = true
+	}
 	for id, base := range r.baseOf {
 		r.baseOf[id] = r.uf.find(base)
 	}
@@ -875,6 +880,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
+		r.params[id] = true
 		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" || value.GetName() == "fp" || value.GetName() == "s8" {
 			r.frames[id] = true
 		}
@@ -1040,7 +1046,7 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 		if layout == nil {
 			continue
 		}
-		if !layout.Stack {
+		if !layout.Stack && !layout.Interior {
 			hasZero := false
 			for _, field := range layout.Fields {
 				if field.Offset == 0 {
@@ -1124,6 +1130,7 @@ func (r *recovery) build() []*Struct {
 			continue
 		}
 		candidate.Members = []int64{id}
+		candidate.Interior = r.params[id]
 		candidate.Hits = evidence.hits
 		candidate.Conflicts = evidence.conflicts
 		candidate.Confidence = confidence(candidate.Hits, candidate.Conflicts)

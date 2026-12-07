@@ -87,6 +87,9 @@ type Struct struct {
 	Recursive    bool    `json:"recursive,omitempty"`
 	// Stack reports a frame-relative aggregate instead of a pointed-to object.
 	Stack bool `json:"stack,omitempty"`
+	// Interior marks a view of a pointer parameter whose selected fields do
+	// not include offset zero. It is a real object view, not an address slot.
+	Interior bool `json:"interior,omitempty"`
 	// Flavor names a recognizable standard-library layout when the language
 	// hint identifies it (go-slice, go-string, rust-vec, cpp-object).
 	Flavor string `json:"flavor,omitempty"`
