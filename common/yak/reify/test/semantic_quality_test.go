@@ -26,6 +26,10 @@ type qualitySample struct {
 	size          int64
 	expectedTotal int
 	fields        []expectedField
+	// partial marks a type whose listed fields are the ones this method
+	// exposes, not the whole type. Extra recovered fields are expected and are
+	// not scored as mismatches.
+	partial bool
 }
 
 func qualitySamples() []qualitySample {
@@ -78,7 +82,7 @@ func qualitySamples() []qualitySample {
 	return []qualitySample{
 		{name: "ls-fileinfo", binaryEnv: "REIFY_LS_BINARY", function: "print_dir", size: 208, expectedTotal: 28, fields: fileinfo},
 		{name: "git-commit", binaryEnv: "REIFY_GIT_BINARY", function: "parse_commit_buffer", size: 80, expectedTotal: 9, fields: commit},
-		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, fields: []expectedField{
+		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, partial: true, fields: []expectedField{
 			{offset: 200, size: 8, kind: structrecover.KindPointer, name: "isolate_", pointee: "v8::Isolate"},
 			{offset: 208, size: 8, kind: structrecover.KindPointer, name: "isolate_data_", pointee: "node::IsolateData"},
 			{offset: 1552, size: 8, kind: structrecover.KindInt, name: "timer_base_", unsigned: true},
@@ -93,6 +97,9 @@ type qualityCounts struct {
 	types     int
 	pointers  int
 	expectedP int
+	// strict marks a sample whose expected list is the whole type, so a field
+	// outside the list is a mismatch.
+	strict bool
 }
 
 func scoreFields(t *testing.T, recovered []structrecover.Field, expected []expectedField, counts *qualityCounts) {
@@ -107,7 +114,9 @@ func scoreFields(t *testing.T, recovered []structrecover.Field, expected []expec
 			}
 		}
 		if want == nil {
-			t.Errorf("unexpected field %+v", got)
+			if counts.strict {
+				t.Errorf("unexpected field %+v", got)
+			}
 			continue
 		}
 		counts.matched++
@@ -144,6 +153,14 @@ func scoreFields(t *testing.T, recovered []structrecover.Field, expected []expec
 	}
 }
 
+func countExpectedFields(fields []expectedField) int {
+	total := len(fields)
+	for _, field := range fields {
+		total += countExpectedFields(field.nested)
+	}
+	return total
+}
+
 func TestSemanticQualitySamples(t *testing.T) {
 	samples := qualitySamples()
 	for _, sample := range samples {
@@ -177,7 +194,7 @@ func TestSemanticQualitySamples(t *testing.T) {
 		if layout == nil {
 			t.Fatalf("%s: no %d-byte layout: %+v", sample.name, sample.size, recovered.Structs)
 		}
-		counts := qualityCounts{}
+		counts := qualityCounts{strict: !sample.partial}
 		scoreFields(t, layout.Fields, sample.fields, &counts)
 		coverage := float64(counts.matched) / float64(sample.expectedTotal)
 		nameRate := float64(counts.names) / float64(counts.matched)
@@ -190,7 +207,12 @@ func TestSemanticQualitySamples(t *testing.T) {
 			sample.name, counts.recovered, counts.matched, sample.expectedTotal,
 			100*float64(counts.matched)/float64(counts.recovered), 100*coverage,
 			100*nameRate, 100*typeRate, 100*pointerRate)
-		if counts.matched != counts.recovered {
+		expectedKnown := countExpectedFields(sample.fields)
+		if sample.partial {
+			if counts.matched != expectedKnown {
+				t.Fatalf("%s: only %d/%d listed fields match", sample.name, counts.matched, expectedKnown)
+			}
+		} else if counts.matched != counts.recovered {
 			t.Fatalf("%s: only %d/%d recovered fields match", sample.name, counts.matched, counts.recovered)
 		}
 		if counts.names != counts.matched || counts.types != counts.matched || counts.pointers != counts.expectedP {
