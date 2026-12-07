@@ -284,6 +284,22 @@ func describe(structs []*Struct) string {
 	return result
 }
 
+func TestMethodClass(t *testing.T) {
+	for _, testCase := range []struct{ name, want string }{
+		{"_ZN4node11Environment6GetNowEv", "_ZN4node11Environment"},
+		{"_ZN2v88internal4Heap11RecordStatsEPNS0_9HeapStatsEb", "_ZN2v88internal4Heap"},
+		{"_ZNK4demo4Pair5valueEi", "_ZNK4demo4Pair"},
+		{"__ZN4node11Environment6GetNowEv", "__ZN4node11Environment"},
+		{"_Z8V8_FatalPKcz", ""},
+		{"main", ""},
+		{"_ZN4node", ""},
+	} {
+		if got := methodClass(testCase.name); got != testCase.want {
+			t.Fatalf("methodClass(%q) = %q, want %q", testCase.name, got, testCase.want)
+		}
+	}
+}
+
 func TestRecoverPointerTargets(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "pointer-chain.json"))
 	if err != nil {
