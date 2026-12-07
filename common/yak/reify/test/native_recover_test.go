@@ -399,6 +399,73 @@ func TestStaticGlobalStructRecovery(t *testing.T) {
 	t.Fatalf("static global pair layout missing: %+v", recovered.Structs)
 }
 
+// TestFileinfoNestedLayout checks the real coreutils fileinfo layout when
+// REIFY_LS_BINARY points at an unstripped ls. The embedded stat begins at 24
+// and must remain a nested 144-byte aggregate, not a flat field run.
+func TestFileinfoNestedLayout(t *testing.T) {
+	binary := os.Getenv("REIFY_LS_BINARY")
+	if binary == "" {
+		t.Skip("set REIFY_LS_BINARY to an unstripped ls")
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("print_dir"),
+		reify.WithCallees(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Program == nil || result.Artifact == nil || result.Artifact.Image == nil {
+		t.Fatal("lift produced no program or image")
+	}
+	image := result.Artifact.Image
+	recovered, err := structrecover.RecoverDetailed(result.Program,
+		structrecover.WithPointerSize(8),
+		structrecover.WithAddressBase(func(address uint64) (uint64, uint64, bool) {
+			entry, ok := image.SymbolAt(address)
+			if !ok || entry.Imported || entry.Address == 0 || entry.Kind != symbol.SymbolObject {
+				return 0, 0, false
+			}
+			return entry.Address, entry.Size, true
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if candidate.Size != 208 {
+			continue
+		}
+		for _, field := range candidate.Fields {
+			if field.Offset != 24 || field.Kind != structrecover.KindStruct || field.Size != 144 || field.Nested == nil {
+				continue
+			}
+			if len(field.Nested.Fields) == 0 {
+				t.Fatalf("nested stat has no fields")
+			}
+			want := []int64{0, 4, 16, 24, 48, 56}
+			if len(field.Nested.Fields) != len(want) {
+				t.Fatalf("nested stat field count = %d, want %d: %+v", len(field.Nested.Fields), len(want), field.Nested.Fields)
+			}
+			lastEnd := int64(0)
+			for index, offset := range want {
+				member := field.Nested.Fields[index]
+				if member.Offset != offset {
+					t.Fatalf("nested stat field %d offset = %d, want %d", index, member.Offset, offset)
+				}
+				if member.Offset < lastEnd {
+					t.Fatalf("nested stat field %d overlaps previous field", index)
+				}
+				lastEnd = member.End()
+			}
+			return
+		}
+		t.Fatalf("fileinfo has no nested stat at 24: %+v", candidate.Fields)
+	}
+	t.Fatalf("208-byte fileinfo view missing: %+v", recovered.Structs)
+}
+
 // TestPHPStructRecovery checks a real PHP CLI when REIFY_PHP_BINARY points at
 // one. PHP is a large C program and its HashTable layout is a good no-debug
 // oracle: every accessed offset must match _zend_array.

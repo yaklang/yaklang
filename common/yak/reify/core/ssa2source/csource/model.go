@@ -208,6 +208,12 @@ func (m *Model) loadRecovered(artifact *core.Artifact, program *ssa.Program, p *
 	for _, entry := range entries {
 		for _, field := range entry.candidate.Fields {
 			typ := m.recoveredFieldType(field, byObject, p)
+			if field.Kind == structrecover.KindStruct && field.Nested != nil {
+				typ = m.installNestedStruct(
+					fmt.Sprintf("%s_%d", entry.structDef.Name, field.Offset),
+					field.Nested, byObject, p,
+				)
+			}
 			entry.structDef.Fields = append(entry.structDef.Fields, Field{
 				Name:   fmt.Sprintf("field_%d", field.Offset),
 				Offset: field.Offset,
@@ -291,6 +297,33 @@ func scalarType(size int64) *CType {
 	default:
 		return &CType{Kind: TypeInt, Bits: 64, Size: 8, Signed: true}
 	}
+}
+
+// installNestedStruct adds one embedded aggregate definition and returns a
+// named struct type for the outer field. Names are synthetic; offsets stay
+// relative to the embedded aggregate.
+func (m *Model) installNestedStruct(name string, nested *structrecover.Struct, byObject map[int64]*CType, p *platform) *CType {
+	if nested == nil {
+		return &CType{Kind: TypeStruct, Name: name, Size: 0}
+	}
+	if existing := m.Structs[name]; existing != nil {
+		return &CType{Kind: TypeStruct, Name: name, Size: existing.Size}
+	}
+	def := &StructDef{Name: name, Size: nested.Size}
+	m.Structs[name] = def
+	for _, field := range nested.Fields {
+		typ := m.recoveredFieldType(field, byObject, p)
+		if field.Kind == structrecover.KindStruct && field.Nested != nil {
+			typ = m.installNestedStruct(name+"_"+fmt.Sprint(field.Offset), field.Nested, byObject, p)
+		}
+		def.Fields = append(def.Fields, Field{
+			Name:   fmt.Sprintf("field_%d", field.Offset),
+			Offset: field.Offset,
+			Size:   field.End() - field.Offset,
+			Type:   typ,
+		})
+	}
+	return &CType{Kind: TypeStruct, Name: name, Size: nested.Size}
 }
 
 func (m *Model) recoveredFieldType(field structrecover.Field, byObject map[int64]*CType, p *platform) *CType {
