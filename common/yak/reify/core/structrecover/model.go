@@ -107,6 +107,10 @@ type Struct struct {
 	// Flavor names a recognizable standard-library layout when the language
 	// hint identifies it (go-slice, go-string, rust-vec, cpp-object).
 	Flavor string `json:"flavor,omitempty"`
+	// origin is the single location the layout came from: an absolute address,
+	// a fixed relocation base or one argument location. It is internal state
+	// for the merge pass; a zero value means an object with no fixed identity.
+	origin int64
 }
 
 // Signature identifies a layout by its field shape, ignoring names, widths of

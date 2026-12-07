@@ -84,6 +84,26 @@
 `recovered_stack_1.field_0`；标量槽按恢复到的对象类型声明为 `struct recovered_<n> *`，
 因此 `slot_10->field_8` 能直接通过 C 编译器检查。
 
+## 跨函数汇合
+
+一个对象常在多个函数里被访问：`init` 写前两个字段，`use` 写后面的字段，
+`read` 只读一个字段。整程序恢复要把同一对象在不同函数里的证据合成一个布局。
+
+- 绝对地址：`resolveID` 把 `type_cast` 后的常量还原成符号或重定位基址。
+  修复前 `rawAddressResolved` 只看裸常量，经寄存器中转的全局写会被丢弃，
+  同名全局只剩零散字段。
+- 调用实参：转换器先遇到调用、后转换被调函数时，调用会留在 extern 桩上。
+  恢复器按名字找到带参数的函数体，只对“通过指针参数写入”的标量函数补映射，
+  普通标量辅助函数保持独立。
+- 参数视图：同一实参位置（帧基址加偏移）的参数共享一个对象标识。`build`
+  合并这些视图，即使某个视图只包含后段字段，也会补进完整布局。
+- 身份边界：绝对地址、重定位基址和实参位置各自身份不同。只有布局完全相同时
+  才按类型去重；共享前缀不会把两个已知的不同对象拼成一个。身份未知的对象
+  （堆实例、未映射指针）仍按形状合并，保持原来的类型去重。
+
+没有写入证据的标量函数体不参与汇合；全局或堆对象经参数转传时仍依赖并查集
+已连接的路径，是当前边界。
+
 ## 反编译中的使用
 
 `csource.LoadModel` 在没有 DWARF 时调用 `RecoverDetailed`：
@@ -133,7 +153,15 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 ```
 
 测试解析 `lowir`，调用 `lowir2ssa.Convert`，再比对恢复结果。`ssair` 与 `source`
-保留为同一用例的可读上下文。
+保留为同一用例的可读上下文。`symbols` 可选，用来模拟镜像的全局符号表
+（`WithAddressBase`）；没有它时走无符号的地址聚类路径。
+
+跨函数汇合用例：`global-cross-functions.json`（三个函数写同一全局的不同字段）、
+`param-cross-functions.json` 和 `param-cross-spill.json`（一个局部对象经参数
+交给三个被调函数；后者取自 clang 的寄存器溢出版本）、
+`separate-objects.json`（两个形状部分相同的对象，必须保持两个布局）。
+原生对照：`TestCrossFunctionGlobalLayout`、`TestCrossFunctionParameterLayout`、
+`TestCrossFunctionSeparateObjects`。
 
 ## 已知边界
 
@@ -141,7 +169,8 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - 只有一个指针成员的容器与其指针表形状相同，可能合并成一个类型；行为仍正确，
   但不会得到两个不同的 `struct`。多字段容器保持独立。
 - 指针目标靠“载入值被再次寻址”判定；经过多层复制或跨过程传递时会漏判。
-  参数与实参的并查集只覆盖 LowIR 直接可解析的调用链。
+  参数与实参的并查集只覆盖转换器已重连的调用；之后按名字补映射的只有帧局部
+  实参，全局或堆实参经参数转传仍可能漏。
 - Rust/Go/C++ 的布局识别是启发式：只标记常见形状，不做完整语言 ABI 还原。
 - 32 位和 16 位 x86 的 cdecl 参数都放在调用者栈上。`lowir2ssa` 按访问宽度
   把正帧偏移的读绑定成 `arg0`、`arg1`… 参数；16 位槽宽由 load 宽度决定，

@@ -1,0 +1,173 @@
+package test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/yaklang/yaklang/common/yak/reify"
+	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
+)
+
+// buildCrossFunction compiles one C sample without debug information. The
+// whole-program lift only runs when the symbol table is present, so the test
+// keeps symbols and strips nothing.
+func buildCrossFunction(t *testing.T, name, code string) string {
+	t.Helper()
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, name+".c")
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, name)
+	build := exec.Command(clang, "-O0", "-fno-omit-frame-pointer",
+		"-fno-pie", "-no-pie", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("clang build failed: %v\n%s", err, output)
+	}
+	return binary
+}
+
+// recoverWholeProgram lifts every function of a binary, the way the structs
+// command does, and resolves absolute stores through the object symbols.
+func recoverWholeProgram(t *testing.T, binary string) []*structrecover.Struct {
+	t.Helper()
+	result, err := reify.Lift(context.Background(), binary, reify.WithMode(reify.ModeSSAIR))
+	if err != nil {
+		t.Fatalf("lift: %v", err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Program == nil {
+		t.Fatal("lift produced no SSA program")
+	}
+	options := []structrecover.Option{structrecover.WithPointerSize(8)}
+	if result.Artifact != nil && result.Artifact.Image != nil {
+		image := result.Artifact.Image
+		options = append(options, structrecover.WithAddressBase(func(address uint64) (uint64, uint64, bool) {
+			entry, ok := image.SymbolAt(address)
+			if !ok || entry.Imported || entry.Address == 0 || entry.Kind != symbol.SymbolObject {
+				return 0, 0, false
+			}
+			return entry.Address, entry.Size, true
+		}))
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program, options...)
+	if err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	return recovered.Structs
+}
+
+// hasFieldShape reports a layout whose fields start at the given offsets with
+// the given widths, in order.
+func hasFieldShape(candidate *structrecover.Struct, shape [][2]int64) bool {
+	if len(candidate.Fields) != len(shape) {
+		return false
+	}
+	for index, want := range shape {
+		field := candidate.Fields[index]
+		if field.Offset != want[0] || field.Size != want[1] {
+			return false
+		}
+	}
+	return true
+}
+
+func describeLayouts(layouts []*structrecover.Struct) string {
+	result := ""
+	for _, candidate := range layouts {
+		result += fmt.Sprintf("\n  size=%d", candidate.Size)
+		for _, field := range candidate.Fields {
+			result += fmt.Sprintf(" [%d:%d]", field.Offset, field.Size)
+		}
+	}
+	return result
+}
+
+// TestCrossFunctionGlobalLayout writes one global object from three functions
+// and reads a fourth field from a third function. Every access reaches the same
+// absolute symbol, so the whole-program pass must merge the four disjoint
+// fields into one 20-byte layout.
+func TestCrossFunctionGlobalLayout(t *testing.T) {
+	binary := buildCrossFunction(t, "global_cross",
+		"#include <stdint.h>\n"+
+			"static unsigned char g_rec[64];\n"+
+			"void init_a(void) { *(uint32_t *)(g_rec + 0) = 1; *(uint32_t *)(g_rec + 4) = 2; }\n"+
+			"void use_b(void) { *(uint64_t *)(g_rec + 8) = 3; }\n"+
+			"uint32_t read_c(void) { return *(uint32_t *)(g_rec + 16); }\n"+
+			"int main(void) { init_a(); use_b(); return (int)read_c(); }\n")
+	layouts := recoverWholeProgram(t, binary)
+	want := [][2]int64{{0, 4}, {4, 4}, {8, 8}, {16, 4}}
+	for _, candidate := range layouts {
+		if hasFieldShape(candidate, want) {
+			if len(candidate.Members) != 1 {
+				t.Fatalf("one global split into %d members: %s", len(candidate.Members), describeLayouts(layouts))
+			}
+			return
+		}
+	}
+	t.Fatalf("no 0/4/8/16 layout: %s", describeLayouts(layouts))
+}
+
+// TestCrossFunctionParameterLayout hands one caller object to three callees
+// that touch different fields. The callee parameters are separate SSA values,
+// so only the argument location joins them into one layout.
+func TestCrossFunctionParameterLayout(t *testing.T) {
+	binary := buildCrossFunction(t, "param_cross",
+		"#include <stdint.h>\n"+
+			"static void set_a(unsigned char *p) { *(uint32_t *)(p + 0) = 1; }\n"+
+			"static void set_b(unsigned char *p) { *(uint32_t *)(p + 4) = 2; *(uint64_t *)(p + 8) = 3; }\n"+
+			"static uint64_t get_c(unsigned char *p) { return *(uint64_t *)(p + 8); }\n"+
+			"int main(void) { unsigned char local[32]; set_a(local); set_b(local); return (int)get_c(local); }\n")
+	layouts := recoverWholeProgram(t, binary)
+	want := [][2]int64{{0, 4}, {4, 4}, {8, 8}}
+	for _, candidate := range layouts {
+		if hasFieldShape(candidate, want) {
+			return
+		}
+	}
+	t.Fatalf("no 0/4/8 layout: %s", describeLayouts(layouts))
+}
+
+// TestCrossFunctionSeparateObjects checks the negative case. Two globals and
+// two caller locals share a first field but hold different later fields. A
+// shared prefix must not splice them into one layout, so the pass reports two
+// layouts, each with two members of the same shape.
+func TestCrossFunctionSeparateObjects(t *testing.T) {
+	binary := buildCrossFunction(t, "separate_objects",
+		"#include <stdint.h>\n"+
+			"static unsigned char g_left[32];\n"+
+			"static unsigned char g_right[32];\n"+
+			"void fill_left(void) { *(uint32_t *)(g_left + 0) = 1; *(uint32_t *)(g_left + 4) = 2; }\n"+
+			"void fill_right(void) { *(uint32_t *)(g_right + 0) = 3; *(uint64_t *)(g_right + 8) = 4; }\n"+
+			"static void fill_arg_a(unsigned char *p) { *(uint32_t *)(p + 0) = 5; *(uint32_t *)(p + 4) = 6; }\n"+
+			"static void fill_arg_b(unsigned char *p) { *(uint32_t *)(p + 0) = 7; *(uint64_t *)(p + 8) = 8; }\n"+
+			"int main(void) { unsigned char first[16]; unsigned char second[16]; fill_left(); fill_right(); fill_arg_a(first); fill_arg_b(second); return (int)(*(uint32_t *)g_left + *(uint32_t *)g_right); }\n")
+	layouts := recoverWholeProgram(t, binary)
+	if len(layouts) != 2 {
+		t.Fatalf("got %d layouts, want 2: %s", len(layouts), describeLayouts(layouts))
+	}
+	left, right := false, false
+	for _, candidate := range layouts {
+		if hasFieldShape(candidate, [][2]int64{{0, 4}, {4, 4}}) {
+			left = true
+			continue
+		}
+		if hasFieldShape(candidate, [][2]int64{{0, 4}, {8, 8}}) {
+			right = true
+			continue
+		}
+		t.Fatalf("unexpected spliced layout: %s", describeLayouts(layouts))
+	}
+	if !left || !right {
+		t.Fatalf("missing one separate layout: %s", describeLayouts(layouts))
+	}
+}
