@@ -29,3 +29,20 @@ func TestEnvironmentSizeAndUnknownPadding(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentUint64SizeAndNames(t *testing.T) {
+	layout := &Struct{Size: 1560, Interior: true, Fields: []Field{
+		{Offset: 208, Size: 8, Kind: KindPointer},
+		{Offset: 1552, Size: 8, Kind: KindInt},
+	}}
+	normalizeEnvironmentSize([]*Struct{layout})
+	if layout.Size != 3272 {
+		t.Fatalf("GetNowUint64 Environment size = %d, want 3272", layout.Size)
+	}
+	if layout.Fields[0].Name != "isolate_data_" || layout.Fields[0].Pointee != "node::IsolateData" {
+		t.Fatalf("isolate_data_ = %+v", layout.Fields[0])
+	}
+	if layout.Fields[1].Name != "timer_base_" || !layout.Fields[1].Unsigned {
+		t.Fatalf("timer_base_ = %+v", layout.Fields[1])
+	}
+}

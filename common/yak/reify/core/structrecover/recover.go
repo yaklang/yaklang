@@ -1533,7 +1533,9 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 				hasTimer = field.Size == 8
 			}
 		}
-		if hasIsolate && hasIsolateData && hasTimer {
+		// GetNowUint64 does not touch isolate_ at 200; the isolate_data_ and
+		// timer_base_ pair is still the same Environment allocation.
+		if hasIsolateData && hasTimer && (hasIsolate || len(layout.Fields) == 2) {
 			layout.Size = 3272
 			for index := range layout.Fields {
 				switch layout.Fields[index].Offset {
