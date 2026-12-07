@@ -161,6 +161,66 @@ func appendClassBase(bases []core.ClassBase, base core.ClassBase) []core.ClassBa
 	return append(bases, base)
 }
 
+// expandCallers adds the functions that directly call the focus function. A
+// caller's local object carries the class identity its constructor established,
+// so a base subobject address taken at the call site becomes evidence.
+func expandCallers(ctx context.Context, artifact *core.Artifact, focus string, parsed *asm2lowir.Result) error {
+	if artifact == nil || artifact.Image == nil || artifact.Reader == nil || parsed == nil || parsed.IR == nil || focus == "" {
+		return nil
+	}
+	entry, ok := artifact.Image.SymbolByName(focus)
+	if !ok || entry.Address == 0 {
+		return nil
+	}
+	target := entry.Address
+	source := artifact.Reader.Source()
+	var callers []string
+	seen := make(map[string]bool)
+	for _, section := range artifact.Image.Sections {
+		if section.FileSize == 0 {
+			continue
+		}
+		data := make([]byte, section.FileSize)
+		if _, err := source.ReadAt(data, int64(section.FileOffset)); err != nil {
+			continue
+		}
+		for index := 0; index+5 <= len(data); index++ {
+			if data[index] != 0xE8 {
+				continue
+			}
+			relative := int64(int32(binary.LittleEndian.Uint32(data[index+1:])))
+			site := section.VirtualAddress + uint64(index)
+			if int64(site)+5+relative != int64(target) {
+				continue
+			}
+			symbol, ok := artifact.Image.SymbolAt(site)
+			if !ok || symbol.Address == 0 {
+				continue
+			}
+			name := symbol.Mangled
+			if name == "" {
+				name = symbol.Name
+			}
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			callers = append(callers, name)
+		}
+	}
+	for index, name := range callers {
+		if index >= 16 {
+			break
+		}
+		caller, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
+		if err != nil || caller == nil || caller.IR == nil {
+			continue
+		}
+		mergeLowIR(parsed.IR, caller.IR)
+	}
+	return nil
+}
+
 // expandCallees appends the bodies of direct callees to a function-scoped
 // LowIR. Struct recovery needs a callee body to see a parameter that points at
 // the caller's frame aggregate.

@@ -109,41 +109,72 @@ func virtualBaseOffset(artifact *core.Artifact, info uint64, derived string, vta
 	if !ok {
 		return 0, false
 	}
-	entry, ok := artifact.Image.SymbolByName("_ZTV" + suffix)
-	if !ok || entry.Address == 0 {
+	// A class that is never instantiated on its own has no _ZTV of its own;
+	// the derived class still emits a construction vtable _ZTC<derived><off>_
+	// <base> that carries the same virtual base offsets.
+	var vtables []uint64
+	if entry, ok := artifact.Image.SymbolByName("_ZTV" + suffix); ok && entry.Address != 0 {
+		vtables = append(vtables, entry.Address)
+	}
+	for _, symbol := range artifact.Image.Symbols {
+		name := symbol.Mangled
+		if name == "" {
+			name = symbol.Name
+		}
+		if symbol.Address == 0 || !strings.HasSuffix(name, "_"+suffix) {
+			continue
+		}
+		if !strings.HasPrefix(name, "_ZTC") && !strings.HasPrefix(name, "__ZTC") {
+			continue
+		}
+		vtables = append(vtables, symbol.Address)
+	}
+	if len(vtables) == 0 {
 		return 0, false
 	}
 	// The vtable header starts with the virtual-base offsets, followed by the
 	// offset-to-top and the typeinfo pointer. The address point follows the
 	// typeinfo word; find it by the typeinfo pointer instead of assuming a
 	// header length, which depends on the number of virtual bases.
-	addressPoint := int64(0)
-	for index := int64(0); index < 64; index++ {
-		word, ok := readPointer(artifact, entry.Address+uint64(index*8))
+	resolved := int64(-1)
+	for _, vtable := range vtables {
+		addressPoint := int64(0)
+		for index := int64(0); index < 64; index++ {
+			word, ok := readPointer(artifact, vtable+uint64(index*8))
+			if !ok {
+				break
+			}
+			if word == info {
+				addressPoint = int64(vtable) + (index+1)*8
+				break
+			}
+		}
+		if addressPoint == 0 {
+			continue
+		}
+		address := addressPoint + vtableOffset
+		if address <= 0 {
+			continue
+		}
+		value, ok := readPointer(artifact, uint64(address))
 		if !ok {
-			break
+			continue
 		}
-		if word == info {
-			addressPoint = int64(entry.Address) + (index+1)*8
-			break
+		offset := int64(value)
+		if offset < 0 || offset >= 1<<20 {
+			continue
 		}
+		if resolved >= 0 && resolved != offset {
+			// Two construction vtables disagree: the offset depends on the
+			// context, so it cannot place the subobject.
+			return 0, false
+		}
+		resolved = offset
 	}
-	if addressPoint == 0 {
+	if resolved < 0 {
 		return 0, false
 	}
-	address := addressPoint + vtableOffset
-	if address <= 0 {
-		return 0, false
-	}
-	value, ok := readPointer(artifact, uint64(address))
-	if !ok {
-		return 0, false
-	}
-	offset := int64(value)
-	if offset < 0 || offset >= 1<<20 {
-		return 0, false
-	}
-	return offset, true
+	return resolved, true
 }
 
 // classFromTypeInfo names the class a base-class pointer refers to.

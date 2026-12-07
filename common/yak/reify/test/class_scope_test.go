@@ -15,10 +15,16 @@ import (
 // the recovered layouts with the image's RTTI base-class resolver.
 func liftClassLayouts(t *testing.T, binary, function string) []*structrecover.Struct {
 	t.Helper()
+	return liftClassLayoutsWith(t, binary, function, false)
+}
+
+func liftClassLayoutsWith(t *testing.T, binary, function string, callers bool) []*structrecover.Struct {
+	t.Helper()
 	result, err := reify.Lift(context.Background(), binary,
 		reify.WithMode(reify.ModeSSAIR),
 		reify.WithFunction(function),
 		reify.WithCallees(true),
+		reify.WithCallers(callers),
 		reify.WithClassScope(true),
 	)
 	if err != nil {
@@ -283,6 +289,76 @@ func TestVirtualBaseLayout(t *testing.T) {
 	for _, offset := range []int64{0, 8, 16, 32} {
 		if size := fieldSize(derived, offset); size != 8 {
 			t.Fatalf("VDerived offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
+		}
+	}
+}
+
+// TestMultipleInheritanceWithoutRTTIFromCallers lifts one derivated method and
+// its direct caller. The caller takes the address of the second base subobject
+// before calling Second::setc, which is the offset evidence RTTI would give.
+func TestMultipleInheritanceWithoutRTTIFromCallers(t *testing.T) {
+	gxx, err := exec.LookPath("g++")
+	if err != nil {
+		t.Skip("g++ is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "mi.cpp")
+	code := "#include <cstdint>\n" +
+		"struct First { uint64_t a0; uint64_t a1; virtual ~First() {} void seta(uint64_t v){a0=v;} void setb(uint64_t v){a1=v;} };\n" +
+		"struct Second { uint64_t b0; uint64_t b1; void setc(uint64_t v){b0=v;} void setd(uint64_t v){b1=v;} };\n" +
+		"struct Combined : First, Second { uint64_t z; void setz(uint64_t v){z=v;} };\n" +
+		"int main(){ Combined c; c.seta(1); c.setb(2); c.setc(3); c.setd(4); c.setz(5); return 0; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "mi-nortti")
+	build := exec.Command(gxx, "-O0", "-g", "-fno-rtti", "-fno-pie", "-no-pie", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("g++: %v\n%s", err, output)
+	}
+	layouts := liftClassLayoutsWith(t, binary, "_ZN8Combined4setzEm", true)
+	combined := layoutOfSize(layouts, 48)
+	if combined == nil {
+		t.Fatalf("no 48-byte Combined layout: %s", describeLayouts(layouts))
+	}
+	for _, offset := range []int64{0, 8, 16, 24, 32, 40} {
+		if size := fieldSize(combined, offset); size != 8 {
+			t.Fatalf("Combined offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
+		}
+	}
+}
+
+// TestVirtualBaseChain checks a two-level virtual inheritance chain: the
+// construction vtable of C names B at 16, and B's construction vtable names A,
+// so A lands at 32.
+func TestVirtualBaseChain(t *testing.T) {
+	gxx, err := exec.LookPath("g++")
+	if err != nil {
+		t.Skip("g++ is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "vchain.cpp")
+	code := "#include <cstdint>\n" +
+		"struct A { uint64_t a; virtual ~A() {} void seta(uint64_t x){a=x;} };\n" +
+		"struct B : virtual A { uint64_t b; void setb(uint64_t x){b=x;} };\n" +
+		"struct C : virtual B { uint64_t c; void setc(uint64_t x){c=x;} };\n" +
+		"int main(){ C o; o.seta(1); o.setb(2); o.setc(3); return int(o.a + o.b + o.c); }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "vchain")
+	build := exec.Command(gxx, "-O0", "-g", "-fno-pie", "-no-pie", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("g++: %v\n%s", err, output)
+	}
+	layouts := liftClassLayouts(t, binary, "_ZN1C4setcEm")
+	derived := layoutOfSize(layouts, 48)
+	if derived == nil {
+		t.Fatalf("no 48-byte C layout: %s", describeLayouts(layouts))
+	}
+	for _, offset := range []int64{0, 8, 16, 24, 32, 40} {
+		if size := fieldSize(derived, offset); size != 8 {
+			t.Fatalf("C offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
 		}
 	}
 }
