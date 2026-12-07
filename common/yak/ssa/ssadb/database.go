@@ -1,6 +1,7 @@
 package ssadb
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -198,11 +199,16 @@ func hasNamedIndex(db *gorm.DB, table, index string) bool {
 
 // namedIndexDefinition returns the stored CREATE INDEX text for dialects whose
 // catalog is readable. SQLite keeps it in sqlite_master; PostgreSQL exposes it
-// through pg_indexes. MySQL and DM have no portable equivalent, so callers
-// fall back to HasIndex and leave an existing index untouched.
+// through pg_indexes; MySQL exposes column parts and functional-key
+// expressions through information_schema.STATISTICS. DM has no portable
+// equivalent, so callers fall back to HasIndex and leave an existing index
+// untouched.
 func namedIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
 	if db == nil || db.Dialect() == nil {
 		return "", false
+	}
+	if dialectOf(db) == sqlDialectMySQL {
+		return mysqlIndexDefinition(db, table, index)
 	}
 	var query string
 	switch dialectOf(db) {
@@ -220,6 +226,40 @@ func namedIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
 	}
 	err := row.Scan(&ddl)
 	return ddl, err == nil && strings.TrimSpace(ddl) != ""
+}
+
+// mysqlIndexDefinition rebuilds one MySQL index from STATISTICS. EXPRESSION is
+// empty for a plain column part; SUB_PART is the prefix length. An older MySQL
+// without the EXPRESSION column returns an error here, and the caller keeps its
+// previous HasIndex behavior instead of rewriting the index on every open.
+func mysqlIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
+	rows, err := nativeQueryContextDB(db, nil,
+		`SELECT COLUMN_NAME, EXPRESSION, SUB_PART FROM information_schema.STATISTICS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?
+		 ORDER BY SEQ_IN_INDEX`, table, index)
+	if err != nil {
+		return "", false
+	}
+	defer rows.Close()
+	parts := make([]string, 0, 8)
+	for rows.Next() {
+		var column, expression sql.NullString
+		var subPart sql.NullInt64
+		if err := rows.Scan(&column, &expression, &subPart); err != nil {
+			return "", false
+		}
+		part := column.String
+		if expression.Valid && expression.String != "" {
+			part = expression.String
+		} else if subPart.Valid && subPart.Int64 > 0 {
+			part += fmt.Sprintf("(%d)", subPart.Int64)
+		}
+		parts = append(parts, part)
+	}
+	if err := rows.Err(); err != nil || len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, ","), true
 }
 
 // tableColumnType is the catalog read used by migrations and conformance
@@ -313,15 +353,16 @@ func ensureUniqueIrOffsetsIndex(db *gorm.DB) {
 
 	indexName := "ux_ir_offsets_program_value_file_range"
 
-	// SQLite and PostgreSQL expose the stored index definition, so a legacy
-	// non-COALESCE index can be recognized and upgraded. Other dialects ask
-	// HasIndex once and, if it is absent, create the COALESCE form directly.
+	// SQLite, PostgreSQL and MySQL expose enough catalog detail to recognize
+	// and upgrade a legacy non-COALESCE index. MySQL reads STATISTICS.EXPRESSION
+	// through namedIndexDefinition; older MySQL versions return no definition
+	// and keep the previous HasIndex behavior.
 	if ddl, ok := namedIndexDefinition(db, TableIrOffsets, indexName); ok {
 		if strings.Contains(strings.ToUpper(ddl), "COALESCE") {
 			return // already the COALESCE version
 		}
 		log.Infof("[unique-constraint] dropping old non-COALESCE index %s to upgrade", indexName)
-		if err := nativeExec(db, "DROP INDEX IF EXISTS "+QuoteIdent(db, indexName)); err != nil {
+		if err := dropIndex(db, TableIrOffsets, indexName); err != nil {
 			log.Errorf("[unique-constraint] failed to drop old index %s: %v", indexName, err)
 			return
 		}
@@ -465,10 +506,38 @@ func deleteOptionalProgramRows(db *gorm.DB, table, condition string, args ...any
 	return err
 }
 
-// isMissingTableError reports the stable "this schema has no such table" case.
-// It is not transient, so a retry loop must not spend its backoff on it.
+// isMissingTableError reports the stable "this schema has no such table" case
+// from every supported dialect. It is not transient, so a retry loop must not
+// spend its backoff on it. Match the relation/table form, not a bare "does not
+// exist": a missing column is a schema bug that must keep its original error.
 func isMissingTableError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no such table")
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "no such table"): // SQLite
+		return true
+	case strings.Contains(message, "42p01"): // PostgreSQL SQLSTATE undefined_table
+		return true
+	case strings.Contains(message, `relation "`) && strings.Contains(message, "does not exist"): // PostgreSQL
+		return true
+	case strings.Contains(message, "error 1146"): // MySQL ER_NO_SUCH_TABLE
+		return true
+	case strings.Contains(message, "table") && strings.Contains(message, "doesn't exist"): // MySQL text form
+		return true
+	default:
+		return false
+	}
+}
+
+// dropIndex uses the dialect's DROP INDEX syntax. MySQL rejects the
+// IF EXISTS modifier, so it removes the index through ALTER TABLE.
+func dropIndex(db *gorm.DB, table, index string) error {
+	if dialectOf(db) == sqlDialectMySQL {
+		return nativeExec(db, "ALTER TABLE "+QuoteIdent(db, table)+" DROP INDEX "+QuoteIdent(db, index))
+	}
+	return nativeExec(db, "DROP INDEX IF EXISTS "+QuoteIdent(db, index))
 }
 
 func deleteProgramRows(db *gorm.DB, table, condition string, args ...any) error {
