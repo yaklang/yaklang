@@ -5,7 +5,9 @@
 没有调试信息时，成员访问只能写成 `*(int64_t *)(base + 8)`；恢复布局后，渲染器
 自动输出 `p->field_<offset>`、`p->field_<offset>[i]` 和结构体声明。
 
-`reify structs` 是同一流程的诊断入口，不是独立后端。
+恢复不单独开子命令。`reify lift` 在 `ssair`、`source`、`all` 模式下默认恢复布局，
+并在 SSAIR 输出后追加结构表；`--json` 的 `structs`、`stack`、`struct_c_source`
+字段给出同一结果。`--no-structs` 保留只做转换的旧流式路径。
 
 ## 证据
 
@@ -97,12 +99,18 @@
   普通标量辅助函数保持独立。
 - 参数视图：同一实参位置（帧基址加偏移）的参数共享一个对象标识。`build`
   合并这些视图，即使某个视图只包含后段字段，也会补进完整布局。
+- 全局实参：`set_a(g_one); set_b(g_one)` 的两个参数都解析到同一符号基址，
+  按实参位置合并；不同符号基址（`g_one`/`g_two`）只有在布局完全相同时才
+  按类型去重，不会因共享前缀拼成一个对象。
+- 分配大小：`malloc`/`calloc`/`realloc` 和 C++ `operator new` 的常量参数给出
+  对象容量。恢复出的字段跨度短于容量时，布局补全到容量，渲染出尾部
+  `pad_<offset>`；容量上限 1 MiB，避免异常参数造出巨大声明。
 - 身份边界：绝对地址、重定位基址和实参位置各自身份不同。只有布局完全相同时
   才按类型去重；共享前缀不会把两个已知的不同对象拼成一个。身份未知的对象
   （堆实例、未映射指针）仍按形状合并，保持原来的类型去重。
 
-没有写入证据的标量函数体不参与汇合；全局或堆对象经参数转传时仍依赖并查集
-已连接的路径，是当前边界。
+没有写入证据的标量函数体不参与汇合。全局对象经参数转传已支持；堆对象经
+参数转传仍依赖并查集已连接的路径，是当前边界。
 
 ## 反编译中的使用
 
@@ -122,12 +130,17 @@
 ## 命令
 
 ```sh
-reify structs ./a.out            # 表格：结构、字段、成员数、置信度
-reify structs --json ./a.out     # JSON，含 c_source
-reify structs --c ./a.out        # 只打印 C 声明
-reify structs --func walk ./a.out
-reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust）
+reify lift --mode ssair ./a.out            # SSAIR + 表格：结构、字段、成员数、置信度
+reify lift --mode ssair --json ./a.out     # JSON，含 structs/stack/struct_c_source
+reify lift --c ./a.out                     # 只打印 C 声明；--c 隐含 ssair
+reify lift --mode ssair --func walk ./a.out
+reify lift --mode ssair --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust）
+reify lift --mode ssair --no-structs ./a.out     # 不恢复，只输出转换结果
 ```
+
+`--min-fields` 控制最少字段数（默认 2）。`--callees` 显式打开被调函数展开；
+在程序模式下使用 `--func` 时，只要没给 `--no-structs`，就会自动打开展开，
+与被调函数参数视图汇合。
 
 `--func` 会自动加入两类直接被调函数：
 
@@ -135,7 +148,12 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
   仍能进入同一程序。
 - 通过返回值、出参或全局存储发布指针的函数体。返回值看指针类型，出参看参数
   保存，全局存储看绝对地址写；标量被调函数不加入，避免无关布局污染。
-- 递归跟随被调函数的直接调用，最多 4 层；避免无界展开。
+- 绝对全局的读者。只加入读取范围落在“已加入函数写过的符号区间”内的函数，
+  这样 `read_c` 的只读字段能补进布局，又不会把所有读全局的函数都拉进来。
+- 实参是全局常量的函数体。`set_a(g_one)` 的被调函数自身没有绝对地址写，
+  但调用点的常量实参说明它写哪个全局。
+- 递归跟随被调函数的直接调用，最多 4 层；避免无界展开。寄存器宽度别名
+  （`%eax` 写、`%rax` 读）和寄存器溢出槽会先归一，再判断实参来源。
 
 返回值与出参的指针会通过 `(调用点, 返回/出参槽)` 记录回调用者。调用点在转换
 时先遇到被调函数名，后续函数体带后缀；转换结束后只对指针返回、指针出参和
@@ -159,9 +177,12 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 跨函数汇合用例：`global-cross-functions.json`（三个函数写同一全局的不同字段）、
 `param-cross-functions.json` 和 `param-cross-spill.json`（一个局部对象经参数
 交给三个被调函数；后者取自 clang 的寄存器溢出版本）、
-`separate-objects.json`（两个形状部分相同的对象，必须保持两个布局）。
-原生对照：`TestCrossFunctionGlobalLayout`、`TestCrossFunctionParameterLayout`、
-`TestCrossFunctionSeparateObjects`。
+`global-parameter-functions.json`（一个全局经参数交给两个函数，另一个全局
+交给第三个函数）、`heap-allocation-size.json`（`malloc(64)` 只访问前 8 字节，
+布局补全到 64）、`separate-objects.json`（两个形状部分相同的对象，必须保持
+两个布局）。原生对照：`TestCrossFunctionGlobalLayout`、
+`TestCrossFunctionParameterLayout`、`TestCrossFunctionGlobalParameterLayout`、
+`TestCrossFunctionSeparateObjects`、`TestAllocationSizeCompletesLayout`。
 
 ## 已知边界
 
@@ -186,7 +207,8 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 - 只有 `MemOpIndexAddr` 的常量索引能给出两元素数组的 `Count`。
 - 宽字段拆分依赖更窄访问的偏移对齐；完全没有窄访问时保持宽字段。
   例外是重复的“2 字节 + 1 字节”三字节步长序列（打包 RGB），会按字节拆开。
-- 指定 `--func` 时加入接收帧地址、返回指针或通过出参写指针的直接被调函数；
+- 指定 `--func` 时加入接收帧地址、返回指针、写绝对全局或读已写全局区间的
+  直接被调函数。寄存器把帧指针溢出到槽、调用前再载入时，也会识别为帧实参；
   跨过程多层指针仍依赖直接可解析的调用链。
 - 绝对地址视图和普通对象中全字段位于零偏移之后的视图会被丢弃。调用者传入的
   指针参数若只访问内部字段，会保留为 `interior` 视图；这类视图的字段相对参数
@@ -227,9 +249,9 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 
 ```sh
 eu-unstrip /bin/ls ls.debug -o ls-unstripped
-reify structs --func gobble_file.constprop.0 --json ls-unstripped
-reify structs --func lookup_commit --json git-unstripped
-reify structs --func main --json /usr/bin/node
+reify lift --mode ssair --func gobble_file.constprop.0 --json ls-unstripped
+reify lift --mode ssair --func lookup_commit --json git-unstripped
+reify lift --mode ssair --func main --json /usr/bin/node
 ```
 
 `/bin/ls`、`git` 和 `/usr/bin/node` 都是 stripped。`/bin/ls` 的 208 字节
@@ -247,7 +269,7 @@ gdb --batch -ex 'set pagination off' -ex 'ptype /o node::Environment' node-unstr
 ```
 
 文件大小 2,269,029,480 字节；DWARF 中 `node::Environment` 为 3272 字节。
-用 `reify structs --func` 时 `--func` 参数必须是 mangled 名，例如
+`lift --mode ssair --func` 的参数必须是 mangled 名，例如
 `_ZN4node11Environment6GetNowEv`，不是 `node::Environment::GetNow()`。
 `GetNow` 和 `GetNowUint64` 的抽样结果如下：
 
@@ -331,10 +353,9 @@ duplicates:1`。残留差异是 `sub_0x4010c0` 的 size 为 64，未 stripped �
 ABI 归一化（`fileinfo`、`commit`、`Environment`）和 load-to-call 指针证据；
 对未知类型仍输出 `field_<offset>` 和保守类型。提升手段按收益排序：
 
-1. 用分配大小（`operator new`/`malloc` 的常量参数）补全对象 size，而不是
-   只报告访问跨度。
+1. 动态分配大小（非常量 `malloc(n)`）目前不参与补全；只使用常量容量。
 2. 用 load 结果的调用实参、跨过程返回指针和出参别名提升指针字段。
-3. 用 `.rela.dyn`/`.rela.plt`/GOT 目标拆分相邻全局，避免形状合并。
+3. 堆对象经参数转传的汇合；目前只覆盖帧局部和全局实参。
 4. 对可识别 ABI 补全名称/宽度/有无符号；其余字段保留 `field_N`，不伪造
    语义名。
 
