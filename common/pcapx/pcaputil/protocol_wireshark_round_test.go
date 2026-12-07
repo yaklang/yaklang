@@ -3,6 +3,7 @@ package pcaputil
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -788,4 +789,220 @@ func TestLinuxSLLAndSLL2FastPathAndUDPDatagram(t *testing.T) {
 			require.Equal(t, "decoded", dnsEvents[0].Status)
 		})
 	}
+}
+
+func TestWiresharkDissectorsAdversarialNoPanic(t *testing.T) {
+	// 1. sFlow v5 adversarial huge counts (0xffffffff) + maxElements=0 + nil event
+	var badSFlow bytes.Buffer
+	put32 := func(v uint32) {
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], v)
+		badSFlow.Write(b[:])
+	}
+	put32(5) // version 5
+	put32(1) // IPv4 agent
+	badSFlow.Write([]byte{10, 0, 0, 1})
+	put32(0)          // sub-agent
+	put32(1)          // seq
+	put32(100)        // uptime
+	put32(0xffffffff) // huge numSamples -> must not wrap to negative cap or panic
+	_, _, err := decodeSFlowV5Wire(badSFlow.Bytes(), 0)
+	require.Error(t, err)
+	newTestParser := func() *binParser {
+		return &binParser{
+			config: BinParserConfig{MaxMessageBytes: 16 << 20, MaxBufferedBytes: 128 << 20, ProbeBytes: 64},
+			budget: DefaultParserBudget(),
+		}
+	}
+	a := newTestParser()
+	require.False(t, a.decodeSFlowDatagram(nil, badSFlow.Bytes(), 12345, 6343, "sflow"))
+
+	// sFlow flow records with rawHdrLen = 0xffffffff (integer overflow check)
+	put32To := func(buf *bytes.Buffer, v uint32) {
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], v)
+		buf.Write(b[:])
+	}
+	var rawRec bytes.Buffer
+	put32To(&rawRec, 1)          // Ethernet
+	put32To(&rawRec, 64)         // frame len
+	put32To(&rawRec, 0)          // stripped
+	put32To(&rawRec, 0xffffffff) // overflow rawHdrLen
+	var fsBody bytes.Buffer
+	put32To(&fsBody, 1) // raw packet header format
+	put32To(&fsBody, uint32(rawRec.Len()))
+	fsBody.Write(rawRec.Bytes())
+	_, err = decodeSFlowFlowRecords(fsBody.Bytes(), 1)
+	require.Error(t, err)
+	_, err = decodeSFlowCounterRecords([]byte{0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff}, 0xffffffff)
+	require.Error(t, err)
+
+	// 2. CDP adversarial address count = 0xffffffff + maxElements = 0
+	_, err = decodeCDPAddresses([]byte{0xff, 0xff, 0xff, 0xff, 0x01, 0x01, 0xcc, 0x00, 0x04, 1, 2, 3, 4}, 0)
+	require.Error(t, err)
+	_, _, err = decodeCDPWire([]byte{0x02, 180, 0x00, 0x00, 0x00, 0x01, 0xff, 0xff}, 0)
+	require.Error(t, err)
+
+	// 3. FastCGI & SOCKS4 nil receivers and adversarial/zero-budget inputs
+	_, _, err = (*binFastCGI)(nil).consume(0, []byte{1, 1, 0, 1, 0, 0, 0, 0}, 0)
+	require.Error(t, err)
+	_, _, err = (*binSOCKS4)(nil).consume(0, []byte{4, 1, 0, 80, 1, 2, 3, 4, 0})
+	require.Error(t, err)
+	_, err = decodeFastCGIParams([]byte{0xff, 0xff, 0xff, 0xff, 0x01}, 0)
+	require.Error(t, err)
+	res := probeSOCKS4([]byte{4, 1, 0, 80, 1, 2, 3, 4, 0}, 0, true)
+	require.Equal(t, ProbeAccept, res.Verdict)
+	badS4 := probeSOCKS4([]byte{4, 1, 0, 80, 0, 0, 0, 1, 'u', 0, 'a'}, 0, false)
+	require.Equal(t, ProbeReject, badS4.Verdict)
+
+	// 4. VRRPv3 IPv4 checksum guard for len(w) > 0xffff
+	bigVRRP := make([]byte, 0x10004)
+	bigVRRP[0] = 0x31 // v3 advertisement
+	bigVRRP[1] = 1
+	bigVRRP[2] = 100
+	bigVRRP[3] = 1
+	require.False(t, vrrpChecksumValid(bigVRRP, 3, net.IPv4(10, 0, 0, 1), net.IPv4(224, 0, 0, 18), false))
+	_, _, err = decodeVRRPWire(bigVRRP, false, net.IPv4(10, 0, 0, 1), net.IPv4(224, 0, 0, 18), 0)
+	require.Error(t, err)
+
+	// 5. Custom Wireshark display bindings with nil event
+	require.NotPanics(t, func() {
+		for _, b := range wiresharkExtendedDisplayBindings() {
+			if b.custom != nil {
+				b.custom(nil, func(any) {}, nil)
+			}
+		}
+	})
+
+	// 6. BuildFrameDisplayNodes on truncated frames of every prefix length:
+	// zero panics and every emitted range must stay within [0, len(raw)*8].
+	var checkRanges func(nodes []DisplayNode, maxBits int64)
+	checkRanges = func(nodes []DisplayNode, maxBits int64) {
+		for _, n := range nodes {
+			for _, r := range n.Ranges {
+				require.GreaterOrEqual(t, r.BitOffset, int64(0), "node %s negative offset", n.Name)
+				require.GreaterOrEqual(t, r.BitLength, int64(0), "node %s negative length", n.Name)
+				require.LessOrEqual(t, r.BitOffset+r.BitLength, maxBits, "node %s range exceeds raw frame bits", n.Name)
+			}
+			checkRanges(n.Children, maxBits)
+		}
+	}
+	eth := &layers.Ethernet{SrcMAC: net.HardwareAddr{0, 1, 2, 3, 4, 5}, DstMAC: net.HardwareAddr{6, 7, 8, 9, 10, 11}, EthernetType: layers.EthernetTypeIPv4}
+	ip4 := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: net.IPv4(10, 0, 0, 1), DstIP: net.IPv4(10, 0, 0, 2)}
+	udp := &layers.UDP{SrcPort: 47890, DstPort: 4789}
+	require.NoError(t, udp.SetNetworkLayerForChecksum(ip4))
+	vxlanFrame := serializeTestLayers(t, eth, ip4, udp, &layers.VXLAN{ValidIDFlag: true, VNI: 42}, eth, ip4)
+	arpFrame := serializeTestLayers(t,
+		&layers.Ethernet{SrcMAC: eth.SrcMAC, DstMAC: eth.DstMAC, EthernetType: layers.EthernetTypeARP},
+		&layers.ARP{AddrType: layers.LinkTypeEthernet, Protocol: layers.EthernetTypeIPv4, HwAddressSize: 6, ProtAddressSize: 4, Operation: layers.ARPRequest, SourceHwAddress: eth.SrcMAC, SourceProtAddress: net.IPv4(10, 0, 0, 1).To4(), DstHwAddress: make([]byte, 6), DstProtAddress: net.IPv4(10, 0, 0, 2).To4()},
+	)
+	samples := []struct {
+		link layers.LinkType
+		raw  []byte
+	}{
+		{layers.LinkTypeEthernet, vxlanFrame},
+		{layers.LinkTypeEthernet, arpFrame},
+		{layers.LinkTypeLinuxSLL, append(make([]byte, 16), vxlanFrame[14:]...)},
+		{layers.LinkTypeLinuxSLL2, append(make([]byte, 20), vxlanFrame[14:]...)},
+		{layers.LinkTypeLoop, append([]byte{0, 0, 0, 2}, vxlanFrame[14:]...)},
+	}
+	for _, s := range samples {
+		for cut := 0; cut <= min(len(s.raw), 48); cut++ {
+			chunk := s.raw[:cut]
+			require.NotPanics(t, func() {
+				nodes := BuildFrameDisplayNodes(FrameDisplayInput{
+					Raw:            chunk,
+					LinkType:       int(s.link),
+					PacketID:       1,
+					CapturedLength: len(chunk),
+					OriginalLength: len(s.raw),
+				})
+				checkRanges(nodes, int64(len(chunk)*8))
+			})
+		}
+	}
+}
+
+func TestDNSLinearScalingManyOwnersAndSingleOwner(t *testing.T) {
+	newTestParser := func() *binParser {
+		return &binParser{
+			config: BinParserConfig{MaxMessageBytes: 16 << 20, MaxBufferedBytes: 128 << 20, ProbeBytes: 64},
+			budget: DefaultParserBudget(),
+		}
+	}
+	makeDNSPacket := func(id uint16, resp bool, label string) []byte {
+		var b bytes.Buffer
+		var hdr [12]byte
+		binary.BigEndian.PutUint16(hdr[0:2], id)
+		if resp {
+			binary.BigEndian.PutUint16(hdr[2:4], 0x8180)
+		} else {
+			binary.BigEndian.PutUint16(hdr[2:4], 0x0100)
+		}
+		binary.BigEndian.PutUint16(hdr[4:6], 1)
+		b.Write(hdr[:])
+		b.WriteByte(byte(len(label)))
+		b.WriteString(label)
+		b.Write([]byte{3, 'l', 'a', 'b', 0, 0, 1, 0, 1})
+		return b.Bytes()
+	}
+
+	t.Run("ManyOwners", func(t *testing.T) {
+		a := newTestParser()
+		base := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
+		const pairs = 3000
+		matched := 0
+		for i := 0; i < pairs; i++ {
+			src := fmt.Sprintf("10.0.%d.%d:%d", (i>>8)&0xff, i&0xff, 30000+(i%20000))
+			dst := "8.8.8.8:53"
+			lbl := fmt.Sprintf("h%05d", i)
+			qWire := makeDNSPacket(uint16(i+1), false, lbl)
+			rWire := makeDNSPacket(uint16(i+1), true, lbl)
+			qe := &ProtocolEvent{Timestamp: base.Add(time.Duration(i) * time.Millisecond), Protocol: "dns", Transport: "udp", Source: src, Destination: dst, Raw: qWire}
+			re := &ProtocolEvent{Timestamp: base.Add(time.Duration(i)*time.Millisecond + 5*time.Millisecond), Protocol: "dns", Transport: "udp", Source: dst, Destination: src, Raw: rWire}
+			require.NoError(t, a.dnsEvent(qe, qWire))
+			require.NoError(t, a.dnsEvent(re, rWire))
+			if re.Session["Association Status"] == "matched" && re.ResponseTo == qe.ID {
+				matched++
+			}
+		}
+		require.Equal(t, pairs, matched)
+	})
+
+	t.Run("SingleOwnerHighConcurrencyAndExpiry", func(t *testing.T) {
+		a := newTestParser()
+		base := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
+		const n = 2000
+		// All queries share ONE single (src, dst) owner on TCP flow 77.
+		src, dst := "10.1.1.1:53000", "8.8.8.8:53"
+		qIDs := make([]uint64, n)
+		for i := 0; i < n; i++ {
+			lbl := fmt.Sprintf("q%05d", i)
+			qWire := makeDNSPacket(uint16(i+1), false, lbl)
+			qe := &ProtocolEvent{FlowID: 77, Timestamp: base.Add(time.Duration(i) * time.Millisecond), Protocol: "dns", Transport: "tcp", Source: src, Destination: dst, Raw: qWire}
+			require.NoError(t, a.dnsEvent(qe, qWire))
+			qIDs[i] = qe.ID
+		}
+		// Answer the first half within 10s -> must all match in O(1).
+		for i := 0; i < n/2; i++ {
+			lbl := fmt.Sprintf("q%05d", i)
+			rWire := makeDNSPacket(uint16(i+1), true, lbl)
+			re := &ProtocolEvent{FlowID: 77, Timestamp: base.Add(5 * time.Second), Protocol: "dns", Transport: "tcp", Source: dst, Destination: src, Raw: rWire}
+			require.NoError(t, a.dnsEvent(re, rWire))
+			require.Equal(t, "matched", re.Session["Association Status"])
+			require.Equal(t, qIDs[i], re.ResponseTo)
+		}
+		// Advance clock past 30s TTL -> second half expires cleanly in O(1) amortized.
+		lateWire := makeDNSPacket(uint16(n/2+1), true, fmt.Sprintf("q%05d", n/2))
+		lateEv := &ProtocolEvent{FlowID: 77, Timestamp: base.Add(45 * time.Second), Protocol: "dns", Transport: "tcp", Source: dst, Destination: src, Raw: lateWire}
+		require.NoError(t, a.dnsEvent(lateEv, lateWire))
+		require.Equal(t, "ambiguous", lateEv.Session["Association Status"])
+		require.Zero(t, lateEv.ResponseTo)
+
+		// Closing TCP flow 77 releases all flow entries cleanly.
+		a.closeDNSFlow(77)
+		require.Empty(t, a.dns.pending)
+		require.Empty(t, a.dns.byOwner)
+		require.Empty(t, a.dns.byFlow)
+	})
 }

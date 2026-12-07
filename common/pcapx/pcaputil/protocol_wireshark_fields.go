@@ -29,6 +29,9 @@ func wiresharkExtendedDisplayBindings() []displayFieldBinding {
 	} {
 		spec := spec
 		out = append(out, displayCustom("vrrp", spec.name, spec.label, DisplayAddress, spec.bits, "context", func(e *ProtocolEvent, emit func(any), _ *displayProjection) {
+			if e == nil {
+				return
+			}
 			switch addrs := e.Session[spec.key].(type) {
 			case []string:
 				for _, addr := range addrs {
@@ -93,6 +96,9 @@ func wiresharkExtendedDisplayBindings() []displayFieldBinding {
 		out = append(out, displayRoot("cdp", f.name, f.label, f.typ, f.bits, "context", f.key))
 	}
 	out = append(out, displayCustom("cdp", "cdp.nrgyz.ip_address", "CDP advertised IP address", DisplayAddress, 0, "context", func(e *ProtocolEvent, emit func(any), _ *displayProjection) {
+		if e == nil {
+			return
+		}
 		switch addrs := e.Session["Addresses"].(type) {
 		case []string:
 			for _, addr := range addrs {

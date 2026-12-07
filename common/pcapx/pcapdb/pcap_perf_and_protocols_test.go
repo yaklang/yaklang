@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
 
 func referencePacketMetadata(raw []byte, link layers.LinkType) Packet {
@@ -382,4 +385,144 @@ func TestPCAPDBEndToEndNewWiresharkProtocols(t *testing.T) {
 	val, err := m.Validate(context.Background(), db.ID, true)
 	require.NoError(t, err)
 	require.True(t, val.Valid, "deep validation failed: %+v", val)
+}
+
+func TestFastPacketMetadataStackedVLANNoPanic(t *testing.T) {
+	// 10 stacked 4-digit Dot1Q VLAN tags exceed the 32-byte stack scratch buffer
+	// in fastPacketMetadata; it must safely fall back to gopacket without panicking
+	// and preserve exact metadata parity.
+	var frame []byte
+	frame = append(frame, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff) // dst MAC
+	frame = append(frame, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55) // src MAC
+	frame = append(frame, 0x81, 0x00)                         // 802.1Q
+	for i := 0; i < 10; i++ {
+		var tag [4]byte
+		binary.BigEndian.PutUint16(tag[0:2], uint16(1000+i))
+		if i < 9 {
+			binary.BigEndian.PutUint16(tag[2:4], uint16(layers.EthernetTypeDot1Q))
+		} else {
+			binary.BigEndian.PutUint16(tag[2:4], uint16(layers.EthernetTypeIPv4))
+		}
+		frame = append(frame, tag[:]...)
+	}
+	ip4 := &layers.IPv4{Version: 4, IHL: 5, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: net.IPv4(10, 0, 0, 1), DstIP: net.IPv4(10, 0, 0, 2)}
+	udp := &layers.UDP{SrcPort: 12345, DstPort: 53}
+	require.NoError(t, udp.SetNetworkLayerForChecksum(ip4))
+	frame = append(frame, serializeDBTestLayers(t, ip4, udp, gopacket.Payload([]byte("hi")))...)
+
+	_, ok := fastPacketMetadata(frame, layers.LinkTypeEthernet)
+	require.False(t, ok, "deeply stacked VLAN frame should safely fall back without panicking")
+
+	got := packetMetadata(frame, layers.LinkTypeEthernet)
+	want := referencePacketMetadata(frame, layers.LinkTypeEthernet)
+	require.Equal(t, want, got)
+	require.Equal(t, "1000,1001,1002,1003,1004,1005,1006,1007,1008,1009", got.VLANStack)
+}
+
+func TestBatchInsertSafetyNoPanic(t *testing.T) {
+	_, err := sqlExecutor(nil)
+	require.Error(t, err)
+
+	err = execBatchedRows(nil, nil, "INSERT INTO x VALUES ", "(?)", "", 0, 1, func([]any, int) {})
+	require.Error(t, err)
+
+	err = execBatchedRows(nil, nil, "INSERT INTO x VALUES ", "(?)", "", 1, 0, func([]any, int) {})
+	require.NoError(t, err)
+
+	err = execBatchedRows(nil, nil, "INSERT INTO x VALUES ", "(?)", "", 1, 1, func([]any, int) {})
+	require.Error(t, err)
+}
+
+func TestSessionIndexerLinearAssociationAndOverflow(t *testing.T) {
+	meta := &PCAPFileDBMetadata{PacketCount: 100}
+	s := newSessionIndexer(meta)
+	state := s.newSession("tcp", pcaputil.CaptureDomain{}, "10.0.0.1", "10.0.0.2", 40000, 80, false)
+	now := time.Now().UTC()
+	require.NoError(t, s.packet(state, 0, []pcaputil.PacketReference{{Number: 7}}, now))
+	require.NoError(t, s.packet(state, 1, []pcaputil.PacketReference{{Number: 8}}, now))
+
+	// Clear batch (simulating cross-batch commit boundary) and verify O(1) resolution
+	// works with db == nil (proving zero SQL queries for both hits and L2/L3 misses).
+	s.clearBatch()
+
+	sid, stid, err := s.association(context.Background(), nil, &pcaputil.ProtocolEvent{
+		SourceBytes: pcaputil.ByteSource{PacketRefs: []pcaputil.PacketReference{{Number: 7}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, state.session.ID, sid)
+	require.Equal(t, state.streams[0].ID, stid)
+
+	// Non-session L2/L3 packet (packet #42) returns (0, 0, nil) with zero SQL calls.
+	sid, stid, err = s.association(context.Background(), nil, &pcaputil.ProtocolEvent{
+		SourceBytes: pcaputil.ByteSource{PacketRefs: []pcaputil.PacketReference{{Number: 42}}},
+	})
+	require.NoError(t, err)
+	require.Zero(t, sid)
+	require.Zero(t, stid)
+
+	// Adversarial packet numbers (0, math.MaxUint64) and nil event must not panic.
+	sid, stid, err = s.association(context.Background(), nil, nil)
+	require.NoError(t, err)
+	require.Zero(t, sid)
+	require.Zero(t, stid)
+
+	sid, stid, err = s.association(context.Background(), nil, &pcaputil.ProtocolEvent{
+		SourceBytes: pcaputil.ByteSource{PacketRefs: []pcaputil.PacketReference{{Number: 0}, {Number: math.MaxUint64}}},
+	})
+	require.NoError(t, err)
+	require.Zero(t, sid)
+	require.Zero(t, stid)
+
+	// Verify overflow fallback queries SQLite using session_packets_reverse.
+	dbPath := filepath.Join(t.TempDir(), "overflow.sqlite")
+	wdb, err := openIndex(dbPath, true, true)
+	require.NoError(t, err)
+	defer wdb.Close()
+	require.NoError(t, createIndex(context.Background(), wdb, &PCAPFileDBMetadata{DatasetID: "overflow-test", State: StateIndexing}))
+	require.NoError(t, insertCaptureInterfacesBatch(context.Background(), wdb, []PCAPCaptureInterface{{Model: gorm.Model{ID: 1}, LinkType: int(layers.LinkTypeEthernet)}}))
+	require.NoError(t, insertPacketsBatch(context.Background(), wdb, []Packet{{Model: gorm.Model{ID: 15}, CaptureInterfaceID: 1, LinkType: int(layers.LinkTypeEthernet), Data: []byte{0}}}))
+
+	s2 := newSessionIndexer(&PCAPFileDBMetadata{PacketCount: 100})
+	st2 := s2.newSession("udp", pcaputil.CaptureDomain{}, "10.0.0.1", "8.8.8.8", 53000, 53, false)
+	s2.packetOverflow = true // force overflow path
+	require.NoError(t, s2.packet(st2, 0, []pcaputil.PacketReference{{Number: 15}}, now))
+	require.NoError(t, s2.flush(context.Background(), wdb))
+	s2.clearBatch()
+
+	sid, stid, err = s2.association(context.Background(), wdb, &pcaputil.ProtocolEvent{
+		SourceBytes: pcaputil.ByteSource{PacketRefs: []pcaputil.PacketReference{{Number: 15}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, st2.session.ID, sid)
+	require.Equal(t, st2.streams[0].ID, stid)
+
+	sid, stid, err = s2.association(context.Background(), wdb, &pcaputil.ProtocolEvent{
+		SourceBytes: pcaputil.ByteSource{PacketRefs: []pcaputil.PacketReference{{Number: 99}}},
+	})
+	require.NoError(t, err)
+	require.Zero(t, sid)
+	require.Zero(t, stid)
+}
+
+func TestCaptureOverviewEmptyAndSinglePassParity(t *testing.T) {
+	// Empty PCAP (valid header, 0 packets)
+	var emptyBuf bytes.Buffer
+	pw := pcapgo.NewWriter(&emptyBuf)
+	require.NoError(t, pw.WriteFileHeader(65535, layers.LinkTypeEthernet))
+	emptyPath := filepath.Join(t.TempDir(), "empty.pcap")
+	require.NoError(t, os.WriteFile(emptyPath, emptyBuf.Bytes(), 0o600))
+
+	m := testManager(t)
+	db, err := m.GetOrCreate(emptyPath, WithProtocols(true))
+	require.NoError(t, err)
+	defer db.Close()
+
+	ov, err := db.CaptureOverview()
+	require.NoError(t, err)
+	require.Zero(t, ov.ProtocolKindCount)
+	require.Nil(t, ov.FirstTimestampNS)
+	require.Nil(t, ov.LastTimestampNS)
+	require.Empty(t, ov.Protocols)
+	require.Empty(t, ov.Statuses)
+	require.Empty(t, ov.Transports)
 }

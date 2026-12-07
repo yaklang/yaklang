@@ -69,10 +69,18 @@ func decodeCDPAddresses(v []byte, maxElements int) ([]string, error) {
 	if len(v) < 4 {
 		return nil, protocolError(ErrMalformedMessage, "CDP Addresses TLV requires 4-byte count")
 	}
-	count := int(binary.BigEndian.Uint32(v[0:4]))
-	if maxElements > 0 && count > maxElements {
+	budget := maxElements
+	if budget <= 0 {
+		budget = 4096
+	}
+	rawCount := binary.BigEndian.Uint32(v[0:4])
+	if uint64(rawCount) > uint64(budget) {
 		return nil, protocolError(ErrResourceExceeded, "CDP address count exceeds collection budget")
 	}
+	if uint64(rawCount) > uint64(len(v)-4)/4 {
+		return nil, protocolError(ErrMalformedMessage, "CDP address count %d exceeds TLV size", rawCount)
+	}
+	count := int(rawCount)
 	var addrs []string
 	at := 4
 	for i := 0; i < count; i++ {
@@ -127,12 +135,16 @@ func decodeCDPWire(w []byte, maxElements int) (map[string]any, string, error) {
 		"Observation": "unverified-neighbor",
 	}
 
+	budget := maxElements
+	if budget <= 0 {
+		budget = 4096
+	}
 	var tlvs []map[string]any
 	var allIPs []string
 	var deviceID, portID, platform string
 
 	for at := 4; at < len(w); {
-		if maxElements > 0 && len(tlvs) >= maxElements {
+		if len(tlvs) >= budget {
 			return nil, "", protocolError(ErrResourceExceeded, "CDP TLV count exceeds collection budget")
 		}
 		if len(w)-at < 4 {
@@ -140,7 +152,7 @@ func decodeCDPWire(w []byte, maxElements int) (map[string]any, string, error) {
 		}
 		typ := binary.BigEndian.Uint16(w[at : at+2])
 		length := int(binary.BigEndian.Uint16(w[at+2 : at+4]))
-		if length < 4 || at+length > len(w) {
+		if length < 4 || length > len(w)-at {
 			return nil, "", protocolError(ErrMalformedMessage, "CDP TLV type 0x%04x has invalid length %d", typ, length)
 		}
 		val := w[at+4 : at+length]

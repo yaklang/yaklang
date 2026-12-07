@@ -2,6 +2,7 @@ package pcaputil
 
 import (
 	"bytes"
+	"container/list"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -294,11 +295,189 @@ type dnsObservation struct {
 	active, ambiguous  bool
 	responders         map[string]struct{}
 }
+type dnsOwnerIndex struct {
+	clock            time.Time
+	total            int
+	activeOrder      *list.List
+	activeElem       map[string]*list.Element
+	activeByIdentity map[string]map[string]struct{}
+}
 type dnsObservationCorrelation struct {
 	// Completed, orphaned and expired identities remain bounded, charged history.
 	pending             map[string]dnsObservation
+	byOwner             map[string]*dnsOwnerIndex
+	byFlow              map[uint64]map[string]struct{}
 	untracked           bool
 	untrackedTCPThrough uint64
+}
+
+func (s *dnsObservationCorrelation) set(key string, obs dnsObservation) {
+	if s.pending == nil {
+		s.pending = map[string]dnsObservation{}
+	}
+	_, existed := s.pending[key]
+	s.pending[key] = obs
+	if obs.owner != "" {
+		if s.byOwner == nil {
+			s.byOwner = map[string]*dnsOwnerIndex{}
+		}
+		bucket := s.byOwner[obs.owner]
+		if bucket == nil {
+			bucket = &dnsOwnerIndex{clock: obs.clock}
+			s.byOwner[obs.owner] = bucket
+		} else if obs.clock.After(bucket.clock) {
+			bucket.clock = obs.clock
+		}
+		if !existed {
+			bucket.total++
+		}
+		if obs.active {
+			if bucket.activeOrder == nil {
+				bucket.activeOrder = list.New()
+				bucket.activeElem = map[string]*list.Element{}
+			}
+			if elem, ok := bucket.activeElem[key]; ok {
+				bucket.activeOrder.MoveToBack(elem)
+			} else {
+				bucket.activeElem[key] = bucket.activeOrder.PushBack(key)
+			}
+			if obs.identity != "" {
+				if bucket.activeByIdentity == nil {
+					bucket.activeByIdentity = map[string]map[string]struct{}{}
+				}
+				ids := bucket.activeByIdentity[obs.identity]
+				if ids == nil {
+					ids = map[string]struct{}{}
+					bucket.activeByIdentity[obs.identity] = ids
+				}
+				ids[key] = struct{}{}
+			}
+		} else {
+			s.deactivate(obs.owner, key, obs.identity)
+		}
+	}
+	if obs.flow != 0 {
+		if s.byFlow == nil {
+			s.byFlow = map[uint64]map[string]struct{}{}
+		}
+		flowKeys := s.byFlow[obs.flow]
+		if flowKeys == nil {
+			flowKeys = map[string]struct{}{}
+			s.byFlow[obs.flow] = flowKeys
+		}
+		flowKeys[key] = struct{}{}
+	}
+}
+
+func (s *dnsObservationCorrelation) touchActive(owner, key string) {
+	bucket := s.byOwner[owner]
+	if bucket == nil || bucket.activeOrder == nil {
+		return
+	}
+	if elem, ok := bucket.activeElem[key]; ok {
+		bucket.activeOrder.MoveToBack(elem)
+	}
+}
+
+func (s *dnsObservationCorrelation) deactivate(owner, key, identity string) {
+	bucket := s.byOwner[owner]
+	if bucket == nil {
+		return
+	}
+	if elem, ok := bucket.activeElem[key]; ok {
+		bucket.activeOrder.Remove(elem)
+		delete(bucket.activeElem, key)
+	}
+	if ids := bucket.activeByIdentity[identity]; ids != nil {
+		delete(ids, key)
+		if len(ids) == 0 {
+			delete(bucket.activeByIdentity, identity)
+		}
+	}
+}
+
+func (s *dnsObservationCorrelation) expireOwner(owner string, clock time.Time, retire func(*dnsObservation)) time.Time {
+	bucket := s.byOwner[owner]
+	if bucket == nil {
+		return clock
+	}
+	if bucket.clock.After(clock) {
+		clock = bucket.clock
+	} else {
+		bucket.clock = clock
+	}
+	for bucket.activeOrder != nil && bucket.activeOrder.Len() > 0 {
+		front := bucket.activeOrder.Front()
+		k := front.Value.(string)
+		p, ok := s.pending[k]
+		if !ok || !p.active {
+			bucket.activeOrder.Remove(front)
+			delete(bucket.activeElem, k)
+			continue
+		}
+		if clock.Sub(p.touched) <= 30*time.Second {
+			break
+		}
+		retire(&p)
+		s.pending[k] = p
+		s.deactivate(owner, k, p.identity)
+	}
+	return clock
+}
+
+func (s *dnsObservationCorrelation) retireOwnerIdentity(owner, identity string, retire func(*dnsObservation)) {
+	bucket := s.byOwner[owner]
+	if bucket == nil || bucket.activeByIdentity == nil {
+		return
+	}
+	keys := bucket.activeByIdentity[identity]
+	if len(keys) == 0 {
+		return
+	}
+	for k := range keys {
+		if p, ok := s.pending[k]; ok {
+			retire(&p)
+			s.pending[k] = p
+		}
+		if elem, ok := bucket.activeElem[k]; ok {
+			bucket.activeOrder.Remove(elem)
+			delete(bucket.activeElem, k)
+		}
+	}
+	delete(bucket.activeByIdentity, identity)
+}
+
+func (s *dnsObservationCorrelation) deleteFlow(id uint64, release func(int64)) {
+	if id == 0 || s.byFlow == nil {
+		return
+	}
+	flowKeys := s.byFlow[id]
+	if len(flowKeys) == 0 {
+		return
+	}
+	for k := range flowKeys {
+		if p, ok := s.pending[k]; ok {
+			release(p.cost)
+			delete(s.pending, k)
+			s.deactivate(p.owner, k, p.identity)
+			if bucket := s.byOwner[p.owner]; bucket != nil {
+				bucket.total--
+				if bucket.total <= 0 {
+					delete(s.byOwner, p.owner)
+				}
+			}
+		}
+	}
+	delete(s.byFlow, id)
+}
+
+func (s *dnsObservationCorrelation) reset(release func(int64)) {
+	for _, p := range s.pending {
+		release(p.cost)
+	}
+	s.pending = nil
+	s.byOwner = nil
+	s.byFlow = nil
 }
 
 // A fresh TCP FlowID cannot reuse an unretained identity from an older
@@ -353,12 +532,7 @@ func dnsQuestionKey(info map[string]any) string {
 func (a *binParser) closeDNSFlow(id uint64) {
 	a.dnsMu.Lock()
 	defer a.dnsMu.Unlock()
-	for k, p := range a.dns.pending {
-		if p.flow == id && id != 0 {
-			a.buffered.Add(-p.cost)
-			delete(a.dns.pending, k)
-		}
-	}
+	a.dns.deleteFlow(id, func(cost int64) { a.buffered.Add(-cost) })
 }
 
 func (a *binParser) dnsEvent(e *ProtocolEvent, w []byte) error {
@@ -425,22 +599,7 @@ func (a *binParser) dnsEventDecoded(e *ProtocolEvent, info map[string]any, wire 
 	if multicast {
 		owner = ownerFor("multicast")
 	}
-	clock := e.Timestamp
-	for _, p := range s.pending {
-		if p.owner == owner && p.clock.After(clock) {
-			clock = p.clock
-		}
-	}
-	for k, p := range s.pending {
-		if p.owner != owner {
-			continue
-		}
-		p.clock = clock
-		if p.active && clock.Sub(p.touched) > 30*time.Second {
-			a.retireDNS(&p)
-		}
-		s.pending[k] = p
-	}
+	clock := s.expireOwner(owner, e.Timestamp, a.retireDNS)
 	identity := fmt.Sprint(info["ID"], "/", info["Opcode"])
 	if _, refused := s.pending[dnsRefusalKey(owner, identity)]; refused {
 		e.Session["Association"], e.Session["Association Status"] = "ambiguous-context", "ambiguous"
@@ -483,6 +642,7 @@ func (a *binParser) dnsEventDecoded(e *ProtocolEvent, info map[string]any, wire 
 			} else {
 				p.active = false
 				p.id = 0
+				s.deactivate(owner, key, p.identity)
 			}
 			s.pending[key] = p
 		} else {
@@ -492,7 +652,7 @@ func (a *binParser) dnsEventDecoded(e *ProtocolEvent, info map[string]any, wire 
 			} else {
 				cost := int64(len(key) + len(owner) + 256)
 				if len(s.pending)+len(a.lan.pending) < a.budget.MaxCollectionElements && a.reserveEvidence(cost) {
-					s.pending[key] = dnsObservation{identity: identity, owner: owner, clock: clock, touched: clock, flow: flow, cost: cost, ambiguous: true}
+					s.set(key, dnsObservation{identity: identity, owner: owner, clock: clock, touched: clock, flow: flow, cost: cost, ambiguous: true})
 				} else {
 					s.untrackedInput(flow)
 					e.Session["Association Status"] = "limited"
@@ -513,10 +673,12 @@ func (a *binParser) dnsEventDecoded(e *ProtocolEvent, info map[string]any, wire 
 				e.TransactionID = p.id
 				e.Session["Retransmission"] = true
 				p.touched = clock
+				s.touchActive(owner, key)
 			} else {
 				p.ambiguous = true
 				p.active = false
 				p.id = 0
+				s.deactivate(owner, key, p.identity)
 				e.Session["Association"], e.Session["Association Status"] = "ambiguous-context", "ambiguous"
 			}
 			s.pending[key] = p
@@ -524,7 +686,7 @@ func (a *binParser) dnsEventDecoded(e *ProtocolEvent, info map[string]any, wire 
 			cost := int64(len(key) + len(owner) + 256)
 			if s.newOwnerAllowed(flow) && len(s.pending)+len(a.lan.pending) < a.budget.MaxCollectionElements && a.reserveEvidence(cost) {
 				e.TransactionID = e.ID
-				s.pending[key] = dnsObservation{identity: identity, id: e.ID, ts: e.Timestamp, touched: clock, clock: clock, flow: flow, cost: cost, owner: owner, digest: digest, active: true}
+				s.set(key, dnsObservation{identity: identity, id: e.ID, ts: e.Timestamp, touched: clock, clock: clock, flow: flow, cost: cost, owner: owner, digest: digest, active: true})
 			} else {
 				s.untrackedInput(flow)
 				e.Session["Association"], e.Session["Association Status"] = "limited", "limited"

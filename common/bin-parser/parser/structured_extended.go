@@ -302,6 +302,9 @@ func captureSyslogStructured(data []byte) (map[string]any, bool) {
 		"PRI": pri,
 	}
 	readDel := func(del byte) (string, bool) {
+		if pos >= len(data) {
+			return "", false
+		}
 		idx := bytes.IndexByte(data[pos:], del)
 		if idx < 0 {
 			return "", false
@@ -311,6 +314,9 @@ func captureSyslogStructured(data []byte) (map[string]any, bool) {
 		return s, true
 	}
 	readOptLine := func() (string, bool) {
+		if pos > len(data) {
+			return "", false
+		}
 		idx := bytes.IndexByte(data[pos:], '\n')
 		if idx >= 0 {
 			if pos+idx+1 != len(data) {
@@ -382,6 +388,9 @@ func captureTFTPStructured(data []byte) (map[string]any, bool) {
 	}
 	pos := 2
 	readNullStr := func() (string, bool) {
+		if pos >= len(data) {
+			return "", false
+		}
 		idx := bytes.IndexByte(data[pos:], 0)
 		if idx < 0 {
 			return "", false

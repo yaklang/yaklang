@@ -71,10 +71,23 @@ func BuildFrameDisplayNodes(input FrameDisplayInput) []DisplayNode {
 			continue
 		}
 		start := offset * 8
+		headerBits := len(header) * 8
 		leaf := func(name string, value any, first, last int) DisplayNode {
+			if first < 0 || last <= first || first >= len(header) {
+				return displayLeaf(name, value, 0, 0)
+			}
+			if last > len(header) {
+				last = len(header)
+			}
 			return displayLeaf(name, value, int64(start+first*8), int64((last-first)*8))
 		}
 		bitLeaf := func(name string, value any, bitOff, bitLen int) DisplayNode {
+			if bitOff < 0 || bitLen <= 0 || bitOff >= headerBits {
+				return displayLeaf(name, value, 0, 0)
+			}
+			if bitOff+bitLen > headerBits {
+				bitLen = headerBits - bitOff
+			}
 			return displayLeaf(name, value, int64(start+bitOff), int64(bitLen))
 		}
 		var fields []DisplayNode

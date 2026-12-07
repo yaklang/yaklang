@@ -41,19 +41,14 @@ func (a *binParser) recordDNSRefusal(e *ProtocolEvent, proto string, w []byte) {
 		s.pending = map[string]dnsObservation{}
 	}
 	for _, owner := range owners {
-		for k, p := range s.pending {
-			if p.owner == owner && p.identity == identity {
-				a.retireDNS(&p)
-				s.pending[k] = p
-			}
-		}
+		s.retireOwnerIdentity(owner, identity, a.retireDNS)
 		key := dnsRefusalKey(owner, identity)
 		if _, ok := s.pending[key]; ok {
 			continue
 		}
 		cost := int64(len(key) + len(owner) + 256)
 		if len(s.pending)+len(a.lan.pending) < a.budget.MaxCollectionElements && a.reserveEvidence(cost) {
-			s.pending[key] = dnsObservation{owner: owner, identity: identity, clock: e.Timestamp, touched: e.Timestamp, cost: cost, ambiguous: true}
+			s.set(key, dnsObservation{owner: owner, identity: identity, clock: e.Timestamp, touched: e.Timestamp, cost: cost, ambiguous: true})
 		} else {
 			s.untracked = true
 		}
@@ -81,14 +76,9 @@ func (a *binParser) refuseDNSOversizeAssociation(e *ProtocolEvent, w []byte, src
 	if proto == "" {
 		// A previously admitted nonstandard-port DNS owner is also protected.
 		a.dnsMu.Lock()
-		for _, p := range a.dns.pending {
-			for _, kind := range []string{"dns", "llmnr"} {
-				if p.owner == dnsOwner(e, kind, 0, e.Source, e.Destination) || p.owner == dnsOwner(e, kind, 0, e.Destination, e.Source) {
-					proto = kind
-					break
-				}
-			}
-			if proto != "" {
+		for _, kind := range []string{"dns", "llmnr"} {
+			if a.dns.byOwner[dnsOwner(e, kind, 0, e.Source, e.Destination)] != nil || a.dns.byOwner[dnsOwner(e, kind, 0, e.Destination, e.Source)] != nil {
+				proto = kind
 				break
 			}
 		}

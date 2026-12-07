@@ -47,16 +47,24 @@ func nullableInt64Ptr(v *int64) any {
 	return *v
 }
 
-func batchTimestamp(t, fallback time.Time) time.Time {
+const sqliteTimestampFormat = "2006-01-02 15:04:05.999999999-07:00"
+
+func batchTimestampString(t time.Time, fallback string) string {
 	if t.IsZero() {
 		return fallback
 	}
-	return t
+	return t.Format(sqliteTimestampFormat)
 }
 
 func sqlExecutor(db *gorm.DB) (indexSQLConnection, error) {
+	if db == nil {
+		return nil, fmt.Errorf("pcapdb: SQL executor is nil")
+	}
 	switch c := db.CommonDB().(type) {
 	case indexConnection:
+		if c.connection == nil {
+			return nil, fmt.Errorf("pcapdb: wrapped SQL executor is nil")
+		}
 		return c.connection, nil
 	case indexSQLConnection:
 		return c, nil
@@ -80,8 +88,14 @@ func buildBatchInsertSQL(prefix, rowTuple, suffix string, rows int) string {
 }
 
 func execBatchedRows(ctx context.Context, db *gorm.DB, prefix, rowTuple, suffix string, paramsPerRow, totalRows int, fill func(args []any, rowIdx int)) error {
-	if totalRows == 0 {
+	if totalRows <= 0 {
 		return nil
+	}
+	if paramsPerRow <= 0 {
+		return fmt.Errorf("pcapdb: invalid batch parameter count %d", paramsPerRow)
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	conn, err := sqlExecutor(db)
 	if err != nil {
@@ -130,16 +144,14 @@ func insertCaptureInterfacesBatch(ctx context.Context, db *gorm.DB, rows []PCAPC
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "capture_interfaces" ("id","created_at","updated_at","section","interface_id","link_type","snaplen","timestamp_resolution","timestamp_offset","name") VALUES `
 	const tuple = `(?,?,?,?,?,?,?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 10, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
-		updated := batchTimestamp(r.UpdatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = updated
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = batchTimestampString(r.UpdatedAt, nowStr)
 		a[3] = r.Section
 		a[4] = r.Interface
 		a[5] = r.LinkType
@@ -154,16 +166,14 @@ func insertPacketsBatch(ctx context.Context, db *gorm.DB, rows []Packet) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "packets" ("id","created_at","updated_at","capture_interface_id","section","interface_id","link_type","data","captured_length","original_length","timestamp_ns","src_ip","dst_ip","src_port","dst_port","src_mac","dst_mac","vlan_stack","transport","summary","decode_error") VALUES `
 	const tuple = `(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 21, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
-		updated := batchTimestamp(r.UpdatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = updated
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = batchTimestampString(r.UpdatedAt, nowStr)
 		a[3] = r.CaptureInterfaceID
 		a[4] = r.Section
 		a[5] = r.Interface
@@ -189,16 +199,14 @@ func insertCaptureRecordsBatch(ctx context.Context, db *gorm.DB, rows []PCAPCapt
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "capture_records" ("id","created_at","updated_at","packet_id","prefix","suffix") VALUES `
 	const tuple = `(?,?,?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 6, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
-		updated := batchTimestamp(r.UpdatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = updated
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = batchTimestampString(r.UpdatedAt, nowStr)
 		a[3] = nullableUintPtr(r.PacketID)
 		a[4] = nonNilBlob(r.Prefix)
 		a[5] = nonNilBlob(r.Suffix)
@@ -209,16 +217,15 @@ func upsertSessionsBatch(ctx context.Context, db *gorm.DB, rows []PCAPSession) e
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "sessions" ("id","created_at","updated_at","transport","section","interface_id","encapsulation","src_ip","dst_ip","src_port","dst_port","first_timestamp_ns","last_timestamp_ns","packet_count","byte_count","midstream","has_gaps","complete","close_reason") VALUES `
 	const tuple = `(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 	const suffix = ` ON CONFLICT("id") DO UPDATE SET "updated_at"=excluded."updated_at","first_timestamp_ns"=excluded."first_timestamp_ns","last_timestamp_ns"=excluded."last_timestamp_ns","packet_count"=excluded."packet_count","byte_count"=excluded."byte_count","has_gaps"=excluded."has_gaps","complete"=excluded."complete","close_reason"=excluded."close_reason"`
 	return execBatchedRows(ctx, db, prefix, tuple, suffix, 19, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = now
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = nowStr
 		a[3] = r.Transport
 		a[4] = r.Section
 		a[5] = r.Interface
@@ -242,16 +249,15 @@ func upsertStreamsBatch(ctx context.Context, db *gorm.DB, rows []PCAPStream) err
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "streams" ("id","created_at","updated_at","session_id","direction","kind","byte_count","chunk_count") VALUES `
 	const tuple = `(?,?,?,?,?,?,?,?)`
 	const suffix = ` ON CONFLICT("id") DO UPDATE SET "updated_at"=excluded."updated_at","byte_count"=excluded."byte_count","chunk_count"=excluded."chunk_count"`
 	return execBatchedRows(ctx, db, prefix, tuple, suffix, 8, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = now
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = nowStr
 		a[3] = r.SessionID
 		a[4] = r.Direction
 		a[5] = r.Kind
@@ -264,13 +270,13 @@ func insertSessionPacketsBatch(ctx context.Context, db *gorm.DB, rows []PCAPSess
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "session_packets" ("created_at","updated_at","session_id","stream_id","packet_id") VALUES `
 	const tuple = `(?,?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 5, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		a[0] = now
-		a[1] = now
+		a[0] = nowStr
+		a[1] = nowStr
 		a[2] = r.SessionID
 		a[3] = r.StreamID
 		a[4] = r.PacketID
@@ -281,16 +287,14 @@ func insertStreamChunksBatch(ctx context.Context, db *gorm.DB, rows []PCAPStream
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "stream_chunks" ("id","created_at","updated_at","stream_id","byte_offset","length","references_complete","sequence","timestamp_ns","data") VALUES `
 	const tuple = `(?,?,?,?,?,?,?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 10, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
-		updated := batchTimestamp(r.UpdatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = updated
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = batchTimestampString(r.UpdatedAt, nowStr)
 		a[3] = r.StreamID
 		a[4] = r.ByteOffset
 		a[5] = r.Length
@@ -305,13 +309,13 @@ func insertStreamChunkPacketsBatch(ctx context.Context, db *gorm.DB, rows []PCAP
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "stream_chunk_packets" ("created_at","updated_at","chunk_id","packet_id") VALUES `
 	const tuple = `(?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 4, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		a[0] = now
-		a[1] = now
+		a[0] = nowStr
+		a[1] = nowStr
 		a[2] = r.ChunkID
 		a[3] = r.PacketID
 	})
@@ -324,16 +328,14 @@ func insertProtocolMessagesBatch(ctx context.Context, db *gorm.DB, rows []PCAPPr
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "protocol_messages" ("id","created_at","updated_at","event_id","flow_id","timestamp_ns","protocol","transport","source","destination","direction","logical_offset","length","status","summary","error","decode_error","section","interface_id","encapsulation","profile","rule","entry","completeness","expert_code","transaction_id","response_to","data_length","completed_in_packet_id","data","session_id","stream_id","fields","session","source_bytes") VALUES `
 	const tuple = `(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,jsonb(?),jsonb(?),jsonb(?))`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 35, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		created := batchTimestamp(r.CreatedAt, now)
-		updated := batchTimestamp(r.UpdatedAt, now)
 		a[0] = r.ID
-		a[1] = created
-		a[2] = updated
+		a[1] = batchTimestampString(r.CreatedAt, nowStr)
+		a[2] = batchTimestampString(r.UpdatedAt, nowStr)
 		a[3] = r.EventID
 		a[4] = r.FlowID
 		a[5] = nullableInt64Ptr(r.TimestampNS)
@@ -373,13 +375,13 @@ func insertMessagePacketsBatch(ctx context.Context, db *gorm.DB, rows []PCAPMess
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowStr := time.Now().UTC().Format(sqliteTimestampFormat)
 	const prefix = `INSERT INTO "message_packets" ("created_at","updated_at","message_id","packet_id") VALUES `
 	const tuple = `(?,?,?,?)`
 	return execBatchedRows(ctx, db, prefix, tuple, "", 4, len(rows), func(a []any, i int) {
 		r := &rows[i]
-		a[0] = now
-		a[1] = now
+		a[0] = nowStr
+		a[1] = nowStr
 		a[2] = r.MessageID
 		a[3] = r.PacketID
 	})
