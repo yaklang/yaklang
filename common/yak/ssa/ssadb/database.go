@@ -208,11 +208,25 @@ func hasNamedIndex(db *gorm.DB, table, index string) bool {
 // equivalent, so callers fall back to HasIndex and leave an existing index
 // untouched.
 func namedIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
+	definition, found, _ := lookupNamedIndexDefinition(db, table, index)
+	return definition, found
+}
+
+// errIndexDefinitionUnsupported marks dialects whose catalog cannot report an
+// index definition here. It is distinct from a catalog read failure: callers
+// may fall back to HasIndex only for this sentinel.
+var errIndexDefinitionUnsupported = errors.New("index definition is not exposed by this dialect")
+
+// lookupNamedIndexDefinition separates a confirmed absence (found=false,
+// err=nil) from a catalog read failure (err!=nil). Callers must not treat a
+// failed query as "the index does not exist": a restore or recreate decision
+// based on an unknown state can overwrite data.
+func lookupNamedIndexDefinition(db *gorm.DB, table, index string) (string, bool, error) {
 	if db == nil || db.Dialect() == nil {
-		return "", false
+		return "", false, fmt.Errorf("read index %s: nil database", index)
 	}
 	if dialectOf(db) == sqlDialectMySQL {
-		return mysqlIndexDefinition(db, table, index)
+		return lookupMySQLIndexDefinition(db, table, index)
 	}
 	var query string
 	switch dialectOf(db) {
@@ -221,15 +235,25 @@ func namedIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
 	case sqlDialectPostgres:
 		query = `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename::text = ? AND indexname::text = ?`
 	default:
-		return "", false
+		return "", false, errIndexDefinitionUnsupported
 	}
 	var ddl string
 	row := nativeQueryRowContext(db, nil, query, table, index)
 	if row == nil {
-		return "", false
+		return "", false, fmt.Errorf("read index %s: no query handle", index)
 	}
 	err := row.Scan(&ddl)
-	return ddl, err == nil && strings.TrimSpace(ddl) != ""
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read index %s: %w", index, err)
+	}
+	ddl = strings.TrimSpace(ddl)
+	if ddl == "" {
+		return "", false, nil
+	}
+	return ddl, true, nil
 }
 
 // mysqlIndexDefinition rebuilds one MySQL index from STATISTICS. EXPRESSION is
@@ -237,12 +261,17 @@ func namedIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
 // without the EXPRESSION column returns an error here, and the caller keeps its
 // previous HasIndex behavior instead of rewriting the index on every open.
 func mysqlIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
+	definition, found, _ := lookupMySQLIndexDefinition(db, table, index)
+	return definition, found
+}
+
+func lookupMySQLIndexDefinition(db *gorm.DB, table, index string) (string, bool, error) {
 	rows, err := nativeQueryContextDB(db, nil,
 		`SELECT COLUMN_NAME, EXPRESSION, SUB_PART FROM information_schema.STATISTICS
 		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?
 		 ORDER BY SEQ_IN_INDEX`, table, index)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("read MySQL index %s: %w", index, err)
 	}
 	defer rows.Close()
 	parts := make([]string, 0, 8)
@@ -250,7 +279,7 @@ func mysqlIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
 		var column, expression sql.NullString
 		var subPart sql.NullInt64
 		if err := rows.Scan(&column, &expression, &subPart); err != nil {
-			return "", false
+			return "", false, fmt.Errorf("read MySQL index %s: %w", index, err)
 		}
 		part := column.String
 		if expression.Valid && expression.String != "" {
@@ -260,10 +289,13 @@ func mysqlIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
 		}
 		parts = append(parts, part)
 	}
-	if err := rows.Err(); err != nil || len(parts) == 0 {
-		return "", false
+	if err := rows.Err(); err != nil {
+		return "", false, fmt.Errorf("read MySQL index %s: %w", index, err)
 	}
-	return strings.Join(parts, ","), true
+	if len(parts) == 0 {
+		return "", false, nil
+	}
+	return strings.Join(parts, ","), true, nil
 }
 
 // tableColumnType is the catalog read used by migrations and conformance
@@ -372,7 +404,13 @@ func ensureUniqueIrOffsetsIndex(db *gorm.DB) error {
 	}
 
 	spec := irOffsetsUniqueIndexSpec(db)
-	ddl, known := namedIndexDefinition(db, TableIrOffsets, spec.Name)
+	ddl, known, lookupErr := lookupNamedIndexDefinition(db, TableIrOffsets, spec.Name)
+	if lookupErr != nil && !errors.Is(lookupErr, errIndexDefinitionUnsupported) {
+		// A failed catalog read is not evidence that the index is absent. Do not
+		// fall through to CREATE INDEX: that can hide the real error and, on a
+		// legacy database, take the wrong branch.
+		return fmt.Errorf("ensure %s: read index definition: %w", spec.Name, lookupErr)
+	}
 	switch {
 	case known && strings.Contains(strings.ToUpper(ddl), "COALESCE"):
 		// Already upgraded. This also retries a backup cleanup deferred by an
@@ -381,11 +419,18 @@ func ensureUniqueIrOffsetsIndex(db *gorm.DB) error {
 		return nil
 	case known:
 		return upgradeLegacyIrOffsetsIndex(db, spec)
-	case hasNamedIndex(db, TableIrOffsets, spec.Name):
-		// The catalog cannot expose the definition (DM). Its installer owns
-		// the index and has already validated it.
+	case errors.Is(lookupErr, errIndexDefinitionUnsupported):
+		// DM does not expose a portable definition. Its installer owns the
+		// index and has already validated it.
+		if hasNamedIndex(db, TableIrOffsets, spec.Name) {
+			return nil
+		}
+		if err := EnsureIndex(db, spec); err != nil {
+			return fmt.Errorf("create %s: %w (existing rows are kept)", spec.Name, err)
+		}
 		return nil
 	default:
+		// The catalog was read successfully and confirmed the index is absent.
 		if err := EnsureIndex(db, spec); err != nil {
 			return fmt.Errorf("create %s: %w (existing rows are kept)", spec.Name, err)
 		}
@@ -398,6 +443,11 @@ const (
 	irOffsetsUpgradeStage  = "ir_offsets__coalesce_stage"
 	irOffsetsUpgradeBackup = "ir_offsets__coalesce_backup"
 )
+
+// irOffsetsPublishedIndexCheck re-reads the index after RENAME publishes the
+// new table. Tests replace it to simulate a catalog failure at that boundary;
+// production code leaves it at lookupNamedIndexDefinition.
+var irOffsetsPublishedIndexCheck = lookupNamedIndexDefinition
 
 // irOffsetsUniqueIndexSpec is the single definition of the offsets uniqueness
 // key. Any change here must also update the duplicate grouping below.
@@ -494,8 +544,11 @@ func upgradeMySQLIrOffsetsIndex(db *gorm.DB, spec IndexSpec) error {
 	if _, err := conn.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("upgrade %s atomically: %w (legacy index and every row are kept)", spec.Name, err)
 	}
-	definition, ok := namedIndexDefinition(db, TableIrOffsets, spec.Name)
-	if !ok || !strings.Contains(strings.ToUpper(definition), "COALESCE") {
+	definition, found, lookupErr := lookupNamedIndexDefinition(db, TableIrOffsets, spec.Name)
+	if lookupErr != nil {
+		return fmt.Errorf("upgrade %s: replacement succeeded but the index could not be verified: %w (the ALTER TABLE is atomic; inspect the index before the next migration)", spec.Name, lookupErr)
+	}
+	if !found || !strings.Contains(strings.ToUpper(definition), "COALESCE") {
 		return fmt.Errorf("upgrade %s: replacement did not produce a COALESCE index (definition %q)", spec.Name, definition)
 	}
 	return nil
@@ -548,9 +601,10 @@ func shadowCopyMySQLIrOffsetsIndex(ctx context.Context, conn *sql.Conn, db *gorm
 	if _, err := conn.ExecContext(ctx, "CREATE TABLE "+stage+" LIKE "+table); err != nil {
 		return fmt.Errorf("upgrade %s: create shadow table: %w", spec.Name, err)
 	}
-	stageOwned := true
 	defer func() {
-		if err != nil && stageOwned {
+		if err != nil {
+			// After a successful RENAME this name no longer exists and the drop is
+			// a no-op; the backup is kept for the post-publish failure path.
 			_, _ = conn.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+stage)
 		}
 	}()
@@ -563,6 +617,17 @@ func shadowCopyMySQLIrOffsetsIndex(ctx context.Context, conn *sql.Conn, db *gorm
 	}
 	if _, err := conn.ExecContext(ctx, indexDDL); err != nil {
 		return fmt.Errorf("upgrade %s: build COALESCE index on shadow table: %w", spec.Name, err)
+	}
+
+	// Verify the shadow index before publishing it. After RENAME the table is
+	// visible to writers, and a verification failure must not swap it back over
+	// writes that may already have landed in the new table.
+	stageDefinition, stageFound, verifyErr := lookupMySQLIndexDefinition(db, irOffsetsUpgradeStage, spec.Name)
+	if verifyErr != nil {
+		return fmt.Errorf("upgrade %s: verify the shadow index before publishing: %w (the original table is unchanged)", spec.Name, verifyErr)
+	}
+	if !stageFound || !strings.Contains(strings.ToUpper(stageDefinition), "COALESCE") {
+		return fmt.Errorf("upgrade %s: shadow index is missing before publishing (definition %q); the original table is unchanged", spec.Name, stageDefinition)
 	}
 
 	// The copy runs under a write lock so rows inserted after CREATE TABLE LIKE
@@ -631,18 +696,18 @@ func shadowCopyMySQLIrOffsetsIndex(ctx context.Context, conn *sql.Conn, db *gorm
 		return fmt.Errorf("upgrade %s: unlock after swap: %w", spec.Name, err)
 	}
 	locked = false
+	logIrOffsetsMerge(currentMerged, before, before-currentMerged)
 
-	definition, ok := namedIndexDefinition(db, TableIrOffsets, spec.Name)
-	if !ok || !strings.Contains(strings.ToUpper(definition), "COALESCE") {
-		// Put the original table back before reporting failure.
-		if _, restoreErr := conn.ExecContext(ctx, "RENAME TABLE "+table+" TO "+stage+", "+backup+" TO "+table); restoreErr != nil {
-			stageOwned = false
-			return fmt.Errorf("upgrade %s: new index missing after swap and restore failed: %v (original rows are in %s, upgraded rows in %s)", spec.Name, restoreErr, irOffsetsUpgradeBackup, irOffsetsUpgradeStage)
-		}
-		if _, dropErr := conn.ExecContext(ctx, "DROP TABLE "+stage); dropErr != nil {
-			log.Warnf("drop failed upgrade stage %s: %v", irOffsetsUpgradeStage, dropErr)
-		}
-		return fmt.Errorf("upgrade %s: new index missing after swap; original table restored", spec.Name)
+	// The new table is live: writers can insert before this read finishes. A
+	// catalog error here says the state is unverified, not that the migration
+	// failed. Never restore the old table or drop the new one; keep the backup
+	// and report the uncertain state so an operator can inspect it.
+	definition, found, verifyErr := irOffsetsPublishedIndexCheck(db, TableIrOffsets, spec.Name)
+	if verifyErr != nil {
+		return fmt.Errorf("upgrade %s: the new table is live but the index could not be re-read: %w (backup %s is kept; verify the index before dropping it)", spec.Name, verifyErr, irOffsetsUpgradeBackup)
+	}
+	if !found || !strings.Contains(strings.ToUpper(definition), "COALESCE") {
+		return fmt.Errorf("upgrade %s: the new table is live but the catalog does not report the COALESCE index (definition %q); backup %s is kept and the migration status is uncertain", spec.Name, definition, irOffsetsUpgradeBackup)
 	}
 
 	if _, err := conn.ExecContext(ctx, "DROP TABLE "+backup); err != nil {

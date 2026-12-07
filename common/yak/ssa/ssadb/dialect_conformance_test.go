@@ -2,6 +2,7 @@ package ssadb
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -743,4 +744,45 @@ func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 			"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", name).Scan(&exists))
 		require.Zero(t, exists, "scratch table %s must not survive a successful upgrade", name)
 	}
+
+	// Post-publish boundary: RENAME makes the new table visible to writers. A
+	// catalog failure here must keep the new table and the backup, never swap
+	// the old table back over writes that already succeeded.
+	resetLegacy()
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 2))
+	originalCheck := irOffsetsPublishedIndexCheck
+	irOffsetsPublishedIndexCheck = func(*gorm.DB, string, string) (string, bool, error) {
+		return "", false, fmt.Errorf("simulated catalog outage after publish")
+	}
+	t.Cleanup(func() {
+		irOffsetsPublishedIndexCheck = originalCheck
+		dropScratch()
+		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
+	})
+	err = ensureUniqueIrOffsetsIndex(db)
+	irOffsetsPublishedIndexCheck = originalCheck
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "live")
+	require.Contains(t, err.Error(), "could not be re-read")
+
+	// The swap completed: the new table carries the COALESCE index and the
+	// merged rows, and a new write is immediately readable from it.
+	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
+	require.True(t, ok)
+	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.Equal(t, int64(2), countProgram())
+	require.NoError(t, insert(nil, 3))
+	var liveRows int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT COUNT(*) FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=? AND start_offset=3", program).Scan(&liveRows))
+	require.Equal(t, int64(1), liveRows)
+
+	// The old table stays as a backup for inspection; it is not swapped back
+	// and not dropped.
+	var backups int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", irOffsetsUpgradeBackup).Scan(&backups))
+	require.Equal(t, int64(1), backups, "a post-publish check failure must retain the backup")
 }
