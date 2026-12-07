@@ -10,14 +10,15 @@ import (
 )
 
 type Pipe[T, U any] struct {
-	ctx        context.Context
-	in         chanx.PipeIO[T]
-	out        chanx.PipeIO[U]
-	errMu      sync.Mutex
-	err        error
-	swg        *utils.SizedWaitGroup
-	handler    func(item T, store *utils.SafeMap[any]) (U, error)
-	initWorker func() *utils.SafeMap[any]
+	ctx             context.Context
+	in              chanx.PipeIO[T]
+	out             chanx.PipeIO[U]
+	errMu           sync.Mutex
+	err             error
+	swg             *utils.SizedWaitGroup
+	handler         func(item T, store *utils.SafeMap[any]) (U, error)
+	initWorker      func() *utils.SafeMap[any]
+	onOutputDropped func(U)
 }
 
 func NewSimplePipe[T, U any](ctx context.Context, in <-chan T, handler func(item T) (U, error)) *Pipe[T, U] {
@@ -46,7 +47,9 @@ func NewSimplePipe[T, U any](ctx context.Context, in <-chan T, handler func(item
 					log.Errorf("failed to handle item: %v", err)
 					return
 				}
-				ret.out.SafeFeed(outResult)
+				if !ret.out.FeedWithDone(outResult, ret.ctx.Done()) {
+					return
+				}
 			}
 		}
 	}()
@@ -65,7 +68,24 @@ func NewPipe[T, U any](
 	wrappedHandler := func(item T, store *utils.SafeMap[any]) (U, error) {
 		return handler(item)
 	}
-	return newPipeWithInit(ctx, initBufSize, false, wrappedHandler, nil, concurrency...)
+	return newPipeWithInit(ctx, initBufSize, false, wrappedHandler, nil, nil, concurrency...)
+}
+
+// NewPipeWithOutputDropHandler creates an unbounded Pipe like NewPipe and
+// invokes onOutputDropped whenever a worker produces a result that cannot be
+// written to the output channel (for example because the pipeline context was
+// canceled before the output was accepted).
+func NewPipeWithOutputDropHandler[T, U any](
+	ctx context.Context,
+	initBufSize int,
+	handler func(item T) (U, error),
+	onOutputDropped func(U),
+	concurrency ...int,
+) *Pipe[T, U] {
+	wrappedHandler := func(item T, store *utils.SafeMap[any]) (U, error) {
+		return handler(item)
+	}
+	return newPipeWithInit(ctx, initBufSize, false, wrappedHandler, nil, onOutputDropped, concurrency...)
 }
 
 // NewBoundedPipe creates a Pipe backed by fixed-size channels. It is useful for
@@ -81,7 +101,7 @@ func NewBoundedPipe[T, U any](
 	wrappedHandler := func(item T, store *utils.SafeMap[any]) (U, error) {
 		return handler(item)
 	}
-	return newPipeWithInit(ctx, bufSize, true, wrappedHandler, nil, concurrency...)
+	return newPipeWithInit(ctx, bufSize, true, wrappedHandler, nil, nil, concurrency...)
 }
 
 // NewPipeWithStore 创建一个带有 worker 初始化函数的 Pipe
@@ -92,7 +112,7 @@ func NewPipeWithStore[T, U any](
 	initWorker func() *utils.SafeMap[any],
 	concurrency ...int,
 ) *Pipe[T, U] {
-	return newPipeWithInit(ctx, initBufSize, false, handler, initWorker, concurrency...)
+	return newPipeWithInit(ctx, initBufSize, false, handler, initWorker, nil, concurrency...)
 }
 
 // NewBoundedPipeWithStore is NewPipeWithStore plus fixed input/output channel
@@ -105,7 +125,7 @@ func NewBoundedPipeWithStore[T, U any](
 	initWorker func() *utils.SafeMap[any],
 	concurrency ...int,
 ) *Pipe[T, U] {
-	return newPipeWithInit(ctx, bufSize, true, handler, initWorker, concurrency...)
+	return newPipeWithInit(ctx, bufSize, true, handler, initWorker, nil, concurrency...)
 }
 
 func newPipeWithInit[T, U any](
@@ -114,6 +134,7 @@ func newPipeWithInit[T, U any](
 	bounded bool,
 	handler func(item T, store *utils.SafeMap[any]) (U, error),
 	initWorker func() *utils.SafeMap[any],
+	onOutputDropped func(U),
 	concurrency ...int,
 ) *Pipe[T, U] {
 	if ctx == nil {
@@ -132,9 +153,10 @@ func newPipeWithInit[T, U any](
 	}
 
 	ret := &Pipe[T, U]{
-		ctx:        ctx,
-		handler:    handler,
-		initWorker: initWorker,
+		ctx:             ctx,
+		handler:         handler,
+		initWorker:      initWorker,
+		onOutputDropped: onOutputDropped,
 	}
 	if bounded {
 		ret.in = chanx.NewLimitedChan[T](ctx, bufSize)
@@ -172,10 +194,9 @@ func (p *Pipe[T, U]) FeedSlice(items []T) {
 	go func() {
 		defer p.Close()
 		for _, item := range items {
-			if p.IsContextCancel() {
+			if !p.FeedWithResult(item) {
 				return
 			}
-			p.in.SafeFeed(item)
 		}
 	}()
 }
@@ -184,16 +205,29 @@ func (p *Pipe[T, U]) FeedChannel(ch <-chan T) {
 	go func() {
 		defer p.Close()
 		for item := range ch {
-			if p.IsContextCancel() {
+			if !p.FeedWithResult(item) {
 				return
 			}
-			p.in.SafeFeed(item)
 		}
 	}()
 }
 
 func (p *Pipe[T, U]) Feed(item T) {
-	p.in.SafeFeed(item)
+	_ = p.FeedWithResult(item)
+}
+
+// FeedWithResult delivers item to the pipeline input without timing out and
+// dropping on temporary backpressure. It returns false only when the pipeline
+// context is done or its input channel is closed.
+func (p *Pipe[T, U]) FeedWithResult(item T) bool {
+	if p == nil || p.in == nil {
+		return false
+	}
+	var done <-chan struct{}
+	if p.ctx != nil {
+		done = p.ctx.Done()
+	}
+	return p.in.FeedWithDone(item, done)
 }
 
 func (p *Pipe[T, U]) Out() <-chan U {
@@ -213,9 +247,14 @@ func (p *Pipe[T, U]) worker() {
 		store = p.initWorker()
 	}
 
+	var done <-chan struct{}
+	if p.ctx != nil {
+		done = p.ctx.Done()
+	}
+
 	for {
 		select {
-		case <-p.ctx.Done():
+		case <-done:
 			return
 		case item, ok := <-p.in.OutputChannel():
 			if !ok {
@@ -224,7 +263,12 @@ func (p *Pipe[T, U]) worker() {
 
 			result, err := p.handler(item, store)
 			if err == nil {
-				p.out.SafeFeed(result)
+				if !p.out.FeedWithDone(result, done) {
+					if p.onOutputDropped != nil {
+						p.onOutputDropped(result)
+					}
+					return
+				}
 			} else {
 				p.errMu.Lock()
 				p.err = utils.JoinErrors(p.err, err)

@@ -262,19 +262,27 @@ func (c *ResidencyCacheWithKey[K, T]) Wait() {
 }
 
 func (c *ResidencyCacheWithKey[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan struct{}) bool {
+	return c.waitForKeysWithCancel2(keys, cancel, nil)
+}
+
+func (c *ResidencyCacheWithKey[K, T]) waitForKeysWithCancel2(keys []K, cancel1, cancel2 <-chan struct{}) bool {
 	if c == nil || c.residencyCacheCore == nil {
 		return true
 	}
-	ok := c.residencyCacheCore.WaitForKeysWithCancel(keys, cancel)
+	ok := c.residencyCacheCore.waitForKeysWithCancel2(keys, cancel1, cancel2)
 	runtime.KeepAlive(c)
 	return ok
 }
 
 func (c *ResidencyCacheWithKey[K, T]) WaitWithCancel(cancel <-chan struct{}) bool {
+	return c.waitWithCancel2(cancel, nil)
+}
+
+func (c *ResidencyCacheWithKey[K, T]) waitWithCancel2(cancel1, cancel2 <-chan struct{}) bool {
 	if c == nil || c.residencyCacheCore == nil {
 		return true
 	}
-	ok := c.residencyCacheCore.WaitWithCancel(cancel)
+	ok := c.residencyCacheCore.waitWithCancel2(cancel1, cancel2)
 	runtime.KeepAlive(c)
 	return ok
 }
@@ -1223,6 +1231,10 @@ func (c *residencyCacheCore[K, T]) Wait() {
 // and shrink the map as soon as its own batch settles, instead of waiting for
 // the whole compile to finish.
 func (c *residencyCacheCore[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan struct{}) bool {
+	return c.waitForKeysWithCancel2(keys, cancel, nil)
+}
+
+func (c *residencyCacheCore[K, T]) waitForKeysWithCancel2(keys []K, cancel1, cancel2 <-chan struct{}) bool {
 	if c == nil || len(keys) == 0 {
 		return true
 	}
@@ -1230,6 +1242,15 @@ func (c *residencyCacheCore[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan
 		return true
 	}
 	firstPending := 0
+	timer := time.NewTimer(time.Millisecond)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}()
 	for {
 		c.mu.RLock()
 		next := len(keys)
@@ -1254,15 +1275,11 @@ func (c *residencyCacheCore[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan
 			return true
 		}
 		firstPending = next
-		timer := time.NewTimer(time.Millisecond)
+		resetTimer(timer, time.Millisecond)
 		select {
-		case <-cancel:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
+		case <-cancel1:
+			return false
+		case <-cancel2:
 			return false
 		case <-timer.C:
 		}
@@ -1275,19 +1292,31 @@ func (c *residencyCacheCore[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan
 // save. The ordinary Wait method remains the synchronous barrier for callers
 // that require persistence completion.
 func (c *residencyCacheCore[K, T]) WaitWithCancel(cancel <-chan struct{}) bool {
+	return c.waitWithCancel2(cancel, nil)
+}
+
+func (c *residencyCacheCore[K, T]) waitWithCancel2(cancel1, cancel2 <-chan struct{}) bool {
 	if c == nil {
 		return true
 	}
-	for c.PendingCount() > 0 {
-		timer := time.NewTimer(time.Millisecond)
-		select {
-		case <-cancel:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
+	if c.PendingCount() == 0 {
+		return true
+	}
+	timer := time.NewTimer(time.Millisecond)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
 			}
+		}
+	}()
+	for c.PendingCount() > 0 {
+		resetTimer(timer, time.Millisecond)
+		select {
+		case <-cancel1:
+			return false
+		case <-cancel2:
 			return false
 		case <-timer.C:
 		}

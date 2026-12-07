@@ -46,8 +46,14 @@ func (c *UnlimitedChan[T]) FeedWithDone(item T, done <-chan struct{}) (ok bool) 
 			ok = false
 		}
 	}()
+	var ctxDone <-chan struct{}
+	if c.ctx != nil {
+		ctxDone = c.ctx.Done()
+	}
 	select {
 	case <-done:
+		return false
+	case <-ctxDone:
 		return false
 	default:
 	}
@@ -55,6 +61,8 @@ func (c *UnlimitedChan[T]) FeedWithDone(item T, done <-chan struct{}) (ok bool) 
 	case c.innerIn <- item:
 		return true
 	case <-done:
+		return false
+	case <-ctxDone:
 		return false
 	}
 }

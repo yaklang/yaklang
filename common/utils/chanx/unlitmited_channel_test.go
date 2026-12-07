@@ -126,3 +126,56 @@ func TestUnlimitedChan_FeedStillTimesOutWhenConsumerIsStuck(t *testing.T) {
 	require.False(t, ch.SafeFeedWithResult(2))
 	require.GreaterOrEqual(t, time.Since(start), chanFeedTimeout)
 }
+
+func TestUnlimitedChan_FeedWithDoneWaitsPastSafeFeedTimeoutAndRespectsChannelCtx(t *testing.T) {
+	// 1. Unlike SafeFeed, FeedWithDone must not drop items after 3s if the
+	// forwarder resumes shortly after.
+	in := make(chan int, 1)
+	ch := &UnlimitedChan[int]{innerIn: in, ctx: context.Background()}
+	in <- 1
+	go func() {
+		time.Sleep(chanFeedTimeout + 100*time.Millisecond)
+		<-in
+	}()
+	start := time.Now()
+	require.True(t, ch.FeedWithDone(2, nil))
+	require.GreaterOrEqual(t, time.Since(start), chanFeedTimeout)
+	require.Equal(t, 2, <-in)
+
+	// 2. FeedWithDone must also unblock when the channel's own context is canceled.
+	ctx, cancel := context.WithCancel(context.Background())
+	in2 := make(chan int, 1)
+	ch2 := &UnlimitedChan[int]{innerIn: in2, ctx: ctx}
+	in2 <- 1
+	done := make(chan bool, 1)
+	go func() {
+		done <- ch2.FeedWithDone(2, nil)
+	}()
+	cancel()
+	select {
+	case ok := <-done:
+		require.False(t, ok)
+	case <-time.After(time.Second):
+		t.Fatal("FeedWithDone did not unblock when channel context was canceled")
+	}
+}
+
+func TestLimitedChan_FeedWithDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := NewLimitedChan[int](ctx, 1)
+	require.True(t, ch.FeedWithDone(1, nil))
+
+	done := make(chan bool, 1)
+	go func() {
+		done <- ch.FeedWithDone(2, nil)
+	}()
+	cancel()
+	select {
+	case ok := <-done:
+		require.False(t, ok)
+	case <-time.After(time.Second):
+		t.Fatal("LimitedChan.FeedWithDone did not unblock on context cancel")
+	}
+	ch.Close()
+	require.False(t, ch.FeedWithDone(3, nil))
+}

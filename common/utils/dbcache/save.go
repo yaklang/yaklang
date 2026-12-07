@@ -158,13 +158,10 @@ func resetTimer(timer *time.Timer, duration time.Duration) {
 }
 
 // flushRequest asks the saver goroutine to synchronously drain buffered items;
-// it closes done once all queued items have been handed to the save function.
-// err is a pointer so the goroutine can write the result back to the caller's
-// flushRequest copy (the channel passes a struct value, so a non-pointer field
-// would be isolated to the receiver's copy).
+// errCh is buffered (cap 1) so the saver goroutine can always deliver the final
+// recorded error without racing if the caller stops waiting on context cancel.
 type flushRequest struct {
-	done chan struct{}
-	err  *error
+	errCh chan error
 }
 
 // NewSave creates a new Saver with the specified buffer size and save function.
@@ -238,7 +235,9 @@ func (s *Save[T]) processBuffer() {
 	for {
 		saveSize := s.config.saveSize
 		clearBatch := func() {
-			items = make([]T, 0, currentSaveSize)
+			if len(items) > 0 {
+				items = make([]T, 0, currentSaveSize)
+			}
 			bytes = 0
 		}
 		itemBytes := func(item T) int {
@@ -280,22 +279,27 @@ func (s *Save[T]) processBuffer() {
 			// call Save concurrently with Flush.
 			save(items)
 			clearBatch()
-			for s.queued.Load() > 0 {
-				item, ok := <-s.buffer.OutputChannel()
-				if !ok {
-					break
+			drained := false
+			for !drained && s.queued.Load() > 0 {
+				select {
+				case item, ok := <-s.buffer.OutputChannel():
+					if !ok {
+						drained = true
+						break
+					}
+					s.queued.Add(-1)
+					appendItem(item)
+				case <-s.ctx.Done():
+					save(items)
+					req.errCh <- s.recordedErr()
+					return
 				}
-				s.queued.Add(-1)
-				appendItem(item)
 			}
 			save(items)
 			clearBatch()
 			resetTimer(timer, saveTime)
 			s.saveWG.Wait()
-			if req.err != nil {
-				*req.err = s.recordedErr()
-			}
-			close(req.done)
+			req.errCh <- s.recordedErr()
 		case item, ok := <-s.buffer.OutputChannel():
 			if !ok {
 				save(items)
@@ -315,24 +319,33 @@ func (s *Save[T]) processBuffer() {
 // Save adds an item to the buffer for saving.
 // It will be processed by the background goroutine.
 func (s *Save[T]) Save(item T) {
-	if !utils.IsNil(item) {
-		start := time.Now()
-		s.queued.Add(1)
-		if !s.buffer.FeedWithDone(item, s.ctx.Done()) {
-			s.queued.Add(-1)
-			// A producer outlived its saver. Report the dropped row.
-			log.Errorf("dbcache save dropped item (%s): saver closed or canceled, buf=%d queued=%d",
-				s.config.name, s.buffer.BufLen(), s.queued.Load())
-			return
-		}
-		blockCost := time.Since(start)
-		s.metrics.recordEnqueue(blockCost)
-		if blockCost > time.Second {
-			log.Errorf("dbcache save blocked %s: item(%v) cost:%v",
-				s.config.name, item, blockCost,
-			)
-		}
+	_ = s.SaveWithResult(item)
+}
+
+// SaveWithResult enqueues item for batched persistence and reports whether the
+// saver accepted it. It returns false when the saver has been closed or its
+// context was canceled before enqueue completed.
+func (s *Save[T]) SaveWithResult(item T) bool {
+	if utils.IsNil(item) {
+		return true
 	}
+	start := time.Now()
+	s.queued.Add(1)
+	if !s.buffer.FeedWithDone(item, s.ctx.Done()) {
+		s.queued.Add(-1)
+		// A producer outlived its saver. Report the dropped row.
+		log.Errorf("dbcache save dropped item (%s): saver closed or canceled, buf=%d queued=%d",
+			s.config.name, s.buffer.BufLen(), s.queued.Load())
+		return false
+	}
+	blockCost := time.Since(start)
+	s.metrics.recordEnqueue(blockCost)
+	if blockCost > time.Second {
+		log.Errorf("dbcache save blocked %s: item(%v) cost:%v",
+			s.config.name, item, blockCost,
+		)
+	}
+	return true
 }
 
 // Flush synchronously persists all items queued so far and returns once they
@@ -344,12 +357,15 @@ func (s *Save[T]) Flush() error {
 	if s == nil {
 		return nil
 	}
-	var flushErr error
-	req := flushRequest{done: make(chan struct{}), err: &flushErr}
+	req := flushRequest{errCh: make(chan error, 1)}
 	select {
 	case s.flush <- req:
-		<-req.done
-		return flushErr
+		select {
+		case err := <-req.errCh:
+			return err
+		case <-s.ctx.Done():
+			return s.recordedErr()
+		}
 	case <-s.ctx.Done():
 		return s.recordedErr()
 	}
