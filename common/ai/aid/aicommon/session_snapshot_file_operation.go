@@ -1,6 +1,7 @@
 package aicommon
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ const (
 	// evicting sets FileOperationsTruncated.
 	SessionSnapshotFileOperationLimit = 100
 
-	// SessionSnapshotFileEditNodeID is the frontend event node for live file
+	// SessionSnapshotFileEditNodeID is the stream node id for live file
 	// add/remove summaries.
 	SessionSnapshotFileEditNodeID = "file_edit"
 )
@@ -31,19 +32,6 @@ type SessionSnapshotFileOperation struct {
 	RemovedLines    int    `json:"removed_lines"`
 	LastAction      string `json:"last_action,omitempty"`
 	LastAt          int64  `json:"last_at,omitempty"`
-	DiffUnavailable bool   `json:"diff_unavailable,omitempty"`
-	Binary          bool   `json:"binary,omitempty"`
-}
-
-// FileEditEventPayload is emitted once per successful write file action.
-// AddedLines/RemovedLines describe this single operation only; cumulative
-// per-path totals live in the bounded session snapshot instead.
-type FileEditEventPayload struct {
-	RuntimeID       string `json:"runtime_id,omitempty"`
-	Path            string `json:"path"`
-	Action          string `json:"action"`
-	AddedLines      int    `json:"added_lines"`
-	RemovedLines    int    `json:"removed_lines"`
 	DiffUnavailable bool   `json:"diff_unavailable,omitempty"`
 	Binary          bool   `json:"binary,omitempty"`
 }
@@ -248,7 +236,7 @@ func (c *Config) RecordSessionSnapshotFileEdit(path string, addedLines, removedL
 // notifySessionSnapshotFileAction consumes normalized yakit.File telemetry.
 // It does not inspect tool names or tool params; the action itself carries the
 // path and, for writes, the single-operation line stats.
-func notifySessionSnapshotFileAction(cfg AICallerConfigIf, runtimeID string, action *sessionSnapshotFileAction) {
+func notifySessionSnapshotFileAction(cfg AICallerConfigIf, taskIndex string, action *sessionSnapshotFileAction) {
 	if action == nil || action.IsDir {
 		return
 	}
@@ -280,15 +268,14 @@ func notifySessionSnapshotFileAction(cfg AICallerConfigIf, runtimeID string, act
 			action.Path,
 			action.AddedLines,
 			action.RemovedLines,
-			diffUnavailable,
-			action.Binary,
-			runtimeID,
+			action.HasLineStats && !diffUnavailable,
+			taskIndex,
 		)
 		c.NotifySessionSnapshotEmit()
 	}
 }
 
-func (c *Config) emitSessionSnapshotFileEdit(path string, added, removed int, diffUnavailable, binary bool, runtimeID string) {
+func (c *Config) emitSessionSnapshotFileEdit(path string, added, removed int, hasLineStats bool, taskIndex string) {
 	if c == nil {
 		return
 	}
@@ -296,13 +283,9 @@ func (c *Config) emitSessionSnapshotFileEdit(path string, added, removed int, di
 	if emitter == nil {
 		return
 	}
-	_, _ = emitter.EmitFileEdit(FileEditEventPayload{
-		RuntimeID:       runtimeID,
-		Path:            path,
-		Action:          SessionSnapshotFileOperationWrite,
-		AddedLines:      added,
-		RemovedLines:    removed,
-		DiffUnavailable: diffUnavailable,
-		Binary:          binary,
-	})
+	summary := strings.TrimSpace(path)
+	if hasLineStats {
+		summary = fmt.Sprintf("%s +%d -%d", summary, added, removed)
+	}
+	_, _ = emitter.EmitFileEditStream(taskIndex, summary)
 }

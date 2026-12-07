@@ -510,7 +510,11 @@ func (a *ToolCaller) invoke(
 				if fileAction.Action == SessionSnapshotFileOperationWrite && !fileAction.IsDir {
 					NotifySessionSnapshotFileWrite(a.config, fileAction.Path)
 				}
-				notifySessionSnapshotFileAction(a.config, a.callToolId, fileAction)
+				taskIndex := ""
+				if a.task != nil {
+					taskIndex = a.task.GetIndex()
+				}
+				notifySessionSnapshotFileAction(a.config, taskIndex, fileAction)
 			}
 			// 过滤文件 Stat/Read 等高频消息，避免对前端造成压力
 			if shouldIgnoreExecResultForEmit(result) {

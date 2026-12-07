@@ -319,9 +319,14 @@ func (r *Emitter) EmitYakitHTTPFlowCount(runtimeID string, count int) (*schema.A
 	})
 }
 
-// EmitFileEdit emits one live file-change summary for the sidebar.
-func (r *Emitter) EmitFileEdit(payload FileEditEventPayload) (*schema.AiOutputEvent, error) {
-	return r.EmitJSON(schema.EVENT_TYPE_FILE_EDIT, SessionSnapshotFileEditNodeID, payload)
+// EmitFileEditStream emits one plain-text file-change summary, e.g.
+// "/tmp/a.txt +123 -66", through the existing stream channel.
+func (r *Emitter) EmitFileEditStream(taskIndex, summary string) (*schema.AiOutputEvent, error) {
+	return r.EmitDefaultStreamEvent(
+		SessionSnapshotFileEditNodeID,
+		strings.NewReader(summary),
+		taskIndex,
+	)
 }
 
 func (r *Emitter) EmitYakitHTTPFlow(runtimeID string, hiddenIndex string) (*schema.AiOutputEvent, error) {

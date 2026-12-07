@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,7 +81,7 @@ func TestSessionSnapshotFileOperation_WriteSurvivesReadFlood(t *testing.T) {
 func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	cfg := NewConfig(context.Background(), WithDisableAutoSkills(true))
 
-	notifySessionSnapshotFileAction(cfg, "runtime-read", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:   "/tmp/read.txt",
 		Action: SessionSnapshotFileOperationRead,
 	})
@@ -87,7 +89,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 1, execution.FileOperationCount)
 	require.Equal(t, 1, execution.FileOperations[0].ReadCount)
 
-	notifySessionSnapshotFileAction(cfg, "runtime-write", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:         "/tmp/write.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		AddedLines:   7,
@@ -105,7 +107,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 2, byPath["/tmp/write.txt"].RemovedLines)
 
 	// Directory events are ignored by the notifier.
-	notifySessionSnapshotFileAction(cfg, "runtime-dir", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:   "/tmp",
 		Action: SessionSnapshotFileOperationWrite,
 		IsDir:  true,
@@ -114,7 +116,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 2, execution.FileOperationCount)
 
 	// No-op writes with line stats are skipped.
-	notifySessionSnapshotFileAction(cfg, "runtime-noop", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:         "/tmp/write.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		HasLineStats: true,
@@ -127,7 +129,7 @@ func TestSessionSnapshotFileAction_NotifyRecordsFiles(t *testing.T) {
 	require.Equal(t, 1, byPath["/tmp/write.txt"].WriteCount)
 
 	// Legacy write actions without line stats still count the write.
-	notifySessionSnapshotFileAction(cfg, "runtime-legacy", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:   "/tmp/legacy.txt",
 		Action: SessionSnapshotFileOperationWrite,
 	})
@@ -310,28 +312,34 @@ func TestSessionSnapshotFileOperation_MaterializesPerTaskAndSession(t *testing.T
 	require.Len(t, taskSnapshot.Snapshot.Execution.FileOperations, 1)
 }
 
-func TestSessionSnapshotFileAction_WriteEmitsSingleEvent(t *testing.T) {
-	var events []*schema.AiOutputEvent
+func TestSessionSnapshotFileAction_WriteEmitsStreamSummaries(t *testing.T) {
+	var (
+		eventsMu sync.Mutex
+		events   []*schema.AiOutputEvent
+	)
 	emitter := NewEmitter("file-edit-test", func(event *schema.AiOutputEvent) (*schema.AiOutputEvent, error) {
+		eventsMu.Lock()
 		events = append(events, event)
+		eventsMu.Unlock()
 		return event, nil
 	})
 	cfg := NewConfig(context.Background(), WithDisableAutoSkills(true), WithEmitter(emitter))
 
-	notifySessionSnapshotFileAction(cfg, "runtime-1", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:         "/tmp/demo.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		AddedLines:   2,
 		RemovedLines: 1,
 		HasLineStats: true,
 	})
-	notifySessionSnapshotFileAction(cfg, "runtime-1", &sessionSnapshotFileAction{
+	notifySessionSnapshotFileAction(cfg, "task-1", &sessionSnapshotFileAction{
 		Path:         "/tmp/demo.txt",
 		Action:       SessionSnapshotFileOperationWrite,
 		AddedLines:   1,
 		RemovedLines: 0,
 		HasLineStats: true,
 	})
+	emitter.WaitForStream()
 
 	execution := cfg.BuildSessionSnapshotExecution(nil)
 	require.Len(t, execution.FileOperations, 1)
@@ -340,20 +348,27 @@ func TestSessionSnapshotFileAction_WriteEmitsSingleEvent(t *testing.T) {
 	require.Equal(t, 3, operation.AddedLines)
 	require.Equal(t, 1, operation.RemovedLines)
 
-	var fileEdits []FileEditEventPayload
-	for _, event := range events {
-		if event.Type != schema.EVENT_TYPE_FILE_EDIT {
+	eventsMu.Lock()
+	snapshotEvents := append([]*schema.AiOutputEvent(nil), events...)
+	eventsMu.Unlock()
+
+	var (
+		streamStarts int
+		streamText   strings.Builder
+	)
+	for _, event := range snapshotEvents {
+		if event.NodeId != SessionSnapshotFileEditNodeID {
 			continue
 		}
-		require.Equal(t, SessionSnapshotFileEditNodeID, event.NodeId)
-		var payload FileEditEventPayload
-		require.NoError(t, json.Unmarshal(event.Content, &payload))
-		fileEdits = append(fileEdits, payload)
+		switch event.Type {
+		case schema.EVENT_TYPE_STREAM_START:
+			streamStarts++
+			require.False(t, event.IsSystem, "file edit stream must be visible to the chat UI")
+		case schema.EVENT_TYPE_STREAM:
+			streamText.Write(event.StreamDelta)
+		}
 	}
-	require.Len(t, fileEdits, 2)
-	require.Equal(t, "runtime-1", fileEdits[0].RuntimeID)
-	require.Equal(t, 2, fileEdits[0].AddedLines)
-	require.Equal(t, 1, fileEdits[0].RemovedLines)
-	require.Equal(t, 1, fileEdits[1].AddedLines)
-	require.Zero(t, fileEdits[1].RemovedLines)
+	require.Equal(t, 2, streamStarts)
+	require.Contains(t, streamText.String(), "/tmp/demo.txt +2 -1")
+	require.Contains(t, streamText.String(), "/tmp/demo.txt +1 -0")
 }

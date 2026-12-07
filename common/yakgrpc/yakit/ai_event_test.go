@@ -186,11 +186,6 @@ func TestAiOutputEvent_ShouldSave(t *testing.T) {
 			want:  false,
 		},
 		{
-			name:  "file edit event should not save",
-			event: &schema.AiOutputEvent{Type: schema.EVENT_TYPE_FILE_EDIT, NodeId: "file_edit"},
-			want:  false,
-		},
-		{
 			name:  "structured status should not save",
 			event: &schema.AiOutputEvent{Type: schema.EVENT_TYPE_STRUCTURED, NodeId: "status"},
 			want:  false,
