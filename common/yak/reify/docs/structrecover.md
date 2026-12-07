@@ -189,7 +189,7 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 | /usr/bin/git | main | 10 | 5 | 小工具结构为主，`commit` 80 字节未整体恢复 |
 | /usr/bin/git | lookup_commit | 1 | 1 | 32 字节形状与 `alloc_state` 一致，非语义命中 |
 | /usr/bin/git | cmd_cat_file | 9 | 3 | 多个 100–208 字节视图未匹配 |
-| /usr/bin/node | `GetNow` | 6 | 1 | `Environment` 字段 200/208/1552，见下表 |
+| /usr/bin/node | `GetNow` | 6 | 未统计 | `Environment` 字段 200/208/1552，见下表 |
 
 “完全一致”只比较字段偏移和宽度，不比较语义名；16 字节 `timespec` 这类常见
 形状会带来巧合命中，因此上表不能当成精确率。抽样前先用 `eu-unstrip` 合并
