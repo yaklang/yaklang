@@ -538,9 +538,14 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 		AuditNodeStatus: AuditNodeStatus{ProgramName: program},
 		NodeID:          nodeID,
 	}).Error)
+	// TmpValue is source-derived text. PostgreSQL rejects NUL at the wire
+	// protocol level, so the BeforeSave hook must strip it before the row is
+	// sent; a NUL here used to abort the whole audit-node batch.
 	require.NoError(t, db.Create(&AuditNode{
 		AuditNodeStatus: AuditNodeStatus{ProgramName: program},
 		NodeID:          targetID,
+		TmpValue:        "tmp\x00value",
+		VerboseName:     "verbose\x00name",
 	}).Error)
 	require.NoError(t, db.Create(&AuditEdge{
 		ProgramName:   program,
@@ -548,8 +553,14 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 		ToNode:        targetID,
 		EdgeType:      EdgeType_Predecessor,
 		AnalysisStep:  3,
-		AnalysisLabel: "call",
+		AnalysisLabel: "call\x00label",
 	}).Error)
+
+	targetNode, err := nativeGetAuditNodeById(db, targetID)
+	require.NoError(t, err)
+	require.NotNil(t, targetNode)
+	require.Equal(t, "tmpvalue", targetNode.TmpValue)
+	require.Equal(t, "verbosename", targetNode.VerboseName)
 
 	node, err := nativeGetAuditNodeById(db, nodeID)
 	require.NoError(t, err)
@@ -568,4 +579,5 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 	require.Len(t, edges, 1)
 	require.Equal(t, targetID, edges[0].ToNode)
 	require.Equal(t, int64(3), edges[0].AnalysisStep)
+	require.Equal(t, "calllabel", edges[0].AnalysisLabel)
 }

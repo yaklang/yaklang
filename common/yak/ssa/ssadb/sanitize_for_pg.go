@@ -159,3 +159,28 @@ func (r *IrOffset) BeforeSave(tx *gorm.DB) error {
 	sanitizeStructStringsForPG(r)
 	return nil
 }
+
+// Audit rows carry source-derived text too: TmpValue and VerboseName hold
+// rendered values, and rule text can contain invalid bytes. They are written
+// through GORM, so the hook is the only place that covers every caller.
+func (n *AuditNode) BeforeSave(tx *gorm.DB) error {
+	sanitizeStructStringsForPG(n)
+	return nil
+}
+
+func (e *AuditEdge) BeforeSave(tx *gorm.DB) error {
+	sanitizeStructStringsForPG(e)
+	return nil
+}
+
+func (r *AuditResult) BeforeSave(tx *gorm.DB) error {
+	sanitizeStructStringsForPG(r)
+	return nil
+}
+
+// IrIndex.ScopeName is a rendered variable/class name. Identifiers normally
+// cannot carry NUL or invalid UTF-8, but a legacy or synthesized row can.
+func (i *IrIndex) BeforeSave(tx *gorm.DB) error {
+	sanitizeStructStringsForPG(i)
+	return nil
+}
