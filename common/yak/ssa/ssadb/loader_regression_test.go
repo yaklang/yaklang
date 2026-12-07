@@ -14,7 +14,7 @@ import (
 
 // setupA2LoaderDB creates a shared temp-file DB (not :memory:) with the IrCode
 // schema, so yieldIrCodes' internal GetDB() and the test share the same file.
-func setupA2LoaderDB(t *testing.T) *gorm.DB {
+func setupA2LoaderDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	oldDB := GetDB()
 	dir := t.TempDir()

@@ -26,6 +26,14 @@ func MatchInstructionByOpcodesWithFileFilter(
 	var insts []Instruction
 	_ = diagnostics.TrackLow("ssa.MatchInstructionByOpcodes", func() error {
 		insts = matchInstructionByOpcodes(ctx, prog, includeFiles, excludeFiles, opcodes...)
+		// SQL already dropped rows whose ir_sources hash the filter rejects, but
+		// a row without a source hash (or without an ir_sources row) has no file
+		// path in the database. Those are kept by the SQL pass and resolved
+		// through the instruction's own editor here, exactly like the previous
+		// in-memory-only path.
+		if len(includeFiles) > 0 || len(excludeFiles) > 0 {
+			insts = filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)
+		}
 		return nil
 	})
 	return insts
