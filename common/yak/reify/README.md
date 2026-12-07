@@ -172,7 +172,7 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 - ELF 函数边界恢复：符号表、`.eh_frame`、`init/fini_array`、PLT、入口、递归下降和尾部扫描；边界来源写入 `ssair`/`source` 函数头。
 - PE 与 Mach-O 的函数边界来自格式元数据（`LC_FUNCTION_STARTS`、导出表、`.pdata`）、符号表与直接调用目标；`.eh_frame` 解析在 AMD64 与 ARM64 之间共用。
 - YakSSA → C：`ssa2source.Render` 调用默认的 `ssa2source/csource` 渲染器；输出结构体、命名局部变量和 `p->field`。`RenderText` 只保留为调试用文本。
-- 无调试信息结构体恢复：`core/structrecover` 只用内存访问事实重建字段偏移、宽度、指针与数组。`renderssa` 的回退路径自动把恢复结果写入 C 类型并渲染 `p->field_<offset>`；`reify structs` 用于单独查看 JSON、表格或 C 声明。
+- 无调试信息结构体恢复：`core/structrecover` 只用内存访问事实重建字段偏移、宽度、指针与数组。`renderssa` 的回退路径自动把恢复结果写入 C 类型并渲染 `p->field_<offset>`；`reify lift --mode ssair` 默认输出结构表和 JSON 的 `structs` 字段，`--c` 只打印声明。
 - 命令行只读检查，不执行输入。
 
 ## 结构体恢复（无调试信息）
@@ -196,7 +196,7 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 `Model.Structs`，基址值与载入值经 `BaseOf` 映射到结构指针。函数参数、栈槽
 载入值和堆对象访问因此都能渲染成 `p->field_0`、`p->field_16[i]`，而不是
 裸 `*(int64_t *)(base + 8)`。栈上聚合、`char *` 成员和 `char **` 表也会进入
-C 回退路径；`reify structs` 只是同一流程的诊断入口，可用 `--language cpp` 等
+C 回退路径；`reify lift` 的 `--language cpp` 等
 参数覆盖从产物头推断的语言提示。32/16 位 x86 的 cdecl 栈参数会绑定成函数
 参数；Go/Rust/C++ 的真实二进制由 `test/native_recover_test.go` 做语法回归，
 交叉架构栈布局由 `TestCrossArchStackLayouts` 验证。真实 PHP 和 muxterm
