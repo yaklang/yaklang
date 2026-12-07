@@ -476,10 +476,30 @@ C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
 - 一个“起点早于第一个观测字段”的方法视图（例如 spill 后的 `this` 是不同
   取值的 phi）单独保留为 `fragment`：偏移是真实访问，但不证明完整类型，
   不与 `this` 类视图合并、也不丢弃，字段名保持 `field_<offset>`。
+- SIMD 写内存（`movups`/`movdqu`/`movaps`/`movsd_xmm` 等）在通用 lifter 里
+  是没有结果的 intrinsic。转换器把它们按 8 字节机器字拆开记成 store：
+  `movups %xmm0, 0x7d8(%r13)` 变成 2008/2016 两个写，成员表再把每个 8 字节
+  按成员边界拆成 4 字节，得到 `module_id_counter_`、`script_id_counter_`、
+  `function_id_counter_`、`trace_promise_id_counter_` 四个成员。
+- 看起来“丢”的 callee-saved 基址（`r13 = this`）不是寄存器数据流缺失：
+  构造函数里 `lea 0x7a8(%r13)` 这类地址被当作参数传给初始化函数，没有
+  store。转换器对所有调用参数做解析：参数是 `对象基址 + 偏移` 且偏移大于
+  0 时，记为成员地址被取用。Environment 的成员表把这个证据补成
+  `exec_path_`、`thread_name_`、两个 mutex 等真实宽度。
+- 调用者证据：`--callers` 用 `.text` 里的直接 `call rel32` 反查调用者
+  （54 MB 代码扫描约 1 秒），只展开一层。`mi -fno-rtti` 的 `main` 调用
+  `Second::setc(&c + 24)`，参数组按 `(基址, 偏移)` 分组：同一基址偏移 0 的
+  参数给出完整类 `Combined`，偏移 24 的参数给出 `Second`，于是得到
+  `Combined` 的 24 偏移基类。没有 typeinfo 也能补齐 24/32。
 - fragment 的字段全部落在另一个布局里时折叠：不新增字节，去掉重复类型。
   node 上 19 个 fragment 只有 1 个满足这个条件，其余 18 个是 18 个不同的
   union-find 根，没有相同 Phi 集合或相同分配点。153 对里 7 对在相同字节上
   宽度不同（真实的不同访问），不能合并。判据：字段范围有新增才保留独立布局。
+- 多级虚继承：`C : virtual B, B : virtual A`。B 没有独立 vtable 时，从
+  `_ZTC<derived><offset>_<base>` 构造 vtable 读取同一个虚基偏移；多个构造
+  vtable 给出不同偏移时视为歧义。A 在 C 里同时是 B 的基类，`classRoots`
+  在“多个派生类”中选更派生的那个：C 从 B 派生，所以 A 并进 C 的 32 偏移，
+  不并进 B。
 - 虚基类的偏移来自 vtable：`__vmi_class_type_info` 的
   `__virtual_mask` 位表示条目存的是 vtable 偏移。从 `_ZTV` 符号向前扫描
   找到 typeinfo 指针，下一个字是地址点；`地址点 + vtable 偏移` 处的
@@ -509,20 +529,21 @@ C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
 
 | 指标 | 修改前（仅调用图） | 修改后（类作用域 + 基类） |
 | --- | ---: | ---: |
-| 恢复字段 | 3 | 90 |
-| 命名成员 | 3 | 89 |
-| 顶层成员覆盖 | 3/103（2.9%） | 89/103（86.4%） |
-| 严格精度（偏移+宽度） | 3/3（100%） | 90/90（100%） |
+| 恢复字段 | 3 | 99 |
+| 命名成员 | 3 | 98 |
+| 顶层成员覆盖 | 3/103（2.9%） | 98/103（95.1%） |
+| 严格精度（偏移+宽度） | 3/3（100%） | 99/99（100%） |
 
 构造函数和常量成员函数是最大的一步：构造函数写 `hash_to_module_map`、
 `evp_md_cache`、`env_vars_` 等初始化字段；常量方法（如
-`CheckUnsettledTopLevelAwait`）观察 `principal_realm_` 等成员。剩下 13 个
-顶层成员在当前函数集合里没有访问（`1581`、`1784`、`1864`、`1960`、
-`2008`–`2020`、`2216`、`2264`、`2444`、`2584`、`2672`）；直接以构造函数为
-入口展开也是同样的 13 个，说明访问它们的代码在调用图之外。偏移 0 是
-`node::MemoryRetainer` 基类子对象，保持 `field_0`。偏移 2020 的 phi 视图
-（不同取值的 `this` 合并）不再被丢弃，而是作为 2648 字节 `fragment` 保留
-其观测偏移；它证明不了 `Environment` 的哪个成员，所以不命名。
+`CheckUnsettledTopLevelAwait`）观察 `principal_realm_` 等成员。SIMD 零填充
+补上 2008–2023 的四个计数器，参数地址补上 1960/2264/2584/2672。剩下 4 个
+顶层成员没有证据：`1784`、`1864`（只在 `StartProfilers`/`GetEcKeyDetail`
+里访问，当前函数集合没有它们）、`2444`（反汇编里没有 Environment 方法
+访问）、`2584`（析构函数把地址存进另一个栈槽后再用，参数解析没有连到）。
+偏移 0 是 `node::MemoryRetainer` 基类子对象，保持 `field_0`。偏移 2020 现在
+同时出现在类布局（`trace_promise_id_counter_`）和一个 2648 字节 `fragment`
+里；fragment 保留不同取值 `this` 的其它观测偏移。
 
 Heap 的 this 视图独立为 2608 字节：24、208、216、224、240、248、272、
 1784、2592:1、2600，全部 `field_<offset>`（没有 Heap 成员表）。偏移 224

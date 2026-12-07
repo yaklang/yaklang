@@ -4,8 +4,84 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
+
+// simdStoreWidth returns the byte width of a SIMD move that stores to memory.
+// The names are the decoder spellings the generic lifter preserves.
+func simdStoreWidth(name string) (int64, bool) {
+	switch name {
+	case "x86.movups", "x86.movdqu", "x86.movaps", "x86.movapd":
+		return 16, true
+	case "x86.movsd_xmm", "x86.movlps", "x86.movhps", "x86.movq_xmm":
+		return 8, true
+	case "x86.movss_xmm", "x86.movd_xmm":
+		return 4, true
+	}
+	return 0, false
+}
+
+// emitSIMDStore records the memory writes of a SIMD move. It returns false when
+// the instruction is a load (the memory operand is not first).
+func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) bool {
+	// The vector store is member evidence only inside a C++ method, where the
+	// receiver names the class. A C struct is recovered from its scalar field
+	// accesses, and a vector copy there (a memcpy of struct stat) would add
+	// fields the ABI normalization does not expect.
+	if c.function == nil || symbol.ClassScope(c.function.GetName()) == "" {
+		return false
+	}
+	if len(instruction.Operands) < 3 ||
+		instruction.Operands[1].Kind != core.OperandValue ||
+		instruction.Operands[2].Kind != core.OperandRegister {
+		return false
+	}
+	address := c.operandValue(instruction.Operands[1])
+	if address == nil {
+		return false
+	}
+	// The layout needs the written byte ranges, so split the vector into
+	// machine-word stores. A 16-byte zero fill covers two words; a member
+	// table can then split each word at the member boundaries.
+	for offset := int64(0); offset < width; offset += 8 {
+		target := address
+		if offset > 0 {
+			delta := c.builder.EmitConstInst(offset)
+			if delta == nil {
+				break
+			}
+			target = c.builder.EmitBinOp(ssa.OpAdd, address, delta)
+			if target == nil {
+				break
+			}
+		}
+		chunk := width - offset
+		if chunk > 8 {
+			chunk = 8
+		}
+		c.recordSIMDStore(target, chunk)
+	}
+	return true
+}
+
+func (c *converter) recordSIMDStore(target ssa.Value, width int64) {
+	if target == nil {
+		return
+	}
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(c.anchor)
+	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:    target.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpStore),
+		TargetID:  target.GetId(),
+		ByteWidth: width,
+		Flags:     int64(ssadb.MemOpFlagIsWrite),
+	})
+}
 
 // lowerIntrinsic translates architecture-specific data-processing intrinsics
 // into ordinary YakSSA arithmetic and bitwise operations when the LowIR operands

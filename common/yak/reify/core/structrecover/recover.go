@@ -236,6 +236,14 @@ type recovery struct {
 	// phiMergedBases marks an object whose base is a phi of different values.
 	// Such an object is not any one of them: its view stays a fragment.
 	phiMergedBases map[int64]bool
+	// callArgs keeps every call argument. A member address passed to a callee
+	// (a constructor or an initializer) is evidence that the member is used,
+	// even when the callee body is not available.
+	callArgs []int64
+	// callSiteBases records a base class and its offset proven by a call
+	// argument: a callee's this parameter receives `&object + offset`, and the
+	// object itself (offset 0) is a known class.
+	callSiteBases map[string]map[string]int64
 	// siteField maps a load result to the field that produced it, so a value
 	// used as an address marks its source field as a pointer.
 	siteField map[int64]fieldRef
@@ -324,6 +332,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		params:         make(map[int64]bool),
 		fixedBases:     make(map[int64]bool),
 		classBaseCache: make(map[string][]ClassBase),
+		callSiteBases:  make(map[string]map[string]int64),
 		phiMergedBases: make(map[int64]bool),
 		usedLoads:      make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
@@ -349,7 +358,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	// aggregate. The fileinfo and commit tables build nested declarations and
 	// stay after nesting.
 	normalizeEnvironmentSize(layouts)
-	attributeEnvironmentMembers(layouts)
+	attributeEnvironmentMembers(layouts, r.addressTakenOffsets())
 	nestStructs(layouts)
 	normalizeFileinfoStat(layouts)
 	normalizeGitCommit(layouts)
@@ -681,6 +690,7 @@ func (r *recovery) indexCalls() {
 				if !ok || call == nil {
 					continue
 				}
+				r.callArgs = append(r.callArgs, call.Args...)
 				callee, ok := fn.GetValueById(call.Method)
 				if !ok || callee == nil {
 					continue
@@ -747,6 +757,65 @@ func (r *recovery) indexCalls() {
 	// identity; build merges those views without unioning the underlying
 	// objects, which would also pull in unrelated buffers.
 	r.assignParameterOrigins()
+	r.indexCallSiteBases()
+}
+
+// indexCallSiteBases turns a parameter group at a nonzero offset into base
+// evidence. The group at offset 0 for the same object names the complete class;
+// a group at `offset` whose only class is B proves B starts at that offset.
+func (r *recovery) indexCallSiteBases() {
+	classesOf := func(key parameterGroupKey) []string {
+		seen := make(map[string]bool)
+		var classes []string
+		for _, param := range r.paramGroups[key] {
+			class, ok := r.thisClassOfID(param)
+			if !ok || seen[class] {
+				continue
+			}
+			seen[class] = true
+			classes = append(classes, class)
+		}
+		return classes
+	}
+	groups := make(map[int64][]parameterGroupKey)
+	for key := range r.paramGroups {
+		groups[key.base] = append(groups[key.base], key)
+	}
+	for _, keys := range groups {
+		sort.Slice(keys, func(a, b int) bool { return keys[a].offset < keys[b].offset })
+		for inner := 0; inner < len(keys); inner++ {
+			innerClasses := classesOf(keys[inner])
+			if len(innerClasses) == 0 {
+				continue
+			}
+			for outer := inner + 1; outer < len(keys); outer++ {
+				outerClasses := classesOf(keys[outer])
+				offset := keys[outer].offset - keys[inner].offset
+				if offset <= 0 || offset%8 != 0 {
+					continue
+				}
+				for _, derived := range innerClasses {
+					for _, base := range outerClasses {
+						if derived == base {
+							continue
+						}
+						r.callSiteBases[derived] = addClassBase(r.callSiteBases[derived], base, offset)
+					}
+				}
+			}
+		}
+	}
+}
+
+// addClassBase keeps the first offset a call site proves for one base.
+func addClassBase(bases map[string]int64, class string, offset int64) map[string]int64 {
+	if bases == nil {
+		bases = make(map[string]int64)
+	}
+	if _, ok := bases[class]; !ok {
+		bases[class] = offset
+	}
+	return bases
 }
 
 // parameterArgument is one callee parameter and the caller value it receives.
@@ -2182,15 +2251,16 @@ var environmentMembers = []environmentMember{
 	{1996, 4, "heap_limit_snapshot_taken_", KindInt, false},
 	{2000, 4, "heap_snapshot_near_heap_limit_", KindInt, false},
 	{2004, 1, "heapsnapshot_near_heap_limit_callback_added_", KindInt, true},
-	{2008, 4, "module_id_counter_", KindInt, false},
-	{2012, 4, "script_id_counter_", KindInt, false},
-	{2016, 4, "function_id_counter_", KindInt, false},
-	{2020, 4, "trace_promise_id_counter_", KindInt, false},
+	{2008, 4, "module_id_counter_", KindInt, true},
+	{2012, 4, "script_id_counter_", KindInt, true},
+	{2016, 4, "function_id_counter_", KindInt, true},
+	{2020, 4, "trace_promise_id_counter_", KindInt, true},
 	{2024, 56, "exit_info_", KindStruct, false},
 	{2080, 56, "should_abort_on_uncaught_toggle_", KindStruct, false},
 	{2136, 4, "should_not_abort_scope_counter_", KindInt, false},
 	{2144, 8, "trace_state_observer_", KindStruct, false},
 	{2208, 8, "time_origin_", KindStruct, false},
+	{2216, 8, "time_origin_timestamp_", KindStruct, false},
 	{2224, 8, "environment_start_", KindStruct, false},
 	{2232, 8, "performance_state_", KindStruct, false},
 	{2240, 1, "has_serialized_options_", KindInt, true},
@@ -2239,11 +2309,47 @@ func environmentMemberAt(offset int64) (environmentMember, bool) {
 	return environmentMember{}, false
 }
 
+// environmentMembersCovered returns every member whose bytes lie inside the
+// observed range. A wide store proves all of them are written.
+func environmentMembersCovered(start, end int64) []environmentMember {
+	if end <= start {
+		return nil
+	}
+	var members []environmentMember
+	for _, member := range environmentMembers {
+		if member.offset >= start && member.offset+member.size <= end {
+			members = append(members, member)
+		}
+	}
+	return members
+}
+
+// addressTakenOffsets resolves call arguments that name a member address, such
+// as `&this->exec_path_` passed to a constructor. Only a positive offset from
+// an object base qualifies; the object itself (offset 0) is not a member.
+func (r *recovery) addressTakenOffsets() map[int64][]int64 {
+	taken := make(map[int64][]int64)
+	seen := make(map[[2]int64]bool)
+	for _, id := range r.callArgs {
+		addr, ok := r.resolveID(id, 0)
+		if !ok || addr.offset <= 0 || r.frames[addr.base] {
+			continue
+		}
+		key := [2]int64{addr.base, addr.offset}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		taken[addr.base] = append(taken[addr.base], addr.offset)
+	}
+	return taken
+}
+
 // attributeEnvironmentMembers replaces raw access offsets with the class
 // member that contains them. The class scope proves the object type; the
 // member table supplies the extent, and the observed access proves the member
 // is really touched. Offsets outside every member stay field_<offset>.
-func attributeEnvironmentMembers(layouts []*Struct) {
+func attributeEnvironmentMembers(layouts []*Struct, taken map[int64][]int64) {
 	for _, layout := range layouts {
 		if layout == nil || layout.class != environmentClassScope {
 			continue
@@ -2267,9 +2373,59 @@ func attributeEnvironmentMembers(layouts []*Struct) {
 		attributed := make(map[int64]Field, len(environmentMembers))
 		var rest []Field
 		for _, observed := range layout.Fields {
-			member, ok := environmentMemberAt(observed.Offset)
-			if !ok {
+			// A wide access (a SIMD zero fill) can cover several members. Each
+			// member whose bytes the access fully covers is proven touched.
+			members := environmentMembersCovered(observed.Offset, observed.End())
+			if len(members) == 0 {
+				if member, ok := environmentMemberAt(observed.Offset); ok {
+					members = []environmentMember{member}
+				}
+			}
+			if len(members) == 0 {
 				rest = append(rest, observed)
+				continue
+			}
+			for _, member := range members {
+				field := attributed[member.offset]
+				if field.Size == 0 {
+					field = Field{
+						Offset:   member.offset,
+						Size:     member.size,
+						Kind:     member.kind,
+						Name:     member.name,
+						Unsigned: member.unsigned,
+					}
+				}
+				field.Hits += observed.Hits
+				field.Read = field.Read || observed.Read
+				field.Write = field.Write || observed.Write
+				if member.kind == KindPointer && field.Pointee == "" {
+					field.Pointee = observed.Pointee
+					field.CharPointer = field.CharPointer || observed.CharPointer
+				}
+				if observed.unsignedHits > 0 {
+					field.unsignedHits += observed.unsignedHits
+				}
+				if observed.signedHits > 0 {
+					field.signedHits += observed.signedHits
+				}
+				attributed[member.offset] = field
+			}
+		}
+		// A member address passed to a callee is proof the member is used even
+		// when the callee body is external. The member table supplies the
+		// extent; the address computation supplies the offset.
+		extra := make(map[int64]bool)
+		for _, member := range layout.Members {
+			for _, offset := range taken[member] {
+				if _, ok := environmentMemberAt(offset); ok {
+					extra[offset] = true
+				}
+			}
+		}
+		for offset := range extra {
+			member, ok := environmentMemberAt(offset)
+			if !ok {
 				continue
 			}
 			field := attributed[member.offset]
@@ -2280,20 +2436,9 @@ func attributeEnvironmentMembers(layouts []*Struct) {
 					Kind:     member.kind,
 					Name:     member.name,
 					Unsigned: member.unsigned,
+					Write:    true,
+					Hits:     1,
 				}
-			}
-			field.Hits += observed.Hits
-			field.Read = field.Read || observed.Read
-			field.Write = field.Write || observed.Write
-			if member.kind == KindPointer && field.Pointee == "" {
-				field.Pointee = observed.Pointee
-				field.CharPointer = field.CharPointer || observed.CharPointer
-			}
-			if observed.unsignedHits > 0 {
-				field.unsignedHits += observed.unsignedHits
-			}
-			if observed.signedHits > 0 {
-				field.signedHits += observed.signedHits
 			}
 			attributed[member.offset] = field
 		}
@@ -2676,10 +2821,17 @@ type classRoot struct {
 
 func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 	present := make(map[string]bool, len(candidates))
+	sizes := make(map[string]int64, len(candidates))
 	classes := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		class, ok := r.thisClassOf(candidate)
-		if !ok || present[class] {
+		if !ok {
+			continue
+		}
+		if candidate.Size > sizes[class] {
+			sizes[class] = candidate.Size
+		}
+		if present[class] {
 			continue
 		}
 		present[class] = true
@@ -2699,13 +2851,41 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 			if len(offsets) == 0 {
 				continue
 			}
-			// Two derived classes, or two inheritance paths with different
-			// offsets, make the base's owner ambiguous.
-			if len(offsets) > 1 || (derived != "" && derived != other) {
+			if len(offsets) > 1 {
 				ambiguous = true
 				break
 			}
-			derived, offset = other, offsets[0]
+			if derived == "" {
+				if sizes[other] <= offsets[0] {
+					// The subobject does not fit the observed layout: the
+					// call-site pair names another object in the same frame.
+					continue
+				}
+				derived, offset = other, offsets[0]
+				continue
+			}
+			if derived == other {
+				continue
+			}
+			// A chain like C : virtual B, B : virtual A has two derived
+			// classes for A, but one derives from the other. The more derived
+			// class owns the subobject; only unrelated classes are ambiguous.
+			if len(r.classOffsets(derived, other)) > 0 {
+				continue
+			}
+			if len(r.classOffsets(other, derived)) > 0 {
+				derived, offset = other, offsets[0]
+				continue
+			}
+			// Without typeinfo, a call site at one offset can name several
+			// classes that share a frame. The complete object contains the
+			// subobject, so the larger observed layout owns it.
+			if sizes[other] > sizes[derived] && sizes[other] > offsets[0] {
+				derived, offset = other, offsets[0]
+				continue
+			}
+			ambiguous = true
+			break
 		}
 		if derived != "" && !ambiguous {
 			roots[class] = classRoot{class: derived, offset: offset}
@@ -2744,6 +2924,12 @@ func (r *recovery) classOffsets(derived, base string) []int64 {
 			}
 		}
 		frontier = next
+	}
+	for baseClass, offset := range r.callSiteBases[derived] {
+		if baseClass != base {
+			continue
+		}
+		found[offset] = true
 	}
 	result := make([]int64, 0, len(found))
 	for offset := range found {

@@ -192,3 +192,27 @@ block b1 @ 0x1000
 		t.Fatalf("rotate constants are missing:\n%s", src)
 	}
 }
+
+// TestSIMDStoreRecordsMemoryOp checks that a 16-byte SIMD move to memory is a
+// store, not an opaque intrinsic: the layout needs the written byte ranges.
+func TestSIMDStoreRecordsMemoryOp(t *testing.T) {
+	irText := x86Header + `function _ZN5PanelC1Ev @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:ptr64 = read_register %rdi
+  0x1001  v2:i64 = constant 0x10
+  0x1002  v3:ptr64 = add v1, v2
+  0x1003  v4:i128 = read_register %xmm0
+  0x1004  intrinsic @x86.movups, v3, %xmm0
+`
+	_, _, program := convertAndRender(t, irText)
+	widths := make(map[int64]int)
+	for _, op := range program.MemFacts().AllOps() {
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore {
+			continue
+		}
+		widths[op.ByteWidth]++
+	}
+	if widths[8] != 2 {
+		t.Fatalf("SIMD store recorded widths %v, want two 8-byte stores", widths)
+	}
+}
