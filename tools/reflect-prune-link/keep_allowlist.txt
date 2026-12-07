@@ -1,0 +1,80 @@
+# reflect-prune keep allowlist — default-prune-all + fixed keep registry.
+#
+# Format (line based, '#' comments, blank lines ignored, trimmed, deduplicated):
+#
+#   type:<import/path>.<TypeName>   keep exactly this receiver type (T and *T)
+#   pkg:<import/path>               keep exactly this package
+#   pkg:<import/path>/...           keep this package and all subpackages
+#
+# Every entry MUST match at least one reachable reflect-only method in the
+# linked binary. `reflect-prune-link exec --profile allowlist --strict-keep`
+# fails the link listing any unreachable/dead entry, so dead rules never ship.
+#
+# This is the fixed seed allowlist for the Yak script runtime: only packages
+# whose exported methods are reached through reflection (yaklib registration,
+# yak2ssa extern type inspection, yakvm native field/method access, the
+# documentation helper and goja's runtime bridging) are kept. Everything else
+# is pruned unless it is also reachable through a direct call or an interface.
+#
+# NOTE: keep this list tight. A broader entry directly costs binary size.
+
+# --- Yak script globals (registered as `lib.method` values, invoked via map
+#     lookup + reflection by yakvm/documentation) -----------------------------
+pkg:github.com/yaklang/yaklang/common/yak/yaklib/...
+
+# ssaapi values are the script-facing SSA objects (`ssa.Parse`, SyntaxFlow).
+pkg:github.com/yaklang/yaklang/common/yak/ssaapi/...
+
+# The script engine itself reflects over its own runtime types.
+pkg:github.com/yaklang/yaklang/common/yak/antlr4yak/...
+
+# --- Embedded JavaScript (goja) -------------------------------------------------
+# `js.New()` / `js.RunString()` inspect goja values via reflection.
+pkg:github.com/yaklang/goja/...
+
+# --- Core domain types exposed to scripts --------------------------------------
+# pcapx: packet capture config/result types are reflected by yak2ssa.
+pkg:github.com/yaklang/yaklang/common/pcapx/...
+
+# suricata matcher group/rules are returned to scripts and reflected.
+pkg:github.com/yaklang/yaklang/common/suricata/match
+
+# OrderedMap is reflected by yakvm native method access.
+pkg:github.com/yaklang/yaklang/common/utils/omap
+
+# Dbcache save/load helpers are reflected by yaklib.
+pkg:github.com/yaklang/yaklang/common/utils/dbcache
+
+# --- gorm persistence layer -----------------------------------------------------
+# gorm invokes model hooks (BeforeSave/BeforeCreate/AfterSave/...) purely
+# through reflection over the model types, so those types must stay reflectable.
+# Without them fresh database init, AI tool sync and plugin sync crash with
+# "unreachable method called".
+pkg:github.com/yaklang/gorm/...
+pkg:github.com/yaklang/yaklang/common/schema/...
+pkg:github.com/yaklang/yaklang/common/yakgrpc/yakit/...
+pkg:github.com/yaklang/yaklang/common/yak/ssa/ssadb/...
+
+# --- Native interpreters / frameworks that reflect over host objects ------------
+# These packages invoke methods dynamically (reflection or interface tables) over
+# values produced by scripts, so their method bodies cannot be pruned. Without
+# them the Java/PHP parsers and the embedded JS runtime abort the process with
+# "unreachable method called".
+pkg:github.com/yaklang/javajive/...
+pkg:github.com/yaklang/yaklang/common/bin-parser/...
+pkg:github.com/yaklang/yaklang/common/lowtun/netstack/gvisor/...
+pkg:github.com/gopacket/gopacket/...
+pkg:github.com/go-rod/rod/...
+pkg:github.com/yaklang/antlr/v4/...
+pkg:github.com/yaklang/yaklang/common/suricata/config
+pkg:github.com/yaklang/yaklang/common/suricata/engine
+pkg:github.com/yaklang/yaklang/common/suricata/pcre
+
+# --- stdlib value types exposed to scripts -------------------------------------
+# time.Time/time.Duration are returned to scripts by `time.*` and reflected by
+# yakvm member access; pruning their methods aborts the process.
+pkg:time
+# os.FileInfo / os.File values are handed to scripts by `file.*`/`filesys.*`
+# and their methods (Name/Size/IsDir/...) are invoked from Yak scripts, i.e.
+# through reflect with no compile-time interface call site.
+pkg:os

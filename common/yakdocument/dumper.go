@@ -137,7 +137,13 @@ func DescPtrStruct(ret reflect.Type) (_ *StructHelper, fErr error) {
 		}
 		max := ret.NumMethod()
 		for i := 0; i < max; i++ {
-			sh.PtrMethods = append(sh.PtrMethods, ret.Method(i))
+			// Pruned (reflect-only, non-allowlisted) methods keep their index
+			// slot but lose their type metadata: degrade gracefully.
+			method, ok := utils.SafeReflectMethod(ret, i)
+			if !ok {
+				continue
+			}
+			sh.PtrMethods = append(sh.PtrMethods, method)
 		}
 		return sh, nil
 	default:
@@ -169,7 +175,10 @@ func DescStruct(ret reflect.Type) (*StructHelper, error) {
 
 		max = ret.NumMethod()
 		for i := 0; i < max; i++ {
-			method := ret.Method(i)
+			method, ok := utils.SafeReflectMethod(ret, i)
+			if !ok {
+				continue
+			}
 			sh.Methods = append(sh.Methods, method)
 		}
 		return sh, nil

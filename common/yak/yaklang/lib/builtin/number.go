@@ -394,7 +394,10 @@ func In(a, b interface{}) interface{} {
 			}
 			// method
 			for i := 0; i < typB.NumMethod(); i++ {
-				method := typB.Method(i)
+				method, ok := utils.SafeReflectMethod(typB, i)
+				if !ok {
+					continue
+				}
 				if method.Name == a1 {
 					return true
 				}
@@ -414,7 +417,10 @@ func In(a, b interface{}) interface{} {
 			}
 			// method
 			for i := 0; i < typB.NumMethod(); i++ {
-				method := typB.Method(i)
+				method, ok := utils.SafeReflectMethod(typB, i)
+				if !ok {
+					continue
+				}
 				if method.Name == a1 {
 					return true
 				}

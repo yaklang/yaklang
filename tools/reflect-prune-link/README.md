@@ -147,6 +147,99 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ---
 
+## 2.3 `allowlist` 模式：默认全裁剪 + 固定 Keep 白名单
+
+`tier2` 是黑名单模式（只裁剪列出的包）。`allowlist` 模式反过来：**默认裁剪所有仅在反射中可见的导出方法（`reflectSeen`），只保留固定 Keep 白名单中的接收者类型/包**。
+
+```bash
+# 1) 构建打过补丁的 linker（一次）
+reflect-prune-link prepare -o /tmp/yak-link
+
+# 2) 用内置固定白名单裁剪（零额外文件）
+go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" ...
+
+# 3) 换成任意生成器产出的白名单文件
+go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --keep-file /path/to/generated-allowlist.txt --" ...
+
+# 查看/校验最终生效的白名单（规范化后的规则）
+reflect-prune-link allowlist                 # 内置 keep_allowlist.txt
+reflect-prune-link allowlist --keep-file F   # 外部文件
+```
+
+### 白名单文件格式（`keep_allowlist.txt`）
+
+按行解析，`#` 注释、空行忽略、自动 trim / 去重：
+
+| 规则 | 含义 |
+| :--- | :--- |
+| `type:<import/path>.<Type>` | 精确匹配接收者类型 `T` 与 `*T`（泛型实例 `T[...]` 也命中） |
+| `pkg:<import/path>` | 精确匹配该包（`ldr.SymPkg`） |
+| `pkg:<import/path>/...` | 匹配该包及其所有子包 |
+
+兼容写法：`<import/path>.<Type>`（首字母大写的 Type 视为类型规则）、`<pkg>.*`、`<pkg>/...`、以及用于显式保留的 `!` 前缀。
+
+### 可达性校验（`--strict-keep`）
+
+链接器在每个可达的「仅反射可见」方法上做一次 Keep 匹配，并在 `YAK_REFLECT_PRUNE_REPORT` 中输出：
+
+```json
+{
+  "mode": "allowlist",
+  "keep_rules": 23,
+  "strict_keep": true,
+  "total_pruned": 58809,
+  "kept_by_rule": { "pkg:github.com/yaklang/yaklang/common/yak/yaklib/...": 554, "type:...": 1 },
+  "unreachable_keep_rules": [],
+  "pruned_by_package": { "...": 7119 }
+}
+```
+
+规则命中数 `kept_by_rule[rule] == 0` 表示该条白名单**在本二进制中不可达或完全无用**（目标包/类型不可达，或它保护的方法本来就会被直接调用/接口调用保留）。`--strict-keep`（等价 `YAK_REFLECT_PRUNE_STRICT_KEEP=1`）会把任意一条 `0` 命中规则当作链接错误并逐条打印，因此白名单里永远不会存在“死条目”。
+
+> 注意：`--strict-keep` 以“本次链接的二进制”为准，因此给单个小包跑测试时大量白名单必然不可达；它只应用于 release 全量二进制。
+
+### 可插拔 Registry API
+
+白名单层是一组干净的 Go 类型/函数，方便替换任意生成器：
+
+```go
+type KeepRule struct { Kind KeepRuleKind; Package, Type string }
+type KeepRuleKind string // KeepRuleType / KeepRulePackage / KeepRulePackageSubtree
+
+ParseKeepAllowlist(raw string) ([]KeepRule, error)
+ParseKeepRule(entry string) (KeepRule, error)
+FormatKeepAllowlist(rules []KeepRule) string
+LoadKeepAllowlist(path string) ([]KeepRule, error)   // 外部生成器
+DefaultKeepAllowlist() ([]KeepRule, error)           // //go:embed keep_allowlist.txt
+FilterReachableKeepRules(rules []KeepRule, keptByRule map[string]int) (reachable, unreachable []KeepRule)
+```
+
+实现位于 `tools/reflect-prune-link/linkfilter`，同一份源码（`LINKER_INJECT_*` 标记区间）通过 `go:embed` 注入到 `cmd/link/internal/ld/deadcode.go`，并有单测保证 wrapper 与 linker 的解析/匹配/报告完全一致。缓存身份（`link -V=full`）同时 hash 白名单规则与文件内容，改动白名单一定会触发重新链接。
+
+### 本地实测（`linux/amd64`，`gzip_embed`，`-trimpath -ldflags "-s -w"`）
+
+| 构建 | 裁剪方法数 | 原始体积 (B) | 原始体积 (MiB) | `gzip -9` (B) | `gzip -9` (MiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `yak-stock`（不裁剪） | 0 | 245,272,976 | 233.91 | 88,113,428 | 84.03 |
+| `yak-tier2` | 29,181 | 234,250,352 | 223.40 | 86,597,090 | 82.59 |
+| **`yak-allowlist`（23 条 Keep，`--strict-keep`）** | **58,809** | **217,210,192** | **207.15** | **82,045,907** | **78.25** |
+| `yak-stock-slim` | 0 | 185,768,880 | 177.16 | 75,341,276 | 71.85 |
+| `yak-tier2-slim` | 2,780 | 184,784,208 | 176.22 | 75,192,895 | 71.71 |
+| **`yak-allowlist-slim`（`--strict-keep`）** | **30,840** | **168,230,800** | **160.44** | **70,718,771** | **67.44** |
+
+相对 `stock`：Full **-26.76 MiB (-11.4%)**，Slim **-16.72 MiB (-9.4%)**；相对 `tier2`：Full **-16.25 MiB**。两次 release 链接的 `unreachable_keep_rules` 均为 `[]`。
+
+### 运行时优雅降级（`common/utils/reflect_safe.go`）
+
+被裁掉的方法在运行时有两种失败形态，`SafeReflectMethod` 都做了无 panic 处理：
+
+1. 方法类型元数据（`Mtyp`）被删除：`reflect.Type.Method(i)` 在 `internal/abi.(*FuncType).NumIn` 空指针 panic —— recover 后返回 `(reflect.Method{}, false)`；
+2. 方法类型元数据仍在（签名与其他保留方法共享），但函数体被链接器重定向到 `runtime.unreachableMethod`：调用会触发**不可 recover** 的 `fatal error: unreachable method called` —— 通过 `runtime.FuncForPC(pc).Name() == "runtime.unreachableMethod"` 识别并返回 `false`。
+
+所有 `typ.Method(i)` / `MethodByName` 枚举点（`yakvm` 原生方法缓存、`document.go`、`yakdocument/dumper.go`、`ssa/extern_instance.go`、`antlr4yak`/`antlr4Lua` 运算符、`yaklib number`、`utils/cli`、`codecgrpc`）都改用该助手；字段访问、直接调用、接口分发保持原样。
+
+---
+
 ## 3. 方法级进一步缩减空间（同一 `main` 基线实测全景）
 
 以下为同一 `main` 提交在 `darwin/arm64`（`-trimpath -ldflags "-s -w"`）下，不同裁剪档位的精确字节数对比：

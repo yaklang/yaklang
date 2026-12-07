@@ -110,8 +110,17 @@ func GetCliExportMapByCliApp(app *CliApp) map[string]any {
 
 	refV := reflect.ValueOf(app)
 	for i := 0; i < refV.NumMethod(); i++ {
-		method := refV.Method(i)
-		funcMaps[refV.Type().Method(i).Name] = method.Interface()
+		// A reflect-pruned binary keeps the method slot but removes the type
+		// metadata of non-allowlisted methods: skip those gracefully.
+		method, ok := utils.SafeReflectMethod(refV.Type(), i)
+		if !ok {
+			continue
+		}
+		mv, ok := utils.SafeReflectValueMethod(refV, method.Index)
+		if !ok {
+			continue
+		}
+		funcMaps[method.Name] = mv.Interface()
 	}
 
 	for _, name := range CliExportFuncNames {

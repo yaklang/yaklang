@@ -10,6 +10,13 @@ import (
 	"testing"
 )
 
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
 func TestPatchDeadcodeAgainstHostGOROOT(t *testing.T) {
 	goroot, err := goEnv("GOROOT")
 	if err != nil {
@@ -24,17 +31,20 @@ func TestPatchDeadcodeAgainstHostGOROOT(t *testing.T) {
 		t.Fatalf("PatchDeadcodeSource failed: %v", err)
 	}
 	s := string(patched)
-	if !strings.Contains(s, "yakReflectFilter.match(d.ldr, m.src)") {
-		t.Fatalf("patched source missing yakReflectFilter.match call")
-	}
-	if !strings.Contains(s, "loadYakReflectPruneFilter()") {
-		t.Fatalf("patched source missing loadYakReflectPruneFilter()")
-	}
-	if !strings.Contains(s, "YAK_REFLECT_PRUNE_REPORT") {
-		t.Fatalf("patched source missing YAK_REFLECT_PRUNE_REPORT support")
-	}
-	if !strings.Contains(s, "pruned_by_package") {
-		t.Fatalf("patched source missing per-package prune report")
+	for _, want := range []string{
+		"!YakReflectPruneMatchTracked(yakReflectFilter, d.ldr, m.src)",
+		"LoadYakReflectPruneFilter()",
+		"YAK_REFLECT_PRUNE_REPORT",
+		"YAK_REFLECT_PRUNE_KEEP_RULES",
+		"YAK_REFLECT_PRUNE_STRICT_KEEP",
+		"pruned_by_package",
+		"kept_by_rule",
+		"unreachable_keep_rules",
+		"func YakReflectPruneMatch[",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("patched source missing %q", want)
+		}
 	}
 	// Idempotent check.
 	patched2, err := PatchDeadcodeSource(patched)
@@ -50,6 +60,26 @@ func TestPatchDeadcodeFailsLoudlyOnDrift(t *testing.T) {
 	_, err := PatchDeadcodeSource([]byte("package ld\nfunc deadcode() {}\n"))
 	if err == nil {
 		t.Fatalf("expected error on missing anchor, got nil")
+	}
+}
+
+func TestDeadcodeHelperBlockIsInjected(t *testing.T) {
+	body, err := DeadcodeHelperBlock()
+	if err != nil {
+		t.Fatalf("DeadcodeHelperBlock: %v", err)
+	}
+	if strings.Contains(body, "package linkfilter") {
+		t.Fatalf("injected helper must not carry the package clause")
+	}
+	for _, want := range []string{
+		"type KeepRule struct",
+		"func ParseKeepAllowlist(",
+		"func YakReflectPruneMatch[",
+		"func (f *YakReflectPruneFilter) finish(",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("injected helper missing %q", want)
+		}
 	}
 }
 
@@ -139,14 +169,18 @@ func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 }
 
 // TestInjectedMatcherStripsGenericArgs compiles the *injected* linker helper
-// (deadcodeHelperBlock) against stub loader types and verifies the matching
-// semantics that the deadcode patch relies on:
+// (the exact source reflect-prune-link writes into cmd/link deadcode.go) against
+// stub loader types and verifies the matching semantics the linker relies on:
 //
-//   - generic type arguments inside "[...]" never trigger exclude matches, and
+//   - generic type arguments inside "[...]" never trigger matches, and
 //   - an allowlisted package (by symbol name or SymPkg) is never pruned.
 func TestInjectedMatcherStripsGenericArgs(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go toolchain is required to exercise the injected matcher")
+	}
+	helper, err := DeadcodeHelperBlock()
+	if err != nil {
+		t.Fatalf("DeadcodeHelperBlock: %v", err)
 	}
 	tmp := t.TempDir()
 	write := func(rel, content string) {
@@ -161,27 +195,6 @@ func TestInjectedMatcherStripsGenericArgs(t *testing.T) {
 	}
 
 	write("go.mod", "module example.com/matcher\n\ngo 1.22\n")
-	write("loader/loader.go", `package loader
-
-type Sym int
-
-type Loader struct {
-	names map[Sym]string
-	pkgs  map[Sym]string
-}
-
-func New() *Loader { return &Loader{names: map[Sym]string{}, pkgs: map[Sym]string{}} }
-
-func (l *Loader) Add(i Sym, name, pkg string) {
-	l.names[i] = name
-	l.pkgs[i] = pkg
-}
-
-func (l *Loader) SymName(i Sym) string { return l.names[i] }
-func (l *Loader) SymPkg(i Sym) string  { return l.pkgs[i] }
-`)
-
-	// The helper block is the exact source appended to cmd/link's deadcode.go.
 	write("main.go", `package main
 
 import (
@@ -189,39 +202,53 @@ import (
 	"os"
 	"sort"
 	"strings"
-
-	"example.com/matcher/loader"
+	"unicode"
 )
 
-`+deadcodeHelperBlock+`
+`+helper+`
+
+type Loader struct {
+	names map[uint32]string
+	pkgs  map[uint32]string
+}
+
+func New() *Loader { return &Loader{names: map[uint32]string{}, pkgs: map[uint32]string{}} }
+
+func (l *Loader) Add(i uint32, name, pkg string) {
+	l.names[i] = name
+	l.pkgs[i] = pkg
+}
+
+func (l *Loader) SymName(i uint32) string { return l.names[i] }
+func (l *Loader) SymPkg(i uint32) string  { return l.pkgs[i] }
 
 func main() {
-	ldr := loader.New()
-	ldr.Add(1, "github.com/yaklang/yaklang/common/utils/omap.(*OrderedMap[string,*github.com/yaklang/yaklang/common/yak/ssa.Function]).Get", "github.com/yaklang/yaklang/common/utils/omap")
-	ldr.Add(2, "github.com/yaklang/yaklang/common/yak/php/parser.(*Foo[string,*github.com/yaklang/yaklang/common/yak/ssa.Function]).Visit", "github.com/yaklang/yaklang/common/yak/php/parser")
-	ldr.Add(3, "github.com/yaklang/yaklang/common/yak/ssaapi.(*Program).Program", "github.com/yaklang/yaklang/common/yak/ssaapi")
-	ldr.Add(4, "github.com/yaklang/yaklang/common/yak/ssa.(*Function).GetBlocks", "github.com/yaklang/yaklang/common/yak/ssa")
-	ldr.Add(5, "github.com/yaklang/yaklang/common/suricata/match.(*Matcher).Match", "github.com/yaklang/yaklang/common/suricata/match")
-	ldr.Add(6, "github.com/yaklang/yaklang/common/suricata/parser.(*RuleParser).Parse", "github.com/yaklang/yaklang/common/yak/suricata/parser")
-	ldr.Add(7, "github.com/yaklang/yaklang/common/yak/yaklib.Kept", "github.com/yaklang/yaklang/common/yak/yaklib")
+	ldr := New()
+	ldr.Add(1, "type:github.com/yaklang/yaklang/common/utils/omap.OrderedMap[go.shape.string,*github.com/yaklang/yaklang/common/yak/ssa.Function]", "github.com/yaklang/yaklang/common/utils/omap")
+	ldr.Add(2, "type:*github.com/yaklang/yaklang/common/yak/php/parser.Foo[go.shape.string,*github.com/yaklang/yaklang/common/yak/ssa.Function]", "github.com/yaklang/yaklang/common/yak/php/parser")
+	ldr.Add(3, "type:*github.com/yaklang/yaklang/common/yak/ssaapi.Program", "github.com/yaklang/yaklang/common/yak/ssaapi")
+	ldr.Add(4, "type:*github.com/yaklang/yaklang/common/yak/ssa.Function", "github.com/yaklang/yaklang/common/yak/ssa")
+	ldr.Add(5, "type:*github.com/yaklang/yaklang/common/suricata/match.Matcher", "github.com/yaklang/yaklang/common/suricata/match")
+	ldr.Add(6, "type:*github.com/yaklang/yaklang/common/yak/suricata/parser.RuleParser", "github.com/yaklang/yaklang/common/yak/suricata/parser")
+	ldr.Add(7, "type:github.com/yaklang/yaklang/common/yak/yaklib.Kept", "github.com/yaklang/yaklang/common/yak/yaklib")
 
-	if got := stripGenericArgs(ldr.SymName(1)); got != "github.com/yaklang/yaklang/common/utils/omap.(*OrderedMap).Get" {
-		fmt.Printf("stripGenericArgs(omap.Gen) = %q\\n", got)
+	if got := stripGenericArgs(ldr.SymName(1)); got != "type:github.com/yaklang/yaklang/common/utils/omap.OrderedMap" {
+		fmt.Printf("stripGenericArgs(omap.Gen) = %q\n", got)
 		os.Exit(1)
 	}
 	if got := stripGenericArgs("a.(*B[c,d[E[F]]]).G"); got != "a.(*B).G" {
-		fmt.Printf("stripGenericArgs(nested) = %q\\n", got)
+		fmt.Printf("stripGenericArgs(nested) = %q\n", got)
 		os.Exit(1)
 	}
 
 	os.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "/parser.,common/yak/ssa.,!common/yak/ssaapi.")
-	f := loadYakReflectPruneFilter()
+	f := LoadYakReflectPruneFilter()
 	if f == nil {
 		fmt.Println("filter unexpectedly nil")
 		os.Exit(1)
 	}
 	cases := []struct {
-		sym  loader.Sym
+		sym  uint32
 		want bool
 		why  string
 	}{
@@ -234,16 +261,44 @@ func main() {
 		{7, false, "unrelated package must not be pruned"},
 	}
 	for _, c := range cases {
-		if got := f.match(ldr, c.sym); got != c.want {
-			fmt.Printf("match(%q, pkg=%q) = %v, want %v (%s)\\n", ldr.SymName(c.sym), ldr.SymPkg(c.sym), got, c.want, c.why)
+		if got := YakReflectPruneMatch(f, ldr, c.sym); got != c.want {
+			fmt.Printf("match(%q, pkg=%q) = %v, want %v (%s)\n", ldr.SymName(c.sym), ldr.SymPkg(c.sym), got, c.want, c.why)
 			os.Exit(1)
 		}
 	}
 
-	// A package-level allow must win even when the symbol name looks excluded.
-	ldr.Add(8, "github.com/yaklang/yaklang/common/yak/ssa.(*Waiter).Wait", "github.com/yaklang/yaklang/common/yak/ssaapi")
-	if f.match(ldr, 8) {
-		fmt.Println("SymPkg allowlist override was ignored")
+	// The keep allowlist (allowlist mode) must keep exactly the listed receiver
+	// types, including pointer and generic instantiations.
+	os.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "")
+	os.Setenv("YAK_REFLECT_PRUNE_KEEP_RULES", "type:github.com/yaklang/yaklang/common/yak/ssaapi.Program\npkg:github.com/yaklang/yaklang/common/yak/yaklib")
+	kf := LoadYakReflectPruneFilter()
+	if kf == nil {
+		fmt.Println("keep allowlist filter unexpectedly nil")
+		os.Exit(1)
+	}
+	keepCases := []struct {
+		sym  uint32
+		want bool
+		why  string
+	}{
+		{1, true, "type not in allowlist must be pruned"},
+		{2, true, "parser type not in allowlist must be pruned"},
+		{3, false, "allowlisted pointer receiver type must be kept"},
+		{4, true, "ssa type not in allowlist must be pruned"},
+		{5, true, "suricata matcher package not in allowlist must be pruned"},
+		{6, true, "suricata parser package not in allowlist must be pruned"},
+		{7, false, "allowlisted package must be kept"},
+	}
+	for _, c := range keepCases {
+		if got := YakReflectPruneMatch(kf, ldr, c.sym); got != c.want {
+			fmt.Printf("allowlist match(%q, pkg=%q) = %v, want %v (%s)\n", ldr.SymName(c.sym), ldr.SymPkg(c.sym), got, c.want, c.why)
+			os.Exit(1)
+		}
+	}
+	// Tracked matching must count one hit for the kept type rule and report an
+	// unreachable rule for the ones that matched nothing.
+	if kf.finish(0, map[string]int{}) == nil {
+		fmt.Println("finish did not report unreachable rules")
 		os.Exit(1)
 	}
 
@@ -262,26 +317,94 @@ func main() {
 	}
 }
 
-func TestEndToEndReflectPrune(t *testing.T) {
-	tmp := t.TempDir()
-	exeSuffix := ""
-	if runtime.GOOS == "windows" {
-		exeSuffix = ".exe"
+func buildReflectPruneToolchain(t *testing.T) (wrapperBin, patchedLink string) {
+	t.Helper()
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain is required")
 	}
+	tmp := t.TempDir()
+	suffix := exeSuffix()
 
-	// 1. Build this wrapper binary.
-	wrapperBin := filepath.Join(tmp, "reflect-prune-link"+exeSuffix)
+	wrapperBin = filepath.Join(tmp, "reflect-prune-link"+suffix)
 	buildWrapper := exec.Command("go", "build", "-o", wrapperBin, ".")
 	if out, err := buildWrapper.CombinedOutput(); err != nil {
 		t.Fatalf("build wrapper: %v\n%s", err, out)
 	}
 
-	// 2. Prepare patched linker.
-	patchedLink := filepath.Join(tmp, "patched-link"+exeSuffix)
+	patchedLink = filepath.Join(tmp, "patched-link"+suffix)
 	prep := exec.Command(wrapperBin, "prepare", "-o", patchedLink)
 	if out, err := prep.CombinedOutput(); err != nil {
 		t.Fatalf("prepare patched linker: %v\n%s", err, out)
 	}
+	return wrapperBin, patchedLink
+}
+
+// TestLinkFilterCacheIdentity verifies that changing the legacy pattern, the
+// keep-file contents or the canonical keep rules changes the linker's -V=full
+// identity, so Go's build cache can never reuse a binary pruned with a
+// different allowlist.
+func TestLinkFilterCacheIdentity(t *testing.T) {
+	wrapperBin, patchedLink := buildReflectPruneToolchain(t)
+	suffix := exeSuffix()
+
+	version := func(args []string, env ...string) string {
+		t.Helper()
+		cmd := exec.Command(wrapperBin, args...)
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if !strings.Contains(string(out), "buildID=yak-reflect-prune/") {
+			t.Fatalf("unexpected version output: %q", out)
+		}
+		return string(out)
+	}
+
+	keepA := filepath.Join(t.TempDir(), "keep-a.txt")
+	keepB := filepath.Join(t.TempDir(), "keep-b.txt")
+	if err := os.WriteFile(keepA, []byte("pkg:example.com/a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keepB, []byte("pkg:example.com/b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	toolDirOut, err := exec.Command("go", "env", "GOTOOLDIR").Output()
+	if err != nil {
+		t.Fatalf("go env GOTOOLDIR: %v", err)
+	}
+	stockLink := filepath.Join(strings.TrimSpace(string(toolDirOut)), "link"+suffix)
+	if _, err := os.Stat(stockLink); err != nil {
+		t.Skipf("stock go linker not found: %v", err)
+	}
+
+	probe := func(extra ...string) string {
+		args := []string{"exec", "--link", patchedLink}
+		args = append(args, extra...)
+		args = append(args, "--", stockLink, "-V=full")
+		return version(args)
+	}
+
+	base := probe("--profile", "allowlist")
+	if base != probe("--profile", "allowlist") {
+		t.Fatal("identical allowlist settings returned different versions")
+	}
+	if base == probe("--profile", "allowlist", "--keep-file", keepA) {
+		t.Fatal("--keep-file did not change the link cache identity")
+	}
+	if probe("--profile", "allowlist", "--keep-file", keepA) == probe("--profile", "allowlist", "--keep-file", keepB) {
+		t.Fatal("different keep-file contents produced the same link cache identity")
+	}
+	if base == probe("--profile", "tier2") {
+		t.Fatal("legacy profiles must keep a distinct link cache identity")
+	}
+}
+
+func TestEndToEndReflectPrune(t *testing.T) {
+	wrapperBin, patchedLink := buildReflectPruneToolchain(t)
+	tmp := t.TempDir()
+	exeSuffix := exeSuffix()
 
 	// Windows installs the prepared executable as link.exe without -toolexec.
 	t.Run("direct linker cache identity", func(t *testing.T) {
@@ -316,14 +439,10 @@ func TestEndToEndReflectPrune(t *testing.T) {
 	//      linker symbol name carries the excluded package inside "[...]". It must
 	//      NOT be pruned (generic type arguments never trigger exclude matches).
 	modDir := filepath.Join(tmp, "samplemod")
-	if err := os.MkdirAll(filepath.Join(modDir, "prunedpkg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(modDir, "keptpkg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(modDir, "genericpkg"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{"prunedpkg", "keptpkg", "genericpkg"} {
+		if err := os.MkdirAll(filepath.Join(modDir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	write := func(rel, content string) {
 		t.Helper()
@@ -492,5 +611,218 @@ func main() {
 	nmOut, err = exec.Command("go", "tool", "nm", sampleBin).CombinedOutput()
 	if err != nil || !strings.Contains(string(nmOut), "UnusedExported") {
 		t.Fatalf("the rebuilt binary still uses the previous pruning filter: %v", err)
+	}
+}
+
+// TestEndToEndReflectPruneAllowlist is the end-to-end proof for the
+// default-prune-all + fixed keep allowlist architecture:
+//
+//   - a keep-listed type's method survives reflect.MethodByName AND Method(i);
+//   - a non-listed type in the SAME package has its reflect-only method pruned
+//     (MethodByName panics, exactly the degradation common/utils.SafeReflect*
+//     recovers from);
+//   - the JSON report lists kept_by_rule hits and no unreachable rules;
+//   - an unreachable keep entry fails the link under --strict-keep.
+func TestEndToEndReflectPruneAllowlist(t *testing.T) {
+	wrapperBin, patchedLink := buildReflectPruneToolchain(t)
+	tmp := t.TempDir()
+	suffix := exeSuffix()
+
+	modDir := filepath.Join(tmp, "allowmod")
+	if err := os.MkdirAll(filepath.Join(modDir, "allowpkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(modDir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/allowmod\n\ngo 1.22\n")
+	write("allowpkg/p.go", `package allowpkg
+
+type KeepType struct{ V int }
+
+//go:noinline
+func (k *KeepType) KeepMethod() int { return k.V + 1 }
+
+type OtherType struct{ V int }
+
+// OtherMethod shares KeepMethod's signature: its func-type descriptor survives
+// (another kept method references it) but the method BODY is pruned. The linker
+// then redirects it to runtime.unreachableMethod, which is the fatal (not
+// recoverable) failure mode SafeReflectMethod must detect.
+//go:noinline
+func (o *OtherType) OtherMethod() int { return o.V + 2 }
+
+type UniqueType struct{ V int }
+
+// UniqueMethod has a unique signature, so pruning removes its method type
+// descriptor too and reflect.Type.Method(i) panics with a nil *abi.FuncType.
+//go:noinline
+func (u *UniqueType) UniqueMethod(x *UniqueType) *UniqueType { return x }
+`)
+	write("main.go", `package main
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"runtime"
+
+	"example.com/allowmod/allowpkg"
+)
+
+// methodName resolves method names at runtime: a constant string argument to
+// MethodByName makes the compiler emit R_USENAMEDMETHOD, which would keep the
+// method alive regardless of the keep allowlist.
+func methodName(fallback string) string {
+	if v := os.Getenv("YAK_SAMPLE_METHOD"); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func panics(fn func()) (panicked bool) {
+	defer func() {
+		if recover() != nil {
+			panicked = true
+		}
+	}()
+	fn()
+	return false
+}
+
+func rawMethod(typ reflect.Type, i int) (m reflect.Method, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			panicked = true
+		}
+	}()
+	return typ.Method(i), false
+}
+
+func main() {
+	k := &allowpkg.KeepType{V: 1}
+	km := reflect.ValueOf(k).MethodByName(methodName("KeepMethod"))
+	if !km.IsValid() || km.Call(nil)[0].Int() != 2 {
+		fmt.Println("keep method unavailable")
+		return
+	}
+	kt := reflect.TypeOf(k)
+	foundByIndex := false
+	for i := 0; i < kt.NumMethod(); i++ {
+		if kt.Method(i).Name == "KeepMethod" {
+			foundByIndex = true
+		}
+	}
+	if !foundByIndex {
+		fmt.Println("keep method unavailable via Method(i)")
+		return
+	}
+
+	// Sentinel case: metadata survives, body is runtime.unreachableMethod.
+	ot := reflect.TypeOf(&allowpkg.OtherType{V: 1})
+	om, panicked := rawMethod(ot, 0)
+	if panicked || !om.Func.IsValid() {
+		fmt.Println("expected OtherMethod metadata to survive (sentinel case)")
+		return
+	}
+	fn := runtime.FuncForPC(om.Func.Pointer())
+	if fn == nil || fn.Name() != "runtime.unreachableMethod" {
+		fmt.Println("expected OtherMethod body to be replaced by runtime.unreachableMethod")
+		return
+	}
+	// Note: calling OtherMethod here would throw the unrecoverable
+	// "unreachable method called" error, which is exactly why
+	// common/utils.SafeReflectMethod detects the sentinel before returning.
+
+	// Nil-mtype case: Method(i) panics.
+	ut := reflect.TypeOf(&allowpkg.UniqueType{V: 1})
+	if !panics(func() { ut.Method(0) }) {
+		fmt.Println("expected UniqueMethod metadata to be pruned (Method(i) panic)")
+		return
+	}
+	fmt.Println("OK")
+}
+`)
+
+	keepFile := filepath.Join(tmp, "keep.txt")
+	if err := os.WriteFile(keepFile, []byte("# keep exactly one receiver type\n"+
+		"type:example.com/allowmod/allowpkg.KeepType\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reportPath := filepath.Join(tmp, "allowlist-report.json")
+	toolexec := wrapperBin + " exec --link " + patchedLink + " --profile allowlist --strict-keep --verbose --"
+	sampleBin := filepath.Join(tmp, "allow-sample"+suffix)
+	buildSample := exec.Command("go", "build", "-toolexec="+toolexec, "-o", sampleBin, ".")
+	buildSample.Dir = modDir
+	buildSample.Env = append(os.Environ(),
+		"YAK_REFLECT_PRUNE_KEEP_FILE="+keepFile,
+		"YAK_REFLECT_PRUNE_REPORT="+reportPath,
+	)
+	out, err := buildSample.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build allowlist sample: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "kept") {
+		t.Fatalf("expected per-rule keep summary, got:\n%s", out)
+	}
+
+	reportBytes, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatalf("read allowlist report: %v", err)
+	}
+	var report struct {
+		Mode                 string         `json:"mode"`
+		TotalPruned          int            `json:"total_pruned"`
+		KeptByRule           map[string]int `json:"kept_by_rule"`
+		UnreachableKeepRules []string       `json:"unreachable_keep_rules"`
+	}
+	if err := json.Unmarshal(reportBytes, &report); err != nil {
+		t.Fatalf("parse allowlist report %q: %v", reportBytes, err)
+	}
+	if report.Mode != "allowlist" {
+		t.Fatalf("report mode = %q, want allowlist (%s)", report.Mode, reportBytes)
+	}
+	if report.KeptByRule["type:example.com/allowmod/allowpkg.KeepType"] < 1 {
+		t.Fatalf("expected the keep rule to protect a reachable method, got %s", reportBytes)
+	}
+	if len(report.UnreachableKeepRules) != 0 {
+		t.Fatalf("expected no unreachable keep rules, got %s", reportBytes)
+	}
+	if report.TotalPruned < 1 {
+		t.Fatalf("expected at least OtherMethod to be pruned, got %s", reportBytes)
+	}
+
+	runOut, err := exec.Command(sampleBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run allowlist sample: %v\n%s", err, runOut)
+	}
+	if strings.TrimSpace(string(runOut)) != "OK" {
+		t.Fatalf("unexpected allowlist sample output: %q", runOut)
+	}
+
+	// An allowlist entry that matches nothing must fail the link loudly.
+	deadKeepFile := filepath.Join(tmp, "dead-keep.txt")
+	if err := os.WriteFile(deadKeepFile, []byte("type:example.com/allowmod/allowpkg.KeepType\n"+
+		"pkg:example.com/allowmod/neverimported\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	strictBin := filepath.Join(tmp, "strict-sample"+suffix)
+	strictBuild := exec.Command("go", "build", "-toolexec="+toolexec, "-o", strictBin, ".")
+	strictBuild.Dir = modDir
+	strictBuild.Env = append(os.Environ(),
+		"YAK_REFLECT_PRUNE_KEEP_FILE="+deadKeepFile,
+		"YAK_REFLECT_PRUNE_REPORT="+filepath.Join(tmp, "strict-report.json"),
+	)
+	out, err = strictBuild.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected --strict-keep to reject an unreachable keep rule; build succeeded:\n%s", out)
+	}
+	if !strings.Contains(string(out), "unreachable keep rule") ||
+		!strings.Contains(string(out), "pkg:example.com/allowmod/neverimported") {
+		t.Fatalf("expected a loud unreachable keep rule failure, got:\n%s", out)
 	}
 }
