@@ -64,13 +64,64 @@ func loadYakReflectPruneFilter() *yakReflectPruneFilter {
 	return f
 }
 
+// stripGenericArgs removes bracketed type-argument lists from a linker symbol
+// name, handling nested brackets.
+//
+// Generic instantiations carry their concrete type arguments inside "[...]",
+// e.g.
+//
+//	github.com/yaklang/yaklang/common/utils/omap.(*OrderedMap[string,*github.com/yaklang/yaklang/common/yak/ssa.Function]).Get
+//
+// Matching the raw name would treat that omap method as a common/yak/ssa
+// symbol (or as an ANTLR parser symbol) and prune it, which then panics when
+// the script engine reflects over *omap.OrderedMap. Matching only the receiver
+// type before "[...]" keeps the owning package boundary intact.
+func stripGenericArgs(name string) string {
+	if !strings.ContainsRune(name, '[') {
+		return name
+	}
+	var b strings.Builder
+	b.Grow(len(name))
+	depth := 0
+	for _, r := range name {
+		switch r {
+		case '[':
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+// normalizeSymPkg returns the owning package with a trailing dot so package
+// level patterns (e.g. "common/yak/ssaapi.") match the package itself, not only
+// symbol names that happen to contain it.
+func normalizeSymPkg(pkg string) string {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" || strings.HasSuffix(pkg, ".") {
+		return pkg
+	}
+	return pkg + "."
+}
+
 func (f *yakReflectPruneFilter) match(ldr *loader.Loader, src loader.Sym) bool {
 	if f == nil {
 		return false
 	}
-	name := ldr.SymName(src)
+	name := stripGenericArgs(ldr.SymName(src))
+	pkg := normalizeSymPkg(ldr.SymPkg(src))
+
+	// Allowlist overrides always win: an allowlisted package must never be
+	// pruned, regardless of what its symbol names reference.
 	for _, a := range f.allows {
-		if strings.Contains(name, a) {
+		if strings.Contains(name, a) || (pkg != "" && strings.Contains(pkg, a)) {
 			return false
 		}
 	}
@@ -78,7 +129,7 @@ func (f *yakReflectPruneFilter) match(ldr *loader.Loader, src loader.Sym) bool {
 		return true
 	}
 	for _, p := range f.excludes {
-		if strings.Contains(name, p) {
+		if strings.Contains(name, p) || (pkg != "" && strings.Contains(pkg, p)) {
 			return true
 		}
 	}

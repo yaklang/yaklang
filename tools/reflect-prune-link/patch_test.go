@@ -79,6 +79,189 @@ func TestDefaultProfilesProtectScriptReflectedPackages(t *testing.T) {
 	}
 }
 
+// TestTier2ProtectsScriptReachableReflectionPackages anchors the explicit
+// allowlist guards that keep the runtime types reflected by yak2ssa, yakvm and
+// the documentation helper reflectable. The corresponding excludes caused real
+// CI anchor panics (ssa/ssaapi/suricata/omap/antlr/go-rod).
+func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
+	patterns := DefaultProfiles["tier2"]
+	if len(patterns) == 0 {
+		t.Fatalf("tier2 profile is empty")
+	}
+
+	guarded := []string{
+		"!common/yak/ssa.",
+		"!common/yak/ssaapi.",
+		"!common/suricata/config.",
+		"!common/suricata/engine.",
+		"!common/suricata/match.",
+		"!common/suricata/pcre.",
+		"!common/utils/omap.",
+		"!github.com/yaklang/antlr/v4.",
+	}
+	for _, want := range guarded {
+		found := false
+		for _, pat := range patterns {
+			if pat == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("tier2 must explicitly protect %q (pruning it panics the reflection anchors), got %v", want, patterns)
+		}
+	}
+
+	// Broad excludes that previously pruned script-reachable runtime types must
+	// not come back (only the generated suricata rule parser may be pruned).
+	banned := []string{
+		"common/yak/ssa.",
+		"common/suricata",
+		"common/utils/omap",
+		"common/utils/dbcache",
+		"common/bin-parser",
+		"github.com/go-rod/rod",
+		"github.com/yaklang/antlr/v4.",
+	}
+	for _, pat := range patterns {
+		if strings.HasPrefix(pat, "!") {
+			continue
+		}
+		for _, bad := range banned {
+			if pat == bad {
+				t.Errorf("tier2 must not exclude script-reachable package pattern %q", pat)
+			}
+		}
+		if strings.HasPrefix(pat, "common/suricata") && pat != "common/suricata/parser." {
+			t.Errorf("tier2 must only prune the generated suricata rule parser, got %q", pat)
+		}
+	}
+}
+
+// TestInjectedMatcherStripsGenericArgs compiles the *injected* linker helper
+// (deadcodeHelperBlock) against stub loader types and verifies the matching
+// semantics that the deadcode patch relies on:
+//
+//   - generic type arguments inside "[...]" never trigger exclude matches, and
+//   - an allowlisted package (by symbol name or SymPkg) is never pruned.
+func TestInjectedMatcherStripsGenericArgs(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain is required to exercise the injected matcher")
+	}
+	tmp := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(tmp, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("go.mod", "module example.com/matcher\n\ngo 1.22\n")
+	write("loader/loader.go", `package loader
+
+type Sym int
+
+type Loader struct {
+	names map[Sym]string
+	pkgs  map[Sym]string
+}
+
+func New() *Loader { return &Loader{names: map[Sym]string{}, pkgs: map[Sym]string{}} }
+
+func (l *Loader) Add(i Sym, name, pkg string) {
+	l.names[i] = name
+	l.pkgs[i] = pkg
+}
+
+func (l *Loader) SymName(i Sym) string { return l.names[i] }
+func (l *Loader) SymPkg(i Sym) string  { return l.pkgs[i] }
+`)
+
+	// The helper block is the exact source appended to cmd/link's deadcode.go.
+	write("main.go", `package main
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"example.com/matcher/loader"
+)
+
+`+deadcodeHelperBlock+`
+
+func main() {
+	ldr := loader.New()
+	ldr.Add(1, "github.com/yaklang/yaklang/common/utils/omap.(*OrderedMap[string,*github.com/yaklang/yaklang/common/yak/ssa.Function]).Get", "github.com/yaklang/yaklang/common/utils/omap")
+	ldr.Add(2, "github.com/yaklang/yaklang/common/yak/php/parser.(*Foo[string,*github.com/yaklang/yaklang/common/yak/ssa.Function]).Visit", "github.com/yaklang/yaklang/common/yak/php/parser")
+	ldr.Add(3, "github.com/yaklang/yaklang/common/yak/ssaapi.(*Program).Program", "github.com/yaklang/yaklang/common/yak/ssaapi")
+	ldr.Add(4, "github.com/yaklang/yaklang/common/yak/ssa.(*Function).GetBlocks", "github.com/yaklang/yaklang/common/yak/ssa")
+	ldr.Add(5, "github.com/yaklang/yaklang/common/suricata/match.(*Matcher).Match", "github.com/yaklang/yaklang/common/suricata/match")
+	ldr.Add(6, "github.com/yaklang/yaklang/common/suricata/parser.(*RuleParser).Parse", "github.com/yaklang/yaklang/common/yak/suricata/parser")
+	ldr.Add(7, "github.com/yaklang/yaklang/common/yak/yaklib.Kept", "github.com/yaklang/yaklang/common/yak/yaklib")
+
+	if got := stripGenericArgs(ldr.SymName(1)); got != "github.com/yaklang/yaklang/common/utils/omap.(*OrderedMap).Get" {
+		fmt.Printf("stripGenericArgs(omap.Gen) = %q\\n", got)
+		os.Exit(1)
+	}
+	if got := stripGenericArgs("a.(*B[c,d[E[F]]]).G"); got != "a.(*B).G" {
+		fmt.Printf("stripGenericArgs(nested) = %q\\n", got)
+		os.Exit(1)
+	}
+
+	os.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "/parser.,common/yak/ssa.,!common/yak/ssaapi.")
+	f := loadYakReflectPruneFilter()
+	if f == nil {
+		fmt.Println("filter unexpectedly nil")
+		os.Exit(1)
+	}
+	cases := []struct {
+		sym  loader.Sym
+		want bool
+		why  string
+	}{
+		{1, false, "generic args referencing excluded packages must not match"},
+		{2, true, "owning parser package must be pruned"},
+		{3, false, "allowlisted package must never be pruned"},
+		{4, true, "excluded ssa package must be pruned"},
+		{5, false, "suricata runtime is not excluded"},
+		{6, true, "parser package must be pruned via SymPkg"},
+		{7, false, "unrelated package must not be pruned"},
+	}
+	for _, c := range cases {
+		if got := f.match(ldr, c.sym); got != c.want {
+			fmt.Printf("match(%q, pkg=%q) = %v, want %v (%s)\\n", ldr.SymName(c.sym), ldr.SymPkg(c.sym), got, c.want, c.why)
+			os.Exit(1)
+		}
+	}
+
+	// A package-level allow must win even when the symbol name looks excluded.
+	ldr.Add(8, "github.com/yaklang/yaklang/common/yak/ssa.(*Waiter).Wait", "github.com/yaklang/yaklang/common/yak/ssaapi")
+	if f.match(ldr, 8) {
+		fmt.Println("SymPkg allowlist override was ignored")
+		os.Exit(1)
+	}
+
+	fmt.Println("MATCHER_OK")
+}
+`)
+
+	cmd := exec.Command("go", "run", ".")
+	cmd.Dir = tmp
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run injected matcher: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "MATCHER_OK") {
+		t.Fatalf("injected matcher output: %s", out)
+	}
+}
+
 func TestEndToEndReflectPrune(t *testing.T) {
 	tmp := t.TempDir()
 	exeSuffix := ""
@@ -129,11 +312,17 @@ func TestEndToEndReflectPrune(t *testing.T) {
 	// 3. Create a tiny standalone module with:
 	//    - prunedpkg.PrunedType: UnusedExported() (must be pruned) + IfaceMethod() (must survive)
 	//    - keptpkg.KeptType: ReflectExported() (must survive and be callable via reflect)
+	//    - genericpkg.Box[T].Get(): instantiated with *prunedpkg.PrunedType, so the
+	//      linker symbol name carries the excluded package inside "[...]". It must
+	//      NOT be pruned (generic type arguments never trigger exclude matches).
 	modDir := filepath.Join(tmp, "samplemod")
 	if err := os.MkdirAll(filepath.Join(modDir, "prunedpkg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(modDir, "keptpkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(modDir, "genericpkg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write := func(rel, content string) {
@@ -160,6 +349,15 @@ type KeptType struct{ V int }
 //go:noinline
 func (k *KeptType) ReflectExported() int { return k.V + 99 }
 `)
+	write("genericpkg/g.go", `package genericpkg
+
+// Box is a generic container: its instantiated method symbols carry the
+// concrete type argument inside "[...]".
+type Box[T any] struct{ V T }
+
+//go:noinline
+func (b *Box[T]) Get() T { return b.V }
+`)
 	write("main.go", `package main
 
 import (
@@ -167,6 +365,7 @@ import (
 	"os"
 	"reflect"
 
+	"example.com/samplemod/genericpkg"
 	"example.com/samplemod/keptpkg"
 	"example.com/samplemod/prunedpkg"
 )
@@ -195,6 +394,20 @@ func main() {
 	res := m.Call(nil)
 	if res[0].Int() != 100 {
 		os.Exit(13)
+	}
+	// The instantiated generic method must survive pruning: the excluded
+	// package only appears inside the generic type argument "[...]".
+	gen := &genericpkg.Box[*prunedpkg.PrunedType]{V: &prunedpkg.PrunedType{V: 5}}
+	genName := "Get"
+	if len(os.Args) > 98 {
+		genName = os.Args[98]
+	}
+	gm := reflect.ValueOf(gen).MethodByName(genName)
+	if !gm.IsValid() {
+		os.Exit(14)
+	}
+	if got := gm.Call(nil); got[0].Elem().FieldByName("V").Int() != 5 {
+		os.Exit(15)
 	}
 	fmt.Println("OK")
 }
@@ -248,7 +461,7 @@ func main() {
 		t.Fatalf("unexpected sample output: %q", string(runOut))
 	}
 
-	// 5. Inspect symbols with `go tool nm`: UnusedExported must be gone, IfaceMethod & ReflectExported present.
+	// Inspect symbols with `go tool nm`: UnusedExported must be gone, IfaceMethod & ReflectExported present.
 	nmOut, err := exec.Command("go", "tool", "nm", sampleBin).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go tool nm: %v\n%s", err, nmOut)
@@ -262,6 +475,11 @@ func main() {
 	}
 	if !strings.Contains(syms, "ReflectExported") {
 		t.Fatalf("expected ReflectExported to survive (keptpkg)")
+	}
+	// The generic instantiation symbol must still carry the excluded package name
+	// inside its type argument (otherwise this test would not exercise the bug).
+	if !strings.Contains(syms, "genericpkg.(*Box[*example.com/samplemod/prunedpkg.PrunedType]).Get") {
+		t.Fatalf("expected the instantiated generic method symbol to survive; nm output:\n%s", syms)
 	}
 
 	// Reuse the output path, wrapper, and Go cache with a different filter.

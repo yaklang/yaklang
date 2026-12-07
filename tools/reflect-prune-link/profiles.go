@@ -14,53 +14,58 @@ import (
 //     reflectSeen-forced retention. Direct calls and interface-satisfying
 //     methods are NEVER pruned.
 //   - An entry prefixed with "!" is an explicit allowlist override that always
-//     keeps matching receiver types reflectable.
+//     keeps matching receiver types reflectable. Allowlist entries match both
+//     the owning package (ldr.SymPkg) and the symbol name with generic type
+//     arguments stripped, so an allowlisted package can never be pruned.
 //
 // Safety invariants:
 //   - NEVER include Yak script runtime / stdlib packages (yaklib, ssaapi,
 //     schema, ypb, goja.Runtime, net/http, etc.) in default profiles.
+//   - Only generated ANTLR/AST parser packages are pruned. Every runtime type
+//     the script engine (yak2ssa extern type inspection, yakvm native
+//     method/field access, documentation helper) reflects over is protected.
 var DefaultProfiles = map[string][]string{
-	// tier1: Pure generated ANTLR / AST parser packages. Zero Yak script
-	// reflection surface.
+	// tier1: generated ANTLR / AST parser packages. Their exported methods are
+	// only used by the generated grammars themselves.
 	"tier1": {
 		"/parser.",
 		"common/syntaxflow/sf.",
 		"common/yak/typescript/frontend/ast.",
-		"github.com/yaklang/antlr/v4.",
 	},
 
-	// tier2: tier1 + heavy internal engine/protocol/data-structure packages
-	// whose exported methods are called directly or via interfaces, not via
-	// Yak script reflect.MethodByName or yak2ssa extern type inspection.
+	// tier2: tier1 + the generated suricata rule ANTLR parser.
 	//
-	// Explicitly EXCLUDED from pruning (kept reflectable because yaklib,
-	// builtin AI tools, or core plugins inspect/reflect them):
-	//   - common/yak/ssaapi. (*ssaapi.Program, *ssaapi.SyntaxFlowResult)
-	//   - github.com/yaklang/goja (js.New() -> *goja.Runtime)
-	//   - common/pcapx, github.com/gopacket/gopacket (pcap yaklib / AI tools)
-	//   - common/lowtun/netstack/gvisor (lowtun / Tun core plugin)
-	//   - github.com/yaklang/javajive (yso / Shiro core plugin)
-	//   - common/utils/omap, common/utils/chanx
+	// Every other heavy internal package (SSA IR, suricata runtime, omap,
+	// dbcache, bin-parser, go-rod, antlr runtime, ...) is script-reachable:
+	// the anchors in common/yak/reflect_prune_anchor_test.go panic on
+	// reflect.Type.Method(i) when they are pruned, so they are explicitly
+	// allowlisted below (both as documentation and as a guardrail against a
+	// future broad pattern re-introducing the regression).
 	"tier2": {
 		// tier1
 		"/parser.",
 		"common/syntaxflow/sf.",
 		"common/yak/typescript/frontend/ast.",
-		"github.com/yaklang/antlr/v4.",
-		// internal SSA IR (distinct from ssaapi)
-		"common/yak/ssa.",
-		// internal binary / IDS / cache / browser-automation internals
-		"common/bin-parser",
-		"common/suricata",
-		"common/utils/dbcache",
-		"github.com/go-rod/rod",
+		// generated suricata rule grammar (the suricata runtime packages are
+		// script-reachable via the `suricata` yaklib and are guarded below)
+		"common/suricata/parser.",
 		// explicit safety guards (script-reflected types)
+		"!common/yak/ssa.",
 		"!common/yak/ssaapi.",
 		"!github.com/yaklang/goja",
 		"!common/pcapx",
 		"!github.com/gopacket/gopacket",
 		"!common/lowtun/netstack/gvisor",
 		"!github.com/yaklang/javajive",
+		"!common/suricata/config.",
+		"!common/suricata/engine.",
+		"!common/suricata/match.",
+		"!common/suricata/pcre.",
+		"!common/utils/omap.",
+		"!common/utils/dbcache",
+		"!common/bin-parser",
+		"!github.com/go-rod/rod",
+		"!github.com/yaklang/antlr/v4.",
 	},
 }
 
