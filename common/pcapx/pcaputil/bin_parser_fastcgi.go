@@ -114,11 +114,15 @@ func fcgiReadVarLen(b []byte) (int, int, bool) {
 }
 
 func decodeFastCGIParams(content []byte, maxElements int) (map[string]string, error) {
+	budget := maxElements
+	if budget <= 0 {
+		budget = 4096
+	}
 	params := make(map[string]string)
 	pos := 0
 	count := 0
 	for pos < len(content) {
-		if maxElements > 0 && count >= maxElements {
+		if count >= budget {
 			return nil, protocolError(ErrResourceExceeded, "FastCGI parameter count exceeds budget")
 		}
 		nameLen, n1, ok := fcgiReadVarLen(content[pos:])
@@ -247,6 +251,9 @@ func (f *binFlow) frameFastCGI(wire []byte) (int, *binSpec, error) {
 }
 
 func (s *binFastCGI) consume(dir int, wire []byte, maxElements int) (map[string]any, string, error) {
+	if s == nil {
+		return nil, "", sessionContext("FastCGI session state was not initialized")
+	}
 	if len(wire) < fcgiHeaderLen {
 		return nil, "", protocolError(ErrMalformedMessage, "FastCGI record truncated")
 	}
@@ -277,6 +284,9 @@ func (s *binFastCGI) consume(dir int, wire []byte, maxElements int) (map[string]
 	limit := s.maxPending
 	if limit <= 0 {
 		limit = maxElements
+	}
+	if limit <= 0 {
+		limit = 1024
 	}
 	summary := fmt.Sprintf("%s · req=%d len=%d", typeName, reqID, contentLen)
 

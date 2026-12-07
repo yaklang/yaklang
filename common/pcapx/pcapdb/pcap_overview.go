@@ -1,11 +1,9 @@
 package pcapdb
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
-
-	"github.com/yaklang/gorm"
+	"sort"
 )
 
 const (
@@ -66,34 +64,22 @@ func parseOverviewQuery(options []QueryOption) (*queryConfig, error) {
 	return c, nil
 }
 
-func overviewCounts(ctx context.Context, tx *gorm.DB, column string, limit int) ([]overviewCountRow, bool, error) {
-	rows, err := indexWithContext(ctx, tx).Table("protocol_messages").
-		Select(column + " AS name,COUNT(*) AS count").
-		Where("deleted_at IS NULL").
-		Group(column).
-		Order("count DESC," + column + " ASC").
-		Limit(limit + 1).
-		Rows()
-	if err != nil {
-		return nil, false, err
+func rankOverviewCounts(counts map[string]int64, limit int) ([]overviewCountRow, bool) {
+	items := make([]overviewCountRow, 0, len(counts))
+	for name, count := range counts {
+		items = append(items, overviewCountRow{Name: name, Count: count})
 	}
-	defer rows.Close()
-	items := make([]overviewCountRow, 0, limit+1)
-	for rows.Next() {
-		var item overviewCountRow
-		if err = rows.Scan(&item.Name, &item.Count); err != nil {
-			return nil, false, err
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Count != items[j].Count {
+			return items[i].Count > items[j].Count
 		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, false, err
-	}
+		return items[i].Name < items[j].Name
+	})
 	truncated := len(items) > limit
 	if truncated {
 		items = items[:limit]
 	}
-	return items, truncated, nil
+	return items, truncated
 }
 
 func overviewLabel(value, unknown string) string {
@@ -130,10 +116,14 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 		Transports: make([]TransportOverviewCount, 0),
 		LinkTypes:  make([]int, 0),
 	}
+	scoped := indexWithContext(ctx, tx)
+	// Use two O(log N) edge seeks on packets_time(timestamp_ns, id) instead of
+	// a combined MIN/MAX full table scan across raw packet BLOBs.
 	var first, last sql.NullInt64
-	if err = indexWithContext(ctx, tx).Model(&Packet{}).
-		Select("MIN(timestamp_ns),MAX(timestamp_ns)").
-		Row().Scan(&first, &last); err != nil {
+	if err = scoped.Raw(
+		`SELECT (SELECT timestamp_ns FROM packets WHERE deleted_at IS NULL AND timestamp_ns IS NOT NULL ORDER BY timestamp_ns ASC LIMIT 1),`+
+			`(SELECT timestamp_ns FROM packets WHERE deleted_at IS NULL AND timestamp_ns IS NOT NULL ORDER BY timestamp_ns DESC LIMIT 1)`,
+	).Row().Scan(&first, &last); err != nil {
 		return nil, err
 	}
 	if first.Valid {
@@ -142,7 +132,7 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 	if last.Valid {
 		result.LastTimestampNS = &last.Int64
 	}
-	linkRows, err := indexWithContext(ctx, tx).Table("capture_interfaces").
+	linkRows, err := scoped.Table("capture_interfaces").
 		Select("DISTINCT link_type").
 		Where("deleted_at IS NULL").
 		Order("link_type").
@@ -165,11 +155,11 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 	if err = linkRows.Close(); err != nil {
 		return nil, err
 	}
-	if err = indexWithContext(ctx, tx).Model(&PCAPCaptureInterface{}).
+	if err = scoped.Model(&PCAPCaptureInterface{}).
 		Count(&result.InterfaceCount).Error; err != nil {
 		return nil, err
 	}
-	if err = indexWithContext(ctx, tx).Table("capture_interfaces").
+	if err = scoped.Table("capture_interfaces").
 		Select("COUNT(DISTINCT section)").
 		Where("deleted_at IS NULL").
 		Row().Scan(&result.SectionCount); err != nil {
@@ -178,10 +168,32 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 	if !meta.ProtocolsIndexed {
 		return result, nil
 	}
-	protocols, protocolsTruncated, err := overviewCounts(ctx, tx, "protocol", maxOverviewProtocols)
+	// Aggregate protocol, status, and transport distributions in a single pass
+	// over protocol_messages rather than three separate full table scans.
+	rows, err := scoped.Raw(
+		`SELECT protocol, status, transport, COUNT(*) FROM protocol_messages WHERE deleted_at IS NULL GROUP BY protocol, status, transport`,
+	).Rows()
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
+	protoMap := make(map[string]int64, 32)
+	statusMap := make(map[string]int64, 8)
+	transportMap := make(map[string]int64, 8)
+	for rows.Next() {
+		var proto, status, transport string
+		var cnt int64
+		if err = rows.Scan(&proto, &status, &transport, &cnt); err != nil {
+			return nil, err
+		}
+		protoMap[proto] += cnt
+		statusMap[status] += cnt
+		transportMap[transport] += cnt
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	protocols, protocolsTruncated := rankOverviewCounts(protoMap, maxOverviewProtocols)
 	for _, item := range protocols {
 		result.Protocols = append(result.Protocols, ProtocolOverviewCount{
 			Protocol: overviewLabel(item.Name, "(unparsed)"),
@@ -189,10 +201,9 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 		})
 	}
 	result.ProtocolsTruncated = protocolsTruncated
-	statuses, statusesTruncated, err := overviewCounts(ctx, tx, "status", maxOverviewStatuses)
-	if err != nil {
-		return nil, err
-	}
+	result.ProtocolKindCount = int64(len(protoMap))
+
+	statuses, statusesTruncated := rankOverviewCounts(statusMap, maxOverviewStatuses)
 	for _, item := range statuses {
 		result.Statuses = append(result.Statuses, ProtocolStatusOverviewCount{
 			Status: overviewLabel(item.Name, "(unknown)"),
@@ -200,10 +211,8 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 		})
 	}
 	result.StatusesTruncated = statusesTruncated
-	transports, transportsTruncated, err := overviewCounts(ctx, tx, "transport", maxOverviewTransports)
-	if err != nil {
-		return nil, err
-	}
+
+	transports, transportsTruncated := rankOverviewCounts(transportMap, maxOverviewTransports)
 	for _, item := range transports {
 		result.Transports = append(result.Transports, TransportOverviewCount{
 			Transport: overviewLabel(item.Name, "(unknown)"),
@@ -211,13 +220,5 @@ func (d *Database) CaptureOverview(options ...QueryOption) (*CaptureOverview, er
 		})
 	}
 	result.TransportsTruncated = transportsTruncated
-	if !protocolsTruncated {
-		result.ProtocolKindCount = int64(len(protocols))
-	} else if err = indexWithContext(ctx, tx).Table("protocol_messages").
-		Where("deleted_at IS NULL").
-		Select("COUNT(DISTINCT protocol)").
-		Row().Scan(&result.ProtocolKindCount); err != nil {
-		return nil, err
-	}
 	return result, nil
 }

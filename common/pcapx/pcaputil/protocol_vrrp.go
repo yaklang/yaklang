@@ -46,7 +46,7 @@ func vrrpChecksumValid(w []byte, version uint8, srcIP, dstIP net.IP, ipv6 bool) 
 		return onesComplementChecksum(pseudo[:], w) == 0
 	}
 	src4, dst4 := srcIP.To4(), dstIP.To4()
-	if len(src4) != 4 || len(dst4) != 4 {
+	if len(src4) != 4 || len(dst4) != 4 || len(w) > 0xffff {
 		return false
 	}
 	var pseudo [12]byte

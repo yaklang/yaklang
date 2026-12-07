@@ -199,3 +199,10 @@ func checkpointIndex(ctx context.Context, db *gorm.DB) error {
 	var busy, frames, copied int
 	return indexWithContext(ctx, db).Raw("PRAGMA wal_checkpoint(PASSIVE)").Row().Scan(&busy, &frames, &copied)
 }
+
+// checkpointTruncateIndex reclaims the WAL file to zero bytes immediately after
+// an exclusive offline build finishes publishing, avoiding ~2x disk overhead.
+func checkpointTruncateIndex(ctx context.Context, db *gorm.DB) error {
+	var busy, frames, copied int
+	return indexWithContext(ctx, db).Raw("PRAGMA wal_checkpoint(TRUNCATE)").Row().Scan(&busy, &frames, &copied)
+}

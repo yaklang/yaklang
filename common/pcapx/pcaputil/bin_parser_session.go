@@ -1281,6 +1281,10 @@ func (f *binFlow) consumeSession(dir int, e *ProtocolEvent, result map[string]an
 			e.Admission = "wire-and-port-hint"
 		}
 	case "fastcgi":
+		if f.fastcgi == nil {
+			err = sessionContext("FastCGI session state was not initialized")
+			break
+		}
 		var summary string
 		e.Session, summary, err = f.fastcgi.consume(dir, e.Raw, f.a.budget.MaxCollectionElements)
 		if err == nil {
@@ -1292,6 +1296,10 @@ func (f *binFlow) consumeSession(dir int, e *ProtocolEvent, result map[string]an
 			e.Summary = summary
 		}
 	case "socks4":
+		if f.socks4 == nil {
+			err = sessionContext("SOCKS4 session state was not initialized")
+			break
+		}
 		var summary string
 		e.Session, summary, err = f.socks4.consume(dir, e.Raw)
 		if err == nil {

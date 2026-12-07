@@ -37,13 +37,18 @@ func decodeSFlowV5Wire(w []byte, maxElements int) (map[string]any, string, error
 	subAgentID := binary.BigEndian.Uint32(w[off : off+4])
 	seqNum := binary.BigEndian.Uint32(w[off+4 : off+8])
 	uptime := binary.BigEndian.Uint32(w[off+8 : off+12])
+	budget := maxElements
+	if budget <= 0 {
+		budget = 4096
+	}
 	numSamples := binary.BigEndian.Uint32(w[off+12 : off+16])
-	if maxElements > 0 && int(numSamples) > maxElements {
+	if uint64(numSamples) > uint64(budget) {
 		return nil, "", protocolError(ErrResourceExceeded, "sFlow v5 sample count %d exceeds collection budget", numSamples)
 	}
 
 	at := hdrLen
-	samples := make([]map[string]any, 0, min(int(numSamples), 64))
+	prealloc := int(min(uint64(numSamples), 64))
+	samples := make([]map[string]any, 0, prealloc)
 	flowSamples, counterSamples := 0, 0
 	var firstSamplingRate uint32
 	hasSamplingRate := false
@@ -53,11 +58,12 @@ func decodeSFlowV5Wire(w []byte, maxElements int) (map[string]any, string, error
 			return nil, "", protocolError(ErrNeedMore, "sFlow v5 sample %d header truncated", i)
 		}
 		sampleFormat := binary.BigEndian.Uint32(w[at : at+4])
-		sampleLen := int(binary.BigEndian.Uint32(w[at+4 : at+8]))
+		rawSampleLen := binary.BigEndian.Uint32(w[at+4 : at+8])
 		at += 8
-		if sampleLen < 0 || sampleLen > len(w)-at {
-			return nil, "", protocolError(ErrMalformedMessage, "sFlow v5 sample %d length %d exceeds datagram", i, sampleLen)
+		if uint64(rawSampleLen) > uint64(len(w)-at) {
+			return nil, "", protocolError(ErrMalformedMessage, "sFlow v5 sample %d length %d exceeds datagram", i, rawSampleLen)
 		}
+		sampleLen := int(rawSampleLen)
 		sdata := w[at : at+sampleLen]
 		at += sampleLen
 		enterprise := sampleFormat >> 12
@@ -114,7 +120,7 @@ func decodeSFlowV5Wire(w []byte, maxElements int) (map[string]any, string, error
 				}
 				recCount := binary.BigEndian.Uint32(sdata[pos : pos+4])
 				pos += 4
-				if maxElements > 0 && int(recCount) > maxElements {
+				if uint64(recCount) > uint64(budget) {
 					return nil, "", protocolError(ErrResourceExceeded, "sFlow v5 flow record count exceeds budget")
 				}
 				records, err := decodeSFlowFlowRecords(sdata[pos:], recCount)
@@ -148,7 +154,7 @@ func decodeSFlowV5Wire(w []byte, maxElements int) (map[string]any, string, error
 				}
 				recCount := binary.BigEndian.Uint32(sdata[pos : pos+4])
 				pos += 4
-				if maxElements > 0 && int(recCount) > maxElements {
+				if uint64(recCount) > uint64(budget) {
 					return nil, "", protocolError(ErrResourceExceeded, "sFlow v5 counter record count exceeds budget")
 				}
 				records, err := decodeSFlowCounterRecords(sdata[pos:], recCount)
@@ -189,18 +195,19 @@ func decodeSFlowV5Wire(w []byte, maxElements int) (map[string]any, string, error
 }
 
 func decodeSFlowFlowRecords(data []byte, count uint32) ([]map[string]any, error) {
-	records := make([]map[string]any, 0, min(int(count), 32))
+	records := make([]map[string]any, 0, int(min(uint64(count), 32)))
 	pos := 0
 	for i := uint32(0); i < count; i++ {
 		if len(data)-pos < 8 {
 			return nil, protocolError(ErrMalformedMessage, "sFlow v5 flow record %d header truncated", i)
 		}
 		recFmt := binary.BigEndian.Uint32(data[pos : pos+4])
-		recLen := int(binary.BigEndian.Uint32(data[pos+4 : pos+8]))
+		rawRecLen := binary.BigEndian.Uint32(data[pos+4 : pos+8])
 		pos += 8
-		if recLen < 0 || recLen > len(data)-pos {
+		if uint64(rawRecLen) > uint64(len(data)-pos) {
 			return nil, protocolError(ErrMalformedMessage, "sFlow v5 flow record %d length exceeds sample", i)
 		}
+		recLen := int(rawRecLen)
 		rdata := data[pos : pos+recLen]
 		pos += recLen
 		ent, fmtID := recFmt>>12, recFmt&0x0fff
@@ -211,15 +218,16 @@ func decodeSFlowFlowRecords(data []byte, count uint32) ([]map[string]any, error)
 				if len(rdata) < 16 {
 					return nil, protocolError(ErrMalformedMessage, "sFlow v5 raw packet header record truncated")
 				}
-				hdrLen := int(binary.BigEndian.Uint32(rdata[12:16]))
-				if hdrLen < 0 || 16+hdrLen > len(rdata) {
+				rawHdrLen := binary.BigEndian.Uint32(rdata[12:16])
+				if uint64(rawHdrLen) > uint64(len(rdata)-16) {
 					return nil, protocolError(ErrMalformedMessage, "sFlow v5 raw packet header bytes exceed record")
 				}
+				hdrLen := int(rawHdrLen)
 				rec["Kind"] = "raw-packet-header"
 				rec["Header Protocol"] = binary.BigEndian.Uint32(rdata[0:4])
 				rec["Frame Length"] = binary.BigEndian.Uint32(rdata[4:8])
 				rec["Stripped"] = binary.BigEndian.Uint32(rdata[8:12])
-				rec["Header Size"] = uint32(hdrLen)
+				rec["Header Size"] = rawHdrLen
 				rec["Header Bytes"] = bytes.Clone(rdata[16 : 16+hdrLen])
 			case 1001: // Extended Switch
 				if len(rdata) != 16 {
@@ -264,18 +272,19 @@ func decodeSFlowFlowRecords(data []byte, count uint32) ([]map[string]any, error)
 }
 
 func decodeSFlowCounterRecords(data []byte, count uint32) ([]map[string]any, error) {
-	records := make([]map[string]any, 0, min(int(count), 32))
+	records := make([]map[string]any, 0, int(min(uint64(count), 32)))
 	pos := 0
 	for i := uint32(0); i < count; i++ {
 		if len(data)-pos < 8 {
 			return nil, protocolError(ErrMalformedMessage, "sFlow v5 counter record %d header truncated", i)
 		}
 		recFmt := binary.BigEndian.Uint32(data[pos : pos+4])
-		recLen := int(binary.BigEndian.Uint32(data[pos+4 : pos+8]))
+		rawRecLen := binary.BigEndian.Uint32(data[pos+4 : pos+8])
 		pos += 8
-		if recLen < 0 || recLen > len(data)-pos {
+		if uint64(rawRecLen) > uint64(len(data)-pos) {
 			return nil, protocolError(ErrMalformedMessage, "sFlow v5 counter record %d length exceeds sample", i)
 		}
+		recLen := int(rawRecLen)
 		rdata := data[pos : pos+recLen]
 		pos += recLen
 		ent, fmtID := recFmt>>12, recFmt&0x0fff
@@ -303,6 +312,9 @@ func decodeSFlowCounterRecords(data []byte, count uint32) ([]map[string]any, err
 }
 
 func (a *binParser) decodeSFlowDatagram(e *ProtocolEvent, w []byte, src, dst uint16, explicit string) bool {
+	if e == nil {
+		return false
+	}
 	selected := explicit == "sflow"
 	if !selected && (explicit != "" || (src != 6343 && dst != 6343) || len(w) < 28 || binary.BigEndian.Uint32(w[0:4]) != 5) {
 		return false

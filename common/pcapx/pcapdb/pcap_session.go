@@ -4,9 +4,11 @@ import (
 	"container/list"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"math"
 	"net"
 	"sort"
 	"time"
@@ -20,6 +22,11 @@ import (
 const streamChunkBytes = 64 << 10
 const maxActiveSessions = 4096
 
+// maxTrackedSessionPackets bounds the flat O(1) packetID -> (session, stream)
+// lookup table at 32 MiB (4M packets x 8 bytes). Beyond this cap (e.g. endless
+// live capture), association falls back cleanly to an indexed SQL lookup.
+const maxTrackedSessionPackets = 4_000_000
+
 // Only live TCP flows and a bounded UDP LRU stay in memory. Closed summaries,
 // associations and chunks are flushed in the same transaction as the manifest.
 type sessionState struct {
@@ -28,26 +35,63 @@ type sessionState struct {
 	last    time.Time
 }
 type packetSession struct{ session, stream uint }
+type packetSessionCompact struct{ session, stream uint32 }
 type udpSession struct {
 	key   string
 	state *sessionState
 }
 type sessionIndexer struct {
-	meta         *PCAPFileDBMetadata
-	tcp          map[*pcaputil.TrafficFlow]*sessionState
-	udp          map[string]*list.Element
-	lru          *list.List
-	dirty        map[uint]*sessionState
-	packets      []PCAPSessionPacket
-	packetLookup map[uint64]packetSession
-	chunks       []PCAPStreamChunk
-	chunkPackets []PCAPStreamChunkPacket
-	hasher       hash.Hash
-	bytes        int
+	meta           *PCAPFileDBMetadata
+	tcp            map[*pcaputil.TrafficFlow]*sessionState
+	udp            map[string]*list.Element
+	lru            *list.List
+	dirty          map[uint]*sessionState
+	packets        []PCAPSessionPacket
+	packetLookup   map[uint64]packetSession
+	packetSessions []packetSessionCompact
+	packetOverflow bool
+	chunks         []PCAPStreamChunk
+	chunkPackets   []PCAPStreamChunkPacket
+	hasher         hash.Hash
+	bytes          int
 }
 
 func newSessionIndexer(meta *PCAPFileDBMetadata) *sessionIndexer {
 	return &sessionIndexer{meta: meta, hasher: sha256.New(), tcp: make(map[*pcaputil.TrafficFlow]*sessionState), udp: make(map[string]*list.Element), lru: list.New(), dirty: make(map[uint]*sessionState), packetLookup: make(map[uint64]packetSession)}
+}
+
+func (s *sessionIndexer) recordPacketSession(packetNum uint64, pair packetSession) bool {
+	if !s.packetOverflow && packetNum <= maxTrackedSessionPackets && pair.session <= math.MaxUint32 && pair.stream <= math.MaxUint32 {
+		idx := int(packetNum)
+		if idx < len(s.packetSessions) {
+			if s.packetSessions[idx].session != 0 {
+				return false
+			}
+			s.packetSessions[idx] = packetSessionCompact{session: uint32(pair.session), stream: uint32(pair.stream)}
+			return true
+		}
+		newCap := len(s.packetSessions) * 2
+		if newCap < 1024 {
+			newCap = 1024
+		}
+		if newCap <= idx {
+			newCap = idx + 1024
+		}
+		if newCap > maxTrackedSessionPackets+1 {
+			newCap = maxTrackedSessionPackets + 1
+		}
+		next := make([]packetSessionCompact, newCap)
+		copy(next, s.packetSessions)
+		s.packetSessions = next
+		s.packetSessions[idx] = packetSessionCompact{session: uint32(pair.session), stream: uint32(pair.stream)}
+		return true
+	}
+	s.packetOverflow = true
+	if _, exists := s.packetLookup[packetNum]; exists {
+		return false
+	}
+	s.packetLookup[packetNum] = pair
+	return true
 }
 
 func (s *sessionIndexer) newSession(kind string, domain pcaputil.CaptureDomain, srcIP, dstIP string, srcPort, dstPort int, midstream bool) *sessionState {
@@ -66,6 +110,9 @@ func (s *sessionIndexer) newSession(kind string, domain pcaputil.CaptureDomain, 
 	return state
 }
 func (s *sessionIndexer) tcpPacket(flow *pcaputil.TrafficFlow, conn *pcaputil.TrafficConnection, refs []pcaputil.PacketReference, ts time.Time) error {
+	if flow == nil || flow.ClientConn == nil {
+		return fmt.Errorf("pcapdb: nil tcp flow")
+	}
 	state := s.tcp[flow]
 	if state == nil {
 		state = s.newSession("tcp", flow.CaptureDomain(), flow.ClientConn.LocalIP().String(), flow.ClientConn.RemoteIP().String(), flow.ClientConn.LocalPort(), flow.ClientConn.RemotePort(), flow.IsHalfOpen)
@@ -90,12 +137,11 @@ func (s *sessionIndexer) packet(state *sessionState, direction int, refs []pcapu
 		if ref.Number == 0 || ref.Number > uint64(s.meta.PacketCount) {
 			return fmt.Errorf("pcapdb: session refers to unknown packet %d", ref.Number)
 		}
-		if _, exists := s.packetLookup[ref.Number]; exists {
+		pair := packetSession{state.session.ID, state.streams[direction].ID}
+		if !s.recordPacketSession(ref.Number, pair) {
 			continue
 		}
-		pair := packetSession{state.session.ID, state.streams[direction].ID}
 		s.packets = append(s.packets, PCAPSessionPacket{SessionID: pair.session, StreamID: pair.stream, PacketID: uint(ref.Number)})
-		s.packetLookup[ref.Number] = pair
 		state.session.PacketCount++
 	}
 	s.dirty[state.session.ID] = state
@@ -119,14 +165,36 @@ func (s *sessionIndexer) data(state *sessionState, direction int, data []byte, s
 		s.meta.StreamChunkCount++
 		id := uint(s.meta.StreamChunkCount)
 		s.chunks = append(s.chunks, PCAPStreamChunk{Model: gorm.Model{ID: id}, StreamID: stream.ID, ByteOffset: stream.ByteCount, Length: n, Sequence: sequence, TimestampNS: timestampNano(ts), ReferencesComplete: len(refs) > 0, Data: append([]byte{}, data[:n]...)})
-		seen := make(map[uint64]bool, len(refs))
-		for _, ref := range refs {
-			if ref.Number == 0 || ref.Number > uint64(s.meta.PacketCount) {
-				return fmt.Errorf("pcapdb: stream refers to unknown packet %d", ref.Number)
+		switch len(refs) {
+		case 0:
+		case 1:
+			num := refs[0].Number
+			if num == 0 || num > uint64(s.meta.PacketCount) {
+				return fmt.Errorf("pcapdb: stream refers to unknown packet %d", num)
 			}
-			if !seen[ref.Number] {
-				s.chunkPackets = append(s.chunkPackets, PCAPStreamChunkPacket{ChunkID: id, PacketID: uint(ref.Number)})
-				seen[ref.Number] = true
+			s.chunkPackets = append(s.chunkPackets, PCAPStreamChunkPacket{ChunkID: id, PacketID: uint(num)})
+		case 2:
+			n0, n1 := refs[0].Number, refs[1].Number
+			if n0 == 0 || n0 > uint64(s.meta.PacketCount) {
+				return fmt.Errorf("pcapdb: stream refers to unknown packet %d", n0)
+			}
+			if n1 == 0 || n1 > uint64(s.meta.PacketCount) {
+				return fmt.Errorf("pcapdb: stream refers to unknown packet %d", n1)
+			}
+			s.chunkPackets = append(s.chunkPackets, PCAPStreamChunkPacket{ChunkID: id, PacketID: uint(n0)})
+			if n1 != n0 {
+				s.chunkPackets = append(s.chunkPackets, PCAPStreamChunkPacket{ChunkID: id, PacketID: uint(n1)})
+			}
+		default:
+			seen := make(map[uint64]bool, len(refs))
+			for _, ref := range refs {
+				if ref.Number == 0 || ref.Number > uint64(s.meta.PacketCount) {
+					return fmt.Errorf("pcapdb: stream refers to unknown packet %d", ref.Number)
+				}
+				if !seen[ref.Number] {
+					s.chunkPackets = append(s.chunkPackets, PCAPStreamChunkPacket{ChunkID: id, PacketID: uint(ref.Number)})
+					seen[ref.Number] = true
+				}
 			}
 		}
 		s.hasher.Write(data[:n])
@@ -226,6 +294,9 @@ func (s *sessionIndexer) datagramObservation(obs pcaputil.UDPDatagramObservation
 	return s.data(state, direction, obs.Payload, 0, ts, obs.Refs)
 }
 func (s *sessionIndexer) closeUDP(element *list.Element, reason string) {
+	if element == nil {
+		return
+	}
 	entry := element.Value.(*udpSession)
 	entry.state.session.CloseReason = reason
 	entry.state.session.Complete = !entry.state.session.HasGaps // completeness is per datagram, not a TCP handshake
@@ -283,20 +354,44 @@ func (s *sessionIndexer) clearBatch() {
 	s.bytes = 0
 }
 func (s *sessionIndexer) association(ctx context.Context, db *gorm.DB, event *pcaputil.ProtocolEvent) (uint, uint, error) {
+	if event == nil {
+		return 0, 0, nil
+	}
 	for _, ref := range event.SourceBytes.PacketRefs {
-		pair, exists := s.packetLookup[ref.Number]
-		if !exists {
-			var record PCAPSessionPacket
-			err := indexWithContext(ctx, db).Where("packet_id = ?", ref.Number).Order("id").First(&record).Error
-			if gorm.IsRecordNotFoundError(err) {
-				continue
-			}
-			if err != nil {
-				return 0, 0, err
-			}
-			pair = packetSession{record.SessionID, record.StreamID}
+		if ref.Number == 0 {
+			continue
 		}
-		return pair.session, pair.stream, nil
+		if !s.packetOverflow {
+			if ref.Number < uint64(len(s.packetSessions)) {
+				if entry := s.packetSessions[int(ref.Number)]; entry.session != 0 {
+					return uint(entry.session), uint(entry.stream), nil
+				}
+			}
+			// Every TCP/UDP session packet seen by this indexer is recorded in
+			// packetSessions in O(1); absence means this packet has no session.
+			continue
+		}
+		if pair, exists := s.packetLookup[ref.Number]; exists {
+			return pair.session, pair.stream, nil
+		}
+		if ref.Number < uint64(len(s.packetSessions)) {
+			if entry := s.packetSessions[int(ref.Number)]; entry.session != 0 {
+				return uint(entry.session), uint(entry.stream), nil
+			}
+		}
+		conn, err := sqlExecutor(db)
+		if err != nil {
+			return 0, 0, err
+		}
+		var sessionID, streamID uint
+		err = conn.QueryRowContext(ctx, `SELECT session_id, stream_id FROM session_packets WHERE packet_id = ? AND deleted_at IS NULL ORDER BY session_id LIMIT 1`, ref.Number).Scan(&sessionID, &streamID)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		return sessionID, streamID, nil
 	}
 	return 0, 0, nil
 }
