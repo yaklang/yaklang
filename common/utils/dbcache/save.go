@@ -232,43 +232,43 @@ func (s *Save[T]) processBuffer() {
 		sizeOf = nil
 	}
 	bytes := 0
+	saveSize := s.config.saveSize
+	clearBatch := func() {
+		if len(items) > 0 {
+			items = make([]T, 0, currentSaveSize)
+		}
+		bytes = 0
+	}
+	itemBytes := func(item T) int {
+		if sizeOf == nil {
+			return 1
+		}
+		n := sizeOf(any(item))
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	appendItem := func(item T) {
+		n := itemBytes(item)
+		if byteBudget > 0 && len(items) > 0 && bytes+n > byteBudget {
+			save(items)
+			currentSaveSize = saveSize
+			clearBatch()
+		}
+		items = append(items, item)
+		bytes += n
+		if len(items) >= currentSaveSize || (byteBudget > 0 && bytes >= byteBudget) {
+			save(items)
+			// Stay at the configured size. Growing the batch (x5/x10) turned one
+			// SQLite transaction into 1e5 rows and held the write lock longer than
+			// busy_timeout, so the index flush failed with "database is locked".
+			currentSaveSize = saveSize
+			clearBatch()
+			resetTimer(timer, saveTime)
+		}
+	}
 	for {
-		saveSize := s.config.saveSize
-		clearBatch := func() {
-			if len(items) > 0 {
-				items = make([]T, 0, currentSaveSize)
-			}
-			bytes = 0
-		}
-		itemBytes := func(item T) int {
-			if sizeOf == nil {
-				return 1
-			}
-			n := sizeOf(any(item))
-			if n < 1 {
-				return 1
-			}
-			return n
-		}
-		appendItem := func(item T) {
-			n := itemBytes(item)
-			if byteBudget > 0 && len(items) > 0 && bytes+n > byteBudget {
-				save(items)
-				currentSaveSize = saveSize
-				clearBatch()
-			}
-			items = append(items, item)
-			bytes += n
-			if len(items) >= currentSaveSize || (byteBudget > 0 && bytes >= byteBudget) {
-				save(items)
-				// Stay at the configured size. Growing the batch (x5/x10) turned one
-				// SQLite transaction into 1e5 rows and held the write lock longer than
-				// busy_timeout, so the index flush failed with "database is locked".
-				currentSaveSize = saveSize
-				clearBatch()
-				resetTimer(timer, saveTime)
-			}
-		}
 		select {
 		case <-s.ctx.Done():
 			save(items)
@@ -354,8 +354,22 @@ func (s *Save[T]) SaveWithResult(item T) bool {
 // no-op once the context is cancelled). It returns the first error recorded by
 // any save callback, or nil if all batches succeeded.
 func (s *Save[T]) Flush() error {
+	return s.FlushWithDone(nil)
+}
+
+// FlushWithDone is Flush bounded by an optional done channel. When done is
+// closed before the flush finishes, FlushWithDone returns immediately with any
+// error already recorded by the saver.
+func (s *Save[T]) FlushWithDone(done <-chan struct{}) error {
 	if s == nil {
 		return nil
+	}
+	select {
+	case <-done:
+		return s.recordedErr()
+	case <-s.ctx.Done():
+		return s.recordedErr()
+	default:
 	}
 	req := flushRequest{errCh: make(chan error, 1)}
 	select {
@@ -363,9 +377,13 @@ func (s *Save[T]) Flush() error {
 		select {
 		case err := <-req.errCh:
 			return err
+		case <-done:
+			return s.recordedErr()
 		case <-s.ctx.Done():
 			return s.recordedErr()
 		}
+	case <-done:
+		return s.recordedErr()
 	case <-s.ctx.Done():
 		return s.recordedErr()
 	}

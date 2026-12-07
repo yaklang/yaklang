@@ -1230,21 +1230,40 @@ func (c *residencyCacheCore[K, T]) Wait() {
 // mid-compile flushes: a per-unit drain can report a truthful resident_after
 // and shrink the map as soon as its own batch settles, instead of waiting for
 // the whole compile to finish.
+func isCanceled2(cancel1, cancel2 <-chan struct{}) bool {
+	select {
+	case <-cancel1:
+		return true
+	case <-cancel2:
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *residencyCacheCore[K, T]) WaitForKeysWithCancel(keys []K, cancel <-chan struct{}) bool {
 	return c.waitForKeysWithCancel2(keys, cancel, nil)
 }
 
 func (c *residencyCacheCore[K, T]) waitForKeysWithCancel2(keys []K, cancel1, cancel2 <-chan struct{}) bool {
+	if isCanceled2(cancel1, cancel2) {
+		return false
+	}
 	if c == nil || len(keys) == 0 {
 		return true
 	}
 	if c.PendingCount() == 0 {
-		return true
+		return !isCanceled2(cancel1, cancel2)
 	}
 	firstPending := 0
-	timer := time.NewTimer(time.Millisecond)
+	const (
+		initialWait = time.Millisecond
+		maxWait     = 20 * time.Millisecond
+	)
+	wait := initialWait
+	var timer *time.Timer
 	defer func() {
-		if !timer.Stop() {
+		if timer != nil && !timer.Stop() {
 			select {
 			case <-timer.C:
 			default:
@@ -1252,6 +1271,9 @@ func (c *residencyCacheCore[K, T]) waitForKeysWithCancel2(keys []K, cancel1, can
 		}
 	}()
 	for {
+		if isCanceled2(cancel1, cancel2) {
+			return false
+		}
 		c.mu.RLock()
 		next := len(keys)
 		for i := firstPending; i < len(keys); i++ {
@@ -1271,11 +1293,23 @@ func (c *residencyCacheCore[K, T]) waitForKeysWithCancel2(keys []K, cancel1, can
 			}
 		}
 		c.mu.RUnlock()
+		if isCanceled2(cancel1, cancel2) {
+			return false
+		}
 		if next == len(keys) {
 			return true
 		}
+		if next > firstPending {
+			wait = initialWait
+		} else if wait < maxWait {
+			wait = min(wait*2, maxWait)
+		}
 		firstPending = next
-		resetTimer(timer, time.Millisecond)
+		if timer == nil {
+			timer = time.NewTimer(wait)
+		} else {
+			resetTimer(timer, wait)
+		}
 		select {
 		case <-cancel1:
 			return false
@@ -1296,23 +1330,49 @@ func (c *residencyCacheCore[K, T]) WaitWithCancel(cancel <-chan struct{}) bool {
 }
 
 func (c *residencyCacheCore[K, T]) waitWithCancel2(cancel1, cancel2 <-chan struct{}) bool {
+	if isCanceled2(cancel1, cancel2) {
+		return false
+	}
 	if c == nil {
 		return true
 	}
-	if c.PendingCount() == 0 {
-		return true
+	lastPending := c.PendingCount()
+	if lastPending == 0 {
+		return !isCanceled2(cancel1, cancel2)
 	}
-	timer := time.NewTimer(time.Millisecond)
+	const (
+		initialWait = time.Millisecond
+		maxWait     = 20 * time.Millisecond
+	)
+	wait := initialWait
+	var timer *time.Timer
 	defer func() {
-		if !timer.Stop() {
+		if timer != nil && !timer.Stop() {
 			select {
 			case <-timer.C:
 			default:
 			}
 		}
 	}()
-	for c.PendingCount() > 0 {
-		resetTimer(timer, time.Millisecond)
+	for {
+		if isCanceled2(cancel1, cancel2) {
+			return false
+		}
+		pending := c.PendingCount()
+		if pending == 0 {
+			return !isCanceled2(cancel1, cancel2)
+		}
+		if pending < lastPending {
+			wait = initialWait
+		} else if wait < maxWait {
+			wait = min(wait*2, maxWait)
+		}
+		lastPending = pending
+		if timer == nil {
+			timer = time.NewTimer(wait)
+		} else {
+			resetTimer(timer, wait)
+		}
 		select {
 		case <-cancel1:
 			return false
@@ -1321,7 +1381,6 @@ func (c *residencyCacheCore[K, T]) waitWithCancel2(cancel1, cancel2 <-chan struc
 		case <-timer.C:
 		}
 	}
-	return true
 }
 
 func (c *residencyCacheCore[K, T]) GetAll() map[K]T {
