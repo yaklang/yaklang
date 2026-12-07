@@ -29,6 +29,18 @@ type Options struct {
 	// containing object. It lets recovery fold global-field offsets into one
 	// object instead of treating each absolute constant as a separate base.
 	AddressBase func(address uint64) (base uint64, size uint64, ok bool)
+	// RelocationHints supplies relocation and GOT/PLT evidence. A target or a
+	// slot in this list is an object boundary even when the observed fields are
+	// adjacent enough for the address-gap heuristic to merge them.
+	RelocationHints []RelocationHint
+}
+
+// RelocationHint records an address whose value is a relocated object address.
+// Address is a slot (a GOT entry or a data pointer) and Value is the target
+// object's base. Relative relocations and GOT/PLT entries both use this form.
+type RelocationHint struct {
+	Address uint64
+	Value   uint64
 }
 
 // Option customizes recovery.
@@ -75,6 +87,13 @@ func WithLanguage(language string) Option {
 func WithAddressBase(resolve func(address uint64) (base uint64, size uint64, ok bool)) Option {
 	return func(options *Options) {
 		options.AddressBase = resolve
+	}
+}
+
+// WithRelocationHints supplies relocation and GOT/PLT object evidence.
+func WithRelocationHints(hints []RelocationHint) Option {
+	return func(options *Options) {
+		options.RelocationHints = append([]RelocationHint(nil), hints...)
 	}
 }
 
@@ -183,6 +202,7 @@ type recovery struct {
 	absoluteStart  map[int64]uint64
 	frames         map[int64]bool
 	params         map[int64]bool
+	fixedBases     map[int64]bool
 	stack          map[stackKey]*objectEvidence
 	escapes        []escapeCall
 	stringValues   map[int64]bool
@@ -252,6 +272,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		absoluteStart:  make(map[int64]uint64),
 		frames:         make(map[int64]bool),
 		params:         make(map[int64]bool),
+		fixedBases:     make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
 		stringValues:   make(map[int64]bool),
 		stringAddrs:    make(map[fieldRef]bool),
@@ -377,7 +398,75 @@ func (r *recovery) indexAbsoluteAddresses() {
 			}
 		}
 	}
+	r.splitRelocationClusters()
 	r.splitAlignedRuns()
+}
+
+// splitRelocationClusters uses relocation targets as object boundaries. A
+// cluster can contain two adjacent globals; each relocation target starts a new
+// object, and a sample at or after a target belongs to that target until the
+// next target. This is stronger than address adjacency alone.
+func (r *recovery) splitRelocationClusters() {
+	if len(r.options.RelocationHints) == 0 {
+		return
+	}
+	targets := make([]uint64, 0, len(r.options.RelocationHints))
+	seen := make(map[uint64]bool)
+	slots := make(map[uint64]uint64)
+	for _, hint := range r.options.RelocationHints {
+		if hint.Value == 0 {
+			continue
+		}
+		slots[hint.Address] = hint.Value
+		if !seen[hint.Value] {
+			seen[hint.Value] = true
+			targets = append(targets, hint.Value)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
+	// A sample at a slot belongs to the slot's target. A regular sample belongs
+	// to the last target at or before it, and only when that target is within
+	// the same synthetic cluster.
+	for address := range r.absoluteBases {
+		base, ok := slots[address]
+		if !ok {
+			for _, target := range targets {
+				if target <= address {
+					base = target
+				} else {
+					break
+				}
+			}
+		}
+		if base == 0 {
+			continue
+		}
+		key := -int64(base) - 1
+		r.absoluteStart[key] = base
+		r.fixedBases[key] = true
+		r.absoluteBases[address] = key
+	}
+}
+
+// relocationBase maps an absolute constant or a GOT slot to its relocated
+// object base. It is separate from AddressBase because a relocation value may
+// have no symbol name, especially after strip-all.
+func (r *recovery) relocationBase(address uint64) (uint64, bool) {
+	if len(r.options.RelocationHints) == 0 {
+		return 0, false
+	}
+	for _, hint := range r.options.RelocationHints {
+		if hint.Value == 0 {
+			continue
+		}
+		if address == hint.Address || address == hint.Value {
+			return hint.Value, true
+		}
+	}
+	return 0, false
 }
 
 // splitAlignedRuns separates a wide leading store from a following aligned run
@@ -630,6 +719,9 @@ func (r *recovery) unify() {
 	for id := range r.params {
 		r.params[r.uf.find(id)] = true
 	}
+	for id := range r.fixedBases {
+		r.fixedBases[r.uf.find(id)] = true
+	}
 	for id, base := range r.baseOf {
 		r.baseOf[id] = r.uf.find(base)
 	}
@@ -797,6 +889,9 @@ func (r *recovery) rawAddressResolved(id int64) bool {
 	if _, ok := r.absoluteBases[address]; ok {
 		return true
 	}
+	if _, ok := r.relocationBase(address); ok {
+		return true
+	}
 	if r.options.AddressBase == nil {
 		return false
 	}
@@ -938,6 +1033,12 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		if literal, ok := constInt(constant); ok && literal == 0 {
 			return address{base: id, offset: 0, ok: true}, true
 		} else if ok && literal > 0 {
+			if base, found := r.relocationBase(uint64(literal)); found {
+				key := -int64(base) - 1
+				r.absoluteStart[key] = base
+				r.baseOf[id] = key
+				return address{base: key, offset: literal - int64(base), ok: true}, true
+			}
 			if r.options.AddressBase != nil {
 				if base, _, found := r.options.AddressBase(uint64(literal)); found {
 					// Use a negative synthetic key so an image address cannot
@@ -1393,6 +1494,7 @@ func (r *recovery) build() []*Struct {
 		}
 		candidate.Members = []int64{id}
 		candidate.Interior = r.params[id]
+		candidate.FixedBase = r.fixedBases[id]
 		candidate.Hits = evidence.hits
 		candidate.Conflicts = evidence.conflicts
 		candidate.Confidence = confidence(candidate.Hits, candidate.Conflicts)
@@ -1411,6 +1513,9 @@ func (r *recovery) build() []*Struct {
 	for _, candidate := range candidates {
 		placed := false
 		for _, existing := range merged {
+			if existing.FixedBase && candidate.FixedBase && existing.Members[0] != candidate.Members[0] {
+				continue
+			}
 			if !compatibleLayouts(existing, candidate) {
 				continue
 			}

@@ -175,6 +175,16 @@ func (m *Model) loadRecovered(artifact *core.Artifact, program *ssa.Program, p *
 			}
 			return entry.Address, entry.Size, true
 		}))
+		hints := make([]structrecover.RelocationHint, 0, len(image.Relocations))
+		for _, relocation := range image.Relocations {
+			hints = append(hints, structrecover.RelocationHint{Address: relocation.Address, Value: relocation.Value})
+		}
+		if artifact.Hints != nil {
+			for slot, target := range artifact.Hints.GOTRelocs {
+				hints = append(hints, structrecover.RelocationHint{Address: slot, Value: target})
+			}
+		}
+		options = append(options, structrecover.WithRelocationHints(hints))
 	}
 	result, err := structrecover.RecoverDetailed(program, options...)
 	if err != nil || result == nil || len(result.Structs) == 0 {
