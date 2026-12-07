@@ -251,7 +251,9 @@ demangle 后按忽略空白的形式比较；未知名字仍报 `symbol ... does
 `unsigned-chain.json`（10 次寄存器复制后的有符号右移仍识别为无符号）。
 归属用例：`cpp-class-views.json`（`Environment::GetNow` 与
 `Heap::RecordStats` 观察同一批偏移中的 208，仍保持两个类型；去掉按类拒绝
-合并的规则后，用例合成 1 个类型并失败）。
+合并的规则后，用例合成 1 个类型并失败）、`cpp-param-views.json`
+（`RecordStats` 的 `this` 与 `HeapStats*` 参数偏移重叠，仍保持两个类型；
+去掉同函数参数规则后合成 1 个类型并失败）。
 
 跨函数汇合用例：`global-cross-functions.json`（三个函数写同一全局的不同字段）、
 `param-cross-functions.json` 和 `param-cross-spill.json`（一个局部对象经参数
