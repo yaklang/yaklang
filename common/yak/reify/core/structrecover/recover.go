@@ -196,6 +196,9 @@ type recovery struct {
 	baseOf         map[int64]int64
 	uf             *unionFind
 	paramArgs      map[int64][]int64
+	paramGroups    map[parameterGroupKey][]int64
+	origins        map[int64]int64
+	nextOrigin     int64
 	callReturns    map[int64][]int64
 	aliasStores    map[slotKey][]int64
 	absoluteBases  map[uint64]int64
@@ -215,9 +218,20 @@ type recovery struct {
 	// pointerTarget maps a field to the base value its loaded pointer addresses.
 	pointerTarget map[fieldRef]int64
 	visiting      map[int64]bool
+	// bodies indexes converted functions by source name. A call converted
+	// before its callee leaves an extern stub under the same display name, so
+	// the name alone does not pick the body.
+	bodies map[string]*ssa.Function
 }
 
 type slotKey struct {
+	base   int64
+	offset int64
+}
+
+// parameterGroupKey names one argument location. Two callees that receive the
+// same location observe fields of the same object.
+type parameterGroupKey struct {
 	base   int64
 	offset int64
 }
@@ -267,6 +281,9 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		baseOf:         make(map[int64]int64),
 		uf:             newUnionFind(),
 		paramArgs:      make(map[int64][]int64),
+		paramGroups:    make(map[parameterGroupKey][]int64),
+		origins:        make(map[int64]int64),
+		nextOrigin:     originFirst,
 		callReturns:    make(map[int64][]int64),
 		aliasStores:    make(map[slotKey][]int64),
 		absoluteBases:  make(map[uint64]int64),
@@ -282,6 +299,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		siteField:      make(map[int64]fieldRef),
 		pointerTarget:  make(map[fieldRef]int64),
 		visiting:       make(map[int64]bool),
+		bodies:         make(map[string]*ssa.Function),
 	}
 	r.index()
 	r.collect()
@@ -310,6 +328,10 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 // index records the fact rows recovery needs by id.
 func (r *recovery) index() {
 	r.ops = r.program.MemFacts().AllOps()
+	// Build the body index before any ForEach over the function set. A nested
+	// ForEach on the ordered map would stop at the caller's current position and
+	// miss the bodies that follow.
+	r.indexBodies()
 	r.indexAbsoluteAddresses()
 	for _, op := range r.ops {
 		if op == nil {
@@ -587,7 +609,21 @@ func (r *recovery) indexCalls() {
 				if !ok || target == nil {
 					continue
 				}
+				// A call converted before its callee resolves to an extern stub
+				// with no parameters. The converted body keeps the same name, so
+				// use its parameter list: a setter stores through a pointer
+				// parameter, and that field evidence belongs to the caller's
+				// object even when conversion left the call unlinked.
+				body := (*ssa.Function)(nil)
+				if len(target.Params) == 0 {
+					if candidate := r.calleeBody(target.GetName()); candidate != nil && r.setterCandidate(candidate) {
+						body = candidate
+					}
+				}
 				params := target.Params
+				if body != nil {
+					params = body.Params
+				}
 				for index, paramID := range params {
 					if index >= len(call.Args) {
 						break
@@ -597,7 +633,11 @@ func (r *recovery) indexCalls() {
 							continue
 						}
 					}
+					if !r.mappableArgument(call.Args[index]) {
+						continue
+					}
 					r.paramArgs[paramID] = append(r.paramArgs[paramID], call.Args[index])
+					r.groupParameter(paramID, call.Args[index])
 				}
 				// A pointer return is the callee's return value. Record it
 				// even when the call node itself has no explicit result.
@@ -619,6 +659,183 @@ func (r *recovery) indexCalls() {
 		}
 		return true
 	})
+	// Each callee observes the object through its own parameter value. A caller
+	// can hand one aggregate to several functions, and each callee may touch
+	// different members. Give every parameter of one argument location a shared
+	// identity; build merges those views without unioning the underlying
+	// objects, which would also pull in unrelated buffers.
+	r.assignParameterOrigins()
+}
+
+// originFirst is the first identity handed to an argument location. It sits far
+// above any SSA value id and above the synthetic negative keys of absolute
+// addresses, so the three id spaces cannot collide.
+const originFirst = int64(1) << 62
+
+// originMixed marks a layout that joined two distinct object identities by
+// shape alone. It equals no identity, so only an identical layout can join it
+// again and a partial view cannot extend it.
+const originMixed = int64(-1) << 62
+
+// assignParameterOrigins gives every argument location one identity. Two
+// callees that received the same location share it, so their partial views
+// extend one type; unrelated locations stay apart even when their first fields
+// happen to match.
+func (r *recovery) assignParameterOrigins() {
+	if len(r.paramGroups) == 0 {
+		return
+	}
+	keys := make([]parameterGroupKey, 0, len(r.paramGroups))
+	for key := range r.paramGroups {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].base != keys[j].base {
+			return keys[i].base < keys[j].base
+		}
+		return keys[i].offset < keys[j].offset
+	})
+	for _, key := range keys {
+		params := r.paramGroups[key]
+		if len(params) == 0 {
+			continue
+		}
+		r.nextOrigin++
+		for _, param := range params {
+			if _, ok := r.origins[param]; !ok {
+				r.origins[param] = r.nextOrigin
+			}
+		}
+	}
+}
+
+// setterCandidate reports a body that stores through a pointer parameter.
+// Conversion relinks pointer-returning and void callees on its own, but a
+// scalar setter can leave the call on an extern stub, so recovery has to join
+// its parameter explicitly. A body that never stores through a parameter stays
+// out: its parameter carries no caller field evidence.
+func (r *recovery) setterCandidate(body *ssa.Function) bool {
+	return body != nil && r.storesThroughParameter(body)
+}
+
+// storesThroughParameter reports a store whose address resolves to a non-frame
+// parameter of body.
+func (r *recovery) storesThroughParameter(body *ssa.Function) bool {
+	for _, op := range r.ops {
+		if op == nil || op.FuncID != body.GetId() || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore {
+			continue
+		}
+		if r.parameterAddress(body, op.TargetID, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// parameterAddress reports whether id is a parameter or a value derived from
+// one. The frame parameter is the body's own stack and does not count.
+func (r *recovery) parameterAddress(function *ssa.Function, id int64, depth int) bool {
+	if function == nil || id <= 0 || depth > 8 {
+		return false
+	}
+	value, ok := function.GetValueById(id)
+	if !ok || value == nil {
+		return false
+	}
+	if _, ok := ssa.ToParameter(value); ok {
+		switch value.GetName() {
+		case "frame", "entry_rsp", "entry_rbp", "fp", "s8":
+			return false
+		}
+		return true
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		return r.parameterAddress(function, cast.Value, depth+1)
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		return r.parameterAddress(function, binop.X, depth+1) || r.parameterAddress(function, binop.Y, depth+1)
+	}
+	if phi, ok := ssa.ToPhi(value); ok {
+		for _, edge := range phi.Edge {
+			if r.parameterAddress(function, edge, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// indexBodies records the converted function that carries each source name.
+// The extern stub and the later body can share a display name, so the body is
+// the entry that has parameters. One walk fills the whole index.
+func (r *recovery) indexBodies() {
+	visited := make(map[int64]bool)
+	var walk func(*ssa.Function)
+	walk = func(function *ssa.Function) {
+		if function == nil || visited[function.GetId()] {
+			return
+		}
+		visited[function.GetId()] = true
+		if len(function.Params) > 0 {
+			name := function.GetName()
+			if current := r.bodies[name]; current == nil || len(current.Blocks) < len(function.Blocks) {
+				r.bodies[name] = function
+			}
+		}
+		for _, id := range function.ChildFuncs {
+			child, ok := function.GetValueById(id)
+			if !ok || child == nil {
+				continue
+			}
+			if nested, ok := ssa.ToFunction(child); ok && nested != nil {
+				walk(nested)
+			}
+		}
+	}
+	r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		walk(function)
+		return true
+	})
+}
+
+// calleeBody finds the converted function with this source name.
+func (r *recovery) calleeBody(name string) *ssa.Function {
+	if name == "" {
+		return nil
+	}
+	return r.bodies[name]
+}
+
+// mappableArgument reports whether a call argument should join the callee
+// parameter with the caller object. Only a caller local is safe to join: a
+// global, heap object or caller parameter can be reused for an unrelated
+// buffer by the expanded callee set, and joining those views corrupts both
+// layouts.
+func (r *recovery) mappableArgument(id int64) bool {
+	addr, ok := r.resolveID(id, 0)
+	if !ok {
+		return false
+	}
+	// Only a caller local is safe to join. A global, heap object or caller
+	// parameter can be reused for an unrelated buffer by the expanded callee
+	// set, and joining those views corrupts both layouts.
+	return r.frames[addr.base] && addr.offset < 0
+}
+
+// groupParameter records that paramID observes the object at argumentID, so a
+// later view of the same location joins the parameter with its siblings.
+func (r *recovery) groupParameter(paramID, argumentID int64) {
+	if _, ok := r.constantValue(argumentID, 8); ok {
+		// A constant is a bit pattern, not a location a callee writes through.
+		// A global address is already joined when the parameter itself resolves.
+		return
+	}
+	addr, ok := r.resolveID(argumentID, 0)
+	if !ok {
+		return
+	}
+	key := parameterGroupKey{base: addr.base, offset: addr.offset}
+	r.paramGroups[key] = append(r.paramGroups[key], paramID)
 }
 
 // indexOutStores maps stores through a callee parameter to the caller's
@@ -762,6 +979,14 @@ func (r *recovery) unify() {
 	}
 	for id, base := range r.baseOf {
 		r.baseOf[id] = r.uf.find(base)
+	}
+	// Keep one identity per aliased object. Two groups can meet at one root;
+	// the smaller identity wins so the choice does not depend on map order.
+	for id, origin := range r.origins {
+		root := r.uf.find(id)
+		if current, ok := r.origins[root]; !ok || origin < current {
+			r.origins[root] = origin
+		}
 	}
 	for site, ref := range r.siteField {
 		ref.base = r.uf.find(ref.base)
@@ -1622,13 +1847,8 @@ func (r *recovery) build() []*Struct {
 		if len(candidate.Fields) == 0 {
 			continue
 		}
-		// A lone interior access is a frame slot or an argument slot, not a
-		// complete aggregate. Keeping it would report a one-field struct at a
-		// nonzero offset, which no C declaration can represent faithfully.
-		if len(candidate.Fields) == 1 && candidate.Fields[0].Offset > 0 {
-			continue
-		}
 		candidate.Members = []int64{id}
+		candidate.origin = r.originOf(id)
 		candidate.Interior = r.params[id]
 		candidate.FixedBase = r.fixedBases[id]
 		candidate.Hits = evidence.hits
@@ -1645,6 +1865,36 @@ func (r *recovery) build() []*Struct {
 		}
 		return candidates[i].Members[0] < candidates[j].Members[0]
 	})
+	// Two parameters that received the same argument location see one object.
+	// Merge those views even when neither is a prefix of the other: a callee
+	// may touch only a later field.
+	views := candidates[:0]
+	byOrigin := make(map[int64]*Struct, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.origin == 0 {
+			views = append(views, candidate)
+			continue
+		}
+		if existing := byOrigin[candidate.origin]; existing != nil {
+			mergeEvidence(existing, candidate)
+			continue
+		}
+		byOrigin[candidate.origin] = candidate
+		views = append(views, candidate)
+	}
+	// A lone interior access is a frame slot or an argument slot, not a
+	// complete aggregate. Keeping it would report a one-field struct at a
+	// nonzero offset, which no C declaration can represent faithfully. Views of
+	// one argument location were merged above, so a later-field-only callee is
+	// already part of the complete layout.
+	trimmed := views[:0]
+	for _, candidate := range views {
+		if len(candidate.Fields) == 1 && candidate.Fields[0].Offset > 0 {
+			continue
+		}
+		trimmed = append(trimmed, candidate)
+	}
+	candidates = trimmed
 	var merged []*Struct
 	for _, candidate := range candidates {
 		placed := false
@@ -1655,10 +1905,29 @@ func (r *recovery) build() []*Struct {
 			if !compatibleLayouts(existing, candidate) {
 				continue
 			}
+			// A partial view may extend a type only when the two views are not
+			// two known different objects. Two distinct globals or two distinct
+			// argument locations must not join just because their first fields
+			// share an offset; a view with no identity may still be an instance
+			// of the same type.
+			identified := existing.origin != 0 && candidate.origin != 0
+			if identified && existing.origin != candidate.origin && !identicalLayout(existing, candidate) {
+				continue
+			}
 			if relatedByPointer(existing, candidate) {
 				if !identicalLayout(existing, candidate) || !r.samePointerDepths(existing, candidate) {
 					continue
 				}
+			}
+			switch {
+			case existing.origin == candidate.origin:
+			case existing.origin == 0:
+				existing.origin = candidate.origin
+			case candidate.origin == 0:
+				// Keep the object identity the layout already carries.
+			default:
+				// The union holds one type but no single object identity any more.
+				existing.origin = originMixed
 			}
 			mergeEvidence(existing, candidate)
 			placed = true
@@ -1687,6 +1956,19 @@ func (r *recovery) build() []*Struct {
 		return result[i].Members[0] < result[j].Members[0]
 	})
 	return result
+}
+
+// originOf reports the fixed location a candidate came from. An absolute or
+// symbol address keeps its own negative key; a parameter keeps the identity of
+// the argument location it received. A heap instance has no identity.
+func (r *recovery) originOf(id int64) int64 {
+	if origin, ok := r.origins[id]; ok {
+		return origin
+	}
+	if id < 0 {
+		return id
+	}
+	return 0
 }
 
 // compatibleLayouts reports whether two layouts can describe the same object.
