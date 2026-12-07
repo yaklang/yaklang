@@ -2,10 +2,16 @@ package linkfilter
 
 import (
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"testing"
+	"time"
 )
 
 type stubSym struct {
@@ -306,4 +312,143 @@ func joinLines(lines []string) string {
 		out += line + "\n"
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// Reflection-time allowlist view (documentation / autocomplete filtering).
+//
+// These tests pin AllowsReflectType to the exact linker semantics: T and *T,
+// generic instantiations, exact package rules and package subtree rules. A
+// drift here would make doc.gob.zst advertise methods that the released
+// `-profile allowlist` binary prunes.
+// ---------------------------------------------------------------------------
+
+// KeepAllowlistBox is a generic test type so generic-argument stripping can be
+// verified against a real reflect.Type identity.
+type KeepAllowlistBox[T any] struct {
+	Value T
+}
+
+func testPkgPath(t *testing.T, typ reflect.Type) string {
+	t.Helper()
+	pkg := typ.PkgPath()
+	if pkg == "" {
+		t.Fatalf("%s has no package path", typ)
+	}
+	return pkg
+}
+
+func TestReflectAllowlistTypeRules(t *testing.T) {
+	self := reflect.TypeOf(KeepAllowlistBox[int]{})
+	pkgPath := testPkgPath(t, self)
+
+	allowlist := NewReflectAllowlist(mustRules(t, "type:"+pkgPath+".KeepAllowlistBox"))
+	if allowlist == nil {
+		t.Fatal("allowlist is nil")
+	}
+	for _, typ := range []reflect.Type{
+		self,
+		reflect.PointerTo(self),
+		reflect.TypeOf(KeepAllowlistBox[string]{}),
+		reflect.PointerTo(reflect.TypeOf(KeepAllowlistBox[string]{})),
+	} {
+		if !allowlist.AllowsReflectType(typ) {
+			t.Errorf("%s: type rule must keep T, *T and generic instantiations", typ)
+		}
+	}
+	if allowlist.AllowsReflectType(reflect.TypeOf(time.Time{})) {
+		t.Error("type rule leaked to an unrelated named type")
+	}
+}
+
+func TestReflectAllowlistPackageRules(t *testing.T) {
+	httpHeader := reflect.TypeOf(http.Header{})
+	urlValue := reflect.TypeOf(url.URL{})
+
+	t.Run("exact package rule", func(t *testing.T) {
+		allowlist := NewReflectAllowlist(mustRules(t, "pkg:net/http"))
+		if !allowlist.AllowsReflectType(httpHeader) {
+			t.Error("exact package rule must keep net/http types")
+		}
+		if !allowlist.AllowsReflectType(reflect.PointerTo(httpHeader)) {
+			t.Error("exact package rule must keep *T")
+		}
+		if allowlist.AllowsReflectType(urlValue) {
+			t.Error("exact package rule must not leak into subpackages")
+		}
+		if !allowlist.AllowsPackage("net/http") || allowlist.AllowsPackage("net/http/httputil") {
+			t.Error("AllowsPackage(exact) semantics drifted")
+		}
+	})
+
+	t.Run("subtree package rule", func(t *testing.T) {
+		allowlist := NewReflectAllowlist(mustRules(t, "pkg:net/..."))
+		for _, typ := range []reflect.Type{httpHeader, urlValue, reflect.TypeOf(net.IP{})} {
+			if !allowlist.AllowsReflectType(typ) {
+				t.Errorf("%s: subtree rule must keep the package and subpackages", typ)
+			}
+		}
+		if allowlist.AllowsReflectType(reflect.TypeOf(time.Time{})) {
+			t.Error("subtree rule leaked to an unrelated package")
+		}
+		if !allowlist.AllowsPackage("net/http") || allowlist.AllowsPackage("network") {
+			t.Error("AllowsPackage(subtree) semantics drifted")
+		}
+	})
+}
+
+func TestReflectAllowlistAlwaysKeepsInterfacesAndUnnamedTypes(t *testing.T) {
+	allowlist := NewReflectAllowlist(mustRules(t, "pkg:net/http"))
+	for _, typ := range []reflect.Type{
+		reflect.TypeOf((*error)(nil)).Elem(),
+		reflect.TypeOf((*io.Reader)(nil)).Elem(),
+		reflect.TypeOf((*http.RoundTripper)(nil)).Elem(),
+		reflect.PointerTo(reflect.TypeOf((*io.Reader)(nil)).Elem()),
+		reflect.TypeOf([]string{}),
+		reflect.TypeOf(map[string]int{}),
+		reflect.TypeOf(func() string { return "" }),
+		reflect.TypeOf(struct{ A int }{}),
+		nil,
+	} {
+		if !allowlist.AllowsReflectType(typ) {
+			t.Errorf("%v: interfaces and unnamed types must never be filtered", typ)
+		}
+	}
+}
+
+func TestReflectAllowlistDisabledAllowsEverything(t *testing.T) {
+	var nilAllowlist *ReflectAllowlist
+	if nilAllowlist.Len() != 0 || nilAllowlist.Rules() != nil {
+		t.Error("nil allowlist must be inert")
+	}
+	if NewReflectAllowlist(nil) != nil || NewReflectAllowlist([]KeepRule{}) != nil {
+		t.Error("empty rule set must disable filtering")
+	}
+	typ := reflect.TypeOf(time.Time{})
+	for _, allowlist := range []*ReflectAllowlist{nilAllowlist, NewReflectAllowlist(nil)} {
+		if !allowlist.AllowsReflectType(typ) || !allowlist.AllowsPackage("time") {
+			t.Error("disabled allowlist must allow every type/package")
+		}
+	}
+}
+
+func TestLoadReflectAllowlistFile(t *testing.T) {
+	dir := t.TempDir()
+	keepFile := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(keepFile, []byte("# comment\npkg:net/http\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	allowlist, err := LoadReflectAllowlist(keepFile)
+	if err != nil {
+		t.Fatalf("LoadReflectAllowlist: %v", err)
+	}
+	if allowlist.Len() != 1 {
+		t.Fatalf("rules = %d, want 1", allowlist.Len())
+	}
+	if !allowlist.AllowsReflectType(reflect.TypeOf(http.Header{})) {
+		t.Error("loaded package rule did not keep net/http types")
+	}
+	if _, err := LoadReflectAllowlist(filepath.Join(dir, "missing.txt")); err == nil {
+		t.Error("missing allowlist file must be an error")
+	}
 }

@@ -46,6 +46,8 @@ func TestReleaseWorkflowPruneProfile(t *testing.T) {
 	for _, tc := range []struct{ name, value, want string }{
 		{"tier1", "tier1", "tier1"},
 		{"tier2", "tier2", "tier2"},
+		{"allowlist", "allowlist", "allowlist"},
+		{"allowlist-mixed-case", " AllowList ", "allowlist"},
 		{"mixed-case", " Tier2 ", "tier2"},
 		{"off", "off", "off"},
 		{"none", "none", "off"},
@@ -188,6 +190,47 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 	}
 	if !offControlRun {
 		t.Errorf("%s must run the anchors with --profile off as a green control", path)
+	}
+}
+
+// TestReleaseWorkflowDocReflectAllowlistAnchor anchors same-source allowlist
+// alignment for the generated documentation. A release linked with
+// `--profile allowlist` prunes reflect-only methods outside keep_allowlist.txt;
+// if the embedded doc.gob.zst is generated without the same allowlist, Yakit
+// autocomplete and the AI library selection advertise calls that fail at
+// runtime with "no such field or method".
+func TestReleaseWorkflowDocReflectAllowlistAnchor(t *testing.T) {
+	for _, path := range []string{
+		"../../.github/workflows/reuse-build.yml",
+		"../../.github/workflows/exp-cross-build.yml",
+	} {
+		doc, _ := loadWorkflowDoc(t, path)
+
+		var generateStep string
+		for _, job := range doc.Jobs {
+			for _, step := range job.Steps {
+				if strings.Contains(step.Run, "generate_doc.go") && strings.Contains(step.Run, "generate_local") {
+					generateStep = step.Run
+					break
+				}
+			}
+		}
+		if generateStep == "" {
+			t.Fatalf("%s must keep the local embed-doc generation step", path)
+		}
+		for _, want := range []string{
+			"REFLECT_PRUNE_PROFILE",
+			"allowlist",
+			"-reflect-allowlist tools/reflect-prune-link/keep_allowlist.txt",
+		} {
+			if !strings.Contains(generateStep, want) {
+				t.Errorf("%s generate_local must pass the keep allowlist to generate_doc.go: missing %q", path, want)
+			}
+		}
+		// The unfiltered invocation must survive for tier1/tier2/off pipelines.
+		if !strings.Contains(generateStep, `"$DOC_OUT"`) {
+			t.Errorf("%s generate_local lost the doc output argument", path)
+		}
 	}
 }
 

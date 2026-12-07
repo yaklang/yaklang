@@ -274,6 +274,46 @@ FilterReachableKeepRules(rules []KeepRule, keptByRule map[string]int) (reachable
 
 所有 `typ.Method(i)` / `MethodByName` 枚举点（`yakvm` 原生方法缓存、`document.go`、`yakdocument/dumper.go`、`ssa/extern_instance.go`、`antlr4yak`/`antlr4Lua` 运算符、`yaklib number`、`utils/cli`、`codecgrpc`）都改用该助手；字段访问、直接调用、接口分发保持原样。
 
+### 文档/补全同源白名单对齐（`doc.gob.zst`）
+
+`doc.gob.zst`（Yakit IDE 自动补全、`yakdoc` 帮助、AI `loop_yaklangcode` 库选择）由 stock 工具链生成，若不按同一份 `keep_allowlist.txt` 过滤，就会为被裁掉的内部类型（如 `*ssa.Program.GetFunction`、`rod` 内部实现）生成补全，运行时直接 `no such field or method`。
+
+对齐点（单一实现，零重复）：
+
+```go
+// tools/reflect-prune-link/linkfilter/reflect.go
+NewReflectAllowlist(rules []KeepRule) *ReflectAllowlist
+LoadReflectAllowlist(path string) (*ReflectAllowlist, error)
+(*ReflectAllowlist).AllowsReflectType(typ reflect.Type) bool   // T/*T/generic，与 linker 同语义
+(*ReflectAllowlist).AllowsPackage(pkgPath string) bool
+(*ReflectAllowlist).MatchedRule(typ reflect.Type) (KeepRule, bool)
+
+// common/yak/document.go
+DocumentHelperOptions{ReflectAllowlist *linkfilter.ReflectAllowlist}
+DocumentHelperWithOptions(funcMap, opts) / EngineToDocumentHelperWithOptions(engine, opts)
+DocumentHelperWithAllowlist(funcMap, rules) / EngineToDocumentHelperWithAllowlist(engine, rules)
+DocumentHelperWithVerboseInfo / EngineToDocumentHelperWithVerboseInfo  // 环境变量 YAK_DOC_REFLECT_ALLOWLIST 生效
+```
+
+过滤语义（与被裁二进制严格一致）：
+
+- 白名单内类型：方法、声明、文档、VSCode 片段 **100% 保留**；
+- 非白名单具体类型：**0 个方法**入库，且不再递归其方法签名（否则会把更多内部类型拉进来）；
+- 导出结构体字段：**全部保留**（`allowlist` 裁剪后字段访问仍可用）；
+- 接口方法：**永远保留**（Go linker 从不裁接口方法）；
+- 包级库函数（`ssa.Parse`、`str.ToUpper`、`http.Get`）：**永远保留**（直接 func 值，非反射可达）。
+
+生成入口：`generate_doc.go` / `generate_web_doc.go` 支持 `-reflect-allowlist <path>`（默认取 `YAK_DOC_REFLECT_ALLOWLIST`）；`generate_doc.sh` 与 `.github/workflows/{reuse-build,exp-cross-build}.yml` 在 `REFLECT_PRUNE_PROFILE=allowlist`（或 `YAK_REFLECT_PRUNE_KEEP_FILE` 已设置）时自动传入，`tier2`/`off` 流水线保持字节不变。
+
+实测（`linux/amd64`，同一 commit 生成两次）：
+
+| 产物 | `.gob.zst` | 解压 `.gob` | 结构体方法 |
+| :--- | ---: | ---: | ---: |
+| 不裁剪 | 1,487,016 B | 11,785,572 B | 21,425 |
+| `-reflect-allowlist keep_allowlist.txt` | **1,139,204 B (-23.39%)** | **9,033,249 B (-23.35%)** | **9,932 (-53.64%)** |
+
+其中 `*ssa.Program` 136 → 0、`*ssa.Function` 121 → 0、`*rod.Page` 149 → 0、`*yakvm.VirtualMachine` 30 → 0，而 `*ssaapi.Program` 75 → 75、`*mutate.FuzzHTTPRequest` 83 → 83、`*browser.BrowserInstance` 10 → 10、`time.Time` 45 → 45、库函数 3,095 → 3,095 全部保留。回归锚点：`common/yak/document_allowlist_test.go`、`tools/reflect-prune-link/linkfilter/linkfilter_test.go`。
+
 ---
 
 ## 3. 方法级进一步缩减空间（同一 `main` 基线实测全景）

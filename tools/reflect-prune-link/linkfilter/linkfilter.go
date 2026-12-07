@@ -430,14 +430,16 @@ func yakReflectReceiver[T ~uint32](ldr SymSource[T], src T) (pkg, typ, full stri
 	return pkg, name, name
 }
 
-// yakReflectKeepRuleIndex returns the index of the first keep rule matching the
-// receiver type symbol, or -1.
-func yakReflectKeepRuleIndex[T ~uint32](f *YakReflectPruneFilter, ldr SymSource[T], src T) int {
-	if f == nil || len(f.keepRules) == 0 {
-		return -1
-	}
-	pkg, typ, full := yakReflectReceiver(ldr, src)
-	for i, rule := range f.keepRules {
+// yakReflectKeepRuleIndexForReceiver is the single keep-rule matcher. It is
+// shared by the patched linker (which matches linker symbol names) and by the
+// documentation generator (which matches reflect.Type identities), so the
+// documented method surface can never drift from the shipped binary.
+//
+// pkg is the owning import path, typ the receiver type name with generic type
+// arguments stripped and full the package-qualified name used as a defensive
+// fallback for symbols without package metadata.
+func yakReflectKeepRuleIndexForReceiver(rules []KeepRule, pkg, typ, full string) int {
+	for i, rule := range rules {
 		switch rule.Kind {
 		case KeepRuleType:
 			if pkg == rule.Package && typ == rule.Type {
@@ -458,6 +460,16 @@ func yakReflectKeepRuleIndex[T ~uint32](f *YakReflectPruneFilter, ldr SymSource[
 		}
 	}
 	return -1
+}
+
+// yakReflectKeepRuleIndex returns the index of the first keep rule matching the
+// receiver type symbol, or -1.
+func yakReflectKeepRuleIndex[T ~uint32](f *YakReflectPruneFilter, ldr SymSource[T], src T) int {
+	if f == nil || len(f.keepRules) == 0 {
+		return -1
+	}
+	pkg, typ, full := yakReflectReceiver(ldr, src)
+	return yakReflectKeepRuleIndexForReceiver(f.keepRules, pkg, typ, full)
 }
 
 // YakReflectPruneMatch reports whether a reflect-only exported method must be
