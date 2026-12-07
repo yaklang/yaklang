@@ -81,3 +81,18 @@ func TestClassScopeOfConstructorsAndDestructors(t *testing.T) {
 		}
 	}
 }
+
+func TestIsCtorOrDtor(t *testing.T) {
+	for name, want := range map[string]bool{
+		"_ZN5AlphaC1Ev": true,
+		"_ZN5AlphaD2Ev": true,
+		"_ZN4node11EnvironmentC1EPNS_11IsolateDataE": true,
+		"_ZN5Alpha4set0Em":                           false,
+		"_Z3addii":                                   false,
+		"main":                                       false,
+	} {
+		if got := IsCtorOrDtor(name); got != want {
+			t.Fatalf("IsCtorOrDtor(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

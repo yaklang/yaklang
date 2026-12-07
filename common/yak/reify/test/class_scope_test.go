@@ -28,7 +28,10 @@ func liftClassLayouts(t *testing.T, binary, function string) []*structrecover.St
 	recovered, err := structrecover.RecoverDetailed(result.Program,
 		structrecover.WithPointerSize(8),
 		structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
-			return structrecover.ClassBases(result.Artifact, class)
+			if bases := structrecover.ClassBases(result.Artifact, class); len(bases) > 0 {
+				return bases
+			}
+			return structrecover.ClassBasesFromIR(result.IR, class)
 		}),
 	)
 	if err != nil {
@@ -178,4 +181,74 @@ func fieldSize(layout *structrecover.Struct, offset int64) int64 {
 		}
 	}
 	return 0
+}
+
+// TestMultipleInheritanceShiftsBaseLayout compiles a class with two bases and
+// checks that the second base subobject is shifted: First covers 0..23, Second
+// starts at 24, and Combined adds z at 40.
+func TestMultipleInheritanceShiftsBaseLayout(t *testing.T) {
+	gxx, err := exec.LookPath("g++")
+	if err != nil {
+		t.Skip("g++ is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "mi.cpp")
+	code := "#include <cstdint>\n" +
+		"struct First { uint64_t a0; uint64_t a1; virtual ~First() {} void seta(uint64_t v){a0=v;} void setb(uint64_t v){a1=v;} };\n" +
+		"struct Second { uint64_t b0; uint64_t b1; void setc(uint64_t v){b0=v;} void setd(uint64_t v){b1=v;} };\n" +
+		"struct Combined : First, Second { uint64_t z; void setz(uint64_t v){z=v;} };\n" +
+		"int main(){ Combined c; c.seta(1); c.setb(2); c.setc(3); c.setd(4); c.setz(5); return 0; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "mi")
+	build := exec.Command(gxx, "-O0", "-g", "-fno-pie", "-no-pie", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("g++: %v\n%s", err, output)
+	}
+	layouts := liftClassLayouts(t, binary, "_ZN8Combined4setzEm")
+	combined := layoutOfSize(layouts, 48)
+	if combined == nil {
+		t.Fatalf("no 48-byte Combined layout: %s", describeLayouts(layouts))
+	}
+	for _, offset := range []int64{0, 8, 16, 24, 32, 40} {
+		if size := fieldSize(combined, offset); size != 8 {
+			t.Fatalf("Combined offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
+		}
+	}
+}
+
+// TestDerivedClassLayoutFromConstructorCallsWithoutRTTI compiles with
+// -fno-rtti, so no typeinfo names the base. The constructor call with a this
+// pointer derived from arg0 is the only evidence, and the base methods still
+// join the derived layout.
+func TestDerivedClassLayoutFromConstructorCallsWithoutRTTI(t *testing.T) {
+	gxx, err := exec.LookPath("g++")
+	if err != nil {
+		t.Skip("g++ is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "inherit.cpp")
+	code := "#include <cstdint>\n" +
+		"struct Base { uint64_t pad0; uint64_t x; uint64_t y; virtual ~Base() {} void setx(uint64_t v){x=v;} void sety(uint64_t v){y=v;} };\n" +
+		"struct Derived : Base { uint64_t z; void setz(uint64_t v){z=v;} };\n" +
+		"int main(){ Derived d; d.setx(1); d.sety(2); d.setz(3); return 0; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "inherit-nortti")
+	build := exec.Command(gxx, "-O0", "-g", "-fno-rtti", "-fno-pie", "-no-pie", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("g++: %v\n%s", err, output)
+	}
+	layouts := liftClassLayouts(t, binary, "_ZN7Derived4setzEm")
+	derived := layoutOfSize(layouts, 40)
+	if derived == nil {
+		t.Fatalf("no 40-byte Derived layout: %s", describeLayouts(layouts))
+	}
+	for _, offset := range []int64{16, 24, 32} {
+		if size := fieldSize(derived, offset); size != 8 {
+			t.Fatalf("Derived offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
+		}
+	}
 }

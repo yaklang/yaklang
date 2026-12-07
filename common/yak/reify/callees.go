@@ -3,6 +3,7 @@ package reify
 import (
 	"context"
 	"encoding/binary"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -46,14 +47,25 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		limit = maxClassFunctions
 	}
 	// RTTI names the direct bases. A binary built with -fno-rtti records no
-	// typeinfo, so the class keeps its own methods only.
+	// typeinfo; there the constructor calls are the fallback evidence.
 	wanted := map[string]bool{class: true}
+	hierarchy := make(map[string][]core.ClassBase)
 	frontier := []string{class}
 	for depth := 0; depth < maxClassDepth && len(frontier) > 0; depth++ {
 		var next []string
 		for _, current := range frontier {
-			for _, base := range structrecover.ClassBases(artifact, current) {
-				if base.Offset != 0 || wanted[base.Class] {
+			bases := structrecover.ClassBases(artifact, current)
+			if len(bases) == 0 && !structrecover.HasTypeInfo(artifact, current) {
+				for _, base := range ctorClassBases(ctx, artifact, current, parsed) {
+					bases = append(bases, structrecover.ClassBase{Class: base.Class, Offset: base.Offset})
+				}
+			}
+			for _, base := range bases {
+				if base.Class == "" || base.Class == current {
+					continue
+				}
+				hierarchy[current] = appendClassBase(hierarchy[current], core.ClassBase{Class: base.Class, Offset: base.Offset})
+				if wanted[base.Class] {
 					continue
 				}
 				wanted[base.Class] = true
@@ -62,6 +74,7 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		}
 		frontier = next
 	}
+	parsed.IR.ClassBases = hierarchy
 	seen := make(map[string]bool, len(parsed.IR.Functions))
 	for _, function := range parsed.IR.Functions {
 		seen[function.Name] = true
@@ -94,6 +107,58 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		added++
 	}
 	return nil
+}
+
+// ctorClassBases discovers the subobjects a class's constructors build. The
+// evidence is a constructor call with a this pointer derived from arg0; the
+// mangled class of the callee names the subobject, and the constant offset
+// names where it starts.
+func ctorClassBases(ctx context.Context, artifact *core.Artifact, class string, parsed *asm2lowir.Result) []core.ClassBase {
+	if artifact == nil || artifact.Image == nil || parsed == nil || parsed.IR == nil {
+		return nil
+	}
+	bodies := make(map[string]*core.Function, len(parsed.IR.Functions))
+	for index := range parsed.IR.Functions {
+		bodies[parsed.IR.Functions[index].Name] = &parsed.IR.Functions[index]
+	}
+	var bases []core.ClassBase
+	seen := make(map[string]bool)
+	for _, entry := range artifact.Image.Symbols {
+		name := entry.Mangled
+		if name == "" {
+			name = entry.Name
+		}
+		if name == "" || entry.Address == 0 || symbol.ClassScope(name) != class || !symbol.IsCtorOrDtor(name) {
+			continue
+		}
+		function := bodies[name]
+		if function == nil {
+			parsedCtor, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
+			if err != nil || parsedCtor == nil || len(parsedCtor.IR.Functions) == 0 {
+				continue
+			}
+			function = &parsedCtor.IR.Functions[0]
+		}
+		subobjects := ctorSubobjects(artifact, function)
+		for _, base := range subobjects {
+			key := base.Class + "/" + strconv.FormatInt(base.Offset, 10)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			bases = append(bases, base)
+		}
+	}
+	return bases
+}
+
+func appendClassBase(bases []core.ClassBase, base core.ClassBase) []core.ClassBase {
+	for _, existing := range bases {
+		if existing.Class == base.Class && existing.Offset == base.Offset {
+			return bases
+		}
+	}
+	return append(bases, base)
 }
 
 // expandCallees appends the bodies of direct callees to a function-scoped
