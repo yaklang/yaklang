@@ -55,6 +55,7 @@ var SSAProjectTables = []any{
 func init() {
 	schema.RegisterDatabaseSchema(schema.KEY_SCHEMA_SSA_DATABASE, SSAProjectTables...)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrSourceQuotedCode)
+	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchMySQLIRTextColumns)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrCodeIndex)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrTypeIndexes)
 	// gorm.Open copies gorm.DefaultCallback exactly once and never re-reads
@@ -92,6 +93,44 @@ func patchIrSourceQuotedCode(db *gorm.DB) {
 	default:
 		// For other databases, use default TEXT type
 		log.Debugf("Database dialect %s: using default TEXT type for %s.quoted_code", dialect, TableIrSources)
+	}
+}
+
+// patchMySQLIRTextColumns lifts the 64 KiB TEXT limit on columns that hold
+// source-derived text. GORM maps `type:text` to MySQL TEXT, and MySQL rejects
+// a larger value with `Error 1406 (22001): Data too long for column 'string'`
+// in strict mode. A single string constant above 64 KiB aborts the whole
+// instruction flush, and the compile fails at persist. SQLite and PostgreSQL
+// TEXT are unbounded, so this migration is MySQL-only.
+//
+// The column type is probed before ALTER so an already-migrated database pays
+// one information_schema query per column instead of a table rebuild.
+func patchMySQLIRTextColumns(db *gorm.DB) {
+	if dialectOf(db) != sqlDialectMySQL {
+		return
+	}
+	columns := []struct{ table, column string }{
+		{TableIrCodes, "string"},
+		{TableIrCodes, "readable_name"},
+		{TableIrCodes, "extra_information"},
+		{TableIrConstPool, "string"},
+		{TableIrTypes, "string"},
+		{TableIrTypes, "extra_information"},
+	}
+	for _, item := range columns {
+		if !db.HasTable(item.table) {
+			continue
+		}
+		if columnType, ok := tableColumnType(db, item.table, item.column); ok && columnType == "longtext" {
+			continue
+		}
+		ddl := "ALTER TABLE " + QuoteIdent(db, item.table) +
+			" MODIFY COLUMN " + QuoteIdent(db, item.column) + " LONGTEXT"
+		if err := nativeExec(db, ddl); err != nil {
+			log.Warnf("failed to widen %s.%s to LONGTEXT for MySQL: %v", item.table, item.column, err)
+			continue
+		}
+		log.Infof("MySQL: %s.%s column type changed to LONGTEXT", item.table, item.column)
 	}
 }
 

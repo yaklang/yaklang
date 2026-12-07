@@ -118,6 +118,21 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		// patchIrSourceQuotedCode logs a warning instead of failing the open;
 		// assert the column type so the ALTER TABLE is actually covered.
 		require.Equal(t, "longtext", dataType)
+		// Source-derived strings above MySQL's 64 KiB TEXT limit must not
+		// abort instruction persistence. The migration widens every column
+		// that can hold a long constant, a type body or call metadata.
+		for _, column := range []struct{ table, name string }{
+			{TableIrCodes, "string"},
+			{TableIrCodes, "readable_name"},
+			{TableIrCodes, "extra_information"},
+			{TableIrConstPool, "string"},
+			{TableIrTypes, "string"},
+			{TableIrTypes, "extra_information"},
+		} {
+			columnType, ok := tableColumnType(db, column.table, column.name)
+			require.True(t, ok, "%s: tableColumnType could not find %s.%s", backend, column.table, column.name)
+			require.Equal(t, "longtext", columnType, "%s: %s.%s must hold source text larger than 64 KiB", backend, column.table, column.name)
+		}
 	}
 
 	if backend == "sqlite" || backend == "postgres" {
@@ -271,6 +286,39 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	nativeType := GetIrTypeItemById(db, program, 1)
 	require.NotNil(t, nativeType)
 	require.Equal(t, "second", nativeType.String)
+
+	// MySQL TEXT stops at 64 KiB in strict mode and rejects the row with
+	// `Data too long for column 'string'`. One string constant above that
+	// limit must survive the const pool, the IR row and the type row.
+	largeText := "conformance-large-" + strings.Repeat("y", 70*1024)
+	largeConstID := InternIrConst(program, IrConstKindString, largeText)
+	require.NotZero(t, largeConstID)
+	require.NoError(t, GetIrConstPool(program).Flush(db))
+	largeValue := GetIrConstValue(db, program, largeConstID)
+	require.NotNil(t, largeValue)
+	require.Equal(t, largeText, largeValue.Text)
+
+	require.NoError(t, SaveIrCodeBatch(db, []*IrCode{{
+		ProgramName: program,
+		CodeID:      3,
+		Opcode:      1,
+		ConstID:     largeConstID,
+		String:      largeText,
+	}}))
+	largeCode := nativeGetIrCodeItemById(db, program, 3)
+	require.NotNil(t, largeCode)
+	require.Equal(t, largeText, largeCode.String)
+
+	require.NoError(t, SaveIrTypeBatch(db, []*IrType{{
+		ProgramName:      program,
+		TypeId:           2,
+		String:           largeText,
+		ExtraInformation: largeText,
+	}}))
+	largeType := GetIrTypeItemById(db, program, 2)
+	require.NotNil(t, largeType)
+	require.Equal(t, largeText, largeType.String)
+	require.Equal(t, largeText, largeType.ExtraInformation)
 
 	// Name pool: reserveNamePoolID issues the quoted MAX(name_id) query.
 	cache := NewNameCache(program, true)
