@@ -7,9 +7,21 @@ func GetKotlinLexerSerializedATN() []int32 {
 	return KotlinLexerLexerStaticData.serializedATN
 }
 
+// GetKotlinLexerATN returns the grammar's shared, initialized ATN.
+func GetKotlinLexerATN() *antlr.ATN {
+	KotlinLexerInit()
+	return KotlinLexerLexerStaticData.atn
+}
+
 func GetKotlinParserSerializedATN() []int32 {
 	KotlinParserInit()
 	return KotlinParserParserStaticData.serializedATN
+}
+
+// GetKotlinParserATN returns the grammar's shared, initialized ATN.
+func GetKotlinParserATN() *antlr.ATN {
+	KotlinParserInit()
+	return KotlinParserParserStaticData.atn
 }
 
 func (l *KotlinLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

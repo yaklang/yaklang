@@ -7,9 +7,21 @@ func GetLexerSerializedATN() []int32 {
 	return YaklangLexerLexerStaticData.serializedATN
 }
 
+// GetLexerATN returns the grammar's shared, initialized ATN.
+func GetLexerATN() *antlr.ATN {
+	YaklangLexerInit()
+	return YaklangLexerLexerStaticData.atn
+}
+
 func GetParserSerializedATN() []int32 {
 	YaklangParserInit()
 	return YaklangParserParserStaticData.serializedATN
+}
+
+// GetParserATN returns the grammar's shared, initialized ATN.
+func GetParserATN() *antlr.ATN {
+	YaklangParserInit()
+	return YaklangParserParserStaticData.atn
 }
 
 func (l *YaklangLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

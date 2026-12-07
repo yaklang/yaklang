@@ -7,9 +7,21 @@ func GetRustLexerSerializedATN() []int32 {
 	return RustLexerLexerStaticData.serializedATN
 }
 
+// GetRustLexerATN returns the grammar's shared, initialized ATN.
+func GetRustLexerATN() *antlr.ATN {
+	RustLexerInit()
+	return RustLexerLexerStaticData.atn
+}
+
 func GetRustParserSerializedATN() []int32 {
 	RustParserInit()
 	return RustParserParserStaticData.serializedATN
+}
+
+// GetRustParserATN returns the grammar's shared, initialized ATN.
+func GetRustParserATN() *antlr.ATN {
+	RustParserInit()
+	return RustParserParserStaticData.atn
 }
 
 func (l *RustLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

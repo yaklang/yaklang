@@ -401,8 +401,15 @@ func (p *<parser.name>) <currentRule.escapedName; format="cap">(<currentRule.arg
 	this := p
 	_ = this
 
-	localctx = New<currentRule.ctxType>(p, p.GetParserRuleContext(), p.GetState()<currentRule.args:{a | , <a.escapedName>}>)
+	<if(altLabelCtxs && !contextSuperClass && !namedActions.init && !rest(rest(currentRule.altToContext)))>
+	if _, reuse := p.TakeRuleEntryContext(<parser.name>RULE_<currentRule.name>); !reuse {
+		localctx = New<currentRule.ctxType>(p, p.GetParserRuleContext(), p.GetState()<currentRule.args:{a | , <a.escapedName>}>)
+		p.EnterRule(localctx, <currentRule.startState>, <parser.name>RULE_<currentRule.name>)
+	}
+	<else>
+	<ruleEntry(currentRule, altLabelCtxs, namedActions, "p.GetParserRuleContext()", "p.GetState()")>
 	p.EnterRule(localctx, <currentRule.startState>, <parser.name>RULE_<currentRule.name>)
+	<endif>
 	<if(namedActions.init)>
 	<namedActions.init>
 	<endif>
@@ -469,7 +476,7 @@ func (p *<parser.name>) <currentRule.escapedName>(_p int<args:{a | , <a.escapedN
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = New<currentRule.ctxType>(p, p.GetParserRuleContext(), _parentState<args:{a | , <a.escapedName>}>)
+	<ruleEntry(currentRule, altLabelCtxs, namedActions, "_parentctx", "_parentState")>
 	var _prevctx I<currentRule.ctxType> = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := <currentRule.startState>
@@ -517,9 +524,48 @@ func (p *<parser.name>) <currentRule.escapedName>(_p int<args:{a | , <a.escapedN
 }
 >>
 
+ruleEntry(currentRule, altLabelCtxs, namedActions, parent, state) ::= <<
+<if(altLabelCtxs)>
+var _ruleEntry antlr.ParserRuleContext
+<endif>
+<if(altLabelCtxs && !contextSuperClass && !namedActions.init)>
+_entry, _reuseEntry := p.TakeRuleEntryContext(<parser.name>RULE_<currentRule.name>)
+if _entry != nil {
+	base := _entry.(*<currentRule.ctxType>)
+	*base = *New<currentRule.ctxType>(p, <parent>, <state><currentRule.args:{a | , <a.escapedName>}>)
+	localctx = base
+} else {
+	localctx = New<currentRule.ctxType>(p, <parent>, <state><currentRule.args:{a | , <a.escapedName>}>)
+}
+if _reuseEntry {
+	_ruleEntry = localctx
+}
+<else>
+localctx = New<currentRule.ctxType>(p, <parent>, <state><currentRule.args:{a | , <a.escapedName>}>)
+<endif>
+>>
+
 CodeBlockForOuterMostAlt(currentOuterMostAltCodeBlock, locals, preamble, ops) ::= <<
-<if(currentOuterMostAltCodeBlock.altLabel)>localctx = New<currentOuterMostAltCodeBlock.altLabel; format="cap">Context(p, localctx)<endif>
+<if(currentOuterMostAltCodeBlock.altLabel)>
+<if(!contextSuperClass && !currentRule.namedActions.init && !rest(rest(currentRule.altToContext)))>
+if localctx == nil {
+	localctx = func() *<currentOuterMostAltCodeBlock.altLabel; format="cap">Context {
+		base := New<currentRule.ctxType>(p, p.GetParserRuleContext(), p.GetState()<currentRule.args:{a | , <a.escapedName>}>)
+		return New<currentOuterMostAltCodeBlock.altLabel; format="cap">Context(p, base)
+	}()
+	p.EnterRule(localctx, <currentRule.startState>, <parser.name>RULE_<currentRule.name>)
+} else {
+	localctx = New<currentOuterMostAltCodeBlock.altLabel; format="cap">Context(p, localctx)
+}
 p.EnterOuterAlt(localctx, <currentOuterMostAltCodeBlock.alt.altNum>)
+<else>
+localctx = New<currentOuterMostAltCodeBlock.altLabel; format="cap">Context(p, localctx)
+p.EnterOuterAlt(localctx, <currentOuterMostAltCodeBlock.alt.altNum>)
+<recycleRuleEntry()>
+<endif>
+<else>
+p.EnterOuterAlt(localctx, <currentOuterMostAltCodeBlock.alt.altNum>)
+<endif>
 <CodeBlockForAlt(currentAltCodeBlock=currentOuterMostAltCodeBlock, ...)>
 >>
 
@@ -541,7 +587,12 @@ CodeBlockForAlt(currentAltCodeBlock, locals, preamble, ops) ::= <<
 
 LL1AltBlock(choice, preamble, alts, error) ::= <<
 p.SetState(<choice.stateNumber>)
-p.GetErrorHandler().Sync(p)
+<if(choice.label || preamble)>
+p.SyncParser(p)
+<else>
+{
+_lookahead := p.SyncLA1For(p)
+<endif>
 if p.HasError() {
 	goto errorExit
 }
@@ -554,7 +605,7 @@ if p.HasError() {
 <endif>
 
 
-switch p.GetTokenStream().LA(1) {
+switch <if(choice.label || preamble)>p.GetTokenStream().LA(1)<else>_lookahead<endif> {
 <if(choice.altLook && alts)>
 <choice.altLook, alts:{look, alt | case <look:{l | <parser.name><l.name>}; separator=", ">:
 	<alt>}; separator="\n\n">
@@ -566,15 +617,19 @@ default:
 	<error>
 	<endif>
 }
+<if(!choice.label && !preamble)>
+}
+<endif>
 >>
 
 LL1OptionalBlock(choice, alts, error) ::= <<
+{
 p.SetState(<choice.stateNumber>)
-p.GetErrorHandler().Sync(p)
+_lookahead := p.SyncLA1For(p)
 if p.HasError() {
 	goto errorExit
 }
-switch p.GetTokenStream().LA(1) {
+switch _lookahead {
 <if(choice.altLook && alts)>
 <choice.altLook, alts:{look, alt | case <look:{l | <parser.name><l.name>}; separator=", ">:
 	<alt>}; separator="\n\n">
@@ -583,23 +638,12 @@ switch p.GetTokenStream().LA(1) {
 <endif>
 default:
 }
+}
 >>
 
 LL1OptionalBlockSingleAlt(choice, expr, alts, preamble, error, followExpr) ::= <<
 p.SetState(<choice.stateNumber>)
-<! TODO: this should not consume anything but does I think;
- See TokenMismatch2 test, which fails w/o this sync.
- But, see TestLeftRecursion.testJavaExpressions_10, 11 which fails with sync()
- !>
-p.GetErrorHandler().Sync(p)
-if p.HasError() {
-	goto errorExit
-}
-<if(preamble)>
-<preamble; separator="\n">
-
-
-<endif>
+<syncAndCapture(choice.expr.varName, preamble)>
 if <expr> {
 	<if(alts)>
 	<alts; separator="\n">
@@ -611,61 +655,49 @@ if <expr> {
 
 LL1StarBlockSingleAlt(choice, loopExpr, alts, preamble, iteration) ::= <<
 p.SetState(<choice.stateNumber>)
-p.GetErrorHandler().Sync(p)
-if p.HasError() {
-	goto errorExit
-}
-<if(preamble)>
-<preamble; separator="\n">
-
-
-<endif>
+<syncAndCapture(choice.loopExpr.varName, preamble)>
 for <loopExpr> {
 	<if(alts)>
 	<alts; separator="\n">
 	<endif>
 	p.SetState(<choice.loopBackStateNumber>)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-    	goto errorExit
-    }
-	<if(iteration)>
-	<iteration>
-	<endif>
+	<syncAndCapture(choice.loopExpr.varName, iteration)>
 }
 >>
 
 LL1PlusBlockSingleAlt(choice, loopExpr, alts, preamble, iteration) ::= <<
 p.SetState(<choice.blockStartStateNumber>)<! alt block decision !>
-p.GetErrorHandler().Sync(p)
-if p.HasError() {
-	goto errorExit
-}
-<if(preamble)>
-<preamble; separator="\n">
-
-
-<endif>
+<syncAndCapture(choice.loopExpr.varName, preamble)>
 for ok := true; ok; ok = <loopExpr> {
 	<if(alts)>
 	<alts; separator="\n">
 	<endif>
 	p.SetState(<choice.stateNumber>)<! loopback/exit decision !>
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-    	goto errorExit
-    }
-	<if(iteration)>
-	<iteration>
-	<endif>
+	<syncAndCapture(choice.loopExpr.varName, iteration)>
 }
+>>
+
+// The LL1 single-alt model captures only the next token type before testing
+// its inline lookahead set. Preserve other model preambles if present.
+syncAndCapture(varName, capture) ::= <<
+<if(varName && capture)>
+<varName> = p.SyncLA1For(p)
+<else>
+p.SyncParser(p)
+<endif>
+if p.HasError() {
+	goto errorExit
+}
+<if(capture && !varName)>
+<capture; separator="\n">
+<endif>
 >>
 
 // LL(*) stuff
 
 AltBlock(choice, preamble, alts, error) ::= <<
 p.SetState(<choice.stateNumber>)
-p.GetErrorHandler().Sync(p)
+p.SyncParser(p)
 if p.HasError() {
 	goto errorExit
 }
@@ -691,7 +723,7 @@ case antlr.ATNInvalidAltNumber:
 
 OptionalBlock(choice, alts, error) ::= <<
 p.SetState(<choice.stateNumber>)
-p.GetErrorHandler().Sync(p)
+p.SyncParser(p)
 
 <if(alts)>
 
@@ -705,7 +737,7 @@ p.GetErrorHandler().Sync(p)
 
 StarBlock(choice, alts, Sync, iteration) ::= <<
 p.SetState(<choice.stateNumber>)
-p.GetErrorHandler().Sync(p)
+p.SyncParser(p)
 if p.HasError() {
 	goto errorExit
 }
@@ -723,7 +755,7 @@ for _alt != <choice.exitAlt> && _alt != antlr.ATNInvalidAltNumber {
 		<endif>
 	}
 	p.SetState(<choice.loopBackStateNumber>)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
     	goto errorExit
     }
@@ -736,7 +768,7 @@ for _alt != <choice.exitAlt> && _alt != antlr.ATNInvalidAltNumber {
 
 PlusBlock(choice, alts, error) ::= <<
 p.SetState(<choice.blockStartStateNumber>)<! alt block decision !>
-p.GetErrorHandler().Sync(p)
+p.SyncParser(p)
 if p.HasError() {
 	goto errorExit
 }
@@ -756,7 +788,7 @@ for ok := true; ok; ok = _alt != <choice.exitAlt> && _alt != antlr.ATNInvalidAlt
 	}
 
 	p.SetState(<choice.loopBackStateNumber>)<! loopback/exit decision !>
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	_alt = <adaptivePredict(choice)>
 	if p.HasError() {
 		goto errorExit
@@ -835,11 +867,11 @@ MatchToken(m) ::= <<
 	p.SetState(<m.stateNumber>)
 	<if(m.labels)>
 
-	var _m = p.Match(<parser.name><m.escapedName>)
+	var _m = p.MatchFast(<parser.name><m.escapedName>)
 
 	<m.labels:{l | <labelref(l)> = _m}; separator="\n">
 	<else>
-	p.Match(<parser.name><m.escapedName>)
+	p.MatchFast(<parser.name><m.escapedName>)
 	<endif>
 	if p.HasError() {
 			// Recognition error - abort rule
@@ -996,19 +1028,12 @@ ContextTokenListIndexedGetterDecl(t) ::= <<
 
 ContextRuleGetterDecl(r) ::= <<
 <r.escapedName; format="cap">() I<r.ctxName><if(!r.signature)> {
-	var t antlr.RuleContext;
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(I<r.ctxName>); ok {
-			t = ctx.(antlr.RuleContext);
-			break
+		if child, ok := ctx.(I<r.ctxName>); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(I<r.ctxName>)
+	return nil
 }<endif>
 >>
 
@@ -1026,7 +1051,7 @@ All<r.escapedName; format="cap">() []I<r.ctxName><if(!r.signature)> {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(I<r.ctxName>); ok {
-			tst[i] = t.(I<r.ctxName>)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1037,23 +1062,16 @@ All<r.escapedName; format="cap">() []I<r.ctxName><if(!r.signature)> {
 
 ContextRuleListIndexedGetterDecl(r) ::= <<
 <r.escapedName; format="cap">(i int) I<r.ctxName><if(!r.signature)> {
-	var t antlr.RuleContext;
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(I<r.ctxName>); ok {
+		if child, ok := ctx.(I<r.ctxName>); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext);
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(I<r.ctxName>)
+	return nil
 }<endif>
 >>
 
@@ -1312,11 +1330,17 @@ type <struct.escapedName> struct {
 }
 
 func New<struct.escapedName>(parser antlr.Parser, ctx antlr.ParserRuleContext) *<struct.escapedName> {
+	<if(contextSuperClass)>
 	var p = new(<struct.escapedName>)
 
 	InitEmpty<currentRule.name; format="cap">Context(&p.<currentRule.name; format="cap">Context)
 	p.parser = parser
 	p.CopyAll(ctx.(*<currentRule.name; format="cap">Context))
+	<else>
+	p := &<struct.escapedName>{<currentRule.name; format="cap">Context: *ctx.(*<currentRule.name; format="cap">Context)}
+	p.BaseParserRuleContext.ResetForAlternative(<parser.name>RULE_<currentRule.name>)
+	p.parser = parser
+	<endif>
 
 	return p
 }
@@ -1439,7 +1463,9 @@ p.PushNewRecursionContext(localctx, _startState, <parser.name>RULE_<ruleName>)
 >>
 
 recRuleLabeledAltStartAction(ruleName, currentAltLabel, label, isListLabel) ::= <<
-localctx = New<currentAltLabel; format="cap">Context(p, New<ruleName; format="cap">Context(p, _parentctx, _parentState))
+localctx = func() *<currentAltLabel; format="cap">Context {
+	return New<currentAltLabel; format="cap">Context(p, New<ruleName; format="cap">Context(p, _parentctx, _parentState))
+}()
 <if(label)>
 <if(isListLabel)>
 localctx.(*<currentAltLabel; format="cap">Context).<label> = append(localctx.(*<currentAltLabel; format="cap">Context).<label>, _prevctx)
@@ -1455,11 +1481,19 @@ p.PushNewRecursionContext(localctx, _startState, <parser.name>RULE_<ruleName>)
 recRuleReplaceContext(ctxName) ::= <<
 localctx = New<ctxName>Context(p, localctx)
 p.SetParserRuleContext(localctx)
+<recycleRuleEntry()>
 _prevctx = localctx
 >>
 
+recycleRuleEntry() ::= <<
+if _ruleEntry != nil {
+	p.RecycleRuleEntryContext(_ruleEntry)
+	_ruleEntry = nil
+}
+>>
+
 recRuleSetPrevCtx() ::= <<
-if p.GetParseListeners() != nil {
+if len(p.GetParseListeners()) != 0 {
 	p.TriggerExitRuleEvent()
 }
 _prevctx = localctx

@@ -113,7 +113,7 @@ func reservesSuffix(ctx antlr.ParserRuleContext) bool {
 
 func (p *PHPParser) predictPrefix(input antlr.TokenStream, state antlr.DecisionState, ctx antlr.ParserRuleContext) int {
 	token, next := input.LA(1), input.LA(2)
-	kind, alternatives := state.GetStateType(), len(state.GetTransitions())
+	kind, alternatives := state.GetStateType(), antlr.ATNTransitionCount(state)
 	switch state.GetRuleIndex() {
 	case PHPParserRULE_phpBlock:
 		if token == PHPParserNamespace && namespaceDeclarationPrefix(input) {

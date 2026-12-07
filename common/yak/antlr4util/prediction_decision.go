@@ -27,7 +27,7 @@ func bindPredictionDecisions(table []uint8, atn *antlr.ATN, code uint8, rule, st
 	found := 0
 	var selected antlr.DecisionState
 	for i, state := range atn.DecisionToState {
-		if state.GetRuleIndex() != rule || state.GetStateType() != stateType || len(state.GetTransitions()) != alternatives {
+		if state.GetRuleIndex() != rule || state.GetStateType() != stateType || antlr.ATNTransitionCount(state) != alternatives {
 			continue
 		}
 		if match != nil && !match(atn.NextTokensNoContext(state)) {

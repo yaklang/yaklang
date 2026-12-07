@@ -55,7 +55,7 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(luaparser.GetLuaLexerSerializedATN(), luaparser.GetLuaParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(luaparser.GetLuaLexerATN(), luaparser.GetLuaParserATN())
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

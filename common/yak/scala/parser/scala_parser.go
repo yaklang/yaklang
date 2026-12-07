@@ -1586,21 +1586,21 @@ func (p *ScalaParser) ColonTripleOpen() (localctx IColonTripleOpenContext) {
 	_ = this
 
 	localctx = NewColonTripleOpenContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 0, ScalaParserRULE_colonTripleOpen)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(331)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserCOLON {
 		{
 			p.SetState(330)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1609,51 +1609,53 @@ func (p *ScalaParser) ColonTripleOpen() (localctx IColonTripleOpenContext) {
 
 	}
 	p.SetState(338)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserINDENT:
-		{
-			p.SetState(333)
-			p.Match(ScalaParserINDENT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserLBRACE:
-		{
-			p.SetState(334)
-			p.Match(ScalaParserLBRACE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(336)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext()) == 1 {
+		switch _lookahead {
+		case ScalaParserINDENT:
 			{
-				p.SetState(335)
-				p.Match(ScalaParserINDENT)
+				p.SetState(333)
+				p.MatchFast(ScalaParserINDENT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		} else if p.HasError() { // JIM
+		case ScalaParserLBRACE:
+			{
+				p.SetState(334)
+				p.MatchFast(ScalaParserLBRACE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(336)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(335)
+					p.MatchFast(ScalaParserINDENT)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -1737,9 +1739,10 @@ func (p *ScalaParser) TripleOpen() (localctx ITripleOpenContext) {
 	_ = this
 
 	localctx = NewTripleOpenContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 2, ScalaParserRULE_tripleOpen)
 	p.SetState(344)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -1749,7 +1752,7 @@ func (p *ScalaParser) TripleOpen() (localctx ITripleOpenContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(340)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1760,7 +1763,7 @@ func (p *ScalaParser) TripleOpen() (localctx ITripleOpenContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(341)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1771,7 +1774,7 @@ func (p *ScalaParser) TripleOpen() (localctx ITripleOpenContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(342)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1779,7 +1782,7 @@ func (p *ScalaParser) TripleOpen() (localctx ITripleOpenContext) {
 		}
 		{
 			p.SetState(343)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1871,9 +1874,10 @@ func (p *ScalaParser) TripleClose() (localctx ITripleCloseContext) {
 	_ = this
 
 	localctx = NewTripleCloseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 4, ScalaParserRULE_tripleClose)
 	p.SetState(350)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -1883,7 +1887,7 @@ func (p *ScalaParser) TripleClose() (localctx ITripleCloseContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(346)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1891,7 +1895,7 @@ func (p *ScalaParser) TripleClose() (localctx ITripleCloseContext) {
 		}
 		{
 			p.SetState(347)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1902,7 +1906,7 @@ func (p *ScalaParser) TripleClose() (localctx ITripleCloseContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(348)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1913,7 +1917,7 @@ func (p *ScalaParser) TripleClose() (localctx ITripleCloseContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(349)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2000,11 +2004,12 @@ func (p *ScalaParser) Indent() (localctx IIndentContext) {
 	_ = this
 
 	localctx = NewIndentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 6, ScalaParserRULE_indent)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(352)
-		p.Match(ScalaParserINDENT)
+		p.MatchFast(ScalaParserINDENT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2087,11 +2092,12 @@ func (p *ScalaParser) Outdent() (localctx IOutdentContext) {
 	_ = this
 
 	localctx = NewOutdentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 8, ScalaParserRULE_outdent)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(354)
-		p.Match(ScalaParserDEDENT)
+		p.MatchFast(ScalaParserDEDENT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2184,63 +2190,66 @@ func (p *ScalaParser) End_of_stat() (localctx IEnd_of_statContext) {
 	_ = this
 
 	localctx = NewEnd_of_statContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 10, ScalaParserRULE_end_of_stat)
 	var _alt int
 
 	p.SetState(362)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserNEWLINE:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(357)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(356)
-					p.Match(ScalaParserNEWLINE)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+
+		switch _lookahead {
+		case ScalaParserNEWLINE:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(357)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(356)
+						p.MatchFast(ScalaParserNEWLINE)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
 				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				p.SetState(359)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
 
-			p.SetState(359)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
+		case ScalaParserSEMI:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(361)
+				p.MatchFast(ScalaParserSEMI)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	case ScalaParserSEMI:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(361)
-			p.Match(ScalaParserSEMI)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -2310,19 +2319,12 @@ func NewCompilationUnitContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *CompilationUnitContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *CompilationUnitContext) TopStats() ITopStatsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITopStatsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITopStatsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITopStatsContext)
+	return nil
 }
 
 func (s *CompilationUnitContext) EOF() antlr.TerminalNode {
@@ -2350,7 +2352,7 @@ func (s *CompilationUnitContext) AllQualId() []IQualIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQualIdContext); ok {
-			tst[i] = t.(IQualIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2359,23 +2361,16 @@ func (s *CompilationUnitContext) AllQualId() []IQualIdContext {
 }
 
 func (s *CompilationUnitContext) QualId(i int) IQualIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualIdContext); ok {
+		if child, ok := ctx.(IQualIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualIdContext)
+	return nil
 }
 
 func (s *CompilationUnitContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -2391,7 +2386,7 @@ func (s *CompilationUnitContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2400,23 +2395,16 @@ func (s *CompilationUnitContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *CompilationUnitContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *CompilationUnitContext) GetRuleContext() antlr.RuleContext {
@@ -2432,6 +2420,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 	_ = this
 
 	localctx = NewCompilationUnitContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 12, ScalaParserRULE_compilationUnit)
 	var _la int
 
@@ -2439,7 +2428,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(371)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2451,7 +2440,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 		if _alt == 1 {
 			{
 				p.SetState(364)
-				p.Match(ScalaParserPACKAGE)
+				p.MatchFast(ScalaParserPACKAGE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -2462,11 +2451,10 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 				p.QualId()
 			}
 			p.SetState(367)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 				{
@@ -2478,7 +2466,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 
 		}
 		p.SetState(373)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -2493,7 +2481,7 @@ func (p *ScalaParser) CompilationUnit() (localctx ICompilationUnitContext) {
 	}
 	{
 		p.SetState(375)
-		p.Match(ScalaParserEOF)
+		p.MatchFast(ScalaParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2575,7 +2563,7 @@ func (s *TopStatsContext) AllTopStat() []ITopStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITopStatContext); ok {
-			tst[i] = t.(ITopStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2584,23 +2572,16 @@ func (s *TopStatsContext) AllTopStat() []ITopStatContext {
 }
 
 func (s *TopStatsContext) TopStat(i int) ITopStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITopStatContext); ok {
+		if child, ok := ctx.(ITopStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITopStatContext)
+	return nil
 }
 
 func (s *TopStatsContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -2616,7 +2597,7 @@ func (s *TopStatsContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2625,23 +2606,16 @@ func (s *TopStatsContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *TopStatsContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *TopStatsContext) GetRuleContext() antlr.RuleContext {
@@ -2657,6 +2631,7 @@ func (p *ScalaParser) TopStats() (localctx ITopStatsContext) {
 	_ = this
 
 	localctx = NewTopStatsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 14, ScalaParserRULE_topStats)
 	var _la int
 
@@ -2666,11 +2641,10 @@ func (p *ScalaParser) TopStats() (localctx ITopStatsContext) {
 		p.TopStat()
 	}
 	p.SetState(383)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 		{
@@ -2683,11 +2657,11 @@ func (p *ScalaParser) TopStats() (localctx ITopStatsContext) {
 		}
 
 		p.SetState(385)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -2760,51 +2734,30 @@ func NewTopStatContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *TopStatContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TopStatContext) ImportDecl() IImportDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportDeclContext)
+	return nil
 }
 
 func (s *TopStatContext) ExportDecl() IExportDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExportDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExportDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExportDeclContext)
+	return nil
 }
 
 func (s *TopStatContext) Def_() IDef_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDef_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDef_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDef_Context)
+	return nil
 }
 
 func (s *TopStatContext) AllAnnotation() []IAnnotationContext {
@@ -2820,7 +2773,7 @@ func (s *TopStatContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2829,23 +2782,16 @@ func (s *TopStatContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *TopStatContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TopStatContext) AllModifier() []IModifierContext {
@@ -2861,7 +2807,7 @@ func (s *TopStatContext) AllModifier() []IModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IModifierContext); ok {
-			tst[i] = t.(IModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2870,87 +2816,52 @@ func (s *TopStatContext) AllModifier() []IModifierContext {
 }
 
 func (s *TopStatContext) Modifier(i int) IModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifierContext); ok {
+		if child, ok := ctx.(IModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifierContext)
+	return nil
 }
 
 func (s *TopStatContext) Extension_() IExtension_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExtension_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExtension_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExtension_Context)
+	return nil
 }
 
 func (s *TopStatContext) Packaging() IPackagingContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPackagingContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPackagingContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPackagingContext)
+	return nil
 }
 
 func (s *TopStatContext) PackageObject() IPackageObjectContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPackageObjectContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPackageObjectContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPackageObjectContext)
+	return nil
 }
 
 func (s *TopStatContext) EndMarker() IEndMarkerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEndMarkerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEndMarkerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEndMarkerContext)
+	return nil
 }
 
 func (s *TopStatContext) GetRuleContext() antlr.RuleContext {
@@ -2966,11 +2877,12 @@ func (p *ScalaParser) TopStat() (localctx ITopStatContext) {
 	_ = this
 
 	localctx = NewTopStatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 16, ScalaParserRULE_topStat)
 	var _la int
 
 	p.SetState(405)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2993,11 +2905,10 @@ func (p *ScalaParser) TopStat() (localctx ITopStatContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(391)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserAT {
 			{
@@ -3006,18 +2917,17 @@ func (p *ScalaParser) TopStat() (localctx ITopStatContext) {
 			}
 
 			p.SetState(393)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(397)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709541896) != 0 {
 			{
@@ -3026,11 +2936,11 @@ func (p *ScalaParser) TopStat() (localctx ITopStatContext) {
 			}
 
 			p.SetState(399)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(400)
@@ -3138,51 +3048,30 @@ func (s *PackagingContext) PACKAGE() antlr.TerminalNode {
 }
 
 func (s *PackagingContext) QualId() IQualIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualIdContext)
+	return nil
 }
 
 func (s *PackagingContext) ColonTripleOpen() IColonTripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonTripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonTripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonTripleOpenContext)
+	return nil
 }
 
 func (s *PackagingContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *PackagingContext) COLON() antlr.TerminalNode {
@@ -3190,19 +3079,12 @@ func (s *PackagingContext) COLON() antlr.TerminalNode {
 }
 
 func (s *PackagingContext) TopStats() ITopStatsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITopStatsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITopStatsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITopStatsContext)
+	return nil
 }
 
 func (s *PackagingContext) GetRuleContext() antlr.RuleContext {
@@ -3218,13 +3100,14 @@ func (p *ScalaParser) Packaging() (localctx IPackagingContext) {
 	_ = this
 
 	localctx = NewPackagingContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 18, ScalaParserRULE_packaging)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(407)
-		p.Match(ScalaParserPACKAGE)
+		p.MatchFast(ScalaParserPACKAGE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3235,7 +3118,7 @@ func (p *ScalaParser) Packaging() (localctx IPackagingContext) {
 		p.QualId()
 	}
 	p.SetState(411)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3244,7 +3127,7 @@ func (p *ScalaParser) Packaging() (localctx IPackagingContext) {
 	case 1:
 		{
 			p.SetState(409)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3261,11 +3144,10 @@ func (p *ScalaParser) Packaging() (localctx IPackagingContext) {
 		p.ColonTripleOpen()
 	}
 	p.SetState(415)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&470796729545128) != 0) || _la == ScalaParserAT {
 		{
@@ -3349,19 +3231,12 @@ func (s *PackageObjectContext) OBJECT() antlr.TerminalNode {
 }
 
 func (s *PackageObjectContext) ObjectDef() IObjectDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IObjectDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IObjectDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IObjectDefContext)
+	return nil
 }
 
 func (s *PackageObjectContext) GetRuleContext() antlr.RuleContext {
@@ -3377,11 +3252,12 @@ func (p *ScalaParser) PackageObject() (localctx IPackageObjectContext) {
 	_ = this
 
 	localctx = NewPackageObjectContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 20, ScalaParserRULE_packageObject)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(419)
-		p.Match(ScalaParserPACKAGE)
+		p.MatchFast(ScalaParserPACKAGE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3389,7 +3265,7 @@ func (p *ScalaParser) PackageObject() (localctx IPackageObjectContext) {
 	}
 	{
 		p.SetState(420)
-		p.Match(ScalaParserOBJECT)
+		p.MatchFast(ScalaParserOBJECT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3465,19 +3341,12 @@ func (s *EndMarkerContext) END() antlr.TerminalNode {
 }
 
 func (s *EndMarkerContext) EndMarkerTag() IEndMarkerTagContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEndMarkerTagContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEndMarkerTagContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEndMarkerTagContext)
+	return nil
 }
 
 func (s *EndMarkerContext) GetRuleContext() antlr.RuleContext {
@@ -3493,11 +3362,12 @@ func (p *ScalaParser) EndMarker() (localctx IEndMarkerContext) {
 	_ = this
 
 	localctx = NewEndMarkerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 22, ScalaParserRULE_endMarker)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(423)
-		p.Match(ScalaParserEND)
+		p.MatchFast(ScalaParserEND)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3578,19 +3448,12 @@ func NewEndMarkerTagContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *EndMarkerTagContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EndMarkerTagContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *EndMarkerTagContext) IF() antlr.TerminalNode {
@@ -3646,9 +3509,10 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 	_ = this
 
 	localctx = NewEndMarkerTagContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 24, ScalaParserRULE_endMarkerTag)
 	p.SetState(437)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3665,7 +3529,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(427)
-			p.Match(ScalaParserIF)
+			p.MatchFast(ScalaParserIF)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3676,7 +3540,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(428)
-			p.Match(ScalaParserWHILE)
+			p.MatchFast(ScalaParserWHILE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3687,7 +3551,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(429)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3698,7 +3562,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(430)
-			p.Match(ScalaParserMATCH)
+			p.MatchFast(ScalaParserMATCH)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3709,7 +3573,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(431)
-			p.Match(ScalaParserTRY)
+			p.MatchFast(ScalaParserTRY)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3720,7 +3584,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(432)
-			p.Match(ScalaParserNEW)
+			p.MatchFast(ScalaParserNEW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3731,7 +3595,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(433)
-			p.Match(ScalaParserTHIS)
+			p.MatchFast(ScalaParserTHIS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3742,7 +3606,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 9)
 		{
 			p.SetState(434)
-			p.Match(ScalaParserGIVEN)
+			p.MatchFast(ScalaParserGIVEN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3753,7 +3617,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(435)
-			p.Match(ScalaParserEXTENSION)
+			p.MatchFast(ScalaParserEXTENSION)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3764,7 +3628,7 @@ func (p *ScalaParser) EndMarkerTag() (localctx IEndMarkerTagContext) {
 		p.EnterOuterAlt(localctx, 11)
 		{
 			p.SetState(436)
-			p.Match(ScalaParserVAL)
+			p.MatchFast(ScalaParserVAL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3855,7 +3719,7 @@ func (s *ImportDeclContext) AllImportExpr() []IImportExprContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IImportExprContext); ok {
-			tst[i] = t.(IImportExprContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3864,23 +3728,16 @@ func (s *ImportDeclContext) AllImportExpr() []IImportExprContext {
 }
 
 func (s *ImportDeclContext) ImportExpr(i int) IImportExprContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportExprContext); ok {
+		if child, ok := ctx.(IImportExprContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportExprContext)
+	return nil
 }
 
 func (s *ImportDeclContext) AllCOMMA() []antlr.TerminalNode {
@@ -3904,13 +3761,14 @@ func (p *ScalaParser) ImportDecl() (localctx IImportDeclContext) {
 	_ = this
 
 	localctx = NewImportDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 26, ScalaParserRULE_importDecl)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(439)
-		p.Match(ScalaParserIMPORT)
+		p.MatchFast(ScalaParserIMPORT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3921,16 +3779,15 @@ func (p *ScalaParser) ImportDecl() (localctx IImportDeclContext) {
 		p.ImportExpr()
 	}
 	p.SetState(445)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(441)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3942,11 +3799,11 @@ func (p *ScalaParser) ImportDecl() (localctx IImportDeclContext) {
 		}
 
 		p.SetState(447)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -4029,7 +3886,7 @@ func (s *ExportDeclContext) AllImportExpr() []IImportExprContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IImportExprContext); ok {
-			tst[i] = t.(IImportExprContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4038,23 +3895,16 @@ func (s *ExportDeclContext) AllImportExpr() []IImportExprContext {
 }
 
 func (s *ExportDeclContext) ImportExpr(i int) IImportExprContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportExprContext); ok {
+		if child, ok := ctx.(IImportExprContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportExprContext)
+	return nil
 }
 
 func (s *ExportDeclContext) AllCOMMA() []antlr.TerminalNode {
@@ -4078,13 +3928,14 @@ func (p *ScalaParser) ExportDecl() (localctx IExportDeclContext) {
 	_ = this
 
 	localctx = NewExportDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 28, ScalaParserRULE_exportDecl)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(448)
-		p.Match(ScalaParserEXPORT)
+		p.MatchFast(ScalaParserEXPORT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4095,16 +3946,15 @@ func (p *ScalaParser) ExportDecl() (localctx IExportDeclContext) {
 		p.ImportExpr()
 	}
 	p.SetState(454)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(450)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4116,11 +3966,11 @@ func (p *ScalaParser) ExportDecl() (localctx IExportDeclContext) {
 		}
 
 		p.SetState(456)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -4189,19 +4039,12 @@ func NewImportExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *ImportExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ImportExprContext) SimpleRef() ISimpleRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleRefContext)
+	return nil
 }
 
 func (s *ImportExprContext) AllDOT() []antlr.TerminalNode {
@@ -4213,19 +4056,12 @@ func (s *ImportExprContext) DOT(i int) antlr.TerminalNode {
 }
 
 func (s *ImportExprContext) ImportSpec() IImportSpecContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportSpecContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportSpecContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportSpecContext)
+	return nil
 }
 
 func (s *ImportExprContext) AllId() []IIdContext {
@@ -4241,7 +4077,7 @@ func (s *ImportExprContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4250,23 +4086,16 @@ func (s *ImportExprContext) AllId() []IIdContext {
 }
 
 func (s *ImportExprContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ImportExprContext) AS() antlr.TerminalNode {
@@ -4286,11 +4115,12 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 	_ = this
 
 	localctx = NewImportExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 30, ScalaParserRULE_importExpr)
 	var _alt int
 
 	p.SetState(472)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4303,7 +4133,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 			p.SimpleRef()
 		}
 		p.SetState(462)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4315,7 +4145,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 			if _alt == 1 {
 				{
 					p.SetState(458)
-					p.Match(ScalaParserDOT)
+					p.MatchFast(ScalaParserDOT)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -4328,7 +4158,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 
 			}
 			p.SetState(464)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -4339,7 +4169,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 		}
 		{
 			p.SetState(465)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4358,7 +4188,7 @@ func (p *ScalaParser) ImportExpr() (localctx IImportExprContext) {
 		}
 		{
 			p.SetState(469)
-			p.Match(ScalaParserAS)
+			p.MatchFast(ScalaParserAS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4437,35 +4267,21 @@ func NewImportSpecContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *ImportSpecContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ImportSpecContext) NamedSelector() INamedSelectorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamedSelectorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamedSelectorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamedSelectorContext)
+	return nil
 }
 
 func (s *ImportSpecContext) WildCardSelector() IWildCardSelectorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWildCardSelectorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWildCardSelectorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWildCardSelectorContext)
+	return nil
 }
 
 func (s *ImportSpecContext) LBRACE() antlr.TerminalNode {
@@ -4473,19 +4289,12 @@ func (s *ImportSpecContext) LBRACE() antlr.TerminalNode {
 }
 
 func (s *ImportSpecContext) ImportSelectors() IImportSelectorsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportSelectorsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportSelectorsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportSelectorsContext)
+	return nil
 }
 
 func (s *ImportSpecContext) RBRACE() antlr.TerminalNode {
@@ -4505,9 +4314,10 @@ func (p *ScalaParser) ImportSpec() (localctx IImportSpecContext) {
 	_ = this
 
 	localctx = NewImportSpecContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 32, ScalaParserRULE_importSpec)
 	p.SetState(480)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4531,7 +4341,7 @@ func (p *ScalaParser) ImportSpec() (localctx IImportSpecContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(476)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4543,7 +4353,7 @@ func (p *ScalaParser) ImportSpec() (localctx IImportSpecContext) {
 		}
 		{
 			p.SetState(478)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4630,7 +4440,7 @@ func (s *NamedSelectorContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4639,23 +4449,16 @@ func (s *NamedSelectorContext) AllId() []IIdContext {
 }
 
 func (s *NamedSelectorContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *NamedSelectorContext) AS() antlr.TerminalNode {
@@ -4683,6 +4486,7 @@ func (p *ScalaParser) NamedSelector() (localctx INamedSelectorContext) {
 	_ = this
 
 	localctx = NewNamedSelectorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 34, ScalaParserRULE_namedSelector)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -4690,43 +4494,45 @@ func (p *ScalaParser) NamedSelector() (localctx INamedSelectorContext) {
 		p.Id()
 	}
 	p.SetState(490)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(483)
-			p.Match(ScalaParserAS)
+			p.MatchFast(ScalaParserAS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(486)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-			{
-				p.SetState(484)
-				p.Id()
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case ScalaParserUSCORE:
-			{
-				p.SetState(485)
-				p.Match(ScalaParserUSCORE)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch _lookahead {
+			case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+				{
+					p.SetState(484)
+					p.Id()
 				}
-			}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case ScalaParserUSCORE:
+				{
+					p.SetState(485)
+					p.MatchFast(ScalaParserUSCORE)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	} else if p.HasError() { // JIM
@@ -4734,7 +4540,7 @@ func (p *ScalaParser) NamedSelector() (localctx INamedSelectorContext) {
 	} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 2 {
 		{
 			p.SetState(488)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4824,19 +4630,12 @@ func (s *WildCardSelectorContext) GIVEN() antlr.TerminalNode {
 }
 
 func (s *WildCardSelectorContext) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *WildCardSelectorContext) GetRuleContext() antlr.RuleContext {
@@ -4852,9 +4651,10 @@ func (p *ScalaParser) WildCardSelector() (localctx IWildCardSelectorContext) {
 	_ = this
 
 	localctx = NewWildCardSelectorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 36, ScalaParserRULE_wildCardSelector)
 	p.SetState(499)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4864,7 +4664,7 @@ func (p *ScalaParser) WildCardSelector() (localctx IWildCardSelectorContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(492)
-			p.Match(ScalaParserOp)
+			p.MatchFast(ScalaParserOp)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4881,7 +4681,7 @@ func (p *ScalaParser) WildCardSelector() (localctx IWildCardSelectorContext) {
 		}
 		{
 			p.SetState(494)
-			p.Match(ScalaParserUSCORE)
+			p.MatchFast(ScalaParserUSCORE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4892,14 +4692,14 @@ func (p *ScalaParser) WildCardSelector() (localctx IWildCardSelectorContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(495)
-			p.Match(ScalaParserGIVEN)
+			p.MatchFast(ScalaParserGIVEN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(497)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) == 1 {
 			{
@@ -4990,7 +4790,7 @@ func (s *ImportSelectorsContext) AllImportSelector() []IImportSelectorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IImportSelectorContext); ok {
-			tst[i] = t.(IImportSelectorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4999,23 +4799,16 @@ func (s *ImportSelectorsContext) AllImportSelector() []IImportSelectorContext {
 }
 
 func (s *ImportSelectorsContext) ImportSelector(i int) IImportSelectorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportSelectorContext); ok {
+		if child, ok := ctx.(IImportSelectorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportSelectorContext)
+	return nil
 }
 
 func (s *ImportSelectorsContext) AllCOMMA() []antlr.TerminalNode {
@@ -5039,6 +4832,7 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 	_ = this
 
 	localctx = NewImportSelectorsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 38, ScalaParserRULE_importSelectors)
 	var _la int
 
@@ -5050,7 +4844,7 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 		p.ImportSelector()
 	}
 	p.SetState(506)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5062,7 +4856,7 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 		if _alt == 1 {
 			{
 				p.SetState(502)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -5075,7 +4869,7 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 
 		}
 		p.SetState(508)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5085,16 +4879,15 @@ func (p *ScalaParser) ImportSelectors() (localctx IImportSelectorsContext) {
 		}
 	}
 	p.SetState(510)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserCOMMA {
 		{
 			p.SetState(509)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5164,35 +4957,21 @@ func NewImportSelectorContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ImportSelectorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ImportSelectorContext) NamedSelector() INamedSelectorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamedSelectorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamedSelectorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamedSelectorContext)
+	return nil
 }
 
 func (s *ImportSelectorContext) WildCardSelector() IWildCardSelectorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWildCardSelectorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWildCardSelectorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWildCardSelectorContext)
+	return nil
 }
 
 func (s *ImportSelectorContext) GetRuleContext() antlr.RuleContext {
@@ -5208,9 +4987,10 @@ func (p *ScalaParser) ImportSelector() (localctx IImportSelectorContext) {
 	_ = this
 
 	localctx = NewImportSelectorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 40, ScalaParserRULE_importSelector)
 	p.SetState(514)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5312,7 +5092,7 @@ func (s *SimpleRefContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5321,23 +5101,16 @@ func (s *SimpleRefContext) AllId() []IIdContext {
 }
 
 func (s *SimpleRefContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *SimpleRefContext) THIS() antlr.TerminalNode {
@@ -5357,19 +5130,12 @@ func (s *SimpleRefContext) SUPER() antlr.TerminalNode {
 }
 
 func (s *SimpleRefContext) ClassQualifier() IClassQualifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassQualifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassQualifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassQualifierContext)
+	return nil
 }
 
 func (s *SimpleRefContext) GetRuleContext() antlr.RuleContext {
@@ -5385,11 +5151,12 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 	_ = this
 
 	localctx = NewSimpleRefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 42, ScalaParserRULE_simpleRef)
 	var _la int
 
 	p.SetState(534)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5405,11 +5172,10 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(520)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611765186536215056) != 0) || ((int64((_la-86)) & ^0x3f) == 0 && ((int64(1)<<(_la-86))&7) != 0) {
 			{
@@ -5418,7 +5184,7 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 			}
 			{
 				p.SetState(518)
-				p.Match(ScalaParserDOT)
+				p.MatchFast(ScalaParserDOT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -5428,7 +5194,7 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 		}
 		{
 			p.SetState(522)
-			p.Match(ScalaParserTHIS)
+			p.MatchFast(ScalaParserTHIS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5438,11 +5204,10 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(526)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611765186536215056) != 0) || ((int64((_la-86)) & ^0x3f) == 0 && ((int64(1)<<(_la-86))&7) != 0) {
 			{
@@ -5451,7 +5216,7 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 			}
 			{
 				p.SetState(524)
-				p.Match(ScalaParserDOT)
+				p.MatchFast(ScalaParserDOT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -5461,18 +5226,17 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 		}
 		{
 			p.SetState(528)
-			p.Match(ScalaParserSUPER)
+			p.MatchFast(ScalaParserSUPER)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(530)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserLBRACKET {
 			{
@@ -5483,7 +5247,7 @@ func (p *ScalaParser) SimpleRef() (localctx ISimpleRefContext) {
 		}
 		{
 			p.SetState(532)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5573,7 +5337,7 @@ func (s *QualIdContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5582,23 +5346,16 @@ func (s *QualIdContext) AllId() []IIdContext {
 }
 
 func (s *QualIdContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *QualIdContext) AllDOT() []antlr.TerminalNode {
@@ -5622,6 +5379,7 @@ func (p *ScalaParser) QualId() (localctx IQualIdContext) {
 	_ = this
 
 	localctx = NewQualIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 44, ScalaParserRULE_qualId)
 	var _la int
 
@@ -5631,16 +5389,15 @@ func (p *ScalaParser) QualId() (localctx IQualIdContext) {
 		p.Id()
 	}
 	p.SetState(541)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserDOT {
 		{
 			p.SetState(537)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5652,11 +5409,11 @@ func (p *ScalaParser) QualId() (localctx IQualIdContext) {
 		}
 
 		p.SetState(543)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -5734,7 +5491,7 @@ func (s *IdsContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5743,23 +5500,16 @@ func (s *IdsContext) AllId() []IIdContext {
 }
 
 func (s *IdsContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *IdsContext) AllCOMMA() []antlr.TerminalNode {
@@ -5783,6 +5533,7 @@ func (p *ScalaParser) Ids() (localctx IIdsContext) {
 	_ = this
 
 	localctx = NewIdsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 46, ScalaParserRULE_ids)
 	var _la int
 
@@ -5792,16 +5543,15 @@ func (p *ScalaParser) Ids() (localctx IIdsContext) {
 		p.Id()
 	}
 	p.SetState(549)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(545)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5813,11 +5563,11 @@ func (p *ScalaParser) Ids() (localctx IIdsContext) {
 		}
 
 		p.SetState(551)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -5886,19 +5636,12 @@ func (s *ClassQualifierContext) LBRACKET() antlr.TerminalNode {
 }
 
 func (s *ClassQualifierContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ClassQualifierContext) RBRACKET() antlr.TerminalNode {
@@ -5918,11 +5661,12 @@ func (p *ScalaParser) ClassQualifier() (localctx IClassQualifierContext) {
 	_ = this
 
 	localctx = NewClassQualifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 48, ScalaParserRULE_classQualifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(552)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5934,7 +5678,7 @@ func (p *ScalaParser) ClassQualifier() (localctx IClassQualifierContext) {
 	}
 	{
 		p.SetState(554)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6010,19 +5754,12 @@ func (s *SimpleLiteralContext) IntegerLiteral() antlr.TerminalNode {
 }
 
 func (s *SimpleLiteralContext) Negation() INegationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INegationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INegationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INegationContext)
+	return nil
 }
 
 func (s *SimpleLiteralContext) FloatingPointLiteral() antlr.TerminalNode {
@@ -6054,11 +5791,12 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 	_ = this
 
 	localctx = NewSimpleLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 50, ScalaParserRULE_simpleLiteral)
 	var _la int
 
 	p.SetState(567)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6067,11 +5805,10 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(557)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserOp {
 			{
@@ -6082,7 +5819,7 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 		}
 		{
 			p.SetState(559)
-			p.Match(ScalaParserIntegerLiteral)
+			p.MatchFast(ScalaParserIntegerLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6092,11 +5829,10 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(561)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserOp {
 			{
@@ -6107,7 +5843,7 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 		}
 		{
 			p.SetState(563)
-			p.Match(ScalaParserFloatingPointLiteral)
+			p.MatchFast(ScalaParserFloatingPointLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6118,7 +5854,7 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(564)
-			p.Match(ScalaParserBooleanLiteral)
+			p.MatchFast(ScalaParserBooleanLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6129,7 +5865,7 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(565)
-			p.Match(ScalaParserCharacterLiteral)
+			p.MatchFast(ScalaParserCharacterLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6140,7 +5876,7 @@ func (p *ScalaParser) SimpleLiteral() (localctx ISimpleLiteralContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(566)
-			p.Match(ScalaParserStringLiteral)
+			p.MatchFast(ScalaParserStringLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6227,11 +5963,12 @@ func (p *ScalaParser) Negation() (localctx INegationContext) {
 	_ = this
 
 	localctx = NewNegationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 52, ScalaParserRULE_negation)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(569)
-		p.Match(ScalaParserOp)
+		p.MatchFast(ScalaParserOp)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6301,19 +6038,12 @@ func NewLiteralContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *LiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LiteralContext) SimpleLiteral() ISimpleLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) InterpolatedStringLiteral() antlr.TerminalNode {
@@ -6341,57 +6071,60 @@ func (p *ScalaParser) Literal() (localctx ILiteralContext) {
 	_ = this
 
 	localctx = NewLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 54, ScalaParserRULE_literal)
 	p.SetState(575)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserBooleanLiteral, ScalaParserIntegerLiteral, ScalaParserFloatingPointLiteral, ScalaParserCharacterLiteral, ScalaParserStringLiteral, ScalaParserOp:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(571)
-			p.SimpleLiteral()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserInterpolatedStringLiteral:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(572)
-			p.Match(ScalaParserInterpolatedStringLiteral)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserBooleanLiteral, ScalaParserIntegerLiteral, ScalaParserFloatingPointLiteral, ScalaParserCharacterLiteral, ScalaParserStringLiteral, ScalaParserOp:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(571)
+				p.SimpleLiteral()
 			}
-		}
 
-	case ScalaParserSymbolLiteral:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(573)
-			p.Match(ScalaParserSymbolLiteral)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case ScalaParserInterpolatedStringLiteral:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(572)
+				p.MatchFast(ScalaParserInterpolatedStringLiteral)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case ScalaParserNullLiteral:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(574)
-			p.Match(ScalaParserNullLiteral)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case ScalaParserSymbolLiteral:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(573)
+				p.MatchFast(ScalaParserSymbolLiteral)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserNullLiteral:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(574)
+				p.MatchFast(ScalaParserNullLiteral)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -6459,35 +6192,21 @@ func NewType_Context(parser antlr.Parser, parent antlr.ParserRuleContext, invoki
 func (s *Type_Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *Type_Context) FunType() IFunTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunTypeContext)
+	return nil
 }
 
 func (s *Type_Context) TypTypeParamClause() ITypTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypTypeParamClauseContext)
+	return nil
 }
 
 func (s *Type_Context) TLARROW() antlr.TerminalNode {
@@ -6495,51 +6214,30 @@ func (s *Type_Context) TLARROW() antlr.TerminalNode {
 }
 
 func (s *Type_Context) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *Type_Context) MatchType_() IMatchType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMatchType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMatchType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMatchType_Context)
+	return nil
 }
 
 func (s *Type_Context) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *Type_Context) GetRuleContext() antlr.RuleContext {
@@ -6555,9 +6253,10 @@ func (p *ScalaParser) Type_() (localctx IType_Context) {
 	_ = this
 
 	localctx = NewType_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 56, ScalaParserRULE_type_)
 	p.SetState(584)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6578,7 +6277,7 @@ func (p *ScalaParser) Type_() (localctx IType_Context) {
 		}
 		{
 			p.SetState(579)
-			p.Match(ScalaParserTLARROW)
+			p.MatchFast(ScalaParserTLARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6671,35 +6370,21 @@ func NewFunTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *FunTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunTypeContext) FunTypeArgs() IFunTypeArgsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunTypeArgsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunTypeArgsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunTypeArgsContext)
+	return nil
 }
 
 func (s *FunTypeContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *FunTypeContext) ARROW() antlr.TerminalNode {
@@ -6711,19 +6396,12 @@ func (s *FunTypeContext) CTXARROW() antlr.TerminalNode {
 }
 
 func (s *FunTypeContext) TypTypeParamClause() ITypTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypTypeParamClauseContext)
+	return nil
 }
 
 func (s *FunTypeContext) GetRuleContext() antlr.RuleContext {
@@ -6739,11 +6417,12 @@ func (p *ScalaParser) FunType() (localctx IFunTypeContext) {
 	_ = this
 
 	localctx = NewFunTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 58, ScalaParserRULE_funType)
 	var _la int
 
 	p.SetState(594)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6779,7 +6458,7 @@ func (p *ScalaParser) FunType() (localctx IFunTypeContext) {
 		}
 		{
 			p.SetState(591)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6858,19 +6537,12 @@ func NewFunTypeArgsContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *FunTypeArgsContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunTypeArgsContext) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *FunTypeArgsContext) LPAREN() antlr.TerminalNode {
@@ -6882,35 +6554,21 @@ func (s *FunTypeArgsContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *FunTypeArgsContext) FunArgTypes() IFunArgTypesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunArgTypesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunArgTypesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunArgTypesContext)
+	return nil
 }
 
 func (s *FunTypeArgsContext) FunParamClause() IFunParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunParamClauseContext)
+	return nil
 }
 
 func (s *FunTypeArgsContext) GetRuleContext() antlr.RuleContext {
@@ -6926,9 +6584,10 @@ func (p *ScalaParser) FunTypeArgs() (localctx IFunTypeArgsContext) {
 	_ = this
 
 	localctx = NewFunTypeArgsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 60, ScalaParserRULE_funTypeArgs)
 	p.SetState(603)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6945,14 +6604,14 @@ func (p *ScalaParser) FunTypeArgs() (localctx IFunTypeArgsContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(597)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(599)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 40, p.GetParserRuleContext()) == 1 {
 			{
@@ -6965,7 +6624,7 @@ func (p *ScalaParser) FunTypeArgs() (localctx IFunTypeArgsContext) {
 		}
 		{
 			p.SetState(601)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7064,7 +6723,7 @@ func (s *FunParamClauseContext) AllTypedFunParam() []ITypedFunParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypedFunParamContext); ok {
-			tst[i] = t.(ITypedFunParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7073,23 +6732,16 @@ func (s *FunParamClauseContext) AllTypedFunParam() []ITypedFunParamContext {
 }
 
 func (s *FunParamClauseContext) TypedFunParam(i int) ITypedFunParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypedFunParamContext); ok {
+		if child, ok := ctx.(ITypedFunParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypedFunParamContext)
+	return nil
 }
 
 func (s *FunParamClauseContext) RPAREN() antlr.TerminalNode {
@@ -7117,13 +6769,14 @@ func (p *ScalaParser) FunParamClause() (localctx IFunParamClauseContext) {
 	_ = this
 
 	localctx = NewFunParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 62, ScalaParserRULE_funParamClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(605)
-		p.Match(ScalaParserLPAREN)
+		p.MatchFast(ScalaParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7134,16 +6787,15 @@ func (p *ScalaParser) FunParamClause() (localctx IFunParamClauseContext) {
 		p.TypedFunParam()
 	}
 	p.SetState(611)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(607)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7155,15 +6807,15 @@ func (p *ScalaParser) FunParamClause() (localctx IFunParamClauseContext) {
 		}
 
 		p.SetState(613)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(614)
-		p.Match(ScalaParserRPAREN)
+		p.MatchFast(ScalaParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7232,19 +6884,12 @@ func NewTypedFunParamContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *TypedFunParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypedFunParamContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *TypedFunParamContext) COLON() antlr.TerminalNode {
@@ -7252,19 +6897,12 @@ func (s *TypedFunParamContext) COLON() antlr.TerminalNode {
 }
 
 func (s *TypedFunParamContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypedFunParamContext) GetRuleContext() antlr.RuleContext {
@@ -7280,6 +6918,7 @@ func (p *ScalaParser) TypedFunParam() (localctx ITypedFunParamContext) {
 	_ = this
 
 	localctx = NewTypedFunParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 64, ScalaParserRULE_typedFunParam)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -7288,7 +6927,7 @@ func (p *ScalaParser) TypedFunParam() (localctx ITypedFunParamContext) {
 	}
 	{
 		p.SetState(617)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7363,19 +7002,12 @@ func NewMatchType_Context(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *MatchType_Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *MatchType_Context) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *MatchType_Context) MATCH() antlr.TerminalNode {
@@ -7383,51 +7015,30 @@ func (s *MatchType_Context) MATCH() antlr.TerminalNode {
 }
 
 func (s *MatchType_Context) TripleOpen() ITripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleOpenContext)
+	return nil
 }
 
 func (s *MatchType_Context) TypeCaseClauses() ITypeCaseClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeCaseClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeCaseClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeCaseClausesContext)
+	return nil
 }
 
 func (s *MatchType_Context) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *MatchType_Context) GetRuleContext() antlr.RuleContext {
@@ -7443,6 +7054,7 @@ func (p *ScalaParser) MatchType_() (localctx IMatchType_Context) {
 	_ = this
 
 	localctx = NewMatchType_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 66, ScalaParserRULE_matchType_)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -7451,7 +7063,7 @@ func (p *ScalaParser) MatchType_() (localctx IMatchType_Context) {
 	}
 	{
 		p.SetState(621)
-		p.Match(ScalaParserMATCH)
+		p.MatchFast(ScalaParserMATCH)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7532,51 +7144,30 @@ func NewInfixTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *InfixTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *InfixTypeContext) RefinedType() IRefinedTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefinedTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRefinedTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefinedTypeContext)
+	return nil
 }
 
 func (s *InfixTypeContext) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *InfixTypeContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *InfixTypeContext) GetRuleContext() antlr.RuleContext {
@@ -7598,7 +7189,8 @@ func (p *ScalaParser) infixType(_p int) (localctx IInfixTypeContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewInfixTypeContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewInfixTypeContext(p, _parentctx, _parentState)
+
 	var _prevctx IInfixTypeContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 68
@@ -7613,7 +7205,7 @@ func (p *ScalaParser) infixType(_p int) (localctx IInfixTypeContext) {
 
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(635)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7623,7 +7215,7 @@ func (p *ScalaParser) infixType(_p int) (localctx IInfixTypeContext) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
@@ -7646,7 +7238,7 @@ func (p *ScalaParser) infixType(_p int) (localctx IInfixTypeContext) {
 
 		}
 		p.SetState(637)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7718,19 +7310,12 @@ func NewRefinedTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *RefinedTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *RefinedTypeContext) AnnotType() IAnnotTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotTypeContext)
+	return nil
 }
 
 func (s *RefinedTypeContext) AllRefinement() []IRefinementContext {
@@ -7746,7 +7331,7 @@ func (s *RefinedTypeContext) AllRefinement() []IRefinementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IRefinementContext); ok {
-			tst[i] = t.(IRefinementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7755,23 +7340,16 @@ func (s *RefinedTypeContext) AllRefinement() []IRefinementContext {
 }
 
 func (s *RefinedTypeContext) Refinement(i int) IRefinementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefinementContext); ok {
+		if child, ok := ctx.(IRefinementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefinementContext)
+	return nil
 }
 
 func (s *RefinedTypeContext) GetRuleContext() antlr.RuleContext {
@@ -7787,6 +7365,7 @@ func (p *ScalaParser) RefinedType() (localctx IRefinedTypeContext) {
 	_ = this
 
 	localctx = NewRefinedTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 70, ScalaParserRULE_refinedType)
 	var _alt int
 
@@ -7796,7 +7375,7 @@ func (p *ScalaParser) RefinedType() (localctx IRefinedTypeContext) {
 		p.AnnotType()
 	}
 	p.SetState(642)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7813,7 +7392,7 @@ func (p *ScalaParser) RefinedType() (localctx IRefinedTypeContext) {
 
 		}
 		p.SetState(644)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7885,19 +7464,12 @@ func NewAnnotTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *AnnotTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AnnotTypeContext) SimpleType_() ISimpleType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleType_Context)
+	return nil
 }
 
 func (s *AnnotTypeContext) AllAnnotation() []IAnnotationContext {
@@ -7913,7 +7485,7 @@ func (s *AnnotTypeContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7922,23 +7494,16 @@ func (s *AnnotTypeContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *AnnotTypeContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *AnnotTypeContext) GetRuleContext() antlr.RuleContext {
@@ -7954,6 +7519,7 @@ func (p *ScalaParser) AnnotType() (localctx IAnnotTypeContext) {
 	_ = this
 
 	localctx = NewAnnotTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 72, ScalaParserRULE_annotType)
 	var _alt int
 
@@ -7963,7 +7529,7 @@ func (p *ScalaParser) AnnotType() (localctx IAnnotTypeContext) {
 		p.simpleType_(0)
 	}
 	p.SetState(649)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7980,7 +7546,7 @@ func (p *ScalaParser) AnnotType() (localctx IAnnotTypeContext) {
 
 		}
 		p.SetState(651)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8068,19 +7634,12 @@ func NewSimpleType_Context(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *SimpleType_Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimpleType_Context) SimpleLiteral() ISimpleLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleLiteralContext)
+	return nil
 }
 
 func (s *SimpleType_Context) QUESTION() antlr.TerminalNode {
@@ -8088,19 +7647,12 @@ func (s *SimpleType_Context) QUESTION() antlr.TerminalNode {
 }
 
 func (s *SimpleType_Context) TypeBounds() ITypeBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeBoundsContext)
+	return nil
 }
 
 func (s *SimpleType_Context) USCORE() antlr.TerminalNode {
@@ -8108,19 +7660,12 @@ func (s *SimpleType_Context) USCORE() antlr.TerminalNode {
 }
 
 func (s *SimpleType_Context) Singleton() ISingletonContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISingletonContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISingletonContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISingletonContext)
+	return nil
 }
 
 func (s *SimpleType_Context) DOT() antlr.TerminalNode {
@@ -8132,19 +7677,12 @@ func (s *SimpleType_Context) TYPE() antlr.TerminalNode {
 }
 
 func (s *SimpleType_Context) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *SimpleType_Context) LPAREN() antlr.TerminalNode {
@@ -8156,19 +7694,12 @@ func (s *SimpleType_Context) RPAREN() antlr.TerminalNode {
 }
 
 func (s *SimpleType_Context) Types() ITypesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypesContext)
+	return nil
 }
 
 func (s *SimpleType_Context) AllNameAndType() []INameAndTypeContext {
@@ -8184,7 +7715,7 @@ func (s *SimpleType_Context) AllNameAndType() []INameAndTypeContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INameAndTypeContext); ok {
-			tst[i] = t.(INameAndTypeContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -8193,23 +7724,16 @@ func (s *SimpleType_Context) AllNameAndType() []INameAndTypeContext {
 }
 
 func (s *SimpleType_Context) NameAndType(i int) INameAndTypeContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INameAndTypeContext); ok {
+		if child, ok := ctx.(INameAndTypeContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INameAndTypeContext)
+	return nil
 }
 
 func (s *SimpleType_Context) AllCOMMA() []antlr.TerminalNode {
@@ -8221,51 +7745,30 @@ func (s *SimpleType_Context) COMMA(i int) antlr.TerminalNode {
 }
 
 func (s *SimpleType_Context) Refinement() IRefinementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefinementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRefinementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefinementContext)
+	return nil
 }
 
 func (s *SimpleType_Context) SimpleType_() ISimpleType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleType_Context)
+	return nil
 }
 
 func (s *SimpleType_Context) TypeArgs() ITypeArgsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgsContext)
+	return nil
 }
 
 func (s *SimpleType_Context) HASH() antlr.TerminalNode {
@@ -8291,7 +7794,8 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewSimpleType_Context(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewSimpleType_Context(p, _parentctx, _parentState)
+
 	var _prevctx ISimpleType_Context = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 74
@@ -8302,7 +7806,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(688)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8317,7 +7821,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	case 2:
 		{
 			p.SetState(654)
-			p.Match(ScalaParserQUESTION)
+			p.MatchFast(ScalaParserQUESTION)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8337,14 +7841,14 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		}
 		{
 			p.SetState(657)
-			p.Match(ScalaParserUSCORE)
+			p.MatchFast(ScalaParserUSCORE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(659)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 46, p.GetParserRuleContext()) == 1 {
 			{
@@ -8363,7 +7867,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		}
 		{
 			p.SetState(662)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8371,7 +7875,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		}
 		{
 			p.SetState(663)
-			p.Match(ScalaParserTYPE)
+			p.MatchFast(ScalaParserTYPE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8385,7 +7889,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		}
 		{
 			p.SetState(666)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8405,7 +7909,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	case 7:
 		{
 			p.SetState(670)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8413,7 +7917,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		}
 		{
 			p.SetState(671)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8423,7 +7927,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	case 8:
 		{
 			p.SetState(672)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8435,7 +7939,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 		}
 		{
 			p.SetState(674)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8445,7 +7949,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	case 9:
 		{
 			p.SetState(676)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8456,16 +7960,15 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 			p.NameAndType()
 		}
 		p.SetState(682)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserCOMMA {
 			{
 				p.SetState(678)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8477,15 +7980,15 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 			}
 
 			p.SetState(684)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(685)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8503,7 +8006,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(697)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8513,12 +8016,12 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(695)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -8549,7 +8052,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 				}
 				{
 					p.SetState(693)
-					p.Match(ScalaParserHASH)
+					p.MatchFast(ScalaParserHASH)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -8566,7 +8069,7 @@ func (p *ScalaParser) simpleType_(_p int) (localctx ISimpleType_Context) {
 
 		}
 		p.SetState(699)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8640,51 +8143,30 @@ func NewSingletonContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *SingletonContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SingletonContext) SimpleRef() ISimpleRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleRefContext)
+	return nil
 }
 
 func (s *SingletonContext) SimpleLiteral() ISimpleLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleLiteralContext)
+	return nil
 }
 
 func (s *SingletonContext) Singleton() ISingletonContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISingletonContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISingletonContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISingletonContext)
+	return nil
 }
 
 func (s *SingletonContext) DOT() antlr.TerminalNode {
@@ -8692,19 +8174,12 @@ func (s *SingletonContext) DOT() antlr.TerminalNode {
 }
 
 func (s *SingletonContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *SingletonContext) GetRuleContext() antlr.RuleContext {
@@ -8726,7 +8201,8 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewSingletonContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewSingletonContext(p, _parentctx, _parentState)
+
 	var _prevctx ISingletonContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 76
@@ -8735,7 +8211,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(703)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8758,7 +8234,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(710)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8768,7 +8244,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
@@ -8782,7 +8258,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 			}
 			{
 				p.SetState(706)
-				p.Match(ScalaParserDOT)
+				p.MatchFast(ScalaParserDOT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8795,7 +8271,7 @@ func (p *ScalaParser) singleton(_p int) (localctx ISingletonContext) {
 
 		}
 		p.SetState(712)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8867,19 +8343,12 @@ func NewNameAndTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *NameAndTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NameAndTypeContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *NameAndTypeContext) COLON() antlr.TerminalNode {
@@ -8887,19 +8356,12 @@ func (s *NameAndTypeContext) COLON() antlr.TerminalNode {
 }
 
 func (s *NameAndTypeContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *NameAndTypeContext) GetRuleContext() antlr.RuleContext {
@@ -8915,6 +8377,7 @@ func (p *ScalaParser) NameAndType() (localctx INameAndTypeContext) {
 	_ = this
 
 	localctx = NewNameAndTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 78, ScalaParserRULE_nameAndType)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -8923,7 +8386,7 @@ func (p *ScalaParser) NameAndType() (localctx INameAndTypeContext) {
 	}
 	{
 		p.SetState(714)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -8995,19 +8458,12 @@ func NewFunArgTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *FunArgTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunArgTypeContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *FunArgTypeContext) ARROW() antlr.TerminalNode {
@@ -9027,9 +8483,10 @@ func (p *ScalaParser) FunArgType() (localctx IFunArgTypeContext) {
 	_ = this
 
 	localctx = NewFunArgTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 80, ScalaParserRULE_funArgType)
 	p.SetState(720)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -9046,7 +8503,7 @@ func (p *ScalaParser) FunArgType() (localctx IFunArgTypeContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(718)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9136,7 +8593,7 @@ func (s *FunArgTypesContext) AllFunArgType() []IFunArgTypeContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFunArgTypeContext); ok {
-			tst[i] = t.(IFunArgTypeContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9145,23 +8602,16 @@ func (s *FunArgTypesContext) AllFunArgType() []IFunArgTypeContext {
 }
 
 func (s *FunArgTypesContext) FunArgType(i int) IFunArgTypeContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunArgTypeContext); ok {
+		if child, ok := ctx.(IFunArgTypeContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunArgTypeContext)
+	return nil
 }
 
 func (s *FunArgTypesContext) AllCOMMA() []antlr.TerminalNode {
@@ -9185,6 +8635,7 @@ func (p *ScalaParser) FunArgTypes() (localctx IFunArgTypesContext) {
 	_ = this
 
 	localctx = NewFunArgTypesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 82, ScalaParserRULE_funArgTypes)
 	var _la int
 
@@ -9194,16 +8645,15 @@ func (p *ScalaParser) FunArgTypes() (localctx IFunArgTypesContext) {
 		p.FunArgType()
 	}
 	p.SetState(727)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(723)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9215,11 +8665,11 @@ func (p *ScalaParser) FunArgTypes() (localctx IFunArgTypesContext) {
 		}
 
 		p.SetState(729)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -9283,19 +8733,12 @@ func NewParamTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ParamTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParamTypeContext) ParamValueType() IParamValueTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParamValueTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParamValueTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParamValueTypeContext)
+	return nil
 }
 
 func (s *ParamTypeContext) ARROW() antlr.TerminalNode {
@@ -9315,15 +8758,16 @@ func (p *ScalaParser) ParamType() (localctx IParamTypeContext) {
 	_ = this
 
 	localctx = NewParamTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 84, ScalaParserRULE_paramType)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(731)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 55, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(730)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9399,19 +8843,12 @@ func NewParamValueTypeContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ParamValueTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParamValueTypeContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ParamValueTypeContext) Op() antlr.TerminalNode {
@@ -9431,6 +8868,7 @@ func (p *ScalaParser) ParamValueType() (localctx IParamValueTypeContext) {
 	_ = this
 
 	localctx = NewParamValueTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 86, ScalaParserRULE_paramValueType)
 	var _la int
 
@@ -9440,16 +8878,15 @@ func (p *ScalaParser) ParamValueType() (localctx IParamValueTypeContext) {
 		p.Type_()
 	}
 	p.SetState(737)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserOp {
 		{
 			p.SetState(736)
-			p.Match(ScalaParserOp)
+			p.MatchFast(ScalaParserOp)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9524,19 +8961,12 @@ func (s *TypeArgsContext) LBRACKET() antlr.TerminalNode {
 }
 
 func (s *TypeArgsContext) Types() ITypesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypesContext)
+	return nil
 }
 
 func (s *TypeArgsContext) RBRACKET() antlr.TerminalNode {
@@ -9556,11 +8986,12 @@ func (p *ScalaParser) TypeArgs() (localctx ITypeArgsContext) {
 	_ = this
 
 	localctx = NewTypeArgsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 88, ScalaParserRULE_typeArgs)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(739)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9572,7 +9003,7 @@ func (p *ScalaParser) TypeArgs() (localctx ITypeArgsContext) {
 	}
 	{
 		p.SetState(741)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9644,35 +9075,21 @@ func NewRefinementContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *RefinementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *RefinementContext) ColonTripleOpen() IColonTripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonTripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonTripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonTripleOpenContext)
+	return nil
 }
 
 func (s *RefinementContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *RefinementContext) AllRefineDcl() []IRefineDclContext {
@@ -9688,7 +9105,7 @@ func (s *RefinementContext) AllRefineDcl() []IRefineDclContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IRefineDclContext); ok {
-			tst[i] = t.(IRefineDclContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9697,23 +9114,16 @@ func (s *RefinementContext) AllRefineDcl() []IRefineDclContext {
 }
 
 func (s *RefinementContext) RefineDcl(i int) IRefineDclContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefineDclContext); ok {
+		if child, ok := ctx.(IRefineDclContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefineDclContext)
+	return nil
 }
 
 func (s *RefinementContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -9729,7 +9139,7 @@ func (s *RefinementContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9738,23 +9148,16 @@ func (s *RefinementContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *RefinementContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *RefinementContext) GetRuleContext() antlr.RuleContext {
@@ -9770,6 +9173,7 @@ func (p *ScalaParser) Refinement() (localctx IRefinementContext) {
 	_ = this
 
 	localctx = NewRefinementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 90, ScalaParserRULE_refinement)
 	var _la int
 
@@ -9779,11 +9183,10 @@ func (p *ScalaParser) Refinement() (localctx IRefinementContext) {
 		p.ColonTripleOpen()
 	}
 	p.SetState(753)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&457396837155072) != 0 {
 		{
@@ -9791,11 +9194,10 @@ func (p *ScalaParser) Refinement() (localctx IRefinementContext) {
 			p.RefineDcl()
 		}
 		p.SetState(750)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 			{
@@ -9808,11 +9210,11 @@ func (p *ScalaParser) Refinement() (localctx IRefinementContext) {
 			}
 
 			p.SetState(752)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
@@ -9900,7 +9302,7 @@ func (s *TypeBoundsContext) AllType_() []IType_Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IType_Context); ok {
-			tst[i] = t.(IType_Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9909,23 +9311,16 @@ func (s *TypeBoundsContext) AllType_() []IType_Context {
 }
 
 func (s *TypeBoundsContext) Type_(i int) IType_Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
+		if child, ok := ctx.(IType_Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeBoundsContext) SUBTYPE() antlr.TerminalNode {
@@ -9945,15 +9340,16 @@ func (p *ScalaParser) TypeBounds() (localctx ITypeBoundsContext) {
 	_ = this
 
 	localctx = NewTypeBoundsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 92, ScalaParserRULE_typeBounds)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(759)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 59, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(757)
-			p.Match(ScalaParserSUPERTYPE)
+			p.MatchFast(ScalaParserSUPERTYPE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9968,12 +9364,12 @@ func (p *ScalaParser) TypeBounds() (localctx ITypeBoundsContext) {
 		goto errorExit
 	}
 	p.SetState(763)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 60, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(761)
-			p.Match(ScalaParserSUBTYPE)
+			p.MatchFast(ScalaParserSUBTYPE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10050,19 +9446,12 @@ func NewTypeAndCtxBoundsContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *TypeAndCtxBoundsContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeAndCtxBoundsContext) TypeBounds() ITypeBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeBoundsContext)
+	return nil
 }
 
 func (s *TypeAndCtxBoundsContext) COLON() antlr.TerminalNode {
@@ -10070,19 +9459,12 @@ func (s *TypeAndCtxBoundsContext) COLON() antlr.TerminalNode {
 }
 
 func (s *TypeAndCtxBoundsContext) ContextBounds() IContextBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IContextBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IContextBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IContextBoundsContext)
+	return nil
 }
 
 func (s *TypeAndCtxBoundsContext) GetRuleContext() antlr.RuleContext {
@@ -10098,6 +9480,7 @@ func (p *ScalaParser) TypeAndCtxBounds() (localctx ITypeAndCtxBoundsContext) {
 	_ = this
 
 	localctx = NewTypeAndCtxBoundsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 94, ScalaParserRULE_typeAndCtxBounds)
 	var _la int
 
@@ -10107,16 +9490,15 @@ func (p *ScalaParser) TypeAndCtxBounds() (localctx ITypeAndCtxBoundsContext) {
 		p.TypeBounds()
 	}
 	p.SetState(768)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserCOLON {
 		{
 			p.SetState(766)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10208,7 +9590,7 @@ func (s *ContextBoundsContext) AllContextBound() []IContextBoundContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IContextBoundContext); ok {
-			tst[i] = t.(IContextBoundContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10217,23 +9599,16 @@ func (s *ContextBoundsContext) AllContextBound() []IContextBoundContext {
 }
 
 func (s *ContextBoundsContext) ContextBound(i int) IContextBoundContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IContextBoundContext); ok {
+		if child, ok := ctx.(IContextBoundContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IContextBoundContext)
+	return nil
 }
 
 func (s *ContextBoundsContext) AllCOLON() []antlr.TerminalNode {
@@ -10273,11 +9648,12 @@ func (p *ScalaParser) ContextBounds() (localctx IContextBoundsContext) {
 	_ = this
 
 	localctx = NewContextBoundsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 96, ScalaParserRULE_contextBounds)
 	var _la int
 
 	p.SetState(789)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -10290,16 +9666,15 @@ func (p *ScalaParser) ContextBounds() (localctx IContextBoundsContext) {
 			p.ContextBound()
 		}
 		p.SetState(775)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserCOLON {
 			{
 				p.SetState(771)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10311,18 +9686,18 @@ func (p *ScalaParser) ContextBounds() (localctx IContextBoundsContext) {
 			}
 
 			p.SetState(777)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(778)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10333,16 +9708,15 @@ func (p *ScalaParser) ContextBounds() (localctx IContextBoundsContext) {
 			p.ContextBound()
 		}
 		p.SetState(784)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserCOMMA {
 			{
 				p.SetState(780)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10354,15 +9728,15 @@ func (p *ScalaParser) ContextBounds() (localctx IContextBoundsContext) {
 			}
 
 			p.SetState(786)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(787)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10435,19 +9809,12 @@ func NewContextBoundContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ContextBoundContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ContextBoundContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ContextBoundContext) AS() antlr.TerminalNode {
@@ -10455,19 +9822,12 @@ func (s *ContextBoundContext) AS() antlr.TerminalNode {
 }
 
 func (s *ContextBoundContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ContextBoundContext) GetRuleContext() antlr.RuleContext {
@@ -10483,6 +9843,7 @@ func (p *ScalaParser) ContextBound() (localctx IContextBoundContext) {
 	_ = this
 
 	localctx = NewContextBoundContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 98, ScalaParserRULE_contextBound)
 	var _la int
 
@@ -10492,16 +9853,15 @@ func (p *ScalaParser) ContextBound() (localctx IContextBoundContext) {
 		p.Type_()
 	}
 	p.SetState(794)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserAS {
 		{
 			p.SetState(792)
-			p.Match(ScalaParserAS)
+			p.MatchFast(ScalaParserAS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10589,7 +9949,7 @@ func (s *TypesContext) AllType_() []IType_Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IType_Context); ok {
-			tst[i] = t.(IType_Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10598,23 +9958,16 @@ func (s *TypesContext) AllType_() []IType_Context {
 }
 
 func (s *TypesContext) Type_(i int) IType_Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
+		if child, ok := ctx.(IType_Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypesContext) AllCOMMA() []antlr.TerminalNode {
@@ -10638,6 +9991,7 @@ func (p *ScalaParser) Types() (localctx ITypesContext) {
 	_ = this
 
 	localctx = NewTypesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 100, ScalaParserRULE_types)
 	var _la int
 
@@ -10647,16 +10001,15 @@ func (p *ScalaParser) Types() (localctx ITypesContext) {
 		p.Type_()
 	}
 	p.SetState(801)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(797)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10668,11 +10021,11 @@ func (p *ScalaParser) Types() (localctx ITypesContext) {
 		}
 
 		p.SetState(803)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -10748,7 +10101,7 @@ func (s *TypeCaseClausesContext) AllTypeCaseClause() []ITypeCaseClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeCaseClauseContext); ok {
-			tst[i] = t.(ITypeCaseClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10757,23 +10110,16 @@ func (s *TypeCaseClausesContext) AllTypeCaseClause() []ITypeCaseClauseContext {
 }
 
 func (s *TypeCaseClausesContext) TypeCaseClause(i int) ITypeCaseClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeCaseClauseContext); ok {
+		if child, ok := ctx.(ITypeCaseClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeCaseClauseContext)
+	return nil
 }
 
 func (s *TypeCaseClausesContext) GetRuleContext() antlr.RuleContext {
@@ -10789,16 +10135,16 @@ func (p *ScalaParser) TypeCaseClauses() (localctx ITypeCaseClausesContext) {
 	_ = this
 
 	localctx = NewTypeCaseClausesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 102, ScalaParserRULE_typeCaseClauses)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(805)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == ScalaParserCASE {
 		{
@@ -10807,11 +10153,11 @@ func (p *ScalaParser) TypeCaseClauses() (localctx ITypeCaseClausesContext) {
 		}
 
 		p.SetState(807)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -10887,35 +10233,21 @@ func (s *TypeCaseClauseContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *TypeCaseClauseContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeCaseClauseContext) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *TypeCaseClauseContext) USCORE() antlr.TerminalNode {
@@ -10923,19 +10255,12 @@ func (s *TypeCaseClauseContext) USCORE() antlr.TerminalNode {
 }
 
 func (s *TypeCaseClauseContext) End_of_stat() IEnd_of_statContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnd_of_statContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *TypeCaseClauseContext) GetRuleContext() antlr.RuleContext {
@@ -10951,20 +10276,21 @@ func (p *ScalaParser) TypeCaseClause() (localctx ITypeCaseClauseContext) {
 	_ = this
 
 	localctx = NewTypeCaseClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 104, ScalaParserRULE_typeCaseClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(809)
-		p.Match(ScalaParserCASE)
+		p.MatchFast(ScalaParserCASE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(812)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -10979,7 +10305,7 @@ func (p *ScalaParser) TypeCaseClause() (localctx ITypeCaseClauseContext) {
 	case 2:
 		{
 			p.SetState(811)
-			p.Match(ScalaParserUSCORE)
+			p.MatchFast(ScalaParserUSCORE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10991,7 +10317,7 @@ func (p *ScalaParser) TypeCaseClause() (localctx ITypeCaseClauseContext) {
 	}
 	{
 		p.SetState(814)
-		p.Match(ScalaParserARROW)
+		p.MatchFast(ScalaParserARROW)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -11002,11 +10328,10 @@ func (p *ScalaParser) TypeCaseClause() (localctx ITypeCaseClauseContext) {
 		p.Type_()
 	}
 	p.SetState(817)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 		{
@@ -11081,35 +10406,21 @@ func NewExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokin
 func (s *ExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExprContext) FunParams() IFunParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunParamsContext)
+	return nil
 }
 
 func (s *ExprContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *ExprContext) ARROW() antlr.TerminalNode {
@@ -11121,35 +10432,21 @@ func (s *ExprContext) CTXARROW() antlr.TerminalNode {
 }
 
 func (s *ExprContext) TypTypeParamClause() ITypTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypTypeParamClauseContext)
+	return nil
 }
 
 func (s *ExprContext) Expr1() IExpr1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpr1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpr1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpr1Context)
+	return nil
 }
 
 func (s *ExprContext) GetRuleContext() antlr.RuleContext {
@@ -11165,11 +10462,12 @@ func (p *ScalaParser) Expr() (localctx IExprContext) {
 	_ = this
 
 	localctx = NewExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 106, ScalaParserRULE_expr)
 	var _la int
 
 	p.SetState(828)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11205,7 +10503,7 @@ func (p *ScalaParser) Expr() (localctx IExprContext) {
 		}
 		{
 			p.SetState(824)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11291,35 +10589,21 @@ func NewBlockResultContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *BlockResultContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BlockResultContext) FunParams() IFunParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunParamsContext)
+	return nil
 }
 
 func (s *BlockResultContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *BlockResultContext) ARROW() antlr.TerminalNode {
@@ -11331,19 +10615,12 @@ func (s *BlockResultContext) CTXARROW() antlr.TerminalNode {
 }
 
 func (s *BlockResultContext) TypTypeParamClause() ITypTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypTypeParamClauseContext)
+	return nil
 }
 
 func (s *BlockResultContext) GetRuleContext() antlr.RuleContext {
@@ -11359,60 +10636,63 @@ func (p *ScalaParser) BlockResult() (localctx IBlockResultContext) {
 	_ = this
 
 	localctx = NewBlockResultContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 108, ScalaParserRULE_blockResult)
 	var _la int
 
 	p.SetState(838)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(830)
-			p.FunParams()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
-		{
-			p.SetState(831)
-			_la = p.GetTokenStream().LA(1)
 
-			if !(_la == ScalaParserCTXARROW || _la == ScalaParserARROW) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(830)
+				p.FunParams()
 			}
-		}
-		{
-			p.SetState(832)
-			p.Block()
-		}
+			{
+				p.SetState(831)
+				_la = p.GetTokenStream().LA(1)
 
-	case ScalaParserLBRACKET:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(834)
-			p.TypTypeParamClause()
-		}
-		{
-			p.SetState(835)
-			p.Match(ScalaParserARROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+				if !(_la == ScalaParserCTXARROW || _la == ScalaParserARROW) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
 			}
-		}
-		{
-			p.SetState(836)
-			p.Block()
-		}
+			{
+				p.SetState(832)
+				p.Block()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserLBRACKET:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(834)
+				p.TypTypeParamClause()
+			}
+			{
+				p.SetState(835)
+				p.MatchFast(ScalaParserARROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(836)
+				p.Block()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -11477,35 +10757,21 @@ func NewFunParamsContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *FunParamsContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunParamsContext) Bindings() IBindingsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBindingsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBindingsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBindingsContext)
+	return nil
 }
 
 func (s *FunParamsContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *FunParamsContext) USCORE() antlr.TerminalNode {
@@ -11525,42 +10791,45 @@ func (p *ScalaParser) FunParams() (localctx IFunParamsContext) {
 	_ = this
 
 	localctx = NewFunParamsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 110, ScalaParserRULE_funParams)
 	p.SetState(843)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserLPAREN:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(840)
-			p.Bindings()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(841)
-			p.Id()
-		}
-
-	case ScalaParserUSCORE:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(842)
-			p.Match(ScalaParserUSCORE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserLPAREN:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(840)
+				p.Bindings()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(841)
+				p.Id()
+			}
+
+		case ScalaParserUSCORE:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(842)
+				p.MatchFast(ScalaParserUSCORE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -11666,7 +10935,7 @@ func (s *Expr1Context) AllExpr() []IExprContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExprContext); ok {
-			tst[i] = t.(IExprContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11675,23 +10944,16 @@ func (s *Expr1Context) AllExpr() []IExprContext {
 }
 
 func (s *Expr1Context) Expr(i int) IExprContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
+		if child, ok := ctx.(IExprContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *Expr1Context) RPAREN() antlr.TerminalNode {
@@ -11735,19 +10997,12 @@ func (s *Expr1Context) TRY() antlr.TerminalNode {
 }
 
 func (s *Expr1Context) Catches() ICatchesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICatchesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICatchesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICatchesContext)
+	return nil
 }
 
 func (s *Expr1Context) FINALLY() antlr.TerminalNode {
@@ -11763,67 +11018,39 @@ func (s *Expr1Context) RETURN() antlr.TerminalNode {
 }
 
 func (s *Expr1Context) ForExpr() IForExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForExprContext)
+	return nil
 }
 
 func (s *Expr1Context) InfixExpr() IInfixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixExprContext)
+	return nil
 }
 
 func (s *Expr1Context) MatchClause() IMatchClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMatchClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMatchClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMatchClauseContext)
+	return nil
 }
 
 func (s *Expr1Context) PostfixExpr() IPostfixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixExprContext)
+	return nil
 }
 
 func (s *Expr1Context) ASSIGN() antlr.TerminalNode {
@@ -11831,19 +11058,12 @@ func (s *Expr1Context) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *Expr1Context) Ascription() IAscriptionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAscriptionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAscriptionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAscriptionContext)
+	return nil
 }
 
 func (s *Expr1Context) GetRuleContext() antlr.RuleContext {
@@ -11859,11 +11079,12 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 	_ = this
 
 	localctx = NewExpr1Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 112, ScalaParserRULE_expr1)
 	var _la int
 
 	p.SetState(939)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11872,16 +11093,15 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(846)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserINLINE {
 			{
 				p.SetState(845)
-				p.Match(ScalaParserINLINE)
+				p.MatchFast(ScalaParserINLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11891,7 +11111,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(848)
-			p.Match(ScalaParserIF)
+			p.MatchFast(ScalaParserIF)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11899,7 +11119,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(849)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11911,23 +11131,22 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(851)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(855)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserNEWLINE {
 			{
 				p.SetState(852)
-				p.Match(ScalaParserNEWLINE)
+				p.MatchFast(ScalaParserNEWLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11935,31 +11154,30 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			}
 
 			p.SetState(857)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(858)
 			p.Expr()
 		}
 		p.SetState(864)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 76, p.GetParserRuleContext()) == 1 {
 			p.SetState(860)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == ScalaParserSEMI {
 				{
 					p.SetState(859)
-					p.Match(ScalaParserSEMI)
+					p.MatchFast(ScalaParserSEMI)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -11969,7 +11187,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			}
 			{
 				p.SetState(862)
-				p.Match(ScalaParserELSE)
+				p.MatchFast(ScalaParserELSE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11987,16 +11205,15 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(867)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserINLINE {
 			{
 				p.SetState(866)
-				p.Match(ScalaParserINLINE)
+				p.MatchFast(ScalaParserINLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12006,7 +11223,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(869)
-			p.Match(ScalaParserIF)
+			p.MatchFast(ScalaParserIF)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12018,23 +11235,22 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(871)
-			p.Match(ScalaParserTHEN)
+			p.MatchFast(ScalaParserTHEN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(875)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserNEWLINE {
 			{
 				p.SetState(872)
-				p.Match(ScalaParserNEWLINE)
+				p.MatchFast(ScalaParserNEWLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12042,31 +11258,30 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			}
 
 			p.SetState(877)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(878)
 			p.Expr()
 		}
 		p.SetState(884)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 80, p.GetParserRuleContext()) == 1 {
 			p.SetState(880)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == ScalaParserSEMI {
 				{
 					p.SetState(879)
-					p.Match(ScalaParserSEMI)
+					p.MatchFast(ScalaParserSEMI)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -12076,7 +11291,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			}
 			{
 				p.SetState(882)
-				p.Match(ScalaParserELSE)
+				p.MatchFast(ScalaParserELSE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12095,7 +11310,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(886)
-			p.Match(ScalaParserWHILE)
+			p.MatchFast(ScalaParserWHILE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12103,7 +11318,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(887)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12115,23 +11330,22 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(889)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(893)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserNEWLINE {
 			{
 				p.SetState(890)
-				p.Match(ScalaParserNEWLINE)
+				p.MatchFast(ScalaParserNEWLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12139,11 +11353,11 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			}
 
 			p.SetState(895)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(896)
@@ -12154,7 +11368,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(898)
-			p.Match(ScalaParserWHILE)
+			p.MatchFast(ScalaParserWHILE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12166,23 +11380,22 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		}
 		{
 			p.SetState(900)
-			p.Match(ScalaParserDO)
+			p.MatchFast(ScalaParserDO)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(904)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserNEWLINE {
 			{
 				p.SetState(901)
-				p.Match(ScalaParserNEWLINE)
+				p.MatchFast(ScalaParserNEWLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12190,11 +11403,11 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			}
 
 			p.SetState(906)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(907)
@@ -12205,7 +11418,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(909)
-			p.Match(ScalaParserTRY)
+			p.MatchFast(ScalaParserTRY)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12220,12 +11433,12 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			p.Catches()
 		}
 		p.SetState(914)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 83, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(912)
-				p.Match(ScalaParserFINALLY)
+				p.MatchFast(ScalaParserFINALLY)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12244,7 +11457,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(916)
-			p.Match(ScalaParserTRY)
+			p.MatchFast(ScalaParserTRY)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12255,12 +11468,12 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			p.Expr()
 		}
 		p.SetState(920)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 84, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(918)
-				p.Match(ScalaParserFINALLY)
+				p.MatchFast(ScalaParserFINALLY)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12279,7 +11492,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(922)
-			p.Match(ScalaParserTHROW)
+			p.MatchFast(ScalaParserTHROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12294,14 +11507,14 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(924)
-			p.Match(ScalaParserRETURN)
+			p.MatchFast(ScalaParserRETURN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(926)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 85, p.GetParserRuleContext()) == 1 {
 			{
@@ -12324,7 +11537,7 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(929)
-			p.Match(ScalaParserINLINE)
+			p.MatchFast(ScalaParserINLINE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12345,35 +11558,37 @@ func (p *ScalaParser) Expr1() (localctx IExpr1Context) {
 			p.SetState(933)
 			p.PostfixExpr()
 		}
-		p.SetState(937)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		switch p.GetTokenStream().LA(1) {
-		case ScalaParserASSIGN:
-			{
-				p.SetState(934)
-				p.Match(ScalaParserASSIGN)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+		{
+			p.SetState(937)
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			switch _lookahead {
+			case ScalaParserASSIGN:
+				{
+					p.SetState(934)
+					p.MatchFast(ScalaParserASSIGN)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
 				}
-			}
-			{
-				p.SetState(935)
-				p.Expr()
-			}
+				{
+					p.SetState(935)
+					p.Expr()
+				}
 
-		case ScalaParserCOLON:
-			{
-				p.SetState(936)
-				p.Ascription()
+			case ScalaParserCOLON:
+				{
+					p.SetState(936)
+					p.Ascription()
+				}
+
+			case ScalaParserEOF, ScalaParserINDENT, ScalaParserDEDENT, ScalaParserABSTRACT, ScalaParserAS, ScalaParserCASE, ScalaParserCATCH, ScalaParserCLASS, ScalaParserDEF, ScalaParserDERIVES, ScalaParserDO, ScalaParserELSE, ScalaParserEND, ScalaParserENUM, ScalaParserEXTENSION, ScalaParserFINAL, ScalaParserFINALLY, ScalaParserFOR, ScalaParserGIVEN, ScalaParserIF, ScalaParserIMPLICIT, ScalaParserIMPORT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserNEW, ScalaParserOBJECT, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserRETURN, ScalaParserSEALED, ScalaParserSUPER, ScalaParserTHEN, ScalaParserTHIS, ScalaParserTHROW, ScalaParserTRAIT, ScalaParserTRANSPARENT, ScalaParserTRY, ScalaParserTYPE, ScalaParserUSING, ScalaParserVAL, ScalaParserVAR, ScalaParserWHILE, ScalaParserYIELD, ScalaParserBooleanLiteral, ScalaParserNullLiteral, ScalaParserIntegerLiteral, ScalaParserFloatingPointLiteral, ScalaParserCharacterLiteral, ScalaParserStringLiteral, ScalaParserInterpolatedStringLiteral, ScalaParserSymbolLiteral, ScalaParserQuoteId, ScalaParserQUOTE, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserRPAREN, ScalaParserLBRACKET, ScalaParserLBRACE, ScalaParserRBRACE, ScalaParserCOMMA, ScalaParserSEMI, ScalaParserAT, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid, ScalaParserNEWLINE:
+
+			default:
 			}
-
-		case ScalaParserEOF, ScalaParserINDENT, ScalaParserDEDENT, ScalaParserABSTRACT, ScalaParserAS, ScalaParserCASE, ScalaParserCATCH, ScalaParserCLASS, ScalaParserDEF, ScalaParserDERIVES, ScalaParserDO, ScalaParserELSE, ScalaParserEND, ScalaParserENUM, ScalaParserEXTENSION, ScalaParserFINAL, ScalaParserFINALLY, ScalaParserFOR, ScalaParserGIVEN, ScalaParserIF, ScalaParserIMPLICIT, ScalaParserIMPORT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserNEW, ScalaParserOBJECT, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserRETURN, ScalaParserSEALED, ScalaParserSUPER, ScalaParserTHEN, ScalaParserTHIS, ScalaParserTHROW, ScalaParserTRAIT, ScalaParserTRANSPARENT, ScalaParserTRY, ScalaParserTYPE, ScalaParserUSING, ScalaParserVAL, ScalaParserVAR, ScalaParserWHILE, ScalaParserYIELD, ScalaParserBooleanLiteral, ScalaParserNullLiteral, ScalaParserIntegerLiteral, ScalaParserFloatingPointLiteral, ScalaParserCharacterLiteral, ScalaParserStringLiteral, ScalaParserInterpolatedStringLiteral, ScalaParserSymbolLiteral, ScalaParserQuoteId, ScalaParserQUOTE, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserRPAREN, ScalaParserLBRACKET, ScalaParserLBRACE, ScalaParserRBRACE, ScalaParserCOMMA, ScalaParserSEMI, ScalaParserAT, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid, ScalaParserNEWLINE:
-
-		default:
 		}
 
 	case antlr.ATNInvalidAltNumber:
@@ -12447,19 +11662,12 @@ func (s *AscriptionContext) COLON() antlr.TerminalNode {
 }
 
 func (s *AscriptionContext) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *AscriptionContext) AllAnnotation() []IAnnotationContext {
@@ -12475,7 +11683,7 @@ func (s *AscriptionContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12484,23 +11692,16 @@ func (s *AscriptionContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *AscriptionContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *AscriptionContext) GetRuleContext() antlr.RuleContext {
@@ -12516,11 +11717,12 @@ func (p *ScalaParser) Ascription() (localctx IAscriptionContext) {
 	_ = this
 
 	localctx = NewAscriptionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 114, ScalaParserRULE_ascription)
 	var _alt int
 
 	p.SetState(949)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12530,7 +11732,7 @@ func (p *ScalaParser) Ascription() (localctx IAscriptionContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(941)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12545,14 +11747,14 @@ func (p *ScalaParser) Ascription() (localctx IAscriptionContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(943)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(945)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -12571,7 +11773,7 @@ func (p *ScalaParser) Ascription() (localctx IAscriptionContext) {
 			}
 
 			p.SetState(947)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 88, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
@@ -12648,35 +11850,21 @@ func (s *CatchesContext) CATCH() antlr.TerminalNode {
 }
 
 func (s *CatchesContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *CatchesContext) ExprCaseClause() IExprCaseClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprCaseClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprCaseClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprCaseClauseContext)
+	return nil
 }
 
 func (s *CatchesContext) GetRuleContext() antlr.RuleContext {
@@ -12692,38 +11880,41 @@ func (p *ScalaParser) Catches() (localctx ICatchesContext) {
 	_ = this
 
 	localctx = NewCatchesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 116, ScalaParserRULE_catches)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(951)
-		p.Match(ScalaParserCATCH)
+		p.MatchFast(ScalaParserCATCH)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(954)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserINDENT, ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserFOR, ScalaParserIF, ScalaParserINFIX, ScalaParserINLINE, ScalaParserNEW, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserRETURN, ScalaParserSUPER, ScalaParserTHIS, ScalaParserTHROW, ScalaParserTRANSPARENT, ScalaParserTRY, ScalaParserUSING, ScalaParserWHILE, ScalaParserBooleanLiteral, ScalaParserNullLiteral, ScalaParserIntegerLiteral, ScalaParserFloatingPointLiteral, ScalaParserCharacterLiteral, ScalaParserStringLiteral, ScalaParserInterpolatedStringLiteral, ScalaParserSymbolLiteral, ScalaParserQuoteId, ScalaParserQUOTE, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserLBRACKET, ScalaParserLBRACE, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		{
-			p.SetState(952)
-			p.Expr()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserCASE:
-		{
-			p.SetState(953)
-			p.ExprCaseClause()
-		}
+		switch _lookahead {
+		case ScalaParserINDENT, ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserFOR, ScalaParserIF, ScalaParserINFIX, ScalaParserINLINE, ScalaParserNEW, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserRETURN, ScalaParserSUPER, ScalaParserTHIS, ScalaParserTHROW, ScalaParserTRANSPARENT, ScalaParserTRY, ScalaParserUSING, ScalaParserWHILE, ScalaParserBooleanLiteral, ScalaParserNullLiteral, ScalaParserIntegerLiteral, ScalaParserFloatingPointLiteral, ScalaParserCharacterLiteral, ScalaParserStringLiteral, ScalaParserInterpolatedStringLiteral, ScalaParserSymbolLiteral, ScalaParserQuoteId, ScalaParserQUOTE, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserLBRACKET, ScalaParserLBRACE, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			{
+				p.SetState(952)
+				p.Expr()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserCASE:
+			{
+				p.SetState(953)
+				p.ExprCaseClause()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -12787,35 +11978,21 @@ func NewPostfixExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *PostfixExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PostfixExprContext) InfixExpr() IInfixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixExprContext)
+	return nil
 }
 
 func (s *PostfixExprContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *PostfixExprContext) GetRuleContext() antlr.RuleContext {
@@ -12831,6 +12008,7 @@ func (p *ScalaParser) PostfixExpr() (localctx IPostfixExprContext) {
 	_ = this
 
 	localctx = NewPostfixExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 118, ScalaParserRULE_postfixExpr)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -12838,7 +12016,7 @@ func (p *ScalaParser) PostfixExpr() (localctx IPostfixExprContext) {
 		p.infixExpr(0)
 	}
 	p.SetState(958)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 91, p.GetParserRuleContext()) == 1 {
 		{
@@ -12915,19 +12093,12 @@ func NewInfixExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *InfixExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *InfixExprContext) PrefixExpr() IPrefixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrefixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrefixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrefixExprContext)
+	return nil
 }
 
 func (s *InfixExprContext) AllInfixExpr() []IInfixExprContext {
@@ -12943,7 +12114,7 @@ func (s *InfixExprContext) AllInfixExpr() []IInfixExprContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInfixExprContext); ok {
-			tst[i] = t.(IInfixExprContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12952,71 +12123,43 @@ func (s *InfixExprContext) AllInfixExpr() []IInfixExprContext {
 }
 
 func (s *InfixExprContext) InfixExpr(i int) IInfixExprContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixExprContext); ok {
+		if child, ok := ctx.(IInfixExprContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixExprContext)
+	return nil
 }
 
 func (s *InfixExprContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *InfixExprContext) ColonArgument() IColonArgumentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonArgumentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonArgumentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonArgumentContext)
+	return nil
 }
 
 func (s *InfixExprContext) MatchClause() IMatchClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMatchClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMatchClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMatchClauseContext)
+	return nil
 }
 
 func (s *InfixExprContext) GetRuleContext() antlr.RuleContext {
@@ -13038,7 +12181,8 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewInfixExprContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewInfixExprContext(p, _parentctx, _parentState)
+
 	var _prevctx IInfixExprContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 120
@@ -13053,7 +12197,7 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(975)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13063,12 +12207,12 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(973)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -13130,7 +12274,7 @@ func (p *ScalaParser) infixExpr(_p int) (localctx IInfixExprContext) {
 
 		}
 		p.SetState(977)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13207,51 +12351,30 @@ func (s *MatchClauseContext) MATCH() antlr.TerminalNode {
 }
 
 func (s *MatchClauseContext) TripleOpen() ITripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleOpenContext)
+	return nil
 }
 
 func (s *MatchClauseContext) CaseClauses() ICaseClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaseClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICaseClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaseClausesContext)
+	return nil
 }
 
 func (s *MatchClauseContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *MatchClauseContext) GetRuleContext() antlr.RuleContext {
@@ -13267,11 +12390,12 @@ func (p *ScalaParser) MatchClause() (localctx IMatchClauseContext) {
 	_ = this
 
 	localctx = NewMatchClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 122, ScalaParserRULE_matchClause)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(978)
-		p.Match(ScalaParserMATCH)
+		p.MatchFast(ScalaParserMATCH)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13351,35 +12475,21 @@ func NewPrefixExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *PrefixExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PrefixExprContext) SimpleExpr() ISimpleExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleExprContext)
+	return nil
 }
 
 func (s *PrefixExprContext) PrefixOperator() IPrefixOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrefixOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrefixOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrefixOperatorContext)
+	return nil
 }
 
 func (s *PrefixExprContext) GetRuleContext() antlr.RuleContext {
@@ -13395,10 +12505,11 @@ func (p *ScalaParser) PrefixExpr() (localctx IPrefixExprContext) {
 	_ = this
 
 	localctx = NewPrefixExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 124, ScalaParserRULE_prefixExpr)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(984)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 94, p.GetParserRuleContext()) == 1 {
 		{
@@ -13490,11 +12601,12 @@ func (p *ScalaParser) PrefixOperator() (localctx IPrefixOperatorContext) {
 	_ = this
 
 	localctx = NewPrefixOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 126, ScalaParserRULE_prefixOperator)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(988)
-		p.Match(ScalaParserOp)
+		p.MatchFast(ScalaParserOp)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13563,19 +12675,12 @@ func NewSimpleExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *SimpleExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimpleExprContext) SimpleExprPrimary() ISimpleExprPrimaryContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleExprPrimaryContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleExprPrimaryContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleExprPrimaryContext)
+	return nil
 }
 
 func (s *SimpleExprContext) AllSimpleExprSuffix() []ISimpleExprSuffixContext {
@@ -13591,7 +12696,7 @@ func (s *SimpleExprContext) AllSimpleExprSuffix() []ISimpleExprSuffixContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISimpleExprSuffixContext); ok {
-			tst[i] = t.(ISimpleExprSuffixContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13600,23 +12705,16 @@ func (s *SimpleExprContext) AllSimpleExprSuffix() []ISimpleExprSuffixContext {
 }
 
 func (s *SimpleExprContext) SimpleExprSuffix(i int) ISimpleExprSuffixContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleExprSuffixContext); ok {
+		if child, ok := ctx.(ISimpleExprSuffixContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleExprSuffixContext)
+	return nil
 }
 
 func (s *SimpleExprContext) GetRuleContext() antlr.RuleContext {
@@ -13632,6 +12730,7 @@ func (p *ScalaParser) SimpleExpr() (localctx ISimpleExprContext) {
 	_ = this
 
 	localctx = NewSimpleExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 128, ScalaParserRULE_simpleExpr)
 	var _alt int
 
@@ -13641,7 +12740,7 @@ func (p *ScalaParser) SimpleExpr() (localctx ISimpleExprContext) {
 		p.SimpleExprPrimary()
 	}
 	p.SetState(994)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13658,7 +12757,7 @@ func (p *ScalaParser) SimpleExpr() (localctx ISimpleExprContext) {
 
 		}
 		p.SetState(996)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13746,35 +12845,21 @@ func NewSimpleExprPrimaryContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *SimpleExprPrimaryContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimpleExprPrimaryContext) SimpleRef() ISimpleRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleRefContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) Literal() ILiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) USCORE() antlr.TerminalNode {
@@ -13782,35 +12867,21 @@ func (s *SimpleExprPrimaryContext) USCORE() antlr.TerminalNode {
 }
 
 func (s *SimpleExprPrimaryContext) BlockExpr() IBlockExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockExprContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) Quoted() IQuotedContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQuotedContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQuotedContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQuotedContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) QuoteId() antlr.TerminalNode {
@@ -13834,7 +12905,7 @@ func (s *SimpleExprPrimaryContext) AllConstrApp() []IConstrAppContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstrAppContext); ok {
-			tst[i] = t.(IConstrAppContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13843,23 +12914,16 @@ func (s *SimpleExprPrimaryContext) AllConstrApp() []IConstrAppContext {
 }
 
 func (s *SimpleExprPrimaryContext) ConstrApp(i int) IConstrAppContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppContext); ok {
+		if child, ok := ctx.(IConstrAppContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) AllWITH() []antlr.TerminalNode {
@@ -13871,19 +12935,12 @@ func (s *SimpleExprPrimaryContext) WITH(i int) antlr.TerminalNode {
 }
 
 func (s *SimpleExprPrimaryContext) TemplateBody() ITemplateBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateBodyContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) LPAREN() antlr.TerminalNode {
@@ -13895,19 +12952,12 @@ func (s *SimpleExprPrimaryContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *SimpleExprPrimaryContext) ExprsInParens() IExprsInParensContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprsInParensContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprsInParensContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprsInParensContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) AllNamedExprInParens() []INamedExprInParensContext {
@@ -13923,7 +12973,7 @@ func (s *SimpleExprPrimaryContext) AllNamedExprInParens() []INamedExprInParensCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamedExprInParensContext); ok {
-			tst[i] = t.(INamedExprInParensContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13932,23 +12982,16 @@ func (s *SimpleExprPrimaryContext) AllNamedExprInParens() []INamedExprInParensCo
 }
 
 func (s *SimpleExprPrimaryContext) NamedExprInParens(i int) INamedExprInParensContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamedExprInParensContext); ok {
+		if child, ok := ctx.(INamedExprInParensContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamedExprInParensContext)
+	return nil
 }
 
 func (s *SimpleExprPrimaryContext) AllCOMMA() []antlr.TerminalNode {
@@ -13972,13 +13015,14 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 	_ = this
 
 	localctx = NewSimpleExprPrimaryContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 130, ScalaParserRULE_simpleExprPrimary)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1034)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14002,7 +13046,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(999)
-			p.Match(ScalaParserUSCORE)
+			p.MatchFast(ScalaParserUSCORE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14027,7 +13071,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(1002)
-			p.Match(ScalaParserQuoteId)
+			p.MatchFast(ScalaParserQuoteId)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14038,7 +13082,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(1003)
-			p.Match(ScalaParserNEW)
+			p.MatchFast(ScalaParserNEW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14049,7 +13093,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 			p.ConstrApp()
 		}
 		p.SetState(1009)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -14061,7 +13105,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1005)
-					p.Match(ScalaParserWITH)
+					p.MatchFast(ScalaParserWITH)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -14074,7 +13118,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 
 			}
 			p.SetState(1011)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -14084,7 +13128,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 			}
 		}
 		p.SetState(1013)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 97, p.GetParserRuleContext()) == 1 {
 			{
@@ -14100,7 +13144,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(1015)
-			p.Match(ScalaParserNEW)
+			p.MatchFast(ScalaParserNEW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14115,7 +13159,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 9)
 		{
 			p.SetState(1017)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14123,7 +13167,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		}
 		{
 			p.SetState(1018)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14134,7 +13178,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(1019)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14146,7 +13190,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		}
 		{
 			p.SetState(1021)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14157,7 +13201,7 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 		p.EnterOuterAlt(localctx, 11)
 		{
 			p.SetState(1023)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14168,16 +13212,15 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 			p.NamedExprInParens()
 		}
 		p.SetState(1029)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserCOMMA {
 			{
 				p.SetState(1025)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -14189,15 +13232,15 @@ func (p *ScalaParser) SimpleExprPrimary() (localctx ISimpleExprPrimaryContext) {
 			}
 
 			p.SetState(1031)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1032)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14277,83 +13320,48 @@ func (s *SimpleExprSuffixContext) DOT() antlr.TerminalNode {
 }
 
 func (s *SimpleExprSuffixContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *SimpleExprSuffixContext) MatchClause() IMatchClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMatchClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMatchClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMatchClauseContext)
+	return nil
 }
 
 func (s *SimpleExprSuffixContext) TypeArgs() ITypeArgsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgsContext)
+	return nil
 }
 
 func (s *SimpleExprSuffixContext) ArgumentExprs() IArgumentExprsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentExprsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentExprsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentExprsContext)
+	return nil
 }
 
 func (s *SimpleExprSuffixContext) ColonArgument() IColonArgumentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonArgumentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonArgumentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonArgumentContext)
+	return nil
 }
 
 func (s *SimpleExprSuffixContext) GetRuleContext() antlr.RuleContext {
@@ -14369,9 +13377,10 @@ func (p *ScalaParser) SimpleExprSuffix() (localctx ISimpleExprSuffixContext) {
 	_ = this
 
 	localctx = NewSimpleExprSuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 132, ScalaParserRULE_simpleExprSuffix)
 	p.SetState(1043)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14381,7 +13390,7 @@ func (p *ScalaParser) SimpleExprSuffix() (localctx ISimpleExprSuffixContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1036)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14396,7 +13405,7 @@ func (p *ScalaParser) SimpleExprSuffix() (localctx ISimpleExprSuffixContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1038)
-			p.Match(ScalaParserDOT)
+			p.MatchFast(ScalaParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14503,83 +13512,48 @@ func (s *ColonArgumentContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ColonArgumentContext) Indent() IIndentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndentContext)
+	return nil
 }
 
 func (s *ColonArgumentContext) Outdent() IOutdentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOutdentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOutdentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOutdentContext)
+	return nil
 }
 
 func (s *ColonArgumentContext) CaseClauses() ICaseClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaseClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICaseClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaseClausesContext)
+	return nil
 }
 
 func (s *ColonArgumentContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *ColonArgumentContext) LambdaStart() ILambdaStartContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaStartContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaStartContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaStartContext)
+	return nil
 }
 
 func (s *ColonArgumentContext) LBRACE() antlr.TerminalNode {
@@ -14603,11 +13577,12 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 	_ = this
 
 	localctx = NewColonArgumentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 134, ScalaParserRULE_colonArgument)
 	var _la int
 
 	p.SetState(1067)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14617,18 +13592,17 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1045)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1047)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611606850318560752) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&14680577) != 0) {
 			{
@@ -14642,7 +13616,7 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 			p.Indent()
 		}
 		p.SetState(1052)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -14672,18 +13646,17 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1056)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1058)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611606850318560752) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&14680577) != 0) {
 			{
@@ -14694,14 +13667,14 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 		}
 		{
 			p.SetState(1060)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1063)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -14724,7 +13697,7 @@ func (p *ScalaParser) ColonArgument() (localctx IColonArgumentContext) {
 		}
 		{
 			p.SetState(1065)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14798,19 +13771,12 @@ func NewLambdaStartContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *LambdaStartContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LambdaStartContext) FunParams() IFunParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunParamsContext)
+	return nil
 }
 
 func (s *LambdaStartContext) ARROW() antlr.TerminalNode {
@@ -14822,19 +13788,12 @@ func (s *LambdaStartContext) CTXARROW() antlr.TerminalNode {
 }
 
 func (s *LambdaStartContext) TypTypeParamClause() ITypTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypTypeParamClauseContext)
+	return nil
 }
 
 func (s *LambdaStartContext) GetRuleContext() antlr.RuleContext {
@@ -14850,52 +13809,55 @@ func (p *ScalaParser) LambdaStart() (localctx ILambdaStartContext) {
 	_ = this
 
 	localctx = NewLambdaStartContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 136, ScalaParserRULE_lambdaStart)
 	var _la int
 
 	p.SetState(1075)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1069)
-			p.FunParams()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
-		{
-			p.SetState(1070)
-			_la = p.GetTokenStream().LA(1)
 
-			if !(_la == ScalaParserCTXARROW || _la == ScalaParserARROW) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserLPAREN, ScalaParserUSCORE, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1069)
+				p.FunParams()
 			}
-		}
+			{
+				p.SetState(1070)
+				_la = p.GetTokenStream().LA(1)
 
-	case ScalaParserLBRACKET:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1072)
-			p.TypTypeParamClause()
-		}
-		{
-			p.SetState(1073)
-			p.Match(ScalaParserARROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+				if !(_la == ScalaParserCTXARROW || _la == ScalaParserARROW) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserLBRACKET:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1072)
+				p.TypTypeParamClause()
+			}
+			{
+				p.SetState(1073)
+				p.MatchFast(ScalaParserARROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -14972,19 +13934,12 @@ func (s *QuotedContext) LBRACE() antlr.TerminalNode {
 }
 
 func (s *QuotedContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *QuotedContext) RBRACE() antlr.TerminalNode {
@@ -14996,19 +13951,12 @@ func (s *QuotedContext) LBRACKET() antlr.TerminalNode {
 }
 
 func (s *QuotedContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *QuotedContext) RBRACKET() antlr.TerminalNode {
@@ -15028,9 +13976,10 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 	_ = this
 
 	localctx = NewQuotedContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 138, ScalaParserRULE_quoted)
 	p.SetState(1087)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15040,7 +13989,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1077)
-			p.Match(ScalaParserQUOTE)
+			p.MatchFast(ScalaParserQUOTE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15048,7 +13997,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		}
 		{
 			p.SetState(1078)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15060,7 +14009,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		}
 		{
 			p.SetState(1080)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15071,7 +14020,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1082)
-			p.Match(ScalaParserQUOTE)
+			p.MatchFast(ScalaParserQUOTE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15079,7 +14028,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		}
 		{
 			p.SetState(1083)
-			p.Match(ScalaParserLBRACKET)
+			p.MatchFast(ScalaParserLBRACKET)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15091,7 +14040,7 @@ func (p *ScalaParser) Quoted() (localctx IQuotedContext) {
 		}
 		{
 			p.SetState(1085)
-			p.Match(ScalaParserRBRACKET)
+			p.MatchFast(ScalaParserRBRACKET)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15177,7 +14126,7 @@ func (s *ExprsInParensContext) AllExprInParens() []IExprInParensContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExprInParensContext); ok {
-			tst[i] = t.(IExprInParensContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15186,23 +14135,16 @@ func (s *ExprsInParensContext) AllExprInParens() []IExprInParensContext {
 }
 
 func (s *ExprsInParensContext) ExprInParens(i int) IExprInParensContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprInParensContext); ok {
+		if child, ok := ctx.(IExprInParensContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprInParensContext)
+	return nil
 }
 
 func (s *ExprsInParensContext) AllCOMMA() []antlr.TerminalNode {
@@ -15226,6 +14168,7 @@ func (p *ScalaParser) ExprsInParens() (localctx IExprsInParensContext) {
 	_ = this
 
 	localctx = NewExprsInParensContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 140, ScalaParserRULE_exprsInParens)
 	var _alt int
 
@@ -15235,7 +14178,7 @@ func (p *ScalaParser) ExprsInParens() (localctx IExprsInParensContext) {
 		p.ExprInParens()
 	}
 	p.SetState(1094)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15247,7 +14190,7 @@ func (p *ScalaParser) ExprsInParens() (localctx IExprsInParensContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1090)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -15260,7 +14203,7 @@ func (p *ScalaParser) ExprsInParens() (localctx IExprsInParensContext) {
 
 		}
 		p.SetState(1096)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15333,19 +14276,12 @@ func NewExprInParensContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ExprInParensContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExprInParensContext) PostfixExpr() IPostfixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixExprContext)
+	return nil
 }
 
 func (s *ExprInParensContext) COLON() antlr.TerminalNode {
@@ -15353,35 +14289,21 @@ func (s *ExprInParensContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ExprInParensContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ExprInParensContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *ExprInParensContext) GetRuleContext() antlr.RuleContext {
@@ -15397,9 +14319,10 @@ func (p *ScalaParser) ExprInParens() (localctx IExprInParensContext) {
 	_ = this
 
 	localctx = NewExprInParensContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 142, ScalaParserRULE_exprInParens)
 	p.SetState(1102)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15413,7 +14336,7 @@ func (p *ScalaParser) ExprInParens() (localctx IExprInParensContext) {
 		}
 		{
 			p.SetState(1098)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15497,19 +14420,12 @@ func NewNamedExprInParensContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *NamedExprInParensContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NamedExprInParensContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *NamedExprInParensContext) ASSIGN() antlr.TerminalNode {
@@ -15517,19 +14433,12 @@ func (s *NamedExprInParensContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *NamedExprInParensContext) ExprInParens() IExprInParensContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprInParensContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprInParensContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprInParensContext)
+	return nil
 }
 
 func (s *NamedExprInParensContext) GetRuleContext() antlr.RuleContext {
@@ -15545,6 +14454,7 @@ func (p *ScalaParser) NamedExprInParens() (localctx INamedExprInParensContext) {
 	_ = this
 
 	localctx = NewNamedExprInParensContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 144, ScalaParserRULE_namedExprInParens)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -15553,7 +14463,7 @@ func (p *ScalaParser) NamedExprInParens() (localctx INamedExprInParensContext) {
 	}
 	{
 		p.SetState(1105)
-		p.Match(ScalaParserASSIGN)
+		p.MatchFast(ScalaParserASSIGN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15638,19 +14548,12 @@ func (s *ParArgumentExprsContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *ParArgumentExprsContext) ExprsInParens() IExprsInParensContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprsInParensContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprsInParensContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprsInParensContext)
+	return nil
 }
 
 func (s *ParArgumentExprsContext) USING() antlr.TerminalNode {
@@ -15658,19 +14561,12 @@ func (s *ParArgumentExprsContext) USING() antlr.TerminalNode {
 }
 
 func (s *ParArgumentExprsContext) PostfixExpr() IPostfixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixExprContext)
+	return nil
 }
 
 func (s *ParArgumentExprsContext) Op() antlr.TerminalNode {
@@ -15694,9 +14590,10 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 	_ = this
 
 	localctx = NewParArgumentExprsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 146, ScalaParserRULE_parArgumentExprs)
 	p.SetState(1129)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15706,7 +14603,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1108)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15714,7 +14611,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		}
 		{
 			p.SetState(1109)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15725,7 +14622,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1110)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15737,7 +14634,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		}
 		{
 			p.SetState(1112)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15748,7 +14645,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(1114)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15756,7 +14653,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		}
 		{
 			p.SetState(1115)
-			p.Match(ScalaParserUSING)
+			p.MatchFast(ScalaParserUSING)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15768,7 +14665,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		}
 		{
 			p.SetState(1117)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15779,14 +14676,14 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1119)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1123)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 110, p.GetParserRuleContext()) == 1 {
 			{
@@ -15795,7 +14692,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 			}
 			{
 				p.SetState(1121)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -15811,7 +14708,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		}
 		{
 			p.SetState(1126)
-			p.Match(ScalaParserOp)
+			p.MatchFast(ScalaParserOp)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15819,7 +14716,7 @@ func (p *ScalaParser) ParArgumentExprs() (localctx IParArgumentExprsContext) {
 		}
 		{
 			p.SetState(1127)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15891,35 +14788,21 @@ func NewArgumentExprsContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *ArgumentExprsContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ArgumentExprsContext) ParArgumentExprs() IParArgumentExprsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParArgumentExprsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParArgumentExprsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParArgumentExprsContext)
+	return nil
 }
 
 func (s *ArgumentExprsContext) BlockExpr() IBlockExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockExprContext)
+	return nil
 }
 
 func (s *ArgumentExprsContext) GetRuleContext() antlr.RuleContext {
@@ -15935,31 +14818,34 @@ func (p *ScalaParser) ArgumentExprs() (localctx IArgumentExprsContext) {
 	_ = this
 
 	localctx = NewArgumentExprsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 148, ScalaParserRULE_argumentExprs)
 	p.SetState(1133)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserLPAREN:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1131)
-			p.ParArgumentExprs()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserINDENT, ScalaParserLBRACE:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1132)
-			p.BlockExpr()
-		}
+		switch _lookahead {
+		case ScalaParserLPAREN:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1131)
+				p.ParArgumentExprs()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserINDENT, ScalaParserLBRACE:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1132)
+				p.BlockExpr()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -16025,67 +14911,39 @@ func NewBlockExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *BlockExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BlockExprContext) TripleOpen() ITripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleOpenContext)
+	return nil
 }
 
 func (s *BlockExprContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *BlockExprContext) CaseClauses() ICaseClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaseClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICaseClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaseClausesContext)
+	return nil
 }
 
 func (s *BlockExprContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *BlockExprContext) GetRuleContext() antlr.RuleContext {
@@ -16101,6 +14959,7 @@ func (p *ScalaParser) BlockExpr() (localctx IBlockExprContext) {
 	_ = this
 
 	localctx = NewBlockExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 150, ScalaParserRULE_blockExpr)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -16108,7 +14967,7 @@ func (p *ScalaParser) BlockExpr() (localctx IBlockExprContext) {
 		p.TripleOpen()
 	}
 	p.SetState(1138)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16220,7 +15079,7 @@ func (s *BlockContext) AllBlockStat() []IBlockStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBlockStatContext); ok {
-			tst[i] = t.(IBlockStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16229,39 +15088,25 @@ func (s *BlockContext) AllBlockStat() []IBlockStatContext {
 }
 
 func (s *BlockContext) BlockStat(i int) IBlockStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatContext); ok {
+		if child, ok := ctx.(IBlockStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatContext)
+	return nil
 }
 
 func (s *BlockContext) BlockResult() IBlockResultContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockResultContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockResultContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockResultContext)
+	return nil
 }
 
 func (s *BlockContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -16277,7 +15122,7 @@ func (s *BlockContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16286,23 +15131,16 @@ func (s *BlockContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *BlockContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *BlockContext) GetRuleContext() antlr.RuleContext {
@@ -16318,13 +15156,14 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 	_ = this
 
 	localctx = NewBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 152, ScalaParserRULE_block)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1174)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16334,14 +15173,14 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1142)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1152)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16356,11 +15195,10 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 					p.BlockStat()
 				}
 				p.SetState(1147)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 					{
@@ -16369,16 +15207,16 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 					}
 
 					p.SetState(1149)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 
 			}
 			p.SetState(1154)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -16388,11 +15226,10 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 			}
 		}
 		p.SetState(1156)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611606850318560752) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&14680577) != 0) {
 			{
@@ -16403,7 +15240,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 		}
 		{
 			p.SetState(1158)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16413,7 +15250,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1168)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16428,7 +15265,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 					p.BlockStat()
 				}
 				p.SetState(1163)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -16445,7 +15282,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 
 					}
 					p.SetState(1165)
-					p.GetErrorHandler().Sync(p)
+					p.SyncParser(p)
 					if p.HasError() {
 						goto errorExit
 					}
@@ -16457,7 +15294,7 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 
 			}
 			p.SetState(1170)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -16467,11 +15304,10 @@ func (p *ScalaParser) Block() (localctx IBlockContext) {
 			}
 		}
 		p.SetState(1172)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611606850318560752) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&14680577) != 0) {
 			{
@@ -16553,35 +15389,21 @@ func NewBlockStatContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *BlockStatContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BlockStatContext) ImportDecl() IImportDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportDeclContext)
+	return nil
 }
 
 func (s *BlockStatContext) Def_() IDef_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDef_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDef_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDef_Context)
+	return nil
 }
 
 func (s *BlockStatContext) AllAnnotation() []IAnnotationContext {
@@ -16597,7 +15419,7 @@ func (s *BlockStatContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16606,23 +15428,16 @@ func (s *BlockStatContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *BlockStatContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *BlockStatContext) AllLocalModifier() []ILocalModifierContext {
@@ -16638,7 +15453,7 @@ func (s *BlockStatContext) AllLocalModifier() []ILocalModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILocalModifierContext); ok {
-			tst[i] = t.(ILocalModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16647,71 +15462,43 @@ func (s *BlockStatContext) AllLocalModifier() []ILocalModifierContext {
 }
 
 func (s *BlockStatContext) LocalModifier(i int) ILocalModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILocalModifierContext); ok {
+		if child, ok := ctx.(ILocalModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILocalModifierContext)
+	return nil
 }
 
 func (s *BlockStatContext) Extension_() IExtension_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExtension_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExtension_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExtension_Context)
+	return nil
 }
 
 func (s *BlockStatContext) Expr1() IExpr1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpr1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpr1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpr1Context)
+	return nil
 }
 
 func (s *BlockStatContext) EndMarker() IEndMarkerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEndMarkerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEndMarkerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEndMarkerContext)
+	return nil
 }
 
 func (s *BlockStatContext) GetRuleContext() antlr.RuleContext {
@@ -16727,11 +15514,12 @@ func (p *ScalaParser) BlockStat() (localctx IBlockStatContext) {
 	_ = this
 
 	localctx = NewBlockStatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 154, ScalaParserRULE_blockStat)
 	var _la int
 
 	p.SetState(1193)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16747,11 +15535,10 @@ func (p *ScalaParser) BlockStat() (localctx IBlockStatContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1180)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserAT {
 			{
@@ -16760,18 +15547,17 @@ func (p *ScalaParser) BlockStat() (localctx IBlockStatContext) {
 			}
 
 			p.SetState(1182)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(1186)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8934727483400) != 0 {
 			{
@@ -16780,11 +15566,11 @@ func (p *ScalaParser) BlockStat() (localctx IBlockStatContext) {
 			}
 
 			p.SetState(1188)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1189)
@@ -16903,19 +15689,12 @@ func (s *ForExprContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *ForExprContext) Enumerators0() IEnumerators0Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumerators0Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumerators0Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumerators0Context)
+	return nil
 }
 
 func (s *ForExprContext) RPAREN() antlr.TerminalNode {
@@ -16923,19 +15702,12 @@ func (s *ForExprContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *ForExprContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *ForExprContext) AllNEWLINE() []antlr.TerminalNode {
@@ -16971,35 +15743,21 @@ func (s *ForExprContext) RBRACE() antlr.TerminalNode {
 }
 
 func (s *ForExprContext) Indent() IIndentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndentContext)
+	return nil
 }
 
 func (s *ForExprContext) Outdent() IOutdentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOutdentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOutdentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOutdentContext)
+	return nil
 }
 
 func (s *ForExprContext) AllBlockStat() []IBlockStatContext {
@@ -17015,7 +15773,7 @@ func (s *ForExprContext) AllBlockStat() []IBlockStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBlockStatContext); ok {
-			tst[i] = t.(IBlockStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17024,39 +15782,25 @@ func (s *ForExprContext) AllBlockStat() []IBlockStatContext {
 }
 
 func (s *ForExprContext) BlockStat(i int) IBlockStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatContext); ok {
+		if child, ok := ctx.(IBlockStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatContext)
+	return nil
 }
 
 func (s *ForExprContext) BlockResult() IBlockResultContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockResultContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockResultContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockResultContext)
+	return nil
 }
 
 func (s *ForExprContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -17072,7 +15816,7 @@ func (s *ForExprContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17081,23 +15825,16 @@ func (s *ForExprContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *ForExprContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *ForExprContext) GetRuleContext() antlr.RuleContext {
@@ -17113,13 +15850,14 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 	_ = this
 
 	localctx = NewForExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 156, ScalaParserRULE_forExpr)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1278)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17129,7 +15867,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1195)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17137,7 +15875,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1196)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17149,14 +15887,14 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1198)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1202)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17168,7 +15906,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1199)
-					p.Match(ScalaParserNEWLINE)
+					p.MatchFast(ScalaParserNEWLINE)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -17177,7 +15915,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 
 			}
 			p.SetState(1204)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -17187,12 +15925,12 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			}
 		}
 		p.SetState(1206)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 125, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1205)
-				p.Match(ScalaParserINDENT)
+				p.MatchFast(ScalaParserINDENT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17203,11 +15941,10 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			goto errorExit
 		}
 		p.SetState(1209)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserDO || _la == ScalaParserYIELD {
 			{
@@ -17224,16 +15961,15 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 
 		}
 		p.SetState(1214)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserNEWLINE {
 			{
 				p.SetState(1211)
-				p.Match(ScalaParserNEWLINE)
+				p.MatchFast(ScalaParserNEWLINE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17241,23 +15977,23 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			}
 
 			p.SetState(1216)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1217)
 			p.Expr()
 		}
 		p.SetState(1219)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 128, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1218)
-				p.Match(ScalaParserDEDENT)
+				p.MatchFast(ScalaParserDEDENT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17272,7 +16008,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1221)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17280,7 +16016,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1222)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17292,18 +16028,17 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1224)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1226)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserDO || _la == ScalaParserYIELD {
 			{
@@ -17328,7 +16063,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(1230)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17336,7 +16071,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1231)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17344,7 +16079,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1232)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17356,7 +16091,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1234)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17364,18 +16099,17 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1235)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1237)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserDO || _la == ScalaParserYIELD {
 			{
@@ -17400,7 +16134,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1241)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17408,7 +16142,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1242)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17420,7 +16154,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1244)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17442,7 +16176,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			p.Indent()
 		}
 		p.SetState(1256)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17457,11 +16191,10 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 					p.BlockStat()
 				}
 				p.SetState(1251)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 					{
@@ -17470,16 +16203,16 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 					}
 
 					p.SetState(1253)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 
 			}
 			p.SetState(1258)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -17489,11 +16222,10 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 			}
 		}
 		p.SetState(1260)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611606850318560752) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&14680577) != 0) {
 			{
@@ -17511,7 +16243,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(1264)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17519,7 +16251,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1265)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17531,18 +16263,17 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		}
 		{
 			p.SetState(1267)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1269)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserDO || _la == ScalaParserYIELD {
 			{
@@ -17567,7 +16298,7 @@ func (p *ScalaParser) ForExpr() (localctx IForExprContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(1273)
-			p.Match(ScalaParserFOR)
+			p.MatchFast(ScalaParserFOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17658,19 +16389,12 @@ func NewEnumerators0Context(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *Enumerators0Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *Enumerators0Context) Enumerators() IEnumeratorsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumeratorsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumeratorsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumeratorsContext)
+	return nil
 }
 
 func (s *Enumerators0Context) SEMI() antlr.TerminalNode {
@@ -17690,6 +16414,7 @@ func (p *ScalaParser) Enumerators0() (localctx IEnumerators0Context) {
 	_ = this
 
 	localctx = NewEnumerators0Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 158, ScalaParserRULE_enumerators0)
 	var _la int
 
@@ -17699,16 +16424,15 @@ func (p *ScalaParser) Enumerators0() (localctx IEnumerators0Context) {
 		p.Enumerators()
 	}
 	p.SetState(1282)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserSEMI {
 		{
 			p.SetState(1281)
-			p.Match(ScalaParserSEMI)
+			p.MatchFast(ScalaParserSEMI)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17781,19 +16505,12 @@ func NewEnumeratorsContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *EnumeratorsContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumeratorsContext) Generator() IGeneratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGeneratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGeneratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGeneratorContext)
+	return nil
 }
 
 func (s *EnumeratorsContext) AllEnumerator() []IEnumeratorContext {
@@ -17809,7 +16526,7 @@ func (s *EnumeratorsContext) AllEnumerator() []IEnumeratorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnumeratorContext); ok {
-			tst[i] = t.(IEnumeratorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17818,23 +16535,16 @@ func (s *EnumeratorsContext) AllEnumerator() []IEnumeratorContext {
 }
 
 func (s *EnumeratorsContext) Enumerator(i int) IEnumeratorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumeratorContext); ok {
+		if child, ok := ctx.(IEnumeratorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumeratorContext)
+	return nil
 }
 
 func (s *EnumeratorsContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -17850,7 +16560,7 @@ func (s *EnumeratorsContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17859,23 +16569,16 @@ func (s *EnumeratorsContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *EnumeratorsContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *EnumeratorsContext) GetRuleContext() antlr.RuleContext {
@@ -17891,6 +16594,7 @@ func (p *ScalaParser) Enumerators() (localctx IEnumeratorsContext) {
 	_ = this
 
 	localctx = NewEnumeratorsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 160, ScalaParserRULE_enumerators)
 	var _la int
 
@@ -17902,7 +16606,7 @@ func (p *ScalaParser) Enumerators() (localctx IEnumeratorsContext) {
 		p.Generator()
 	}
 	p.SetState(1291)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17913,11 +16617,10 @@ func (p *ScalaParser) Enumerators() (localctx IEnumeratorsContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1286)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 				{
@@ -17933,7 +16636,7 @@ func (p *ScalaParser) Enumerators() (localctx IEnumeratorsContext) {
 
 		}
 		p.SetState(1293)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18008,19 +16711,12 @@ func NewEnumeratorContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *EnumeratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumeratorContext) Generator() IGeneratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGeneratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGeneratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGeneratorContext)
+	return nil
 }
 
 func (s *EnumeratorContext) AllGuard_() []IGuard_Context {
@@ -18036,7 +16732,7 @@ func (s *EnumeratorContext) AllGuard_() []IGuard_Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IGuard_Context); ok {
-			tst[i] = t.(IGuard_Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18045,39 +16741,25 @@ func (s *EnumeratorContext) AllGuard_() []IGuard_Context {
 }
 
 func (s *EnumeratorContext) Guard_(i int) IGuard_Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGuard_Context); ok {
+		if child, ok := ctx.(IGuard_Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGuard_Context)
+	return nil
 }
 
 func (s *EnumeratorContext) Pattern1() IPattern1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPattern1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPattern1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPattern1Context)
+	return nil
 }
 
 func (s *EnumeratorContext) ASSIGN() antlr.TerminalNode {
@@ -18085,19 +16767,12 @@ func (s *EnumeratorContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *EnumeratorContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *EnumeratorContext) GetRuleContext() antlr.RuleContext {
@@ -18113,11 +16788,12 @@ func (p *ScalaParser) Enumerator() (localctx IEnumeratorContext) {
 	_ = this
 
 	localctx = NewEnumeratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 162, ScalaParserRULE_enumerator)
 	var _alt int
 
 	p.SetState(1304)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18133,7 +16809,7 @@ func (p *ScalaParser) Enumerator() (localctx IEnumeratorContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1296)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18152,7 +16828,7 @@ func (p *ScalaParser) Enumerator() (localctx IEnumeratorContext) {
 			}
 
 			p.SetState(1298)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 139, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
@@ -18167,7 +16843,7 @@ func (p *ScalaParser) Enumerator() (localctx IEnumeratorContext) {
 		}
 		{
 			p.SetState(1301)
-			p.Match(ScalaParserASSIGN)
+			p.MatchFast(ScalaParserASSIGN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -18245,19 +16921,12 @@ func NewGeneratorContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *GeneratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *GeneratorContext) Pattern1() IPattern1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPattern1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPattern1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPattern1Context)
+	return nil
 }
 
 func (s *GeneratorContext) LARROW() antlr.TerminalNode {
@@ -18265,19 +16934,12 @@ func (s *GeneratorContext) LARROW() antlr.TerminalNode {
 }
 
 func (s *GeneratorContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *GeneratorContext) CASE() antlr.TerminalNode {
@@ -18297,21 +16959,21 @@ func (p *ScalaParser) Generator() (localctx IGeneratorContext) {
 	_ = this
 
 	localctx = NewGeneratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 164, ScalaParserRULE_generator)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1307)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserCASE {
 		{
 			p.SetState(1306)
-			p.Match(ScalaParserCASE)
+			p.MatchFast(ScalaParserCASE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -18325,7 +16987,7 @@ func (p *ScalaParser) Generator() (localctx IGeneratorContext) {
 	}
 	{
 		p.SetState(1310)
-		p.Match(ScalaParserLARROW)
+		p.MatchFast(ScalaParserLARROW)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18401,19 +17063,12 @@ func (s *Guard_Context) IF() antlr.TerminalNode {
 }
 
 func (s *Guard_Context) PostfixExpr() IPostfixExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixExprContext)
+	return nil
 }
 
 func (s *Guard_Context) GetRuleContext() antlr.RuleContext {
@@ -18429,11 +17084,12 @@ func (p *ScalaParser) Guard_() (localctx IGuard_Context) {
 	_ = this
 
 	localctx = NewGuard_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 166, ScalaParserRULE_guard_)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1313)
-		p.Match(ScalaParserIF)
+		p.MatchFast(ScalaParserIF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18519,7 +17175,7 @@ func (s *CaseClausesContext) AllCaseClause() []ICaseClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICaseClauseContext); ok {
-			tst[i] = t.(ICaseClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18528,23 +17184,16 @@ func (s *CaseClausesContext) AllCaseClause() []ICaseClauseContext {
 }
 
 func (s *CaseClausesContext) CaseClause(i int) ICaseClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaseClauseContext); ok {
+		if child, ok := ctx.(ICaseClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaseClauseContext)
+	return nil
 }
 
 func (s *CaseClausesContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -18560,7 +17209,7 @@ func (s *CaseClausesContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18569,23 +17218,16 @@ func (s *CaseClausesContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *CaseClausesContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *CaseClausesContext) GetRuleContext() antlr.RuleContext {
@@ -18601,6 +17243,7 @@ func (p *ScalaParser) CaseClauses() (localctx ICaseClausesContext) {
 	_ = this
 
 	localctx = NewCaseClausesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 168, ScalaParserRULE_caseClauses)
 	var _la int
 
@@ -18610,19 +17253,17 @@ func (p *ScalaParser) CaseClauses() (localctx ICaseClausesContext) {
 		p.CaseClause()
 	}
 	p.SetState(1323)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCASE || _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 		p.SetState(1318)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 			{
@@ -18637,11 +17278,11 @@ func (p *ScalaParser) CaseClauses() (localctx ICaseClausesContext) {
 		}
 
 		p.SetState(1325)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -18712,19 +17353,12 @@ func (s *CaseClauseContext) CASE() antlr.TerminalNode {
 }
 
 func (s *CaseClauseContext) Pattern() IPatternContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatternContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatternContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatternContext)
+	return nil
 }
 
 func (s *CaseClauseContext) ARROW() antlr.TerminalNode {
@@ -18732,35 +17366,21 @@ func (s *CaseClauseContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *CaseClauseContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *CaseClauseContext) Guard_() IGuard_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGuard_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGuard_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGuard_Context)
+	return nil
 }
 
 func (s *CaseClauseContext) GetRuleContext() antlr.RuleContext {
@@ -18776,13 +17396,14 @@ func (p *ScalaParser) CaseClause() (localctx ICaseClauseContext) {
 	_ = this
 
 	localctx = NewCaseClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 170, ScalaParserRULE_caseClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1326)
-		p.Match(ScalaParserCASE)
+		p.MatchFast(ScalaParserCASE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18793,11 +17414,10 @@ func (p *ScalaParser) CaseClause() (localctx ICaseClauseContext) {
 		p.Pattern()
 	}
 	p.SetState(1329)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserIF {
 		{
@@ -18808,7 +17428,7 @@ func (p *ScalaParser) CaseClause() (localctx ICaseClauseContext) {
 	}
 	{
 		p.SetState(1331)
-		p.Match(ScalaParserARROW)
+		p.MatchFast(ScalaParserARROW)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18887,19 +17507,12 @@ func (s *ExprCaseClauseContext) CASE() antlr.TerminalNode {
 }
 
 func (s *ExprCaseClauseContext) Pattern() IPatternContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatternContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatternContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatternContext)
+	return nil
 }
 
 func (s *ExprCaseClauseContext) ARROW() antlr.TerminalNode {
@@ -18907,35 +17520,21 @@ func (s *ExprCaseClauseContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *ExprCaseClauseContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *ExprCaseClauseContext) Guard_() IGuard_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGuard_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGuard_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGuard_Context)
+	return nil
 }
 
 func (s *ExprCaseClauseContext) GetRuleContext() antlr.RuleContext {
@@ -18951,13 +17550,14 @@ func (p *ScalaParser) ExprCaseClause() (localctx IExprCaseClauseContext) {
 	_ = this
 
 	localctx = NewExprCaseClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 172, ScalaParserRULE_exprCaseClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1334)
-		p.Match(ScalaParserCASE)
+		p.MatchFast(ScalaParserCASE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18968,11 +17568,10 @@ func (p *ScalaParser) ExprCaseClause() (localctx IExprCaseClauseContext) {
 		p.Pattern()
 	}
 	p.SetState(1337)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserIF {
 		{
@@ -18983,7 +17582,7 @@ func (p *ScalaParser) ExprCaseClause() (localctx IExprCaseClauseContext) {
 	}
 	{
 		p.SetState(1339)
-		p.Match(ScalaParserARROW)
+		p.MatchFast(ScalaParserARROW)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19069,7 +17668,7 @@ func (s *PatternContext) AllPattern1() []IPattern1Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPattern1Context); ok {
-			tst[i] = t.(IPattern1Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19078,23 +17677,16 @@ func (s *PatternContext) AllPattern1() []IPattern1Context {
 }
 
 func (s *PatternContext) Pattern1(i int) IPattern1Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPattern1Context); ok {
+		if child, ok := ctx.(IPattern1Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPattern1Context)
+	return nil
 }
 
 func (s *PatternContext) AllOp() []antlr.TerminalNode {
@@ -19118,6 +17710,7 @@ func (p *ScalaParser) Pattern() (localctx IPatternContext) {
 	_ = this
 
 	localctx = NewPatternContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 174, ScalaParserRULE_pattern)
 	var _la int
 
@@ -19127,16 +17720,15 @@ func (p *ScalaParser) Pattern() (localctx IPatternContext) {
 		p.Pattern1()
 	}
 	p.SetState(1347)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserOp {
 		{
 			p.SetState(1343)
-			p.Match(ScalaParserOp)
+			p.MatchFast(ScalaParserOp)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19148,11 +17740,11 @@ func (p *ScalaParser) Pattern() (localctx IPatternContext) {
 		}
 
 		p.SetState(1349)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -19219,19 +17811,12 @@ func NewPattern1Context(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *Pattern1Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *Pattern1Context) PatVar() IPatVarContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatVarContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatVarContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatVarContext)
+	return nil
 }
 
 func (s *Pattern1Context) COLON() antlr.TerminalNode {
@@ -19239,51 +17824,30 @@ func (s *Pattern1Context) COLON() antlr.TerminalNode {
 }
 
 func (s *Pattern1Context) RefinedType() IRefinedTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefinedTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRefinedTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefinedTypeContext)
+	return nil
 }
 
 func (s *Pattern1Context) SimpleLiteral() ISimpleLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleLiteralContext)
+	return nil
 }
 
 func (s *Pattern1Context) Pattern2() IPattern2Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPattern2Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPattern2Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPattern2Context)
+	return nil
 }
 
 func (s *Pattern1Context) GetRuleContext() antlr.RuleContext {
@@ -19299,9 +17863,10 @@ func (p *ScalaParser) Pattern1() (localctx IPattern1Context) {
 	_ = this
 
 	localctx = NewPattern1Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 176, ScalaParserRULE_pattern1)
 	p.SetState(1359)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19315,7 +17880,7 @@ func (p *ScalaParser) Pattern1() (localctx IPattern1Context) {
 		}
 		{
 			p.SetState(1351)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19334,7 +17899,7 @@ func (p *ScalaParser) Pattern1() (localctx IPattern1Context) {
 		}
 		{
 			p.SetState(1355)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19418,19 +17983,12 @@ func NewPattern2Context(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *Pattern2Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *Pattern2Context) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *Pattern2Context) AT() antlr.TerminalNode {
@@ -19438,19 +17996,12 @@ func (s *Pattern2Context) AT() antlr.TerminalNode {
 }
 
 func (s *Pattern2Context) InfixPattern() IInfixPatternContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixPatternContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixPatternContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixPatternContext)
+	return nil
 }
 
 func (s *Pattern2Context) GetRuleContext() antlr.RuleContext {
@@ -19466,9 +18017,10 @@ func (p *ScalaParser) Pattern2() (localctx IPattern2Context) {
 	_ = this
 
 	localctx = NewPattern2Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 178, ScalaParserRULE_pattern2)
 	p.SetState(1366)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19482,7 +18034,7 @@ func (p *ScalaParser) Pattern2() (localctx IPattern2Context) {
 		}
 		{
 			p.SetState(1362)
-			p.Match(ScalaParserAT)
+			p.MatchFast(ScalaParserAT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19579,7 +18131,7 @@ func (s *InfixPatternContext) AllSimplePattern() []ISimplePatternContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISimplePatternContext); ok {
-			tst[i] = t.(ISimplePatternContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19588,23 +18140,16 @@ func (s *InfixPatternContext) AllSimplePattern() []ISimplePatternContext {
 }
 
 func (s *InfixPatternContext) SimplePattern(i int) ISimplePatternContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimplePatternContext); ok {
+		if child, ok := ctx.(ISimplePatternContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimplePatternContext)
+	return nil
 }
 
 func (s *InfixPatternContext) AllId() []IIdContext {
@@ -19620,7 +18165,7 @@ func (s *InfixPatternContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19629,23 +18174,16 @@ func (s *InfixPatternContext) AllId() []IIdContext {
 }
 
 func (s *InfixPatternContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *InfixPatternContext) GetRuleContext() antlr.RuleContext {
@@ -19661,6 +18199,7 @@ func (p *ScalaParser) InfixPattern() (localctx IInfixPatternContext) {
 	_ = this
 
 	localctx = NewInfixPatternContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 180, ScalaParserRULE_infixPattern)
 	var _alt int
 
@@ -19670,7 +18209,7 @@ func (p *ScalaParser) InfixPattern() (localctx IInfixPatternContext) {
 		p.SimplePattern()
 	}
 	p.SetState(1374)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19691,7 +18230,7 @@ func (p *ScalaParser) InfixPattern() (localctx IInfixPatternContext) {
 
 		}
 		p.SetState(1376)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19771,35 +18310,21 @@ func NewSimplePatternContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *SimplePatternContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimplePatternContext) PatVar() IPatVarContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatVarContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatVarContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatVarContext)
+	return nil
 }
 
 func (s *SimplePatternContext) Literal() ILiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralContext)
+	return nil
 }
 
 func (s *SimplePatternContext) LPAREN() antlr.TerminalNode {
@@ -19811,83 +18336,48 @@ func (s *SimplePatternContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *SimplePatternContext) Patterns() IPatternsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatternsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatternsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatternsContext)
+	return nil
 }
 
 func (s *SimplePatternContext) Quoted() IQuotedContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQuotedContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQuotedContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQuotedContext)
+	return nil
 }
 
 func (s *SimplePatternContext) SimplePattern1() ISimplePattern1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimplePattern1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimplePattern1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimplePattern1Context)
+	return nil
 }
 
 func (s *SimplePatternContext) TypeArgs() ITypeArgsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgsContext)
+	return nil
 }
 
 func (s *SimplePatternContext) ArgumentPatterns() IArgumentPatternsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentPatternsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentPatternsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentPatternsContext)
+	return nil
 }
 
 func (s *SimplePatternContext) GIVEN() antlr.TerminalNode {
@@ -19895,19 +18385,12 @@ func (s *SimplePatternContext) GIVEN() antlr.TerminalNode {
 }
 
 func (s *SimplePatternContext) RefinedType() IRefinedTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefinedTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRefinedTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefinedTypeContext)
+	return nil
 }
 
 func (s *SimplePatternContext) GetRuleContext() antlr.RuleContext {
@@ -19923,9 +18406,10 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 	_ = this
 
 	localctx = NewSimplePatternContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 182, ScalaParserRULE_simplePattern)
 	p.SetState(1395)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19949,7 +18433,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(1379)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19957,7 +18441,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		}
 		{
 			p.SetState(1380)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19968,7 +18452,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1381)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19980,7 +18464,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		}
 		{
 			p.SetState(1383)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20001,7 +18485,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 			p.simplePattern1(0)
 		}
 		p.SetState(1388)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
 			{
@@ -20013,7 +18497,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 			goto errorExit
 		}
 		p.SetState(1391)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 151, p.GetParserRuleContext()) == 1 {
 			{
@@ -20029,7 +18513,7 @@ func (p *ScalaParser) SimplePattern() (localctx ISimplePatternContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(1393)
-			p.Match(ScalaParserGIVEN)
+			p.MatchFast(ScalaParserGIVEN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20107,35 +18591,21 @@ func NewSimplePattern1Context(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *SimplePattern1Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimplePattern1Context) SimpleRef() ISimpleRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleRefContext)
+	return nil
 }
 
 func (s *SimplePattern1Context) SimplePattern1() ISimplePattern1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimplePattern1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimplePattern1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimplePattern1Context)
+	return nil
 }
 
 func (s *SimplePattern1Context) DOT() antlr.TerminalNode {
@@ -20143,19 +18613,12 @@ func (s *SimplePattern1Context) DOT() antlr.TerminalNode {
 }
 
 func (s *SimplePattern1Context) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *SimplePattern1Context) GetRuleContext() antlr.RuleContext {
@@ -20177,7 +18640,8 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewSimplePattern1Context(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewSimplePattern1Context(p, _parentctx, _parentState)
+
 	var _prevctx ISimplePattern1Context = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 184
@@ -20192,7 +18656,7 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(1405)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20202,7 +18666,7 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
@@ -20216,7 +18680,7 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 			}
 			{
 				p.SetState(1401)
-				p.Match(ScalaParserDOT)
+				p.MatchFast(ScalaParserDOT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20229,7 +18693,7 @@ func (p *ScalaParser) simplePattern1(_p int) (localctx ISimplePattern1Context) {
 
 		}
 		p.SetState(1407)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20320,6 +18784,7 @@ func (p *ScalaParser) PatVar() (localctx IPatVarContext) {
 	_ = this
 
 	localctx = NewPatVarContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 186, ScalaParserRULE_patVar)
 	var _la int
 
@@ -20398,19 +18863,12 @@ func NewNamedPatternContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *NamedPatternContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NamedPatternContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *NamedPatternContext) ASSIGN() antlr.TerminalNode {
@@ -20418,19 +18876,12 @@ func (s *NamedPatternContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *NamedPatternContext) Pattern() IPatternContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatternContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatternContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatternContext)
+	return nil
 }
 
 func (s *NamedPatternContext) GetRuleContext() antlr.RuleContext {
@@ -20446,6 +18897,7 @@ func (p *ScalaParser) NamedPattern() (localctx INamedPatternContext) {
 	_ = this
 
 	localctx = NewNamedPatternContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 188, ScalaParserRULE_namedPattern)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -20454,7 +18906,7 @@ func (p *ScalaParser) NamedPattern() (localctx INamedPatternContext) {
 	}
 	{
 		p.SetState(1411)
-		p.Match(ScalaParserASSIGN)
+		p.MatchFast(ScalaParserASSIGN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20542,7 +18994,7 @@ func (s *PatternsContext) AllPattern() []IPatternContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPatternContext); ok {
-			tst[i] = t.(IPatternContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20551,23 +19003,16 @@ func (s *PatternsContext) AllPattern() []IPatternContext {
 }
 
 func (s *PatternsContext) Pattern(i int) IPatternContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatternContext); ok {
+		if child, ok := ctx.(IPatternContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatternContext)
+	return nil
 }
 
 func (s *PatternsContext) AllCOMMA() []antlr.TerminalNode {
@@ -20591,7 +19036,7 @@ func (s *PatternsContext) AllNamedPattern() []INamedPatternContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamedPatternContext); ok {
-			tst[i] = t.(INamedPatternContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20600,23 +19045,16 @@ func (s *PatternsContext) AllNamedPattern() []INamedPatternContext {
 }
 
 func (s *PatternsContext) NamedPattern(i int) INamedPatternContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamedPatternContext); ok {
+		if child, ok := ctx.(INamedPatternContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamedPatternContext)
+	return nil
 }
 
 func (s *PatternsContext) GetRuleContext() antlr.RuleContext {
@@ -20632,11 +19070,12 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 	_ = this
 
 	localctx = NewPatternsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 190, ScalaParserRULE_patterns)
 	var _alt int
 
 	p.SetState(1430)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20649,7 +19088,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 			p.Pattern()
 		}
 		p.SetState(1419)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20661,7 +19100,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1415)
-					p.Match(ScalaParserCOMMA)
+					p.MatchFast(ScalaParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -20674,7 +19113,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 
 			}
 			p.SetState(1421)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20691,7 +19130,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 			p.NamedPattern()
 		}
 		p.SetState(1427)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20703,7 +19142,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1423)
-					p.Match(ScalaParserCOMMA)
+					p.MatchFast(ScalaParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -20716,7 +19155,7 @@ func (p *ScalaParser) Patterns() (localctx IPatternsContext) {
 
 			}
 			p.SetState(1429)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20803,35 +19242,21 @@ func (s *ArgumentPatternsContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *ArgumentPatternsContext) Patterns() IPatternsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatternsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatternsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatternsContext)
+	return nil
 }
 
 func (s *ArgumentPatternsContext) PatVar() IPatVarContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatVarContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatVarContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatVarContext)
+	return nil
 }
 
 func (s *ArgumentPatternsContext) Op() antlr.TerminalNode {
@@ -20855,11 +19280,12 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 	_ = this
 
 	localctx = NewArgumentPatternsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 192, ScalaParserRULE_argumentPatterns)
 	var _la int
 
 	p.SetState(1447)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20869,18 +19295,17 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1432)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1434)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-1157344561734807024) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&28673) != 0) {
 			{
@@ -20891,7 +19316,7 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		}
 		{
 			p.SetState(1436)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20902,14 +19327,14 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1437)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1441)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 158, p.GetParserRuleContext()) == 1 {
 			{
@@ -20918,7 +19343,7 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 			}
 			{
 				p.SetState(1439)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20934,7 +19359,7 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		}
 		{
 			p.SetState(1444)
-			p.Match(ScalaParserOp)
+			p.MatchFast(ScalaParserOp)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20942,7 +19367,7 @@ func (p *ScalaParser) ArgumentPatterns() (localctx IArgumentPatternsContext) {
 		}
 		{
 			p.SetState(1445)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21034,7 +19459,7 @@ func (s *ClsTypeParamClauseContext) AllClsTypeParam() []IClsTypeParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClsTypeParamContext); ok {
-			tst[i] = t.(IClsTypeParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21043,23 +19468,16 @@ func (s *ClsTypeParamClauseContext) AllClsTypeParam() []IClsTypeParamContext {
 }
 
 func (s *ClsTypeParamClauseContext) ClsTypeParam(i int) IClsTypeParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsTypeParamContext); ok {
+		if child, ok := ctx.(IClsTypeParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsTypeParamContext)
+	return nil
 }
 
 func (s *ClsTypeParamClauseContext) RBRACKET() antlr.TerminalNode {
@@ -21087,13 +19505,14 @@ func (p *ScalaParser) ClsTypeParamClause() (localctx IClsTypeParamClauseContext)
 	_ = this
 
 	localctx = NewClsTypeParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 194, ScalaParserRULE_clsTypeParamClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1449)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21104,16 +19523,15 @@ func (p *ScalaParser) ClsTypeParamClause() (localctx IClsTypeParamClauseContext)
 		p.ClsTypeParam()
 	}
 	p.SetState(1455)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(1451)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21125,15 +19543,15 @@ func (p *ScalaParser) ClsTypeParamClause() (localctx IClsTypeParamClauseContext)
 		}
 
 		p.SetState(1457)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1458)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21205,35 +19623,21 @@ func NewClsTypeParamContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ClsTypeParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClsTypeParamContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ClsTypeParamContext) TypeAndCtxBounds() ITypeAndCtxBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeAndCtxBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeAndCtxBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeAndCtxBoundsContext)
+	return nil
 }
 
 func (s *ClsTypeParamContext) AllAnnotation() []IAnnotationContext {
@@ -21249,7 +19653,7 @@ func (s *ClsTypeParamContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21258,55 +19662,34 @@ func (s *ClsTypeParamContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ClsTypeParamContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ClsTypeParamContext) Variance() IVarianceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarianceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarianceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarianceContext)
+	return nil
 }
 
 func (s *ClsTypeParamContext) HkTypeParamClause() IHkTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHkTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHkTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHkTypeParamClauseContext)
+	return nil
 }
 
 func (s *ClsTypeParamContext) GetRuleContext() antlr.RuleContext {
@@ -21322,16 +19705,16 @@ func (p *ScalaParser) ClsTypeParam() (localctx IClsTypeParamContext) {
 	_ = this
 
 	localctx = NewClsTypeParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 196, ScalaParserRULE_clsTypeParam)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1463)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserAT {
 		{
@@ -21340,14 +19723,14 @@ func (p *ScalaParser) ClsTypeParam() (localctx IClsTypeParamContext) {
 		}
 
 		p.SetState(1465)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1467)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 162, p.GetParserRuleContext()) == 1 {
 		{
@@ -21363,11 +19746,10 @@ func (p *ScalaParser) ClsTypeParam() (localctx IClsTypeParamContext) {
 		p.Id()
 	}
 	p.SetState(1471)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserLBRACKET {
 		{
@@ -21462,7 +19844,7 @@ func (s *DefTypeParamClauseContext) AllDefTypeParam() []IDefTypeParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDefTypeParamContext); ok {
-			tst[i] = t.(IDefTypeParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21471,23 +19853,16 @@ func (s *DefTypeParamClauseContext) AllDefTypeParam() []IDefTypeParamContext {
 }
 
 func (s *DefTypeParamClauseContext) DefTypeParam(i int) IDefTypeParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTypeParamContext); ok {
+		if child, ok := ctx.(IDefTypeParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTypeParamContext)
+	return nil
 }
 
 func (s *DefTypeParamClauseContext) RBRACKET() antlr.TerminalNode {
@@ -21515,13 +19890,14 @@ func (p *ScalaParser) DefTypeParamClause() (localctx IDefTypeParamClauseContext)
 	_ = this
 
 	localctx = NewDefTypeParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 198, ScalaParserRULE_defTypeParamClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1475)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21532,16 +19908,15 @@ func (p *ScalaParser) DefTypeParamClause() (localctx IDefTypeParamClauseContext)
 		p.DefTypeParam()
 	}
 	p.SetState(1481)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(1477)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21553,15 +19928,15 @@ func (p *ScalaParser) DefTypeParamClause() (localctx IDefTypeParamClauseContext)
 		}
 
 		p.SetState(1483)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1484)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21632,35 +20007,21 @@ func NewDefTypeParamContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *DefTypeParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DefTypeParamContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *DefTypeParamContext) TypeAndCtxBounds() ITypeAndCtxBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeAndCtxBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeAndCtxBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeAndCtxBoundsContext)
+	return nil
 }
 
 func (s *DefTypeParamContext) AllAnnotation() []IAnnotationContext {
@@ -21676,7 +20037,7 @@ func (s *DefTypeParamContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21685,39 +20046,25 @@ func (s *DefTypeParamContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *DefTypeParamContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *DefTypeParamContext) HkTypeParamClause() IHkTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHkTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHkTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHkTypeParamClauseContext)
+	return nil
 }
 
 func (s *DefTypeParamContext) GetRuleContext() antlr.RuleContext {
@@ -21733,16 +20080,16 @@ func (p *ScalaParser) DefTypeParam() (localctx IDefTypeParamContext) {
 	_ = this
 
 	localctx = NewDefTypeParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 200, ScalaParserRULE_defTypeParam)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1489)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserAT {
 		{
@@ -21751,22 +20098,21 @@ func (p *ScalaParser) DefTypeParam() (localctx IDefTypeParamContext) {
 		}
 
 		p.SetState(1491)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1492)
 		p.Id()
 	}
 	p.SetState(1494)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserLBRACKET {
 		{
@@ -21861,7 +20207,7 @@ func (s *TypTypeParamClauseContext) AllTypTypeParam() []ITypTypeParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypTypeParamContext); ok {
-			tst[i] = t.(ITypTypeParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21870,23 +20216,16 @@ func (s *TypTypeParamClauseContext) AllTypTypeParam() []ITypTypeParamContext {
 }
 
 func (s *TypTypeParamClauseContext) TypTypeParam(i int) ITypTypeParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypTypeParamContext); ok {
+		if child, ok := ctx.(ITypTypeParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypTypeParamContext)
+	return nil
 }
 
 func (s *TypTypeParamClauseContext) RBRACKET() antlr.TerminalNode {
@@ -21914,13 +20253,14 @@ func (p *ScalaParser) TypTypeParamClause() (localctx ITypTypeParamClauseContext)
 	_ = this
 
 	localctx = NewTypTypeParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 202, ScalaParserRULE_typTypeParamClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1498)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21931,16 +20271,15 @@ func (p *ScalaParser) TypTypeParamClause() (localctx ITypTypeParamClauseContext)
 		p.TypTypeParam()
 	}
 	p.SetState(1504)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(1500)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21952,15 +20291,15 @@ func (p *ScalaParser) TypTypeParamClause() (localctx ITypTypeParamClauseContext)
 		}
 
 		p.SetState(1506)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1507)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22032,35 +20371,21 @@ func NewTypTypeParamContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *TypTypeParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypTypeParamContext) TypeBounds() ITypeBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeBoundsContext)
+	return nil
 }
 
 func (s *TypTypeParamContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *TypTypeParamContext) USCORE() antlr.TerminalNode {
@@ -22080,7 +20405,7 @@ func (s *TypTypeParamContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22089,39 +20414,25 @@ func (s *TypTypeParamContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *TypTypeParamContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TypTypeParamContext) HkTypeParamClause() IHkTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHkTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHkTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHkTypeParamClauseContext)
+	return nil
 }
 
 func (s *TypTypeParamContext) GetRuleContext() antlr.RuleContext {
@@ -22137,16 +20448,16 @@ func (p *ScalaParser) TypTypeParam() (localctx ITypTypeParamContext) {
 	_ = this
 
 	localctx = NewTypTypeParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 204, ScalaParserRULE_typTypeParam)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1512)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserAT {
 		{
@@ -22155,45 +20466,47 @@ func (p *ScalaParser) TypTypeParam() (localctx ITypTypeParamContext) {
 		}
 
 		p.SetState(1514)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1517)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		{
-			p.SetState(1515)
-			p.Id()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserUSCORE:
-		{
-			p.SetState(1516)
-			p.Match(ScalaParserUSCORE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			{
+				p.SetState(1515)
+				p.Id()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserUSCORE:
+			{
+				p.SetState(1516)
+				p.MatchFast(ScalaParserUSCORE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	p.SetState(1520)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserLBRACKET {
 		{
@@ -22288,7 +20601,7 @@ func (s *HkTypeParamClauseContext) AllHkTypeParam() []IHkTypeParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IHkTypeParamContext); ok {
-			tst[i] = t.(IHkTypeParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22297,23 +20610,16 @@ func (s *HkTypeParamClauseContext) AllHkTypeParam() []IHkTypeParamContext {
 }
 
 func (s *HkTypeParamClauseContext) HkTypeParam(i int) IHkTypeParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHkTypeParamContext); ok {
+		if child, ok := ctx.(IHkTypeParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHkTypeParamContext)
+	return nil
 }
 
 func (s *HkTypeParamClauseContext) RBRACKET() antlr.TerminalNode {
@@ -22341,13 +20647,14 @@ func (p *ScalaParser) HkTypeParamClause() (localctx IHkTypeParamClauseContext) {
 	_ = this
 
 	localctx = NewHkTypeParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 206, ScalaParserRULE_hkTypeParamClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1524)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22358,16 +20665,15 @@ func (p *ScalaParser) HkTypeParamClause() (localctx IHkTypeParamClauseContext) {
 		p.HkTypeParam()
 	}
 	p.SetState(1530)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(1526)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -22379,15 +20685,15 @@ func (p *ScalaParser) HkTypeParamClause() (localctx IHkTypeParamClauseContext) {
 		}
 
 		p.SetState(1532)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1533)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22460,35 +20766,21 @@ func NewHkTypeParamContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *HkTypeParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *HkTypeParamContext) TypeBounds() ITypeBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeBoundsContext)
+	return nil
 }
 
 func (s *HkTypeParamContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *HkTypeParamContext) USCORE() antlr.TerminalNode {
@@ -22508,7 +20800,7 @@ func (s *HkTypeParamContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22517,55 +20809,34 @@ func (s *HkTypeParamContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *HkTypeParamContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *HkTypeParamContext) Variance() IVarianceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarianceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarianceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarianceContext)
+	return nil
 }
 
 func (s *HkTypeParamContext) HkTypeParamClause() IHkTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHkTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHkTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHkTypeParamClauseContext)
+	return nil
 }
 
 func (s *HkTypeParamContext) GetRuleContext() antlr.RuleContext {
@@ -22581,16 +20852,16 @@ func (p *ScalaParser) HkTypeParam() (localctx IHkTypeParamContext) {
 	_ = this
 
 	localctx = NewHkTypeParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 208, ScalaParserRULE_hkTypeParam)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1538)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserAT {
 		{
@@ -22599,14 +20870,14 @@ func (p *ScalaParser) HkTypeParam() (localctx IHkTypeParamContext) {
 		}
 
 		p.SetState(1540)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1542)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 173, p.GetParserRuleContext()) == 1 {
 		{
@@ -22618,38 +20889,40 @@ func (p *ScalaParser) HkTypeParam() (localctx IHkTypeParamContext) {
 		goto errorExit
 	}
 	p.SetState(1546)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		{
-			p.SetState(1544)
-			p.Id()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserUSCORE:
-		{
-			p.SetState(1545)
-			p.Match(ScalaParserUSCORE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			{
+				p.SetState(1544)
+				p.Id()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserUSCORE:
+			{
+				p.SetState(1545)
+				p.MatchFast(ScalaParserUSCORE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	p.SetState(1549)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserLBRACKET {
 		{
@@ -22739,11 +21012,12 @@ func (p *ScalaParser) Variance() (localctx IVarianceContext) {
 	_ = this
 
 	localctx = NewVarianceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 210, ScalaParserRULE_variance)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1553)
-		p.Match(ScalaParserOp)
+		p.MatchFast(ScalaParserOp)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22827,7 +21101,7 @@ func (s *ClsParamClausesContext) AllClsParamClause() []IClsParamClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClsParamClauseContext); ok {
-			tst[i] = t.(IClsParamClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22836,23 +21110,16 @@ func (s *ClsParamClausesContext) AllClsParamClause() []IClsParamClauseContext {
 }
 
 func (s *ClsParamClausesContext) ClsParamClause(i int) IClsParamClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsParamClauseContext); ok {
+		if child, ok := ctx.(IClsParamClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsParamClauseContext)
+	return nil
 }
 
 func (s *ClsParamClausesContext) LPAREN() antlr.TerminalNode {
@@ -22864,19 +21131,12 @@ func (s *ClsParamClausesContext) IMPLICIT() antlr.TerminalNode {
 }
 
 func (s *ClsParamClausesContext) ClsParams() IClsParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClsParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsParamsContext)
+	return nil
 }
 
 func (s *ClsParamClausesContext) RPAREN() antlr.TerminalNode {
@@ -22896,12 +21156,13 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 	_ = this
 
 	localctx = NewClsParamClausesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 212, ScalaParserRULE_clsParamClauses)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1558)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22918,7 +21179,7 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 
 		}
 		p.SetState(1560)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -22928,12 +21189,12 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 		}
 	}
 	p.SetState(1566)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 177, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1561)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -22941,7 +21202,7 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 		}
 		{
 			p.SetState(1562)
-			p.Match(ScalaParserIMPLICIT)
+			p.MatchFast(ScalaParserIMPLICIT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -22953,7 +21214,7 @@ func (p *ScalaParser) ClsParamClauses() (localctx IClsParamClausesContext) {
 		}
 		{
 			p.SetState(1564)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23036,19 +21297,12 @@ func (s *ClsParamClauseContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *ClsParamClauseContext) ClsParams() IClsParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClsParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsParamsContext)
+	return nil
 }
 
 func (s *ClsParamClauseContext) USING() antlr.TerminalNode {
@@ -23056,19 +21310,12 @@ func (s *ClsParamClauseContext) USING() antlr.TerminalNode {
 }
 
 func (s *ClsParamClauseContext) FunArgTypes() IFunArgTypesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunArgTypesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunArgTypesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunArgTypesContext)
+	return nil
 }
 
 func (s *ClsParamClauseContext) GetRuleContext() antlr.RuleContext {
@@ -23084,11 +21331,12 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 	_ = this
 
 	localctx = NewClsParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 214, ScalaParserRULE_clsParamClause)
 	var _la int
 
 	p.SetState(1581)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23098,18 +21346,17 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1568)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1570)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4612187592346243608) != 0) || ((int64((_la-72)) & ^0x3f) == 0 && ((int64(1)<<(_la-72))&114689) != 0) {
 			{
@@ -23120,7 +21367,7 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 		}
 		{
 			p.SetState(1572)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23131,7 +21378,7 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1573)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23139,14 +21386,14 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 		}
 		{
 			p.SetState(1574)
-			p.Match(ScalaParserUSING)
+			p.MatchFast(ScalaParserUSING)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1577)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23169,7 +21416,7 @@ func (p *ScalaParser) ClsParamClause() (localctx IClsParamClauseContext) {
 		}
 		{
 			p.SetState(1579)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23255,7 +21502,7 @@ func (s *ClsParamsContext) AllClsParam() []IClsParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClsParamContext); ok {
-			tst[i] = t.(IClsParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23264,23 +21511,16 @@ func (s *ClsParamsContext) AllClsParam() []IClsParamContext {
 }
 
 func (s *ClsParamsContext) ClsParam(i int) IClsParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsParamContext); ok {
+		if child, ok := ctx.(IClsParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsParamContext)
+	return nil
 }
 
 func (s *ClsParamsContext) AllCOMMA() []antlr.TerminalNode {
@@ -23304,6 +21544,7 @@ func (p *ScalaParser) ClsParams() (localctx IClsParamsContext) {
 	_ = this
 
 	localctx = NewClsParamsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 216, ScalaParserRULE_clsParams)
 	var _la int
 
@@ -23313,16 +21554,15 @@ func (p *ScalaParser) ClsParams() (localctx IClsParamsContext) {
 		p.ClsParam()
 	}
 	p.SetState(1588)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(1584)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23334,11 +21574,11 @@ func (p *ScalaParser) ClsParams() (localctx IClsParamsContext) {
 		}
 
 		p.SetState(1590)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -23407,19 +21647,12 @@ func NewClsParamContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *ClsParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClsParamContext) Param() IParamContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParamContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParamContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParamContext)
+	return nil
 }
 
 func (s *ClsParamContext) AllAnnotation() []IAnnotationContext {
@@ -23435,7 +21668,7 @@ func (s *ClsParamContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23444,23 +21677,16 @@ func (s *ClsParamContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ClsParamContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ClsParamContext) AllModifier() []IModifierContext {
@@ -23476,7 +21702,7 @@ func (s *ClsParamContext) AllModifier() []IModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IModifierContext); ok {
-			tst[i] = t.(IModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23485,23 +21711,16 @@ func (s *ClsParamContext) AllModifier() []IModifierContext {
 }
 
 func (s *ClsParamContext) Modifier(i int) IModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifierContext); ok {
+		if child, ok := ctx.(IModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifierContext)
+	return nil
 }
 
 func (s *ClsParamContext) VAL() antlr.TerminalNode {
@@ -23525,6 +21744,7 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 	_ = this
 
 	localctx = NewClsParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 218, ScalaParserRULE_clsParam)
 	var _la int
 
@@ -23532,11 +21752,10 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1594)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserAT {
 		{
@@ -23545,14 +21764,14 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 		}
 
 		p.SetState(1596)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1600)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23569,7 +21788,7 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 
 		}
 		p.SetState(1602)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23579,11 +21798,10 @@ func (p *ScalaParser) ClsParam() (localctx IClsParamContext) {
 		}
 	}
 	p.SetState(1604)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserVAL || _la == ScalaParserVAR {
 		{
@@ -23677,7 +21895,7 @@ func (s *DefParamClausesContext) AllDefParamClause() []IDefParamClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDefParamClauseContext); ok {
-			tst[i] = t.(IDefParamClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23686,23 +21904,16 @@ func (s *DefParamClausesContext) AllDefParamClause() []IDefParamClauseContext {
 }
 
 func (s *DefParamClausesContext) DefParamClause(i int) IDefParamClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefParamClauseContext); ok {
+		if child, ok := ctx.(IDefParamClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefParamClauseContext)
+	return nil
 }
 
 func (s *DefParamClausesContext) GetRuleContext() antlr.RuleContext {
@@ -23718,12 +21929,13 @@ func (p *ScalaParser) DefParamClauses() (localctx IDefParamClausesContext) {
 	_ = this
 
 	localctx = NewDefParamClausesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 220, ScalaParserRULE_defParamClauses)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1609)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23742,7 +21954,7 @@ func (p *ScalaParser) DefParamClauses() (localctx IDefParamClausesContext) {
 		}
 
 		p.SetState(1611)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 185, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -23811,51 +22023,30 @@ func NewDefParamClauseContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *DefParamClauseContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DefParamClauseContext) DefTypeParamClause() IDefTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTypeParamClauseContext)
+	return nil
 }
 
 func (s *DefParamClauseContext) DefTermParamClause() IDefTermParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamClauseContext)
+	return nil
 }
 
 func (s *DefParamClauseContext) UsingParamClause() IUsingParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUsingParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingParamClauseContext)
+	return nil
 }
 
 func (s *DefParamClauseContext) GetRuleContext() antlr.RuleContext {
@@ -23871,9 +22062,10 @@ func (p *ScalaParser) DefParamClause() (localctx IDefParamClauseContext) {
 	_ = this
 
 	localctx = NewDefParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 222, ScalaParserRULE_defParamClause)
 	p.SetState(1616)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23977,7 +22169,7 @@ func (s *ConstrParamClausesContext) AllConstrParamClause() []IConstrParamClauseC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstrParamClauseContext); ok {
-			tst[i] = t.(IConstrParamClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23986,23 +22178,16 @@ func (s *ConstrParamClausesContext) AllConstrParamClause() []IConstrParamClauseC
 }
 
 func (s *ConstrParamClausesContext) ConstrParamClause(i int) IConstrParamClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrParamClauseContext); ok {
+		if child, ok := ctx.(IConstrParamClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrParamClauseContext)
+	return nil
 }
 
 func (s *ConstrParamClausesContext) GetRuleContext() antlr.RuleContext {
@@ -24018,12 +22203,13 @@ func (p *ScalaParser) ConstrParamClauses() (localctx IConstrParamClausesContext)
 	_ = this
 
 	localctx = NewConstrParamClausesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 224, ScalaParserRULE_constrParamClauses)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1619)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24042,7 +22228,7 @@ func (p *ScalaParser) ConstrParamClauses() (localctx IConstrParamClausesContext)
 		}
 
 		p.SetState(1621)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 187, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -24110,35 +22296,21 @@ func NewConstrParamClauseContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *ConstrParamClauseContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConstrParamClauseContext) DefTermParamClause() IDefTermParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamClauseContext)
+	return nil
 }
 
 func (s *ConstrParamClauseContext) UsingParamClause() IUsingParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUsingParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingParamClauseContext)
+	return nil
 }
 
 func (s *ConstrParamClauseContext) GetRuleContext() antlr.RuleContext {
@@ -24154,9 +22326,10 @@ func (p *ScalaParser) ConstrParamClause() (localctx IConstrParamClauseContext) {
 	_ = this
 
 	localctx = NewConstrParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 226, ScalaParserRULE_constrParamClause)
 	p.SetState(1625)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24250,19 +22423,12 @@ func (s *DefTermParamClauseContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *DefTermParamClauseContext) DefTermParams() IDefTermParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamsContext)
+	return nil
 }
 
 func (s *DefTermParamClauseContext) GetRuleContext() antlr.RuleContext {
@@ -24278,24 +22444,24 @@ func (p *ScalaParser) DefTermParamClause() (localctx IDefTermParamClauseContext)
 	_ = this
 
 	localctx = NewDefTermParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 228, ScalaParserRULE_defTermParamClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1627)
-		p.Match(ScalaParserLPAREN)
+		p.MatchFast(ScalaParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1629)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611765186536215056) != 0) || ((int64((_la-72)) & ^0x3f) == 0 && ((int64(1)<<(_la-72))&114689) != 0) {
 		{
@@ -24306,7 +22472,7 @@ func (p *ScalaParser) DefTermParamClause() (localctx IDefTermParamClauseContext)
 	}
 	{
 		p.SetState(1631)
-		p.Match(ScalaParserRPAREN)
+		p.MatchFast(ScalaParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24389,35 +22555,21 @@ func (s *UsingParamClauseContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *UsingParamClauseContext) DefTermParams() IDefTermParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamsContext)
+	return nil
 }
 
 func (s *UsingParamClauseContext) FunArgTypes() IFunArgTypesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunArgTypesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunArgTypesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunArgTypesContext)
+	return nil
 }
 
 func (s *UsingParamClauseContext) GetRuleContext() antlr.RuleContext {
@@ -24433,11 +22585,12 @@ func (p *ScalaParser) UsingParamClause() (localctx IUsingParamClauseContext) {
 	_ = this
 
 	localctx = NewUsingParamClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 230, ScalaParserRULE_usingParamClause)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1633)
-		p.Match(ScalaParserLPAREN)
+		p.MatchFast(ScalaParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24445,14 +22598,14 @@ func (p *ScalaParser) UsingParamClause() (localctx IUsingParamClauseContext) {
 	}
 	{
 		p.SetState(1634)
-		p.Match(ScalaParserUSING)
+		p.MatchFast(ScalaParserUSING)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1637)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24475,7 +22628,7 @@ func (p *ScalaParser) UsingParamClause() (localctx IUsingParamClauseContext) {
 	}
 	{
 		p.SetState(1639)
-		p.Match(ScalaParserRPAREN)
+		p.MatchFast(ScalaParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24553,19 +22706,12 @@ func (s *DefImplicitClauseContext) IMPLICIT() antlr.TerminalNode {
 }
 
 func (s *DefImplicitClauseContext) DefTermParams() IDefTermParamsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamsContext)
+	return nil
 }
 
 func (s *DefImplicitClauseContext) RPAREN() antlr.TerminalNode {
@@ -24585,11 +22731,12 @@ func (p *ScalaParser) DefImplicitClause() (localctx IDefImplicitClauseContext) {
 	_ = this
 
 	localctx = NewDefImplicitClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 232, ScalaParserRULE_defImplicitClause)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1641)
-		p.Match(ScalaParserLPAREN)
+		p.MatchFast(ScalaParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24597,7 +22744,7 @@ func (p *ScalaParser) DefImplicitClause() (localctx IDefImplicitClauseContext) {
 	}
 	{
 		p.SetState(1642)
-		p.Match(ScalaParserIMPLICIT)
+		p.MatchFast(ScalaParserIMPLICIT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24609,7 +22756,7 @@ func (p *ScalaParser) DefImplicitClause() (localctx IDefImplicitClauseContext) {
 	}
 	{
 		p.SetState(1644)
-		p.Match(ScalaParserRPAREN)
+		p.MatchFast(ScalaParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24691,7 +22838,7 @@ func (s *DefTermParamsContext) AllDefTermParam() []IDefTermParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDefTermParamContext); ok {
-			tst[i] = t.(IDefTermParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24700,23 +22847,16 @@ func (s *DefTermParamsContext) AllDefTermParam() []IDefTermParamContext {
 }
 
 func (s *DefTermParamsContext) DefTermParam(i int) IDefTermParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamContext); ok {
+		if child, ok := ctx.(IDefTermParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamContext)
+	return nil
 }
 
 func (s *DefTermParamsContext) AllCOMMA() []antlr.TerminalNode {
@@ -24740,6 +22880,7 @@ func (p *ScalaParser) DefTermParams() (localctx IDefTermParamsContext) {
 	_ = this
 
 	localctx = NewDefTermParamsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 234, ScalaParserRULE_defTermParams)
 	var _la int
 
@@ -24749,16 +22890,15 @@ func (p *ScalaParser) DefTermParams() (localctx IDefTermParamsContext) {
 		p.DefTermParam()
 	}
 	p.SetState(1651)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserCOMMA {
 		{
 			p.SetState(1647)
-			p.Match(ScalaParserCOMMA)
+			p.MatchFast(ScalaParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24770,11 +22910,11 @@ func (p *ScalaParser) DefTermParams() (localctx IDefTermParamsContext) {
 		}
 
 		p.SetState(1653)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -24840,19 +22980,12 @@ func NewDefTermParamContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *DefTermParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DefTermParamContext) Param() IParamContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParamContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParamContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParamContext)
+	return nil
 }
 
 func (s *DefTermParamContext) AllAnnotation() []IAnnotationContext {
@@ -24868,7 +23001,7 @@ func (s *DefTermParamContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24877,23 +23010,16 @@ func (s *DefTermParamContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *DefTermParamContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *DefTermParamContext) INLINE() antlr.TerminalNode {
@@ -24913,16 +23039,16 @@ func (p *ScalaParser) DefTermParam() (localctx IDefTermParamContext) {
 	_ = this
 
 	localctx = NewDefTermParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 236, ScalaParserRULE_defTermParam)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1657)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserAT {
 		{
@@ -24931,19 +23057,19 @@ func (p *ScalaParser) DefTermParam() (localctx IDefTermParamContext) {
 		}
 
 		p.SetState(1659)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1661)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1660)
-			p.Match(ScalaParserINLINE)
+			p.MatchFast(ScalaParserINLINE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25022,19 +23148,12 @@ func NewParamContext(parser antlr.Parser, parent antlr.ParserRuleContext, invoki
 func (s *ParamContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParamContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ParamContext) COLON() antlr.TerminalNode {
@@ -25042,19 +23161,12 @@ func (s *ParamContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ParamContext) ParamType() IParamTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParamTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParamTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParamTypeContext)
+	return nil
 }
 
 func (s *ParamContext) ASSIGN() antlr.TerminalNode {
@@ -25062,19 +23174,12 @@ func (s *ParamContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *ParamContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *ParamContext) GetRuleContext() antlr.RuleContext {
@@ -25090,6 +23195,7 @@ func (p *ScalaParser) Param() (localctx IParamContext) {
 	_ = this
 
 	localctx = NewParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 238, ScalaParserRULE_param)
 	var _la int
 
@@ -25100,7 +23206,7 @@ func (p *ScalaParser) Param() (localctx IParamContext) {
 	}
 	{
 		p.SetState(1666)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -25111,16 +23217,15 @@ func (p *ScalaParser) Param() (localctx IParamContext) {
 		p.ParamType()
 	}
 	p.SetState(1670)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserASSIGN {
 		{
 			p.SetState(1668)
-			p.Match(ScalaParserASSIGN)
+			p.MatchFast(ScalaParserASSIGN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25218,7 +23323,7 @@ func (s *BindingsContext) AllBinding() []IBindingContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBindingContext); ok {
-			tst[i] = t.(IBindingContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -25227,23 +23332,16 @@ func (s *BindingsContext) AllBinding() []IBindingContext {
 }
 
 func (s *BindingsContext) Binding(i int) IBindingContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBindingContext); ok {
+		if child, ok := ctx.(IBindingContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBindingContext)
+	return nil
 }
 
 func (s *BindingsContext) AllCOMMA() []antlr.TerminalNode {
@@ -25267,24 +23365,24 @@ func (p *ScalaParser) Bindings() (localctx IBindingsContext) {
 	_ = this
 
 	localctx = NewBindingsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 240, ScalaParserRULE_bindings)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1672)
-		p.Match(ScalaParserLPAREN)
+		p.MatchFast(ScalaParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1681)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611765186536215056) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&28673) != 0) {
 		{
@@ -25292,16 +23390,15 @@ func (p *ScalaParser) Bindings() (localctx IBindingsContext) {
 			p.Binding()
 		}
 		p.SetState(1678)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserCOMMA {
 			{
 				p.SetState(1674)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -25313,17 +23410,17 @@ func (p *ScalaParser) Bindings() (localctx IBindingsContext) {
 			}
 
 			p.SetState(1680)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
 	{
 		p.SetState(1683)
-		p.Match(ScalaParserRPAREN)
+		p.MatchFast(ScalaParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -25393,19 +23490,12 @@ func NewBindingContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *BindingContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BindingContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *BindingContext) USCORE() antlr.TerminalNode {
@@ -25417,19 +23507,12 @@ func (s *BindingContext) COLON() antlr.TerminalNode {
 }
 
 func (s *BindingContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *BindingContext) GetRuleContext() antlr.RuleContext {
@@ -25445,48 +23528,51 @@ func (p *ScalaParser) Binding() (localctx IBindingContext) {
 	_ = this
 
 	localctx = NewBindingContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 242, ScalaParserRULE_binding)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1687)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		{
-			p.SetState(1685)
-			p.Id()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserUSCORE:
-		{
-			p.SetState(1686)
-			p.Match(ScalaParserUSCORE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			{
+				p.SetState(1685)
+				p.Id()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserUSCORE:
+			{
+				p.SetState(1686)
+				p.MatchFast(ScalaParserUSCORE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	p.SetState(1691)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserCOLON {
 		{
 			p.SetState(1689)
-			p.Match(ScalaParserCOLON)
+			p.MatchFast(ScalaParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25562,35 +23648,21 @@ func NewModifierContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *ModifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ModifierContext) LocalModifier() ILocalModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILocalModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILocalModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILocalModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) AccessModifier() IAccessModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAccessModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAccessModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAccessModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) OVERRIDE() antlr.TerminalNode {
@@ -25614,53 +23686,56 @@ func (p *ScalaParser) Modifier() (localctx IModifierContext) {
 	_ = this
 
 	localctx = NewModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 244, ScalaParserRULE_modifier)
 	p.SetState(1697)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserABSTRACT, ScalaParserFINAL, ScalaParserIMPLICIT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserOPEN, ScalaParserSEALED, ScalaParserTRANSPARENT:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1693)
-			p.LocalModifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserPRIVATE, ScalaParserPROTECTED:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1694)
-			p.AccessModifier()
-		}
-
-	case ScalaParserOVERRIDE:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1695)
-			p.Match(ScalaParserOVERRIDE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserABSTRACT, ScalaParserFINAL, ScalaParserIMPLICIT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserOPEN, ScalaParserSEALED, ScalaParserTRANSPARENT:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1693)
+				p.LocalModifier()
 			}
-		}
 
-	case ScalaParserOPAQUE:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1696)
-			p.Match(ScalaParserOPAQUE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case ScalaParserPRIVATE, ScalaParserPROTECTED:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1694)
+				p.AccessModifier()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserOVERRIDE:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1695)
+				p.MatchFast(ScalaParserOVERRIDE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case ScalaParserOPAQUE:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1696)
+				p.MatchFast(ScalaParserOPAQUE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -25779,6 +23854,7 @@ func (p *ScalaParser) LocalModifier() (localctx ILocalModifierContext) {
 	_ = this
 
 	localctx = NewLocalModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 246, ScalaParserRULE_localModifier)
 	var _la int
 
@@ -25865,19 +23941,12 @@ func (s *AccessModifierContext) PROTECTED() antlr.TerminalNode {
 }
 
 func (s *AccessModifierContext) AccessQualifier() IAccessQualifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAccessQualifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAccessQualifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAccessQualifierContext)
+	return nil
 }
 
 func (s *AccessModifierContext) GetRuleContext() antlr.RuleContext {
@@ -25893,6 +23962,7 @@ func (p *ScalaParser) AccessModifier() (localctx IAccessModifierContext) {
 	_ = this
 
 	localctx = NewAccessModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 248, ScalaParserRULE_accessModifier)
 	var _la int
 
@@ -25909,7 +23979,7 @@ func (p *ScalaParser) AccessModifier() (localctx IAccessModifierContext) {
 		}
 	}
 	p.SetState(1703)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 200, p.GetParserRuleContext()) == 1 {
 		{
@@ -25992,19 +24062,12 @@ func (s *AccessQualifierContext) RBRACKET() antlr.TerminalNode {
 }
 
 func (s *AccessQualifierContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *AccessQualifierContext) THIS() antlr.TerminalNode {
@@ -26024,46 +24087,50 @@ func (p *ScalaParser) AccessQualifier() (localctx IAccessQualifierContext) {
 	_ = this
 
 	localctx = NewAccessQualifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 250, ScalaParserRULE_accessQualifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1705)
-		p.Match(ScalaParserLBRACKET)
+		p.MatchFast(ScalaParserLBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1708)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		{
-			p.SetState(1706)
-			p.Id()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserTHIS:
-		{
-			p.SetState(1707)
-			p.Match(ScalaParserTHIS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			{
+				p.SetState(1706)
+				p.Id()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserTHIS:
+			{
+				p.SetState(1707)
+				p.MatchFast(ScalaParserTHIS)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	{
 		p.SetState(1710)
-		p.Match(ScalaParserRBRACKET)
+		p.MatchFast(ScalaParserRBRACKET)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -26138,19 +24205,12 @@ func (s *AnnotationContext) AT() antlr.TerminalNode {
 }
 
 func (s *AnnotationContext) SimpleType_() ISimpleType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleType_Context)
+	return nil
 }
 
 func (s *AnnotationContext) AllParArgumentExprs() []IParArgumentExprsContext {
@@ -26166,7 +24226,7 @@ func (s *AnnotationContext) AllParArgumentExprs() []IParArgumentExprsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParArgumentExprsContext); ok {
-			tst[i] = t.(IParArgumentExprsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26175,39 +24235,25 @@ func (s *AnnotationContext) AllParArgumentExprs() []IParArgumentExprsContext {
 }
 
 func (s *AnnotationContext) ParArgumentExprs(i int) IParArgumentExprsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParArgumentExprsContext); ok {
+		if child, ok := ctx.(IParArgumentExprsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParArgumentExprsContext)
+	return nil
 }
 
 func (s *AnnotationContext) End_of_stat() IEnd_of_statContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnd_of_statContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *AnnotationContext) GetRuleContext() antlr.RuleContext {
@@ -26223,13 +24269,14 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 	_ = this
 
 	localctx = NewAnnotationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 252, ScalaParserRULE_annotation)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1712)
-		p.Match(ScalaParserAT)
+		p.MatchFast(ScalaParserAT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -26240,7 +24287,7 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 		p.simpleType_(0)
 	}
 	p.SetState(1717)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26257,7 +24304,7 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 
 		}
 		p.SetState(1719)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26267,7 +24314,7 @@ func (p *ScalaParser) Annotation() (localctx IAnnotationContext) {
 		}
 	}
 	p.SetState(1721)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 203, p.GetParserRuleContext()) == 1 {
 		{
@@ -26350,19 +24397,12 @@ func (s *RefineDclContext) VAL() antlr.TerminalNode {
 }
 
 func (s *RefineDclContext) ValDcl() IValDclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IValDclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IValDclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IValDclContext)
+	return nil
 }
 
 func (s *RefineDclContext) DEF() antlr.TerminalNode {
@@ -26370,19 +24410,12 @@ func (s *RefineDclContext) DEF() antlr.TerminalNode {
 }
 
 func (s *RefineDclContext) DefDcl() IDefDclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefDclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefDclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefDclContext)
+	return nil
 }
 
 func (s *RefineDclContext) VAR() antlr.TerminalNode {
@@ -26394,35 +24427,21 @@ func (s *RefineDclContext) TYPE() antlr.TerminalNode {
 }
 
 func (s *RefineDclContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *RefineDclContext) TypeBounds() ITypeBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeBoundsContext)
+	return nil
 }
 
 func (s *RefineDclContext) GetRuleContext() antlr.RuleContext {
@@ -26438,81 +24457,84 @@ func (p *ScalaParser) RefineDcl() (localctx IRefineDclContext) {
 	_ = this
 
 	localctx = NewRefineDclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 254, ScalaParserRULE_refineDcl)
 	p.SetState(1733)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserVAL:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1723)
-			p.Match(ScalaParserVAL)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case ScalaParserVAL:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1723)
+				p.MatchFast(ScalaParserVAL)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1724)
-			p.ValDcl()
-		}
-
-	case ScalaParserDEF:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1725)
-			p.Match(ScalaParserDEF)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(1724)
+				p.ValDcl()
 			}
-		}
-		{
-			p.SetState(1726)
-			p.DefDcl()
-		}
 
-	case ScalaParserVAR:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1727)
-			p.Match(ScalaParserVAR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case ScalaParserDEF:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1725)
+				p.MatchFast(ScalaParserDEF)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1728)
-			p.ValDcl()
-		}
-
-	case ScalaParserTYPE:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1729)
-			p.Match(ScalaParserTYPE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(1726)
+				p.DefDcl()
 			}
-		}
-		{
-			p.SetState(1730)
-			p.Id()
-		}
-		{
-			p.SetState(1731)
-			p.TypeBounds()
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserVAR:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1727)
+				p.MatchFast(ScalaParserVAR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1728)
+				p.ValDcl()
+			}
+
+		case ScalaParserTYPE:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1729)
+				p.MatchFast(ScalaParserTYPE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1730)
+				p.Id()
+			}
+			{
+				p.SetState(1731)
+				p.TypeBounds()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -26577,19 +24599,12 @@ func NewValDclContext(parser antlr.Parser, parent antlr.ParserRuleContext, invok
 func (s *ValDclContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ValDclContext) Ids() IIdsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdsContext)
+	return nil
 }
 
 func (s *ValDclContext) COLON() antlr.TerminalNode {
@@ -26597,19 +24612,12 @@ func (s *ValDclContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ValDclContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ValDclContext) GetRuleContext() antlr.RuleContext {
@@ -26625,6 +24633,7 @@ func (p *ScalaParser) ValDcl() (localctx IValDclContext) {
 	_ = this
 
 	localctx = NewValDclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 256, ScalaParserRULE_valDcl)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -26633,7 +24642,7 @@ func (p *ScalaParser) ValDcl() (localctx IValDclContext) {
 	}
 	{
 		p.SetState(1736)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -26706,19 +24715,12 @@ func NewDefDclContext(parser antlr.Parser, parent antlr.ParserRuleContext, invok
 func (s *DefDclContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DefDclContext) DefSig() IDefSigContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefSigContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefSigContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefSigContext)
+	return nil
 }
 
 func (s *DefDclContext) COLON() antlr.TerminalNode {
@@ -26726,19 +24728,12 @@ func (s *DefDclContext) COLON() antlr.TerminalNode {
 }
 
 func (s *DefDclContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *DefDclContext) GetRuleContext() antlr.RuleContext {
@@ -26754,6 +24749,7 @@ func (p *ScalaParser) DefDcl() (localctx IDefDclContext) {
 	_ = this
 
 	localctx = NewDefDclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 258, ScalaParserRULE_defDcl)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -26762,7 +24758,7 @@ func (p *ScalaParser) DefDcl() (localctx IDefDclContext) {
 	}
 	{
 		p.SetState(1740)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -26850,19 +24846,12 @@ func (s *Def_Context) VAL() antlr.TerminalNode {
 }
 
 func (s *Def_Context) PatDef() IPatDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPatDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPatDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPatDefContext)
+	return nil
 }
 
 func (s *Def_Context) VAR() antlr.TerminalNode {
@@ -26874,19 +24863,12 @@ func (s *Def_Context) DEF() antlr.TerminalNode {
 }
 
 func (s *Def_Context) DefDef() IDefDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefDefContext)
+	return nil
 }
 
 func (s *Def_Context) TYPE() antlr.TerminalNode {
@@ -26894,51 +24876,30 @@ func (s *Def_Context) TYPE() antlr.TerminalNode {
 }
 
 func (s *Def_Context) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *Def_Context) TypeBounds() ITypeBoundsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeBoundsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeBoundsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeBoundsContext)
+	return nil
 }
 
 func (s *Def_Context) HkTypeParamClause() IHkTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHkTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHkTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHkTypeParamClauseContext)
+	return nil
 }
 
 func (s *Def_Context) AllDefParamClauses() []IDefParamClausesContext {
@@ -26954,7 +24915,7 @@ func (s *Def_Context) AllDefParamClauses() []IDefParamClausesContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDefParamClausesContext); ok {
-			tst[i] = t.(IDefParamClausesContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26963,23 +24924,16 @@ func (s *Def_Context) AllDefParamClauses() []IDefParamClausesContext {
 }
 
 func (s *Def_Context) DefParamClauses(i int) IDefParamClausesContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefParamClausesContext); ok {
+		if child, ok := ctx.(IDefParamClausesContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefParamClausesContext)
+	return nil
 }
 
 func (s *Def_Context) ASSIGN() antlr.TerminalNode {
@@ -26987,35 +24941,21 @@ func (s *Def_Context) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *Def_Context) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *Def_Context) TmplDef() ITmplDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITmplDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITmplDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITmplDefContext)
+	return nil
 }
 
 func (s *Def_Context) GetRuleContext() antlr.RuleContext {
@@ -27031,108 +24971,93 @@ func (p *ScalaParser) Def_() (localctx IDef_Context) {
 	_ = this
 
 	localctx = NewDef_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 260, ScalaParserRULE_def_)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1766)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserVAL:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1743)
-			p.Match(ScalaParserVAL)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1744)
-			p.PatDef()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case ScalaParserVAR:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1745)
-			p.Match(ScalaParserVAR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1746)
-			p.PatDef()
-		}
-
-	case ScalaParserDEF:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1747)
-			p.Match(ScalaParserDEF)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1748)
-			p.DefDef()
-		}
-
-	case ScalaParserTYPE:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1749)
-			p.Match(ScalaParserTYPE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1750)
-			p.Id()
-		}
-		p.SetState(1752)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
+		switch _lookahead {
+		case ScalaParserVAL:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1751)
-				p.HkTypeParamClause()
+				p.SetState(1743)
+				p.MatchFast(ScalaParserVAL)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1744)
+				p.PatDef()
 			}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-		p.SetState(1757)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 206, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
+		case ScalaParserVAR:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1745)
+				p.MatchFast(ScalaParserVAR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1746)
+				p.PatDef()
+			}
+
+		case ScalaParserDEF:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1747)
+				p.MatchFast(ScalaParserDEF)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1748)
+				p.DefDef()
+			}
+
+		case ScalaParserTYPE:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1749)
+				p.MatchFast(ScalaParserTYPE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1750)
+				p.Id()
+			}
+			p.SetState(1752)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
 				{
-					p.SetState(1754)
-					p.DefParamClauses()
+					p.SetState(1751)
+					p.HkTypeParamClause()
 				}
 
+			} else if p.HasError() { // JIM
+				goto errorExit
 			}
-			p.SetState(1759)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1757)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27140,44 +25065,61 @@ func (p *ScalaParser) Def_() (localctx IDef_Context) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(1760)
-			p.TypeBounds()
-		}
-		p.SetState(1763)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(1754)
+						p.DefParamClauses()
+					}
 
-		if _la == ScalaParserASSIGN {
-			{
-				p.SetState(1761)
-				p.Match(ScalaParserASSIGN)
+				}
+				p.SetState(1759)
+				p.SyncParser(p)
 				if p.HasError() {
-					// Recognition error - abort rule
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 206, p.GetParserRuleContext())
+				if p.HasError() {
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(1762)
-				p.Type_()
+				p.SetState(1760)
+				p.TypeBounds()
+			}
+			p.SetState(1763)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		}
+			if _la == ScalaParserASSIGN {
+				{
+					p.SetState(1761)
+					p.MatchFast(ScalaParserASSIGN)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(1762)
+					p.Type_()
+				}
 
-	case ScalaParserCASE, ScalaParserCLASS, ScalaParserENUM, ScalaParserGIVEN, ScalaParserOBJECT, ScalaParserTRAIT:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(1765)
-			p.TmplDef()
-		}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case ScalaParserCASE, ScalaParserCLASS, ScalaParserENUM, ScalaParserGIVEN, ScalaParserOBJECT, ScalaParserTRAIT:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(1765)
+				p.TmplDef()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -27245,19 +25187,12 @@ func NewPatDefContext(parser antlr.Parser, parent antlr.ParserRuleContext, invok
 func (s *PatDefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PatDefContext) Ids() IIdsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdsContext)
+	return nil
 }
 
 func (s *PatDefContext) COLON() antlr.TerminalNode {
@@ -27265,19 +25200,12 @@ func (s *PatDefContext) COLON() antlr.TerminalNode {
 }
 
 func (s *PatDefContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *PatDefContext) ASSIGN() antlr.TerminalNode {
@@ -27285,35 +25213,21 @@ func (s *PatDefContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *PatDefContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *PatDefContext) Pattern2() IPattern2Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPattern2Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPattern2Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPattern2Context)
+	return nil
 }
 
 func (s *PatDefContext) GetRuleContext() antlr.RuleContext {
@@ -27329,11 +25243,12 @@ func (p *ScalaParser) PatDef() (localctx IPatDefContext) {
 	_ = this
 
 	localctx = NewPatDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 262, ScalaParserRULE_patDef)
 	var _la int
 
 	p.SetState(1786)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27346,16 +25261,15 @@ func (p *ScalaParser) PatDef() (localctx IPatDefContext) {
 			p.Ids()
 		}
 		p.SetState(1771)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCOLON {
 			{
 				p.SetState(1769)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27368,16 +25282,15 @@ func (p *ScalaParser) PatDef() (localctx IPatDefContext) {
 
 		}
 		p.SetState(1775)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserASSIGN {
 			{
 				p.SetState(1773)
-				p.Match(ScalaParserASSIGN)
+				p.MatchFast(ScalaParserASSIGN)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27397,16 +25310,15 @@ func (p *ScalaParser) PatDef() (localctx IPatDefContext) {
 			p.Pattern2()
 		}
 		p.SetState(1780)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCOLON {
 			{
 				p.SetState(1778)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27419,16 +25331,15 @@ func (p *ScalaParser) PatDef() (localctx IPatDefContext) {
 
 		}
 		p.SetState(1784)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserASSIGN {
 			{
 				p.SetState(1782)
-				p.Match(ScalaParserASSIGN)
+				p.MatchFast(ScalaParserASSIGN)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27518,19 +25429,12 @@ func NewDefDefContext(parser antlr.Parser, parent antlr.ParserRuleContext, invok
 func (s *DefDefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DefDefContext) DefSig() IDefSigContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefSigContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefSigContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefSigContext)
+	return nil
 }
 
 func (s *DefDefContext) ASSIGN() antlr.TerminalNode {
@@ -27538,19 +25442,12 @@ func (s *DefDefContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *DefDefContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *DefDefContext) COLON() antlr.TerminalNode {
@@ -27558,19 +25455,12 @@ func (s *DefDefContext) COLON() antlr.TerminalNode {
 }
 
 func (s *DefDefContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *DefDefContext) LBRACE() antlr.TerminalNode {
@@ -27578,19 +25468,12 @@ func (s *DefDefContext) LBRACE() antlr.TerminalNode {
 }
 
 func (s *DefDefContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *DefDefContext) RBRACE() antlr.TerminalNode {
@@ -27610,51 +25493,30 @@ func (s *DefDefContext) THIS() antlr.TerminalNode {
 }
 
 func (s *DefDefContext) ConstrParamClauses() IConstrParamClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrParamClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrParamClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrParamClausesContext)
+	return nil
 }
 
 func (s *DefDefContext) ConstrExpr() IConstrExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrExprContext)
+	return nil
 }
 
 func (s *DefDefContext) DefImplicitClause() IDefImplicitClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefImplicitClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefImplicitClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefImplicitClauseContext)
+	return nil
 }
 
 func (s *DefDefContext) GetRuleContext() antlr.RuleContext {
@@ -27670,11 +25532,12 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 	_ = this
 
 	localctx = NewDefDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 264, ScalaParserRULE_defDef)
 	var _la int
 
 	p.SetState(1829)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27687,16 +25550,15 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 			p.DefSig()
 		}
 		p.SetState(1791)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCOLON {
 			{
 				p.SetState(1789)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27710,7 +25572,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1793)
-			p.Match(ScalaParserASSIGN)
+			p.MatchFast(ScalaParserASSIGN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27728,16 +25590,15 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 			p.DefSig()
 		}
 		p.SetState(1799)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCOLON {
 			{
 				p.SetState(1797)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27751,7 +25612,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1801)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27763,7 +25624,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1803)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27777,16 +25638,15 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 			p.DefSig()
 		}
 		p.SetState(1808)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCOLON {
 			{
 				p.SetState(1806)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27800,7 +25660,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1810)
-			p.Match(ScalaParserLBRACE)
+			p.MatchFast(ScalaParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27808,7 +25668,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1811)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27820,7 +25680,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1813)
-			p.Match(ScalaParserDEDENT)
+			p.MatchFast(ScalaParserDEDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27828,7 +25688,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1814)
-			p.Match(ScalaParserRBRACE)
+			p.MatchFast(ScalaParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27839,7 +25699,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1816)
-			p.Match(ScalaParserTHIS)
+			p.MatchFast(ScalaParserTHIS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27850,11 +25710,10 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 			p.ConstrParamClauses()
 		}
 		p.SetState(1819)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserLPAREN {
 			{
@@ -27865,7 +25724,7 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 		}
 		{
 			p.SetState(1821)
-			p.Match(ScalaParserASSIGN)
+			p.MatchFast(ScalaParserASSIGN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27883,16 +25742,15 @@ func (p *ScalaParser) DefDef() (localctx IDefDefContext) {
 			p.DefSig()
 		}
 		p.SetState(1827)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCOLON {
 			{
 				p.SetState(1825)
-				p.Match(ScalaParserCOLON)
+				p.MatchFast(ScalaParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27971,51 +25829,30 @@ func NewDefSigContext(parser antlr.Parser, parent antlr.ParserRuleContext, invok
 func (s *DefSigContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DefSigContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *DefSigContext) DefParamClauses() IDefParamClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefParamClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefParamClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefParamClausesContext)
+	return nil
 }
 
 func (s *DefSigContext) DefImplicitClause() IDefImplicitClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefImplicitClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefImplicitClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefImplicitClauseContext)
+	return nil
 }
 
 func (s *DefSigContext) GetRuleContext() antlr.RuleContext {
@@ -28031,6 +25868,7 @@ func (p *ScalaParser) DefSig() (localctx IDefSigContext) {
 	_ = this
 
 	localctx = NewDefSigContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 266, ScalaParserRULE_defSig)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -28038,7 +25876,7 @@ func (p *ScalaParser) DefSig() (localctx IDefSigContext) {
 		p.Id()
 	}
 	p.SetState(1833)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 220, p.GetParserRuleContext()) == 1 {
 		{
@@ -28050,7 +25888,7 @@ func (p *ScalaParser) DefSig() (localctx IDefSigContext) {
 		goto errorExit
 	}
 	p.SetState(1836)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 221, p.GetParserRuleContext()) == 1 {
 		{
@@ -28136,19 +25974,12 @@ func (s *TmplDefContext) CLASS() antlr.TerminalNode {
 }
 
 func (s *TmplDefContext) ClassDef() IClassDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassDefContext)
+	return nil
 }
 
 func (s *TmplDefContext) CASE() antlr.TerminalNode {
@@ -28160,19 +25991,12 @@ func (s *TmplDefContext) OBJECT() antlr.TerminalNode {
 }
 
 func (s *TmplDefContext) ObjectDef() IObjectDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IObjectDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IObjectDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IObjectDefContext)
+	return nil
 }
 
 func (s *TmplDefContext) TRAIT() antlr.TerminalNode {
@@ -28184,19 +26008,12 @@ func (s *TmplDefContext) ENUM() antlr.TerminalNode {
 }
 
 func (s *TmplDefContext) EnumDef() IEnumDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumDefContext)
+	return nil
 }
 
 func (s *TmplDefContext) GIVEN() antlr.TerminalNode {
@@ -28204,35 +26021,21 @@ func (s *TmplDefContext) GIVEN() antlr.TerminalNode {
 }
 
 func (s *TmplDefContext) GivenDef() IGivenDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenDefContext)
+	return nil
 }
 
 func (s *TmplDefContext) OldGivenDef() IOldGivenDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOldGivenDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOldGivenDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOldGivenDefContext)
+	return nil
 }
 
 func (s *TmplDefContext) GetRuleContext() antlr.RuleContext {
@@ -28248,11 +26051,12 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 	_ = this
 
 	localctx = NewTmplDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 268, ScalaParserRULE_tmplDef)
 	var _la int
 
 	p.SetState(1857)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28261,16 +26065,15 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1839)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCASE {
 			{
 				p.SetState(1838)
-				p.Match(ScalaParserCASE)
+				p.MatchFast(ScalaParserCASE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28280,7 +26083,7 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 		}
 		{
 			p.SetState(1841)
-			p.Match(ScalaParserCLASS)
+			p.MatchFast(ScalaParserCLASS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28294,16 +26097,15 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1844)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserCASE {
 			{
 				p.SetState(1843)
-				p.Match(ScalaParserCASE)
+				p.MatchFast(ScalaParserCASE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28313,7 +26115,7 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 		}
 		{
 			p.SetState(1846)
-			p.Match(ScalaParserOBJECT)
+			p.MatchFast(ScalaParserOBJECT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28328,7 +26130,7 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(1848)
-			p.Match(ScalaParserTRAIT)
+			p.MatchFast(ScalaParserTRAIT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28343,7 +26145,7 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1850)
-			p.Match(ScalaParserENUM)
+			p.MatchFast(ScalaParserENUM)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28358,14 +26160,14 @@ func (p *ScalaParser) TmplDef() (localctx ITmplDefContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(1852)
-			p.Match(ScalaParserGIVEN)
+			p.MatchFast(ScalaParserGIVEN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1855)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28453,51 +26255,30 @@ func NewClassDefContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *ClassDefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassDefContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ClassDefContext) ClassConstr() IClassConstrContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassConstrContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassConstrContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassConstrContext)
+	return nil
 }
 
 func (s *ClassDefContext) Template() ITemplateContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateContext)
+	return nil
 }
 
 func (s *ClassDefContext) GetRuleContext() antlr.RuleContext {
@@ -28513,6 +26294,7 @@ func (p *ScalaParser) ClassDef() (localctx IClassDefContext) {
 	_ = this
 
 	localctx = NewClassDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 270, ScalaParserRULE_classDef)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -28524,7 +26306,7 @@ func (p *ScalaParser) ClassDef() (localctx IClassDefContext) {
 		p.ClassConstr()
 	}
 	p.SetState(1862)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 226, p.GetParserRuleContext()) == 1 {
 		{
@@ -28598,51 +26380,30 @@ func NewClassConstrContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *ClassConstrContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassConstrContext) ClsParamClauses() IClsParamClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsParamClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClsParamClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsParamClausesContext)
+	return nil
 }
 
 func (s *ClassConstrContext) ClsTypeParamClause() IClsTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClsTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClsTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClsTypeParamClauseContext)
+	return nil
 }
 
 func (s *ClassConstrContext) ConstrMods() IConstrModsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrModsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrModsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrModsContext)
+	return nil
 }
 
 func (s *ClassConstrContext) GetRuleContext() antlr.RuleContext {
@@ -28658,10 +26419,11 @@ func (p *ScalaParser) ClassConstr() (localctx IClassConstrContext) {
 	_ = this
 
 	localctx = NewClassConstrContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 272, ScalaParserRULE_classConstr)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1865)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 227, p.GetParserRuleContext()) == 1 {
 		{
@@ -28673,7 +26435,7 @@ func (p *ScalaParser) ClassConstr() (localctx IClassConstrContext) {
 		goto errorExit
 	}
 	p.SetState(1868)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 228, p.GetParserRuleContext()) == 1 {
 		{
@@ -28763,7 +26525,7 @@ func (s *ConstrModsContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -28772,39 +26534,25 @@ func (s *ConstrModsContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ConstrModsContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ConstrModsContext) AccessModifier() IAccessModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAccessModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAccessModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAccessModifierContext)
+	return nil
 }
 
 func (s *ConstrModsContext) GetRuleContext() antlr.RuleContext {
@@ -28820,6 +26568,7 @@ func (p *ScalaParser) ConstrMods() (localctx IConstrModsContext) {
 	_ = this
 
 	localctx = NewConstrModsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 274, ScalaParserRULE_constrMods)
 	var _la int
 
@@ -28827,7 +26576,7 @@ func (p *ScalaParser) ConstrMods() (localctx IConstrModsContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1875)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28844,7 +26593,7 @@ func (p *ScalaParser) ConstrMods() (localctx IConstrModsContext) {
 
 		}
 		p.SetState(1877)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28854,11 +26603,10 @@ func (p *ScalaParser) ConstrMods() (localctx IConstrModsContext) {
 		}
 	}
 	p.SetState(1879)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserPRIVATE || _la == ScalaParserPROTECTED {
 		{
@@ -28929,35 +26677,21 @@ func NewObjectDefContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ObjectDefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ObjectDefContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *ObjectDefContext) Template() ITemplateContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateContext)
+	return nil
 }
 
 func (s *ObjectDefContext) GetRuleContext() antlr.RuleContext {
@@ -28973,6 +26707,7 @@ func (p *ScalaParser) ObjectDef() (localctx IObjectDefContext) {
 	_ = this
 
 	localctx = NewObjectDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 276, ScalaParserRULE_objectDef)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -28980,7 +26715,7 @@ func (p *ScalaParser) ObjectDef() (localctx IObjectDefContext) {
 		p.Id()
 	}
 	p.SetState(1883)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 231, p.GetParserRuleContext()) == 1 {
 		{
@@ -29055,67 +26790,39 @@ func NewEnumDefContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *EnumDefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumDefContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *EnumDefContext) ClassConstr() IClassConstrContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassConstrContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassConstrContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassConstrContext)
+	return nil
 }
 
 func (s *EnumDefContext) InheritClauses() IInheritClausesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInheritClausesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInheritClausesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInheritClausesContext)
+	return nil
 }
 
 func (s *EnumDefContext) EnumBody() IEnumBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumBodyContext)
+	return nil
 }
 
 func (s *EnumDefContext) GetRuleContext() antlr.RuleContext {
@@ -29131,6 +26838,7 @@ func (p *ScalaParser) EnumDef() (localctx IEnumDefContext) {
 	_ = this
 
 	localctx = NewEnumDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 278, ScalaParserRULE_enumDef)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -29216,35 +26924,21 @@ func (s *GivenDefContext) COLON() antlr.TerminalNode {
 }
 
 func (s *GivenDefContext) GivenSig() IGivenSigContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenSigContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenSigContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenSigContext)
+	return nil
 }
 
 func (s *GivenDefContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *GivenDefContext) GetRuleContext() antlr.RuleContext {
@@ -29260,16 +26954,16 @@ func (p *ScalaParser) GivenDef() (localctx IGivenDefContext) {
 	_ = this
 
 	localctx = NewGivenDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 280, ScalaParserRULE_givenDef)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1891)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611765186536215056) != 0) || ((int64((_la-86)) & ^0x3f) == 0 && ((int64(1)<<(_la-86))&7) != 0) {
 		{
@@ -29280,7 +26974,7 @@ func (p *ScalaParser) GivenDef() (localctx IGivenDefContext) {
 	}
 	{
 		p.SetState(1893)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29356,19 +27050,12 @@ func NewGivenSigContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *GivenSigContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *GivenSigContext) GivenImpl() IGivenImplContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenImplContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenImplContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenImplContext)
+	return nil
 }
 
 func (s *GivenSigContext) LPAREN() antlr.TerminalNode {
@@ -29384,35 +27071,21 @@ func (s *GivenSigContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *GivenSigContext) GivenConditional() IGivenConditionalContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenConditionalContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenConditionalContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenConditionalContext)
+	return nil
 }
 
 func (s *GivenSigContext) GivenSig() IGivenSigContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenSigContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenSigContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenSigContext)
+	return nil
 }
 
 func (s *GivenSigContext) GetRuleContext() antlr.RuleContext {
@@ -29428,9 +27101,10 @@ func (p *ScalaParser) GivenSig() (localctx IGivenSigContext) {
 	_ = this
 
 	localctx = NewGivenSigContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 282, ScalaParserRULE_givenSig)
 	p.SetState(1905)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29447,7 +27121,7 @@ func (p *ScalaParser) GivenSig() (localctx IGivenSigContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1897)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29455,7 +27129,7 @@ func (p *ScalaParser) GivenSig() (localctx IGivenSigContext) {
 		}
 		{
 			p.SetState(1898)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29463,7 +27137,7 @@ func (p *ScalaParser) GivenSig() (localctx IGivenSigContext) {
 		}
 		{
 			p.SetState(1899)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29482,7 +27156,7 @@ func (p *ScalaParser) GivenSig() (localctx IGivenSigContext) {
 		}
 		{
 			p.SetState(1902)
-			p.Match(ScalaParserARROW)
+			p.MatchFast(ScalaParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29561,19 +27235,12 @@ func NewGivenImplContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *GivenImplContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *GivenImplContext) GivenType() IGivenTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenTypeContext)
+	return nil
 }
 
 func (s *GivenImplContext) ASSIGN() antlr.TerminalNode {
@@ -29581,51 +27248,30 @@ func (s *GivenImplContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *GivenImplContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *GivenImplContext) TemplateBody() ITemplateBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateBodyContext)
+	return nil
 }
 
 func (s *GivenImplContext) ConstrApps() IConstrAppsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrAppsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppsContext)
+	return nil
 }
 
 func (s *GivenImplContext) GetRuleContext() antlr.RuleContext {
@@ -29641,9 +27287,10 @@ func (p *ScalaParser) GivenImpl() (localctx IGivenImplContext) {
 	_ = this
 
 	localctx = NewGivenImplContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 284, ScalaParserRULE_givenImpl)
 	p.SetState(1916)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29656,12 +27303,12 @@ func (p *ScalaParser) GivenImpl() (localctx IGivenImplContext) {
 			p.GivenType()
 		}
 		p.SetState(1911)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 234, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1908)
-				p.Match(ScalaParserASSIGN)
+				p.MatchFast(ScalaParserASSIGN)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -29764,35 +27411,21 @@ func NewGivenConditionalContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *GivenConditionalContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *GivenConditionalContext) DefTypeParamClause() IDefTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTypeParamClauseContext)
+	return nil
 }
 
 func (s *GivenConditionalContext) DefTermParamClause() IDefTermParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamClauseContext)
+	return nil
 }
 
 func (s *GivenConditionalContext) LPAREN() antlr.TerminalNode {
@@ -29800,19 +27433,12 @@ func (s *GivenConditionalContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *GivenConditionalContext) FunArgTypes() IFunArgTypesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunArgTypesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunArgTypesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunArgTypesContext)
+	return nil
 }
 
 func (s *GivenConditionalContext) RPAREN() antlr.TerminalNode {
@@ -29820,19 +27446,12 @@ func (s *GivenConditionalContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *GivenConditionalContext) GivenType() IGivenTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGivenTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGivenTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGivenTypeContext)
+	return nil
 }
 
 func (s *GivenConditionalContext) GetRuleContext() antlr.RuleContext {
@@ -29848,9 +27467,10 @@ func (p *ScalaParser) GivenConditional() (localctx IGivenConditionalContext) {
 	_ = this
 
 	localctx = NewGivenConditionalContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 286, ScalaParserRULE_givenConditional)
 	p.SetState(1925)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29874,7 +27494,7 @@ func (p *ScalaParser) GivenConditional() (localctx IGivenConditionalContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(1920)
-			p.Match(ScalaParserLPAREN)
+			p.MatchFast(ScalaParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29886,7 +27506,7 @@ func (p *ScalaParser) GivenConditional() (localctx IGivenConditionalContext) {
 		}
 		{
 			p.SetState(1922)
-			p.Match(ScalaParserRPAREN)
+			p.MatchFast(ScalaParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29979,7 +27599,7 @@ func (s *GivenTypeContext) AllAnnotType() []IAnnotTypeContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotTypeContext); ok {
-			tst[i] = t.(IAnnotTypeContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29988,23 +27608,16 @@ func (s *GivenTypeContext) AllAnnotType() []IAnnotTypeContext {
 }
 
 func (s *GivenTypeContext) AnnotType(i int) IAnnotTypeContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotTypeContext); ok {
+		if child, ok := ctx.(IAnnotTypeContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotTypeContext)
+	return nil
 }
 
 func (s *GivenTypeContext) AllId() []IIdContext {
@@ -30020,7 +27633,7 @@ func (s *GivenTypeContext) AllId() []IIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdContext); ok {
-			tst[i] = t.(IIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30029,23 +27642,16 @@ func (s *GivenTypeContext) AllId() []IIdContext {
 }
 
 func (s *GivenTypeContext) Id(i int) IIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
+		if child, ok := ctx.(IIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *GivenTypeContext) GetRuleContext() antlr.RuleContext {
@@ -30061,6 +27667,7 @@ func (p *ScalaParser) GivenType() (localctx IGivenTypeContext) {
 	_ = this
 
 	localctx = NewGivenTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 288, ScalaParserRULE_givenType)
 	var _alt int
 
@@ -30070,7 +27677,7 @@ func (p *ScalaParser) GivenType() (localctx IGivenTypeContext) {
 		p.AnnotType()
 	}
 	p.SetState(1933)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30091,7 +27698,7 @@ func (p *ScalaParser) GivenType() (localctx IGivenTypeContext) {
 
 		}
 		p.SetState(1935)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30165,51 +27772,30 @@ func NewOldGivenDefContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *OldGivenDefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *OldGivenDefContext) AnnotType() IAnnotTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotTypeContext)
+	return nil
 }
 
 func (s *OldGivenDefContext) StructuralInstance() IStructuralInstanceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStructuralInstanceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStructuralInstanceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStructuralInstanceContext)
+	return nil
 }
 
 func (s *OldGivenDefContext) OldGivenSig() IOldGivenSigContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOldGivenSigContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOldGivenSigContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOldGivenSigContext)
+	return nil
 }
 
 func (s *OldGivenDefContext) ASSIGN() antlr.TerminalNode {
@@ -30217,19 +27803,12 @@ func (s *OldGivenDefContext) ASSIGN() antlr.TerminalNode {
 }
 
 func (s *OldGivenDefContext) Expr() IExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExprContext)
+	return nil
 }
 
 func (s *OldGivenDefContext) GetRuleContext() antlr.RuleContext {
@@ -30245,12 +27824,13 @@ func (p *ScalaParser) OldGivenDef() (localctx IOldGivenDefContext) {
 	_ = this
 
 	localctx = NewOldGivenDefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 290, ScalaParserRULE_oldGivenDef)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1937)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 238, p.GetParserRuleContext()) == 1 {
 		{
@@ -30262,7 +27842,7 @@ func (p *ScalaParser) OldGivenDef() (localctx IOldGivenDefContext) {
 		goto errorExit
 	}
 	p.SetState(1945)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30274,16 +27854,15 @@ func (p *ScalaParser) OldGivenDef() (localctx IOldGivenDefContext) {
 			p.AnnotType()
 		}
 		p.SetState(1942)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserASSIGN {
 			{
 				p.SetState(1940)
-				p.Match(ScalaParserASSIGN)
+				p.MatchFast(ScalaParserASSIGN)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30374,35 +27953,21 @@ func (s *OldGivenSigContext) COLON() antlr.TerminalNode {
 }
 
 func (s *OldGivenSigContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *OldGivenSigContext) DefTypeParamClause() IDefTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTypeParamClauseContext)
+	return nil
 }
 
 func (s *OldGivenSigContext) AllUsingParamClause() []IUsingParamClauseContext {
@@ -30418,7 +27983,7 @@ func (s *OldGivenSigContext) AllUsingParamClause() []IUsingParamClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUsingParamClauseContext); ok {
-			tst[i] = t.(IUsingParamClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30427,23 +27992,16 @@ func (s *OldGivenSigContext) AllUsingParamClause() []IUsingParamClauseContext {
 }
 
 func (s *OldGivenSigContext) UsingParamClause(i int) IUsingParamClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingParamClauseContext); ok {
+		if child, ok := ctx.(IUsingParamClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingParamClauseContext)
+	return nil
 }
 
 func (s *OldGivenSigContext) GetRuleContext() antlr.RuleContext {
@@ -30459,16 +28017,16 @@ func (p *ScalaParser) OldGivenSig() (localctx IOldGivenSigContext) {
 	_ = this
 
 	localctx = NewOldGivenSigContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 292, ScalaParserRULE_oldGivenSig)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1948)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611765186536215056) != 0) || ((int64((_la-86)) & ^0x3f) == 0 && ((int64(1)<<(_la-86))&7) != 0) {
 		{
@@ -30478,11 +28036,10 @@ func (p *ScalaParser) OldGivenSig() (localctx IOldGivenSigContext) {
 
 	}
 	p.SetState(1951)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserLBRACKET {
 		{
@@ -30492,11 +28049,10 @@ func (p *ScalaParser) OldGivenSig() (localctx IOldGivenSigContext) {
 
 	}
 	p.SetState(1956)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserLPAREN {
 		{
@@ -30505,15 +28061,15 @@ func (p *ScalaParser) OldGivenSig() (localctx IOldGivenSigContext) {
 		}
 
 		p.SetState(1958)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1959)
-		p.Match(ScalaParserCOLON)
+		p.MatchFast(ScalaParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30596,7 +28152,7 @@ func (s *StructuralInstanceContext) AllConstrApp() []IConstrAppContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstrAppContext); ok {
-			tst[i] = t.(IConstrAppContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30605,23 +28161,16 @@ func (s *StructuralInstanceContext) AllConstrApp() []IConstrAppContext {
 }
 
 func (s *StructuralInstanceContext) ConstrApp(i int) IConstrAppContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppContext); ok {
+		if child, ok := ctx.(IConstrAppContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppContext)
+	return nil
 }
 
 func (s *StructuralInstanceContext) AllWITH() []antlr.TerminalNode {
@@ -30633,19 +28182,12 @@ func (s *StructuralInstanceContext) WITH(i int) antlr.TerminalNode {
 }
 
 func (s *StructuralInstanceContext) WithTemplateBody() IWithTemplateBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWithTemplateBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWithTemplateBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWithTemplateBodyContext)
+	return nil
 }
 
 func (s *StructuralInstanceContext) GetRuleContext() antlr.RuleContext {
@@ -30661,6 +28203,7 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 	_ = this
 
 	localctx = NewStructuralInstanceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 294, ScalaParserRULE_structuralInstance)
 	var _la int
 
@@ -30672,7 +28215,7 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 		p.ConstrApp()
 	}
 	p.SetState(1966)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30684,7 +28227,7 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 		if _alt == 1 {
 			{
 				p.SetState(1962)
-				p.Match(ScalaParserWITH)
+				p.MatchFast(ScalaParserWITH)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30697,7 +28240,7 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 
 		}
 		p.SetState(1968)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30707,16 +28250,15 @@ func (p *ScalaParser) StructuralInstance() (localctx IStructuralInstanceContext)
 		}
 	}
 	p.SetState(1971)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserWITH {
 		{
 			p.SetState(1969)
-			p.Match(ScalaParserWITH)
+			p.MatchFast(ScalaParserWITH)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30804,19 +28346,12 @@ func (s *Extension_Context) LPAREN() antlr.TerminalNode {
 }
 
 func (s *Extension_Context) DefTermParam() IDefTermParamContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTermParamContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTermParamContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTermParamContext)
+	return nil
 }
 
 func (s *Extension_Context) RPAREN() antlr.TerminalNode {
@@ -30824,35 +28359,21 @@ func (s *Extension_Context) RPAREN() antlr.TerminalNode {
 }
 
 func (s *Extension_Context) ExtMethods() IExtMethodsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExtMethodsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExtMethodsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExtMethodsContext)
+	return nil
 }
 
 func (s *Extension_Context) DefTypeParamClause() IDefTypeParamClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefTypeParamClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefTypeParamClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefTypeParamClauseContext)
+	return nil
 }
 
 func (s *Extension_Context) AllUsingParamClause() []IUsingParamClauseContext {
@@ -30868,7 +28389,7 @@ func (s *Extension_Context) AllUsingParamClause() []IUsingParamClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUsingParamClauseContext); ok {
-			tst[i] = t.(IUsingParamClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30877,23 +28398,16 @@ func (s *Extension_Context) AllUsingParamClause() []IUsingParamClauseContext {
 }
 
 func (s *Extension_Context) UsingParamClause(i int) IUsingParamClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingParamClauseContext); ok {
+		if child, ok := ctx.(IUsingParamClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingParamClauseContext)
+	return nil
 }
 
 func (s *Extension_Context) GetRuleContext() antlr.RuleContext {
@@ -30909,6 +28423,7 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 	_ = this
 
 	localctx = NewExtension_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 296, ScalaParserRULE_extension_)
 	var _la int
 
@@ -30917,18 +28432,17 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1973)
-		p.Match(ScalaParserEXTENSION)
+		p.MatchFast(ScalaParserEXTENSION)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1975)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserLBRACKET {
 		{
@@ -30938,7 +28452,7 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 
 	}
 	p.SetState(1980)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30955,7 +28469,7 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 
 		}
 		p.SetState(1982)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30966,7 +28480,7 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 	}
 	{
 		p.SetState(1983)
-		p.Match(ScalaParserLPAREN)
+		p.MatchFast(ScalaParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30978,18 +28492,17 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 	}
 	{
 		p.SetState(1985)
-		p.Match(ScalaParserRPAREN)
+		p.MatchFast(ScalaParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1989)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserLPAREN {
 		{
@@ -30998,11 +28511,11 @@ func (p *ScalaParser) Extension_() (localctx IExtension_Context) {
 		}
 
 		p.SetState(1991)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1992)
@@ -31086,7 +28599,7 @@ func (s *ExtMethodsContext) AllExtMethod() []IExtMethodContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExtMethodContext); ok {
-			tst[i] = t.(IExtMethodContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31095,55 +28608,34 @@ func (s *ExtMethodsContext) AllExtMethod() []IExtMethodContext {
 }
 
 func (s *ExtMethodsContext) ExtMethod(i int) IExtMethodContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExtMethodContext); ok {
+		if child, ok := ctx.(IExtMethodContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExtMethodContext)
+	return nil
 }
 
 func (s *ExtMethodsContext) ColonTripleOpen() IColonTripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonTripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonTripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonTripleOpenContext)
+	return nil
 }
 
 func (s *ExtMethodsContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *ExtMethodsContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -31159,7 +28651,7 @@ func (s *ExtMethodsContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31168,23 +28660,16 @@ func (s *ExtMethodsContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *ExtMethodsContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *ExtMethodsContext) GetRuleContext() antlr.RuleContext {
@@ -31200,75 +28685,76 @@ func (p *ScalaParser) ExtMethods() (localctx IExtMethodsContext) {
 	_ = this
 
 	localctx = NewExtMethodsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 298, ScalaParserRULE_extMethods)
 	var _la int
 
 	p.SetState(2009)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserABSTRACT, ScalaParserDEF, ScalaParserEXPORT, ScalaParserFINAL, ScalaParserIMPLICIT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserOVERRIDE, ScalaParserPRIVATE, ScalaParserPROTECTED, ScalaParserSEALED, ScalaParserTRANSPARENT, ScalaParserAT:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1994)
-			p.ExtMethod()
-		}
-
-	case ScalaParserINDENT, ScalaParserLBRACE, ScalaParserCOLON:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1995)
-			p.ColonTripleOpen()
-		}
-		p.SetState(2005)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709558536) != 0) || _la == ScalaParserAT {
+		switch _lookahead {
+		case ScalaParserABSTRACT, ScalaParserDEF, ScalaParserEXPORT, ScalaParserFINAL, ScalaParserIMPLICIT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserOVERRIDE, ScalaParserPRIVATE, ScalaParserPROTECTED, ScalaParserSEALED, ScalaParserTRANSPARENT, ScalaParserAT:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1996)
+				p.SetState(1994)
 				p.ExtMethod()
 			}
-			p.SetState(2002)
-			p.GetErrorHandler().Sync(p)
+
+		case ScalaParserINDENT, ScalaParserLBRACE, ScalaParserCOLON:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1995)
+				p.ColonTripleOpen()
+			}
+			p.SetState(2005)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
-			for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709558536) != 0) || _la == ScalaParserAT {
 				{
-					p.SetState(1997)
-					p.End_of_stat()
-				}
-				{
-					p.SetState(1998)
+					p.SetState(1996)
 					p.ExtMethod()
 				}
-
-				p.SetState(2004)
-				p.GetErrorHandler().Sync(p)
+				p.SetState(2002)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
+				for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
+					{
+						p.SetState(1997)
+						p.End_of_stat()
+					}
+					{
+						p.SetState(1998)
+						p.ExtMethod()
+					}
+
+					p.SetState(2004)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+				}
+
+			}
+			{
+				p.SetState(2007)
+				p.TripleClose()
 			}
 
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(2007)
-			p.TripleClose()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -31341,19 +28827,12 @@ func (s *ExtMethodContext) DEF() antlr.TerminalNode {
 }
 
 func (s *ExtMethodContext) DefDef() IDefDefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefDefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefDefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefDefContext)
+	return nil
 }
 
 func (s *ExtMethodContext) AllAnnotation() []IAnnotationContext {
@@ -31369,7 +28848,7 @@ func (s *ExtMethodContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31378,23 +28857,16 @@ func (s *ExtMethodContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ExtMethodContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ExtMethodContext) AllModifier() []IModifierContext {
@@ -31410,7 +28882,7 @@ func (s *ExtMethodContext) AllModifier() []IModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IModifierContext); ok {
-			tst[i] = t.(IModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31419,39 +28891,25 @@ func (s *ExtMethodContext) AllModifier() []IModifierContext {
 }
 
 func (s *ExtMethodContext) Modifier(i int) IModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifierContext); ok {
+		if child, ok := ctx.(IModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifierContext)
+	return nil
 }
 
 func (s *ExtMethodContext) ExportDecl() IExportDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExportDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExportDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExportDeclContext)
+	return nil
 }
 
 func (s *ExtMethodContext) GetRuleContext() antlr.RuleContext {
@@ -31467,81 +28925,82 @@ func (p *ScalaParser) ExtMethod() (localctx IExtMethodContext) {
 	_ = this
 
 	localctx = NewExtMethodContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 300, ScalaParserRULE_extMethod)
 	var _la int
 
 	p.SetState(2026)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserABSTRACT, ScalaParserDEF, ScalaParserFINAL, ScalaParserIMPLICIT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserOVERRIDE, ScalaParserPRIVATE, ScalaParserPROTECTED, ScalaParserSEALED, ScalaParserTRANSPARENT, ScalaParserAT:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(2014)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == ScalaParserAT {
-			{
-				p.SetState(2011)
-				p.Annotation()
-			}
-
-			p.SetState(2016)
-			p.GetErrorHandler().Sync(p)
+		switch _lookahead {
+		case ScalaParserABSTRACT, ScalaParserDEF, ScalaParserFINAL, ScalaParserIMPLICIT, ScalaParserINFIX, ScalaParserINLINE, ScalaParserLAZY, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserOVERRIDE, ScalaParserPRIVATE, ScalaParserPROTECTED, ScalaParserSEALED, ScalaParserTRANSPARENT, ScalaParserAT:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(2014)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		p.SetState(2020)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
+
+			for _la == ScalaParserAT {
+				{
+					p.SetState(2011)
+					p.Annotation()
+				}
+
+				p.SetState(2016)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			p.SetState(2020)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709541896) != 0 {
+				{
+					p.SetState(2017)
+					p.Modifier()
+				}
+
+				p.SetState(2022)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(2023)
+				p.MatchFast(ScalaParserDEF)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2024)
+				p.DefDef()
+			}
+
+		case ScalaParserEXPORT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2025)
+				p.ExportDecl()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
-
-		for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709541896) != 0 {
-			{
-				p.SetState(2017)
-				p.Modifier()
-			}
-
-			p.SetState(2022)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(2023)
-			p.Match(ScalaParserDEF)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2024)
-			p.DefDef()
-		}
-
-	case ScalaParserEXPORT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2025)
-			p.ExportDecl()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -31615,19 +29074,12 @@ func (s *TemplateContext) EXTENDS() antlr.TerminalNode {
 }
 
 func (s *TemplateContext) ConstrApps() IConstrAppsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrAppsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppsContext)
+	return nil
 }
 
 func (s *TemplateContext) DERIVES() antlr.TerminalNode {
@@ -31647,7 +29099,7 @@ func (s *TemplateContext) AllQualId() []IQualIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQualIdContext); ok {
-			tst[i] = t.(IQualIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31656,39 +29108,25 @@ func (s *TemplateContext) AllQualId() []IQualIdContext {
 }
 
 func (s *TemplateContext) QualId(i int) IQualIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualIdContext); ok {
+		if child, ok := ctx.(IQualIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualIdContext)
+	return nil
 }
 
 func (s *TemplateContext) TemplateBody() ITemplateBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateBodyContext)
+	return nil
 }
 
 func (s *TemplateContext) AllCOMMA() []antlr.TerminalNode {
@@ -31712,156 +29150,157 @@ func (p *ScalaParser) Template() (localctx ITemplateContext) {
 	_ = this
 
 	localctx = NewTemplateContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 302, ScalaParserRULE_template)
 	var _la int
 
 	p.SetState(2057)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserEXTENDS:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2028)
-			p.Match(ScalaParserEXTENDS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
-		{
-			p.SetState(2029)
-			p.ConstrApps()
-		}
-		p.SetState(2039)
-		p.GetErrorHandler().Sync(p)
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 256, p.GetParserRuleContext()) == 1 {
+		switch _lookahead {
+		case ScalaParserEXTENDS:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2030)
-				p.Match(ScalaParserDERIVES)
+				p.SetState(2028)
+				p.MatchFast(ScalaParserEXTENDS)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(2031)
-				p.QualId()
+				p.SetState(2029)
+				p.ConstrApps()
 			}
-			p.SetState(2036)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
+			p.SetState(2039)
+			p.SyncParser(p)
 
-			for _la == ScalaParserCOMMA {
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 256, p.GetParserRuleContext()) == 1 {
 				{
-					p.SetState(2032)
-					p.Match(ScalaParserCOMMA)
+					p.SetState(2030)
+					p.MatchFast(ScalaParserDERIVES)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				{
-					p.SetState(2033)
+					p.SetState(2031)
 					p.QualId()
 				}
-
-				p.SetState(2038)
-				p.GetErrorHandler().Sync(p)
+				p.SetState(2036)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
-			}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-		p.SetState(2042)
-		p.GetErrorHandler().Sync(p)
+				for _la == ScalaParserCOMMA {
+					{
+						p.SetState(2032)
+						p.MatchFast(ScalaParserCOMMA)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					{
+						p.SetState(2033)
+						p.QualId()
+					}
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 257, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(2041)
-				p.TemplateBody()
-			}
+					p.SetState(2038)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
+				}
 
-	case ScalaParserDERIVES:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2044)
-			p.Match(ScalaParserDERIVES)
-			if p.HasError() {
-				// Recognition error - abort rule
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(2045)
-			p.QualId()
-		}
-		p.SetState(2050)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			p.SetState(2042)
+			p.SyncParser(p)
 
-		for _la == ScalaParserCOMMA {
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 257, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(2041)
+					p.TemplateBody()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case ScalaParserDERIVES:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(2046)
-				p.Match(ScalaParserCOMMA)
+				p.SetState(2044)
+				p.MatchFast(ScalaParserDERIVES)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(2047)
+				p.SetState(2045)
 				p.QualId()
 			}
-
-			p.SetState(2052)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2050)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		p.SetState(2054)
-		p.GetErrorHandler().Sync(p)
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 259, p.GetParserRuleContext()) == 1 {
+			for _la == ScalaParserCOMMA {
+				{
+					p.SetState(2046)
+					p.MatchFast(ScalaParserCOMMA)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(2047)
+					p.QualId()
+				}
+
+				p.SetState(2052)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			p.SetState(2054)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 259, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(2053)
+					p.TemplateBody()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case ScalaParserINDENT, ScalaParserLBRACE, ScalaParserCOLON:
+			p.EnterOuterAlt(localctx, 3)
 			{
-				p.SetState(2053)
+				p.SetState(2056)
 				p.TemplateBody()
 			}
 
-		} else if p.HasError() { // JIM
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	case ScalaParserINDENT, ScalaParserLBRACE, ScalaParserCOLON:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2056)
-			p.TemplateBody()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -31934,19 +29373,12 @@ func (s *InheritClausesContext) EXTENDS() antlr.TerminalNode {
 }
 
 func (s *InheritClausesContext) ConstrApps() IConstrAppsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrAppsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppsContext)
+	return nil
 }
 
 func (s *InheritClausesContext) DERIVES() antlr.TerminalNode {
@@ -31966,7 +29398,7 @@ func (s *InheritClausesContext) AllQualId() []IQualIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQualIdContext); ok {
-			tst[i] = t.(IQualIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31975,23 +29407,16 @@ func (s *InheritClausesContext) AllQualId() []IQualIdContext {
 }
 
 func (s *InheritClausesContext) QualId(i int) IQualIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualIdContext); ok {
+		if child, ok := ctx.(IQualIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualIdContext)
+	return nil
 }
 
 func (s *InheritClausesContext) AllCOMMA() []antlr.TerminalNode {
@@ -32015,21 +29440,21 @@ func (p *ScalaParser) InheritClauses() (localctx IInheritClausesContext) {
 	_ = this
 
 	localctx = NewInheritClausesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 304, ScalaParserRULE_inheritClauses)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2061)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserEXTENDS {
 		{
 			p.SetState(2059)
-			p.Match(ScalaParserEXTENDS)
+			p.MatchFast(ScalaParserEXTENDS)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32042,16 +29467,15 @@ func (p *ScalaParser) InheritClauses() (localctx IInheritClausesContext) {
 
 	}
 	p.SetState(2072)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserDERIVES {
 		{
 			p.SetState(2063)
-			p.Match(ScalaParserDERIVES)
+			p.MatchFast(ScalaParserDERIVES)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32062,16 +29486,15 @@ func (p *ScalaParser) InheritClauses() (localctx IInheritClausesContext) {
 			p.QualId()
 		}
 		p.SetState(2069)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserCOMMA {
 			{
 				p.SetState(2065)
-				p.Match(ScalaParserCOMMA)
+				p.MatchFast(ScalaParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32083,11 +29506,11 @@ func (p *ScalaParser) InheritClauses() (localctx IInheritClausesContext) {
 			}
 
 			p.SetState(2071)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
@@ -32169,7 +29592,7 @@ func (s *ConstrAppsContext) AllConstrApp() []IConstrAppContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstrAppContext); ok {
-			tst[i] = t.(IConstrAppContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32178,23 +29601,16 @@ func (s *ConstrAppsContext) AllConstrApp() []IConstrAppContext {
 }
 
 func (s *ConstrAppsContext) ConstrApp(i int) IConstrAppContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppContext); ok {
+		if child, ok := ctx.(IConstrAppContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppContext)
+	return nil
 }
 
 func (s *ConstrAppsContext) AllCOMMA() []antlr.TerminalNode {
@@ -32226,6 +29642,7 @@ func (p *ScalaParser) ConstrApps() (localctx IConstrAppsContext) {
 	_ = this
 
 	localctx = NewConstrAppsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 306, ScalaParserRULE_constrApps)
 	var _la int
 
@@ -32235,59 +29652,60 @@ func (p *ScalaParser) ConstrApps() (localctx IConstrAppsContext) {
 		p.ConstrApp()
 	}
 	p.SetState(2081)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == ScalaParserWITH || _la == ScalaParserCOMMA {
 		p.SetState(2079)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-		switch p.GetTokenStream().LA(1) {
-		case ScalaParserCOMMA:
-			{
-				p.SetState(2075)
-				p.Match(ScalaParserCOMMA)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch _lookahead {
+			case ScalaParserCOMMA:
+				{
+					p.SetState(2075)
+					p.MatchFast(ScalaParserCOMMA)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
 				}
-			}
-			{
-				p.SetState(2076)
-				p.ConstrApp()
-			}
-
-		case ScalaParserWITH:
-			{
-				p.SetState(2077)
-				p.Match(ScalaParserWITH)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+				{
+					p.SetState(2076)
+					p.ConstrApp()
 				}
-			}
-			{
-				p.SetState(2078)
-				p.ConstrApp()
-			}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case ScalaParserWITH:
+				{
+					p.SetState(2077)
+					p.MatchFast(ScalaParserWITH)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(2078)
+					p.ConstrApp()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 		p.SetState(2083)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -32354,19 +29772,12 @@ func NewConstrAppContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ConstrAppContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConstrAppContext) SimpleType_() ISimpleType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleType_Context)
+	return nil
 }
 
 func (s *ConstrAppContext) AllAnnotation() []IAnnotationContext {
@@ -32382,7 +29793,7 @@ func (s *ConstrAppContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32391,23 +29802,16 @@ func (s *ConstrAppContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ConstrAppContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ConstrAppContext) AllParArgumentExprs() []IParArgumentExprsContext {
@@ -32423,7 +29827,7 @@ func (s *ConstrAppContext) AllParArgumentExprs() []IParArgumentExprsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParArgumentExprsContext); ok {
-			tst[i] = t.(IParArgumentExprsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32432,23 +29836,16 @@ func (s *ConstrAppContext) AllParArgumentExprs() []IParArgumentExprsContext {
 }
 
 func (s *ConstrAppContext) ParArgumentExprs(i int) IParArgumentExprsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParArgumentExprsContext); ok {
+		if child, ok := ctx.(IParArgumentExprsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParArgumentExprsContext)
+	return nil
 }
 
 func (s *ConstrAppContext) GetRuleContext() antlr.RuleContext {
@@ -32464,6 +29861,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 	_ = this
 
 	localctx = NewConstrAppContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 308, ScalaParserRULE_constrApp)
 	var _alt int
 
@@ -32473,7 +29871,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 		p.simpleType_(0)
 	}
 	p.SetState(2088)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32490,7 +29888,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 
 		}
 		p.SetState(2090)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32500,7 +29898,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 		}
 	}
 	p.SetState(2094)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32517,7 +29915,7 @@ func (p *ScalaParser) ConstrApp() (localctx IConstrAppContext) {
 
 		}
 		p.SetState(2096)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32593,51 +29991,30 @@ func NewConstrExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *ConstrExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConstrExprContext) SelfInvocation() ISelfInvocationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelfInvocationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelfInvocationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelfInvocationContext)
+	return nil
 }
 
 func (s *ConstrExprContext) TripleOpen() ITripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleOpenContext)
+	return nil
 }
 
 func (s *ConstrExprContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *ConstrExprContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -32653,7 +30030,7 @@ func (s *ConstrExprContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32662,23 +30039,16 @@ func (s *ConstrExprContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *ConstrExprContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *ConstrExprContext) AllBlockStat() []IBlockStatContext {
@@ -32694,7 +30064,7 @@ func (s *ConstrExprContext) AllBlockStat() []IBlockStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBlockStatContext); ok {
-			tst[i] = t.(IBlockStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32703,23 +30073,16 @@ func (s *ConstrExprContext) AllBlockStat() []IBlockStatContext {
 }
 
 func (s *ConstrExprContext) BlockStat(i int) IBlockStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatContext); ok {
+		if child, ok := ctx.(IBlockStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatContext)
+	return nil
 }
 
 func (s *ConstrExprContext) GetRuleContext() antlr.RuleContext {
@@ -32735,65 +30098,67 @@ func (p *ScalaParser) ConstrExpr() (localctx IConstrExprContext) {
 	_ = this
 
 	localctx = NewConstrExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 310, ScalaParserRULE_constrExpr)
 	var _la int
 
 	p.SetState(2110)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserTHIS:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2097)
-			p.SelfInvocation()
-		}
-
-	case ScalaParserINDENT, ScalaParserLBRACE:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2098)
-			p.TripleOpen()
-		}
-		{
-			p.SetState(2099)
-			p.SelfInvocation()
-		}
-		p.SetState(2105)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
+		switch _lookahead {
+		case ScalaParserTHIS:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2100)
-				p.End_of_stat()
-			}
-			{
-				p.SetState(2101)
-				p.BlockStat()
+				p.SetState(2097)
+				p.SelfInvocation()
 			}
 
-			p.SetState(2107)
-			p.GetErrorHandler().Sync(p)
+		case ScalaParserINDENT, ScalaParserLBRACE:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2098)
+				p.TripleOpen()
+			}
+			{
+				p.SetState(2099)
+				p.SelfInvocation()
+			}
+			p.SetState(2105)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(2108)
-			p.TripleClose()
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
+				{
+					p.SetState(2100)
+					p.End_of_stat()
+				}
+				{
+					p.SetState(2101)
+					p.BlockStat()
+				}
+
+				p.SetState(2107)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(2108)
+				p.TripleClose()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -32874,7 +30239,7 @@ func (s *SelfInvocationContext) AllArgumentExprs() []IArgumentExprsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IArgumentExprsContext); ok {
-			tst[i] = t.(IArgumentExprsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32883,23 +30248,16 @@ func (s *SelfInvocationContext) AllArgumentExprs() []IArgumentExprsContext {
 }
 
 func (s *SelfInvocationContext) ArgumentExprs(i int) IArgumentExprsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentExprsContext); ok {
+		if child, ok := ctx.(IArgumentExprsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentExprsContext)
+	return nil
 }
 
 func (s *SelfInvocationContext) GetRuleContext() antlr.RuleContext {
@@ -32915,20 +30273,21 @@ func (p *ScalaParser) SelfInvocation() (localctx ISelfInvocationContext) {
 	_ = this
 
 	localctx = NewSelfInvocationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 312, ScalaParserRULE_selfInvocation)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2112)
-		p.Match(ScalaParserTHIS)
+		p.MatchFast(ScalaParserTHIS)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2114)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32947,7 +30306,7 @@ func (p *ScalaParser) SelfInvocation() (localctx ISelfInvocationContext) {
 		}
 
 		p.SetState(2116)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 270, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -33020,35 +30379,21 @@ func NewWithTemplateBodyContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *WithTemplateBodyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *WithTemplateBodyContext) TripleOpen() ITripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleOpenContext)
+	return nil
 }
 
 func (s *WithTemplateBodyContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *WithTemplateBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -33064,7 +30409,7 @@ func (s *WithTemplateBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33073,39 +30418,25 @@ func (s *WithTemplateBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *WithTemplateBodyContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *WithTemplateBodyContext) SelfType() ISelfTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelfTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelfTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelfTypeContext)
+	return nil
 }
 
 func (s *WithTemplateBodyContext) AllTemplateStat() []ITemplateStatContext {
@@ -33121,7 +30452,7 @@ func (s *WithTemplateBodyContext) AllTemplateStat() []ITemplateStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateStatContext); ok {
-			tst[i] = t.(ITemplateStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33130,23 +30461,16 @@ func (s *WithTemplateBodyContext) AllTemplateStat() []ITemplateStatContext {
 }
 
 func (s *WithTemplateBodyContext) TemplateStat(i int) ITemplateStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateStatContext); ok {
+		if child, ok := ctx.(ITemplateStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateStatContext)
+	return nil
 }
 
 func (s *WithTemplateBodyContext) GetRuleContext() antlr.RuleContext {
@@ -33162,6 +30486,7 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 	_ = this
 
 	localctx = NewWithTemplateBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 314, ScalaParserRULE_withTemplateBody)
 	var _la int
 
@@ -33171,7 +30496,7 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 		p.TripleOpen()
 	}
 	p.SetState(2120)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 271, p.GetParserRuleContext()) == 1 {
 		{
@@ -33183,7 +30508,7 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2123)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 272, p.GetParserRuleContext()) == 1 {
 		{
@@ -33195,11 +30520,10 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2126)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 		{
@@ -33209,11 +30533,10 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 
 	}
 	p.SetState(2137)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-3378258200792134) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&3670177) != 0) {
 		{
@@ -33221,11 +30544,10 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 			p.TemplateStat()
 		}
 		p.SetState(2134)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 			{
@@ -33238,11 +30560,11 @@ func (p *ScalaParser) WithTemplateBody() (localctx IWithTemplateBodyContext) {
 			}
 
 			p.SetState(2136)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
@@ -33318,35 +30640,21 @@ func NewTemplateBodyContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *TemplateBodyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TemplateBodyContext) ColonTripleOpen() IColonTripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonTripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonTripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonTripleOpenContext)
+	return nil
 }
 
 func (s *TemplateBodyContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *TemplateBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -33362,7 +30670,7 @@ func (s *TemplateBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33371,39 +30679,25 @@ func (s *TemplateBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *TemplateBodyContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *TemplateBodyContext) SelfType() ISelfTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelfTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelfTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelfTypeContext)
+	return nil
 }
 
 func (s *TemplateBodyContext) INDENT() antlr.TerminalNode {
@@ -33423,7 +30717,7 @@ func (s *TemplateBodyContext) AllTemplateStat() []ITemplateStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateStatContext); ok {
-			tst[i] = t.(ITemplateStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33432,23 +30726,16 @@ func (s *TemplateBodyContext) AllTemplateStat() []ITemplateStatContext {
 }
 
 func (s *TemplateBodyContext) TemplateStat(i int) ITemplateStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateStatContext); ok {
+		if child, ok := ctx.(ITemplateStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateStatContext)
+	return nil
 }
 
 func (s *TemplateBodyContext) GetRuleContext() antlr.RuleContext {
@@ -33464,6 +30751,7 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 	_ = this
 
 	localctx = NewTemplateBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 316, ScalaParserRULE_templateBody)
 	var _la int
 
@@ -33473,7 +30761,7 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 		p.ColonTripleOpen()
 	}
 	p.SetState(2143)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 276, p.GetParserRuleContext()) == 1 {
 		{
@@ -33485,7 +30773,7 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2146)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 277, p.GetParserRuleContext()) == 1 {
 		{
@@ -33497,11 +30785,10 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2149)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 		{
@@ -33511,12 +30798,12 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 
 	}
 	p.SetState(2152)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 279, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2151)
-			p.Match(ScalaParserINDENT)
+			p.MatchFast(ScalaParserINDENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33527,11 +30814,10 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2163)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-3378258200792134) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&3670177) != 0) {
 		{
@@ -33539,11 +30825,10 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 			p.TemplateStat()
 		}
 		p.SetState(2160)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 			{
@@ -33556,11 +30841,11 @@ func (p *ScalaParser) TemplateBody() (localctx ITemplateBodyContext) {
 			}
 
 			p.SetState(2162)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
@@ -33638,51 +30923,30 @@ func NewTemplateStatContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *TemplateStatContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TemplateStatContext) ImportDecl() IImportDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportDeclContext)
+	return nil
 }
 
 func (s *TemplateStatContext) ExportDecl() IExportDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExportDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExportDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExportDeclContext)
+	return nil
 }
 
 func (s *TemplateStatContext) Def_() IDef_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDef_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDef_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDef_Context)
+	return nil
 }
 
 func (s *TemplateStatContext) AllAnnotation() []IAnnotationContext {
@@ -33698,7 +30962,7 @@ func (s *TemplateStatContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33707,23 +30971,16 @@ func (s *TemplateStatContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *TemplateStatContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TemplateStatContext) AllModifier() []IModifierContext {
@@ -33739,7 +30996,7 @@ func (s *TemplateStatContext) AllModifier() []IModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IModifierContext); ok {
-			tst[i] = t.(IModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33748,71 +31005,43 @@ func (s *TemplateStatContext) AllModifier() []IModifierContext {
 }
 
 func (s *TemplateStatContext) Modifier(i int) IModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifierContext); ok {
+		if child, ok := ctx.(IModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifierContext)
+	return nil
 }
 
 func (s *TemplateStatContext) Extension_() IExtension_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExtension_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExtension_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExtension_Context)
+	return nil
 }
 
 func (s *TemplateStatContext) Expr1() IExpr1Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpr1Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpr1Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpr1Context)
+	return nil
 }
 
 func (s *TemplateStatContext) EndMarker() IEndMarkerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEndMarkerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEndMarkerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEndMarkerContext)
+	return nil
 }
 
 func (s *TemplateStatContext) GetRuleContext() antlr.RuleContext {
@@ -33828,11 +31057,12 @@ func (p *ScalaParser) TemplateStat() (localctx ITemplateStatContext) {
 	_ = this
 
 	localctx = NewTemplateStatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 318, ScalaParserRULE_templateStat)
 	var _la int
 
 	p.SetState(2185)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33855,11 +31085,10 @@ func (p *ScalaParser) TemplateStat() (localctx ITemplateStatContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(2172)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserAT {
 			{
@@ -33868,18 +31097,17 @@ func (p *ScalaParser) TemplateStat() (localctx ITemplateStatContext) {
 			}
 
 			p.SetState(2174)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(2178)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709541896) != 0 {
 			{
@@ -33888,11 +31116,11 @@ func (p *ScalaParser) TemplateStat() (localctx ITemplateStatContext) {
 			}
 
 			p.SetState(2180)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2181)
@@ -33988,19 +31216,12 @@ func NewSelfTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *SelfTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SelfTypeContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *SelfTypeContext) ARROW() antlr.TerminalNode {
@@ -34012,19 +31233,12 @@ func (s *SelfTypeContext) COLON() antlr.TerminalNode {
 }
 
 func (s *SelfTypeContext) InfixType() IInfixTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInfixTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixTypeContext)
+	return nil
 }
 
 func (s *SelfTypeContext) THIS() antlr.TerminalNode {
@@ -34044,87 +31258,89 @@ func (p *ScalaParser) SelfType() (localctx ISelfTypeContext) {
 	_ = this
 
 	localctx = NewSelfTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 320, ScalaParserRULE_selfType)
 	var _la int
 
 	p.SetState(2199)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2187)
-			p.Id()
-		}
-		p.SetState(2190)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == ScalaParserCOLON {
+		switch _lookahead {
+		case ScalaParserAS, ScalaParserDERIVES, ScalaParserEND, ScalaParserEXTENSION, ScalaParserINFIX, ScalaParserINLINE, ScalaParserOPEN, ScalaParserOPAQUE, ScalaParserTRANSPARENT, ScalaParserUSING, ScalaParserBacktickId, ScalaParserOp, ScalaParserId, ScalaParserVarid:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2188)
-				p.Match(ScalaParserCOLON)
+				p.SetState(2187)
+				p.Id()
+			}
+			p.SetState(2190)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == ScalaParserCOLON {
+				{
+					p.SetState(2188)
+					p.MatchFast(ScalaParserCOLON)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(2189)
+					p.infixType(0)
+				}
+
+			}
+			{
+				p.SetState(2192)
+				p.MatchFast(ScalaParserARROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case ScalaParserTHIS:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2194)
+				p.MatchFast(ScalaParserTHIS)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(2189)
+				p.SetState(2195)
+				p.MatchFast(ScalaParserCOLON)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2196)
 				p.infixType(0)
 			}
+			{
+				p.SetState(2197)
+				p.MatchFast(ScalaParserARROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(2192)
-			p.Match(ScalaParserARROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case ScalaParserTHIS:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2194)
-			p.Match(ScalaParserTHIS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2195)
-			p.Match(ScalaParserCOLON)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2196)
-			p.infixType(0)
-		}
-		{
-			p.SetState(2197)
-			p.Match(ScalaParserARROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -34193,35 +31409,21 @@ func NewEnumBodyContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *EnumBodyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumBodyContext) ColonTripleOpen() IColonTripleOpenContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IColonTripleOpenContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IColonTripleOpenContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IColonTripleOpenContext)
+	return nil
 }
 
 func (s *EnumBodyContext) TripleClose() ITripleCloseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITripleCloseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITripleCloseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITripleCloseContext)
+	return nil
 }
 
 func (s *EnumBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
@@ -34237,7 +31439,7 @@ func (s *EnumBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnd_of_statContext); ok {
-			tst[i] = t.(IEnd_of_statContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34246,39 +31448,25 @@ func (s *EnumBodyContext) AllEnd_of_stat() []IEnd_of_statContext {
 }
 
 func (s *EnumBodyContext) End_of_stat(i int) IEnd_of_statContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnd_of_statContext); ok {
+		if child, ok := ctx.(IEnd_of_statContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnd_of_statContext)
+	return nil
 }
 
 func (s *EnumBodyContext) SelfType() ISelfTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelfTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelfTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelfTypeContext)
+	return nil
 }
 
 func (s *EnumBodyContext) AllEnumStat() []IEnumStatContext {
@@ -34294,7 +31482,7 @@ func (s *EnumBodyContext) AllEnumStat() []IEnumStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnumStatContext); ok {
-			tst[i] = t.(IEnumStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34303,23 +31491,16 @@ func (s *EnumBodyContext) AllEnumStat() []IEnumStatContext {
 }
 
 func (s *EnumBodyContext) EnumStat(i int) IEnumStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumStatContext); ok {
+		if child, ok := ctx.(IEnumStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumStatContext)
+	return nil
 }
 
 func (s *EnumBodyContext) GetRuleContext() antlr.RuleContext {
@@ -34335,6 +31516,7 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 	_ = this
 
 	localctx = NewEnumBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 322, ScalaParserRULE_enumBody)
 	var _la int
 
@@ -34344,7 +31526,7 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 		p.ColonTripleOpen()
 	}
 	p.SetState(2203)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 287, p.GetParserRuleContext()) == 1 {
 		{
@@ -34356,7 +31538,7 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2206)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 288, p.GetParserRuleContext()) == 1 {
 		{
@@ -34368,11 +31550,10 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 		goto errorExit
 	}
 	p.SetState(2209)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 		{
@@ -34382,11 +31563,10 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 
 	}
 	p.SetState(2220)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-3378258200792134) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&3670177) != 0) {
 		{
@@ -34394,11 +31574,10 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 			p.EnumStat()
 		}
 		p.SetState(2217)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserSEMI || _la == ScalaParserNEWLINE {
 			{
@@ -34411,11 +31590,11 @@ func (p *ScalaParser) EnumBody() (localctx IEnumBodyContext) {
 			}
 
 			p.SetState(2219)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
@@ -34489,35 +31668,21 @@ func NewEnumStatContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *EnumStatContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumStatContext) TemplateStat() ITemplateStatContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateStatContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateStatContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateStatContext)
+	return nil
 }
 
 func (s *EnumStatContext) EnumCase() IEnumCaseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumCaseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumCaseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumCaseContext)
+	return nil
 }
 
 func (s *EnumStatContext) AllAnnotation() []IAnnotationContext {
@@ -34533,7 +31698,7 @@ func (s *EnumStatContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34542,23 +31707,16 @@ func (s *EnumStatContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *EnumStatContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *EnumStatContext) AllModifier() []IModifierContext {
@@ -34574,7 +31732,7 @@ func (s *EnumStatContext) AllModifier() []IModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IModifierContext); ok {
-			tst[i] = t.(IModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34583,23 +31741,16 @@ func (s *EnumStatContext) AllModifier() []IModifierContext {
 }
 
 func (s *EnumStatContext) Modifier(i int) IModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifierContext); ok {
+		if child, ok := ctx.(IModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifierContext)
+	return nil
 }
 
 func (s *EnumStatContext) GetRuleContext() antlr.RuleContext {
@@ -34615,11 +31766,12 @@ func (p *ScalaParser) EnumStat() (localctx IEnumStatContext) {
 	_ = this
 
 	localctx = NewEnumStatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 324, ScalaParserRULE_enumStat)
 	var _la int
 
 	p.SetState(2238)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -34635,11 +31787,10 @@ func (p *ScalaParser) EnumStat() (localctx IEnumStatContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(2228)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == ScalaParserAT {
 			{
@@ -34648,18 +31799,17 @@ func (p *ScalaParser) EnumStat() (localctx IEnumStatContext) {
 			}
 
 			p.SetState(2230)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(2234)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8992709541896) != 0 {
 			{
@@ -34668,11 +31818,11 @@ func (p *ScalaParser) EnumStat() (localctx IEnumStatContext) {
 			}
 
 			p.SetState(2236)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2237)
@@ -34752,51 +31902,30 @@ func (s *EnumCaseContext) CASE() antlr.TerminalNode {
 }
 
 func (s *EnumCaseContext) Id() IIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdContext)
+	return nil
 }
 
 func (s *EnumCaseContext) ClassConstr() IClassConstrContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassConstrContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassConstrContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassConstrContext)
+	return nil
 }
 
 func (s *EnumCaseContext) Ids() IIdsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdsContext)
+	return nil
 }
 
 func (s *EnumCaseContext) EXTENDS() antlr.TerminalNode {
@@ -34804,19 +31933,12 @@ func (s *EnumCaseContext) EXTENDS() antlr.TerminalNode {
 }
 
 func (s *EnumCaseContext) ConstrApps() IConstrAppsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstrAppsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstrAppsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstrAppsContext)
+	return nil
 }
 
 func (s *EnumCaseContext) GetRuleContext() antlr.RuleContext {
@@ -34832,20 +31954,21 @@ func (p *ScalaParser) EnumCase() (localctx IEnumCaseContext) {
 	_ = this
 
 	localctx = NewEnumCaseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 326, ScalaParserRULE_enumCase)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2240)
-		p.Match(ScalaParserCASE)
+		p.MatchFast(ScalaParserCASE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2248)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -34861,16 +31984,15 @@ func (p *ScalaParser) EnumCase() (localctx IEnumCaseContext) {
 			p.ClassConstr()
 		}
 		p.SetState(2245)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == ScalaParserEXTENDS {
 			{
 				p.SetState(2243)
-				p.Match(ScalaParserEXTENDS)
+				p.MatchFast(ScalaParserEXTENDS)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -35034,6 +32156,7 @@ func (p *ScalaParser) Id() (localctx IIdContext) {
 	_ = this
 
 	localctx = NewIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 328, ScalaParserRULE_id)
 	var _la int
 

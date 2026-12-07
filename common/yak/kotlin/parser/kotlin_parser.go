@@ -2271,35 +2271,21 @@ func NewKotlinFileContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *KotlinFileContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *KotlinFileContext) PackageHeader() IPackageHeaderContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPackageHeaderContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPackageHeaderContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPackageHeaderContext)
+	return nil
 }
 
 func (s *KotlinFileContext) ImportList() IImportListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportListContext)
+	return nil
 }
 
 func (s *KotlinFileContext) EOF() antlr.TerminalNode {
@@ -2307,19 +2293,12 @@ func (s *KotlinFileContext) EOF() antlr.TerminalNode {
 }
 
 func (s *KotlinFileContext) ShebangLine() IShebangLineContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IShebangLineContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IShebangLineContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IShebangLineContext)
+	return nil
 }
 
 func (s *KotlinFileContext) AllNL() []antlr.TerminalNode {
@@ -2343,7 +2322,7 @@ func (s *KotlinFileContext) AllFileAnnotation() []IFileAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFileAnnotationContext); ok {
-			tst[i] = t.(IFileAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2352,23 +2331,16 @@ func (s *KotlinFileContext) AllFileAnnotation() []IFileAnnotationContext {
 }
 
 func (s *KotlinFileContext) FileAnnotation(i int) IFileAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFileAnnotationContext); ok {
+		if child, ok := ctx.(IFileAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFileAnnotationContext)
+	return nil
 }
 
 func (s *KotlinFileContext) AllTopLevelObject() []ITopLevelObjectContext {
@@ -2384,7 +2356,7 @@ func (s *KotlinFileContext) AllTopLevelObject() []ITopLevelObjectContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITopLevelObjectContext); ok {
-			tst[i] = t.(ITopLevelObjectContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2393,23 +2365,16 @@ func (s *KotlinFileContext) AllTopLevelObject() []ITopLevelObjectContext {
 }
 
 func (s *KotlinFileContext) TopLevelObject(i int) ITopLevelObjectContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITopLevelObjectContext); ok {
+		if child, ok := ctx.(ITopLevelObjectContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITopLevelObjectContext)
+	return nil
 }
 
 func (s *KotlinFileContext) GetRuleContext() antlr.RuleContext {
@@ -2425,16 +2390,16 @@ func (p *KotlinParser) KotlinFile() (localctx IKotlinFileContext) {
 	_ = this
 
 	localctx = NewKotlinFileContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 0, KotlinParserRULE_kotlinFile)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(335)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserShebangLine {
 		{
@@ -2444,16 +2409,15 @@ func (p *KotlinParser) KotlinFile() (localctx IKotlinFileContext) {
 
 	}
 	p.SetState(340)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(337)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2461,18 +2425,17 @@ func (p *KotlinParser) KotlinFile() (localctx IKotlinFileContext) {
 		}
 
 		p.SetState(342)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(346)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserAT_FILE {
 		{
@@ -2481,11 +2444,11 @@ func (p *KotlinParser) KotlinFile() (localctx IKotlinFileContext) {
 		}
 
 		p.SetState(348)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(349)
@@ -2496,11 +2459,10 @@ func (p *KotlinParser) KotlinFile() (localctx IKotlinFileContext) {
 		p.ImportList()
 	}
 	p.SetState(354)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752037085183) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -2509,15 +2471,15 @@ func (p *KotlinParser) KotlinFile() (localctx IKotlinFileContext) {
 		}
 
 		p.SetState(356)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(357)
-		p.Match(KotlinParserEOF)
+		p.MatchFast(KotlinParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2595,35 +2557,21 @@ func NewScriptContext(parser antlr.Parser, parent antlr.ParserRuleContext, invok
 func (s *ScriptContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ScriptContext) PackageHeader() IPackageHeaderContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPackageHeaderContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPackageHeaderContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPackageHeaderContext)
+	return nil
 }
 
 func (s *ScriptContext) ImportList() IImportListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportListContext)
+	return nil
 }
 
 func (s *ScriptContext) EOF() antlr.TerminalNode {
@@ -2631,19 +2579,12 @@ func (s *ScriptContext) EOF() antlr.TerminalNode {
 }
 
 func (s *ScriptContext) ShebangLine() IShebangLineContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IShebangLineContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IShebangLineContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IShebangLineContext)
+	return nil
 }
 
 func (s *ScriptContext) AllNL() []antlr.TerminalNode {
@@ -2667,7 +2608,7 @@ func (s *ScriptContext) AllFileAnnotation() []IFileAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFileAnnotationContext); ok {
-			tst[i] = t.(IFileAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2676,23 +2617,16 @@ func (s *ScriptContext) AllFileAnnotation() []IFileAnnotationContext {
 }
 
 func (s *ScriptContext) FileAnnotation(i int) IFileAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFileAnnotationContext); ok {
+		if child, ok := ctx.(IFileAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFileAnnotationContext)
+	return nil
 }
 
 func (s *ScriptContext) AllStatement() []IStatementContext {
@@ -2708,7 +2642,7 @@ func (s *ScriptContext) AllStatement() []IStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementContext); ok {
-			tst[i] = t.(IStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2717,23 +2651,16 @@ func (s *ScriptContext) AllStatement() []IStatementContext {
 }
 
 func (s *ScriptContext) Statement(i int) IStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
+		if child, ok := ctx.(IStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *ScriptContext) AllSemi() []ISemiContext {
@@ -2749,7 +2676,7 @@ func (s *ScriptContext) AllSemi() []ISemiContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISemiContext); ok {
-			tst[i] = t.(ISemiContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2758,23 +2685,16 @@ func (s *ScriptContext) AllSemi() []ISemiContext {
 }
 
 func (s *ScriptContext) Semi(i int) ISemiContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemiContext); ok {
+		if child, ok := ctx.(ISemiContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemiContext)
+	return nil
 }
 
 func (s *ScriptContext) GetRuleContext() antlr.RuleContext {
@@ -2790,6 +2710,7 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 	_ = this
 
 	localctx = NewScriptContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 2, KotlinParserRULE_script)
 	var _la int
 
@@ -2797,11 +2718,10 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(360)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserShebangLine {
 		{
@@ -2811,7 +2731,7 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 
 	}
 	p.SetState(365)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2823,7 +2743,7 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 		if _alt == 1 {
 			{
 				p.SetState(362)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -2832,7 +2752,7 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 
 		}
 		p.SetState(367)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -2842,11 +2762,10 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 		}
 	}
 	p.SetState(371)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserAT_FILE {
 		{
@@ -2855,11 +2774,11 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 		}
 
 		p.SetState(373)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(374)
@@ -2870,11 +2789,10 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 		p.ImportList()
 	}
 	p.SetState(381)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2377895655344690656) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-72880263169) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&25153535) != 0) {
 		{
@@ -2887,15 +2805,15 @@ func (p *KotlinParser) Script() (localctx IScriptContext) {
 		}
 
 		p.SetState(383)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(384)
-		p.Match(KotlinParserEOF)
+		p.MatchFast(KotlinParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2997,7 +2915,7 @@ func (s *FileAnnotationContext) AllUnescapedAnnotation() []IUnescapedAnnotationC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUnescapedAnnotationContext); ok {
-			tst[i] = t.(IUnescapedAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3006,23 +2924,16 @@ func (s *FileAnnotationContext) AllUnescapedAnnotation() []IUnescapedAnnotationC
 }
 
 func (s *FileAnnotationContext) UnescapedAnnotation(i int) IUnescapedAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnescapedAnnotationContext); ok {
+		if child, ok := ctx.(IUnescapedAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnescapedAnnotationContext)
+	return nil
 }
 
 func (s *FileAnnotationContext) AllNL() []antlr.TerminalNode {
@@ -3046,6 +2957,7 @@ func (p *KotlinParser) FileAnnotation() (localctx IFileAnnotationContext) {
 	_ = this
 
 	localctx = NewFileAnnotationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 4, KotlinParserRULE_fileAnnotation)
 	var _la int
 
@@ -3054,23 +2966,22 @@ func (p *KotlinParser) FileAnnotation() (localctx IFileAnnotationContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(386)
-		p.Match(KotlinParserAT_FILE)
+		p.MatchFast(KotlinParserAT_FILE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(390)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(387)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3078,31 +2989,30 @@ func (p *KotlinParser) FileAnnotation() (localctx IFileAnnotationContext) {
 		}
 
 		p.SetState(392)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(393)
-		p.Match(KotlinParserCOLON)
+		p.MatchFast(KotlinParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(397)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(394)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3110,69 +3020,71 @@ func (p *KotlinParser) FileAnnotation() (localctx IFileAnnotationContext) {
 		}
 
 		p.SetState(399)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(409)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserLSQUARE:
-		{
-			p.SetState(400)
-			p.Match(KotlinParserLSQUARE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(402)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for ok := true; ok; ok = ((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&-140479787135231) != 0) || ((int64((_la-126)) & ^0x3f) == 0 && ((int64(1)<<(_la-126))&8390655) != 0) {
+		switch _lookahead {
+		case KotlinParserLSQUARE:
 			{
-				p.SetState(401)
+				p.SetState(400)
+				p.MatchFast(KotlinParserLSQUARE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(402)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for ok := true; ok; ok = ((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&-140479787135231) != 0) || ((int64((_la-126)) & ^0x3f) == 0 && ((int64(1)<<(_la-126))&8390655) != 0) {
+				{
+					p.SetState(401)
+					p.UnescapedAnnotation()
+				}
+
+				p.SetState(404)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(406)
+				p.MatchFast(KotlinParserRSQUARE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			{
+				p.SetState(408)
 				p.UnescapedAnnotation()
 			}
 
-			p.SetState(404)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(406)
-			p.Match(KotlinParserRSQUARE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		{
-			p.SetState(408)
-			p.UnescapedAnnotation()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
+
 	p.SetState(414)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3184,7 +3096,7 @@ func (p *KotlinParser) FileAnnotation() (localctx IFileAnnotationContext) {
 		if _alt == 1 {
 			{
 				p.SetState(411)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -3193,7 +3105,7 @@ func (p *KotlinParser) FileAnnotation() (localctx IFileAnnotationContext) {
 
 		}
 		p.SetState(416)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3269,35 +3181,21 @@ func (s *PackageHeaderContext) PACKAGE() antlr.TerminalNode {
 }
 
 func (s *PackageHeaderContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *PackageHeaderContext) Semi() ISemiContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemiContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISemiContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemiContext)
+	return nil
 }
 
 func (s *PackageHeaderContext) GetRuleContext() antlr.RuleContext {
@@ -3313,21 +3211,21 @@ func (p *KotlinParser) PackageHeader() (localctx IPackageHeaderContext) {
 	_ = this
 
 	localctx = NewPackageHeaderContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 6, KotlinParserRULE_packageHeader)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(422)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserPACKAGE {
 		{
 			p.SetState(417)
-			p.Match(KotlinParserPACKAGE)
+			p.MatchFast(KotlinParserPACKAGE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3338,7 +3236,7 @@ func (p *KotlinParser) PackageHeader() (localctx IPackageHeaderContext) {
 			p.Identifier()
 		}
 		p.SetState(420)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 13, p.GetParserRuleContext()) == 1 {
 			{
@@ -3425,7 +3323,7 @@ func (s *ImportListContext) AllImportHeader() []IImportHeaderContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IImportHeaderContext); ok {
-			tst[i] = t.(IImportHeaderContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3434,23 +3332,16 @@ func (s *ImportListContext) AllImportHeader() []IImportHeaderContext {
 }
 
 func (s *ImportListContext) ImportHeader(i int) IImportHeaderContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportHeaderContext); ok {
+		if child, ok := ctx.(IImportHeaderContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportHeaderContext)
+	return nil
 }
 
 func (s *ImportListContext) GetRuleContext() antlr.RuleContext {
@@ -3466,12 +3357,13 @@ func (p *KotlinParser) ImportList() (localctx IImportListContext) {
 	_ = this
 
 	localctx = NewImportListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 8, KotlinParserRULE_importList)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(427)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3488,7 +3380,7 @@ func (p *KotlinParser) ImportList() (localctx IImportListContext) {
 
 		}
 		p.SetState(429)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3567,19 +3459,12 @@ func (s *ImportHeaderContext) IMPORT() antlr.TerminalNode {
 }
 
 func (s *ImportHeaderContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *ImportHeaderContext) DOT() antlr.TerminalNode {
@@ -3591,35 +3476,21 @@ func (s *ImportHeaderContext) MULT() antlr.TerminalNode {
 }
 
 func (s *ImportHeaderContext) ImportAlias() IImportAliasContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportAliasContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IImportAliasContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportAliasContext)
+	return nil
 }
 
 func (s *ImportHeaderContext) Semi() ISemiContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemiContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISemiContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemiContext)
+	return nil
 }
 
 func (s *ImportHeaderContext) GetRuleContext() antlr.RuleContext {
@@ -3635,11 +3506,12 @@ func (p *KotlinParser) ImportHeader() (localctx IImportHeaderContext) {
 	_ = this
 
 	localctx = NewImportHeaderContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 10, KotlinParserRULE_importHeader)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(430)
-		p.Match(KotlinParserIMPORT)
+		p.MatchFast(KotlinParserIMPORT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3649,42 +3521,44 @@ func (p *KotlinParser) ImportHeader() (localctx IImportHeaderContext) {
 		p.SetState(431)
 		p.Identifier()
 	}
-	p.SetState(435)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserDOT:
-		{
-			p.SetState(432)
-			p.Match(KotlinParserDOT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+	{
+		p.SetState(435)
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		switch _lookahead {
+		case KotlinParserDOT:
+			{
+				p.SetState(432)
+				p.MatchFast(KotlinParserDOT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(433)
-			p.Match(KotlinParserMULT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(433)
+				p.MatchFast(KotlinParserMULT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
+
+		case KotlinParserAS:
+			{
+				p.SetState(434)
+				p.ImportAlias()
+			}
+
+		case KotlinParserEOF, KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserSEMICOLON, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserCLASS, KotlinParserINTERFACE, KotlinParserFUN, KotlinParserOBJECT, KotlinParserVAL, KotlinParserVAR, KotlinParserTYPE_ALIAS, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserFOR, KotlinParserDO, KotlinParserWHILE, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
+
+		default:
 		}
-
-	case KotlinParserAS:
-		{
-			p.SetState(434)
-			p.ImportAlias()
-		}
-
-	case KotlinParserEOF, KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserSEMICOLON, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserCLASS, KotlinParserINTERFACE, KotlinParserFUN, KotlinParserOBJECT, KotlinParserVAL, KotlinParserVAR, KotlinParserTYPE_ALIAS, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserFOR, KotlinParserDO, KotlinParserWHILE, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
-
-	default:
 	}
 	p.SetState(438)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext()) == 1 {
 		{
@@ -3761,19 +3635,12 @@ func (s *ImportAliasContext) AS() antlr.TerminalNode {
 }
 
 func (s *ImportAliasContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *ImportAliasContext) GetRuleContext() antlr.RuleContext {
@@ -3789,11 +3656,12 @@ func (p *KotlinParser) ImportAlias() (localctx IImportAliasContext) {
 	_ = this
 
 	localctx = NewImportAliasContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 12, KotlinParserRULE_importAlias)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(440)
-		p.Match(KotlinParserAS)
+		p.MatchFast(KotlinParserAS)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3865,35 +3733,21 @@ func NewTopLevelObjectContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *TopLevelObjectContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TopLevelObjectContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *TopLevelObjectContext) Semis() ISemisContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemisContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISemisContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemisContext)
+	return nil
 }
 
 func (s *TopLevelObjectContext) GetRuleContext() antlr.RuleContext {
@@ -3909,6 +3763,7 @@ func (p *KotlinParser) TopLevelObject() (localctx ITopLevelObjectContext) {
 	_ = this
 
 	localctx = NewTopLevelObjectContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 14, KotlinParserRULE_topLevelObject)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -3916,7 +3771,7 @@ func (p *KotlinParser) TopLevelObject() (localctx ITopLevelObjectContext) {
 		p.Declaration()
 	}
 	p.SetState(445)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext()) == 1 {
 		{
@@ -4000,19 +3855,12 @@ func NewClassDeclarationContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *ClassDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassDeclarationContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) CLASS() antlr.TerminalNode {
@@ -4024,19 +3872,12 @@ func (s *ClassDeclarationContext) INTERFACE() antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) AllNL() []antlr.TerminalNode {
@@ -4048,35 +3889,21 @@ func (s *ClassDeclarationContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) TypeParameters() ITypeParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParametersContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) PrimaryConstructor() IPrimaryConstructorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrimaryConstructorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrimaryConstructorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrimaryConstructorContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) COLON() antlr.TerminalNode {
@@ -4084,67 +3911,39 @@ func (s *ClassDeclarationContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) DelegationSpecifiers() IDelegationSpecifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDelegationSpecifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDelegationSpecifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDelegationSpecifiersContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) TypeConstraints() ITypeConstraintsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeConstraintsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeConstraintsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeConstraintsContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) ClassBody() IClassBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassBodyContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) EnumClassBody() IEnumClassBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumClassBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumClassBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumClassBodyContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -4160,6 +3959,7 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 	_ = this
 
 	localctx = NewClassDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 16, KotlinParserRULE_classDeclaration)
 	var _la int
 
@@ -4167,11 +3967,10 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(448)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -4192,16 +3991,15 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		}
 	}
 	p.SetState(454)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(451)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4209,31 +4007,30 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		}
 
 		p.SetState(456)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(457)
 		p.SimpleIdentifier()
 	}
 	p.SetState(465)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext()) == 1 {
 		p.SetState(461)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(458)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4241,11 +4038,11 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			}
 
 			p.SetState(463)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(464)
@@ -4256,20 +4053,19 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		goto errorExit
 	}
 	p.SetState(474)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 24, p.GetParserRuleContext()) == 1 {
 		p.SetState(470)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(467)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4277,11 +4073,11 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			}
 
 			p.SetState(472)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(473)
@@ -4292,20 +4088,19 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		goto errorExit
 	}
 	p.SetState(490)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext()) == 1 {
 		p.SetState(479)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(476)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4313,22 +4108,22 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			}
 
 			p.SetState(481)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(482)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(486)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4340,7 +4135,7 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			if _alt == 1 {
 				{
 					p.SetState(483)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -4349,7 +4144,7 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 
 			}
 			p.SetState(488)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -4367,20 +4162,19 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		goto errorExit
 	}
 	p.SetState(499)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext()) == 1 {
 		p.SetState(495)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(492)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4388,11 +4182,11 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			}
 
 			p.SetState(497)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(498)
@@ -4403,20 +4197,19 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		goto errorExit
 	}
 	p.SetState(515)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 32, p.GetParserRuleContext()) == 1 {
 		p.SetState(504)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(501)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4424,11 +4217,11 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			}
 
 			p.SetState(506)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(507)
@@ -4439,16 +4232,15 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		goto errorExit
 	} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 32, p.GetParserRuleContext()) == 2 {
 		p.SetState(511)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(508)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4456,11 +4248,11 @@ func (p *KotlinParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 			}
 
 			p.SetState(513)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(514)
@@ -4535,19 +4327,12 @@ func NewPrimaryConstructorContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *PrimaryConstructorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PrimaryConstructorContext) ClassParameters() IClassParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassParametersContext)
+	return nil
 }
 
 func (s *PrimaryConstructorContext) CONSTRUCTOR() antlr.TerminalNode {
@@ -4555,19 +4340,12 @@ func (s *PrimaryConstructorContext) CONSTRUCTOR() antlr.TerminalNode {
 }
 
 func (s *PrimaryConstructorContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *PrimaryConstructorContext) AllNL() []antlr.TerminalNode {
@@ -4591,24 +4369,23 @@ func (p *KotlinParser) PrimaryConstructor() (localctx IPrimaryConstructorContext
 	_ = this
 
 	localctx = NewPrimaryConstructorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 18, KotlinParserRULE_primaryConstructor)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(527)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752026599423) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		p.SetState(518)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 			{
@@ -4619,23 +4396,22 @@ func (p *KotlinParser) PrimaryConstructor() (localctx IPrimaryConstructorContext
 		}
 		{
 			p.SetState(520)
-			p.Match(KotlinParserCONSTRUCTOR)
+			p.MatchFast(KotlinParserCONSTRUCTOR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(524)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(521)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4643,11 +4419,11 @@ func (p *KotlinParser) PrimaryConstructor() (localctx IPrimaryConstructorContext
 			}
 
 			p.SetState(526)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
@@ -4751,7 +4527,7 @@ func (s *ClassParametersContext) AllClassParameter() []IClassParameterContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassParameterContext); ok {
-			tst[i] = t.(IClassParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4760,23 +4536,16 @@ func (s *ClassParametersContext) AllClassParameter() []IClassParameterContext {
 }
 
 func (s *ClassParametersContext) ClassParameter(i int) IClassParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassParameterContext); ok {
+		if child, ok := ctx.(IClassParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassParameterContext)
+	return nil
 }
 
 func (s *ClassParametersContext) AllCOMMA() []antlr.TerminalNode {
@@ -4800,6 +4569,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 	_ = this
 
 	localctx = NewClassParametersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 20, KotlinParserRULE_classParameters)
 	var _la int
 
@@ -4808,14 +4578,14 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(531)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(535)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4827,7 +4597,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 		if _alt == 1 {
 			{
 				p.SetState(532)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4836,7 +4606,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 
 		}
 		p.SetState(537)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4846,7 +4616,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 		}
 	}
 	p.SetState(558)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 40, p.GetParserRuleContext()) == 1 {
 		{
@@ -4854,7 +4624,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 			p.ClassParameter()
 		}
 		p.SetState(555)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4865,16 +4635,15 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(542)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == KotlinParserNL {
 					{
 						p.SetState(539)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -4882,22 +4651,22 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 					}
 
 					p.SetState(544)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(545)
-					p.Match(KotlinParserCOMMA)
+					p.MatchFast(KotlinParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(549)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -4909,7 +4678,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 					if _alt == 1 {
 						{
 							p.SetState(546)
-							p.Match(KotlinParserNL)
+							p.MatchFast(KotlinParserNL)
 							if p.HasError() {
 								// Recognition error - abort rule
 								goto errorExit
@@ -4918,7 +4687,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 
 					}
 					p.SetState(551)
-					p.GetErrorHandler().Sync(p)
+					p.SyncParser(p)
 					if p.HasError() {
 						goto errorExit
 					}
@@ -4934,7 +4703,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 
 			}
 			p.SetState(557)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -4948,16 +4717,15 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 		goto errorExit
 	}
 	p.SetState(563)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(560)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4965,23 +4733,22 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 		}
 
 		p.SetState(565)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(567)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOMMA {
 		{
 			p.SetState(566)
-			p.Match(KotlinParserCOMMA)
+			p.MatchFast(KotlinParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4991,7 +4758,7 @@ func (p *KotlinParser) ClassParameters() (localctx IClassParametersContext) {
 	}
 	{
 		p.SetState(569)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5067,19 +4834,12 @@ func NewClassParameterContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ClassParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassParameterContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *ClassParameterContext) COLON() antlr.TerminalNode {
@@ -5087,35 +4847,21 @@ func (s *ClassParameterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ClassParameterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ClassParameterContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *ClassParameterContext) AllNL() []antlr.TerminalNode {
@@ -5131,19 +4877,12 @@ func (s *ClassParameterContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *ClassParameterContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ClassParameterContext) VAL() antlr.TerminalNode {
@@ -5167,6 +4906,7 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 	_ = this
 
 	localctx = NewClassParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 22, KotlinParserRULE_classParameter)
 	var _la int
 
@@ -5174,7 +4914,7 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(572)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 43, p.GetParserRuleContext()) == 1 {
 		{
@@ -5186,11 +4926,10 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 		goto errorExit
 	}
 	p.SetState(575)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserVAL || _la == KotlinParserVAR {
 		{
@@ -5207,16 +4946,15 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 
 	}
 	p.SetState(580)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(577)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5224,11 +4962,11 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 		}
 
 		p.SetState(582)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(583)
@@ -5236,23 +4974,22 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 	}
 	{
 		p.SetState(584)
-		p.Match(KotlinParserCOLON)
+		p.MatchFast(KotlinParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(588)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(585)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5260,31 +4997,30 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 		}
 
 		p.SetState(590)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(591)
 		p.Type_()
 	}
 	p.SetState(606)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 49, p.GetParserRuleContext()) == 1 {
 		p.SetState(595)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(592)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -5292,22 +5028,22 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 			}
 
 			p.SetState(597)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(598)
-			p.Match(KotlinParserASSIGNMENT)
+			p.MatchFast(KotlinParserASSIGNMENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(602)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5319,7 +5055,7 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 			if _alt == 1 {
 				{
 					p.SetState(599)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5328,7 +5064,7 @@ func (p *KotlinParser) ClassParameter() (localctx IClassParameterContext) {
 
 			}
 			p.SetState(604)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -5423,7 +5159,7 @@ func (s *DelegationSpecifiersContext) AllAnnotatedDelegationSpecifier() []IAnnot
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotatedDelegationSpecifierContext); ok {
-			tst[i] = t.(IAnnotatedDelegationSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5432,23 +5168,16 @@ func (s *DelegationSpecifiersContext) AllAnnotatedDelegationSpecifier() []IAnnot
 }
 
 func (s *DelegationSpecifiersContext) AnnotatedDelegationSpecifier(i int) IAnnotatedDelegationSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotatedDelegationSpecifierContext); ok {
+		if child, ok := ctx.(IAnnotatedDelegationSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotatedDelegationSpecifierContext)
+	return nil
 }
 
 func (s *DelegationSpecifiersContext) AllCOMMA() []antlr.TerminalNode {
@@ -5480,6 +5209,7 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 	_ = this
 
 	localctx = NewDelegationSpecifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 24, KotlinParserRULE_delegationSpecifiers)
 	var _la int
 
@@ -5491,7 +5221,7 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 		p.AnnotatedDelegationSpecifier()
 	}
 	p.SetState(625)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5502,16 +5232,15 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(612)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(609)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5519,22 +5248,22 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 				}
 
 				p.SetState(614)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(615)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(619)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -5546,7 +5275,7 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 				if _alt == 1 {
 					{
 						p.SetState(616)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -5555,7 +5284,7 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 
 				}
 				p.SetState(621)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -5571,7 +5300,7 @@ func (p *KotlinParser) DelegationSpecifiers() (localctx IDelegationSpecifiersCon
 
 		}
 		p.SetState(627)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5645,19 +5374,12 @@ func NewAnnotatedDelegationSpecifierContext(parser antlr.Parser, parent antlr.Pa
 func (s *AnnotatedDelegationSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AnnotatedDelegationSpecifierContext) DelegationSpecifier() IDelegationSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDelegationSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDelegationSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDelegationSpecifierContext)
+	return nil
 }
 
 func (s *AnnotatedDelegationSpecifierContext) AllAnnotation() []IAnnotationContext {
@@ -5673,7 +5395,7 @@ func (s *AnnotatedDelegationSpecifierContext) AllAnnotation() []IAnnotationConte
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5682,23 +5404,16 @@ func (s *AnnotatedDelegationSpecifierContext) AllAnnotation() []IAnnotationConte
 }
 
 func (s *AnnotatedDelegationSpecifierContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *AnnotatedDelegationSpecifierContext) AllNL() []antlr.TerminalNode {
@@ -5722,6 +5437,7 @@ func (p *KotlinParser) AnnotatedDelegationSpecifier() (localctx IAnnotatedDelega
 	_ = this
 
 	localctx = NewAnnotatedDelegationSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 26, KotlinParserRULE_annotatedDelegationSpecifier)
 	var _la int
 
@@ -5729,7 +5445,7 @@ func (p *KotlinParser) AnnotatedDelegationSpecifier() (localctx IAnnotatedDelega
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(631)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5746,7 +5462,7 @@ func (p *KotlinParser) AnnotatedDelegationSpecifier() (localctx IAnnotatedDelega
 
 		}
 		p.SetState(633)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5756,16 +5472,15 @@ func (p *KotlinParser) AnnotatedDelegationSpecifier() (localctx IAnnotatedDelega
 		}
 	}
 	p.SetState(637)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(634)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5773,11 +5488,11 @@ func (p *KotlinParser) AnnotatedDelegationSpecifier() (localctx IAnnotatedDelega
 		}
 
 		p.SetState(639)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(640)
@@ -5847,67 +5562,39 @@ func NewDelegationSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *DelegationSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DelegationSpecifierContext) ConstructorInvocation() IConstructorInvocationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstructorInvocationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstructorInvocationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstructorInvocationContext)
+	return nil
 }
 
 func (s *DelegationSpecifierContext) ExplicitDelegation() IExplicitDelegationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExplicitDelegationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExplicitDelegationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExplicitDelegationContext)
+	return nil
 }
 
 func (s *DelegationSpecifierContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *DelegationSpecifierContext) FunctionType() IFunctionTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionTypeContext)
+	return nil
 }
 
 func (s *DelegationSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -5923,9 +5610,10 @@ func (p *KotlinParser) DelegationSpecifier() (localctx IDelegationSpecifierConte
 	_ = this
 
 	localctx = NewDelegationSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 28, KotlinParserRULE_delegationSpecifier)
 	p.SetState(646)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6024,35 +5712,21 @@ func NewConstructorInvocationContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *ConstructorInvocationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConstructorInvocationContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *ConstructorInvocationContext) ValueArguments() IValueArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IValueArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IValueArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IValueArgumentsContext)
+	return nil
 }
 
 func (s *ConstructorInvocationContext) GetRuleContext() antlr.RuleContext {
@@ -6068,6 +5742,7 @@ func (p *KotlinParser) ConstructorInvocation() (localctx IConstructorInvocationC
 	_ = this
 
 	localctx = NewConstructorInvocationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 30, KotlinParserRULE_constructorInvocation)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -6148,51 +5823,30 @@ func (s *ExplicitDelegationContext) BY() antlr.TerminalNode {
 }
 
 func (s *ExplicitDelegationContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExplicitDelegationContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *ExplicitDelegationContext) FunctionType() IFunctionTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionTypeContext)
+	return nil
 }
 
 func (s *ExplicitDelegationContext) AllNL() []antlr.TerminalNode {
@@ -6216,6 +5870,7 @@ func (p *KotlinParser) ExplicitDelegation() (localctx IExplicitDelegationContext
 	_ = this
 
 	localctx = NewExplicitDelegationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 32, KotlinParserRULE_explicitDelegation)
 	var _la int
 
@@ -6223,7 +5878,7 @@ func (p *KotlinParser) ExplicitDelegation() (localctx IExplicitDelegationContext
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(653)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6245,16 +5900,15 @@ func (p *KotlinParser) ExplicitDelegation() (localctx IExplicitDelegationContext
 		goto errorExit
 	}
 	p.SetState(658)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(655)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6262,22 +5916,22 @@ func (p *KotlinParser) ExplicitDelegation() (localctx IExplicitDelegationContext
 		}
 
 		p.SetState(660)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(661)
-		p.Match(KotlinParserBY)
+		p.MatchFast(KotlinParserBY)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(665)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6289,7 +5943,7 @@ func (p *KotlinParser) ExplicitDelegation() (localctx IExplicitDelegationContext
 		if _alt == 1 {
 			{
 				p.SetState(662)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -6298,7 +5952,7 @@ func (p *KotlinParser) ExplicitDelegation() (localctx IExplicitDelegationContext
 
 		}
 		p.SetState(667)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -6380,19 +6034,12 @@ func (s *ClassBodyContext) LCURL() antlr.TerminalNode {
 }
 
 func (s *ClassBodyContext) ClassMemberDeclarations() IClassMemberDeclarationsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassMemberDeclarationsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassMemberDeclarationsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassMemberDeclarationsContext)
+	return nil
 }
 
 func (s *ClassBodyContext) RCURL() antlr.TerminalNode {
@@ -6420,6 +6067,7 @@ func (p *KotlinParser) ClassBody() (localctx IClassBodyContext) {
 	_ = this
 
 	localctx = NewClassBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 34, KotlinParserRULE_classBody)
 	var _la int
 
@@ -6428,14 +6076,14 @@ func (p *KotlinParser) ClassBody() (localctx IClassBodyContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(670)
-		p.Match(KotlinParserLCURL)
+		p.MatchFast(KotlinParserLCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(674)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6447,7 +6095,7 @@ func (p *KotlinParser) ClassBody() (localctx IClassBodyContext) {
 		if _alt == 1 {
 			{
 				p.SetState(671)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -6456,7 +6104,7 @@ func (p *KotlinParser) ClassBody() (localctx IClassBodyContext) {
 
 		}
 		p.SetState(676)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -6470,16 +6118,15 @@ func (p *KotlinParser) ClassBody() (localctx IClassBodyContext) {
 		p.ClassMemberDeclarations()
 	}
 	p.SetState(681)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(678)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6487,15 +6134,15 @@ func (p *KotlinParser) ClassBody() (localctx IClassBodyContext) {
 		}
 
 		p.SetState(683)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(684)
-		p.Match(KotlinParserRCURL)
+		p.MatchFast(KotlinParserRCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6577,7 +6224,7 @@ func (s *ClassMemberDeclarationsContext) AllClassMemberDeclaration() []IClassMem
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassMemberDeclarationContext); ok {
-			tst[i] = t.(IClassMemberDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -6586,23 +6233,16 @@ func (s *ClassMemberDeclarationsContext) AllClassMemberDeclaration() []IClassMem
 }
 
 func (s *ClassMemberDeclarationsContext) ClassMemberDeclaration(i int) IClassMemberDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassMemberDeclarationContext); ok {
+		if child, ok := ctx.(IClassMemberDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassMemberDeclarationContext)
+	return nil
 }
 
 func (s *ClassMemberDeclarationsContext) AllSemis() []ISemisContext {
@@ -6618,7 +6258,7 @@ func (s *ClassMemberDeclarationsContext) AllSemis() []ISemisContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISemisContext); ok {
-			tst[i] = t.(ISemisContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -6627,23 +6267,16 @@ func (s *ClassMemberDeclarationsContext) AllSemis() []ISemisContext {
 }
 
 func (s *ClassMemberDeclarationsContext) Semis(i int) ISemisContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemisContext); ok {
+		if child, ok := ctx.(ISemisContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemisContext)
+	return nil
 }
 
 func (s *ClassMemberDeclarationsContext) GetRuleContext() antlr.RuleContext {
@@ -6659,16 +6292,16 @@ func (p *KotlinParser) ClassMemberDeclarations() (localctx IClassMemberDeclarati
 	_ = this
 
 	localctx = NewClassMemberDeclarationsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 36, KotlinParserRULE_classMemberDeclarations)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(692)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460748547424255) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -6676,7 +6309,7 @@ func (p *KotlinParser) ClassMemberDeclarations() (localctx IClassMemberDeclarati
 			p.ClassMemberDeclaration()
 		}
 		p.SetState(688)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 61, p.GetParserRuleContext()) == 1 {
 			{
@@ -6689,11 +6322,11 @@ func (p *KotlinParser) ClassMemberDeclarations() (localctx IClassMemberDeclarati
 		}
 
 		p.SetState(694)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -6759,67 +6392,39 @@ func NewClassMemberDeclarationContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *ClassMemberDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassMemberDeclarationContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *ClassMemberDeclarationContext) CompanionObject() ICompanionObjectContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompanionObjectContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompanionObjectContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompanionObjectContext)
+	return nil
 }
 
 func (s *ClassMemberDeclarationContext) AnonymousInitializer() IAnonymousInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnonymousInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnonymousInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnonymousInitializerContext)
+	return nil
 }
 
 func (s *ClassMemberDeclarationContext) SecondaryConstructor() ISecondaryConstructorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISecondaryConstructorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISecondaryConstructorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISecondaryConstructorContext)
+	return nil
 }
 
 func (s *ClassMemberDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -6835,9 +6440,10 @@ func (p *KotlinParser) ClassMemberDeclaration() (localctx IClassMemberDeclaratio
 	_ = this
 
 	localctx = NewClassMemberDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 38, KotlinParserRULE_classMemberDeclaration)
 	p.SetState(699)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6942,19 +6548,12 @@ func (s *AnonymousInitializerContext) INIT() antlr.TerminalNode {
 }
 
 func (s *AnonymousInitializerContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *AnonymousInitializerContext) AllNL() []antlr.TerminalNode {
@@ -6978,29 +6577,29 @@ func (p *KotlinParser) AnonymousInitializer() (localctx IAnonymousInitializerCon
 	_ = this
 
 	localctx = NewAnonymousInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 40, KotlinParserRULE_anonymousInitializer)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(701)
-		p.Match(KotlinParserINIT)
+		p.MatchFast(KotlinParserINIT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(705)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(702)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7008,11 +6607,11 @@ func (p *KotlinParser) AnonymousInitializer() (localctx IAnonymousInitializerCon
 		}
 
 		p.SetState(707)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(708)
@@ -7090,35 +6689,21 @@ func (s *SecondaryConstructorContext) CONSTRUCTOR() antlr.TerminalNode {
 }
 
 func (s *SecondaryConstructorContext) FunctionValueParameters() IFunctionValueParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionValueParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionValueParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionValueParametersContext)
+	return nil
 }
 
 func (s *SecondaryConstructorContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *SecondaryConstructorContext) AllNL() []antlr.TerminalNode {
@@ -7134,35 +6719,21 @@ func (s *SecondaryConstructorContext) COLON() antlr.TerminalNode {
 }
 
 func (s *SecondaryConstructorContext) ConstructorDelegationCall() IConstructorDelegationCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstructorDelegationCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstructorDelegationCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstructorDelegationCallContext)
+	return nil
 }
 
 func (s *SecondaryConstructorContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *SecondaryConstructorContext) GetRuleContext() antlr.RuleContext {
@@ -7178,6 +6749,7 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 	_ = this
 
 	localctx = NewSecondaryConstructorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 42, KotlinParserRULE_secondaryConstructor)
 	var _la int
 
@@ -7185,11 +6757,10 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(711)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -7200,23 +6771,22 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 	}
 	{
 		p.SetState(713)
-		p.Match(KotlinParserCONSTRUCTOR)
+		p.MatchFast(KotlinParserCONSTRUCTOR)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(717)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(714)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7224,31 +6794,30 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 		}
 
 		p.SetState(719)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(720)
 		p.FunctionValueParameters()
 	}
 	p.SetState(735)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 69, p.GetParserRuleContext()) == 1 {
 		p.SetState(724)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(721)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -7256,31 +6825,30 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 			}
 
 			p.SetState(726)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(727)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(731)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(728)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -7288,11 +6856,11 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 			}
 
 			p.SetState(733)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(734)
@@ -7303,7 +6871,7 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 		goto errorExit
 	}
 	p.SetState(740)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7315,7 +6883,7 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 		if _alt == 1 {
 			{
 				p.SetState(737)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -7324,7 +6892,7 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 
 		}
 		p.SetState(742)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7334,11 +6902,10 @@ func (p *KotlinParser) SecondaryConstructor() (localctx ISecondaryConstructorCon
 		}
 	}
 	p.SetState(744)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserLCURL {
 		{
@@ -7416,19 +6983,12 @@ func (s *ConstructorDelegationCallContext) THIS() antlr.TerminalNode {
 }
 
 func (s *ConstructorDelegationCallContext) ValueArguments() IValueArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IValueArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IValueArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IValueArgumentsContext)
+	return nil
 }
 
 func (s *ConstructorDelegationCallContext) AllNL() []antlr.TerminalNode {
@@ -7456,97 +7016,98 @@ func (p *KotlinParser) ConstructorDelegationCall() (localctx IConstructorDelegat
 	_ = this
 
 	localctx = NewConstructorDelegationCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 44, KotlinParserRULE_constructorDelegationCall)
 	var _la int
 
 	p.SetState(762)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserTHIS:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(746)
-			p.Match(KotlinParserTHIS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(750)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+		switch _lookahead {
+		case KotlinParserTHIS:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(747)
-				p.Match(KotlinParserNL)
+				p.SetState(746)
+				p.MatchFast(KotlinParserTHIS)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-
-			p.SetState(752)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(750)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(753)
-			p.ValueArguments()
-		}
 
-	case KotlinParserSUPER:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(754)
-			p.Match(KotlinParserSUPER)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			for _la == KotlinParserNL {
+				{
+					p.SetState(747)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(752)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
 			}
-		}
-		p.SetState(758)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for _la == KotlinParserNL {
 			{
-				p.SetState(755)
-				p.Match(KotlinParserNL)
+				p.SetState(753)
+				p.ValueArguments()
+			}
+
+		case KotlinParserSUPER:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(754)
+				p.MatchFast(KotlinParserSUPER)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-
-			p.SetState(760)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(758)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(761)
-			p.ValueArguments()
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			for _la == KotlinParserNL {
+				{
+					p.SetState(755)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(760)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(761)
+				p.ValueArguments()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -7631,19 +7192,12 @@ func (s *EnumClassBodyContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *EnumClassBodyContext) EnumEntries() IEnumEntriesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumEntriesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumEntriesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumEntriesContext)
+	return nil
 }
 
 func (s *EnumClassBodyContext) SEMICOLON() antlr.TerminalNode {
@@ -7651,19 +7205,12 @@ func (s *EnumClassBodyContext) SEMICOLON() antlr.TerminalNode {
 }
 
 func (s *EnumClassBodyContext) ClassMemberDeclarations() IClassMemberDeclarationsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassMemberDeclarationsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassMemberDeclarationsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassMemberDeclarationsContext)
+	return nil
 }
 
 func (s *EnumClassBodyContext) GetRuleContext() antlr.RuleContext {
@@ -7679,6 +7226,7 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 	_ = this
 
 	localctx = NewEnumClassBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 46, KotlinParserRULE_enumClassBody)
 	var _la int
 
@@ -7687,14 +7235,14 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(764)
-		p.Match(KotlinParserLCURL)
+		p.MatchFast(KotlinParserLCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(768)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7706,7 +7254,7 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 		if _alt == 1 {
 			{
 				p.SetState(765)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -7715,7 +7263,7 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 
 		}
 		p.SetState(770)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7725,11 +7273,10 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 		}
 	}
 	p.SetState(772)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-306241437730603007) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&8798240505855) != 0) {
 		{
@@ -7739,20 +7286,19 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 
 	}
 	p.SetState(788)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 79, p.GetParserRuleContext()) == 1 {
 		p.SetState(777)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(774)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -7760,22 +7306,22 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 			}
 
 			p.SetState(779)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(780)
-			p.Match(KotlinParserSEMICOLON)
+			p.MatchFast(KotlinParserSEMICOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(784)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7787,7 +7333,7 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 			if _alt == 1 {
 				{
 					p.SetState(781)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -7796,7 +7342,7 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 
 			}
 			p.SetState(786)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -7814,16 +7360,15 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 		goto errorExit
 	}
 	p.SetState(793)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(790)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7831,15 +7376,15 @@ func (p *KotlinParser) EnumClassBody() (localctx IEnumClassBodyContext) {
 		}
 
 		p.SetState(795)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(796)
-		p.Match(KotlinParserRCURL)
+		p.MatchFast(KotlinParserRCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7923,7 +7468,7 @@ func (s *EnumEntriesContext) AllEnumEntry() []IEnumEntryContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnumEntryContext); ok {
-			tst[i] = t.(IEnumEntryContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7932,23 +7477,16 @@ func (s *EnumEntriesContext) AllEnumEntry() []IEnumEntryContext {
 }
 
 func (s *EnumEntriesContext) EnumEntry(i int) IEnumEntryContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumEntryContext); ok {
+		if child, ok := ctx.(IEnumEntryContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumEntryContext)
+	return nil
 }
 
 func (s *EnumEntriesContext) AllCOMMA() []antlr.TerminalNode {
@@ -7980,6 +7518,7 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 	_ = this
 
 	localctx = NewEnumEntriesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 48, KotlinParserRULE_enumEntries)
 	var _la int
 
@@ -7991,7 +7530,7 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 		p.EnumEntry()
 	}
 	p.SetState(815)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8002,16 +7541,15 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(802)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(799)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -8019,31 +7557,30 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 				}
 
 				p.SetState(804)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(805)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(809)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(806)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -8051,11 +7588,11 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 				}
 
 				p.SetState(811)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(812)
@@ -8064,7 +7601,7 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 
 		}
 		p.SetState(817)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8074,7 +7611,7 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 		}
 	}
 	p.SetState(821)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8086,7 +7623,7 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 		if _alt == 1 {
 			{
 				p.SetState(818)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8095,7 +7632,7 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 
 		}
 		p.SetState(823)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8105,16 +7642,15 @@ func (p *KotlinParser) EnumEntries() (localctx IEnumEntriesContext) {
 		}
 	}
 	p.SetState(825)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOMMA {
 		{
 			p.SetState(824)
-			p.Match(KotlinParserCOMMA)
+			p.MatchFast(KotlinParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8188,67 +7724,39 @@ func NewEnumEntryContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *EnumEntryContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumEntryContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *EnumEntryContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *EnumEntryContext) ValueArguments() IValueArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IValueArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IValueArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IValueArgumentsContext)
+	return nil
 }
 
 func (s *EnumEntryContext) ClassBody() IClassBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassBodyContext)
+	return nil
 }
 
 func (s *EnumEntryContext) AllNL() []antlr.TerminalNode {
@@ -8272,12 +7780,13 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 	_ = this
 
 	localctx = NewEnumEntryContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 50, KotlinParserRULE_enumEntry)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(834)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 87, p.GetParserRuleContext()) == 1 {
 		{
@@ -8285,16 +7794,15 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 			p.Modifiers()
 		}
 		p.SetState(831)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(828)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8302,11 +7810,11 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 			}
 
 			p.SetState(833)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	} else if p.HasError() { // JIM
@@ -8317,20 +7825,19 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 		p.SimpleIdentifier()
 	}
 	p.SetState(844)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 89, p.GetParserRuleContext()) == 1 {
 		p.SetState(840)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(837)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8338,11 +7845,11 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 			}
 
 			p.SetState(842)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(843)
@@ -8353,20 +7860,19 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 		goto errorExit
 	}
 	p.SetState(853)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 91, p.GetParserRuleContext()) == 1 {
 		p.SetState(849)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(846)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8374,11 +7880,11 @@ func (p *KotlinParser) EnumEntry() (localctx IEnumEntryContext) {
 			}
 
 			p.SetState(851)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(852)
@@ -8465,83 +7971,48 @@ func (s *FunctionDeclarationContext) FUN() antlr.TerminalNode {
 }
 
 func (s *FunctionDeclarationContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) FunctionValueParameters() IFunctionValueParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionValueParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionValueParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionValueParametersContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) TypeParameters() ITypeParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParametersContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) ReceiverType() IReceiverTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReceiverTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReceiverTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReceiverTypeContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) DOT() antlr.TerminalNode {
@@ -8561,51 +8032,30 @@ func (s *FunctionDeclarationContext) COLON() antlr.TerminalNode {
 }
 
 func (s *FunctionDeclarationContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) TypeConstraints() ITypeConstraintsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeConstraintsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeConstraintsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeConstraintsContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) FunctionBody() IFunctionBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionBodyContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -8621,12 +8071,13 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 	_ = this
 
 	localctx = NewFunctionDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 52, KotlinParserRULE_functionDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(856)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 92, p.GetParserRuleContext()) == 1 {
 		{
@@ -8639,27 +8090,26 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 	}
 	{
 		p.SetState(858)
-		p.Match(KotlinParserFUN)
+		p.MatchFast(KotlinParserFUN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(866)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 94, p.GetParserRuleContext()) == 1 {
 		p.SetState(862)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(859)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8667,11 +8117,11 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(864)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(865)
@@ -8682,20 +8132,19 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 		goto errorExit
 	}
 	p.SetState(883)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 97, p.GetParserRuleContext()) == 1 {
 		p.SetState(871)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(868)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8703,27 +8152,26 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(873)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(874)
 			p.ReceiverType()
 		}
 		p.SetState(878)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(875)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8731,15 +8179,15 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(880)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(881)
-			p.Match(KotlinParserDOT)
+			p.MatchFast(KotlinParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8750,16 +8198,15 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 		goto errorExit
 	}
 	p.SetState(888)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(885)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8767,27 +8214,26 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 		}
 
 		p.SetState(890)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(891)
 		p.SimpleIdentifier()
 	}
 	p.SetState(895)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(892)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8795,31 +8241,30 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 		}
 
 		p.SetState(897)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(898)
 		p.FunctionValueParameters()
 	}
 	p.SetState(913)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 102, p.GetParserRuleContext()) == 1 {
 		p.SetState(902)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(899)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8827,31 +8272,30 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(904)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(905)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(909)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(906)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8859,11 +8303,11 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(911)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(912)
@@ -8874,20 +8318,19 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 		goto errorExit
 	}
 	p.SetState(922)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 104, p.GetParserRuleContext()) == 1 {
 		p.SetState(918)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(915)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8895,11 +8338,11 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(920)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(921)
@@ -8910,20 +8353,19 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 		goto errorExit
 	}
 	p.SetState(931)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 106, p.GetParserRuleContext()) == 1 {
 		p.SetState(927)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(924)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -8931,11 +8373,11 @@ func (p *KotlinParser) FunctionDeclaration() (localctx IFunctionDeclarationConte
 			}
 
 			p.SetState(929)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(930)
@@ -9041,7 +8483,7 @@ func (s *FunctionValueParametersContext) AllFunctionValueParameter() []IFunction
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFunctionValueParameterContext); ok {
-			tst[i] = t.(IFunctionValueParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9050,23 +8492,16 @@ func (s *FunctionValueParametersContext) AllFunctionValueParameter() []IFunction
 }
 
 func (s *FunctionValueParametersContext) FunctionValueParameter(i int) IFunctionValueParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionValueParameterContext); ok {
+		if child, ok := ctx.(IFunctionValueParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionValueParameterContext)
+	return nil
 }
 
 func (s *FunctionValueParametersContext) AllCOMMA() []antlr.TerminalNode {
@@ -9090,6 +8525,7 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 	_ = this
 
 	localctx = NewFunctionValueParametersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 54, KotlinParserRULE_functionValueParameters)
 	var _la int
 
@@ -9098,14 +8534,14 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(933)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(937)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -9117,7 +8553,7 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 		if _alt == 1 {
 			{
 				p.SetState(934)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -9126,7 +8562,7 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 
 		}
 		p.SetState(939)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9136,11 +8572,10 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 		}
 	}
 	p.SetState(960)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-306241437730603007) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&8798240505855) != 0) {
 		{
@@ -9148,7 +8583,7 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 			p.FunctionValueParameter()
 		}
 		p.SetState(957)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9159,16 +8594,15 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(944)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == KotlinParserNL {
 					{
 						p.SetState(941)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -9176,31 +8610,30 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 					}
 
 					p.SetState(946)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(947)
-					p.Match(KotlinParserCOMMA)
+					p.MatchFast(KotlinParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(951)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == KotlinParserNL {
 					{
 						p.SetState(948)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -9208,11 +8641,11 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 					}
 
 					p.SetState(953)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(954)
@@ -9221,7 +8654,7 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 
 			}
 			p.SetState(959)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -9233,16 +8666,15 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 
 	}
 	p.SetState(965)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(962)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9250,23 +8682,22 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 		}
 
 		p.SetState(967)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(969)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOMMA {
 		{
 			p.SetState(968)
-			p.Match(KotlinParserCOMMA)
+			p.MatchFast(KotlinParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9276,7 +8707,7 @@ func (p *KotlinParser) FunctionValueParameters() (localctx IFunctionValueParamet
 	}
 	{
 		p.SetState(971)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9348,35 +8779,21 @@ func NewFunctionValueParameterContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *FunctionValueParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionValueParameterContext) Parameter() IParameterContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParameterContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterContext)
+	return nil
 }
 
 func (s *FunctionValueParameterContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *FunctionValueParameterContext) ASSIGNMENT() antlr.TerminalNode {
@@ -9384,19 +8801,12 @@ func (s *FunctionValueParameterContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *FunctionValueParameterContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *FunctionValueParameterContext) AllNL() []antlr.TerminalNode {
@@ -9420,6 +8830,7 @@ func (p *KotlinParser) FunctionValueParameter() (localctx IFunctionValueParamete
 	_ = this
 
 	localctx = NewFunctionValueParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 56, KotlinParserRULE_functionValueParameter)
 	var _la int
 
@@ -9427,7 +8838,7 @@ func (p *KotlinParser) FunctionValueParameter() (localctx IFunctionValueParamete
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(974)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 114, p.GetParserRuleContext()) == 1 {
 		{
@@ -9443,20 +8854,19 @@ func (p *KotlinParser) FunctionValueParameter() (localctx IFunctionValueParamete
 		p.Parameter()
 	}
 	p.SetState(991)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 117, p.GetParserRuleContext()) == 1 {
 		p.SetState(980)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(977)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -9464,22 +8874,22 @@ func (p *KotlinParser) FunctionValueParameter() (localctx IFunctionValueParamete
 			}
 
 			p.SetState(982)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(983)
-			p.Match(KotlinParserASSIGNMENT)
+			p.MatchFast(KotlinParserASSIGNMENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(987)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9491,7 +8901,7 @@ func (p *KotlinParser) FunctionValueParameter() (localctx IFunctionValueParamete
 			if _alt == 1 {
 				{
 					p.SetState(984)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -9500,7 +8910,7 @@ func (p *KotlinParser) FunctionValueParameter() (localctx IFunctionValueParamete
 
 			}
 			p.SetState(989)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -9582,19 +8992,12 @@ func NewParameterContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParameterContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *ParameterContext) COLON() antlr.TerminalNode {
@@ -9602,19 +9005,12 @@ func (s *ParameterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ParameterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ParameterContext) AllNL() []antlr.TerminalNode {
@@ -9638,6 +9034,7 @@ func (p *KotlinParser) Parameter() (localctx IParameterContext) {
 	_ = this
 
 	localctx = NewParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 58, KotlinParserRULE_parameter)
 	var _la int
 
@@ -9647,16 +9044,15 @@ func (p *KotlinParser) Parameter() (localctx IParameterContext) {
 		p.SimpleIdentifier()
 	}
 	p.SetState(997)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(994)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9664,31 +9060,30 @@ func (p *KotlinParser) Parameter() (localctx IParameterContext) {
 		}
 
 		p.SetState(999)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1000)
-		p.Match(KotlinParserCOLON)
+		p.MatchFast(KotlinParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1004)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1001)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9696,11 +9091,11 @@ func (p *KotlinParser) Parameter() (localctx IParameterContext) {
 		}
 
 		p.SetState(1006)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1007)
@@ -9771,19 +9166,12 @@ func NewSetterParameterContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *SetterParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SetterParameterContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *SetterParameterContext) AllNL() []antlr.TerminalNode {
@@ -9799,19 +9187,12 @@ func (s *SetterParameterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *SetterParameterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *SetterParameterContext) GetRuleContext() antlr.RuleContext {
@@ -9827,6 +9208,7 @@ func (p *KotlinParser) SetterParameter() (localctx ISetterParameterContext) {
 	_ = this
 
 	localctx = NewSetterParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 60, KotlinParserRULE_setterParameter)
 	var _la int
 
@@ -9836,16 +9218,15 @@ func (p *KotlinParser) SetterParameter() (localctx ISetterParameterContext) {
 		p.SimpleIdentifier()
 	}
 	p.SetState(1013)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1010)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9853,39 +9234,37 @@ func (p *KotlinParser) SetterParameter() (localctx ISetterParameterContext) {
 		}
 
 		p.SetState(1015)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1024)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOLON {
 		{
 			p.SetState(1016)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1020)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1017)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -9893,11 +9272,11 @@ func (p *KotlinParser) SetterParameter() (localctx ISetterParameterContext) {
 			}
 
 			p.SetState(1022)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1023)
@@ -9970,19 +9349,12 @@ func NewFunctionBodyContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *FunctionBodyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionBodyContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *FunctionBodyContext) ASSIGNMENT() antlr.TerminalNode {
@@ -9990,19 +9362,12 @@ func (s *FunctionBodyContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *FunctionBodyContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *FunctionBodyContext) AllNL() []antlr.TerminalNode {
@@ -10026,56 +9391,37 @@ func (p *KotlinParser) FunctionBody() (localctx IFunctionBodyContext) {
 	_ = this
 
 	localctx = NewFunctionBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 62, KotlinParserRULE_functionBody)
 	var _alt int
 
 	p.SetState(1035)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserLCURL:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1026)
-			p.Block()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserASSIGNMENT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1027)
-			p.Match(KotlinParserASSIGNMENT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case KotlinParserLCURL:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1026)
+				p.Block()
 			}
-		}
-		p.SetState(1031)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(1028)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
+
+		case KotlinParserASSIGNMENT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1027)
+				p.MatchFast(KotlinParserASSIGNMENT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
 				}
-
 			}
-			p.SetState(1033)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1031)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -10083,15 +9429,37 @@ func (p *KotlinParser) FunctionBody() (localctx IFunctionBodyContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(1034)
-			p.Expression()
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(1028)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+				}
+				p.SetState(1033)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1034)
+				p.Expression()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -10165,35 +9533,21 @@ func (s *ObjectDeclarationContext) OBJECT() antlr.TerminalNode {
 }
 
 func (s *ObjectDeclarationContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *ObjectDeclarationContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *ObjectDeclarationContext) AllNL() []antlr.TerminalNode {
@@ -10209,35 +9563,21 @@ func (s *ObjectDeclarationContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ObjectDeclarationContext) DelegationSpecifiers() IDelegationSpecifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDelegationSpecifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDelegationSpecifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDelegationSpecifiersContext)
+	return nil
 }
 
 func (s *ObjectDeclarationContext) ClassBody() IClassBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassBodyContext)
+	return nil
 }
 
 func (s *ObjectDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -10253,6 +9593,7 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 	_ = this
 
 	localctx = NewObjectDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 64, KotlinParserRULE_objectDeclaration)
 	var _la int
 
@@ -10260,11 +9601,10 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1038)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -10275,23 +9615,22 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 	}
 	{
 		p.SetState(1040)
-		p.Match(KotlinParserOBJECT)
+		p.MatchFast(KotlinParserOBJECT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1044)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1041)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10299,31 +9638,30 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 		}
 
 		p.SetState(1046)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1047)
 		p.SimpleIdentifier()
 	}
 	p.SetState(1062)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 129, p.GetParserRuleContext()) == 1 {
 		p.SetState(1051)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1048)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10331,22 +9669,22 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 			}
 
 			p.SetState(1053)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1054)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1058)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -10358,7 +9696,7 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 			if _alt == 1 {
 				{
 					p.SetState(1055)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -10367,7 +9705,7 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 
 			}
 			p.SetState(1060)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -10385,20 +9723,19 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 		goto errorExit
 	}
 	p.SetState(1071)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 131, p.GetParserRuleContext()) == 1 {
 		p.SetState(1067)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1064)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10406,11 +9743,11 @@ func (p *KotlinParser) ObjectDeclaration() (localctx IObjectDeclarationContext) 
 			}
 
 			p.SetState(1069)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1070)
@@ -10497,19 +9834,12 @@ func (s *CompanionObjectContext) OBJECT() antlr.TerminalNode {
 }
 
 func (s *CompanionObjectContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *CompanionObjectContext) AllNL() []antlr.TerminalNode {
@@ -10521,19 +9851,12 @@ func (s *CompanionObjectContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *CompanionObjectContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *CompanionObjectContext) COLON() antlr.TerminalNode {
@@ -10541,35 +9864,21 @@ func (s *CompanionObjectContext) COLON() antlr.TerminalNode {
 }
 
 func (s *CompanionObjectContext) DelegationSpecifiers() IDelegationSpecifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDelegationSpecifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDelegationSpecifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDelegationSpecifiersContext)
+	return nil
 }
 
 func (s *CompanionObjectContext) ClassBody() IClassBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassBodyContext)
+	return nil
 }
 
 func (s *CompanionObjectContext) GetRuleContext() antlr.RuleContext {
@@ -10585,6 +9894,7 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 	_ = this
 
 	localctx = NewCompanionObjectContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 66, KotlinParserRULE_companionObject)
 	var _la int
 
@@ -10592,11 +9902,10 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1074)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -10607,23 +9916,22 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 	}
 	{
 		p.SetState(1076)
-		p.Match(KotlinParserCOMPANION)
+		p.MatchFast(KotlinParserCOMPANION)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1080)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1077)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10631,35 +9939,34 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 		}
 
 		p.SetState(1082)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1083)
-		p.Match(KotlinParserOBJECT)
+		p.MatchFast(KotlinParserOBJECT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1091)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 135, p.GetParserRuleContext()) == 1 {
 		p.SetState(1087)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1084)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10667,11 +9974,11 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 			}
 
 			p.SetState(1089)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1090)
@@ -10682,20 +9989,19 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 		goto errorExit
 	}
 	p.SetState(1107)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 138, p.GetParserRuleContext()) == 1 {
 		p.SetState(1096)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1093)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10703,22 +10009,22 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 			}
 
 			p.SetState(1098)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1099)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1103)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -10730,7 +10036,7 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1100)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -10739,7 +10045,7 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 
 			}
 			p.SetState(1105)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -10757,20 +10063,19 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 		goto errorExit
 	}
 	p.SetState(1116)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 140, p.GetParserRuleContext()) == 1 {
 		p.SetState(1112)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1109)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -10778,11 +10083,11 @@ func (p *KotlinParser) CompanionObject() (localctx ICompanionObjectContext) {
 			}
 
 			p.SetState(1114)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1115)
@@ -10878,51 +10183,30 @@ func (s *PropertyDeclarationContext) VAR() antlr.TerminalNode {
 }
 
 func (s *PropertyDeclarationContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) TypeParameters() ITypeParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParametersContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) ReceiverType() IReceiverTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReceiverTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReceiverTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReceiverTypeContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) DOT() antlr.TerminalNode {
@@ -10930,19 +10214,12 @@ func (s *PropertyDeclarationContext) DOT() antlr.TerminalNode {
 }
 
 func (s *PropertyDeclarationContext) TypeConstraints() ITypeConstraintsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeConstraintsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeConstraintsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeConstraintsContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) SEMICOLON() antlr.TerminalNode {
@@ -10958,35 +10235,21 @@ func (s *PropertyDeclarationContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *PropertyDeclarationContext) MultiVariableDeclaration() IMultiVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMultiVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiVariableDeclarationContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) VariableDeclaration() IVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableDeclarationContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) ASSIGNMENT() antlr.TerminalNode {
@@ -10994,83 +10257,48 @@ func (s *PropertyDeclarationContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *PropertyDeclarationContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) PropertyDelegate() IPropertyDelegateContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPropertyDelegateContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPropertyDelegateContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPropertyDelegateContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) Getter() IGetterContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGetterContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGetterContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGetterContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) Setter() ISetterContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISetterContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISetterContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISetterContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) Semi() ISemiContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemiContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISemiContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemiContext)
+	return nil
 }
 
 func (s *PropertyDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -11086,6 +10314,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 	_ = this
 
 	localctx = NewPropertyDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 68, KotlinParserRULE_propertyDeclaration)
 	var _la int
 
@@ -11093,11 +10322,10 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1119)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -11118,20 +10346,19 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		}
 	}
 	p.SetState(1129)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 143, p.GetParserRuleContext()) == 1 {
 		p.SetState(1125)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1122)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11139,11 +10366,11 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			}
 
 			p.SetState(1127)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1128)
@@ -11154,20 +10381,19 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		goto errorExit
 	}
 	p.SetState(1146)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 146, p.GetParserRuleContext()) == 1 {
 		p.SetState(1134)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1131)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11175,27 +10401,26 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			}
 
 			p.SetState(1136)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1137)
 			p.ReceiverType()
 		}
 		p.SetState(1141)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1138)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11203,15 +10428,15 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			}
 
 			p.SetState(1143)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1144)
-			p.Match(KotlinParserDOT)
+			p.MatchFast(KotlinParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11223,7 +10448,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 	}
 
 	p.SetState(1151)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11235,7 +10460,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		if _alt == 1 {
 			{
 				p.SetState(1148)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11244,7 +10469,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 
 		}
 		p.SetState(1153)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11254,44 +10479,45 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		}
 	}
 	p.SetState(1156)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserLPAREN:
-		{
-			p.SetState(1154)
-			p.MultiVariableDeclaration()
-		}
-
-	case KotlinParserNL, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		{
-			p.SetState(1155)
-			p.VariableDeclaration()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
-
-	p.SetState(1165)
-	p.GetErrorHandler().Sync(p)
-
-	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
-		p.SetState(1161)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
+		switch _lookahead {
+		case KotlinParserLPAREN:
+			{
+				p.SetState(1154)
+				p.MultiVariableDeclaration()
+			}
+
+		case KotlinParserNL, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			{
+				p.SetState(1155)
+				p.VariableDeclaration()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
+	}
+
+	p.SetState(1165)
+	p.SyncParser(p)
+
+	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
+		p.SetState(1161)
+		_la = p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1158)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11299,11 +10525,11 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			}
 
 			p.SetState(1163)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1164)
@@ -11314,20 +10540,19 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		goto errorExit
 	}
 	p.SetState(1184)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext()) == 1 {
 		p.SetState(1170)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1167)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11335,51 +10560,31 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			}
 
 			p.SetState(1172)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(1182)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-		switch p.GetTokenStream().LA(1) {
-		case KotlinParserASSIGNMENT:
-			{
-				p.SetState(1173)
-				p.Match(KotlinParserASSIGNMENT)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			p.SetState(1177)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 152, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
-			}
-			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-				if _alt == 1 {
-					{
-						p.SetState(1174)
-						p.Match(KotlinParserNL)
-						if p.HasError() {
-							// Recognition error - abort rule
-							goto errorExit
-						}
+			switch _lookahead {
+			case KotlinParserASSIGNMENT:
+				{
+					p.SetState(1173)
+					p.MatchFast(KotlinParserASSIGNMENT)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
 					}
-
 				}
-				p.SetState(1179)
-				p.GetErrorHandler().Sync(p)
+				p.SetState(1177)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -11387,41 +10592,62 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 				if p.HasError() {
 					goto errorExit
 				}
-			}
-			{
-				p.SetState(1180)
-				p.Expression()
-			}
+				for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+					if _alt == 1 {
+						{
+							p.SetState(1174)
+							p.MatchFast(KotlinParserNL)
+							if p.HasError() {
+								// Recognition error - abort rule
+								goto errorExit
+							}
+						}
 
-		case KotlinParserBY:
-			{
-				p.SetState(1181)
-				p.PropertyDelegate()
-			}
+					}
+					p.SetState(1179)
+					p.SyncParser(p)
+					if p.HasError() {
+						goto errorExit
+					}
+					_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 152, p.GetParserRuleContext())
+					if p.HasError() {
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(1180)
+					p.Expression()
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case KotlinParserBY:
+				{
+					p.SetState(1181)
+					p.PropertyDelegate()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	} else if p.HasError() { // JIM
 		goto errorExit
 	}
 	p.SetState(1192)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 156, p.GetParserRuleContext()) == 1 {
 		p.SetState(1187)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for ok := true; ok; ok = _la == KotlinParserNL {
 			{
 				p.SetState(1186)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11429,15 +10655,15 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			}
 
 			p.SetState(1189)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1191)
-			p.Match(KotlinParserSEMICOLON)
+			p.MatchFast(KotlinParserSEMICOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11448,7 +10674,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		goto errorExit
 	}
 	p.SetState(1197)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11460,7 +10686,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		if _alt == 1 {
 			{
 				p.SetState(1194)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11469,7 +10695,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 
 		}
 		p.SetState(1199)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11479,7 +10705,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 		}
 	}
 	p.SetState(1230)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11487,7 +10713,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 166, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(1201)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 158, p.GetParserRuleContext()) == 1 {
 			{
@@ -11499,11 +10725,11 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			goto errorExit
 		}
 		p.SetState(1213)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 161, p.GetParserRuleContext()) == 1 {
 			p.SetState(1206)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -11515,7 +10741,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 				if _alt == 1 {
 					{
 						p.SetState(1203)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -11524,7 +10750,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 
 				}
 				p.SetState(1208)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -11534,11 +10760,10 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 				}
 			}
 			p.SetState(1210)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if (int64((_la - -1)) & ^0x3f) == 0 && ((int64(1)<<(_la - -1))&536870977) != 0 {
 				{
@@ -11558,7 +10783,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 
 	case 2:
 		p.SetState(1216)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 162, p.GetParserRuleContext()) == 1 {
 			{
@@ -11570,11 +10795,11 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 			goto errorExit
 		}
 		p.SetState(1228)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 165, p.GetParserRuleContext()) == 1 {
 			p.SetState(1221)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -11586,7 +10811,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 				if _alt == 1 {
 					{
 						p.SetState(1218)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -11595,7 +10820,7 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 
 				}
 				p.SetState(1223)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -11605,11 +10830,10 @@ func (p *KotlinParser) PropertyDeclaration() (localctx IPropertyDeclarationConte
 				}
 			}
 			p.SetState(1225)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if (int64((_la - -1)) & ^0x3f) == 0 && ((int64(1)<<(_la - -1))&536870977) != 0 {
 				{
@@ -11714,7 +10938,7 @@ func (s *MultiVariableDeclarationContext) AllVariableDeclaration() []IVariableDe
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IVariableDeclarationContext); ok {
-			tst[i] = t.(IVariableDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11723,23 +10947,16 @@ func (s *MultiVariableDeclarationContext) AllVariableDeclaration() []IVariableDe
 }
 
 func (s *MultiVariableDeclarationContext) VariableDeclaration(i int) IVariableDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableDeclarationContext); ok {
+		if child, ok := ctx.(IVariableDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableDeclarationContext)
+	return nil
 }
 
 func (s *MultiVariableDeclarationContext) RPAREN() antlr.TerminalNode {
@@ -11775,6 +10992,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 	_ = this
 
 	localctx = NewMultiVariableDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 70, KotlinParserRULE_multiVariableDeclaration)
 	var _la int
 
@@ -11783,14 +11001,14 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1232)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1236)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11802,7 +11020,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 		if _alt == 1 {
 			{
 				p.SetState(1233)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11811,7 +11029,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 
 		}
 		p.SetState(1238)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11825,7 +11043,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 		p.VariableDeclaration()
 	}
 	p.SetState(1256)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11836,16 +11054,15 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1243)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1240)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -11853,22 +11070,22 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 				}
 
 				p.SetState(1245)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1246)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1250)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -11880,7 +11097,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 				if _alt == 1 {
 					{
 						p.SetState(1247)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -11889,7 +11106,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 
 				}
 				p.SetState(1252)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -11905,7 +11122,7 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 
 		}
 		p.SetState(1258)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11915,16 +11132,15 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 		}
 	}
 	p.SetState(1262)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1259)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11932,15 +11148,15 @@ func (p *KotlinParser) MultiVariableDeclaration() (localctx IMultiVariableDeclar
 		}
 
 		p.SetState(1264)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1265)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12013,19 +11229,12 @@ func NewVariableDeclarationContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *VariableDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *VariableDeclarationContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *VariableDeclarationContext) AllAnnotation() []IAnnotationContext {
@@ -12041,7 +11250,7 @@ func (s *VariableDeclarationContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12050,23 +11259,16 @@ func (s *VariableDeclarationContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *VariableDeclarationContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *VariableDeclarationContext) AllNL() []antlr.TerminalNode {
@@ -12082,19 +11284,12 @@ func (s *VariableDeclarationContext) COLON() antlr.TerminalNode {
 }
 
 func (s *VariableDeclarationContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *VariableDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -12110,16 +11305,16 @@ func (p *KotlinParser) VariableDeclaration() (localctx IVariableDeclarationConte
 	_ = this
 
 	localctx = NewVariableDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 72, KotlinParserRULE_variableDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1270)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserAT || ((int64((_la-101)) & ^0x3f) == 0 && ((int64(1)<<(_la-101))&255) != 0) {
 		{
@@ -12128,23 +11323,22 @@ func (p *KotlinParser) VariableDeclaration() (localctx IVariableDeclarationConte
 		}
 
 		p.SetState(1272)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1276)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1273)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12152,31 +11346,30 @@ func (p *KotlinParser) VariableDeclaration() (localctx IVariableDeclarationConte
 		}
 
 		p.SetState(1278)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1279)
 		p.SimpleIdentifier()
 	}
 	p.SetState(1294)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext()) == 1 {
 		p.SetState(1283)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1280)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12184,31 +11377,30 @@ func (p *KotlinParser) VariableDeclaration() (localctx IVariableDeclarationConte
 			}
 
 			p.SetState(1285)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1286)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1290)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1287)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12216,11 +11408,11 @@ func (p *KotlinParser) VariableDeclaration() (localctx IVariableDeclarationConte
 			}
 
 			p.SetState(1292)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1293)
@@ -12298,19 +11490,12 @@ func (s *PropertyDelegateContext) BY() antlr.TerminalNode {
 }
 
 func (s *PropertyDelegateContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *PropertyDelegateContext) AllNL() []antlr.TerminalNode {
@@ -12334,20 +11519,21 @@ func (p *KotlinParser) PropertyDelegate() (localctx IPropertyDelegateContext) {
 	_ = this
 
 	localctx = NewPropertyDelegateContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 74, KotlinParserRULE_propertyDelegate)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1296)
-		p.Match(KotlinParserBY)
+		p.MatchFast(KotlinParserBY)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1300)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12359,7 +11545,7 @@ func (p *KotlinParser) PropertyDelegate() (localctx IPropertyDelegateContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1297)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12368,7 +11554,7 @@ func (p *KotlinParser) PropertyDelegate() (localctx IPropertyDelegateContext) {
 
 		}
 		p.SetState(1302)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -12454,19 +11640,12 @@ func (s *GetterContext) GETTER() antlr.TerminalNode {
 }
 
 func (s *GetterContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *GetterContext) LPAREN() antlr.TerminalNode {
@@ -12478,19 +11657,12 @@ func (s *GetterContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *GetterContext) FunctionBody() IFunctionBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionBodyContext)
+	return nil
 }
 
 func (s *GetterContext) AllNL() []antlr.TerminalNode {
@@ -12506,19 +11678,12 @@ func (s *GetterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *GetterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *GetterContext) GetRuleContext() antlr.RuleContext {
@@ -12534,11 +11699,12 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 	_ = this
 
 	localctx = NewGetterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 76, KotlinParserRULE_getter)
 	var _la int
 
 	p.SetState(1350)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12547,11 +11713,10 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1306)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 			{
@@ -12562,7 +11727,7 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 		}
 		{
 			p.SetState(1308)
-			p.Match(KotlinParserGETTER)
+			p.MatchFast(KotlinParserGETTER)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12572,11 +11737,10 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1310)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 			{
@@ -12587,23 +11751,22 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 		}
 		{
 			p.SetState(1312)
-			p.Match(KotlinParserGETTER)
+			p.MatchFast(KotlinParserGETTER)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1316)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1313)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12611,31 +11774,30 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 			}
 
 			p.SetState(1318)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1319)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1323)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1320)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12643,35 +11805,34 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 			}
 
 			p.SetState(1325)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1326)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1341)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 184, p.GetParserRuleContext()) == 1 {
 			p.SetState(1330)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1327)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -12679,31 +11840,30 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 				}
 
 				p.SetState(1332)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1333)
-				p.Match(KotlinParserCOLON)
+				p.MatchFast(KotlinParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1337)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1334)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -12711,11 +11871,11 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 				}
 
 				p.SetState(1339)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1340)
@@ -12726,16 +11886,15 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 			goto errorExit
 		}
 		p.SetState(1346)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1343)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12743,11 +11902,11 @@ func (p *KotlinParser) Getter() (localctx IGetterContext) {
 			}
 
 			p.SetState(1348)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1349)
@@ -12835,19 +11994,12 @@ func (s *SetterContext) SETTER() antlr.TerminalNode {
 }
 
 func (s *SetterContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *SetterContext) LPAREN() antlr.TerminalNode {
@@ -12855,19 +12007,12 @@ func (s *SetterContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *SetterContext) SetterParameter() ISetterParameterContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISetterParameterContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISetterParameterContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISetterParameterContext)
+	return nil
 }
 
 func (s *SetterContext) RPAREN() antlr.TerminalNode {
@@ -12875,19 +12020,12 @@ func (s *SetterContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *SetterContext) FunctionBody() IFunctionBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionBodyContext)
+	return nil
 }
 
 func (s *SetterContext) AllNL() []antlr.TerminalNode {
@@ -12911,7 +12049,7 @@ func (s *SetterContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12920,23 +12058,16 @@ func (s *SetterContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *SetterContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *SetterContext) AllParameterModifier() []IParameterModifierContext {
@@ -12952,7 +12083,7 @@ func (s *SetterContext) AllParameterModifier() []IParameterModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParameterModifierContext); ok {
-			tst[i] = t.(IParameterModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12961,23 +12092,16 @@ func (s *SetterContext) AllParameterModifier() []IParameterModifierContext {
 }
 
 func (s *SetterContext) ParameterModifier(i int) IParameterModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterModifierContext); ok {
+		if child, ok := ctx.(IParameterModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterModifierContext)
+	return nil
 }
 
 func (s *SetterContext) COLON() antlr.TerminalNode {
@@ -12985,19 +12109,12 @@ func (s *SetterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *SetterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *SetterContext) GetRuleContext() antlr.RuleContext {
@@ -13013,13 +12130,14 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 	_ = this
 
 	localctx = NewSetterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 78, KotlinParserRULE_setter)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1400)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13028,11 +12146,10 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1353)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 			{
@@ -13043,7 +12160,7 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 		}
 		{
 			p.SetState(1355)
-			p.Match(KotlinParserSETTER)
+			p.MatchFast(KotlinParserSETTER)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13053,11 +12170,10 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1357)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 			{
@@ -13068,23 +12184,22 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 		}
 		{
 			p.SetState(1359)
-			p.Match(KotlinParserSETTER)
+			p.MatchFast(KotlinParserSETTER)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1363)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1360)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -13092,22 +12207,22 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 			}
 
 			p.SetState(1365)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1366)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1371)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13118,32 +12233,34 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(1369)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-
-				switch p.GetTokenStream().LA(1) {
-				case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-					{
-						p.SetState(1367)
-						p.Annotation()
+				{
+					_lookahead := p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
 					}
 
-				case KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE:
-					{
-						p.SetState(1368)
-						p.ParameterModifier()
-					}
+					switch _lookahead {
+					case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+						{
+							p.SetState(1367)
+							p.Annotation()
+						}
 
-				default:
-					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-					goto errorExit
+					case KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE:
+						{
+							p.SetState(1368)
+							p.ParameterModifier()
+						}
+
+					default:
+						p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+						goto errorExit
+					}
 				}
 
 			}
 			p.SetState(1373)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -13158,27 +12275,26 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 		}
 		{
 			p.SetState(1375)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1390)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 194, p.GetParserRuleContext()) == 1 {
 			p.SetState(1379)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1376)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -13186,31 +12302,30 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 				}
 
 				p.SetState(1381)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1382)
-				p.Match(KotlinParserCOLON)
+				p.MatchFast(KotlinParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1386)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1383)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -13218,11 +12333,11 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 				}
 
 				p.SetState(1388)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1389)
@@ -13233,16 +12348,15 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 			goto errorExit
 		}
 		p.SetState(1395)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1392)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -13250,11 +12364,11 @@ func (p *KotlinParser) Setter() (localctx ISetterContext) {
 			}
 
 			p.SetState(1397)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1398)
@@ -13336,19 +12450,12 @@ func (s *TypeAliasContext) TYPE_ALIAS() antlr.TerminalNode {
 }
 
 func (s *TypeAliasContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *TypeAliasContext) ASSIGNMENT() antlr.TerminalNode {
@@ -13356,35 +12463,21 @@ func (s *TypeAliasContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *TypeAliasContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeAliasContext) Modifiers() IModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifiersContext)
+	return nil
 }
 
 func (s *TypeAliasContext) AllNL() []antlr.TerminalNode {
@@ -13396,19 +12489,12 @@ func (s *TypeAliasContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *TypeAliasContext) TypeParameters() ITypeParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParametersContext)
+	return nil
 }
 
 func (s *TypeAliasContext) GetRuleContext() antlr.RuleContext {
@@ -13424,16 +12510,16 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 	_ = this
 
 	localctx = NewTypeAliasContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 80, KotlinParserRULE_typeAlias)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1403)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&-576460752295034879) != 0) || ((int64((_la-106)) & ^0x3f) == 0 && ((int64(1)<<(_la-106))&1879048191) != 0) {
 		{
@@ -13444,23 +12530,22 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 	}
 	{
 		p.SetState(1405)
-		p.Match(KotlinParserTYPE_ALIAS)
+		p.MatchFast(KotlinParserTYPE_ALIAS)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1409)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1406)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13468,31 +12553,30 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 		}
 
 		p.SetState(1411)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1412)
 		p.SimpleIdentifier()
 	}
 	p.SetState(1420)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 200, p.GetParserRuleContext()) == 1 {
 		p.SetState(1416)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1413)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -13500,11 +12584,11 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 			}
 
 			p.SetState(1418)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1419)
@@ -13515,16 +12599,15 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 		goto errorExit
 	}
 	p.SetState(1425)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1422)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13532,31 +12615,30 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 		}
 
 		p.SetState(1427)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1428)
-		p.Match(KotlinParserASSIGNMENT)
+		p.MatchFast(KotlinParserASSIGNMENT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1432)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1429)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13564,11 +12646,11 @@ func (p *KotlinParser) TypeAlias() (localctx ITypeAliasContext) {
 		}
 
 		p.SetState(1434)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1435)
@@ -13658,7 +12740,7 @@ func (s *TypeParametersContext) AllTypeParameter() []ITypeParameterContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeParameterContext); ok {
-			tst[i] = t.(ITypeParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13667,23 +12749,16 @@ func (s *TypeParametersContext) AllTypeParameter() []ITypeParameterContext {
 }
 
 func (s *TypeParametersContext) TypeParameter(i int) ITypeParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParameterContext); ok {
+		if child, ok := ctx.(ITypeParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParameterContext)
+	return nil
 }
 
 func (s *TypeParametersContext) RANGLE() antlr.TerminalNode {
@@ -13719,6 +12794,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 	_ = this
 
 	localctx = NewTypeParametersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 82, KotlinParserRULE_typeParameters)
 	var _la int
 
@@ -13727,14 +12803,14 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1437)
-		p.Match(KotlinParserLANGLE)
+		p.MatchFast(KotlinParserLANGLE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1441)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13746,7 +12822,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1438)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -13755,7 +12831,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 
 		}
 		p.SetState(1443)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13769,7 +12845,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 		p.TypeParameter()
 	}
 	p.SetState(1461)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13780,16 +12856,15 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1448)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1445)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -13797,22 +12872,22 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 				}
 
 				p.SetState(1450)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1451)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1455)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -13824,7 +12899,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 				if _alt == 1 {
 					{
 						p.SetState(1452)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -13833,7 +12908,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 
 				}
 				p.SetState(1457)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -13849,7 +12924,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 
 		}
 		p.SetState(1463)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13859,16 +12934,15 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 		}
 	}
 	p.SetState(1467)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1464)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13876,23 +12950,22 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 		}
 
 		p.SetState(1469)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1471)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOMMA {
 		{
 			p.SetState(1470)
-			p.Match(KotlinParserCOMMA)
+			p.MatchFast(KotlinParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13902,7 +12975,7 @@ func (p *KotlinParser) TypeParameters() (localctx ITypeParametersContext) {
 	}
 	{
 		p.SetState(1473)
-		p.Match(KotlinParserRANGLE)
+		p.MatchFast(KotlinParserRANGLE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13974,35 +13047,21 @@ func NewTypeParameterContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *TypeParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeParameterContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *TypeParameterContext) TypeParameterModifiers() ITypeParameterModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParameterModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeParameterModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParameterModifiersContext)
+	return nil
 }
 
 func (s *TypeParameterContext) AllNL() []antlr.TerminalNode {
@@ -14018,19 +13077,12 @@ func (s *TypeParameterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *TypeParameterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeParameterContext) GetRuleContext() antlr.RuleContext {
@@ -14046,12 +13098,13 @@ func (p *KotlinParser) TypeParameter() (localctx ITypeParameterContext) {
 	_ = this
 
 	localctx = NewTypeParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 84, KotlinParserRULE_typeParameter)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1476)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 209, p.GetParserRuleContext()) == 1 {
 		{
@@ -14063,16 +13116,15 @@ func (p *KotlinParser) TypeParameter() (localctx ITypeParameterContext) {
 		goto errorExit
 	}
 	p.SetState(1481)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1478)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14080,31 +13132,30 @@ func (p *KotlinParser) TypeParameter() (localctx ITypeParameterContext) {
 		}
 
 		p.SetState(1483)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1484)
 		p.SimpleIdentifier()
 	}
 	p.SetState(1499)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 213, p.GetParserRuleContext()) == 1 {
 		p.SetState(1488)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1485)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -14112,31 +13163,30 @@ func (p *KotlinParser) TypeParameter() (localctx ITypeParameterContext) {
 			}
 
 			p.SetState(1490)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1491)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1495)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1492)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -14144,11 +13194,11 @@ func (p *KotlinParser) TypeParameter() (localctx ITypeParameterContext) {
 			}
 
 			p.SetState(1497)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1498)
@@ -14232,7 +13282,7 @@ func (s *TypeParameterModifiersContext) AllTypeParameterModifier() []ITypeParame
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeParameterModifierContext); ok {
-			tst[i] = t.(ITypeParameterModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14241,23 +13291,16 @@ func (s *TypeParameterModifiersContext) AllTypeParameterModifier() []ITypeParame
 }
 
 func (s *TypeParameterModifiersContext) TypeParameterModifier(i int) ITypeParameterModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParameterModifierContext); ok {
+		if child, ok := ctx.(ITypeParameterModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParameterModifierContext)
+	return nil
 }
 
 func (s *TypeParameterModifiersContext) GetRuleContext() antlr.RuleContext {
@@ -14273,12 +13316,13 @@ func (p *KotlinParser) TypeParameterModifiers() (localctx ITypeParameterModifier
 	_ = this
 
 	localctx = NewTypeParameterModifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 86, KotlinParserRULE_typeParameterModifiers)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1502)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14297,7 +13341,7 @@ func (p *KotlinParser) TypeParameterModifiers() (localctx ITypeParameterModifier
 		}
 
 		p.SetState(1504)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 214, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -14368,19 +13412,12 @@ func NewTypeParameterModifierContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *TypeParameterModifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeParameterModifierContext) ReificationModifier() IReificationModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReificationModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReificationModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReificationModifierContext)
+	return nil
 }
 
 func (s *TypeParameterModifierContext) AllNL() []antlr.TerminalNode {
@@ -14392,35 +13429,21 @@ func (s *TypeParameterModifierContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *TypeParameterModifierContext) VarianceModifier() IVarianceModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarianceModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarianceModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarianceModifierContext)
+	return nil
 }
 
 func (s *TypeParameterModifierContext) Annotation() IAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TypeParameterModifierContext) GetRuleContext() antlr.RuleContext {
@@ -14436,45 +13459,26 @@ func (p *KotlinParser) TypeParameterModifier() (localctx ITypeParameterModifierC
 	_ = this
 
 	localctx = NewTypeParameterModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 88, KotlinParserRULE_typeParameterModifier)
 	var _alt int
 
 	p.SetState(1521)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserREIFIED:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1506)
-			p.ReificationModifier()
-		}
-		p.SetState(1510)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 215, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(1507)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
 
+		switch _lookahead {
+		case KotlinParserREIFIED:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1506)
+				p.ReificationModifier()
 			}
-			p.SetState(1512)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1510)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -14482,37 +13486,37 @@ func (p *KotlinParser) TypeParameterModifier() (localctx ITypeParameterModifierC
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-
-	case KotlinParserIN, KotlinParserOUT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1513)
-			p.VarianceModifier()
-		}
-		p.SetState(1517)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 216, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(1514)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(1507)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
-				}
 
+				}
+				p.SetState(1512)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 215, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
-			p.SetState(1519)
-			p.GetErrorHandler().Sync(p)
+
+		case KotlinParserIN, KotlinParserOUT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1513)
+				p.VarianceModifier()
+			}
+			p.SetState(1517)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -14520,18 +13524,40 @@ func (p *KotlinParser) TypeParameterModifier() (localctx ITypeParameterModifierC
 			if p.HasError() {
 				goto errorExit
 			}
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(1514)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-	case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1520)
-			p.Annotation()
-		}
+				}
+				p.SetState(1519)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 216, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1520)
+				p.Annotation()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -14603,35 +13629,21 @@ func NewType_Context(parser antlr.Parser, parent antlr.ParserRuleContext, invoki
 func (s *Type_Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *Type_Context) ParenthesizedType() IParenthesizedTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesizedTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesizedTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesizedTypeContext)
+	return nil
 }
 
 func (s *Type_Context) NullableType() INullableTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INullableTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INullableTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INullableTypeContext)
+	return nil
 }
 
 func (s *Type_Context) AllTypeReference() []ITypeReferenceContext {
@@ -14647,7 +13659,7 @@ func (s *Type_Context) AllTypeReference() []ITypeReferenceContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeReferenceContext); ok {
-			tst[i] = t.(ITypeReferenceContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14656,55 +13668,34 @@ func (s *Type_Context) AllTypeReference() []ITypeReferenceContext {
 }
 
 func (s *Type_Context) TypeReference(i int) ITypeReferenceContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeReferenceContext); ok {
+		if child, ok := ctx.(ITypeReferenceContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeReferenceContext)
+	return nil
 }
 
 func (s *Type_Context) FunctionType() IFunctionTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionTypeContext)
+	return nil
 }
 
 func (s *Type_Context) TypeModifiers() ITypeModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeModifiersContext)
+	return nil
 }
 
 func (s *Type_Context) AllAMP() []antlr.TerminalNode {
@@ -14736,6 +13727,7 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 	_ = this
 
 	localctx = NewType_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 90, KotlinParserRULE_type_)
 	var _la int
 
@@ -14743,7 +13735,7 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1524)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 218, p.GetParserRuleContext()) == 1 {
 		{
@@ -14755,7 +13747,7 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 		goto errorExit
 	}
 	p.SetState(1530)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14789,7 +13781,7 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 		goto errorExit
 	}
 	p.SetState(1548)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14800,16 +13792,15 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1535)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1532)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -14817,31 +13808,30 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 				}
 
 				p.SetState(1537)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1538)
-				p.Match(KotlinParserAMP)
+				p.MatchFast(KotlinParserAMP)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1542)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1539)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -14849,11 +13839,11 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 				}
 
 				p.SetState(1544)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1545)
@@ -14862,7 +13852,7 @@ func (p *KotlinParser) Type_() (localctx IType_Context) {
 
 		}
 		p.SetState(1550)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -14945,7 +13935,7 @@ func (s *TypeModifiersContext) AllTypeModifier() []ITypeModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeModifierContext); ok {
-			tst[i] = t.(ITypeModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14954,23 +13944,16 @@ func (s *TypeModifiersContext) AllTypeModifier() []ITypeModifierContext {
 }
 
 func (s *TypeModifiersContext) TypeModifier(i int) ITypeModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeModifierContext); ok {
+		if child, ok := ctx.(ITypeModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeModifierContext)
+	return nil
 }
 
 func (s *TypeModifiersContext) GetRuleContext() antlr.RuleContext {
@@ -14986,12 +13969,13 @@ func (p *KotlinParser) TypeModifiers() (localctx ITypeModifiersContext) {
 	_ = this
 
 	localctx = NewTypeModifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 92, KotlinParserRULE_typeModifiers)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1552)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15010,7 +13994,7 @@ func (p *KotlinParser) TypeModifiers() (localctx ITypeModifiersContext) {
 		}
 
 		p.SetState(1554)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 223, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -15080,19 +14064,12 @@ func NewTypeModifierContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *TypeModifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeModifierContext) Annotation() IAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TypeModifierContext) SUSPEND() antlr.TerminalNode {
@@ -15120,61 +14097,63 @@ func (p *KotlinParser) TypeModifier() (localctx ITypeModifierContext) {
 	_ = this
 
 	localctx = NewTypeModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 94, KotlinParserRULE_typeModifier)
 	var _la int
 
 	p.SetState(1564)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1556)
-			p.Annotation()
-		}
-
-	case KotlinParserSUSPEND:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1557)
-			p.Match(KotlinParserSUSPEND)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1561)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+		switch _lookahead {
+		case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1558)
-				p.Match(KotlinParserNL)
+				p.SetState(1556)
+				p.Annotation()
+			}
+
+		case KotlinParserSUSPEND:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1557)
+				p.MatchFast(KotlinParserSUSPEND)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-
-			p.SetState(1563)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1561)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			for _la == KotlinParserNL {
+				{
+					p.SetState(1558)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(1563)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -15245,19 +14224,12 @@ func (s *ParenthesizedTypeContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *ParenthesizedTypeContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *ParenthesizedTypeContext) RPAREN() antlr.TerminalNode {
@@ -15285,29 +14257,29 @@ func (p *KotlinParser) ParenthesizedType() (localctx IParenthesizedTypeContext) 
 	_ = this
 
 	localctx = NewParenthesizedTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 96, KotlinParserRULE_parenthesizedType)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1566)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1570)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1567)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15315,27 +14287,26 @@ func (p *KotlinParser) ParenthesizedType() (localctx IParenthesizedTypeContext) 
 		}
 
 		p.SetState(1572)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1573)
 		p.Type_()
 	}
 	p.SetState(1577)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1574)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15343,15 +14314,15 @@ func (p *KotlinParser) ParenthesizedType() (localctx IParenthesizedTypeContext) 
 		}
 
 		p.SetState(1579)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1580)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15423,35 +14394,21 @@ func NewNullableTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *NullableTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NullableTypeContext) TypeReference() ITypeReferenceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeReferenceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeReferenceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeReferenceContext)
+	return nil
 }
 
 func (s *NullableTypeContext) ParenthesizedType() IParenthesizedTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesizedTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesizedTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesizedTypeContext)
+	return nil
 }
 
 func (s *NullableTypeContext) AllNL() []antlr.TerminalNode {
@@ -15475,7 +14432,7 @@ func (s *NullableTypeContext) AllQuest() []IQuestContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQuestContext); ok {
-			tst[i] = t.(IQuestContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15484,23 +14441,16 @@ func (s *NullableTypeContext) AllQuest() []IQuestContext {
 }
 
 func (s *NullableTypeContext) Quest(i int) IQuestContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQuestContext); ok {
+		if child, ok := ctx.(IQuestContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQuestContext)
+	return nil
 }
 
 func (s *NullableTypeContext) GetRuleContext() antlr.RuleContext {
@@ -15516,6 +14466,7 @@ func (p *KotlinParser) NullableType() (localctx INullableTypeContext) {
 	_ = this
 
 	localctx = NewNullableTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 98, KotlinParserRULE_nullableType)
 	var _la int
 
@@ -15523,39 +14474,41 @@ func (p *KotlinParser) NullableType() (localctx INullableTypeContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1584)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		{
-			p.SetState(1582)
-			p.TypeReference()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserLPAREN:
-		{
-			p.SetState(1583)
-			p.ParenthesizedType()
-		}
+		switch _lookahead {
+		case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			{
+				p.SetState(1582)
+				p.TypeReference()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserLPAREN:
+			{
+				p.SetState(1583)
+				p.ParenthesizedType()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	p.SetState(1589)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1586)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15563,14 +14516,14 @@ func (p *KotlinParser) NullableType() (localctx INullableTypeContext) {
 		}
 
 		p.SetState(1591)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1593)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15589,7 +14542,7 @@ func (p *KotlinParser) NullableType() (localctx INullableTypeContext) {
 		}
 
 		p.SetState(1595)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 230, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -15657,19 +14610,12 @@ func NewTypeReferenceContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *TypeReferenceContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeReferenceContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *TypeReferenceContext) DYNAMIC() antlr.TerminalNode {
@@ -15689,9 +14635,10 @@ func (p *KotlinParser) TypeReference() (localctx ITypeReferenceContext) {
 	_ = this
 
 	localctx = NewTypeReferenceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 100, KotlinParserRULE_typeReference)
 	p.SetState(1599)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15708,7 +14655,7 @@ func (p *KotlinParser) TypeReference() (localctx ITypeReferenceContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1598)
-			p.Match(KotlinParserDYNAMIC)
+			p.MatchFast(KotlinParserDYNAMIC)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15785,19 +14732,12 @@ func NewFunctionTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *FunctionTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionTypeContext) FunctionTypeParameters() IFunctionTypeParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionTypeParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionTypeParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionTypeParametersContext)
+	return nil
 }
 
 func (s *FunctionTypeContext) ARROW() antlr.TerminalNode {
@@ -15805,35 +14745,21 @@ func (s *FunctionTypeContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *FunctionTypeContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *FunctionTypeContext) ReceiverType() IReceiverTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReceiverTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReceiverTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReceiverTypeContext)
+	return nil
 }
 
 func (s *FunctionTypeContext) DOT() antlr.TerminalNode {
@@ -15861,12 +14787,13 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 	_ = this
 
 	localctx = NewFunctionTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 102, KotlinParserRULE_functionType)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1615)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 234, p.GetParserRuleContext()) == 1 {
 		{
@@ -15874,16 +14801,15 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 			p.ReceiverType()
 		}
 		p.SetState(1605)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1602)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -15891,31 +14817,30 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 			}
 
 			p.SetState(1607)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1608)
-			p.Match(KotlinParserDOT)
+			p.MatchFast(KotlinParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1612)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1609)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -15923,11 +14848,11 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 			}
 
 			p.SetState(1614)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	} else if p.HasError() { // JIM
@@ -15938,16 +14863,15 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 		p.FunctionTypeParameters()
 	}
 	p.SetState(1621)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1618)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15955,31 +14879,30 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 		}
 
 		p.SetState(1623)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1624)
-		p.Match(KotlinParserARROW)
+		p.MatchFast(KotlinParserARROW)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1628)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1625)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15987,11 +14910,11 @@ func (p *KotlinParser) FunctionType() (localctx IFunctionTypeContext) {
 		}
 
 		p.SetState(1630)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1631)
@@ -16061,67 +14984,39 @@ func NewReceiverTypeContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ReceiverTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ReceiverTypeContext) ParenthesizedType() IParenthesizedTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesizedTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesizedTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesizedTypeContext)
+	return nil
 }
 
 func (s *ReceiverTypeContext) NullableType() INullableTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INullableTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INullableTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INullableTypeContext)
+	return nil
 }
 
 func (s *ReceiverTypeContext) TypeReference() ITypeReferenceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeReferenceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeReferenceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeReferenceContext)
+	return nil
 }
 
 func (s *ReceiverTypeContext) TypeModifiers() ITypeModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeModifiersContext)
+	return nil
 }
 
 func (s *ReceiverTypeContext) GetRuleContext() antlr.RuleContext {
@@ -16137,10 +15032,11 @@ func (p *KotlinParser) ReceiverType() (localctx IReceiverTypeContext) {
 	_ = this
 
 	localctx = NewReceiverTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 104, KotlinParserRULE_receiverType)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1634)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 237, p.GetParserRuleContext()) == 1 {
 		{
@@ -16152,7 +15048,7 @@ func (p *KotlinParser) ReceiverType() (localctx IReceiverTypeContext) {
 		goto errorExit
 	}
 	p.SetState(1639)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16257,7 +15153,7 @@ func (s *UserTypeContext) AllSimpleUserType() []ISimpleUserTypeContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISimpleUserTypeContext); ok {
-			tst[i] = t.(ISimpleUserTypeContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16266,23 +15162,16 @@ func (s *UserTypeContext) AllSimpleUserType() []ISimpleUserTypeContext {
 }
 
 func (s *UserTypeContext) SimpleUserType(i int) ISimpleUserTypeContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleUserTypeContext); ok {
+		if child, ok := ctx.(ISimpleUserTypeContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleUserTypeContext)
+	return nil
 }
 
 func (s *UserTypeContext) AllDOT() []antlr.TerminalNode {
@@ -16314,6 +15203,7 @@ func (p *KotlinParser) UserType() (localctx IUserTypeContext) {
 	_ = this
 
 	localctx = NewUserTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 106, KotlinParserRULE_userType)
 	var _la int
 
@@ -16325,7 +15215,7 @@ func (p *KotlinParser) UserType() (localctx IUserTypeContext) {
 		p.SimpleUserType()
 	}
 	p.SetState(1658)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16336,16 +15226,15 @@ func (p *KotlinParser) UserType() (localctx IUserTypeContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1645)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1642)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -16353,31 +15242,30 @@ func (p *KotlinParser) UserType() (localctx IUserTypeContext) {
 				}
 
 				p.SetState(1647)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1648)
-				p.Match(KotlinParserDOT)
+				p.MatchFast(KotlinParserDOT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1652)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1649)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -16385,11 +15273,11 @@ func (p *KotlinParser) UserType() (localctx IUserTypeContext) {
 				}
 
 				p.SetState(1654)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1655)
@@ -16398,7 +15286,7 @@ func (p *KotlinParser) UserType() (localctx IUserTypeContext) {
 
 		}
 		p.SetState(1660)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16477,19 +15365,12 @@ func (s *ParenthesizedUserTypeContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *ParenthesizedUserTypeContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *ParenthesizedUserTypeContext) RPAREN() antlr.TerminalNode {
@@ -16505,19 +15386,12 @@ func (s *ParenthesizedUserTypeContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *ParenthesizedUserTypeContext) ParenthesizedUserType() IParenthesizedUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesizedUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesizedUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesizedUserTypeContext)
+	return nil
 }
 
 func (s *ParenthesizedUserTypeContext) GetRuleContext() antlr.RuleContext {
@@ -16533,11 +15407,12 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 	_ = this
 
 	localctx = NewParenthesizedUserTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 108, KotlinParserRULE_parenthesizedUserType)
 	var _la int
 
 	p.SetState(1693)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16547,23 +15422,22 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1661)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1665)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1662)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -16571,27 +15445,26 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 			}
 
 			p.SetState(1667)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1668)
 			p.UserType()
 		}
 		p.SetState(1672)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1669)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -16599,15 +15472,15 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 			}
 
 			p.SetState(1674)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1675)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16618,23 +15491,22 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1677)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1681)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1678)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -16642,27 +15514,26 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 			}
 
 			p.SetState(1683)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1684)
 			p.ParenthesizedUserType()
 		}
 		p.SetState(1688)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1685)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -16670,15 +15541,15 @@ func (p *KotlinParser) ParenthesizedUserType() (localctx IParenthesizedUserTypeC
 			}
 
 			p.SetState(1690)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1691)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16752,35 +15623,21 @@ func NewSimpleUserTypeContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *SimpleUserTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimpleUserTypeContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *SimpleUserTypeContext) TypeArguments() ITypeArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgumentsContext)
+	return nil
 }
 
 func (s *SimpleUserTypeContext) AllNL() []antlr.TerminalNode {
@@ -16804,6 +15661,7 @@ func (p *KotlinParser) SimpleUserType() (localctx ISimpleUserTypeContext) {
 	_ = this
 
 	localctx = NewSimpleUserTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 110, KotlinParserRULE_simpleUserType)
 	var _la int
 
@@ -16813,20 +15671,19 @@ func (p *KotlinParser) SimpleUserType() (localctx ISimpleUserTypeContext) {
 		p.SimpleIdentifier()
 	}
 	p.SetState(1703)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 248, p.GetParserRuleContext()) == 1 {
 		p.SetState(1699)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(1696)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -16834,11 +15691,11 @@ func (p *KotlinParser) SimpleUserType() (localctx ISimpleUserTypeContext) {
 			}
 
 			p.SetState(1701)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1702)
@@ -16946,7 +15803,7 @@ func (s *FunctionTypeParametersContext) AllParameter() []IParameterContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParameterContext); ok {
-			tst[i] = t.(IParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16955,23 +15812,16 @@ func (s *FunctionTypeParametersContext) AllParameter() []IParameterContext {
 }
 
 func (s *FunctionTypeParametersContext) Parameter(i int) IParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterContext); ok {
+		if child, ok := ctx.(IParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterContext)
+	return nil
 }
 
 func (s *FunctionTypeParametersContext) AllType_() []IType_Context {
@@ -16987,7 +15837,7 @@ func (s *FunctionTypeParametersContext) AllType_() []IType_Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IType_Context); ok {
-			tst[i] = t.(IType_Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16996,23 +15846,16 @@ func (s *FunctionTypeParametersContext) AllType_() []IType_Context {
 }
 
 func (s *FunctionTypeParametersContext) Type_(i int) IType_Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
+		if child, ok := ctx.(IType_Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *FunctionTypeParametersContext) AllCOMMA() []antlr.TerminalNode {
@@ -17036,6 +15879,7 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 	_ = this
 
 	localctx = NewFunctionTypeParametersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 112, KotlinParserRULE_functionTypeParameters)
 	var _la int
 
@@ -17044,14 +15888,14 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1705)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1709)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17063,7 +15907,7 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 		if _alt == 1 {
 			{
 				p.SetState(1706)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17072,7 +15916,7 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 
 		}
 		p.SetState(1711)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17082,7 +15926,7 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 		}
 	}
 	p.SetState(1714)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 250, p.GetParserRuleContext()) == 1 {
 		{
@@ -17102,7 +15946,7 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 		goto errorExit
 	}
 	p.SetState(1735)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17113,16 +15957,15 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1719)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1716)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -17130,31 +15973,30 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 				}
 
 				p.SetState(1721)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1722)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1726)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1723)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -17162,14 +16004,14 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 				}
 
 				p.SetState(1728)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			p.SetState(1731)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -17193,7 +16035,7 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 
 		}
 		p.SetState(1737)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17203,16 +16045,15 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 		}
 	}
 	p.SetState(1741)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1738)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17220,15 +16061,15 @@ func (p *KotlinParser) FunctionTypeParameters() (localctx IFunctionTypeParameter
 		}
 
 		p.SetState(1743)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1744)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -17317,7 +16158,7 @@ func (s *TypeConstraintsContext) AllTypeConstraint() []ITypeConstraintContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeConstraintContext); ok {
-			tst[i] = t.(ITypeConstraintContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17326,23 +16167,16 @@ func (s *TypeConstraintsContext) AllTypeConstraint() []ITypeConstraintContext {
 }
 
 func (s *TypeConstraintsContext) TypeConstraint(i int) ITypeConstraintContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeConstraintContext); ok {
+		if child, ok := ctx.(ITypeConstraintContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeConstraintContext)
+	return nil
 }
 
 func (s *TypeConstraintsContext) AllNL() []antlr.TerminalNode {
@@ -17374,6 +16208,7 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 	_ = this
 
 	localctx = NewTypeConstraintsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 114, KotlinParserRULE_typeConstraints)
 	var _la int
 
@@ -17382,23 +16217,22 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1746)
-		p.Match(KotlinParserWHERE)
+		p.MatchFast(KotlinParserWHERE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1750)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1747)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17406,18 +16240,18 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 		}
 
 		p.SetState(1752)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1753)
 		p.TypeConstraint()
 	}
 	p.SetState(1770)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17428,16 +16262,15 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1757)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1754)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -17445,31 +16278,30 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 				}
 
 				p.SetState(1759)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1760)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1764)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1761)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -17477,11 +16309,11 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 				}
 
 				p.SetState(1766)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1767)
@@ -17490,7 +16322,7 @@ func (p *KotlinParser) TypeConstraints() (localctx ITypeConstraintsContext) {
 
 		}
 		p.SetState(1772)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17566,19 +16398,12 @@ func NewTypeConstraintContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *TypeConstraintContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeConstraintContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *TypeConstraintContext) COLON() antlr.TerminalNode {
@@ -17586,19 +16411,12 @@ func (s *TypeConstraintContext) COLON() antlr.TerminalNode {
 }
 
 func (s *TypeConstraintContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeConstraintContext) AllAnnotation() []IAnnotationContext {
@@ -17614,7 +16432,7 @@ func (s *TypeConstraintContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17623,23 +16441,16 @@ func (s *TypeConstraintContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *TypeConstraintContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TypeConstraintContext) AllNL() []antlr.TerminalNode {
@@ -17663,16 +16474,16 @@ func (p *KotlinParser) TypeConstraint() (localctx ITypeConstraintContext) {
 	_ = this
 
 	localctx = NewTypeConstraintContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 116, KotlinParserRULE_typeConstraint)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1776)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserAT || ((int64((_la-101)) & ^0x3f) == 0 && ((int64(1)<<(_la-101))&255) != 0) {
 		{
@@ -17681,27 +16492,26 @@ func (p *KotlinParser) TypeConstraint() (localctx ITypeConstraintContext) {
 		}
 
 		p.SetState(1778)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1779)
 		p.SimpleIdentifier()
 	}
 	p.SetState(1783)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1780)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17709,31 +16519,30 @@ func (p *KotlinParser) TypeConstraint() (localctx ITypeConstraintContext) {
 		}
 
 		p.SetState(1785)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1786)
-		p.Match(KotlinParserCOLON)
+		p.MatchFast(KotlinParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1790)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1787)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17741,11 +16550,11 @@ func (p *KotlinParser) TypeConstraint() (localctx ITypeConstraintContext) {
 		}
 
 		p.SetState(1792)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1793)
@@ -17820,19 +16629,12 @@ func (s *BlockContext) LCURL() antlr.TerminalNode {
 }
 
 func (s *BlockContext) Statements() IStatementsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementsContext)
+	return nil
 }
 
 func (s *BlockContext) RCURL() antlr.TerminalNode {
@@ -17860,6 +16662,7 @@ func (p *KotlinParser) Block() (localctx IBlockContext) {
 	_ = this
 
 	localctx = NewBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 118, KotlinParserRULE_block)
 	var _la int
 
@@ -17868,14 +16671,14 @@ func (p *KotlinParser) Block() (localctx IBlockContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1795)
-		p.Match(KotlinParserLCURL)
+		p.MatchFast(KotlinParserLCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1799)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17887,7 +16690,7 @@ func (p *KotlinParser) Block() (localctx IBlockContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1796)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17896,7 +16699,7 @@ func (p *KotlinParser) Block() (localctx IBlockContext) {
 
 		}
 		p.SetState(1801)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17910,16 +16713,15 @@ func (p *KotlinParser) Block() (localctx IBlockContext) {
 		p.Statements()
 	}
 	p.SetState(1806)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(1803)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17927,15 +16729,15 @@ func (p *KotlinParser) Block() (localctx IBlockContext) {
 		}
 
 		p.SetState(1808)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1809)
-		p.Match(KotlinParserRCURL)
+		p.MatchFast(KotlinParserRCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18020,7 +16822,7 @@ func (s *StatementsContext) AllStatement() []IStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementContext); ok {
-			tst[i] = t.(IStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18029,39 +16831,25 @@ func (s *StatementsContext) AllStatement() []IStatementContext {
 }
 
 func (s *StatementsContext) Statement(i int) IStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
+		if child, ok := ctx.(IStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *StatementsContext) Semis() ISemisContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemisContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISemisContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemisContext)
+	return nil
 }
 
 func (s *StatementsContext) AllSEMICOLON() []antlr.TerminalNode {
@@ -18093,6 +16881,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 	_ = this
 
 	localctx = NewStatementsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 120, KotlinParserRULE_statements)
 	var _la int
 
@@ -18100,7 +16889,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1826)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 268, p.GetParserRuleContext()) == 1 {
 		{
@@ -18108,7 +16897,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 			p.Statement()
 		}
 		p.SetState(1820)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18119,7 +16908,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(1813)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -18145,7 +16934,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 					}
 
 					p.SetState(1815)
-					p.GetErrorHandler().Sync(p)
+					p.SyncParser(p)
 					_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 265, p.GetParserRuleContext())
 					if p.HasError() {
 						goto errorExit
@@ -18158,7 +16947,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 
 			}
 			p.SetState(1822)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -18168,7 +16957,7 @@ func (p *KotlinParser) Statements() (localctx IStatementsContext) {
 			}
 		}
 		p.SetState(1824)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 267, p.GetParserRuleContext()) == 1 {
 			{
@@ -18251,67 +17040,39 @@ func NewStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *StatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StatementContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *StatementContext) Assignment() IAssignmentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentContext)
+	return nil
 }
 
 func (s *StatementContext) LoopStatement() ILoopStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILoopStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILoopStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILoopStatementContext)
+	return nil
 }
 
 func (s *StatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *StatementContext) AllLabel() []ILabelContext {
@@ -18327,7 +17088,7 @@ func (s *StatementContext) AllLabel() []ILabelContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILabelContext); ok {
-			tst[i] = t.(ILabelContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18336,23 +17097,16 @@ func (s *StatementContext) AllLabel() []ILabelContext {
 }
 
 func (s *StatementContext) Label(i int) ILabelContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILabelContext); ok {
+		if child, ok := ctx.(ILabelContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILabelContext)
+	return nil
 }
 
 func (s *StatementContext) AllAnnotation() []IAnnotationContext {
@@ -18368,7 +17122,7 @@ func (s *StatementContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18377,23 +17131,16 @@ func (s *StatementContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *StatementContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *StatementContext) GetRuleContext() antlr.RuleContext {
@@ -18409,12 +17156,13 @@ func (p *KotlinParser) Statement() (localctx IStatementContext) {
 	_ = this
 
 	localctx = NewStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 122, KotlinParserRULE_statement)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1832)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18425,32 +17173,34 @@ func (p *KotlinParser) Statement() (localctx IStatementContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1830)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case KotlinParserIdentifierAt:
-				{
-					p.SetState(1828)
-					p.Label()
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
 				}
 
-			case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-				{
-					p.SetState(1829)
-					p.Annotation()
-				}
+				switch _lookahead {
+				case KotlinParserIdentifierAt:
+					{
+						p.SetState(1828)
+						p.Label()
+					}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+					{
+						p.SetState(1829)
+						p.Annotation()
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
 		}
 		p.SetState(1834)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18460,7 +17210,7 @@ func (p *KotlinParser) Statement() (localctx IStatementContext) {
 		}
 	}
 	p.SetState(1839)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18558,83 +17308,48 @@ func NewDeclarationContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *DeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclarationContext) ClassDeclaration() IClassDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) ObjectDeclaration() IObjectDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IObjectDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IObjectDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IObjectDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) FunctionDeclaration() IFunctionDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) PropertyDeclaration() IPropertyDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPropertyDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPropertyDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPropertyDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) TypeAlias() ITypeAliasContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeAliasContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeAliasContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeAliasContext)
+	return nil
 }
 
 func (s *DeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -18650,9 +17365,10 @@ func (p *KotlinParser) Declaration() (localctx IDeclarationContext) {
 	_ = this
 
 	localctx = NewDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 124, KotlinParserRULE_declaration)
 	p.SetState(1846)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18763,19 +17479,12 @@ func NewAssignmentContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *AssignmentContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignmentContext) DirectlyAssignableExpression() IDirectlyAssignableExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDirectlyAssignableExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDirectlyAssignableExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDirectlyAssignableExpressionContext)
+	return nil
 }
 
 func (s *AssignmentContext) ASSIGNMENT() antlr.TerminalNode {
@@ -18783,19 +17492,12 @@ func (s *AssignmentContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *AssignmentContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *AssignmentContext) AllNL() []antlr.TerminalNode {
@@ -18807,35 +17509,21 @@ func (s *AssignmentContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *AssignmentContext) AssignableExpression() IAssignableExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableExpressionContext)
+	return nil
 }
 
 func (s *AssignmentContext) AssignmentAndOperator() IAssignmentAndOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentAndOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentAndOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentAndOperatorContext)
+	return nil
 }
 
 func (s *AssignmentContext) GetRuleContext() antlr.RuleContext {
@@ -18851,11 +17539,12 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 	_ = this
 
 	localctx = NewAssignmentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 126, KotlinParserRULE_assignment)
 	var _alt int
 
 	p.SetState(1868)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18869,14 +17558,14 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 		}
 		{
 			p.SetState(1849)
-			p.Match(KotlinParserASSIGNMENT)
+			p.MatchFast(KotlinParserASSIGNMENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1853)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18888,7 +17577,7 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1850)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -18897,7 +17586,7 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 
 			}
 			p.SetState(1855)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -18922,7 +17611,7 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 			p.AssignmentAndOperator()
 		}
 		p.SetState(1863)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -18934,7 +17623,7 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1860)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -18943,7 +17632,7 @@ func (p *KotlinParser) Assignment() (localctx IAssignmentContext) {
 
 			}
 			p.SetState(1865)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -19021,19 +17710,12 @@ func NewExpressionContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *ExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExpressionContext) Disjunction() IDisjunctionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDisjunctionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDisjunctionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDisjunctionContext)
+	return nil
 }
 
 func (s *ExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -19049,6 +17731,7 @@ func (p *KotlinParser) Expression() (localctx IExpressionContext) {
 	_ = this
 
 	localctx = NewExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 128, KotlinParserRULE_expression)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -19133,7 +17816,7 @@ func (s *DisjunctionContext) AllConjunction() []IConjunctionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConjunctionContext); ok {
-			tst[i] = t.(IConjunctionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19142,23 +17825,16 @@ func (s *DisjunctionContext) AllConjunction() []IConjunctionContext {
 }
 
 func (s *DisjunctionContext) Conjunction(i int) IConjunctionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConjunctionContext); ok {
+		if child, ok := ctx.(IConjunctionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConjunctionContext)
+	return nil
 }
 
 func (s *DisjunctionContext) AllDISJ() []antlr.TerminalNode {
@@ -19190,6 +17866,7 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 	_ = this
 
 	localctx = NewDisjunctionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 130, KotlinParserRULE_disjunction)
 	var _la int
 
@@ -19201,7 +17878,7 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 		p.Conjunction()
 	}
 	p.SetState(1889)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19212,16 +17889,15 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1876)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1873)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -19229,22 +17905,22 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 				}
 
 				p.SetState(1878)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1879)
-				p.Match(KotlinParserDISJ)
+				p.MatchFast(KotlinParserDISJ)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1883)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -19256,7 +17932,7 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 				if _alt == 1 {
 					{
 						p.SetState(1880)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -19265,7 +17941,7 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 
 				}
 				p.SetState(1885)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -19281,7 +17957,7 @@ func (p *KotlinParser) Disjunction() (localctx IDisjunctionContext) {
 
 		}
 		p.SetState(1891)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19368,7 +18044,7 @@ func (s *ConjunctionContext) AllEquality() []IEqualityContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEqualityContext); ok {
-			tst[i] = t.(IEqualityContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19377,23 +18053,16 @@ func (s *ConjunctionContext) AllEquality() []IEqualityContext {
 }
 
 func (s *ConjunctionContext) Equality(i int) IEqualityContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEqualityContext); ok {
+		if child, ok := ctx.(IEqualityContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEqualityContext)
+	return nil
 }
 
 func (s *ConjunctionContext) AllCONJ() []antlr.TerminalNode {
@@ -19425,6 +18094,7 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 	_ = this
 
 	localctx = NewConjunctionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 132, KotlinParserRULE_conjunction)
 	var _la int
 
@@ -19436,7 +18106,7 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 		p.Equality()
 	}
 	p.SetState(1909)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19447,16 +18117,15 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1896)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1893)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -19464,22 +18133,22 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 				}
 
 				p.SetState(1898)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1899)
-				p.Match(KotlinParserCONJ)
+				p.MatchFast(KotlinParserCONJ)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1903)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -19491,7 +18160,7 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 				if _alt == 1 {
 					{
 						p.SetState(1900)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -19500,7 +18169,7 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 
 				}
 				p.SetState(1905)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -19516,7 +18185,7 @@ func (p *KotlinParser) Conjunction() (localctx IConjunctionContext) {
 
 		}
 		p.SetState(1911)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19603,7 +18272,7 @@ func (s *EqualityContext) AllComparison() []IComparisonContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IComparisonContext); ok {
-			tst[i] = t.(IComparisonContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19612,23 +18281,16 @@ func (s *EqualityContext) AllComparison() []IComparisonContext {
 }
 
 func (s *EqualityContext) Comparison(i int) IComparisonContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IComparisonContext); ok {
+		if child, ok := ctx.(IComparisonContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IComparisonContext)
+	return nil
 }
 
 func (s *EqualityContext) AllEqualityOperator() []IEqualityOperatorContext {
@@ -19644,7 +18306,7 @@ func (s *EqualityContext) AllEqualityOperator() []IEqualityOperatorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEqualityOperatorContext); ok {
-			tst[i] = t.(IEqualityOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19653,23 +18315,16 @@ func (s *EqualityContext) AllEqualityOperator() []IEqualityOperatorContext {
 }
 
 func (s *EqualityContext) EqualityOperator(i int) IEqualityOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEqualityOperatorContext); ok {
+		if child, ok := ctx.(IEqualityOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEqualityOperatorContext)
+	return nil
 }
 
 func (s *EqualityContext) AllNL() []antlr.TerminalNode {
@@ -19693,6 +18348,7 @@ func (p *KotlinParser) Equality() (localctx IEqualityContext) {
 	_ = this
 
 	localctx = NewEqualityContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 134, KotlinParserRULE_equality)
 	var _alt int
 
@@ -19702,7 +18358,7 @@ func (p *KotlinParser) Equality() (localctx IEqualityContext) {
 		p.Comparison()
 	}
 	p.SetState(1924)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19717,7 +18373,7 @@ func (p *KotlinParser) Equality() (localctx IEqualityContext) {
 				p.EqualityOperator()
 			}
 			p.SetState(1917)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -19729,7 +18385,7 @@ func (p *KotlinParser) Equality() (localctx IEqualityContext) {
 				if _alt == 1 {
 					{
 						p.SetState(1914)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -19738,7 +18394,7 @@ func (p *KotlinParser) Equality() (localctx IEqualityContext) {
 
 				}
 				p.SetState(1919)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -19754,7 +18410,7 @@ func (p *KotlinParser) Equality() (localctx IEqualityContext) {
 
 		}
 		p.SetState(1926)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19840,7 +18496,7 @@ func (s *ComparisonContext) AllInfixOperation() []IInfixOperationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInfixOperationContext); ok {
-			tst[i] = t.(IInfixOperationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19849,39 +18505,25 @@ func (s *ComparisonContext) AllInfixOperation() []IInfixOperationContext {
 }
 
 func (s *ComparisonContext) InfixOperation(i int) IInfixOperationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixOperationContext); ok {
+		if child, ok := ctx.(IInfixOperationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixOperationContext)
+	return nil
 }
 
 func (s *ComparisonContext) ComparisonOperator() IComparisonOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IComparisonOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IComparisonOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IComparisonOperatorContext)
+	return nil
 }
 
 func (s *ComparisonContext) AllNL() []antlr.TerminalNode {
@@ -19905,6 +18547,7 @@ func (p *KotlinParser) Comparison() (localctx IComparisonContext) {
 	_ = this
 
 	localctx = NewComparisonContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 136, KotlinParserRULE_comparison)
 	var _alt int
 
@@ -19914,7 +18557,7 @@ func (p *KotlinParser) Comparison() (localctx IComparisonContext) {
 		p.InfixOperation()
 	}
 	p.SetState(1937)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 285, p.GetParserRuleContext()) == 1 {
 		{
@@ -19922,7 +18565,7 @@ func (p *KotlinParser) Comparison() (localctx IComparisonContext) {
 			p.ComparisonOperator()
 		}
 		p.SetState(1932)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19934,7 +18577,7 @@ func (p *KotlinParser) Comparison() (localctx IComparisonContext) {
 			if _alt == 1 {
 				{
 					p.SetState(1929)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -19943,7 +18586,7 @@ func (p *KotlinParser) Comparison() (localctx IComparisonContext) {
 
 			}
 			p.SetState(1934)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20042,7 +18685,7 @@ func (s *InfixOperationContext) AllElvisExpression() []IElvisExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IElvisExpressionContext); ok {
-			tst[i] = t.(IElvisExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20051,23 +18694,16 @@ func (s *InfixOperationContext) AllElvisExpression() []IElvisExpressionContext {
 }
 
 func (s *InfixOperationContext) ElvisExpression(i int) IElvisExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElvisExpressionContext); ok {
+		if child, ok := ctx.(IElvisExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElvisExpressionContext)
+	return nil
 }
 
 func (s *InfixOperationContext) AllInOperator() []IInOperatorContext {
@@ -20083,7 +18719,7 @@ func (s *InfixOperationContext) AllInOperator() []IInOperatorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInOperatorContext); ok {
-			tst[i] = t.(IInOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20092,23 +18728,16 @@ func (s *InfixOperationContext) AllInOperator() []IInOperatorContext {
 }
 
 func (s *InfixOperationContext) InOperator(i int) IInOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInOperatorContext); ok {
+		if child, ok := ctx.(IInOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInOperatorContext)
+	return nil
 }
 
 func (s *InfixOperationContext) AllIsOperator() []IIsOperatorContext {
@@ -20124,7 +18753,7 @@ func (s *InfixOperationContext) AllIsOperator() []IIsOperatorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIsOperatorContext); ok {
-			tst[i] = t.(IIsOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20133,23 +18762,16 @@ func (s *InfixOperationContext) AllIsOperator() []IIsOperatorContext {
 }
 
 func (s *InfixOperationContext) IsOperator(i int) IIsOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIsOperatorContext); ok {
+		if child, ok := ctx.(IIsOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIsOperatorContext)
+	return nil
 }
 
 func (s *InfixOperationContext) AllType_() []IType_Context {
@@ -20165,7 +18787,7 @@ func (s *InfixOperationContext) AllType_() []IType_Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IType_Context); ok {
-			tst[i] = t.(IType_Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20174,23 +18796,16 @@ func (s *InfixOperationContext) AllType_() []IType_Context {
 }
 
 func (s *InfixOperationContext) Type_(i int) IType_Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
+		if child, ok := ctx.(IType_Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *InfixOperationContext) AllNL() []antlr.TerminalNode {
@@ -20214,6 +18829,7 @@ func (p *KotlinParser) InfixOperation() (localctx IInfixOperationContext) {
 	_ = this
 
 	localctx = NewInfixOperationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 138, KotlinParserRULE_infixOperation)
 	var _la int
 
@@ -20225,7 +18841,7 @@ func (p *KotlinParser) InfixOperation() (localctx IInfixOperationContext) {
 		p.ElvisExpression()
 	}
 	p.SetState(1960)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20236,40 +18852,20 @@ func (p *KotlinParser) InfixOperation() (localctx IInfixOperationContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1958)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case KotlinParserIN, KotlinParserNOT_IN:
-				{
-					p.SetState(1940)
-					p.InOperator()
-				}
-				p.SetState(1944)
-				p.GetErrorHandler().Sync(p)
+			{
+				_lookahead := p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 286, p.GetParserRuleContext())
-				if p.HasError() {
-					goto errorExit
-				}
-				for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-					if _alt == 1 {
-						{
-							p.SetState(1941)
-							p.Match(KotlinParserNL)
-							if p.HasError() {
-								// Recognition error - abort rule
-								goto errorExit
-							}
-						}
 
+				switch _lookahead {
+				case KotlinParserIN, KotlinParserNOT_IN:
+					{
+						p.SetState(1940)
+						p.InOperator()
 					}
-					p.SetState(1946)
-					p.GetErrorHandler().Sync(p)
+					p.SetState(1944)
+					p.SyncParser(p)
 					if p.HasError() {
 						goto errorExit
 					}
@@ -20277,54 +18873,75 @@ func (p *KotlinParser) InfixOperation() (localctx IInfixOperationContext) {
 					if p.HasError() {
 						goto errorExit
 					}
-				}
-				{
-					p.SetState(1947)
-					p.ElvisExpression()
-				}
+					for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+						if _alt == 1 {
+							{
+								p.SetState(1941)
+								p.MatchFast(KotlinParserNL)
+								if p.HasError() {
+									// Recognition error - abort rule
+									goto errorExit
+								}
+							}
 
-			case KotlinParserIS, KotlinParserNOT_IS:
-				{
-					p.SetState(1949)
-					p.IsOperator()
-				}
-				p.SetState(1953)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
-
-				for _la == KotlinParserNL {
-					{
-						p.SetState(1950)
-						p.Match(KotlinParserNL)
+						}
+						p.SetState(1946)
+						p.SyncParser(p)
 						if p.HasError() {
-							// Recognition error - abort rule
+							goto errorExit
+						}
+						_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 286, p.GetParserRuleContext())
+						if p.HasError() {
 							goto errorExit
 						}
 					}
+					{
+						p.SetState(1947)
+						p.ElvisExpression()
+					}
 
-					p.SetState(1955)
-					p.GetErrorHandler().Sync(p)
+				case KotlinParserIS, KotlinParserNOT_IS:
+					{
+						p.SetState(1949)
+						p.IsOperator()
+					}
+					p.SetState(1953)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
-				}
-				{
-					p.SetState(1956)
-					p.Type_()
-				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+					for _la == KotlinParserNL {
+						{
+							p.SetState(1950)
+							p.MatchFast(KotlinParserNL)
+							if p.HasError() {
+								// Recognition error - abort rule
+								goto errorExit
+							}
+						}
+
+						p.SetState(1955)
+						_la = p.SyncLA1For(p)
+						if p.HasError() {
+							goto errorExit
+						}
+
+					}
+					{
+						p.SetState(1956)
+						p.Type_()
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
 		}
 		p.SetState(1962)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20411,7 +19028,7 @@ func (s *ElvisExpressionContext) AllInfixFunctionCall() []IInfixFunctionCallCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInfixFunctionCallContext); ok {
-			tst[i] = t.(IInfixFunctionCallContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20420,23 +19037,16 @@ func (s *ElvisExpressionContext) AllInfixFunctionCall() []IInfixFunctionCallCont
 }
 
 func (s *ElvisExpressionContext) InfixFunctionCall(i int) IInfixFunctionCallContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInfixFunctionCallContext); ok {
+		if child, ok := ctx.(IInfixFunctionCallContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInfixFunctionCallContext)
+	return nil
 }
 
 func (s *ElvisExpressionContext) AllElvis() []IElvisContext {
@@ -20452,7 +19062,7 @@ func (s *ElvisExpressionContext) AllElvis() []IElvisContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IElvisContext); ok {
-			tst[i] = t.(IElvisContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20461,23 +19071,16 @@ func (s *ElvisExpressionContext) AllElvis() []IElvisContext {
 }
 
 func (s *ElvisExpressionContext) Elvis(i int) IElvisContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElvisContext); ok {
+		if child, ok := ctx.(IElvisContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElvisContext)
+	return nil
 }
 
 func (s *ElvisExpressionContext) AllNL() []antlr.TerminalNode {
@@ -20501,6 +19104,7 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 	_ = this
 
 	localctx = NewElvisExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 140, KotlinParserRULE_elvisExpression)
 	var _la int
 
@@ -20512,7 +19116,7 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 		p.InfixFunctionCall()
 	}
 	p.SetState(1981)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20523,16 +19127,15 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1967)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(1964)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -20540,18 +19143,18 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 				}
 
 				p.SetState(1969)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1970)
 				p.Elvis()
 			}
 			p.SetState(1974)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20563,7 +19166,7 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 				if _alt == 1 {
 					{
 						p.SetState(1971)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -20572,7 +19175,7 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 
 				}
 				p.SetState(1976)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -20588,7 +19191,7 @@ func (p *KotlinParser) ElvisExpression() (localctx IElvisExpressionContext) {
 
 		}
 		p.SetState(1983)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20675,7 +19278,7 @@ func (s *InfixFunctionCallContext) AllRangeExpression() []IRangeExpressionContex
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IRangeExpressionContext); ok {
-			tst[i] = t.(IRangeExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20684,23 +19287,16 @@ func (s *InfixFunctionCallContext) AllRangeExpression() []IRangeExpressionContex
 }
 
 func (s *InfixFunctionCallContext) RangeExpression(i int) IRangeExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRangeExpressionContext); ok {
+		if child, ok := ctx.(IRangeExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRangeExpressionContext)
+	return nil
 }
 
 func (s *InfixFunctionCallContext) AllSimpleIdentifier() []ISimpleIdentifierContext {
@@ -20716,7 +19312,7 @@ func (s *InfixFunctionCallContext) AllSimpleIdentifier() []ISimpleIdentifierCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISimpleIdentifierContext); ok {
-			tst[i] = t.(ISimpleIdentifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20725,23 +19321,16 @@ func (s *InfixFunctionCallContext) AllSimpleIdentifier() []ISimpleIdentifierCont
 }
 
 func (s *InfixFunctionCallContext) SimpleIdentifier(i int) ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *InfixFunctionCallContext) AllNL() []antlr.TerminalNode {
@@ -20765,6 +19354,7 @@ func (p *KotlinParser) InfixFunctionCall() (localctx IInfixFunctionCallContext) 
 	_ = this
 
 	localctx = NewInfixFunctionCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 142, KotlinParserRULE_infixFunctionCall)
 	var _alt int
 
@@ -20774,7 +19364,7 @@ func (p *KotlinParser) InfixFunctionCall() (localctx IInfixFunctionCallContext) 
 		p.RangeExpression()
 	}
 	p.SetState(1996)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20789,7 +19379,7 @@ func (p *KotlinParser) InfixFunctionCall() (localctx IInfixFunctionCallContext) 
 				p.SimpleIdentifier()
 			}
 			p.SetState(1989)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -20801,7 +19391,7 @@ func (p *KotlinParser) InfixFunctionCall() (localctx IInfixFunctionCallContext) 
 				if _alt == 1 {
 					{
 						p.SetState(1986)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -20810,7 +19400,7 @@ func (p *KotlinParser) InfixFunctionCall() (localctx IInfixFunctionCallContext) 
 
 				}
 				p.SetState(1991)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -20826,7 +19416,7 @@ func (p *KotlinParser) InfixFunctionCall() (localctx IInfixFunctionCallContext) 
 
 		}
 		p.SetState(1998)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20915,7 +19505,7 @@ func (s *RangeExpressionContext) AllAdditiveExpression() []IAdditiveExpressionCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAdditiveExpressionContext); ok {
-			tst[i] = t.(IAdditiveExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20924,23 +19514,16 @@ func (s *RangeExpressionContext) AllAdditiveExpression() []IAdditiveExpressionCo
 }
 
 func (s *RangeExpressionContext) AdditiveExpression(i int) IAdditiveExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAdditiveExpressionContext); ok {
+		if child, ok := ctx.(IAdditiveExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAdditiveExpressionContext)
+	return nil
 }
 
 func (s *RangeExpressionContext) AllRANGE() []antlr.TerminalNode {
@@ -20980,6 +19563,7 @@ func (p *KotlinParser) RangeExpression() (localctx IRangeExpressionContext) {
 	_ = this
 
 	localctx = NewRangeExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 144, KotlinParserRULE_rangeExpression)
 	var _la int
 
@@ -20991,7 +19575,7 @@ func (p *KotlinParser) RangeExpression() (localctx IRangeExpressionContext) {
 		p.AdditiveExpression()
 	}
 	p.SetState(2010)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21013,7 +19597,7 @@ func (p *KotlinParser) RangeExpression() (localctx IRangeExpressionContext) {
 				}
 			}
 			p.SetState(2004)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -21025,7 +19609,7 @@ func (p *KotlinParser) RangeExpression() (localctx IRangeExpressionContext) {
 				if _alt == 1 {
 					{
 						p.SetState(2001)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -21034,7 +19618,7 @@ func (p *KotlinParser) RangeExpression() (localctx IRangeExpressionContext) {
 
 				}
 				p.SetState(2006)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -21050,7 +19634,7 @@ func (p *KotlinParser) RangeExpression() (localctx IRangeExpressionContext) {
 
 		}
 		p.SetState(2012)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -21137,7 +19721,7 @@ func (s *AdditiveExpressionContext) AllMultiplicativeExpression() []IMultiplicat
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMultiplicativeExpressionContext); ok {
-			tst[i] = t.(IMultiplicativeExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21146,23 +19730,16 @@ func (s *AdditiveExpressionContext) AllMultiplicativeExpression() []IMultiplicat
 }
 
 func (s *AdditiveExpressionContext) MultiplicativeExpression(i int) IMultiplicativeExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiplicativeExpressionContext); ok {
+		if child, ok := ctx.(IMultiplicativeExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiplicativeExpressionContext)
+	return nil
 }
 
 func (s *AdditiveExpressionContext) AllAdditiveOperator() []IAdditiveOperatorContext {
@@ -21178,7 +19755,7 @@ func (s *AdditiveExpressionContext) AllAdditiveOperator() []IAdditiveOperatorCon
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAdditiveOperatorContext); ok {
-			tst[i] = t.(IAdditiveOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21187,23 +19764,16 @@ func (s *AdditiveExpressionContext) AllAdditiveOperator() []IAdditiveOperatorCon
 }
 
 func (s *AdditiveExpressionContext) AdditiveOperator(i int) IAdditiveOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAdditiveOperatorContext); ok {
+		if child, ok := ctx.(IAdditiveOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAdditiveOperatorContext)
+	return nil
 }
 
 func (s *AdditiveExpressionContext) AllNL() []antlr.TerminalNode {
@@ -21227,6 +19797,7 @@ func (p *KotlinParser) AdditiveExpression() (localctx IAdditiveExpressionContext
 	_ = this
 
 	localctx = NewAdditiveExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 146, KotlinParserRULE_additiveExpression)
 	var _alt int
 
@@ -21236,7 +19807,7 @@ func (p *KotlinParser) AdditiveExpression() (localctx IAdditiveExpressionContext
 		p.MultiplicativeExpression()
 	}
 	p.SetState(2025)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21251,7 +19822,7 @@ func (p *KotlinParser) AdditiveExpression() (localctx IAdditiveExpressionContext
 				p.AdditiveOperator()
 			}
 			p.SetState(2018)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -21263,7 +19834,7 @@ func (p *KotlinParser) AdditiveExpression() (localctx IAdditiveExpressionContext
 				if _alt == 1 {
 					{
 						p.SetState(2015)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -21272,7 +19843,7 @@ func (p *KotlinParser) AdditiveExpression() (localctx IAdditiveExpressionContext
 
 				}
 				p.SetState(2020)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -21288,7 +19859,7 @@ func (p *KotlinParser) AdditiveExpression() (localctx IAdditiveExpressionContext
 
 		}
 		p.SetState(2027)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -21375,7 +19946,7 @@ func (s *MultiplicativeExpressionContext) AllAsExpression() []IAsExpressionConte
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAsExpressionContext); ok {
-			tst[i] = t.(IAsExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21384,23 +19955,16 @@ func (s *MultiplicativeExpressionContext) AllAsExpression() []IAsExpressionConte
 }
 
 func (s *MultiplicativeExpressionContext) AsExpression(i int) IAsExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAsExpressionContext); ok {
+		if child, ok := ctx.(IAsExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAsExpressionContext)
+	return nil
 }
 
 func (s *MultiplicativeExpressionContext) AllMultiplicativeOperator() []IMultiplicativeOperatorContext {
@@ -21416,7 +19980,7 @@ func (s *MultiplicativeExpressionContext) AllMultiplicativeOperator() []IMultipl
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMultiplicativeOperatorContext); ok {
-			tst[i] = t.(IMultiplicativeOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21425,23 +19989,16 @@ func (s *MultiplicativeExpressionContext) AllMultiplicativeOperator() []IMultipl
 }
 
 func (s *MultiplicativeExpressionContext) MultiplicativeOperator(i int) IMultiplicativeOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiplicativeOperatorContext); ok {
+		if child, ok := ctx.(IMultiplicativeOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiplicativeOperatorContext)
+	return nil
 }
 
 func (s *MultiplicativeExpressionContext) AllNL() []antlr.TerminalNode {
@@ -21465,6 +20022,7 @@ func (p *KotlinParser) MultiplicativeExpression() (localctx IMultiplicativeExpre
 	_ = this
 
 	localctx = NewMultiplicativeExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 148, KotlinParserRULE_multiplicativeExpression)
 	var _alt int
 
@@ -21474,7 +20032,7 @@ func (p *KotlinParser) MultiplicativeExpression() (localctx IMultiplicativeExpre
 		p.AsExpression()
 	}
 	p.SetState(2040)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21489,7 +20047,7 @@ func (p *KotlinParser) MultiplicativeExpression() (localctx IMultiplicativeExpre
 				p.MultiplicativeOperator()
 			}
 			p.SetState(2033)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -21501,7 +20059,7 @@ func (p *KotlinParser) MultiplicativeExpression() (localctx IMultiplicativeExpre
 				if _alt == 1 {
 					{
 						p.SetState(2030)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -21510,7 +20068,7 @@ func (p *KotlinParser) MultiplicativeExpression() (localctx IMultiplicativeExpre
 
 				}
 				p.SetState(2035)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -21526,7 +20084,7 @@ func (p *KotlinParser) MultiplicativeExpression() (localctx IMultiplicativeExpre
 
 		}
 		p.SetState(2042)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -21600,51 +20158,30 @@ func NewAsExpressionContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *AsExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AsExpressionContext) PrefixUnaryExpression() IPrefixUnaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrefixUnaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrefixUnaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrefixUnaryExpressionContext)
+	return nil
 }
 
 func (s *AsExpressionContext) AsOperator() IAsOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAsOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAsOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAsOperatorContext)
+	return nil
 }
 
 func (s *AsExpressionContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *AsExpressionContext) AllNL() []antlr.TerminalNode {
@@ -21668,6 +20205,7 @@ func (p *KotlinParser) AsExpression() (localctx IAsExpressionContext) {
 	_ = this
 
 	localctx = NewAsExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 150, KotlinParserRULE_asExpression)
 	var _la int
 
@@ -21677,20 +20215,19 @@ func (p *KotlinParser) AsExpression() (localctx IAsExpressionContext) {
 		p.PrefixUnaryExpression()
 	}
 	p.SetState(2059)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 303, p.GetParserRuleContext()) == 1 {
 		p.SetState(2047)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2044)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -21698,27 +20235,26 @@ func (p *KotlinParser) AsExpression() (localctx IAsExpressionContext) {
 			}
 
 			p.SetState(2049)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2050)
 			p.AsOperator()
 		}
 		p.SetState(2054)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2051)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -21726,11 +20262,11 @@ func (p *KotlinParser) AsExpression() (localctx IAsExpressionContext) {
 			}
 
 			p.SetState(2056)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2057)
@@ -21803,19 +20339,12 @@ func NewPrefixUnaryExpressionContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *PrefixUnaryExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PrefixUnaryExpressionContext) PostfixUnaryExpression() IPostfixUnaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixUnaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixUnaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixUnaryExpressionContext)
+	return nil
 }
 
 func (s *PrefixUnaryExpressionContext) AllUnaryPrefix() []IUnaryPrefixContext {
@@ -21831,7 +20360,7 @@ func (s *PrefixUnaryExpressionContext) AllUnaryPrefix() []IUnaryPrefixContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUnaryPrefixContext); ok {
-			tst[i] = t.(IUnaryPrefixContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21840,23 +20369,16 @@ func (s *PrefixUnaryExpressionContext) AllUnaryPrefix() []IUnaryPrefixContext {
 }
 
 func (s *PrefixUnaryExpressionContext) UnaryPrefix(i int) IUnaryPrefixContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnaryPrefixContext); ok {
+		if child, ok := ctx.(IUnaryPrefixContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnaryPrefixContext)
+	return nil
 }
 
 func (s *PrefixUnaryExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -21872,12 +20394,13 @@ func (p *KotlinParser) PrefixUnaryExpression() (localctx IPrefixUnaryExpressionC
 	_ = this
 
 	localctx = NewPrefixUnaryExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 152, KotlinParserRULE_prefixUnaryExpression)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2064)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21894,7 +20417,7 @@ func (p *KotlinParser) PrefixUnaryExpression() (localctx IPrefixUnaryExpressionC
 
 		}
 		p.SetState(2066)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -21972,51 +20495,30 @@ func NewUnaryPrefixContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *UnaryPrefixContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *UnaryPrefixContext) Annotation() IAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *UnaryPrefixContext) Label() ILabelContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILabelContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILabelContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILabelContext)
+	return nil
 }
 
 func (s *UnaryPrefixContext) PrefixUnaryOperator() IPrefixUnaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrefixUnaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrefixUnaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrefixUnaryOperatorContext)
+	return nil
 }
 
 func (s *UnaryPrefixContext) AllNL() []antlr.TerminalNode {
@@ -22040,59 +20542,40 @@ func (p *KotlinParser) UnaryPrefix() (localctx IUnaryPrefixContext) {
 	_ = this
 
 	localctx = NewUnaryPrefixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 154, KotlinParserRULE_unaryPrefix)
 	var _alt int
 
 	p.SetState(2078)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2069)
-			p.Annotation()
-		}
-
-	case KotlinParserIdentifierAt:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2070)
-			p.Label()
-		}
-
-	case KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2071)
-			p.PrefixUnaryOperator()
-		}
-		p.SetState(2075)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 305, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(2072)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
 
+		switch _lookahead {
+		case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2069)
+				p.Annotation()
 			}
-			p.SetState(2077)
-			p.GetErrorHandler().Sync(p)
+
+		case KotlinParserIdentifierAt:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2070)
+				p.Label()
+			}
+
+		case KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2071)
+				p.PrefixUnaryOperator()
+			}
+			p.SetState(2075)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -22100,11 +20583,33 @@ func (p *KotlinParser) UnaryPrefix() (localctx IUnaryPrefixContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2072)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+				}
+				p.SetState(2077)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 305, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -22169,19 +20674,12 @@ func NewPostfixUnaryExpressionContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *PostfixUnaryExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PostfixUnaryExpressionContext) PrimaryExpression() IPrimaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrimaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrimaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrimaryExpressionContext)
+	return nil
 }
 
 func (s *PostfixUnaryExpressionContext) AllPostfixUnarySuffix() []IPostfixUnarySuffixContext {
@@ -22197,7 +20695,7 @@ func (s *PostfixUnaryExpressionContext) AllPostfixUnarySuffix() []IPostfixUnaryS
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPostfixUnarySuffixContext); ok {
-			tst[i] = t.(IPostfixUnarySuffixContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22206,23 +20704,16 @@ func (s *PostfixUnaryExpressionContext) AllPostfixUnarySuffix() []IPostfixUnaryS
 }
 
 func (s *PostfixUnaryExpressionContext) PostfixUnarySuffix(i int) IPostfixUnarySuffixContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixUnarySuffixContext); ok {
+		if child, ok := ctx.(IPostfixUnarySuffixContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixUnarySuffixContext)
+	return nil
 }
 
 func (s *PostfixUnaryExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -22238,11 +20729,12 @@ func (p *KotlinParser) PostfixUnaryExpression() (localctx IPostfixUnaryExpressio
 	_ = this
 
 	localctx = NewPostfixUnaryExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 156, KotlinParserRULE_postfixUnaryExpression)
 	var _alt int
 
 	p.SetState(2087)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22262,7 +20754,7 @@ func (p *KotlinParser) PostfixUnaryExpression() (localctx IPostfixUnaryExpressio
 			p.PrimaryExpression()
 		}
 		p.SetState(2083)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -22281,7 +20773,7 @@ func (p *KotlinParser) PostfixUnaryExpression() (localctx IPostfixUnaryExpressio
 			}
 
 			p.SetState(2085)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 307, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
@@ -22356,83 +20848,48 @@ func NewPostfixUnarySuffixContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *PostfixUnarySuffixContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PostfixUnarySuffixContext) PostfixUnaryOperator() IPostfixUnaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixUnaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixUnaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixUnaryOperatorContext)
+	return nil
 }
 
 func (s *PostfixUnarySuffixContext) TypeArguments() ITypeArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgumentsContext)
+	return nil
 }
 
 func (s *PostfixUnarySuffixContext) CallSuffix() ICallSuffixContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICallSuffixContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICallSuffixContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICallSuffixContext)
+	return nil
 }
 
 func (s *PostfixUnarySuffixContext) IndexingSuffix() IIndexingSuffixContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexingSuffixContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndexingSuffixContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexingSuffixContext)
+	return nil
 }
 
 func (s *PostfixUnarySuffixContext) NavigationSuffix() INavigationSuffixContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INavigationSuffixContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INavigationSuffixContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INavigationSuffixContext)
+	return nil
 }
 
 func (s *PostfixUnarySuffixContext) GetRuleContext() antlr.RuleContext {
@@ -22448,9 +20905,10 @@ func (p *KotlinParser) PostfixUnarySuffix() (localctx IPostfixUnarySuffixContext
 	_ = this
 
 	localctx = NewPostfixUnarySuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 158, KotlinParserRULE_postfixUnarySuffix)
 	p.SetState(2094)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22557,51 +21015,30 @@ func NewDirectlyAssignableExpressionContext(parser antlr.Parser, parent antlr.Pa
 func (s *DirectlyAssignableExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DirectlyAssignableExpressionContext) PostfixUnaryExpression() IPostfixUnaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixUnaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixUnaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixUnaryExpressionContext)
+	return nil
 }
 
 func (s *DirectlyAssignableExpressionContext) AssignableSuffix() IAssignableSuffixContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableSuffixContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableSuffixContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableSuffixContext)
+	return nil
 }
 
 func (s *DirectlyAssignableExpressionContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *DirectlyAssignableExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -22617,9 +21054,10 @@ func (p *KotlinParser) DirectlyAssignableExpression() (localctx IDirectlyAssigna
 	_ = this
 
 	localctx = NewDirectlyAssignableExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 160, KotlinParserRULE_directlyAssignableExpression)
 	p.SetState(2100)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22707,19 +21145,12 @@ func NewAssignableExpressionContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *AssignableExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignableExpressionContext) PrefixUnaryExpression() IPrefixUnaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrefixUnaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrefixUnaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrefixUnaryExpressionContext)
+	return nil
 }
 
 func (s *AssignableExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -22735,6 +21166,7 @@ func (p *KotlinParser) AssignableExpression() (localctx IAssignableExpressionCon
 	_ = this
 
 	localctx = NewAssignableExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 162, KotlinParserRULE_assignableExpression)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -22804,51 +21236,30 @@ func NewAssignableSuffixContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *AssignableSuffixContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignableSuffixContext) TypeArguments() ITypeArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgumentsContext)
+	return nil
 }
 
 func (s *AssignableSuffixContext) IndexingSuffix() IIndexingSuffixContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexingSuffixContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndexingSuffixContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexingSuffixContext)
+	return nil
 }
 
 func (s *AssignableSuffixContext) NavigationSuffix() INavigationSuffixContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INavigationSuffixContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INavigationSuffixContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INavigationSuffixContext)
+	return nil
 }
 
 func (s *AssignableSuffixContext) GetRuleContext() antlr.RuleContext {
@@ -22864,38 +21275,41 @@ func (p *KotlinParser) AssignableSuffix() (localctx IAssignableSuffixContext) {
 	_ = this
 
 	localctx = NewAssignableSuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 164, KotlinParserRULE_assignableSuffix)
 	p.SetState(2107)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserLANGLE:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2104)
-			p.TypeArguments()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserLSQUARE:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2105)
-			p.IndexingSuffix()
-		}
+		switch _lookahead {
+		case KotlinParserLANGLE:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2104)
+				p.TypeArguments()
+			}
 
-	case KotlinParserNL, KotlinParserDOT, KotlinParserCOLONCOLON, KotlinParserQUEST_NO_WS:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2106)
-			p.NavigationSuffix()
-		}
+		case KotlinParserLSQUARE:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2105)
+				p.IndexingSuffix()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserNL, KotlinParserDOT, KotlinParserCOLONCOLON, KotlinParserQUEST_NO_WS:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2106)
+				p.NavigationSuffix()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -22981,7 +21395,7 @@ func (s *IndexingSuffixContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22990,23 +21404,16 @@ func (s *IndexingSuffixContext) AllExpression() []IExpressionContext {
 }
 
 func (s *IndexingSuffixContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IndexingSuffixContext) RSQUARE() antlr.TerminalNode {
@@ -23042,6 +21449,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 	_ = this
 
 	localctx = NewIndexingSuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 166, KotlinParserRULE_indexingSuffix)
 	var _la int
 
@@ -23050,14 +21458,14 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2109)
-		p.Match(KotlinParserLSQUARE)
+		p.MatchFast(KotlinParserLSQUARE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2113)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23069,7 +21477,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2110)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -23078,7 +21486,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 
 		}
 		p.SetState(2115)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23092,7 +21500,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 		p.Expression()
 	}
 	p.SetState(2133)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23103,16 +21511,15 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(2120)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2117)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -23120,22 +21527,22 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 				}
 
 				p.SetState(2122)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2123)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(2127)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -23147,7 +21554,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 				if _alt == 1 {
 					{
 						p.SetState(2124)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -23156,7 +21563,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 
 				}
 				p.SetState(2129)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -23172,7 +21579,7 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 
 		}
 		p.SetState(2135)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23182,16 +21589,15 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 		}
 	}
 	p.SetState(2139)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2136)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23199,15 +21605,15 @@ func (p *KotlinParser) IndexingSuffix() (localctx IIndexingSuffixContext) {
 		}
 
 		p.SetState(2141)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2142)
-		p.Match(KotlinParserRSQUARE)
+		p.MatchFast(KotlinParserRSQUARE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -23279,51 +21685,30 @@ func NewNavigationSuffixContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *NavigationSuffixContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NavigationSuffixContext) MemberAccessOperator() IMemberAccessOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberAccessOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberAccessOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberAccessOperatorContext)
+	return nil
 }
 
 func (s *NavigationSuffixContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *NavigationSuffixContext) ParenthesizedExpression() IParenthesizedExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesizedExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesizedExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesizedExpressionContext)
+	return nil
 }
 
 func (s *NavigationSuffixContext) CLASS() antlr.TerminalNode {
@@ -23351,21 +21736,21 @@ func (p *KotlinParser) NavigationSuffix() (localctx INavigationSuffixContext) {
 	_ = this
 
 	localctx = NewNavigationSuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 168, KotlinParserRULE_navigationSuffix)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2147)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2144)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23373,27 +21758,26 @@ func (p *KotlinParser) NavigationSuffix() (localctx INavigationSuffixContext) {
 		}
 
 		p.SetState(2149)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2150)
 		p.MemberAccessOperator()
 	}
 	p.SetState(2154)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2151)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23401,44 +21785,46 @@ func (p *KotlinParser) NavigationSuffix() (localctx INavigationSuffixContext) {
 		}
 
 		p.SetState(2156)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(2160)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		{
-			p.SetState(2157)
-			p.SimpleIdentifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserLPAREN:
-		{
-			p.SetState(2158)
-			p.ParenthesizedExpression()
-		}
-
-	case KotlinParserCLASS:
-		{
-			p.SetState(2159)
-			p.Match(KotlinParserCLASS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			{
+				p.SetState(2157)
+				p.SimpleIdentifier()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserLPAREN:
+			{
+				p.SetState(2158)
+				p.ParenthesizedExpression()
+			}
+
+		case KotlinParserCLASS:
+			{
+				p.SetState(2159)
+				p.MatchFast(KotlinParserCLASS)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -23503,51 +21889,30 @@ func NewCallSuffixContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *CallSuffixContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *CallSuffixContext) AnnotatedLambda() IAnnotatedLambdaContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotatedLambdaContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotatedLambdaContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotatedLambdaContext)
+	return nil
 }
 
 func (s *CallSuffixContext) TypeArguments() ITypeArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeArgumentsContext)
+	return nil
 }
 
 func (s *CallSuffixContext) ValueArguments() IValueArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IValueArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IValueArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IValueArgumentsContext)
+	return nil
 }
 
 func (s *CallSuffixContext) GetRuleContext() antlr.RuleContext {
@@ -23563,11 +21928,12 @@ func (p *KotlinParser) CallSuffix() (localctx ICallSuffixContext) {
 	_ = this
 
 	localctx = NewCallSuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 170, KotlinParserRULE_callSuffix)
 	var _la int
 
 	p.SetState(2173)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23576,11 +21942,10 @@ func (p *KotlinParser) CallSuffix() (localctx ICallSuffixContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(2163)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == KotlinParserLANGLE {
 			{
@@ -23590,11 +21955,10 @@ func (p *KotlinParser) CallSuffix() (localctx ICallSuffixContext) {
 
 		}
 		p.SetState(2166)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == KotlinParserLPAREN {
 			{
@@ -23611,11 +21975,10 @@ func (p *KotlinParser) CallSuffix() (localctx ICallSuffixContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(2170)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == KotlinParserLANGLE {
 			{
@@ -23698,19 +22061,12 @@ func NewAnnotatedLambdaContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *AnnotatedLambdaContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AnnotatedLambdaContext) LambdaLiteral() ILambdaLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaLiteralContext)
+	return nil
 }
 
 func (s *AnnotatedLambdaContext) AllAnnotation() []IAnnotationContext {
@@ -23726,7 +22082,7 @@ func (s *AnnotatedLambdaContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23735,39 +22091,25 @@ func (s *AnnotatedLambdaContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *AnnotatedLambdaContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *AnnotatedLambdaContext) Label() ILabelContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILabelContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILabelContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILabelContext)
+	return nil
 }
 
 func (s *AnnotatedLambdaContext) AllNL() []antlr.TerminalNode {
@@ -23791,16 +22133,16 @@ func (p *KotlinParser) AnnotatedLambda() (localctx IAnnotatedLambdaContext) {
 	_ = this
 
 	localctx = NewAnnotatedLambdaContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 172, KotlinParserRULE_annotatedLambda)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2178)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserAT || ((int64((_la-101)) & ^0x3f) == 0 && ((int64(1)<<(_la-101))&255) != 0) {
 		{
@@ -23809,18 +22151,17 @@ func (p *KotlinParser) AnnotatedLambda() (localctx IAnnotatedLambdaContext) {
 		}
 
 		p.SetState(2180)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(2182)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserIdentifierAt {
 		{
@@ -23830,16 +22171,15 @@ func (p *KotlinParser) AnnotatedLambda() (localctx IAnnotatedLambdaContext) {
 
 	}
 	p.SetState(2187)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2184)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23847,11 +22187,11 @@ func (p *KotlinParser) AnnotatedLambda() (localctx IAnnotatedLambdaContext) {
 		}
 
 		p.SetState(2189)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2190)
@@ -23953,7 +22293,7 @@ func (s *ValueArgumentsContext) AllValueArgument() []IValueArgumentContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IValueArgumentContext); ok {
-			tst[i] = t.(IValueArgumentContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23962,23 +22302,16 @@ func (s *ValueArgumentsContext) AllValueArgument() []IValueArgumentContext {
 }
 
 func (s *ValueArgumentsContext) ValueArgument(i int) IValueArgumentContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IValueArgumentContext); ok {
+		if child, ok := ctx.(IValueArgumentContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IValueArgumentContext)
+	return nil
 }
 
 func (s *ValueArgumentsContext) AllCOMMA() []antlr.TerminalNode {
@@ -24002,6 +22335,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 	_ = this
 
 	localctx = NewValueArgumentsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 174, KotlinParserRULE_valueArguments)
 	var _la int
 
@@ -24010,14 +22344,14 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2192)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2196)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24029,7 +22363,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2193)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -24038,7 +22372,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 
 		}
 		p.SetState(2198)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -24048,11 +22382,10 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 		}
 	}
 	p.SetState(2228)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&6845476381510117920) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&-36443801629) != 0) || ((int64((_la-129)) & ^0x3f) == 0 && ((int64(1)<<(_la-129))&12576767) != 0) {
 		{
@@ -24060,7 +22393,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 			p.ValueArgument()
 		}
 		p.SetState(2216)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -24071,16 +22404,15 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(2203)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == KotlinParserNL {
 					{
 						p.SetState(2200)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -24088,22 +22420,22 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 					}
 
 					p.SetState(2205)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(2206)
-					p.Match(KotlinParserCOMMA)
+					p.MatchFast(KotlinParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(2210)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -24115,7 +22447,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 					if _alt == 1 {
 						{
 							p.SetState(2207)
-							p.Match(KotlinParserNL)
+							p.MatchFast(KotlinParserNL)
 							if p.HasError() {
 								// Recognition error - abort rule
 								goto errorExit
@@ -24124,7 +22456,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 
 					}
 					p.SetState(2212)
-					p.GetErrorHandler().Sync(p)
+					p.SyncParser(p)
 					if p.HasError() {
 						goto errorExit
 					}
@@ -24140,7 +22472,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 
 			}
 			p.SetState(2218)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -24150,16 +22482,15 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 			}
 		}
 		p.SetState(2222)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2219)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -24167,23 +22498,22 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 			}
 
 			p.SetState(2224)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(2226)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == KotlinParserCOMMA {
 			{
 				p.SetState(2225)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -24195,7 +22525,7 @@ func (p *KotlinParser) ValueArguments() (localctx IValueArgumentsContext) {
 	}
 	{
 		p.SetState(2230)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24285,7 +22615,7 @@ func (s *TypeArgumentsContext) AllTypeProjection() []ITypeProjectionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeProjectionContext); ok {
-			tst[i] = t.(ITypeProjectionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24294,23 +22624,16 @@ func (s *TypeArgumentsContext) AllTypeProjection() []ITypeProjectionContext {
 }
 
 func (s *TypeArgumentsContext) TypeProjection(i int) ITypeProjectionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeProjectionContext); ok {
+		if child, ok := ctx.(ITypeProjectionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeProjectionContext)
+	return nil
 }
 
 func (s *TypeArgumentsContext) RANGLE() antlr.TerminalNode {
@@ -24346,6 +22669,7 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 	_ = this
 
 	localctx = NewTypeArgumentsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 176, KotlinParserRULE_typeArguments)
 	var _la int
 
@@ -24354,23 +22678,22 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2232)
-		p.Match(KotlinParserLANGLE)
+		p.MatchFast(KotlinParserLANGLE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2236)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2233)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24378,18 +22701,18 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 		}
 
 		p.SetState(2238)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2239)
 		p.TypeProjection()
 	}
 	p.SetState(2256)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24400,16 +22723,15 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(2243)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2240)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -24417,31 +22739,30 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 				}
 
 				p.SetState(2245)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2246)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(2250)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2247)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -24449,11 +22770,11 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 				}
 
 				p.SetState(2252)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2253)
@@ -24462,7 +22783,7 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 
 		}
 		p.SetState(2258)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -24472,16 +22793,15 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 		}
 	}
 	p.SetState(2262)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2259)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24489,23 +22809,22 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 		}
 
 		p.SetState(2264)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(2266)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOMMA {
 		{
 			p.SetState(2265)
-			p.Match(KotlinParserCOMMA)
+			p.MatchFast(KotlinParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24515,7 +22834,7 @@ func (p *KotlinParser) TypeArguments() (localctx ITypeArgumentsContext) {
 	}
 	{
 		p.SetState(2268)
-		p.Match(KotlinParserRANGLE)
+		p.MatchFast(KotlinParserRANGLE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24584,35 +22903,21 @@ func NewTypeProjectionContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *TypeProjectionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeProjectionContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeProjectionContext) TypeProjectionModifiers() ITypeProjectionModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeProjectionModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeProjectionModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeProjectionModifiersContext)
+	return nil
 }
 
 func (s *TypeProjectionContext) MULT() antlr.TerminalNode {
@@ -24632,47 +22937,50 @@ func (p *KotlinParser) TypeProjection() (localctx ITypeProjectionContext) {
 	_ = this
 
 	localctx = NewTypeProjectionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 178, KotlinParserRULE_typeProjection)
 	p.SetState(2275)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserLPAREN, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserIN, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(2271)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 340, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(2270)
-				p.TypeProjectionModifiers()
-			}
-
-		} else if p.HasError() { // JIM
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
 			goto errorExit
 		}
-		{
-			p.SetState(2273)
-			p.Type_()
-		}
 
-	case KotlinParserMULT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2274)
-			p.Match(KotlinParserMULT)
-			if p.HasError() {
-				// Recognition error - abort rule
+		switch _lookahead {
+		case KotlinParserLPAREN, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserIN, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(2271)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 340, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(2270)
+					p.TypeProjectionModifiers()
+				}
+
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-		}
+			{
+				p.SetState(2273)
+				p.Type_()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserMULT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2274)
+				p.MatchFast(KotlinParserMULT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -24748,7 +23056,7 @@ func (s *TypeProjectionModifiersContext) AllTypeProjectionModifier() []ITypeProj
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeProjectionModifierContext); ok {
-			tst[i] = t.(ITypeProjectionModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24757,23 +23065,16 @@ func (s *TypeProjectionModifiersContext) AllTypeProjectionModifier() []ITypeProj
 }
 
 func (s *TypeProjectionModifiersContext) TypeProjectionModifier(i int) ITypeProjectionModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeProjectionModifierContext); ok {
+		if child, ok := ctx.(ITypeProjectionModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeProjectionModifierContext)
+	return nil
 }
 
 func (s *TypeProjectionModifiersContext) GetRuleContext() antlr.RuleContext {
@@ -24789,12 +23090,13 @@ func (p *KotlinParser) TypeProjectionModifiers() (localctx ITypeProjectionModifi
 	_ = this
 
 	localctx = NewTypeProjectionModifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 180, KotlinParserRULE_typeProjectionModifiers)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2278)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24813,7 +23115,7 @@ func (p *KotlinParser) TypeProjectionModifiers() (localctx ITypeProjectionModifi
 		}
 
 		p.SetState(2280)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 342, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -24883,19 +23185,12 @@ func NewTypeProjectionModifierContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *TypeProjectionModifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeProjectionModifierContext) VarianceModifier() IVarianceModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarianceModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarianceModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarianceModifierContext)
+	return nil
 }
 
 func (s *TypeProjectionModifierContext) AllNL() []antlr.TerminalNode {
@@ -24907,19 +23202,12 @@ func (s *TypeProjectionModifierContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *TypeProjectionModifierContext) Annotation() IAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *TypeProjectionModifierContext) GetRuleContext() antlr.RuleContext {
@@ -24935,57 +23223,59 @@ func (p *KotlinParser) TypeProjectionModifier() (localctx ITypeProjectionModifie
 	_ = this
 
 	localctx = NewTypeProjectionModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 182, KotlinParserRULE_typeProjectionModifier)
 	var _la int
 
 	p.SetState(2290)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserIN, KotlinParserOUT:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2282)
-			p.VarianceModifier()
-		}
-		p.SetState(2286)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+		switch _lookahead {
+		case KotlinParserIN, KotlinParserOUT:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2283)
-				p.Match(KotlinParserNL)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
+				p.SetState(2282)
+				p.VarianceModifier()
 			}
-
-			p.SetState(2288)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2286)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
 
-	case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2289)
-			p.Annotation()
-		}
+			for _la == KotlinParserNL {
+				{
+					p.SetState(2283)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+				p.SetState(2288)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+
+		case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2289)
+				p.Annotation()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -25054,35 +23344,21 @@ func NewValueArgumentContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *ValueArgumentContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ValueArgumentContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ValueArgumentContext) Annotation() IAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ValueArgumentContext) AllNL() []antlr.TerminalNode {
@@ -25094,19 +23370,12 @@ func (s *ValueArgumentContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *ValueArgumentContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *ValueArgumentContext) ASSIGNMENT() antlr.TerminalNode {
@@ -25130,6 +23399,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 	_ = this
 
 	localctx = NewValueArgumentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 184, KotlinParserRULE_valueArgument)
 	var _la int
 
@@ -25137,7 +23407,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2293)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 345, p.GetParserRuleContext()) == 1 {
 		{
@@ -25149,7 +23419,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 		goto errorExit
 	}
 	p.SetState(2298)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25161,7 +23431,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2295)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -25170,7 +23440,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 
 		}
 		p.SetState(2300)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -25180,7 +23450,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 		}
 	}
 	p.SetState(2315)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 349, p.GetParserRuleContext()) == 1 {
 		{
@@ -25188,16 +23458,15 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 			p.SimpleIdentifier()
 		}
 		p.SetState(2305)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2302)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -25205,22 +23474,22 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 			}
 
 			p.SetState(2307)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2308)
-			p.Match(KotlinParserASSIGNMENT)
+			p.MatchFast(KotlinParserASSIGNMENT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2312)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -25232,7 +23501,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2309)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25241,7 +23510,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 
 			}
 			p.SetState(2314)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -25255,16 +23524,15 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 		goto errorExit
 	}
 	p.SetState(2318)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserMULT {
 		{
 			p.SetState(2317)
-			p.Match(KotlinParserMULT)
+			p.MatchFast(KotlinParserMULT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25273,7 +23541,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 
 	}
 	p.SetState(2323)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25285,7 +23553,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2320)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -25294,7 +23562,7 @@ func (p *KotlinParser) ValueArgument() (localctx IValueArgumentContext) {
 
 		}
 		p.SetState(2325)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -25381,227 +23649,129 @@ func NewPrimaryExpressionContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *PrimaryExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PrimaryExpressionContext) ParenthesizedExpression() IParenthesizedExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesizedExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesizedExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesizedExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) LiteralConstant() ILiteralConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralConstantContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) StringLiteral() IStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringLiteralContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) CallableReference() ICallableReferenceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICallableReferenceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICallableReferenceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICallableReferenceContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) FunctionLiteral() IFunctionLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionLiteralContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) ObjectLiteral() IObjectLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IObjectLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IObjectLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IObjectLiteralContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) CollectionLiteral() ICollectionLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICollectionLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICollectionLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICollectionLiteralContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) ThisExpression() IThisExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IThisExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IThisExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IThisExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) SuperExpression() ISuperExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISuperExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISuperExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISuperExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) IfExpression() IIfExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIfExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIfExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIfExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) WhenExpression() IWhenExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWhenExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWhenExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWhenExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) TryExpression() ITryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITryExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) JumpExpression() IJumpExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IJumpExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IJumpExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IJumpExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -25617,9 +23787,10 @@ func (p *KotlinParser) PrimaryExpression() (localctx IPrimaryExpressionContext) 
 	_ = this
 
 	localctx = NewPrimaryExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 186, KotlinParserRULE_primaryExpression)
 	p.SetState(2342)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25795,19 +23966,12 @@ func (s *ParenthesizedExpressionContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *ParenthesizedExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ParenthesizedExpressionContext) RPAREN() antlr.TerminalNode {
@@ -25835,6 +23999,7 @@ func (p *KotlinParser) ParenthesizedExpression() (localctx IParenthesizedExpress
 	_ = this
 
 	localctx = NewParenthesizedExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 188, KotlinParserRULE_parenthesizedExpression)
 	var _la int
 
@@ -25843,14 +24008,14 @@ func (p *KotlinParser) ParenthesizedExpression() (localctx IParenthesizedExpress
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2344)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2348)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25862,7 +24027,7 @@ func (p *KotlinParser) ParenthesizedExpression() (localctx IParenthesizedExpress
 		if _alt == 1 {
 			{
 				p.SetState(2345)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -25871,7 +24036,7 @@ func (p *KotlinParser) ParenthesizedExpression() (localctx IParenthesizedExpress
 
 		}
 		p.SetState(2350)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -25885,16 +24050,15 @@ func (p *KotlinParser) ParenthesizedExpression() (localctx IParenthesizedExpress
 		p.Expression()
 	}
 	p.SetState(2355)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2352)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25902,15 +24066,15 @@ func (p *KotlinParser) ParenthesizedExpression() (localctx IParenthesizedExpress
 		}
 
 		p.SetState(2357)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2358)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -26000,7 +24164,7 @@ func (s *CollectionLiteralContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26009,23 +24173,16 @@ func (s *CollectionLiteralContext) AllExpression() []IExpressionContext {
 }
 
 func (s *CollectionLiteralContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *CollectionLiteralContext) RSQUARE() antlr.TerminalNode {
@@ -26061,13 +24218,14 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 	_ = this
 
 	localctx = NewCollectionLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 190, KotlinParserRULE_collectionLiteral)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2406)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26077,14 +24235,14 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2360)
-			p.Match(KotlinParserLSQUARE)
+			p.MatchFast(KotlinParserLSQUARE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2364)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26096,7 +24254,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 			if _alt == 1 {
 				{
 					p.SetState(2361)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -26105,7 +24263,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 
 			}
 			p.SetState(2366)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -26119,7 +24277,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 			p.Expression()
 		}
 		p.SetState(2384)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26130,16 +24288,15 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(2371)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == KotlinParserNL {
 					{
 						p.SetState(2368)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -26147,22 +24304,22 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 					}
 
 					p.SetState(2373)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(2374)
-					p.Match(KotlinParserCOMMA)
+					p.MatchFast(KotlinParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(2378)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -26174,7 +24331,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 					if _alt == 1 {
 						{
 							p.SetState(2375)
-							p.Match(KotlinParserNL)
+							p.MatchFast(KotlinParserNL)
 							if p.HasError() {
 								// Recognition error - abort rule
 								goto errorExit
@@ -26183,7 +24340,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 
 					}
 					p.SetState(2380)
-					p.GetErrorHandler().Sync(p)
+					p.SyncParser(p)
 					if p.HasError() {
 						goto errorExit
 					}
@@ -26199,7 +24356,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 
 			}
 			p.SetState(2386)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -26209,16 +24366,15 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 			}
 		}
 		p.SetState(2390)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2387)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -26226,23 +24382,22 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 			}
 
 			p.SetState(2392)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(2394)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == KotlinParserCOMMA {
 			{
 				p.SetState(2393)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -26252,7 +24407,7 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 		}
 		{
 			p.SetState(2396)
-			p.Match(KotlinParserRSQUARE)
+			p.MatchFast(KotlinParserRSQUARE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -26263,23 +24418,22 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2398)
-			p.Match(KotlinParserLSQUARE)
+			p.MatchFast(KotlinParserLSQUARE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2402)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2399)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -26287,15 +24441,15 @@ func (p *KotlinParser) CollectionLiteral() (localctx ICollectionLiteralContext) 
 			}
 
 			p.SetState(2404)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2405)
-			p.Match(KotlinParserRSQUARE)
+			p.MatchFast(KotlinParserRSQUARE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -26422,6 +24576,7 @@ func (p *KotlinParser) LiteralConstant() (localctx ILiteralConstantContext) {
 	_ = this
 
 	localctx = NewLiteralConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 192, KotlinParserRULE_literalConstant)
 	var _la int
 
@@ -26499,35 +24654,21 @@ func NewStringLiteralContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *StringLiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StringLiteralContext) LineStringLiteral() ILineStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILineStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILineStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILineStringLiteralContext)
+	return nil
 }
 
 func (s *StringLiteralContext) MultiLineStringLiteral() IMultiLineStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiLineStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMultiLineStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiLineStringLiteralContext)
+	return nil
 }
 
 func (s *StringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -26543,31 +24684,34 @@ func (p *KotlinParser) StringLiteral() (localctx IStringLiteralContext) {
 	_ = this
 
 	localctx = NewStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 194, KotlinParserRULE_stringLiteral)
 	p.SetState(2412)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserQUOTE_OPEN:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2410)
-			p.LineStringLiteral()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserTRIPLE_QUOTE_OPEN:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2411)
-			p.MultiLineStringLiteral()
-		}
+		switch _lookahead {
+		case KotlinParserQUOTE_OPEN:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2410)
+				p.LineStringLiteral()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserTRIPLE_QUOTE_OPEN:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2411)
+				p.MultiLineStringLiteral()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -26655,7 +24799,7 @@ func (s *LineStringLiteralContext) AllLineStringContent() []ILineStringContentCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILineStringContentContext); ok {
-			tst[i] = t.(ILineStringContentContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26664,23 +24808,16 @@ func (s *LineStringLiteralContext) AllLineStringContent() []ILineStringContentCo
 }
 
 func (s *LineStringLiteralContext) LineStringContent(i int) ILineStringContentContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILineStringContentContext); ok {
+		if child, ok := ctx.(ILineStringContentContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILineStringContentContext)
+	return nil
 }
 
 func (s *LineStringLiteralContext) AllLineStringExpression() []ILineStringExpressionContext {
@@ -26696,7 +24833,7 @@ func (s *LineStringLiteralContext) AllLineStringExpression() []ILineStringExpres
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILineStringExpressionContext); ok {
-			tst[i] = t.(ILineStringExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26705,23 +24842,16 @@ func (s *LineStringLiteralContext) AllLineStringExpression() []ILineStringExpres
 }
 
 func (s *LineStringLiteralContext) LineStringExpression(i int) ILineStringExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILineStringExpressionContext); ok {
+		if child, ok := ctx.(ILineStringExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILineStringExpressionContext)
+	return nil
 }
 
 func (s *LineStringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -26737,60 +24867,62 @@ func (p *KotlinParser) LineStringLiteral() (localctx ILineStringLiteralContext) 
 	_ = this
 
 	localctx = NewLineStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 196, KotlinParserRULE_lineStringLiteral)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2414)
-		p.Match(KotlinParserQUOTE_OPEN)
+		p.MatchFast(KotlinParserQUOTE_OPEN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2419)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-158)) & ^0x3f) == 0 && ((int64(1)<<(_la-158))&15) != 0 {
 		p.SetState(2417)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case KotlinParserLineStrRef, KotlinParserLineStrText, KotlinParserLineStrEscapedChar:
-			{
-				p.SetState(2415)
-				p.LineStringContent()
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case KotlinParserLineStrExprStart:
-			{
-				p.SetState(2416)
-				p.LineStringExpression()
-			}
+			switch _lookahead {
+			case KotlinParserLineStrRef, KotlinParserLineStrText, KotlinParserLineStrEscapedChar:
+				{
+					p.SetState(2415)
+					p.LineStringContent()
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case KotlinParserLineStrExprStart:
+				{
+					p.SetState(2416)
+					p.LineStringExpression()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 		p.SetState(2421)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2422)
-		p.Match(KotlinParserQUOTE_CLOSE)
+		p.MatchFast(KotlinParserQUOTE_CLOSE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -26884,7 +25016,7 @@ func (s *MultiLineStringLiteralContext) AllMultiLineStringContent() []IMultiLine
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMultiLineStringContentContext); ok {
-			tst[i] = t.(IMultiLineStringContentContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26893,23 +25025,16 @@ func (s *MultiLineStringLiteralContext) AllMultiLineStringContent() []IMultiLine
 }
 
 func (s *MultiLineStringLiteralContext) MultiLineStringContent(i int) IMultiLineStringContentContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiLineStringContentContext); ok {
+		if child, ok := ctx.(IMultiLineStringContentContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiLineStringContentContext)
+	return nil
 }
 
 func (s *MultiLineStringLiteralContext) AllMultiLineStringExpression() []IMultiLineStringExpressionContext {
@@ -26925,7 +25050,7 @@ func (s *MultiLineStringLiteralContext) AllMultiLineStringExpression() []IMultiL
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMultiLineStringExpressionContext); ok {
-			tst[i] = t.(IMultiLineStringExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26934,23 +25059,16 @@ func (s *MultiLineStringLiteralContext) AllMultiLineStringExpression() []IMultiL
 }
 
 func (s *MultiLineStringLiteralContext) MultiLineStringExpression(i int) IMultiLineStringExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiLineStringExpressionContext); ok {
+		if child, ok := ctx.(IMultiLineStringExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiLineStringExpressionContext)
+	return nil
 }
 
 func (s *MultiLineStringLiteralContext) AllMultiLineStringQuote() []antlr.TerminalNode {
@@ -26974,28 +25092,28 @@ func (p *KotlinParser) MultiLineStringLiteral() (localctx IMultiLineStringLitera
 	_ = this
 
 	localctx = NewMultiLineStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 198, KotlinParserRULE_multiLineStringLiteral)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2424)
-		p.Match(KotlinParserTRIPLE_QUOTE_OPEN)
+		p.MatchFast(KotlinParserTRIPLE_QUOTE_OPEN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2430)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-163)) & ^0x3f) == 0 && ((int64(1)<<(_la-163))&15) != 0 {
 		p.SetState(2428)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27016,7 +25134,7 @@ func (p *KotlinParser) MultiLineStringLiteral() (localctx IMultiLineStringLitera
 		case 3:
 			{
 				p.SetState(2427)
-				p.Match(KotlinParserMultiLineStringQuote)
+				p.MatchFast(KotlinParserMultiLineStringQuote)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27028,15 +25146,15 @@ func (p *KotlinParser) MultiLineStringLiteral() (localctx IMultiLineStringLitera
 		}
 
 		p.SetState(2432)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2433)
-		p.Match(KotlinParserTRIPLE_QUOTE_CLOSE)
+		p.MatchFast(KotlinParserTRIPLE_QUOTE_CLOSE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -27129,6 +25247,7 @@ func (p *KotlinParser) LineStringContent() (localctx ILineStringContentContext) 
 	_ = this
 
 	localctx = NewLineStringContentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 200, KotlinParserRULE_lineStringContent)
 	var _la int
 
@@ -27213,19 +25332,12 @@ func (s *LineStringExpressionContext) LineStrExprStart() antlr.TerminalNode {
 }
 
 func (s *LineStringExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *LineStringExpressionContext) RCURL() antlr.TerminalNode {
@@ -27253,6 +25365,7 @@ func (p *KotlinParser) LineStringExpression() (localctx ILineStringExpressionCon
 	_ = this
 
 	localctx = NewLineStringExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 202, KotlinParserRULE_lineStringExpression)
 	var _la int
 
@@ -27261,14 +25374,14 @@ func (p *KotlinParser) LineStringExpression() (localctx ILineStringExpressionCon
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2437)
-		p.Match(KotlinParserLineStrExprStart)
+		p.MatchFast(KotlinParserLineStrExprStart)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2441)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27280,7 +25393,7 @@ func (p *KotlinParser) LineStringExpression() (localctx ILineStringExpressionCon
 		if _alt == 1 {
 			{
 				p.SetState(2438)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27289,7 +25402,7 @@ func (p *KotlinParser) LineStringExpression() (localctx ILineStringExpressionCon
 
 		}
 		p.SetState(2443)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27303,16 +25416,15 @@ func (p *KotlinParser) LineStringExpression() (localctx ILineStringExpressionCon
 		p.Expression()
 	}
 	p.SetState(2448)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2445)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27320,15 +25432,15 @@ func (p *KotlinParser) LineStringExpression() (localctx ILineStringExpressionCon
 		}
 
 		p.SetState(2450)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2451)
-		p.Match(KotlinParserRCURL)
+		p.MatchFast(KotlinParserRCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -27421,6 +25533,7 @@ func (p *KotlinParser) MultiLineStringContent() (localctx IMultiLineStringConten
 	_ = this
 
 	localctx = NewMultiLineStringContentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 204, KotlinParserRULE_multiLineStringContent)
 	var _la int
 
@@ -27505,19 +25618,12 @@ func (s *MultiLineStringExpressionContext) MultiLineStrExprStart() antlr.Termina
 }
 
 func (s *MultiLineStringExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MultiLineStringExpressionContext) RCURL() antlr.TerminalNode {
@@ -27545,6 +25651,7 @@ func (p *KotlinParser) MultiLineStringExpression() (localctx IMultiLineStringExp
 	_ = this
 
 	localctx = NewMultiLineStringExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 206, KotlinParserRULE_multiLineStringExpression)
 	var _la int
 
@@ -27553,14 +25660,14 @@ func (p *KotlinParser) MultiLineStringExpression() (localctx IMultiLineStringExp
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2455)
-		p.Match(KotlinParserMultiLineStrExprStart)
+		p.MatchFast(KotlinParserMultiLineStrExprStart)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2459)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27572,7 +25679,7 @@ func (p *KotlinParser) MultiLineStringExpression() (localctx IMultiLineStringExp
 		if _alt == 1 {
 			{
 				p.SetState(2456)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27581,7 +25688,7 @@ func (p *KotlinParser) MultiLineStringExpression() (localctx IMultiLineStringExp
 
 		}
 		p.SetState(2461)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27595,16 +25702,15 @@ func (p *KotlinParser) MultiLineStringExpression() (localctx IMultiLineStringExp
 		p.Expression()
 	}
 	p.SetState(2466)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2463)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27612,15 +25718,15 @@ func (p *KotlinParser) MultiLineStringExpression() (localctx IMultiLineStringExp
 		}
 
 		p.SetState(2468)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2469)
-		p.Match(KotlinParserRCURL)
+		p.MatchFast(KotlinParserRCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -27697,19 +25803,12 @@ func (s *LambdaLiteralContext) LCURL() antlr.TerminalNode {
 }
 
 func (s *LambdaLiteralContext) Statements() IStatementsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementsContext)
+	return nil
 }
 
 func (s *LambdaLiteralContext) RCURL() antlr.TerminalNode {
@@ -27729,19 +25828,12 @@ func (s *LambdaLiteralContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *LambdaLiteralContext) LambdaParameters() ILambdaParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaParametersContext)
+	return nil
 }
 
 func (s *LambdaLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -27757,13 +25849,14 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 	_ = this
 
 	localctx = NewLambdaLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 208, KotlinParserRULE_lambdaLiteral)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2519)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27773,14 +25866,14 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2471)
-			p.Match(KotlinParserLCURL)
+			p.MatchFast(KotlinParserLCURL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2475)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27792,7 +25885,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2472)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -27801,7 +25894,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 
 			}
 			p.SetState(2477)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27815,16 +25908,15 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			p.Statements()
 		}
 		p.SetState(2482)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2479)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27832,15 +25924,15 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			}
 
 			p.SetState(2484)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2485)
-			p.Match(KotlinParserRCURL)
+			p.MatchFast(KotlinParserRCURL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27851,14 +25943,14 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2487)
-			p.Match(KotlinParserLCURL)
+			p.MatchFast(KotlinParserLCURL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2491)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27870,7 +25962,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2488)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -27879,7 +25971,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 
 			}
 			p.SetState(2493)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27889,7 +25981,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			}
 		}
 		p.SetState(2495)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 375, p.GetParserRuleContext()) == 1 {
 			{
@@ -27901,16 +25993,15 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			goto errorExit
 		}
 		p.SetState(2500)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2497)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27918,22 +26009,22 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			}
 
 			p.SetState(2502)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2503)
-			p.Match(KotlinParserARROW)
+			p.MatchFast(KotlinParserARROW)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2507)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27945,7 +26036,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2504)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -27954,7 +26045,7 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 
 			}
 			p.SetState(2509)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27968,16 +26059,15 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			p.Statements()
 		}
 		p.SetState(2514)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2511)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27985,15 +26075,15 @@ func (p *KotlinParser) LambdaLiteral() (localctx ILambdaLiteralContext) {
 			}
 
 			p.SetState(2516)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2517)
-			p.Match(KotlinParserRCURL)
+			p.MatchFast(KotlinParserRCURL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28081,7 +26171,7 @@ func (s *LambdaParametersContext) AllLambdaParameter() []ILambdaParameterContext
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILambdaParameterContext); ok {
-			tst[i] = t.(ILambdaParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -28090,23 +26180,16 @@ func (s *LambdaParametersContext) AllLambdaParameter() []ILambdaParameterContext
 }
 
 func (s *LambdaParametersContext) LambdaParameter(i int) ILambdaParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaParameterContext); ok {
+		if child, ok := ctx.(ILambdaParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaParameterContext)
+	return nil
 }
 
 func (s *LambdaParametersContext) AllCOMMA() []antlr.TerminalNode {
@@ -28138,6 +26221,7 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 	_ = this
 
 	localctx = NewLambdaParametersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 210, KotlinParserRULE_lambdaParameters)
 	var _la int
 
@@ -28149,7 +26233,7 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 		p.LambdaParameter()
 	}
 	p.SetState(2538)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28160,16 +26244,15 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(2525)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2522)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -28177,22 +26260,22 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 				}
 
 				p.SetState(2527)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2528)
-				p.Match(KotlinParserCOMMA)
+				p.MatchFast(KotlinParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(2532)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -28204,7 +26287,7 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 				if _alt == 1 {
 					{
 						p.SetState(2529)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -28213,7 +26296,7 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 
 				}
 				p.SetState(2534)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -28229,7 +26312,7 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 
 		}
 		p.SetState(2540)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28239,16 +26322,15 @@ func (p *KotlinParser) LambdaParameters() (localctx ILambdaParametersContext) {
 		}
 	}
 	p.SetState(2542)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserCOMMA {
 		{
 			p.SetState(2541)
-			p.Match(KotlinParserCOMMA)
+			p.MatchFast(KotlinParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28322,35 +26404,21 @@ func NewLambdaParameterContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *LambdaParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LambdaParameterContext) VariableDeclaration() IVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableDeclarationContext)
+	return nil
 }
 
 func (s *LambdaParameterContext) MultiVariableDeclaration() IMultiVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMultiVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiVariableDeclarationContext)
+	return nil
 }
 
 func (s *LambdaParameterContext) COLON() antlr.TerminalNode {
@@ -28358,19 +26426,12 @@ func (s *LambdaParameterContext) COLON() antlr.TerminalNode {
 }
 
 func (s *LambdaParameterContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *LambdaParameterContext) AllNL() []antlr.TerminalNode {
@@ -28394,101 +26455,102 @@ func (p *KotlinParser) LambdaParameter() (localctx ILambdaParameterContext) {
 	_ = this
 
 	localctx = NewLambdaParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 212, KotlinParserRULE_lambdaParameter)
 	var _la int
 
 	p.SetState(2562)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserNL, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2544)
-			p.VariableDeclaration()
-		}
-
-	case KotlinParserLPAREN:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2545)
-			p.MultiVariableDeclaration()
-		}
-		p.SetState(2560)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 386, p.GetParserRuleContext()) == 1 {
-			p.SetState(2549)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-
-			for _la == KotlinParserNL {
-				{
-					p.SetState(2546)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-
-				p.SetState(2551)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
-			}
-			{
-				p.SetState(2552)
-				p.Match(KotlinParserCOLON)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			p.SetState(2556)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-
-			for _la == KotlinParserNL {
-				{
-					p.SetState(2553)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-
-				p.SetState(2558)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
-			}
-			{
-				p.SetState(2559)
-				p.Type_()
-			}
-
-		} else if p.HasError() { // JIM
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
 			goto errorExit
 		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		switch _lookahead {
+		case KotlinParserNL, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2544)
+				p.VariableDeclaration()
+			}
+
+		case KotlinParserLPAREN:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2545)
+				p.MultiVariableDeclaration()
+			}
+			p.SetState(2560)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 386, p.GetParserRuleContext()) == 1 {
+				p.SetState(2549)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				for _la == KotlinParserNL {
+					{
+						p.SetState(2546)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+					p.SetState(2551)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+				}
+				{
+					p.SetState(2552)
+					p.MatchFast(KotlinParserCOLON)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				p.SetState(2556)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				for _la == KotlinParserNL {
+					{
+						p.SetState(2553)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+					p.SetState(2558)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+				}
+				{
+					p.SetState(2559)
+					p.Type_()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -28564,19 +26626,12 @@ func (s *AnonymousFunctionContext) FUN() antlr.TerminalNode {
 }
 
 func (s *AnonymousFunctionContext) FunctionValueParameters() IFunctionValueParametersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionValueParametersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionValueParametersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionValueParametersContext)
+	return nil
 }
 
 func (s *AnonymousFunctionContext) AllType_() []IType_Context {
@@ -28592,7 +26647,7 @@ func (s *AnonymousFunctionContext) AllType_() []IType_Context {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IType_Context); ok {
-			tst[i] = t.(IType_Context)
+			tst[i] = t
 			i++
 		}
 	}
@@ -28601,23 +26656,16 @@ func (s *AnonymousFunctionContext) AllType_() []IType_Context {
 }
 
 func (s *AnonymousFunctionContext) Type_(i int) IType_Context {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
+		if child, ok := ctx.(IType_Context); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *AnonymousFunctionContext) DOT() antlr.TerminalNode {
@@ -28637,35 +26685,21 @@ func (s *AnonymousFunctionContext) COLON() antlr.TerminalNode {
 }
 
 func (s *AnonymousFunctionContext) TypeConstraints() ITypeConstraintsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeConstraintsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeConstraintsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeConstraintsContext)
+	return nil
 }
 
 func (s *AnonymousFunctionContext) FunctionBody() IFunctionBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionBodyContext)
+	return nil
 }
 
 func (s *AnonymousFunctionContext) GetRuleContext() antlr.RuleContext {
@@ -28681,33 +26715,33 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 	_ = this
 
 	localctx = NewAnonymousFunctionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 214, KotlinParserRULE_anonymousFunction)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2564)
-		p.Match(KotlinParserFUN)
+		p.MatchFast(KotlinParserFUN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2580)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 390, p.GetParserRuleContext()) == 1 {
 		p.SetState(2568)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2565)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28715,27 +26749,26 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 			}
 
 			p.SetState(2570)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2571)
 			p.Type_()
 		}
 		p.SetState(2575)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2572)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28743,15 +26776,15 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 			}
 
 			p.SetState(2577)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2578)
-			p.Match(KotlinParserDOT)
+			p.MatchFast(KotlinParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28762,16 +26795,15 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 		goto errorExit
 	}
 	p.SetState(2585)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2582)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28779,31 +26811,30 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 		}
 
 		p.SetState(2587)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2588)
 		p.FunctionValueParameters()
 	}
 	p.SetState(2603)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 394, p.GetParserRuleContext()) == 1 {
 		p.SetState(2592)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2589)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28811,31 +26842,30 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 			}
 
 			p.SetState(2594)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2595)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2599)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2596)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28843,11 +26873,11 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 			}
 
 			p.SetState(2601)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2602)
@@ -28858,20 +26888,19 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 		goto errorExit
 	}
 	p.SetState(2612)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 396, p.GetParserRuleContext()) == 1 {
 		p.SetState(2608)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2605)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28879,11 +26908,11 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 			}
 
 			p.SetState(2610)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2611)
@@ -28894,20 +26923,19 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 		goto errorExit
 	}
 	p.SetState(2621)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 398, p.GetParserRuleContext()) == 1 {
 		p.SetState(2617)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2614)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28915,11 +26943,11 @@ func (p *KotlinParser) AnonymousFunction() (localctx IAnonymousFunctionContext) 
 			}
 
 			p.SetState(2619)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2620)
@@ -28991,35 +27019,21 @@ func NewFunctionLiteralContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *FunctionLiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionLiteralContext) LambdaLiteral() ILambdaLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaLiteralContext)
+	return nil
 }
 
 func (s *FunctionLiteralContext) AnonymousFunction() IAnonymousFunctionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnonymousFunctionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnonymousFunctionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnonymousFunctionContext)
+	return nil
 }
 
 func (s *FunctionLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -29035,31 +27049,34 @@ func (p *KotlinParser) FunctionLiteral() (localctx IFunctionLiteralContext) {
 	_ = this
 
 	localctx = NewFunctionLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 216, KotlinParserRULE_functionLiteral)
 	p.SetState(2625)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserLCURL:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2623)
-			p.LambdaLiteral()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserFUN:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2624)
-			p.AnonymousFunction()
-		}
+		switch _lookahead {
+		case KotlinParserLCURL:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2623)
+				p.LambdaLiteral()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserFUN:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2624)
+				p.AnonymousFunction()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -29135,19 +27152,12 @@ func (s *ObjectLiteralContext) COLON() antlr.TerminalNode {
 }
 
 func (s *ObjectLiteralContext) DelegationSpecifiers() IDelegationSpecifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDelegationSpecifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDelegationSpecifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDelegationSpecifiersContext)
+	return nil
 }
 
 func (s *ObjectLiteralContext) AllNL() []antlr.TerminalNode {
@@ -29159,19 +27169,12 @@ func (s *ObjectLiteralContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *ObjectLiteralContext) ClassBody() IClassBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassBodyContext)
+	return nil
 }
 
 func (s *ObjectLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -29187,13 +27190,14 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 	_ = this
 
 	localctx = NewObjectLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 218, KotlinParserRULE_objectLiteral)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2659)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29203,23 +27207,22 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2627)
-			p.Match(KotlinParserOBJECT)
+			p.MatchFast(KotlinParserOBJECT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2631)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2628)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -29227,22 +27230,22 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 			}
 
 			p.SetState(2633)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2634)
-			p.Match(KotlinParserCOLON)
+			p.MatchFast(KotlinParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2638)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -29254,7 +27257,7 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2635)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -29263,7 +27266,7 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 
 			}
 			p.SetState(2640)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -29277,20 +27280,19 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 			p.DelegationSpecifiers()
 		}
 		p.SetState(2649)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 403, p.GetParserRuleContext()) == 1 {
 			p.SetState(2645)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2642)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -29298,11 +27300,11 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 				}
 
 				p.SetState(2647)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2648)
@@ -29317,23 +27319,22 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2651)
-			p.Match(KotlinParserOBJECT)
+			p.MatchFast(KotlinParserOBJECT)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2655)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2652)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -29341,11 +27342,11 @@ func (p *KotlinParser) ObjectLiteral() (localctx IObjectLiteralContext) {
 			}
 
 			p.SetState(2657)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2658)
@@ -29437,6 +27438,7 @@ func (p *KotlinParser) ThisExpression() (localctx IThisExpressionContext) {
 	_ = this
 
 	localctx = NewThisExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 220, KotlinParserRULE_thisExpression)
 	var _la int
 
@@ -29529,19 +27531,12 @@ func (s *SuperExpressionContext) LANGLE() antlr.TerminalNode {
 }
 
 func (s *SuperExpressionContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *SuperExpressionContext) RANGLE() antlr.TerminalNode {
@@ -29553,19 +27548,12 @@ func (s *SuperExpressionContext) AT() antlr.TerminalNode {
 }
 
 func (s *SuperExpressionContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *SuperExpressionContext) AllNL() []antlr.TerminalNode {
@@ -29593,137 +27581,138 @@ func (p *KotlinParser) SuperExpression() (localctx ISuperExpressionContext) {
 	_ = this
 
 	localctx = NewSuperExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 222, KotlinParserRULE_superExpression)
 	var _la int
 
 	p.SetState(2687)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserSUPER:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2663)
-			p.Match(KotlinParserSUPER)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
-		p.SetState(2680)
-		p.GetErrorHandler().Sync(p)
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 408, p.GetParserRuleContext()) == 1 {
+		switch _lookahead {
+		case KotlinParserSUPER:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2664)
-				p.Match(KotlinParserLANGLE)
+				p.SetState(2663)
+				p.MatchFast(KotlinParserSUPER)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-			p.SetState(2668)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
+			p.SetState(2680)
+			p.SyncParser(p)
 
-			for _la == KotlinParserNL {
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 408, p.GetParserRuleContext()) == 1 {
 				{
-					p.SetState(2665)
-					p.Match(KotlinParserNL)
+					p.SetState(2664)
+					p.MatchFast(KotlinParserLANGLE)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				p.SetState(2668)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				for _la == KotlinParserNL {
+					{
+						p.SetState(2665)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+					p.SetState(2670)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+				}
+				{
+					p.SetState(2671)
+					p.Type_()
+				}
+				p.SetState(2675)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				for _la == KotlinParserNL {
+					{
+						p.SetState(2672)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+					p.SetState(2677)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+				}
+				{
+					p.SetState(2678)
+					p.MatchFast(KotlinParserRANGLE)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 
-				p.SetState(2670)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
-			}
-			{
-				p.SetState(2671)
-				p.Type_()
-			}
-			p.SetState(2675)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+			p.SetState(2684)
+			p.SyncParser(p)
 
-			for _la == KotlinParserNL {
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 409, p.GetParserRuleContext()) == 1 {
 				{
-					p.SetState(2672)
-					p.Match(KotlinParserNL)
+					p.SetState(2682)
+					p.MatchFast(KotlinParserAT)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
-
-				p.SetState(2677)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
+				{
+					p.SetState(2683)
+					p.SimpleIdentifier()
 				}
-				_la = p.GetTokenStream().LA(1)
-			}
-			{
-				p.SetState(2678)
-				p.Match(KotlinParserRANGLE)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-		p.SetState(2684)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 409, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(2682)
-				p.Match(KotlinParserAT)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(2683)
-				p.SimpleIdentifier()
-			}
-
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-
-	case KotlinParserSUPER_AT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2686)
-			p.Match(KotlinParserSUPER_AT)
-			if p.HasError() {
-				// Recognition error - abort rule
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserSUPER_AT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2686)
+				p.MatchFast(KotlinParserSUPER_AT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -29787,35 +27776,21 @@ func NewControlStructureBodyContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *ControlStructureBodyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ControlStructureBodyContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *ControlStructureBodyContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *ControlStructureBodyContext) GetRuleContext() antlr.RuleContext {
@@ -29831,9 +27806,10 @@ func (p *KotlinParser) ControlStructureBody() (localctx IControlStructureBodyCon
 	_ = this
 
 	localctx = NewControlStructureBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 224, KotlinParserRULE_controlStructureBody)
 	p.SetState(2691)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29934,19 +27910,12 @@ func (s *IfExpressionContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *IfExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IfExpressionContext) RPAREN() antlr.TerminalNode {
@@ -29966,7 +27935,7 @@ func (s *IfExpressionContext) AllControlStructureBody() []IControlStructureBodyC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IControlStructureBodyContext); ok {
-			tst[i] = t.(IControlStructureBodyContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29975,23 +27944,16 @@ func (s *IfExpressionContext) AllControlStructureBody() []IControlStructureBodyC
 }
 
 func (s *IfExpressionContext) ControlStructureBody(i int) IControlStructureBodyContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IControlStructureBodyContext); ok {
+		if child, ok := ctx.(IControlStructureBodyContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IControlStructureBodyContext)
+	return nil
 }
 
 func (s *IfExpressionContext) AllNL() []antlr.TerminalNode {
@@ -30023,13 +27985,14 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 	_ = this
 
 	localctx = NewIfExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 226, KotlinParserRULE_ifExpression)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2787)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30039,23 +28002,22 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2693)
-			p.Match(KotlinParserIF)
+			p.MatchFast(KotlinParserIF)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2697)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2694)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30063,22 +28025,22 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			}
 
 			p.SetState(2699)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2700)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2704)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30090,7 +28052,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2701)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30099,7 +28061,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 
 			}
 			p.SetState(2706)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30113,16 +28075,15 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			p.Expression()
 		}
 		p.SetState(2711)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2708)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30130,22 +28091,22 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			}
 
 			p.SetState(2713)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2714)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2718)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30157,7 +28118,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2715)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30166,7 +28127,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 
 			}
 			p.SetState(2720)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30180,20 +28141,19 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			p.ControlStructureBody()
 		}
 		p.SetState(2739)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 419, p.GetParserRuleContext()) == 1 {
 			p.SetState(2723)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == KotlinParserSEMICOLON {
 				{
 					p.SetState(2722)
-					p.Match(KotlinParserSEMICOLON)
+					p.MatchFast(KotlinParserSEMICOLON)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30202,16 +28162,15 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 
 			}
 			p.SetState(2728)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2725)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30219,22 +28178,22 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 				}
 
 				p.SetState(2730)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2731)
-				p.Match(KotlinParserELSE)
+				p.MatchFast(KotlinParserELSE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(2735)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30246,7 +28205,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 				if _alt == 1 {
 					{
 						p.SetState(2732)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -30255,7 +28214,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 
 				}
 				p.SetState(2737)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -30277,23 +28236,22 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2741)
-			p.Match(KotlinParserIF)
+			p.MatchFast(KotlinParserIF)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2745)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2742)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30301,22 +28259,22 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			}
 
 			p.SetState(2747)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2748)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2752)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30328,7 +28286,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2749)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30337,7 +28295,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 
 			}
 			p.SetState(2754)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30351,16 +28309,15 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			p.Expression()
 		}
 		p.SetState(2759)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2756)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30368,31 +28325,30 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			}
 
 			p.SetState(2761)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2762)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2766)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2763)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30400,39 +28356,37 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			}
 
 			p.SetState(2768)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(2776)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == KotlinParserSEMICOLON {
 			{
 				p.SetState(2769)
-				p.Match(KotlinParserSEMICOLON)
+				p.MatchFast(KotlinParserSEMICOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(2773)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2770)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30440,24 +28394,24 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 				}
 
 				p.SetState(2775)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 
 		}
 		{
 			p.SetState(2778)
-			p.Match(KotlinParserELSE)
+			p.MatchFast(KotlinParserELSE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2782)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30469,7 +28423,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2779)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30478,7 +28432,7 @@ func (p *KotlinParser) IfExpression() (localctx IIfExpressionContext) {
 
 			}
 			p.SetState(2784)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30589,19 +28543,12 @@ func (s *WhenExpressionContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *WhenExpressionContext) WhenSubject() IWhenSubjectContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWhenSubjectContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWhenSubjectContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWhenSubjectContext)
+	return nil
 }
 
 func (s *WhenExpressionContext) RPAREN() antlr.TerminalNode {
@@ -30621,7 +28568,7 @@ func (s *WhenExpressionContext) AllWhenEntry() []IWhenEntryContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWhenEntryContext); ok {
-			tst[i] = t.(IWhenEntryContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30630,23 +28577,16 @@ func (s *WhenExpressionContext) AllWhenEntry() []IWhenEntryContext {
 }
 
 func (s *WhenExpressionContext) WhenEntry(i int) IWhenEntryContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWhenEntryContext); ok {
+		if child, ok := ctx.(IWhenEntryContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWhenEntryContext)
+	return nil
 }
 
 func (s *WhenExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -30662,6 +28602,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 	_ = this
 
 	localctx = NewWhenExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 228, KotlinParserRULE_whenExpression)
 	var _la int
 
@@ -30670,14 +28611,14 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2789)
-		p.Match(KotlinParserWHEN)
+		p.MatchFast(KotlinParserWHEN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2793)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30689,7 +28630,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2790)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30698,7 +28639,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 
 		}
 		p.SetState(2795)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30708,23 +28649,22 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		}
 	}
 	p.SetState(2812)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == KotlinParserLPAREN {
 		{
 			p.SetState(2796)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2800)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30736,7 +28676,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2797)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -30745,7 +28685,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 
 			}
 			p.SetState(2802)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30759,16 +28699,15 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 			p.WhenSubject()
 		}
 		p.SetState(2807)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2804)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30776,15 +28715,15 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 			}
 
 			p.SetState(2809)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2810)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30793,16 +28732,15 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 
 	}
 	p.SetState(2817)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2814)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30810,22 +28748,22 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		}
 
 		p.SetState(2819)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2820)
-		p.Match(KotlinParserLCURL)
+		p.MatchFast(KotlinParserLCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2824)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30837,7 +28775,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2821)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30846,7 +28784,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 
 		}
 		p.SetState(2826)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30856,7 +28794,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		}
 	}
 	p.SetState(2836)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30871,7 +28809,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 				p.WhenEntry()
 			}
 			p.SetState(2831)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -30883,7 +28821,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 				if _alt == 1 {
 					{
 						p.SetState(2828)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -30892,7 +28830,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 
 				}
 				p.SetState(2833)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -30904,7 +28842,7 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 
 		}
 		p.SetState(2838)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30914,16 +28852,15 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		}
 	}
 	p.SetState(2842)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2839)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30931,15 +28868,15 @@ func (p *KotlinParser) WhenExpression() (localctx IWhenExpressionContext) {
 		}
 
 		p.SetState(2844)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2845)
-		p.Match(KotlinParserRCURL)
+		p.MatchFast(KotlinParserRCURL)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -31012,19 +28949,12 @@ func NewWhenSubjectContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *WhenSubjectContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *WhenSubjectContext) VariableDeclaration() IVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableDeclarationContext)
+	return nil
 }
 
 func (s *WhenSubjectContext) ASSIGNMENT() antlr.TerminalNode {
@@ -31032,19 +28962,12 @@ func (s *WhenSubjectContext) ASSIGNMENT() antlr.TerminalNode {
 }
 
 func (s *WhenSubjectContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *WhenSubjectContext) VAL() antlr.TerminalNode {
@@ -31076,54 +28999,35 @@ func (p *KotlinParser) WhenSubject() (localctx IWhenSubjectContext) {
 	_ = this
 
 	localctx = NewWhenSubjectContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 230, KotlinParserRULE_whenSubject)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2871)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserVAL, KotlinParserVAR:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2847)
-			_la = p.GetTokenStream().LA(1)
-
-			if !(_la == KotlinParserVAL || _la == KotlinParserVAR) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
-			}
-		}
-		p.SetState(2851)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 437, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(2848)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
+
+		switch _lookahead {
+		case KotlinParserVAL, KotlinParserVAR:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2847)
+				_la = p.GetTokenStream().LA(1)
+
+				if !(_la == KotlinParserVAL || _la == KotlinParserVAR) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
 				}
-
 			}
-			p.SetState(2853)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2851)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -31131,66 +29035,65 @@ func (p *KotlinParser) WhenSubject() (localctx IWhenSubjectContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(2854)
-			p.VariableDeclaration()
-		}
-		p.SetState(2858)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2848)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-		for _la == KotlinParserNL {
-			{
-				p.SetState(2855)
-				p.Match(KotlinParserNL)
+				}
+				p.SetState(2853)
+				p.SyncParser(p)
 				if p.HasError() {
-					// Recognition error - abort rule
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 437, p.GetParserRuleContext())
+				if p.HasError() {
 					goto errorExit
 				}
 			}
+			{
+				p.SetState(2854)
+				p.VariableDeclaration()
+			}
+			p.SetState(2858)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-			p.SetState(2860)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(2861)
-			p.Match(KotlinParserASSIGNMENT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(2865)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 439, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
+			for _la == KotlinParserNL {
 				{
-					p.SetState(2862)
-					p.Match(KotlinParserNL)
+					p.SetState(2855)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 
+				p.SetState(2860)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
 			}
-			p.SetState(2867)
-			p.GetErrorHandler().Sync(p)
+			{
+				p.SetState(2861)
+				p.MatchFast(KotlinParserASSIGNMENT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2865)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -31198,22 +29101,44 @@ func (p *KotlinParser) WhenSubject() (localctx IWhenSubjectContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(2868)
-			p.Expression()
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2862)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-	case KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserFUN, KotlinParserOBJECT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2870)
-			p.Expression()
-		}
+				}
+				p.SetState(2867)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 439, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2868)
+				p.Expression()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserFUN, KotlinParserOBJECT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2870)
+				p.Expression()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -31297,7 +29222,7 @@ func (s *WhenEntryContext) AllWhenCondition() []IWhenConditionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWhenConditionContext); ok {
-			tst[i] = t.(IWhenConditionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31306,23 +29231,16 @@ func (s *WhenEntryContext) AllWhenCondition() []IWhenConditionContext {
 }
 
 func (s *WhenEntryContext) WhenCondition(i int) IWhenConditionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWhenConditionContext); ok {
+		if child, ok := ctx.(IWhenConditionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWhenConditionContext)
+	return nil
 }
 
 func (s *WhenEntryContext) ARROW() antlr.TerminalNode {
@@ -31330,19 +29248,12 @@ func (s *WhenEntryContext) ARROW() antlr.TerminalNode {
 }
 
 func (s *WhenEntryContext) ControlStructureBody() IControlStructureBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IControlStructureBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IControlStructureBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IControlStructureBodyContext)
+	return nil
 }
 
 func (s *WhenEntryContext) AllCOMMA() []antlr.TerminalNode {
@@ -31362,19 +29273,12 @@ func (s *WhenEntryContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *WhenEntryContext) Semi() ISemiContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISemiContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISemiContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISemiContext)
+	return nil
 }
 
 func (s *WhenEntryContext) ELSE() antlr.TerminalNode {
@@ -31394,106 +29298,28 @@ func (p *KotlinParser) WhenEntry() (localctx IWhenEntryContext) {
 	_ = this
 
 	localctx = NewWhenEntryContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 232, KotlinParserRULE_whenEntry)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2937)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserFUN, KotlinParserOBJECT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserIS, KotlinParserIN, KotlinParserNOT_IS, KotlinParserNOT_IN, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2873)
-			p.WhenCondition()
-		}
-		p.SetState(2890)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 443, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				p.SetState(2877)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
 
-				for _la == KotlinParserNL {
-					{
-						p.SetState(2874)
-						p.Match(KotlinParserNL)
-						if p.HasError() {
-							// Recognition error - abort rule
-							goto errorExit
-						}
-					}
-
-					p.SetState(2879)
-					p.GetErrorHandler().Sync(p)
-					if p.HasError() {
-						goto errorExit
-					}
-					_la = p.GetTokenStream().LA(1)
-				}
-				{
-					p.SetState(2880)
-					p.Match(KotlinParserCOMMA)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				p.SetState(2884)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 442, p.GetParserRuleContext())
-				if p.HasError() {
-					goto errorExit
-				}
-				for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-					if _alt == 1 {
-						{
-							p.SetState(2881)
-							p.Match(KotlinParserNL)
-							if p.HasError() {
-								// Recognition error - abort rule
-								goto errorExit
-							}
-						}
-
-					}
-					p.SetState(2886)
-					p.GetErrorHandler().Sync(p)
-					if p.HasError() {
-						goto errorExit
-					}
-					_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 442, p.GetParserRuleContext())
-					if p.HasError() {
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(2887)
-					p.WhenCondition()
-				}
-
+		switch _lookahead {
+		case KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserFUN, KotlinParserOBJECT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserIS, KotlinParserIN, KotlinParserNOT_IS, KotlinParserNOT_IN, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2873)
+				p.WhenCondition()
 			}
-			p.SetState(2892)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2890)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -31501,30 +29327,88 @@ func (p *KotlinParser) WhenEntry() (localctx IWhenEntryContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(2896)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 444, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(2893)
-					p.Match(KotlinParserNL)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					p.SetState(2877)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
-						// Recognition error - abort rule
 						goto errorExit
 					}
-				}
 
+					for _la == KotlinParserNL {
+						{
+							p.SetState(2874)
+							p.MatchFast(KotlinParserNL)
+							if p.HasError() {
+								// Recognition error - abort rule
+								goto errorExit
+							}
+						}
+
+						p.SetState(2879)
+						_la = p.SyncLA1For(p)
+						if p.HasError() {
+							goto errorExit
+						}
+
+					}
+					{
+						p.SetState(2880)
+						p.MatchFast(KotlinParserCOMMA)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(2884)
+					p.SyncParser(p)
+					if p.HasError() {
+						goto errorExit
+					}
+					_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 442, p.GetParserRuleContext())
+					if p.HasError() {
+						goto errorExit
+					}
+					for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+						if _alt == 1 {
+							{
+								p.SetState(2881)
+								p.MatchFast(KotlinParserNL)
+								if p.HasError() {
+									// Recognition error - abort rule
+									goto errorExit
+								}
+							}
+
+						}
+						p.SetState(2886)
+						p.SyncParser(p)
+						if p.HasError() {
+							goto errorExit
+						}
+						_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 442, p.GetParserRuleContext())
+						if p.HasError() {
+							goto errorExit
+						}
+					}
+					{
+						p.SetState(2887)
+						p.WhenCondition()
+					}
+
+				}
+				p.SetState(2892)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 443, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
-			p.SetState(2898)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2896)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -31532,71 +29416,38 @@ func (p *KotlinParser) WhenEntry() (localctx IWhenEntryContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(2900)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2893)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-		if _la == KotlinParserCOMMA {
-			{
-				p.SetState(2899)
-				p.Match(KotlinParserCOMMA)
+				}
+				p.SetState(2898)
+				p.SyncParser(p)
 				if p.HasError() {
-					// Recognition error - abort rule
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 444, p.GetParserRuleContext())
+				if p.HasError() {
 					goto errorExit
 				}
 			}
-
-		}
-		p.SetState(2905)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for _la == KotlinParserNL {
-			{
-				p.SetState(2902)
-				p.Match(KotlinParserNL)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-			p.SetState(2907)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2900)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(2908)
-			p.Match(KotlinParserARROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(2912)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 447, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
+
+			if _la == KotlinParserCOMMA {
 				{
-					p.SetState(2909)
-					p.Match(KotlinParserNL)
+					p.SetState(2899)
+					p.MatchFast(KotlinParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -31604,8 +29455,39 @@ func (p *KotlinParser) WhenEntry() (localctx IWhenEntryContext) {
 				}
 
 			}
-			p.SetState(2914)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(2905)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for _la == KotlinParserNL {
+				{
+					p.SetState(2902)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(2907)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(2908)
+				p.MatchFast(KotlinParserARROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2912)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -31613,89 +29495,88 @@ func (p *KotlinParser) WhenEntry() (localctx IWhenEntryContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(2915)
-			p.ControlStructureBody()
-		}
-		p.SetState(2917)
-		p.GetErrorHandler().Sync(p)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2909)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 448, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(2916)
-				p.Semi()
+				}
+				p.SetState(2914)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 447, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
+			{
+				p.SetState(2915)
+				p.ControlStructureBody()
+			}
+			p.SetState(2917)
+			p.SyncParser(p)
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 448, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(2916)
+					p.Semi()
+				}
 
-	case KotlinParserELSE:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2919)
-			p.Match(KotlinParserELSE)
-			if p.HasError() {
-				// Recognition error - abort rule
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-		}
-		p.SetState(2923)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+		case KotlinParserELSE:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(2920)
-				p.Match(KotlinParserNL)
+				p.SetState(2919)
+				p.MatchFast(KotlinParserELSE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
+			p.SetState(2923)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-			p.SetState(2925)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(2926)
-			p.Match(KotlinParserARROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(2930)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 450, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
+			for _la == KotlinParserNL {
 				{
-					p.SetState(2927)
-					p.Match(KotlinParserNL)
+					p.SetState(2920)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 
+				p.SetState(2925)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
 			}
-			p.SetState(2932)
-			p.GetErrorHandler().Sync(p)
+			{
+				p.SetState(2926)
+				p.MatchFast(KotlinParserARROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2930)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -31703,27 +29584,49 @@ func (p *KotlinParser) WhenEntry() (localctx IWhenEntryContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(2933)
-			p.ControlStructureBody()
-		}
-		p.SetState(2935)
-		p.GetErrorHandler().Sync(p)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2927)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 451, p.GetParserRuleContext()) == 1 {
+				}
+				p.SetState(2932)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 450, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
 			{
-				p.SetState(2934)
-				p.Semi()
+				p.SetState(2933)
+				p.ControlStructureBody()
+			}
+			p.SetState(2935)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 451, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(2934)
+					p.Semi()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
 			}
 
-		} else if p.HasError() { // JIM
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -31788,51 +29691,30 @@ func NewWhenConditionContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *WhenConditionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *WhenConditionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *WhenConditionContext) RangeTest() IRangeTestContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRangeTestContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRangeTestContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRangeTestContext)
+	return nil
 }
 
 func (s *WhenConditionContext) TypeTest() ITypeTestContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeTestContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeTestContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeTestContext)
+	return nil
 }
 
 func (s *WhenConditionContext) GetRuleContext() antlr.RuleContext {
@@ -31848,38 +29730,41 @@ func (p *KotlinParser) WhenCondition() (localctx IWhenConditionContext) {
 	_ = this
 
 	localctx = NewWhenConditionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 234, KotlinParserRULE_whenCondition)
 	p.SetState(2942)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserFUN, KotlinParserOBJECT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2939)
-			p.Expression()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserIN, KotlinParserNOT_IN:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2940)
-			p.RangeTest()
-		}
+		switch _lookahead {
+		case KotlinParserNL, KotlinParserLPAREN, KotlinParserLSQUARE, KotlinParserLCURL, KotlinParserADD, KotlinParserSUB, KotlinParserINCR, KotlinParserDECR, KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS, KotlinParserCOLONCOLON, KotlinParserAT, KotlinParserRETURN_AT, KotlinParserCONTINUE_AT, KotlinParserBREAK_AT, KotlinParserTHIS_AT, KotlinParserSUPER_AT, KotlinParserIMPORT, KotlinParserFUN, KotlinParserOBJECT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserTHIS, KotlinParserSUPER, KotlinParserWHERE, KotlinParserIF, KotlinParserWHEN, KotlinParserTRY, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserTHROW, KotlinParserRETURN, KotlinParserCONTINUE, KotlinParserBREAK, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserQUOTE_OPEN, KotlinParserTRIPLE_QUOTE_OPEN, KotlinParserRealLiteral, KotlinParserLongLiteral, KotlinParserUnsignedLiteral, KotlinParserIntegerLiteral, KotlinParserHexLiteral, KotlinParserBinLiteral, KotlinParserBooleanLiteral, KotlinParserNullLiteral, KotlinParserIdentifier, KotlinParserIdentifierAt, KotlinParserCharacterLiteral:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2939)
+				p.Expression()
+			}
 
-	case KotlinParserIS, KotlinParserNOT_IS:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2941)
-			p.TypeTest()
-		}
+		case KotlinParserIN, KotlinParserNOT_IN:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2940)
+				p.RangeTest()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserIS, KotlinParserNOT_IS:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2941)
+				p.TypeTest()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -31945,35 +29830,21 @@ func NewRangeTestContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *RangeTestContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *RangeTestContext) InOperator() IInOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInOperatorContext)
+	return nil
 }
 
 func (s *RangeTestContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *RangeTestContext) AllNL() []antlr.TerminalNode {
@@ -31997,6 +29868,7 @@ func (p *KotlinParser) RangeTest() (localctx IRangeTestContext) {
 	_ = this
 
 	localctx = NewRangeTestContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 236, KotlinParserRULE_rangeTest)
 	var _alt int
 
@@ -32006,7 +29878,7 @@ func (p *KotlinParser) RangeTest() (localctx IRangeTestContext) {
 		p.InOperator()
 	}
 	p.SetState(2948)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32018,7 +29890,7 @@ func (p *KotlinParser) RangeTest() (localctx IRangeTestContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2945)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32027,7 +29899,7 @@ func (p *KotlinParser) RangeTest() (localctx IRangeTestContext) {
 
 		}
 		p.SetState(2950)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32104,35 +29976,21 @@ func NewTypeTestContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *TypeTestContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeTestContext) IsOperator() IIsOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIsOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIsOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIsOperatorContext)
+	return nil
 }
 
 func (s *TypeTestContext) Type_() IType_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IType_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IType_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IType_Context)
+	return nil
 }
 
 func (s *TypeTestContext) AllNL() []antlr.TerminalNode {
@@ -32156,6 +30014,7 @@ func (p *KotlinParser) TypeTest() (localctx ITypeTestContext) {
 	_ = this
 
 	localctx = NewTypeTestContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 238, KotlinParserRULE_typeTest)
 	var _la int
 
@@ -32165,16 +30024,15 @@ func (p *KotlinParser) TypeTest() (localctx ITypeTestContext) {
 		p.IsOperator()
 	}
 	p.SetState(2957)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2954)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32182,11 +30040,11 @@ func (p *KotlinParser) TypeTest() (localctx ITypeTestContext) {
 		}
 
 		p.SetState(2959)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2960)
@@ -32263,35 +30121,21 @@ func (s *TryExpressionContext) TRY() antlr.TerminalNode {
 }
 
 func (s *TryExpressionContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *TryExpressionContext) FinallyBlock() IFinallyBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFinallyBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFinallyBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFinallyBlockContext)
+	return nil
 }
 
 func (s *TryExpressionContext) AllNL() []antlr.TerminalNode {
@@ -32315,7 +30159,7 @@ func (s *TryExpressionContext) AllCatchBlock() []ICatchBlockContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICatchBlockContext); ok {
-			tst[i] = t.(ICatchBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32324,23 +30168,16 @@ func (s *TryExpressionContext) AllCatchBlock() []ICatchBlockContext {
 }
 
 func (s *TryExpressionContext) CatchBlock(i int) ICatchBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICatchBlockContext); ok {
+		if child, ok := ctx.(ICatchBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICatchBlockContext)
+	return nil
 }
 
 func (s *TryExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -32356,6 +30193,7 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 	_ = this
 
 	localctx = NewTryExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 240, KotlinParserRULE_tryExpression)
 	var _la int
 
@@ -32364,23 +30202,22 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2962)
-		p.Match(KotlinParserTRY)
+		p.MatchFast(KotlinParserTRY)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2966)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(2963)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32388,18 +30225,18 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 		}
 
 		p.SetState(2968)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(2969)
 		p.Block()
 	}
 	p.SetState(2997)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32407,7 +30244,7 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 462, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(2977)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32416,16 +30253,15 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 			switch _alt {
 			case 1:
 				p.SetState(2973)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for _la == KotlinParserNL {
 					{
 						p.SetState(2970)
-						p.Match(KotlinParserNL)
+						p.MatchFast(KotlinParserNL)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -32433,11 +30269,11 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 					}
 
 					p.SetState(2975)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(2976)
@@ -32450,27 +30286,26 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 			}
 
 			p.SetState(2979)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 458, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
 		}
 		p.SetState(2988)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 460, p.GetParserRuleContext()) == 1 {
 			p.SetState(2984)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(2981)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -32478,11 +30313,11 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 				}
 
 				p.SetState(2986)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(2987)
@@ -32495,16 +30330,15 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 
 	case 2:
 		p.SetState(2993)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(2990)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32512,11 +30346,11 @@ func (p *KotlinParser) TryExpression() (localctx ITryExpressionContext) {
 			}
 
 			p.SetState(2995)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(2996)
@@ -32605,19 +30439,12 @@ func (s *CatchBlockContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *CatchBlockContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *CatchBlockContext) COLON() antlr.TerminalNode {
@@ -32625,19 +30452,12 @@ func (s *CatchBlockContext) COLON() antlr.TerminalNode {
 }
 
 func (s *CatchBlockContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *CatchBlockContext) RPAREN() antlr.TerminalNode {
@@ -32645,19 +30465,12 @@ func (s *CatchBlockContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *CatchBlockContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *CatchBlockContext) AllNL() []antlr.TerminalNode {
@@ -32681,7 +30494,7 @@ func (s *CatchBlockContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32690,23 +30503,16 @@ func (s *CatchBlockContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *CatchBlockContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *CatchBlockContext) GetRuleContext() antlr.RuleContext {
@@ -32722,29 +30528,29 @@ func (p *KotlinParser) CatchBlock() (localctx ICatchBlockContext) {
 	_ = this
 
 	localctx = NewCatchBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 242, KotlinParserRULE_catchBlock)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2999)
-		p.Match(KotlinParserCATCH)
+		p.MatchFast(KotlinParserCATCH)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3003)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3000)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32752,26 +30558,25 @@ func (p *KotlinParser) CatchBlock() (localctx ICatchBlockContext) {
 		}
 
 		p.SetState(3005)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3006)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3010)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserAT || ((int64((_la-101)) & ^0x3f) == 0 && ((int64(1)<<(_la-101))&255) != 0) {
 		{
@@ -32780,11 +30585,11 @@ func (p *KotlinParser) CatchBlock() (localctx ICatchBlockContext) {
 		}
 
 		p.SetState(3012)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3013)
@@ -32792,7 +30597,7 @@ func (p *KotlinParser) CatchBlock() (localctx ICatchBlockContext) {
 	}
 	{
 		p.SetState(3014)
-		p.Match(KotlinParserCOLON)
+		p.MatchFast(KotlinParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32804,23 +30609,22 @@ func (p *KotlinParser) CatchBlock() (localctx ICatchBlockContext) {
 	}
 	{
 		p.SetState(3016)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3020)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3017)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32828,11 +30632,11 @@ func (p *KotlinParser) CatchBlock() (localctx ICatchBlockContext) {
 		}
 
 		p.SetState(3022)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3023)
@@ -32906,19 +30710,12 @@ func (s *FinallyBlockContext) FINALLY() antlr.TerminalNode {
 }
 
 func (s *FinallyBlockContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *FinallyBlockContext) AllNL() []antlr.TerminalNode {
@@ -32942,29 +30739,29 @@ func (p *KotlinParser) FinallyBlock() (localctx IFinallyBlockContext) {
 	_ = this
 
 	localctx = NewFinallyBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 244, KotlinParserRULE_finallyBlock)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3025)
-		p.Match(KotlinParserFINALLY)
+		p.MatchFast(KotlinParserFINALLY)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3029)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3026)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32972,11 +30769,11 @@ func (p *KotlinParser) FinallyBlock() (localctx IFinallyBlockContext) {
 		}
 
 		p.SetState(3031)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3032)
@@ -33045,51 +30842,30 @@ func NewLoopStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *LoopStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LoopStatementContext) ForStatement() IForStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForStatementContext)
+	return nil
 }
 
 func (s *LoopStatementContext) WhileStatement() IWhileStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWhileStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWhileStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWhileStatementContext)
+	return nil
 }
 
 func (s *LoopStatementContext) DoWhileStatement() IDoWhileStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDoWhileStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDoWhileStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDoWhileStatementContext)
+	return nil
 }
 
 func (s *LoopStatementContext) GetRuleContext() antlr.RuleContext {
@@ -33105,38 +30881,41 @@ func (p *KotlinParser) LoopStatement() (localctx ILoopStatementContext) {
 	_ = this
 
 	localctx = NewLoopStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 246, KotlinParserRULE_loopStatement)
 	p.SetState(3037)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserFOR:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3034)
-			p.ForStatement()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserWHILE:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3035)
-			p.WhileStatement()
-		}
+		switch _lookahead {
+		case KotlinParserFOR:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(3034)
+				p.ForStatement()
+			}
 
-	case KotlinParserDO:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(3036)
-			p.DoWhileStatement()
-		}
+		case KotlinParserWHILE:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3035)
+				p.WhileStatement()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserDO:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(3036)
+				p.DoWhileStatement()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -33222,19 +31001,12 @@ func (s *ForStatementContext) IN() antlr.TerminalNode {
 }
 
 func (s *ForStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForStatementContext) RPAREN() antlr.TerminalNode {
@@ -33242,35 +31014,21 @@ func (s *ForStatementContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *ForStatementContext) VariableDeclaration() IVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableDeclarationContext)
+	return nil
 }
 
 func (s *ForStatementContext) MultiVariableDeclaration() IMultiVariableDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiVariableDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMultiVariableDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiVariableDeclarationContext)
+	return nil
 }
 
 func (s *ForStatementContext) AllNL() []antlr.TerminalNode {
@@ -33294,7 +31052,7 @@ func (s *ForStatementContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33303,39 +31061,25 @@ func (s *ForStatementContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ForStatementContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ForStatementContext) ControlStructureBody() IControlStructureBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IControlStructureBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IControlStructureBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IControlStructureBodyContext)
+	return nil
 }
 
 func (s *ForStatementContext) GetRuleContext() antlr.RuleContext {
@@ -33351,6 +31095,7 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 	_ = this
 
 	localctx = NewForStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 248, KotlinParserRULE_forStatement)
 	var _la int
 
@@ -33359,23 +31104,22 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3039)
-		p.Match(KotlinParserFOR)
+		p.MatchFast(KotlinParserFOR)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3043)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3040)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33383,22 +31127,22 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 		}
 
 		p.SetState(3045)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3046)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3050)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33415,7 +31159,7 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 
 		}
 		p.SetState(3052)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -33425,31 +31169,34 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 		}
 	}
 	p.SetState(3055)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserNL, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		{
-			p.SetState(3053)
-			p.VariableDeclaration()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserLPAREN:
-		{
-			p.SetState(3054)
-			p.MultiVariableDeclaration()
-		}
+		switch _lookahead {
+		case KotlinParserNL, KotlinParserAT, KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			{
+				p.SetState(3053)
+				p.VariableDeclaration()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserLPAREN:
+			{
+				p.SetState(3054)
+				p.MultiVariableDeclaration()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	{
 		p.SetState(3057)
-		p.Match(KotlinParserIN)
+		p.MatchFast(KotlinParserIN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -33461,14 +31208,14 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 	}
 	{
 		p.SetState(3059)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3063)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33480,7 +31227,7 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 		if _alt == 1 {
 			{
 				p.SetState(3060)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33489,7 +31236,7 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 
 		}
 		p.SetState(3065)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -33499,7 +31246,7 @@ func (p *KotlinParser) ForStatement() (localctx IForStatementContext) {
 		}
 	}
 	p.SetState(3067)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 472, p.GetParserRuleContext()) == 1 {
 		{
@@ -33586,19 +31333,12 @@ func (s *WhileStatementContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *WhileStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *WhileStatementContext) RPAREN() antlr.TerminalNode {
@@ -33606,19 +31346,12 @@ func (s *WhileStatementContext) RPAREN() antlr.TerminalNode {
 }
 
 func (s *WhileStatementContext) ControlStructureBody() IControlStructureBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IControlStructureBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IControlStructureBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IControlStructureBodyContext)
+	return nil
 }
 
 func (s *WhileStatementContext) AllNL() []antlr.TerminalNode {
@@ -33646,13 +31379,14 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 	_ = this
 
 	localctx = NewWhileStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 250, KotlinParserRULE_whileStatement)
 	var _la int
 
 	var _alt int
 
 	p.SetState(3105)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33662,23 +31396,22 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(3069)
-			p.Match(KotlinParserWHILE)
+			p.MatchFast(KotlinParserWHILE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(3073)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(3070)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33686,15 +31419,15 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 			}
 
 			p.SetState(3075)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(3076)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33706,14 +31439,14 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 		}
 		{
 			p.SetState(3078)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(3082)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -33725,7 +31458,7 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 			if _alt == 1 {
 				{
 					p.SetState(3079)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -33734,7 +31467,7 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 
 			}
 			p.SetState(3084)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -33752,23 +31485,22 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(3087)
-			p.Match(KotlinParserWHILE)
+			p.MatchFast(KotlinParserWHILE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(3091)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(3088)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33776,15 +31508,15 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 			}
 
 			p.SetState(3093)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(3094)
-			p.Match(KotlinParserLPAREN)
+			p.MatchFast(KotlinParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33796,23 +31528,22 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 		}
 		{
 			p.SetState(3096)
-			p.Match(KotlinParserRPAREN)
+			p.MatchFast(KotlinParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(3100)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == KotlinParserNL {
 			{
 				p.SetState(3097)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33820,15 +31551,15 @@ func (p *KotlinParser) WhileStatement() (localctx IWhileStatementContext) {
 			}
 
 			p.SetState(3102)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(3103)
-			p.Match(KotlinParserSEMICOLON)
+			p.MatchFast(KotlinParserSEMICOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33918,19 +31649,12 @@ func (s *DoWhileStatementContext) LPAREN() antlr.TerminalNode {
 }
 
 func (s *DoWhileStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *DoWhileStatementContext) RPAREN() antlr.TerminalNode {
@@ -33946,19 +31670,12 @@ func (s *DoWhileStatementContext) NL(i int) antlr.TerminalNode {
 }
 
 func (s *DoWhileStatementContext) ControlStructureBody() IControlStructureBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IControlStructureBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IControlStructureBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IControlStructureBodyContext)
+	return nil
 }
 
 func (s *DoWhileStatementContext) GetRuleContext() antlr.RuleContext {
@@ -33974,6 +31691,7 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 	_ = this
 
 	localctx = NewDoWhileStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 252, KotlinParserRULE_doWhileStatement)
 	var _la int
 
@@ -33982,14 +31700,14 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3107)
-		p.Match(KotlinParserDO)
+		p.MatchFast(KotlinParserDO)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3111)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -34001,7 +31719,7 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 		if _alt == 1 {
 			{
 				p.SetState(3108)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -34010,7 +31728,7 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 
 		}
 		p.SetState(3113)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -34020,7 +31738,7 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 		}
 	}
 	p.SetState(3115)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 479, p.GetParserRuleContext()) == 1 {
 		{
@@ -34032,16 +31750,15 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 		goto errorExit
 	}
 	p.SetState(3120)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3117)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34049,31 +31766,30 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 		}
 
 		p.SetState(3122)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3123)
-		p.Match(KotlinParserWHILE)
+		p.MatchFast(KotlinParserWHILE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3127)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3124)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34081,15 +31797,15 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 		}
 
 		p.SetState(3129)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3130)
-		p.Match(KotlinParserLPAREN)
+		p.MatchFast(KotlinParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34101,7 +31817,7 @@ func (p *KotlinParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 	}
 	{
 		p.SetState(3132)
-		p.Match(KotlinParserRPAREN)
+		p.MatchFast(KotlinParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34181,19 +31897,12 @@ func (s *JumpExpressionContext) THROW() antlr.TerminalNode {
 }
 
 func (s *JumpExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *JumpExpressionContext) AllNL() []antlr.TerminalNode {
@@ -34241,51 +31950,32 @@ func (p *KotlinParser) JumpExpression() (localctx IJumpExpressionContext) {
 	_ = this
 
 	localctx = NewJumpExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 254, KotlinParserRULE_jumpExpression)
 	var _la int
 
 	var _alt int
 
 	p.SetState(3150)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserTHROW:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3134)
-			p.Match(KotlinParserTHROW)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(3138)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 482, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(3135)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
+		switch _lookahead {
+		case KotlinParserTHROW:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(3134)
+				p.MatchFast(KotlinParserTHROW)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
 				}
-
 			}
-			p.SetState(3140)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(3138)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -34293,85 +31983,107 @@ func (p *KotlinParser) JumpExpression() (localctx IJumpExpressionContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(3141)
-			p.Expression()
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(3135)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-	case KotlinParserRETURN_AT, KotlinParserRETURN:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3142)
-			_la = p.GetTokenStream().LA(1)
-
-			if !(_la == KotlinParserRETURN_AT || _la == KotlinParserRETURN) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
+				}
+				p.SetState(3140)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 482, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
-		}
-		p.SetState(3144)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 483, p.GetParserRuleContext()) == 1 {
 			{
-				p.SetState(3143)
+				p.SetState(3141)
 				p.Expression()
 			}
 
-		} else if p.HasError() { // JIM
+		case KotlinParserRETURN_AT, KotlinParserRETURN:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3142)
+				_la = p.GetTokenStream().LA(1)
+
+				if !(_la == KotlinParserRETURN_AT || _la == KotlinParserRETURN) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
+			}
+			p.SetState(3144)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 483, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(3143)
+					p.Expression()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case KotlinParserCONTINUE:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(3146)
+				p.MatchFast(KotlinParserCONTINUE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case KotlinParserCONTINUE_AT:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(3147)
+				p.MatchFast(KotlinParserCONTINUE_AT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case KotlinParserBREAK:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(3148)
+				p.MatchFast(KotlinParserBREAK)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case KotlinParserBREAK_AT:
+			p.EnterOuterAlt(localctx, 6)
+			{
+				p.SetState(3149)
+				p.MatchFast(KotlinParserBREAK_AT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	case KotlinParserCONTINUE:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(3146)
-			p.Match(KotlinParserCONTINUE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case KotlinParserCONTINUE_AT:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(3147)
-			p.Match(KotlinParserCONTINUE_AT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case KotlinParserBREAK:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(3148)
-			p.Match(KotlinParserBREAK)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case KotlinParserBREAK_AT:
-		p.EnterOuterAlt(localctx, 6)
-		{
-			p.SetState(3149)
-			p.Match(KotlinParserBREAK_AT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -34443,19 +32155,12 @@ func (s *CallableReferenceContext) COLONCOLON() antlr.TerminalNode {
 }
 
 func (s *CallableReferenceContext) SimpleIdentifier() ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *CallableReferenceContext) CLASS() antlr.TerminalNode {
@@ -34463,19 +32168,12 @@ func (s *CallableReferenceContext) CLASS() antlr.TerminalNode {
 }
 
 func (s *CallableReferenceContext) ReceiverType() IReceiverTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReceiverTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReceiverTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReceiverTypeContext)
+	return nil
 }
 
 func (s *CallableReferenceContext) AllNL() []antlr.TerminalNode {
@@ -34499,16 +32197,16 @@ func (p *KotlinParser) CallableReference() (localctx ICallableReferenceContext) 
 	_ = this
 
 	localctx = NewCallableReferenceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 256, KotlinParserRULE_callableReference)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(3153)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4611690416473899520) != 0) || ((int64((_la-70)) & ^0x3f) == 0 && ((int64(1)<<(_la-70))&-1140838257) != 0) || ((int64((_la-134)) & ^0x3f) == 0 && ((int64(1)<<(_la-134))&32775) != 0) {
 		{
@@ -34518,16 +32216,15 @@ func (p *KotlinParser) CallableReference() (localctx ICallableReferenceContext) 
 
 	}
 	p.SetState(3158)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3155)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34535,31 +32232,30 @@ func (p *KotlinParser) CallableReference() (localctx ICallableReferenceContext) 
 		}
 
 		p.SetState(3160)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(3161)
-		p.Match(KotlinParserCOLONCOLON)
+		p.MatchFast(KotlinParserCOLONCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3165)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == KotlinParserNL {
 		{
 			p.SetState(3162)
-			p.Match(KotlinParserNL)
+			p.MatchFast(KotlinParserNL)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34567,38 +32263,40 @@ func (p *KotlinParser) CallableReference() (localctx ICallableReferenceContext) 
 		}
 
 		p.SetState(3167)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(3170)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
-		{
-			p.SetState(3168)
-			p.SimpleIdentifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case KotlinParserCLASS:
-		{
-			p.SetState(3169)
-			p.Match(KotlinParserCLASS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case KotlinParserIMPORT, KotlinParserCONSTRUCTOR, KotlinParserBY, KotlinParserCOMPANION, KotlinParserINIT, KotlinParserWHERE, KotlinParserCATCH, KotlinParserFINALLY, KotlinParserOUT, KotlinParserGETTER, KotlinParserSETTER, KotlinParserDYNAMIC, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserREIFIED, KotlinParserEXPECT, KotlinParserACTUAL, KotlinParserIdentifier:
+			{
+				p.SetState(3168)
+				p.SimpleIdentifier()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserCLASS:
+			{
+				p.SetState(3169)
+				p.MatchFast(KotlinParserCLASS)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -34697,6 +32395,7 @@ func (p *KotlinParser) AssignmentAndOperator() (localctx IAssignmentAndOperatorC
 	_ = this
 
 	localctx = NewAssignmentAndOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 258, KotlinParserRULE_assignmentAndOperator)
 	var _la int
 
@@ -34804,6 +32503,7 @@ func (p *KotlinParser) EqualityOperator() (localctx IEqualityOperatorContext) {
 	_ = this
 
 	localctx = NewEqualityOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 260, KotlinParserRULE_equalityOperator)
 	var _la int
 
@@ -34911,6 +32611,7 @@ func (p *KotlinParser) ComparisonOperator() (localctx IComparisonOperatorContext
 	_ = this
 
 	localctx = NewComparisonOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 262, KotlinParserRULE_comparisonOperator)
 	var _la int
 
@@ -35008,6 +32709,7 @@ func (p *KotlinParser) InOperator() (localctx IInOperatorContext) {
 	_ = this
 
 	localctx = NewInOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 264, KotlinParserRULE_inOperator)
 	var _la int
 
@@ -35105,6 +32807,7 @@ func (p *KotlinParser) IsOperator() (localctx IIsOperatorContext) {
 	_ = this
 
 	localctx = NewIsOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 266, KotlinParserRULE_isOperator)
 	var _la int
 
@@ -35202,6 +32905,7 @@ func (p *KotlinParser) AdditiveOperator() (localctx IAdditiveOperatorContext) {
 	_ = this
 
 	localctx = NewAdditiveOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 268, KotlinParserRULE_additiveOperator)
 	var _la int
 
@@ -35304,6 +33008,7 @@ func (p *KotlinParser) MultiplicativeOperator() (localctx IMultiplicativeOperato
 	_ = this
 
 	localctx = NewMultiplicativeOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 270, KotlinParserRULE_multiplicativeOperator)
 	var _la int
 
@@ -35401,6 +33106,7 @@ func (p *KotlinParser) AsOperator() (localctx IAsOperatorContext) {
 	_ = this
 
 	localctx = NewAsOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 272, KotlinParserRULE_asOperator)
 	var _la int
 
@@ -35497,19 +33203,12 @@ func (s *PrefixUnaryOperatorContext) ADD() antlr.TerminalNode {
 }
 
 func (s *PrefixUnaryOperatorContext) Excl() IExclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExclContext)
+	return nil
 }
 
 func (s *PrefixUnaryOperatorContext) GetRuleContext() antlr.RuleContext {
@@ -35525,68 +33224,71 @@ func (p *KotlinParser) PrefixUnaryOperator() (localctx IPrefixUnaryOperatorConte
 	_ = this
 
 	localctx = NewPrefixUnaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 274, KotlinParserRULE_prefixUnaryOperator)
 	p.SetState(3193)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserINCR:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3188)
-			p.Match(KotlinParserINCR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case KotlinParserINCR:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(3188)
+				p.MatchFast(KotlinParserINCR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserDECR:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3189)
-			p.Match(KotlinParserDECR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case KotlinParserDECR:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3189)
+				p.MatchFast(KotlinParserDECR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserSUB:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(3190)
-			p.Match(KotlinParserSUB)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case KotlinParserSUB:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(3190)
+				p.MatchFast(KotlinParserSUB)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserADD:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(3191)
-			p.Match(KotlinParserADD)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case KotlinParserADD:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(3191)
+				p.MatchFast(KotlinParserADD)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(3192)
-			p.Excl()
-		}
+		case KotlinParserEXCL_WS, KotlinParserEXCL_NO_WS:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(3192)
+				p.Excl()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35664,19 +33366,12 @@ func (s *PostfixUnaryOperatorContext) EXCL_NO_WS() antlr.TerminalNode {
 }
 
 func (s *PostfixUnaryOperatorContext) Excl() IExclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExclContext)
+	return nil
 }
 
 func (s *PostfixUnaryOperatorContext) GetRuleContext() antlr.RuleContext {
@@ -35692,54 +33387,57 @@ func (p *KotlinParser) PostfixUnaryOperator() (localctx IPostfixUnaryOperatorCon
 	_ = this
 
 	localctx = NewPostfixUnaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 276, KotlinParserRULE_postfixUnaryOperator)
 	p.SetState(3199)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserINCR:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3195)
-			p.Match(KotlinParserINCR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case KotlinParserINCR:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(3195)
+				p.MatchFast(KotlinParserINCR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserDECR:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3196)
-			p.Match(KotlinParserDECR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case KotlinParserDECR:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3196)
+				p.MatchFast(KotlinParserDECR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserEXCL_NO_WS:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(3197)
-			p.Match(KotlinParserEXCL_NO_WS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case KotlinParserEXCL_NO_WS:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(3197)
+				p.MatchFast(KotlinParserEXCL_NO_WS)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(3198)
-			p.Excl()
-		}
+			{
+				p.SetState(3198)
+				p.Excl()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35808,19 +33506,12 @@ func (s *MemberAccessOperatorContext) DOT() antlr.TerminalNode {
 }
 
 func (s *MemberAccessOperatorContext) SafeNav() ISafeNavContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISafeNavContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISafeNavContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISafeNavContext)
+	return nil
 }
 
 func (s *MemberAccessOperatorContext) COLONCOLON() antlr.TerminalNode {
@@ -35840,46 +33531,49 @@ func (p *KotlinParser) MemberAccessOperator() (localctx IMemberAccessOperatorCon
 	_ = this
 
 	localctx = NewMemberAccessOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 278, KotlinParserRULE_memberAccessOperator)
 	p.SetState(3204)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserDOT:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3201)
-			p.Match(KotlinParserDOT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case KotlinParserDOT:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(3201)
+				p.MatchFast(KotlinParserDOT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case KotlinParserQUEST_NO_WS:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3202)
-			p.SafeNav()
-		}
-
-	case KotlinParserCOLONCOLON:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(3203)
-			p.Match(KotlinParserCOLONCOLON)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case KotlinParserQUEST_NO_WS:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3202)
+				p.SafeNav()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserCOLONCOLON:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(3203)
+				p.MatchFast(KotlinParserCOLONCOLON)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35957,7 +33651,7 @@ func (s *ModifiersContext) AllAnnotation() []IAnnotationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAnnotationContext); ok {
-			tst[i] = t.(IAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -35966,23 +33660,16 @@ func (s *ModifiersContext) AllAnnotation() []IAnnotationContext {
 }
 
 func (s *ModifiersContext) Annotation(i int) IAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationContext); ok {
+		if child, ok := ctx.(IAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationContext)
+	return nil
 }
 
 func (s *ModifiersContext) AllModifier() []IModifierContext {
@@ -35998,7 +33685,7 @@ func (s *ModifiersContext) AllModifier() []IModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IModifierContext); ok {
-			tst[i] = t.(IModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -36007,23 +33694,16 @@ func (s *ModifiersContext) AllModifier() []IModifierContext {
 }
 
 func (s *ModifiersContext) Modifier(i int) IModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IModifierContext); ok {
+		if child, ok := ctx.(IModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IModifierContext)
+	return nil
 }
 
 func (s *ModifiersContext) GetRuleContext() antlr.RuleContext {
@@ -36039,12 +33719,13 @@ func (p *KotlinParser) Modifiers() (localctx IModifiersContext) {
 	_ = this
 
 	localctx = NewModifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 280, KotlinParserRULE_modifiers)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(3208)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -36053,27 +33734,29 @@ func (p *KotlinParser) Modifiers() (localctx IModifiersContext) {
 		switch _alt {
 		case 1:
 			p.SetState(3208)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-				{
-					p.SetState(3206)
-					p.Annotation()
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
 				}
 
-			case KotlinParserFUN, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserEXPECT, KotlinParserACTUAL:
-				{
-					p.SetState(3207)
-					p.Modifier()
-				}
+				switch _lookahead {
+				case KotlinParserAT, KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+					{
+						p.SetState(3206)
+						p.Annotation()
+					}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				case KotlinParserFUN, KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER, KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND, KotlinParserOVERRIDE, KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN, KotlinParserCONST, KotlinParserLATEINIT, KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE, KotlinParserEXPECT, KotlinParserACTUAL:
+					{
+						p.SetState(3207)
+						p.Modifier()
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
 		default:
@@ -36082,7 +33765,7 @@ func (p *KotlinParser) Modifiers() (localctx IModifiersContext) {
 		}
 
 		p.SetState(3210)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 493, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -36158,131 +33841,75 @@ func NewModifierContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *ModifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ModifierContext) ClassModifier() IClassModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) MemberModifier() IMemberModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) VisibilityModifier() IVisibilityModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVisibilityModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVisibilityModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVisibilityModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) FunctionModifier() IFunctionModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) PropertyModifier() IPropertyModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPropertyModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPropertyModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPropertyModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) InheritanceModifier() IInheritanceModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInheritanceModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInheritanceModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInheritanceModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) ParameterModifier() IParameterModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParameterModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) PlatformModifier() IPlatformModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPlatformModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPlatformModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPlatformModifierContext)
+	return nil
 }
 
 func (s *ModifierContext) AllNL() []antlr.TerminalNode {
@@ -36306,71 +33933,75 @@ func (p *KotlinParser) Modifier() (localctx IModifierContext) {
 	_ = this
 
 	localctx = NewModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 282, KotlinParserRULE_modifier)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(3220)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case KotlinParserFUN, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER:
+			{
+				p.SetState(3212)
+				p.ClassModifier()
+			}
+
+		case KotlinParserOVERRIDE, KotlinParserLATEINIT:
+			{
+				p.SetState(3213)
+				p.MemberModifier()
+			}
+
+		case KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL:
+			{
+				p.SetState(3214)
+				p.VisibilityModifier()
+			}
+
+		case KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND:
+			{
+				p.SetState(3215)
+				p.FunctionModifier()
+			}
+
+		case KotlinParserCONST:
+			{
+				p.SetState(3216)
+				p.PropertyModifier()
+			}
+
+		case KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN:
+			{
+				p.SetState(3217)
+				p.InheritanceModifier()
+			}
+
+		case KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE:
+			{
+				p.SetState(3218)
+				p.ParameterModifier()
+			}
+
+		case KotlinParserEXPECT, KotlinParserACTUAL:
+			{
+				p.SetState(3219)
+				p.PlatformModifier()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserFUN, KotlinParserENUM, KotlinParserSEALED, KotlinParserANNOTATION, KotlinParserDATA, KotlinParserVALUE, KotlinParserINNER:
-		{
-			p.SetState(3212)
-			p.ClassModifier()
-		}
-
-	case KotlinParserOVERRIDE, KotlinParserLATEINIT:
-		{
-			p.SetState(3213)
-			p.MemberModifier()
-		}
-
-	case KotlinParserPUBLIC, KotlinParserPRIVATE, KotlinParserPROTECTED, KotlinParserINTERNAL:
-		{
-			p.SetState(3214)
-			p.VisibilityModifier()
-		}
-
-	case KotlinParserTAILREC, KotlinParserOPERATOR, KotlinParserINLINE, KotlinParserINFIX, KotlinParserEXTERNAL, KotlinParserSUSPEND:
-		{
-			p.SetState(3215)
-			p.FunctionModifier()
-		}
-
-	case KotlinParserCONST:
-		{
-			p.SetState(3216)
-			p.PropertyModifier()
-		}
-
-	case KotlinParserABSTRACT, KotlinParserFINAL, KotlinParserOPEN:
-		{
-			p.SetState(3217)
-			p.InheritanceModifier()
-		}
-
-	case KotlinParserVARARG, KotlinParserNOINLINE, KotlinParserCROSSINLINE:
-		{
-			p.SetState(3218)
-			p.ParameterModifier()
-		}
-
-	case KotlinParserEXPECT, KotlinParserACTUAL:
-		{
-			p.SetState(3219)
-			p.PlatformModifier()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	p.SetState(3225)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -36382,7 +34013,7 @@ func (p *KotlinParser) Modifier() (localctx IModifierContext) {
 		if _alt == 1 {
 			{
 				p.SetState(3222)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -36391,7 +34022,7 @@ func (p *KotlinParser) Modifier() (localctx IModifierContext) {
 
 		}
 		p.SetState(3227)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -36507,6 +34138,7 @@ func (p *KotlinParser) ClassModifier() (localctx IClassModifierContext) {
 	_ = this
 
 	localctx = NewClassModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 284, KotlinParserRULE_classModifier)
 	var _la int
 
@@ -36604,6 +34236,7 @@ func (p *KotlinParser) MemberModifier() (localctx IMemberModifierContext) {
 	_ = this
 
 	localctx = NewMemberModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 286, KotlinParserRULE_memberModifier)
 	var _la int
 
@@ -36711,6 +34344,7 @@ func (p *KotlinParser) VisibilityModifier() (localctx IVisibilityModifierContext
 	_ = this
 
 	localctx = NewVisibilityModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 288, KotlinParserRULE_visibilityModifier)
 	var _la int
 
@@ -36808,6 +34442,7 @@ func (p *KotlinParser) VarianceModifier() (localctx IVarianceModifierContext) {
 	_ = this
 
 	localctx = NewVarianceModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 290, KotlinParserRULE_varianceModifier)
 	var _la int
 
@@ -36925,6 +34560,7 @@ func (p *KotlinParser) FunctionModifier() (localctx IFunctionModifierContext) {
 	_ = this
 
 	localctx = NewFunctionModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 292, KotlinParserRULE_functionModifier)
 	var _la int
 
@@ -37017,11 +34653,12 @@ func (p *KotlinParser) PropertyModifier() (localctx IPropertyModifierContext) {
 	_ = this
 
 	localctx = NewPropertyModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 294, KotlinParserRULE_propertyModifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3238)
-		p.Match(KotlinParserCONST)
+		p.MatchFast(KotlinParserCONST)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -37114,6 +34751,7 @@ func (p *KotlinParser) InheritanceModifier() (localctx IInheritanceModifierConte
 	_ = this
 
 	localctx = NewInheritanceModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 296, KotlinParserRULE_inheritanceModifier)
 	var _la int
 
@@ -37216,6 +34854,7 @@ func (p *KotlinParser) ParameterModifier() (localctx IParameterModifierContext) 
 	_ = this
 
 	localctx = NewParameterModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 298, KotlinParserRULE_parameterModifier)
 	var _la int
 
@@ -37308,11 +34947,12 @@ func (p *KotlinParser) ReificationModifier() (localctx IReificationModifierConte
 	_ = this
 
 	localctx = NewReificationModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 300, KotlinParserRULE_reificationModifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3244)
-		p.Match(KotlinParserREIFIED)
+		p.MatchFast(KotlinParserREIFIED)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -37400,6 +35040,7 @@ func (p *KotlinParser) PlatformModifier() (localctx IPlatformModifierContext) {
 	_ = this
 
 	localctx = NewPlatformModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 302, KotlinParserRULE_platformModifier)
 	var _la int
 
@@ -37502,20 +35143,21 @@ func (p *KotlinParser) Label() (localctx ILabelContext) {
 	_ = this
 
 	localctx = NewLabelContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 304, KotlinParserRULE_label)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3248)
-		p.Match(KotlinParserIdentifierAt)
+		p.MatchFast(KotlinParserIdentifierAt)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3252)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -37527,7 +35169,7 @@ func (p *KotlinParser) Label() (localctx ILabelContext) {
 		if _alt == 1 {
 			{
 				p.SetState(3249)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -37536,7 +35178,7 @@ func (p *KotlinParser) Label() (localctx ILabelContext) {
 
 		}
 		p.SetState(3254)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -37609,35 +35251,21 @@ func NewAnnotationContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *AnnotationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AnnotationContext) SingleAnnotation() ISingleAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISingleAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISingleAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISingleAnnotationContext)
+	return nil
 }
 
 func (s *AnnotationContext) MultiAnnotation() IMultiAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMultiAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiAnnotationContext)
+	return nil
 }
 
 func (s *AnnotationContext) AllNL() []antlr.TerminalNode {
@@ -37661,12 +35289,13 @@ func (p *KotlinParser) Annotation() (localctx IAnnotationContext) {
 	_ = this
 
 	localctx = NewAnnotationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 306, KotlinParserRULE_annotation)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(3257)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -37688,7 +35317,7 @@ func (p *KotlinParser) Annotation() (localctx IAnnotationContext) {
 		goto errorExit
 	}
 	p.SetState(3262)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -37700,7 +35329,7 @@ func (p *KotlinParser) Annotation() (localctx IAnnotationContext) {
 		if _alt == 1 {
 			{
 				p.SetState(3259)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -37709,7 +35338,7 @@ func (p *KotlinParser) Annotation() (localctx IAnnotationContext) {
 
 		}
 		p.SetState(3264)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -37784,19 +35413,12 @@ func NewSingleAnnotationContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *SingleAnnotationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SingleAnnotationContext) AnnotationUseSiteTarget() IAnnotationUseSiteTargetContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationUseSiteTargetContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationUseSiteTargetContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationUseSiteTargetContext)
+	return nil
 }
 
 func (s *SingleAnnotationContext) COLON() antlr.TerminalNode {
@@ -37804,19 +35426,12 @@ func (s *SingleAnnotationContext) COLON() antlr.TerminalNode {
 }
 
 func (s *SingleAnnotationContext) UnescapedAnnotation() IUnescapedAnnotationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnescapedAnnotationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnescapedAnnotationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnescapedAnnotationContext)
+	return nil
 }
 
 func (s *SingleAnnotationContext) AllNL() []antlr.TerminalNode {
@@ -37844,101 +35459,102 @@ func (p *KotlinParser) SingleAnnotation() (localctx ISingleAnnotationContext) {
 	_ = this
 
 	localctx = NewSingleAnnotationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 308, KotlinParserRULE_singleAnnotation)
 	var _la int
 
 	p.SetState(3283)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3265)
-			p.AnnotationUseSiteTarget()
-		}
-		p.SetState(3269)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+		switch _lookahead {
+		case KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(3266)
-				p.Match(KotlinParserNL)
+				p.SetState(3265)
+				p.AnnotationUseSiteTarget()
+			}
+			p.SetState(3269)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for _la == KotlinParserNL {
+				{
+					p.SetState(3266)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(3271)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(3272)
+				p.MatchFast(KotlinParserCOLON)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-
-			p.SetState(3271)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(3276)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(3272)
-			p.Match(KotlinParserCOLON)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(3276)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+			for _la == KotlinParserNL {
+				{
+					p.SetState(3273)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(3278)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
 			{
-				p.SetState(3273)
-				p.Match(KotlinParserNL)
+				p.SetState(3279)
+				p.UnescapedAnnotation()
+			}
+
+		case KotlinParserAT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3281)
+				p.MatchFast(KotlinParserAT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-
-			p.SetState(3278)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
+			{
+				p.SetState(3282)
+				p.UnescapedAnnotation()
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(3279)
-			p.UnescapedAnnotation()
-		}
 
-	case KotlinParserAT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3281)
-			p.Match(KotlinParserAT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(3282)
-			p.UnescapedAnnotation()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -38009,19 +35625,12 @@ func NewMultiAnnotationContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *MultiAnnotationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MultiAnnotationContext) AnnotationUseSiteTarget() IAnnotationUseSiteTargetContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnnotationUseSiteTargetContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnnotationUseSiteTargetContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnnotationUseSiteTargetContext)
+	return nil
 }
 
 func (s *MultiAnnotationContext) COLON() antlr.TerminalNode {
@@ -38057,7 +35666,7 @@ func (s *MultiAnnotationContext) AllUnescapedAnnotation() []IUnescapedAnnotation
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUnescapedAnnotationContext); ok {
-			tst[i] = t.(IUnescapedAnnotationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -38066,23 +35675,16 @@ func (s *MultiAnnotationContext) AllUnescapedAnnotation() []IUnescapedAnnotation
 }
 
 func (s *MultiAnnotationContext) UnescapedAnnotation(i int) IUnescapedAnnotationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnescapedAnnotationContext); ok {
+		if child, ok := ctx.(IUnescapedAnnotationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnescapedAnnotationContext)
+	return nil
 }
 
 func (s *MultiAnnotationContext) AT() antlr.TerminalNode {
@@ -38102,165 +35704,164 @@ func (p *KotlinParser) MultiAnnotation() (localctx IMultiAnnotationContext) {
 	_ = this
 
 	localctx = NewMultiAnnotationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 310, KotlinParserRULE_multiAnnotation)
 	var _la int
 
 	p.SetState(3316)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3285)
-			p.AnnotationUseSiteTarget()
-		}
-		p.SetState(3289)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == KotlinParserNL {
+		switch _lookahead {
+		case KotlinParserAT_FIELD, KotlinParserAT_PROPERTY, KotlinParserAT_GET, KotlinParserAT_SET, KotlinParserAT_RECEIVER, KotlinParserAT_PARAM, KotlinParserAT_SETPARAM, KotlinParserAT_DELEGATE:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(3286)
-				p.Match(KotlinParserNL)
+				p.SetState(3285)
+				p.AnnotationUseSiteTarget()
+			}
+			p.SetState(3289)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for _la == KotlinParserNL {
+				{
+					p.SetState(3286)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(3291)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(3292)
+				p.MatchFast(KotlinParserCOLON)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(3296)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for _la == KotlinParserNL {
+				{
+					p.SetState(3293)
+					p.MatchFast(KotlinParserNL)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(3298)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(3299)
+				p.MatchFast(KotlinParserLSQUARE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(3301)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for ok := true; ok; ok = ((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&-140479787135231) != 0) || ((int64((_la-126)) & ^0x3f) == 0 && ((int64(1)<<(_la-126))&8390655) != 0) {
+				{
+					p.SetState(3300)
+					p.UnescapedAnnotation()
+				}
+
+				p.SetState(3303)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(3305)
+				p.MatchFast(KotlinParserRSQUARE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-			p.SetState(3291)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(3292)
-			p.Match(KotlinParserCOLON)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(3296)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for _la == KotlinParserNL {
+		case KotlinParserAT:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(3293)
-				p.Match(KotlinParserNL)
+				p.SetState(3307)
+				p.MatchFast(KotlinParserAT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(3308)
+				p.MatchFast(KotlinParserLSQUARE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(3310)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for ok := true; ok; ok = ((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&-140479787135231) != 0) || ((int64((_la-126)) & ^0x3f) == 0 && ((int64(1)<<(_la-126))&8390655) != 0) {
+				{
+					p.SetState(3309)
+					p.UnescapedAnnotation()
+				}
+
+				p.SetState(3312)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(3314)
+				p.MatchFast(KotlinParserRSQUARE)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-			p.SetState(3298)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(3299)
-			p.Match(KotlinParserLSQUARE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(3301)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
-
-		for ok := true; ok; ok = ((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&-140479787135231) != 0) || ((int64((_la-126)) & ^0x3f) == 0 && ((int64(1)<<(_la-126))&8390655) != 0) {
-			{
-				p.SetState(3300)
-				p.UnescapedAnnotation()
-			}
-
-			p.SetState(3303)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(3305)
-			p.Match(KotlinParserRSQUARE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case KotlinParserAT:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3307)
-			p.Match(KotlinParserAT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(3308)
-			p.Match(KotlinParserLSQUARE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(3310)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for ok := true; ok; ok = ((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&-140479787135231) != 0) || ((int64((_la-126)) & ^0x3f) == 0 && ((int64(1)<<(_la-126))&8390655) != 0) {
-			{
-				p.SetState(3309)
-				p.UnescapedAnnotation()
-			}
-
-			p.SetState(3312)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(3314)
-			p.Match(KotlinParserRSQUARE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -38374,6 +35975,7 @@ func (p *KotlinParser) AnnotationUseSiteTarget() (localctx IAnnotationUseSiteTar
 	_ = this
 
 	localctx = NewAnnotationUseSiteTargetContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 312, KotlinParserRULE_annotationUseSiteTarget)
 	var _la int
 
@@ -38451,35 +36053,21 @@ func NewUnescapedAnnotationContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *UnescapedAnnotationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *UnescapedAnnotationContext) ConstructorInvocation() IConstructorInvocationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstructorInvocationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstructorInvocationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstructorInvocationContext)
+	return nil
 }
 
 func (s *UnescapedAnnotationContext) UserType() IUserTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUserTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUserTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUserTypeContext)
+	return nil
 }
 
 func (s *UnescapedAnnotationContext) GetRuleContext() antlr.RuleContext {
@@ -38495,9 +36083,10 @@ func (p *KotlinParser) UnescapedAnnotation() (localctx IUnescapedAnnotationConte
 	_ = this
 
 	localctx = NewUnescapedAnnotationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 314, KotlinParserRULE_unescapedAnnotation)
 	p.SetState(3322)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -38797,6 +36386,7 @@ func (p *KotlinParser) SimpleIdentifier() (localctx ISimpleIdentifierContext) {
 	_ = this
 
 	localctx = NewSimpleIdentifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 316, KotlinParserRULE_simpleIdentifier)
 	var _la int
 
@@ -38890,7 +36480,7 @@ func (s *IdentifierContext) AllSimpleIdentifier() []ISimpleIdentifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISimpleIdentifierContext); ok {
-			tst[i] = t.(ISimpleIdentifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -38899,23 +36489,16 @@ func (s *IdentifierContext) AllSimpleIdentifier() []ISimpleIdentifierContext {
 }
 
 func (s *IdentifierContext) SimpleIdentifier(i int) ISimpleIdentifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleIdentifierContext); ok {
+		if child, ok := ctx.(ISimpleIdentifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleIdentifierContext)
+	return nil
 }
 
 func (s *IdentifierContext) AllDOT() []antlr.TerminalNode {
@@ -38947,6 +36530,7 @@ func (p *KotlinParser) Identifier() (localctx IIdentifierContext) {
 	_ = this
 
 	localctx = NewIdentifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 318, KotlinParserRULE_identifier)
 	var _la int
 
@@ -38958,7 +36542,7 @@ func (p *KotlinParser) Identifier() (localctx IIdentifierContext) {
 		p.SimpleIdentifier()
 	}
 	p.SetState(3337)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -38969,16 +36553,15 @@ func (p *KotlinParser) Identifier() (localctx IIdentifierContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(3330)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for _la == KotlinParserNL {
 				{
 					p.SetState(3327)
-					p.Match(KotlinParserNL)
+					p.MatchFast(KotlinParserNL)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -38986,15 +36569,15 @@ func (p *KotlinParser) Identifier() (localctx IIdentifierContext) {
 				}
 
 				p.SetState(3332)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(3333)
-				p.Match(KotlinParserDOT)
+				p.MatchFast(KotlinParserDOT)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -39007,7 +36590,7 @@ func (p *KotlinParser) Identifier() (localctx IIdentifierContext) {
 
 		}
 		p.SetState(3339)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -39103,20 +36686,21 @@ func (p *KotlinParser) ShebangLine() (localctx IShebangLineContext) {
 	_ = this
 
 	localctx = NewShebangLineContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 320, KotlinParserRULE_shebangLine)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3340)
-		p.Match(KotlinParserShebangLine)
+		p.MatchFast(KotlinParserShebangLine)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(3342)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -39126,7 +36710,7 @@ func (p *KotlinParser) ShebangLine() (localctx IShebangLineContext) {
 		case 1:
 			{
 				p.SetState(3341)
-				p.Match(KotlinParserNL)
+				p.MatchFast(KotlinParserNL)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -39139,7 +36723,7 @@ func (p *KotlinParser) ShebangLine() (localctx IShebangLineContext) {
 		}
 
 		p.SetState(3344)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 510, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -39227,6 +36811,7 @@ func (p *KotlinParser) Quest() (localctx IQuestContext) {
 	_ = this
 
 	localctx = NewQuestContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 322, KotlinParserRULE_quest)
 	var _la int
 
@@ -39324,11 +36909,12 @@ func (p *KotlinParser) Elvis() (localctx IElvisContext) {
 	_ = this
 
 	localctx = NewElvisContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 324, KotlinParserRULE_elvis)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3348)
-		p.Match(KotlinParserQUEST_NO_WS)
+		p.MatchFast(KotlinParserQUEST_NO_WS)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -39336,7 +36922,7 @@ func (p *KotlinParser) Elvis() (localctx IElvisContext) {
 	}
 	{
 		p.SetState(3349)
-		p.Match(KotlinParserCOLON)
+		p.MatchFast(KotlinParserCOLON)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -39424,11 +37010,12 @@ func (p *KotlinParser) SafeNav() (localctx ISafeNavContext) {
 	_ = this
 
 	localctx = NewSafeNavContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 326, KotlinParserRULE_safeNav)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(3351)
-		p.Match(KotlinParserQUEST_NO_WS)
+		p.MatchFast(KotlinParserQUEST_NO_WS)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -39436,7 +37023,7 @@ func (p *KotlinParser) SafeNav() (localctx ISafeNavContext) {
 	}
 	{
 		p.SetState(3352)
-		p.Match(KotlinParserDOT)
+		p.MatchFast(KotlinParserDOT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -39524,6 +37111,7 @@ func (p *KotlinParser) Excl() (localctx IExclContext) {
 	_ = this
 
 	localctx = NewExclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 328, KotlinParserRULE_excl)
 	var _la int
 
@@ -39631,54 +37219,35 @@ func (p *KotlinParser) Semi() (localctx ISemiContext) {
 	_ = this
 
 	localctx = NewSemiContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 330, KotlinParserRULE_semi)
 	var _la int
 
 	var _alt int
 
 	p.SetState(3364)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserNL, KotlinParserSEMICOLON:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(3356)
-			_la = p.GetTokenStream().LA(1)
-
-			if !(_la == KotlinParserNL || _la == KotlinParserSEMICOLON) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
-			}
-		}
-		p.SetState(3360)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 511, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(3357)
-					p.Match(KotlinParserNL)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
+
+		switch _lookahead {
+		case KotlinParserNL, KotlinParserSEMICOLON:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(3356)
+				_la = p.GetTokenStream().LA(1)
+
+				if !(_la == KotlinParserNL || _la == KotlinParserSEMICOLON) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
 				}
-
 			}
-			p.SetState(3362)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(3360)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -39686,22 +37255,44 @@ func (p *KotlinParser) Semi() (localctx ISemiContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(3357)
+						p.MatchFast(KotlinParserNL)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
 
-	case KotlinParserEOF:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3363)
-			p.Match(KotlinParserEOF)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+				}
+				p.SetState(3362)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 511, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case KotlinParserEOF:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3363)
+				p.MatchFast(KotlinParserEOF)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -39800,68 +37391,71 @@ func (p *KotlinParser) Semis() (localctx ISemisContext) {
 	_ = this
 
 	localctx = NewSemisContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 332, KotlinParserRULE_semis)
 	var _la int
 
 	var _alt int
 
 	p.SetState(3372)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case KotlinParserNL, KotlinParserSEMICOLON:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(3367)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(3366)
-					_la = p.GetTokenStream().LA(1)
 
-					if !(_la == KotlinParserNL || _la == KotlinParserSEMICOLON) {
-						p.GetErrorHandler().RecoverInline(p)
-					} else {
-						p.GetErrorHandler().ReportMatch(p)
-						p.Consume()
+		switch _lookahead {
+		case KotlinParserNL, KotlinParserSEMICOLON:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(3367)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(3366)
+						_la = p.GetTokenStream().LA(1)
+
+						if !(_la == KotlinParserNL || _la == KotlinParserSEMICOLON) {
+							p.GetErrorHandler().RecoverInline(p)
+						} else {
+							p.GetErrorHandler().ReportMatch(p)
+							p.Consume()
+						}
 					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
 				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				p.SetState(3369)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 513, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
 
-			p.SetState(3369)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 513, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
+		case KotlinParserEOF:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(3371)
+				p.MatchFast(KotlinParserEOF)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	case KotlinParserEOF:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(3371)
-			p.Match(KotlinParserEOF)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:

@@ -7,9 +7,21 @@ func GetScalaLexerSerializedATN() []int32 {
 	return ScalaLexerLexerStaticData.serializedATN
 }
 
+// GetScalaLexerATN returns the grammar's shared, initialized ATN.
+func GetScalaLexerATN() *antlr.ATN {
+	ScalaLexerInit()
+	return ScalaLexerLexerStaticData.atn
+}
+
 func GetScalaParserSerializedATN() []int32 {
 	ScalaParserInit()
 	return ScalaParserParserStaticData.serializedATN
+}
+
+// GetScalaParserATN returns the grammar's shared, initialized ATN.
+func GetScalaParserATN() *antlr.ATN {
+	ScalaParserInit()
+	return ScalaParserParserStaticData.atn
 }
 
 func (l *ScalaLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

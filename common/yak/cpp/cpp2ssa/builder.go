@@ -8,6 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -126,7 +127,7 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(cppparser.GetCPPLexerSerializedATN(), cppparser.GetCPPParserSerializedATN())
+	return seeddfa.NewCache(cppparser.GetCPPLexerATN(), cppparser.GetCPPParserATN(), cppparser.GetCPPParserSerializedATN(), &seeddfa.CPP)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

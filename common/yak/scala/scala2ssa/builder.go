@@ -52,7 +52,7 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(scalaparser.GetScalaLexerSerializedATN(), scalaparser.GetScalaParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(scalaparser.GetScalaLexerATN(), scalaparser.GetScalaParserATN())
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

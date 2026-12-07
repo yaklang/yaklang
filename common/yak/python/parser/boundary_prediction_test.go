@@ -93,7 +93,7 @@ func TestPredictionDecisionShapes(t *testing.T) {
 		{127, PythonParserRULE_atom, antlr.ATNStateBlockStart, 11},
 	} {
 		s := atn.DecisionToState[shape.decision]
-		if s.GetRuleIndex() != shape.rule || s.GetStateType() != shape.kind || len(s.GetTransitions()) != shape.alts {
+		if s.GetRuleIndex() != shape.rule || s.GetStateType() != shape.kind || antlr.ATNTransitionCount(s) != shape.alts {
 			t.Fatalf("grammar changed decision %d; audit shortcut", shape.decision)
 		}
 	}

@@ -7,9 +7,21 @@ func GetPHPParserSerializedATN() []int32 {
 	return PHPParserParserStaticData.serializedATN
 }
 
+// GetPHPParserATN returns the grammar's shared, initialized ATN.
+func GetPHPParserATN() *antlr.ATN {
+	PHPParserInit()
+	return PHPParserParserStaticData.atn
+}
+
 func GetPHPLexerSerializedATN() []int32 {
 	PHPLexerInit()
 	return PHPLexerLexerStaticData.serializedATN
+}
+
+// GetPHPLexerATN returns the grammar's shared, initialized ATN.
+func GetPHPLexerATN() *antlr.ATN {
+	PHPLexerInit()
+	return PHPLexerLexerStaticData.atn
 }
 
 func (l *PHPLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

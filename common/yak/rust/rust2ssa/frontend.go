@@ -17,7 +17,10 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (rustparser.ICrateContext, 
 		rustparser.NewRustParser,
 		nil,
 		func(lexer *rustparser.RustLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
-		func(parser *rustparser.RustParser) { cache.BindParser(parser) },
+		func(parser *rustparser.RustParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
+		},
 		func(parser *rustparser.RustParser) rustparser.ICrateContext {
 			return parser.Crate()
 		},
