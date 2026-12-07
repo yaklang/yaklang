@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -166,11 +167,19 @@ func CreateSSAProjectDatabase(dialect, path string) (*gorm.DB, error) {
 		if err := schema.AutoMigrateChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
 			log.Errorf("migrate SSA database %q failed, continuing with the tables that exist: %v", path, err)
 		}
-		// Patch failures are reported, not swallowed. The database stays open
-		// because a read-only or partially migrated store must remain usable
-		// for reads; a failed index upgrade keeps its previous index and rows.
+		// Patch failures are reported, not swallowed. A failed optional index
+		// upgrade keeps its previous index and rows, so the database stays open
+		// for reads. A required patch (the type upsert conflict target) is
+		// different: without it every type write fails, so refuse to hand out
+		// the handle instead of letting a compile fail late.
 		if err := schema.ApplyPatchesChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
-			log.Errorf("patch SSA database %q incomplete: %v (the database stays open so existing tables remain readable)", path, err)
+			log.Errorf("patch SSA database %q incomplete: %v", path, err)
+			if errors.Is(err, schema.ErrRequiredSchemaPatch) {
+				if closeErr := db.Close(); closeErr != nil {
+					log.Warnf("close SSA database %q after a required patch failed: %v", path, closeErr)
+				}
+				return nil, fmt.Errorf("SSA database %q cannot serve writes: %w (set %s=1 only for read-only access)", path, err, ENV_SSA_DB_SKIP_MIGRATE)
+			}
 		}
 		if db.Error != nil {
 			log.Errorf("patch SSA database %q failed, continuing: %v", path, db.Error)

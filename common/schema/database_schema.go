@@ -191,6 +191,11 @@ func AutoMigrateChecked(db *gorm.DB, key uint8) error {
 	return db.AutoMigrate(models...).Error
 }
 
+// ErrRequiredSchemaPatch marks a patch failure that leaves a store unable to
+// serve writes. CreateSSAProjectDatabase refuses to hand out such a store
+// instead of reporting success and failing later inside an unrelated write.
+var ErrRequiredSchemaPatch = errors.New("required schema patch failed")
+
 // RegisterDatabasePatch registers a patch that cannot fail. Failures are
 // reported with RegisterDatabasePatchChecked instead.
 func RegisterDatabasePatch(key uint8, patch func(db *gorm.DB)) {
