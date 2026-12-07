@@ -263,6 +263,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	r.refineFieldTypes(layouts)
 	r.detectFlavors(layouts)
 	layouts = filterInteriorOnly(layouts)
+	nestStructs(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
@@ -1110,6 +1111,73 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 		result = append(result, layout)
 	}
 	return result
+}
+
+// nestStructs folds a compact inner field run followed by a large gap into an
+// embedded aggregate. The run must start after offset zero, so top-level
+// prefix members stay top-level. The embedded size runs to the next top-level
+// field, which preserves the observed outer offsets.
+func nestStructs(layouts []*Struct) {
+	const (
+		minRun      = 3
+		maxInnerGap = 32
+		minTrailing = 32
+	)
+	for _, layout := range layouts {
+		if layout == nil || layout.Stack || len(layout.Fields) < minRun+1 {
+			continue
+		}
+		// Keep at least three leading members top-level. A shorter prefix is
+		// usually a container header, not the outer declaration.
+		for start := 3; start < len(layout.Fields)-minRun; {
+			end := start
+			lastEnd := layout.Fields[start].End()
+			for end+1 < len(layout.Fields) {
+				nextOffset := layout.Fields[end+1].Offset
+				if nextOffset < lastEnd || nextOffset-lastEnd > maxInnerGap {
+					break
+				}
+				end++
+				if layout.Fields[end].End() > lastEnd {
+					lastEnd = layout.Fields[end].End()
+				}
+			}
+			if end-start+1 < minRun || end+1 >= len(layout.Fields) {
+				start++
+				continue
+			}
+			next := layout.Fields[end+1].Offset
+			if next-lastEnd < minTrailing {
+				start++
+				continue
+			}
+			nestedFields := append([]Field(nil), layout.Fields[start:end+1]...)
+			for index := range nestedFields {
+				nestedFields[index].Offset -= layout.Fields[start].Offset
+			}
+			nested := &Struct{Size: next - layout.Fields[start].Offset, Fields: nestedFields}
+			outer := Field{
+				Offset: layout.Fields[start].Offset,
+				Size:   nested.Size,
+				Kind:   KindStruct,
+				Nested: nested,
+				Read:   layout.Fields[start].Read,
+				Write:  layout.Fields[start].Write,
+				Hits:   layout.Fields[start].Hits,
+			}
+			for _, member := range nestedFields {
+				outer.Hits += member.Hits
+				outer.Read = outer.Read || member.Read
+				outer.Write = outer.Write || member.Write
+			}
+			fields := make([]Field, 0, len(layout.Fields)-(end-start+1)+1)
+			fields = append(fields, layout.Fields[:start]...)
+			fields = append(fields, outer)
+			fields = append(fields, layout.Fields[end+1:]...)
+			layout.Fields = fields
+			start++
+		}
+	}
 }
 
 // build converts object evidence into merged structure candidates.

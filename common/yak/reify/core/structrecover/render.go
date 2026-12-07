@@ -105,6 +105,14 @@ func renderField(out *strings.Builder, field Field, names map[int64]string) {
 			elem = "char"
 		}
 		fmt.Fprintf(out, "    %s %s[%d];\n", elem, name, count)
+	case KindStruct:
+		if field.Nested != nil {
+			fmt.Fprintf(out, "    struct {\n")
+			renderFields(out, field.Nested, names)
+			fmt.Fprintf(out, "    } %s;\n", name)
+			break
+		}
+		fmt.Fprintf(out, "    uint8_t %s[%d];\n", name, field.Size)
 	default:
 		fmt.Fprintf(out, "    %s %s;\n", scalarType(field.Size), name)
 	}
@@ -140,6 +148,8 @@ func CTypeOf(field Field) string {
 			count = 1
 		}
 		return fmt.Sprintf("%s[%d]", scalarType(field.Size), count)
+	case KindStruct:
+		return "struct"
 	default:
 		return scalarType(field.Size)
 	}
