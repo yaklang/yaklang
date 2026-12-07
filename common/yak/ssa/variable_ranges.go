@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"os"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -100,6 +101,10 @@ func (v *Variable) internRange(r *memedit.Range) *memedit.Range {
 // batch barrier can drop them without changing any saved IR.
 func (p *Program) ClearVariableRanges() int {
 	if p == nil {
+		return 0
+	}
+	// Diagnostic switch for attribution runs: keep the registry when set.
+	if os.Getenv("YAK_SSA_KEEP_VARIABLE_RANGES") != "" {
 		return 0
 	}
 	cleared := 0

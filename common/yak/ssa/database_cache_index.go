@@ -277,6 +277,35 @@ func (prog *Program) ResetOffsetDedupSet() {
 	store.offsetSaved.Clear()
 }
 
+// TrimIndexDedupSet drops the dedup keys of values whose instruction has
+// already been evicted. ir_indices_v1 has no UNIQUE index, so the key set has to
+// stay exact; but a value that is gone from the instruction store was persisted
+// and finished, and no later batch can index it again. Keeping those keys cost
+// 608 MB at 6.9M rows on a yaklang scan, for rows that were already written.
+// Resident values keep their keys: a later unit re-resolving a cross-unit symbol
+// would otherwise append a duplicate row.
+func (prog *Program) TrimIndexDedupSet() int {
+	if prog == nil || prog.Cache == nil || prog.Cache.indexes == nil || prog.Cache.instructions == nil {
+		return 0
+	}
+	store := prog.Cache.indexes
+	if store.mode != ProgramCacheDBWrite || store.indexSaved == nil {
+		return 0
+	}
+	insts := prog.Cache.instructions
+	var stale []indexRelationshipKey
+	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
+		if _, ok := insts.residentInstruction(key.value); !ok {
+			stale = append(stale, key)
+		}
+		return true
+	})
+	for _, key := range stale {
+		store.indexSaved.Delete(key)
+	}
+	return len(stale)
+}
+
 // ReleaseSettledIndexes is the batch barrier hook. It releases the resident
 // index membership of everything appended so far; the dedup keys stay.
 func (prog *Program) ReleaseSettledIndexes() int {
