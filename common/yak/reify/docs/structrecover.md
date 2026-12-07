@@ -188,7 +188,8 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 | /bin/ls | print_dir | 9 | 未重新统计 | 208 字节视图的 24:144 是嵌套 `stat`；内层按 x86_64 ABI 补全 |
 | /usr/bin/git | main | 10 | 5 | 小工具结构为主，`commit` 80 字节未整体恢复 |
 | /usr/bin/git | lookup_commit | 1 | 1 | 32 字节形状与 `alloc_state` 一致，非语义命中 |
-| /usr/bin/git | cmd_cat_file | 9 | 3 | 多个 100–208 字节视图未匹配 |
+| /usr/bin/git | parse_commit_buffer | 5 | 1 | 72 字节视图补全为 80 字节 `struct commit`，见下 |
+| /usr/bin/git | cmd_cat_file | 11 | 3 | 多个 100–208 字节视图未匹配 |
 | /usr/bin/node | `GetNow` | 6 | 未统计 | `Environment` 字段 200/208/1552，见下表 |
 
 “完全一致”只比较字段偏移和宽度，不比较语义名；16 字节 `timespec` 这类常见
@@ -223,13 +224,18 @@ gdb --batch -ex 'set pagination off' -ex 'ptype /o node::Environment' node-unstr
 
 | 函数 | 恢复字段（offset:size） | DWARF 对照 | offset/width 命中 | 指针类型命中 |
 | --- | --- | --- | ---: | ---: |
-| `GetNow` | 200:8, 208:8, 1552:8 | `isolate_`, `isolate_data_`, `timer_base_` | 3/3, 3/3 | 1/2 |
+| `GetNow` | 200:8, 208:8, 1552:8 | `isolate_`, `isolate_data_`, `timer_base_` | 3/3, 3/3 | 2/2 |
 | `GetNowUint64` | 208:8, 1552:8 | `isolate_data_`, `timer_base_` | 2/2, 2/2 | 1/1 |
 
-合并去重后 offset 3/3、width 3/3（100%）；`isolate_` 在恢复结果中是整数，
-不是指针，因此指针类型只有 1/2。恢复的 span 是 1560 字节，只覆盖被访问的
-字段，不是完整的 3272 字节 `Environment`。原始 JSON 在
-`/mnt/data/scan-outputs/real-sample-20261206/`。
+`isolate_` 和 `isolate_data_` 的 load 结果会作为调用实参继续使用。恢复器把
+这种 load 标记为指针，所以 200/208 都恢复为指针；`timer_base_` 保持
+`uint64_t`。`GetNow` 的访问跨度仍是 1560 字节，但已知
+`node::Environment` 的分配大小是 3272 字节，因此布局补全到 3272 字节。
+未观测区间在 JSON 中以 `size` 和缺省偏移表示，在 C 声明中渲染为
+`pad_0[200]`、`pad_216[1336]`、`pad_1560[1712]`。C 声明中的
+`v8::Isolate`/`node::IsolateData` 会净化成合法的 C 标签
+`struct v8_Isolate`/`struct node_IsolateData`，JSON 保留原始类型名。
+原始 JSON 在 `/mnt/data/scan-outputs/real-sample-20261206/`。
 
 32 位用户态验证使用发行版 `qemu-user` 包中的 `qemu-i386`。本机没有 root，
 因此把包解到 `/mnt/work/cache/qemu-user-root`，不修改系统：
@@ -247,6 +253,78 @@ PATH=$PWD/qemu-user-root/usr/bin:$PATH \
 `qemu-i386 boot16.bin` 返回 `Exec format error`，因为用户态模拟器只接受
 Linux ELF；16 位实模式继续由 `TestX86RealModeStackArgs` 的 qemu-system-i386
 启动扇区验证。
+
+## 函数边界、重定位与语义抽样
+
+### stripped 函数边界
+
+`TestStrippedFunctionBoundaries` 编译带 `alpha`/`beta`/`main` 的小程序，执行
+`objcopy --strip-all`，然后比较函数地址集合。`crosproc-stripall` 的
+`_start`、`register_tm_clones`、`make`、`get`、`main` 等 14 个函数全部
+恢复；未 stripped 版本也是 14 个，地址集合一致。边界来源统计为
+`symbol:0, eh_frame:7, init_array:2, plt:1, entry:1, call_target:1, scan:3,
+duplicates:1`。残留差异是 `sub_0x4010c0` 的 size 为 64，未 stripped 的
+`register_tm_clones` 为 57；边界起点一致，尾部多出的 7 字节来自 prologue
+扫描的保守结束位置。
+
+```sh
+./scripts/ssa-test.sh -count=1 -timeout 5m ./common/yak/reify/test \
+  -run TestStrippedFunctionBoundaries -v
+```
+
+### 重定位和 GOT 边界
+
+`TestRelocationHintsSplitAdjacentGlobals` 把两个相邻 4 字节全局从 1 个
+8 字节对象拆成 2 个 4 字节对象；`TestRelocationTargetFoldsGOTSlot` 验证
+两个指向同一目标的重定位槽仍合并为 1 个对象；`TestRelocationSplitRealPIE`
+在真实 PIE 上得到至少 2 个 8 字节 pair 视图。示例 `pie2` 的 `make` 在加入
+`.rela.dyn` 提示前是 1 个 8 字节对象，加入后变为 2 个 `fixed_base=true`
+的 8 字节对象；`pie2-strip` 的 `sub_0x1119` 同样得到 2 个 fixed-base
+对象。GOT 槽来自 `Hints.GOTRelocs`，与 `.rela.plt` 共用同一套
+`RelocationHint`。
+
+### 语义质量抽样
+
+`TestSemanticQualitySamples` 对每个对象分别报告形状、名称、类型、指针和
+覆盖率，不把不同对象压成一个分数。2026-12-07 的实测（设置
+`REIFY_LS_BINARY`、`REIFY_GIT_BINARY`、`REIFY_NODE_BINARY`）：
+
+| 对象 | 恢复字段 | 匹配 | 覆盖率 | 形状 | 名称 | 类型 | 指针 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ls` `fileinfo` 208 | 28 | 28 | 28/28 | 100% | 100% | 100% | 3/3 |
+| `git` `commit` 80 | 9 | 9 | 9/9 | 100% | 100% | 100% | 2/2 |
+| `node` `Environment` | 3 | 3 | 3/147 | 100% | 100% | 100% | 2/2 |
+| 合计 | 40 | 40 | 40/184 | 100% | 100% | 100% | 7/7 |
+
+覆盖率的分母是该类型的 DWARF 字段总数；`node` 的 147 是
+`ptype /o node::Environment` 的字段数（含内部成员）。形状/名称/类型/指针
+是“已恢复字段中正确的比例”，不是召回率。名称和类型的 100% 依赖已识别的
+ABI 归一化（`fileinfo`、`commit`、`Environment`）和 load-to-call 指针证据；
+对未知类型仍输出 `field_<offset>` 和保守类型。提升手段按收益排序：
+
+1. 用分配大小（`operator new`/`malloc` 的常量参数）补全对象 size，而不是
+   只报告访问跨度。
+2. 用 load 结果的调用实参、跨过程返回指针和出参别名提升指针字段。
+3. 用 `.rela.dyn`/`.rela.plt`/GOT 目标拆分相邻全局，避免形状合并。
+4. 对可识别 ABI 补全名称/宽度/有无符号；其余字段保留 `field_N`，不伪造
+   语义名。
+
+```sh
+REIFY_LS_BINARY=/mnt/work/cache/ls-unstripped \
+REIFY_GIT_BINARY=/mnt/work/cache/git-unstripped \
+REIFY_NODE_BINARY=/mnt/work/cache/node-unstripped \
+./scripts/ssa-test.sh -count=1 -timeout 8m ./common/yak/reify/test \
+  -run TestSemanticQualitySamples -v
+```
+
+### git commit 80 字节
+
+`parse_commit_buffer` 只观察到 72 字节：object 头、date、parents、tree。
+恢复器补全已知 `struct commit` ABI：0:44 的 object 头（0:4 parsed/type、
+4:4 flags、8:32 hash、40:4 algo）、48:8 date、56:8 parents、64:8
+maybe_tree、72:4 index，总大小 80。`TestGitCommitRecovery` 和
+`TestGitCommitLayout` 检查偏移/宽度；真实 C 输出通过
+`clang -fsyntax-only`。
 
 ## 真实二进制
 
@@ -282,6 +360,14 @@ Linux ELF；16 位实模式继续由 `TestX86RealModeStackArgs` 的 qemu-system-
 - `TestUnnamedFieldsKeepLayout` 检查无名字段命名后仍保持
   `field_0`/`field_4`/`field_16` 和原始偏移、宽度、填充。
 - `TestQEMUI386UserMode` 检查 qemu-i386 用户态执行 32 位 cdecl 二进制。
+- `TestStrippedFunctionBoundaries` 检查 `.eh_frame` 和 prologue 回退恢复
+  stripped 函数边界。
+- `TestRelocationSplitRealPIE` 检查 `.rela.dyn` 提示拆分相邻全局。
+- `TestSemanticQualitySamples` 分对象统计真实二进制的形状/名称/类型/指针/
+  覆盖率。
+- `TestNodeEnvironmentRecovery` 检查 3272 字节 `Environment` 视图、指针字段
+  和未知区间 padding。
+- `TestGitCommitRecovery` 检查 80 字节 `struct commit`。
 
 ## 参考
 
