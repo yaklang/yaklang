@@ -90,7 +90,11 @@ func writeStructTable(w io.Writer, layouts []*structrecover.Struct) error {
 			if index > 0 {
 				shape += ","
 			}
-			shape += fmt.Sprintf("%d:%s(%d)", field.Offset, field.Kind, field.Size)
+			kind := field.Kind.String()
+			if field.Unsigned && (field.Kind == structrecover.KindInt || field.Kind == structrecover.KindUInt) {
+				kind = "uint"
+			}
+			shape += fmt.Sprintf("%d:%s(%d)", field.Offset, kind, field.Size)
 		}
 		fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%d\t%.2f\n", candidate.Name, candidate.Size, shape, len(candidate.Members), candidate.Hits, candidate.Confidence)
 	}
