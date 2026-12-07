@@ -48,6 +48,10 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 	var writtenRanges []addressRange
 	writtenRanges = append(writtenRanges, storeRanges(artifact, parsed.IR)...)
 	queue := callTargetNames(parsed.IR)
+	owned := make(map[string][]bool)
+	for target, positions := range ownedArgumentCalls(parsed.IR, nil) {
+		owned[target] = markOwned(owned[target], positions)
+	}
 	retried := make(map[string]bool)
 	parsedCallees := make(map[string]*asm2lowir.Result)
 	for len(queue) > 0 && len(seen) < maxCalleeFunctions {
@@ -66,7 +70,18 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 			}
 			parsedCallees[name] = callee
 		}
-		include := frameTargets[name] || globalTargets[name] || returnsPointer(callee.IR) || writesGlobal(callee.IR)
+		// A callee that stores through an argument register owns a view of the
+		// caller's object, but only when the call hands it an object the caller
+		// owns. A call that passes the caller's own parameter on is the
+		// caller's view, not new evidence. A helper that only forwards its
+		// parameter keeps the scan going when the setter sits one level
+		// deeper.
+		storesArgument := argumentUse(callee.IR)
+		received := owned[name]
+		include := frameTargets[name] || globalTargets[name] || returnsPointer(callee.IR) || writesGlobal(callee.IR) || (storesArgument && ownsAny(received))
+		if !include && ownsAny(received) {
+			include = forwardsToArgumentStore(ctx, artifact, callee.IR, received, parsedCallees)
+		}
 		if !include && readsRanges(callee.IR, writtenRanges) {
 			include = true
 		}
@@ -80,6 +95,12 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		seen[name] = true
 		level := depth[name]
 		mergeLowIR(parsed.IR, callee.IR)
+		for target, positions := range ownedArgumentCalls(callee.IR, received) {
+			owned[target] = markOwned(owned[target], positions)
+			if _, ok := depth[target]; !ok {
+				depth[target] = level + 1
+			}
+		}
 		writtenRanges = append(writtenRanges, storeRanges(artifact, callee.IR)...)
 		for _, nested := range frameCallTargets(callee.IR) {
 			frameTargets[nested] = true
@@ -456,11 +477,258 @@ func absoluteCallTargets(ir *core.LowIR) []string {
 	return names
 }
 
-func frameCallTargets(ir *core.LowIR) []string {
-	argumentRegisters := ir.Registers.Arguments
-	if len(argumentRegisters) == 0 {
-		argumentRegisters = []string{"rdi", "rsi", "rdx", "rcx", "r8", "r9", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"}
+// defaultArgumentRegisters is the fallback list a target with no register
+// model uses. Every architecture the lifter knows names its own list, so this
+// only keeps a partially built LowIR analyzable.
+var defaultArgumentRegisters = []string{"rdi", "rsi", "rdx", "rcx", "r8", "r9", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"}
+
+func argumentRegisterNames(ir *core.LowIR) []string {
+	if ir == nil || len(ir.Registers.Arguments) == 0 {
+		return defaultArgumentRegisters
 	}
+	return ir.Registers.Arguments
+}
+
+// argumentUse reports whether a callee body writes memory through one of the
+// argument registers it received. Such a body owns a view of the caller's
+// object even when the caller passes a heap pointer rather than a frame
+// address. The analysis is local to the body, so it cannot tell whether the
+// caller actually holds an aggregate; the recovery stage decides that.
+func argumentUse(ir *core.LowIR) bool {
+	if ir == nil {
+		return false
+	}
+	registers := argumentRegisterNames(ir)
+	for _, function := range ir.Functions {
+		if storesThroughArgument(function, registers) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownsAny reports whether a function received an owned object at any argument
+// position.
+func ownsAny(received []bool) bool {
+	for _, owned := range received {
+		if owned {
+			return true
+		}
+	}
+	return false
+}
+
+// markOwned records the argument positions a function receives owned objects
+// at. The slice grows as later positions appear.
+func markOwned(received []bool, positions []int) []bool {
+	for _, position := range positions {
+		if position < 0 {
+			continue
+		}
+		for len(received) <= position {
+			received = append(received, false)
+		}
+		received[position] = true
+	}
+	return received
+}
+
+// ownedArgumentCalls lists the callees this body passes an object it owns, by
+// argument position. An owned value is a frame address, a global address, a
+// value loaded from memory, an allocation result, or a parameter position the
+// caller filled with such an object. A value that only comes from the body's
+// own parameter is not owned there: the callee then observes the caller's view
+// rather than a new object.
+func ownedArgumentCalls(ir *core.LowIR, received []bool) map[string][]int {
+	result := make(map[string][]int)
+	if ir == nil {
+		return result
+	}
+	registers := argumentRegisterNames(ir)
+	for _, function := range ir.Functions {
+		owned := argumentProvenance(function, registers, received)
+		registerValues := make(map[string]core.ValueID)
+		for _, block := range function.Blocks {
+			for _, instruction := range block.Instructions {
+				switch instruction.Kind {
+				case core.OpWriteRegister:
+					if len(instruction.Operands) < 2 || instruction.Operands[0].Kind != core.OperandRegister || instruction.Operands[1].Kind != core.OperandValue {
+						continue
+					}
+					registerValues[canonicalRegister(instruction.Operands[0].Name)] = instruction.Operands[1].Value
+				case core.OpCall:
+					for position, name := range registers {
+						value, ok := registerValues[canonicalRegister(name)]
+						if !ok || !owned(value) {
+							continue
+						}
+						for _, operand := range instruction.Operands {
+							if operand.Kind != core.OperandSymbol || operand.Name == "" {
+								continue
+							}
+							result[operand.Name] = appendUniquePosition(result[operand.Name], position)
+						}
+					}
+				}
+			}
+		}
+	}
+	return result
+}
+
+func appendUniquePosition(positions []int, position int) []int {
+	for _, existing := range positions {
+		if existing == position {
+			return positions
+		}
+	}
+	return append(positions, position)
+}
+
+// argumentProvenance builds the predicate that says whether a value is an
+// object the body owns.
+func argumentProvenance(function core.Function, registers []string, received []bool) func(core.ValueID) bool {
+	frame := frameDerivedValues(function)
+	memory := memoryDerivedValues(function)
+	constants := constantAddressValues(function)
+	byPosition := make([]map[core.ValueID]bool, len(registers))
+	for position, name := range registers {
+		derived, _ := scanRegisterDerivation(function, []string{name}, false, nil)
+		byPosition[position] = derived
+	}
+	return func(id core.ValueID) bool {
+		if frame[id] || memory[id] || constants[id] {
+			return true
+		}
+		for position, derived := range byPosition {
+			if derived[id] && position < len(received) && received[position] {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// memoryDerivedValues marks values that came out of memory or an allocation,
+// including through copies, additions and width changes.
+func memoryDerivedValues(function core.Function) map[core.ValueID]bool {
+	derived := make(map[core.ValueID]bool)
+	for _, block := range function.Blocks {
+		for _, instruction := range block.Instructions {
+			switch instruction.Kind {
+			case core.OpLoad, core.OpCall:
+				for _, result := range instruction.Results {
+					derived[result.ID] = true
+				}
+			case core.OpAdd, core.OpSub, core.OpCopy, core.OpZeroExtend, core.OpSignExtend, core.OpTruncate:
+				for _, operand := range instruction.Operands {
+					if operand.Kind != core.OperandValue || !derived[operand.Value] {
+						continue
+					}
+					for _, result := range instruction.Results {
+						derived[result.ID] = true
+					}
+					break
+				}
+			}
+		}
+	}
+	return derived
+}
+
+// constantAddressValues marks constants that name an absolute address. A small
+// literal is a value, not an object.
+func constantAddressValues(function core.Function) map[core.ValueID]bool {
+	constants := make(map[core.ValueID]bool)
+	for _, block := range function.Blocks {
+		for _, instruction := range block.Instructions {
+			if instruction.Kind != core.OpConstant || len(instruction.Operands) != 1 || len(instruction.Results) != 1 {
+				continue
+			}
+			if value := uint64(literalInt64(instruction.Operands[0].Literal)); value >= 0x1000 && value <= 1<<40 {
+				constants[instruction.Results[0].ID] = true
+			}
+		}
+	}
+	return constants
+}
+
+// forwardCall names one callee a body hands a derived value to, and the
+// argument position it hands it in. Position is the index in the target's
+// argument register list.
+type forwardCall struct {
+	target   string
+	position int
+}
+
+// forwardCalls lists the calls a body makes with a value that came from one of
+// its own argument registers.
+func forwardCalls(ir *core.LowIR) []forwardCall {
+	if ir == nil {
+		return nil
+	}
+	registers := argumentRegisterNames(ir)
+	var calls []forwardCall
+	for _, function := range ir.Functions {
+		scanRegisterDerivation(function, registers, false, func(instruction core.Instruction, holds map[string]bool) {
+			var forwarded []int
+			for position, name := range registers {
+				if holds[canonicalRegister(name)] {
+					forwarded = append(forwarded, position)
+				}
+			}
+			if len(forwarded) == 0 {
+				return
+			}
+			for _, operand := range instruction.Operands {
+				if operand.Kind != core.OperandSymbol || operand.Name == "" {
+					continue
+				}
+				for _, position := range forwarded {
+					calls = append(calls, forwardCall{target: operand.Name, position: position})
+				}
+			}
+		})
+	}
+	return calls
+}
+
+// forwardsToArgumentStore reports whether the body hands one of its parameters
+// to a callee that stores through the same argument position. Only then does
+// the forwarding body carry caller object evidence that would otherwise be
+// lost. parsed caches the speculative parses so the expansion queue reuses them.
+func forwardsToArgumentStore(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, received []bool, parsed map[string]*asm2lowir.Result) bool {
+	for _, call := range forwardCalls(ir) {
+		if call.position >= len(received) || !received[call.position] {
+			continue
+		}
+		callee := parsed[call.target]
+		if callee == nil {
+			next, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(call.target))
+			if err != nil || next == nil || next.IR == nil {
+				continue
+			}
+			parsed[call.target] = next
+			callee = next
+		}
+		if callee.IR == nil {
+			continue
+		}
+		positions := argumentRegisterNames(callee.IR)
+		if call.position >= len(positions) {
+			continue
+		}
+		for _, function := range callee.IR.Functions {
+			if storesThroughArgumentAt(function, positions[call.position]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func frameCallTargets(ir *core.LowIR) []string {
+	argumentRegisters := argumentRegisterNames(ir)
 	var names []string
 	for _, function := range ir.Functions {
 		derived := frameDerivedValues(function)
@@ -495,7 +763,33 @@ func frameCallTargets(ir *core.LowIR) []string {
 	return names
 }
 
+// frameRegisterNames lists the registers that hold a frame address in the
+// architectures the lifter supports: the stack pointer, the frame pointer and
+// the link registers that save a call frame. The names are the ones parsers
+// write into LowIR operands.
+var frameRegisterNames = []string{"sp", "esp", "rsp", "bp", "ebp", "rbp", "fp", "s8", "x29", "r11", "r15", "x2", "x8", "r1", "r3", "r22"}
+
+func isFrameRegister(name string) bool {
+	for _, candidate := range frameRegisterNames {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
+}
+
 func frameDerivedValues(function core.Function) map[core.ValueID]bool {
+	derived, _ := scanRegisterDerivation(function, frameRegisterNames, true, nil)
+	return derived
+}
+
+// scanRegisterDerivation follows values that come from one register set. A
+// value stays derived through copies, width changes, addition and a spill into
+// a frame slot. storesThrough reports a memory write whose address is derived,
+// and passesThrough reports a call that hands a derived value to another
+// function. When frameBase is set the frame registers themselves are the base
+// address of the body's own frame; otherwise they are ordinary registers.
+func scanRegisterDerivation(function core.Function, sources []string, frameBase bool, onCall func(core.Instruction, map[string]bool)) (map[core.ValueID]bool, bool) {
 	derived := make(map[core.ValueID]bool)
 	registerDerived := make(map[string]bool)
 	// slotOf names the frame offset an address value denotes. A spill writes a
@@ -503,13 +797,11 @@ func frameDerivedValues(function core.Function) map[core.ValueID]bool {
 	slotOf := make(map[core.ValueID]int64)
 	constOf := make(map[core.ValueID]int64)
 	derivedSlots := make(map[int64]bool)
-	isFrameRegister := func(name string) bool {
-		switch name {
-		case "sp", "esp", "rsp", "bp", "ebp", "rbp", "fp", "s8", "x29", "r11", "r15", "x2", "x8", "r1", "r3", "r22":
-			return true
-		}
-		return false
+	source := make(map[string]bool, len(sources))
+	for _, name := range sources {
+		source[canonicalRegister(name)] = true
 	}
+	storesThrough := false
 	setSlot := func(instruction core.Instruction, slot int64) {
 		for _, result := range instruction.Results {
 			slotOf[result.ID] = slot
@@ -527,7 +819,7 @@ func frameDerivedValues(function core.Function) map[core.ValueID]bool {
 					continue
 				}
 				name := canonicalRegister(instruction.Operands[0].Name)
-				derivedRegister := isFrameRegister(name)
+				derivedRegister := source[name]
 				if registerDerived[name] {
 					derivedRegister = true
 				}
@@ -535,9 +827,12 @@ func frameDerivedValues(function core.Function) map[core.ValueID]bool {
 					for _, result := range instruction.Results {
 						derived[result.ID] = true
 					}
-					if isFrameRegister(name) {
-						setSlot(instruction, 0)
-					}
+				}
+				// The frame base stays a slot anchor even when only the
+				// argument registers are the sources: a callee spills its
+				// argument there and reloads it before the store.
+				if isFrameRegister(name) && (frameBase || !derivedRegister) {
+					setSlot(instruction, 0)
 				}
 			case core.OpWriteRegister:
 				if len(instruction.Operands) < 2 || instruction.Operands[0].Kind != core.OperandRegister || instruction.Operands[1].Kind != core.OperandValue {
@@ -590,6 +885,13 @@ func frameDerivedValues(function core.Function) map[core.ValueID]bool {
 						derivedSlots[slot] = true
 					}
 				}
+				if len(instruction.Operands) >= 1 && instruction.Operands[0].Kind == core.OperandValue && derived[instruction.Operands[0].Value] {
+					storesThrough = true
+				}
+			case core.OpCall:
+				if onCall != nil {
+					onCall(instruction, registerDerived)
+				}
 			case core.OpLoad:
 				if len(instruction.Operands) == 0 {
 					continue
@@ -602,7 +904,30 @@ func frameDerivedValues(function core.Function) map[core.ValueID]bool {
 			}
 		}
 	}
-	return derived
+	return derived, storesThrough
+}
+
+// storesThroughArgument reports a store whose address comes from any of the
+// listed registers.
+func storesThroughArgument(function core.Function, registers []string) bool {
+	return scanStoresThrough(function, registers, true)
+}
+
+// storesThroughArgumentAt reports a store whose address comes from one
+// argument register position.
+func storesThroughArgumentAt(function core.Function, register string) bool {
+	return scanStoresThrough(function, []string{register}, false)
+}
+
+// scanStoresThrough runs the register derivation scan and reports its store
+// result. anySet keeps every source register; otherwise only one is followed.
+func scanStoresThrough(function core.Function, registers []string, anySet bool) bool {
+	sources := registers
+	if !anySet {
+		sources = registers[:1]
+	}
+	_, stores := scanRegisterDerivation(function, sources, false, nil)
+	return stores
 }
 
 // literalInt64 reads a constant literal. The parser stores it as up to eight

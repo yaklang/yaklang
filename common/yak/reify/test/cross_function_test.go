@@ -261,3 +261,82 @@ int main(void) { init_a(); use_b(); return read_c(); }
 		t.Fatalf("focused layout is incomplete: %s", describeLayouts(layouts))
 	}
 }
+
+// TestHeapArgumentSettersJoinOneObject checks that a heap object written by
+// several callees through a pointer parameter becomes one layout. The setters
+// only receive a register argument, and one of them reaches the store through a
+// forwarding helper, so the expansion and the parameter identity both matter.
+// The dynamic allocation of a is not a capacity, and joining a with the 64-byte
+// allocation of b must not turn into a 64-byte type.
+func TestHeapArgumentSettersJoinOneObject(t *testing.T) {
+	binary := buildCrossFunction(t, "heap_args", `
+#include <stdlib.h>
+struct record { int key, second; long third; int fourth; };
+static void common(struct record *p) { p->key = 1; }
+static void leaf(struct record *p) { p->second = 2; }
+static void forward(struct record *p) { leaf(p); }
+static void other(struct record *p) { p->third = 3; }
+int main(int argc, char **argv) {
+    struct record *a = malloc(sizeof(*a) + (size_t)argc);
+    struct record *b = malloc(64);
+    common(a); forward(a); common(b); other(b);
+    return argc;
+}
+`)
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeSSAIR), reify.WithFunction("main"), reify.WithCallees(true))
+	if err != nil {
+		t.Fatalf("lift: %v", err)
+	}
+	defer func() { _ = result.Close() }()
+	layouts := recoverFromResult(t, result)
+	want := [][2]int64{{0, 4}, {4, 4}, {8, 8}}
+	for _, candidate := range layouts {
+		if !hasFieldShape(candidate, want) {
+			continue
+		}
+		if candidate.Size != 16 {
+			t.Fatalf("size %d, want the observed 16: %s", candidate.Size, describeLayouts(layouts))
+		}
+		return
+	}
+	t.Fatalf("heap setters did not join: %s", describeLayouts(layouts))
+}
+
+// TestDistinctHeapArgumentsStayApart checks that two allocations of different
+// shapes keep their own layout even though both are written through a callee
+// parameter. The identity comes from the allocation site, not from the setter.
+func TestDistinctHeapArgumentsStayApart(t *testing.T) {
+	binary := buildCrossFunction(t, "heap_apart", `
+#include <stdlib.h>
+struct small { int a, b; };
+struct wide { long a, b, c; };
+static void touch_small(struct small *p) { p->a = 1; p->b = 2; }
+static void touch_wide(struct wide *p) { p->a = 1; p->c = 3; }
+int main(int argc, char **argv) {
+    struct small *s = malloc(8);
+    struct wide *w = malloc(24);
+    touch_small(s); touch_wide(w);
+    return argc;
+}
+`)
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeSSAIR), reify.WithFunction("main"), reify.WithCallees(true))
+	if err != nil {
+		t.Fatalf("lift: %v", err)
+	}
+	defer func() { _ = result.Close() }()
+	layouts := recoverFromResult(t, result)
+	small, wide := false, false
+	for _, candidate := range layouts {
+		switch {
+		case hasFieldShape(candidate, [][2]int64{{0, 4}, {4, 4}}):
+			small = true
+		case hasFieldShape(candidate, [][2]int64{{0, 8}, {16, 8}}):
+			wide = true
+		}
+	}
+	if !small || !wide {
+		t.Fatalf("heap layouts merged or missing (small=%v wide=%v): %s", small, wide, describeLayouts(layouts))
+	}
+}
