@@ -494,11 +494,12 @@ func exerciseLegacyConstPath(t *testing.T, db *gorm.DB, program string) {
 	require.Equal(t, []int64{77}, ids)
 }
 
-// exerciseOffsetsIndexUpgrade starts from the pre-COALESCE index definition and
-// proves both SQLite and PostgreSQL rewrite it instead of leaving it in place.
+// exerciseOffsetsIndexUpgrade starts from the pre-COALESCE index definition,
+// seeds the NULL/empty-name duplicates only a legacy index allowed, and proves
+// SQLite and PostgreSQL merge them and replace the index in one transaction.
 func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	const indexName = "ux_ir_offsets_program_value_file_range"
+	indexName := irOffsetsUniqueIndex
 	require.NoError(t, db.Exec("DROP INDEX IF EXISTS "+QuoteIdent(db, indexName)).Error)
 	require.NoError(t, EnsureIndex(db, IndexSpec{
 		Name:    indexName,
@@ -511,10 +512,43 @@ func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	require.True(t, ok)
 	require.NotContains(t, strings.ToUpper(ddl), "COALESCE")
 
-	ensureUniqueIrOffsetsIndex(db)
+	// The legacy unique index lets NULL and empty variable names coexist under
+	// an otherwise identical key; the COALESCE key rejects both.
+	program := "offset-upgrade-" + uuid.NewString()
+	t.Cleanup(func() {
+		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
+	})
+	insert := func(name any, start int64) error {
+		return nativeExec(db, "INSERT INTO "+QuoteIdent(db, TableIrOffsets)+
+			" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)"+
+			" VALUES (CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,?,?,?,?,?,?)", program, "hash", start, start+1, name, 1)
+	}
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert("", 1))
+	require.NoError(t, insert(nil, 2))
+	require.NoError(t, insert("named", 1))
+
+	var keepID int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT COALESCE(MIN(id),0) FROM "+QuoteIdent(db, TableIrOffsets)+
+			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keepID))
+
+	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
 	ddl, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
 	require.True(t, ok)
 	require.Contains(t, strings.ToUpper(ddl), "COALESCE")
+
+	var count int64
+	require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", program).Count(&count).Error)
+	require.Equal(t, int64(3), count, "two duplicate rows must be merged")
+	var keptID int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT id FROM "+QuoteIdent(db, TableIrOffsets)+
+			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keptID))
+	require.Equal(t, keepID, keptID, "the smallest id of the duplicate group must survive")
+	require.Error(t, insert(nil, 1), "the new index must reject a NULL duplicate")
+	require.NoError(t, insert(nil, 3), "distinct offsets must still be accepted")
 }
 
 // exerciseRedundantIndexPrune installs one index the maintenance pass considers
@@ -588,43 +622,125 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 
 // exerciseMySQLOffsetsIndexUpgrade reproduces a database created before the
 // COALESCE expression index. The legacy index is unique on the plain column,
-// so MySQL allows repeated NULL variable_name values. namedIndexDefinition must
-// read STATISTICS.EXPRESSION, drop the legacy index through ALTER TABLE, and
-// recreate the COALESCE form.
+// so MySQL allows repeated NULL variable_name values; the new key merges them.
+// The failure path installs a trigger, which the shadow copy cannot preserve,
+// and asserts that the legacy index and every row survive untouched.
 func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	const indexName = "ux_ir_offsets_program_value_file_range"
-	if hasNamedIndex(db, TableIrOffsets, indexName) {
-		require.NoError(t, dropIndex(db, TableIrOffsets, indexName))
-	}
+	indexName := irOffsetsUniqueIndex
+	program := "mysql-index-upgrade-" + uuid.NewString()
 	legacy := "CREATE UNIQUE INDEX " + QuoteIdent(db, indexName) + " ON " + QuoteIdent(db, TableIrOffsets) +
 		" (program_name(191), value_id, file_hash(64), start_offset, end_offset, variable_name(191))"
-	require.NoError(t, nativeExec(db, legacy))
 
+	dropScratch := func() {
+		for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
+			_, err := nativeExecContextDB(db, nil, "DROP TABLE IF EXISTS "+QuoteIdent(db, name))
+			require.NoError(t, err)
+		}
+	}
+	resetLegacy := func() {
+		dropScratch()
+		require.NoError(t, nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program))
+		if hasNamedIndex(db, TableIrOffsets, indexName) {
+			require.NoError(t, dropIndex(db, TableIrOffsets, indexName))
+		}
+		require.NoError(t, nativeExec(db, legacy))
+	}
+	insert := func(name any, start int64) error {
+		return nativeExec(db, "INSERT INTO "+QuoteIdent(db, TableIrOffsets)+
+			" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)"+
+			" VALUES (CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,?,?,?,?,?,?)", program, "hash", start, start+1, name, 9)
+	}
+	countProgram := func() int64 {
+		var count int64
+		require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", program).Count(&count).Error)
+		return count
+	}
+	countAll := func() int64 {
+		var count int64
+		require.NoError(t, db.Model(&IrOffset{}).Count(&count).Error)
+		return count
+	}
+
+	t.Cleanup(func() {
+		_ = nativeExec(db, "DROP TRIGGER IF EXISTS pr5647_offsets_guard")
+		dropScratch()
+		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
+	})
+
+	// Upgrade with duplicates: 5 rows become 3, and the smallest id survives.
+	resetLegacy()
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert("", 1))
+	require.NoError(t, insert(nil, 2))
+	require.NoError(t, insert("named", 1))
+	globalBefore := countAll()
+	var keepID int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT COALESCE(MIN(id),0) FROM "+QuoteIdent(db, TableIrOffsets)+
+			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keepID))
+	require.NoError(t, nativeExec(db, "ALTER TABLE "+QuoteIdent(db, TableIrOffsets)+" AUTO_INCREMENT = 1000000"))
+
+	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
 	definition, ok := namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok, "mysql: STATISTICS.EXPRESSION must expose the legacy index")
-	require.NotContains(t, strings.ToUpper(definition), "COALESCE")
+	require.True(t, ok, "mysql: STATISTICS.EXPRESSION must expose the upgraded index")
+	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.Equal(t, int64(3), countProgram(), "two duplicate rows must be merged")
+	require.Equal(t, globalBefore-2, countAll(), "no unrelated row may be lost by the swap")
+	var keptID int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT id FROM "+QuoteIdent(db, TableIrOffsets)+
+			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keptID))
+	require.Equal(t, keepID, keptID, "the smallest id of the duplicate group must survive")
+	require.Error(t, insert(nil, 1), "NULL variable_name must collide with its COALESCE form")
+	require.Equal(t, int64(3), countProgram())
+	require.NoError(t, insert(nil, 5), "distinct offsets must still be accepted")
+	var newID int64
+	require.NoError(t, nativeQueryRowContext(db, nil,
+		"SELECT MAX(id) FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=? AND start_offset=5", program).Scan(&newID))
+	require.GreaterOrEqual(t, newID, int64(1000000), "the swap must preserve the auto_increment counter")
 
-	ensureUniqueIrOffsetsIndex(db)
+	// Failure path: a trigger would be lost by CREATE TABLE ... LIKE, so the
+	// upgrade must refuse before changing rows or the index.
+	resetLegacy()
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 2))
+	require.NoError(t, nativeExec(db, "CREATE TRIGGER pr5647_offsets_guard BEFORE INSERT ON "+QuoteIdent(db, TableIrOffsets)+" FOR EACH ROW SET @pr5647_guard = 1"))
+	beforeFailure := countAll()
+	err := ensureUniqueIrOffsetsIndex(db)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "trigger")
+	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
+	require.True(t, ok)
+	require.NotContains(t, strings.ToUpper(definition), "COALESCE", "a failed upgrade must keep the legacy index")
+	require.Equal(t, beforeFailure, countAll(), "a failed upgrade must keep every row")
+	require.NoError(t, nativeExec(db, "DROP TRIGGER IF EXISTS pr5647_offsets_guard"))
+
+	// With the trigger gone the same rows upgrade cleanly.
+	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
 	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
 	require.True(t, ok)
 	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.Equal(t, beforeFailure-1, countAll())
 
-	program := "mysql-index-upgrade-" + uuid.NewString()
-	deleteRows := func() {
-		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
+	// Atomic single-ALTER path: a legacy index with no duplicates is replaced
+	// without copying rows.
+	resetLegacy()
+	require.NoError(t, insert(nil, 1))
+	require.NoError(t, insert(nil, 2))
+	require.NoError(t, insert("named", 1))
+	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
+	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
+	require.True(t, ok)
+	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.Equal(t, int64(3), countProgram())
+
+	for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
+		var exists int64
+		require.NoError(t, nativeQueryRowContext(db, nil,
+			"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", name).Scan(&exists))
+		require.Zero(t, exists, "scratch table %s must not survive a successful upgrade", name)
 	}
-	t.Cleanup(deleteRows)
-	deleteRows()
-	// All key columns except the NULL variable_name stay identical, so only
-	// COALESCE(variable_name, '') decides the conflict.
-	insert := func() error {
-		return nativeExec(db, "INSERT INTO "+QuoteIdent(db, TableIrOffsets)+
-			" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)"+
-			" VALUES (NOW(),NOW(),NULL,?,?,?,?,NULL,?)",
-			program, "hash", 1, 2, 1)
-	}
-	require.NoError(t, insert())
-	require.Error(t, insert(), "NULL variable_name must collide with its COALESCE form")
-	deleteRows()
 }

@@ -166,7 +166,12 @@ func CreateSSAProjectDatabase(dialect, path string) (*gorm.DB, error) {
 		if err := schema.AutoMigrateChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
 			log.Errorf("migrate SSA database %q failed, continuing with the tables that exist: %v", path, err)
 		}
-		schema.ApplyPatches(db, schema.KEY_SCHEMA_SSA_DATABASE)
+		// Patch failures are reported, not swallowed. The database stays open
+		// because a read-only or partially migrated store must remain usable
+		// for reads; a failed index upgrade keeps its previous index and rows.
+		if err := schema.ApplyPatchesChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+			log.Errorf("patch SSA database %q incomplete: %v (the database stays open so existing tables remain readable)", path, err)
+		}
 		if db.Error != nil {
 			log.Errorf("patch SSA database %q failed, continuing: %v", path, db.Error)
 		}

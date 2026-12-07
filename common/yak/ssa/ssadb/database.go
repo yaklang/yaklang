@@ -1,6 +1,7 @@
 package ssadb
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -57,7 +58,7 @@ func init() {
 	schema.RegisterDatabaseSchema(schema.KEY_SCHEMA_SSA_DATABASE, SSAProjectTables...)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrSourceQuotedCode)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchMySQLIRTextColumns)
-	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrCodeIndex)
+	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, patchIrCodeIndex)
 	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrTypeIndexes)
 	// gorm.Open copies gorm.DefaultCallback exactly once and never re-reads
 	// it, so the timing callbacks have to be on the default before the SSA
@@ -136,15 +137,15 @@ func patchMySQLIRTextColumns(db *gorm.DB) {
 }
 
 // doSSAPatch 添加数据库索引以优化查询性能
-func patchIrCodeIndex(db *gorm.DB) {
+func patchIrCodeIndex(db *gorm.DB) error {
 	if damenggorm.IsDM(db) {
 		if err := installDMIRIndexes(db); err != nil {
-			db.AddError(err)
+			return fmt.Errorf("install DM IR indexes: %w", err)
 		}
-		return
+		return nil
 	}
 	if !db.HasTable(TableIrCodes) {
-		return
+		return nil
 	}
 
 	// 为 ir_codes 表添加复合索引 (program_name, code_id)
@@ -167,7 +168,9 @@ func patchIrCodeIndex(db *gorm.DB) {
 	// duplicate instruction INSERTs from race conditions in the async
 	// persist pipeline. This is a hard database invariant.
 	ensureUniqueIrCodesProgramCodeIndex(db)
-	ensureUniqueIrOffsetsIndex(db)
+	// The ir_offsets upgrade reports failure instead of dropping the old
+	// unique index and silently leaving the table unconstrained.
+	offsetsErr := ensureUniqueIrOffsetsIndex(db)
 	ensureIrConstIndexes(db)
 	ensureIrMemIndexes(db)
 
@@ -176,6 +179,7 @@ func patchIrCodeIndex(db *gorm.DB) {
 	// dialect-specific drop path is available.
 	pruneRedundantIRIndexes(db)
 
+	return offsetsErr
 }
 
 // irCodeConstLookupIndex is the legacy covering lookup for ConstType searches.
@@ -342,37 +346,64 @@ func ensureUniqueIrCodesProgramCodeIndex(db *gorm.DB) {
 // ensureUniqueIrOffsetsIndex creates a UNIQUE INDEX for ir_offsets that treats
 // NULL variable names as empty strings. This prevents duplicate offset INSERTs.
 //
-// If an older non-COALESCE index with the same name exists, it is dropped and
-// recreated with COALESCE. Duplicate rows from a legacy database are left in
-// place; index creation then fails and the error is logged instead of deleting
-// rows.
-func ensureUniqueIrOffsetsIndex(db *gorm.DB) {
+// Upgrading a legacy index must never leave the table without a uniqueness
+// guarantee. The function therefore probes for rows the new key would reject,
+// merges them, and replaces the index in one step:
+//
+//   - SQLite and PostgreSQL run the merge and both DDL statements in one
+//     transaction, so any failure rolls back rows and index together.
+//   - MySQL performs DML and DDL separately because DDL implicitly commits.
+//     When no duplicate rows exist, a single ALTER TABLE drops the legacy index
+//     and adds the COALESCE index atomically. When duplicates exist, the kept
+//     rows are copied into a shadow table that already carries the new index,
+//     then RENAME TABLE swaps it in; the original table is dropped only after
+//     the new index is verified, so a failure keeps the legacy index and every
+//     original row in place.
+//
+// A database without the legacy index keeps its rows on failure: the create
+// error is returned and nothing is deleted. DM keeps its dialect-specific
+// path because its catalog cannot report an index definition here.
+func ensureUniqueIrOffsetsIndex(db *gorm.DB) error {
+	if db == nil {
+		return fmt.Errorf("ensure %s: nil database", irOffsetsUniqueIndex)
+	}
 	if !db.HasTable(TableIrOffsets) {
-		return
+		return nil
 	}
 
-	indexName := "ux_ir_offsets_program_value_file_range"
-
-	// SQLite, PostgreSQL and MySQL expose enough catalog detail to recognize
-	// and upgrade a legacy non-COALESCE index. MySQL reads STATISTICS.EXPRESSION
-	// through namedIndexDefinition; older MySQL versions return no definition
-	// and keep the previous HasIndex behavior.
-	if ddl, ok := namedIndexDefinition(db, TableIrOffsets, indexName); ok {
-		if strings.Contains(strings.ToUpper(ddl), "COALESCE") {
-			return // already the COALESCE version
+	spec := irOffsetsUniqueIndexSpec(db)
+	ddl, known := namedIndexDefinition(db, TableIrOffsets, spec.Name)
+	switch {
+	case known && strings.Contains(strings.ToUpper(ddl), "COALESCE"):
+		// Already upgraded. This also retries a backup cleanup deferred by an
+		// interrupted MySQL swap.
+		cleanupIrOffsetsUpgradeTables(db)
+		return nil
+	case known:
+		return upgradeLegacyIrOffsetsIndex(db, spec)
+	case hasNamedIndex(db, TableIrOffsets, spec.Name):
+		// The catalog cannot expose the definition (DM). Its installer owns
+		// the index and has already validated it.
+		return nil
+	default:
+		if err := EnsureIndex(db, spec); err != nil {
+			return fmt.Errorf("create %s: %w (existing rows are kept)", spec.Name, err)
 		}
-		log.Infof("[unique-constraint] dropping old non-COALESCE index %s to upgrade", indexName)
-		if err := dropIndex(db, TableIrOffsets, indexName); err != nil {
-			log.Errorf("[unique-constraint] failed to drop old index %s: %v", indexName, err)
-			return
-		}
-	} else if hasNamedIndex(db, TableIrOffsets, indexName) {
-		return
+		return nil
 	}
+}
 
-	existed := hasNamedIndex(db, TableIrOffsets, indexName)
-	spec := IndexSpec{
-		Name:        indexName,
+const (
+	irOffsetsUniqueIndex   = "ux_ir_offsets_program_value_file_range"
+	irOffsetsUpgradeStage  = "ir_offsets__coalesce_stage"
+	irOffsetsUpgradeBackup = "ir_offsets__coalesce_backup"
+)
+
+// irOffsetsUniqueIndexSpec is the single definition of the offsets uniqueness
+// key. Any change here must also update the duplicate grouping below.
+func irOffsetsUniqueIndexSpec(db *gorm.DB) IndexSpec {
+	return IndexSpec{
+		Name:        irOffsetsUniqueIndex,
 		Table:       TableIrOffsets,
 		Columns:     []string{"program_name", "value_id", "file_hash", "start_offset", "end_offset"},
 		Expressions: []string{"COALESCE(" + QuoteIdent(db, "variable_name") + ", '')"},
@@ -381,11 +412,329 @@ func ensureUniqueIrOffsetsIndex(db *gorm.DB) {
 		// COALESCE expression the full key would exceed the 3072-byte limit.
 		Prefixes: map[string]int{"program_name": 191, "file_hash": 64},
 	}
-	if err := EnsureIndex(db, spec); err != nil {
-		log.Errorf("[unique-constraint] failed to create UNIQUE INDEX %s: %v", indexName, err)
-	} else if !existed {
-		log.Infof("[unique-constraint] created UNIQUE INDEX %s on ir_offsets (program_name, value_id, file_hash, start_offset, end_offset, COALESCE(variable_name, ''))", indexName)
+}
+
+// upgradeLegacyIrOffsetsIndex replaces an index that omitted COALESCE. Only
+// NULL or empty variable names can collide under the new key: the legacy index
+// already rejected every other duplicate.
+func upgradeLegacyIrOffsetsIndex(db *gorm.DB, spec IndexSpec) error {
+	switch dialectOf(db) {
+	case sqlDialectSQLite, sqlDialectPostgres:
+		return upgradeIrOffsetsIndexInTransaction(db, spec)
+	case sqlDialectMySQL:
+		return upgradeMySQLIrOffsetsIndex(db, spec)
+	default:
+		return nil
 	}
+}
+
+func upgradeIrOffsetsIndexInTransaction(db *gorm.DB, spec IndexSpec) error {
+	var before, merged, after int64
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if before, err = countIrOffsets(tx); err != nil {
+			return err
+		}
+		if merged, err = mergeDuplicateIrOffsets(tx); err != nil {
+			return err
+		}
+		if err := dropIndex(tx, TableIrOffsets, spec.Name); err != nil {
+			return fmt.Errorf("drop legacy index: %w", err)
+		}
+		ddl, err := spec.BuildIndexDDL(tx)
+		if err != nil {
+			return err
+		}
+		if err := nativeExec(tx, ddl); err != nil {
+			return fmt.Errorf("create COALESCE index: %w", err)
+		}
+		if after, err = countIrOffsets(tx); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("upgrade %s: %w (rolled back: legacy index and every row are kept)", spec.Name, err)
+	}
+	logIrOffsetsMerge(merged, before, after)
+	return nil
+}
+
+// upgradeMySQLIrOffsetsIndex keeps the legacy index in place until the new one
+// is proven usable. MySQL DDL implicitly commits, so this path must not depend
+// on a transaction for rollback.
+func upgradeMySQLIrOffsetsIndex(db *gorm.DB, spec IndexSpec) error {
+	common, ok := db.CommonDB().(*sql.DB)
+	if !ok || common == nil {
+		return fmt.Errorf("upgrade %s: MySQL needs a *sql.DB handle", spec.Name)
+	}
+	ctx := context.Background()
+	conn, err := common.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("upgrade %s: acquire connection: %w", spec.Name, err)
+	}
+	defer conn.Close()
+
+	merged, err := countDuplicateIrOffsetsConn(ctx, conn, db)
+	if err != nil {
+		return fmt.Errorf("upgrade %s: probe duplicate rows: %w", spec.Name, err)
+	}
+	if merged > 0 {
+		return shadowCopyMySQLIrOffsetsIndex(ctx, conn, db, spec, merged)
+	}
+
+	log.Infof("[unique-constraint] upgrading %s with one atomic ALTER TABLE", spec.Name)
+
+	// No duplicate rows: one ALTER TABLE drops the old index and builds the new
+	// one. MySQL applies it atomically, so a failure keeps the old index.
+	ddl, err := spec.BuildMySQLReplaceIndexDDL(db, spec.Name)
+	if err != nil {
+		return fmt.Errorf("upgrade %s: render replacement: %w", spec.Name, err)
+	}
+	if _, err := conn.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("upgrade %s atomically: %w (legacy index and every row are kept)", spec.Name, err)
+	}
+	definition, ok := namedIndexDefinition(db, TableIrOffsets, spec.Name)
+	if !ok || !strings.Contains(strings.ToUpper(definition), "COALESCE") {
+		return fmt.Errorf("upgrade %s: replacement did not produce a COALESCE index (definition %q)", spec.Name, definition)
+	}
+	return nil
+}
+
+// shadowCopyMySQLIrOffsetsIndex handles a legacy database that already holds
+// NULL/empty-name duplicates. The original table is never modified: rows are
+// copied into a shadow table that has the COALESCE index, verified, and then
+// swapped in by one atomic RENAME TABLE. The original table is retained as a
+// backup until the new index is re-read from the catalog.
+func shadowCopyMySQLIrOffsetsIndex(ctx context.Context, conn *sql.Conn, db *gorm.DB, spec IndexSpec, probed int64) (err error) {
+	table := QuoteIdent(db, TableIrOffsets)
+	stage := QuoteIdent(db, irOffsetsUpgradeStage)
+	backup := QuoteIdent(db, irOffsetsUpgradeBackup)
+
+	tableExists := func(name string) (bool, error) {
+		var n int64
+		err := conn.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+			name).Scan(&n)
+		return n > 0, err
+	}
+	for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
+		exists, err := tableExists(name)
+		if err != nil {
+			return fmt.Errorf("upgrade %s: inspect leftover tables: %w", spec.Name, err)
+		}
+		if exists {
+			return fmt.Errorf("upgrade %s: leftover table %s must be inspected and dropped first", spec.Name, name)
+		}
+	}
+
+	// CREATE TABLE ... LIKE copies indexes, not triggers or foreign keys. This
+	// store creates neither, but refusing beats losing one silently.
+	var dependent, triggers int64
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND (TABLE_NAME = ? OR REFERENCED_TABLE_NAME = ?)",
+		TableIrOffsets, TableIrOffsets).Scan(&dependent); err != nil {
+		return fmt.Errorf("upgrade %s: inspect foreign keys: %w", spec.Name, err)
+	}
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ?",
+		TableIrOffsets).Scan(&triggers); err != nil {
+		return fmt.Errorf("upgrade %s: inspect triggers: %w", spec.Name, err)
+	}
+	if dependent > 0 || triggers > 0 {
+		return fmt.Errorf("upgrade %s: %s has %d foreign key(s) and %d trigger(s); the shadow copy cannot preserve them, so the index was left unchanged", spec.Name, TableIrOffsets, dependent, triggers)
+	}
+
+	if _, err := conn.ExecContext(ctx, "CREATE TABLE "+stage+" LIKE "+table); err != nil {
+		return fmt.Errorf("upgrade %s: create shadow table: %w", spec.Name, err)
+	}
+	stageOwned := true
+	defer func() {
+		if err != nil && stageOwned {
+			_, _ = conn.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+stage)
+		}
+	}()
+
+	stageSpec := spec
+	stageSpec.Table = irOffsetsUpgradeStage
+	indexDDL, err := stageSpec.BuildMySQLReplaceIndexDDL(db, spec.Name)
+	if err != nil {
+		return fmt.Errorf("upgrade %s: render shadow index: %w", spec.Name, err)
+	}
+	if _, err := conn.ExecContext(ctx, indexDDL); err != nil {
+		return fmt.Errorf("upgrade %s: build COALESCE index on shadow table: %w", spec.Name, err)
+	}
+
+	// The copy runs under a write lock so rows inserted after CREATE TABLE LIKE
+	// cannot be missed. The source is also locked under an alias because the
+	// duplicate filter references it twice in one statement.
+	if _, err := conn.ExecContext(ctx, "LOCK TABLES "+table+" WRITE, "+stage+" WRITE, "+table+" AS source READ"); err != nil {
+		return fmt.Errorf("upgrade %s: lock tables: %w", spec.Name, err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			_, _ = conn.ExecContext(context.Background(), "UNLOCK TABLES")
+		}
+	}()
+
+	var before, currentMerged int64
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&before); err != nil {
+		return fmt.Errorf("upgrade %s: count rows under lock: %w", spec.Name, err)
+	}
+	if currentMerged, err = countDuplicateIrOffsetsConn(ctx, conn, db); err != nil {
+		return fmt.Errorf("upgrade %s: re-probe duplicates under lock: %w", spec.Name, err)
+	}
+	if currentMerged != probed {
+		return fmt.Errorf("upgrade %s: duplicate rows changed from %d to %d while upgrading; retry the migration", spec.Name, probed, currentMerged)
+	}
+
+	var autoIncrement sql.NullInt64
+	// MySQL 8 caches table statistics for information_schema. Without this
+	// session switch the AUTO_INCREMENT read can return a stale value, and the
+	// swap would rewind the counter below ids already used.
+	_, _ = conn.ExecContext(ctx, "SET SESSION information_schema_stats_expiry = 0")
+	if err := conn.QueryRowContext(ctx,
+		"SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+		TableIrOffsets).Scan(&autoIncrement); err != nil {
+		return fmt.Errorf("upgrade %s: read auto_increment: %w", spec.Name, err)
+	}
+
+	// Keep the smallest id of each duplicated key. The rows differ only in that
+	// id and in timestamps; every offset lookup returns all kept columns.
+	copySQL := "INSERT INTO " + stage + " SELECT " + table + ".* FROM " + table +
+		" WHERE " + table + ".id NOT IN (" +
+		"SELECT id FROM (SELECT source.id AS id, ROW_NUMBER() OVER (PARTITION BY source.program_name, source.value_id, source.file_hash, source.start_offset, source.end_offset ORDER BY source.id) AS rn FROM " + table + " AS source WHERE source.variable_name IS NULL OR source.variable_name = '') AS ranked WHERE ranked.rn > 1)"
+	if _, err := conn.ExecContext(ctx, copySQL); err != nil {
+		return fmt.Errorf("upgrade %s: copy kept rows into shadow table: %w", spec.Name, err)
+	}
+	var staged int64
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+stage).Scan(&staged); err != nil {
+		return fmt.Errorf("upgrade %s: count shadow rows: %w", spec.Name, err)
+	}
+	if expected := before - currentMerged; staged != expected {
+		return fmt.Errorf("upgrade %s: shadow table holds %d rows, expected %d", spec.Name, staged, expected)
+	}
+	if autoIncrement.Valid && autoIncrement.Int64 > 0 {
+		log.Infof("[unique-constraint] preserving %s auto_increment=%d across the swap", TableIrOffsets, autoIncrement.Int64)
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s AUTO_INCREMENT = %d", stage, autoIncrement.Int64)); err != nil {
+			return fmt.Errorf("upgrade %s: preserve auto_increment: %w", spec.Name, err)
+		}
+	} else {
+		log.Infof("[unique-constraint] %s reports no auto_increment (%v) during the swap", TableIrOffsets, autoIncrement)
+	}
+
+	if _, err := conn.ExecContext(ctx, "RENAME TABLE "+table+" TO "+backup+", "+stage+" TO "+table); err != nil {
+		return fmt.Errorf("upgrade %s: swap shadow table: %w (original table and legacy index are kept)", spec.Name, err)
+	}
+	if _, err := conn.ExecContext(ctx, "UNLOCK TABLES"); err != nil {
+		return fmt.Errorf("upgrade %s: unlock after swap: %w", spec.Name, err)
+	}
+	locked = false
+
+	definition, ok := namedIndexDefinition(db, TableIrOffsets, spec.Name)
+	if !ok || !strings.Contains(strings.ToUpper(definition), "COALESCE") {
+		// Put the original table back before reporting failure.
+		if _, restoreErr := conn.ExecContext(ctx, "RENAME TABLE "+table+" TO "+stage+", "+backup+" TO "+table); restoreErr != nil {
+			stageOwned = false
+			return fmt.Errorf("upgrade %s: new index missing after swap and restore failed: %v (original rows are in %s, upgraded rows in %s)", spec.Name, restoreErr, irOffsetsUpgradeBackup, irOffsetsUpgradeStage)
+		}
+		if _, dropErr := conn.ExecContext(ctx, "DROP TABLE "+stage); dropErr != nil {
+			log.Warnf("drop failed upgrade stage %s: %v", irOffsetsUpgradeStage, dropErr)
+		}
+		return fmt.Errorf("upgrade %s: new index missing after swap; original table restored", spec.Name)
+	}
+
+	if _, err := conn.ExecContext(ctx, "DROP TABLE "+backup); err != nil {
+		// The migration succeeded. Keeping the backup is safer than failing the
+		// open; the next run retries the cleanup.
+		log.Warnf("keep %s as a backup after a successful upgrade: %v", irOffsetsUpgradeBackup, err)
+	}
+	logIrOffsetsMerge(currentMerged, before, before-currentMerged)
+	return nil
+}
+
+// cleanupIrOffsetsUpgradeTables removes scratch tables left by an interrupted
+// MySQL upgrade. It runs only when the COALESCE index is already present, so a
+// pending upgrade can never lose its source rows to it.
+func cleanupIrOffsetsUpgradeTables(db *gorm.DB) {
+	if dialectOf(db) != sqlDialectMySQL {
+		return
+	}
+	for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
+		var exists int64
+		row := nativeQueryRowContext(db, nil,
+			"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", name)
+		if row == nil || row.Scan(&exists) != nil || exists == 0 {
+			continue
+		}
+		if err := nativeExec(db, "DROP TABLE "+QuoteIdent(db, name)); err != nil {
+			log.Warnf("drop leftover upgrade table %s: %v", name, err)
+		}
+	}
+}
+
+func countIrOffsets(db *gorm.DB) (int64, error) {
+	row := nativeQueryRowContext(db, nil, "SELECT COUNT(*) FROM "+QuoteIdent(db, TableIrOffsets))
+	if row == nil {
+		return 0, fmt.Errorf("count %s: no database handle", TableIrOffsets)
+	}
+	var n int64
+	return n, row.Scan(&n)
+}
+
+const irOffsetsDuplicateGroupBy = "program_name, value_id, file_hash, start_offset, end_offset"
+
+// countDuplicateIrOffsets reports how many rows the COALESCE uniqueness key
+// would reject. Only NULL and empty variable names can collide: the legacy
+// unique index already rejected every other duplication.
+func countDuplicateIrOffsets(db *gorm.DB) (int64, error) {
+	table := QuoteIdent(db, TableIrOffsets)
+	query := "SELECT COALESCE(SUM(n - 1), 0) FROM (SELECT COUNT(*) AS n FROM " + table +
+		" WHERE variable_name IS NULL OR variable_name = '' GROUP BY " + irOffsetsDuplicateGroupBy +
+		" HAVING COUNT(*) > 1) AS duplicate_groups"
+	row := nativeQueryRowContext(db, nil, query)
+	if row == nil {
+		return 0, fmt.Errorf("count duplicate %s rows: no database handle", TableIrOffsets)
+	}
+	var n int64
+	return n, row.Scan(&n)
+}
+
+func countDuplicateIrOffsetsConn(ctx context.Context, conn *sql.Conn, db *gorm.DB) (int64, error) {
+	table := QuoteIdent(db, TableIrOffsets)
+	query := "SELECT COALESCE(SUM(n - 1), 0) FROM (SELECT COUNT(*) AS n FROM " + table +
+		" WHERE variable_name IS NULL OR variable_name = '' GROUP BY " + irOffsetsDuplicateGroupBy +
+		" HAVING COUNT(*) > 1) AS duplicate_groups"
+	var n int64
+	return n, conn.QueryRowContext(ctx, query).Scan(&n)
+}
+
+// mergeDuplicateIrOffsets deletes every row except the smallest id of each
+// COALESCE-equal key group and returns the number of removed rows. It is only
+// called inside a transaction that also replaces the index.
+func mergeDuplicateIrOffsets(db *gorm.DB) (int64, error) {
+	merged, err := countDuplicateIrOffsets(db)
+	if err != nil || merged == 0 {
+		return merged, err
+	}
+	table := QuoteIdent(db, TableIrOffsets)
+	query := "DELETE FROM " + table + " WHERE (variable_name IS NULL OR variable_name = '')" +
+		" AND id NOT IN (SELECT keep_id FROM (SELECT MIN(id) AS keep_id FROM " + table +
+		" WHERE variable_name IS NULL OR variable_name = '' GROUP BY " + irOffsetsDuplicateGroupBy +
+		") AS keepers)"
+	if err := nativeExec(db, query); err != nil {
+		return 0, fmt.Errorf("merge duplicate rows: %w", err)
+	}
+	return merged, nil
+}
+
+func logIrOffsetsMerge(merged, before, after int64) {
+	if merged <= 0 {
+		return
+	}
+	log.Warnf("[unique-constraint] merged %d duplicate %s rows (kept the smallest id per COALESCE key); rows %d -> %d",
+		merged, TableIrOffsets, before, after)
 }
 
 func GetDB() *gorm.DB {
