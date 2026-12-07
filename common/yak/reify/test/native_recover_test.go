@@ -699,3 +699,63 @@ func TestStaticGlobalStructRecoveryFullyStripped(t *testing.T) {
 	}
 	t.Fatalf("fully stripped global pair layout missing: %+v", recovered.Structs)
 }
+
+// TestRelocationSplitRealPIE checks that relative relocations split two
+// adjacent globals that the address-gap heuristic would merge.
+func TestRelocationSplitRealPIE(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "pie.c")
+	code := "struct pair { int a; int b; };\n" +
+		"static struct pair g1;\n" +
+		"static struct pair g2;\n" +
+		"struct pair *p1 = &g1;\n" +
+		"struct pair *p2 = &g2;\n" +
+		"__attribute__((noinline)) struct pair *make(void) { g1.a=1; g1.b=2; g2.a=3; g2.b=4; return p1; }\n" +
+		"int main(void) { struct pair *p = make(); return p->a + p->b; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "pie")
+	build := exec.Command(gcc, "-O0", "-fPIE", "-pie", "-fno-inline", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("make"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Artifact == nil || result.Artifact.Image == nil {
+		t.Fatal("no image")
+	}
+	var hints []structrecover.RelocationHint
+	for _, relocation := range result.Artifact.Image.Relocations {
+		hints = append(hints, structrecover.RelocationHint{Address: relocation.Address, Value: relocation.Value})
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program,
+		structrecover.WithPointerSize(8),
+		structrecover.WithMinFields(1),
+		structrecover.WithRelocationHints(hints),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed := 0
+	for _, candidate := range recovered.Structs {
+		if candidate.Size == 8 && len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			fixed++
+		}
+	}
+	if fixed < 2 {
+		t.Fatalf("relocation split produced %d pair views, want at least 2: %+v", fixed, recovered.Structs)
+	}
+}
