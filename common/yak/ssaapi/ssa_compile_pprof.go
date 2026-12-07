@@ -2,8 +2,10 @@ package ssaapi
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
 	"strconv"
@@ -83,6 +85,23 @@ func (c *Config) constrainCompileUnits(batches []compileUnitExecutionBatch) func
 	}
 }
 
+// MemoryLimitFloor raises a heap cap so the collector keeps room above the live
+// heap. A cap at or below live makes the runtime mark the whole heap
+// back-to-back (goal/live ~1.0, roughly one core per live GiB): a 1.9GB Java
+// tree measured 93% of 20 cores in gcDrain and review stalled at 63%. A cap
+// above that floor is returned unchanged, as is an unset limit.
+func MemoryLimitFloor(capBytes int64) int64 {
+	if capBytes <= 0 || capBytes == math.MaxInt64 {
+		return capBytes
+	}
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	if floor := int64(stats.HeapAlloc) * 2; floor > capBytes {
+		return floor
+	}
+	return capBytes
+}
+
 func updateCompileUnitMemoryLimit() {
 	var largest int64
 	for budget := range compileUnitMemoryLimits.active {
@@ -100,7 +119,10 @@ func updateCompileUnitMemoryLimit() {
 		// needs room for SQLite's page caches even at the peak of IR encoding.
 		limit = min(limit, smallTypeScriptHeapBudget)
 	}
-	debug.SetMemoryLimit(limit)
+	// A scan holds a multi-GB live IR heap while a compile unit runs, so a
+	// fixed budget would pin the GC goal to that live set. Keep the budget as
+	// a floor and let the live heap raise it.
+	debug.SetMemoryLimit(MemoryLimitFloor(limit))
 }
 
 // Automatic large-project tuning must not replace an explicit environment or
