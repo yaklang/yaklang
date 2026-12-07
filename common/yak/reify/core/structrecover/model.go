@@ -96,6 +96,9 @@ type Struct struct {
 	// Interior marks a view of a pointer parameter whose selected fields do
 	// not include offset zero. It is a real object view, not an address slot.
 	Interior bool `json:"interior,omitempty"`
+	// FixedBase marks an object whose base comes from a relocation or GOT hint.
+	// Two different fixed bases must not merge by field shape alone.
+	FixedBase bool `json:"fixed_base,omitempty"`
 	// Flavor names a recognizable standard-library layout when the language
 	// hint identifies it (go-slice, go-string, rust-vec, cpp-object).
 	Flavor string `json:"flavor,omitempty"`

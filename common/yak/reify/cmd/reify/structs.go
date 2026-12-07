@@ -62,6 +62,16 @@ func (e *commandEnv) structs(c *cli.Context) error {
 			}
 			return entry.Address, entry.Size, true
 		}))
+		hints := make([]structrecover.RelocationHint, 0, len(image.Relocations))
+		for _, relocation := range image.Relocations {
+			hints = append(hints, structrecover.RelocationHint{Address: relocation.Address, Value: relocation.Value})
+		}
+		if result.Artifact.Hints != nil {
+			for slot, target := range result.Artifact.Hints.GOTRelocs {
+				hints = append(hints, structrecover.RelocationHint{Address: slot, Value: target})
+			}
+		}
+		recoverOptions = append(recoverOptions, structrecover.WithRelocationHints(hints))
 	}
 	recovered, err := structrecover.RecoverDetailed(result.Program, recoverOptions...)
 	if err != nil {
