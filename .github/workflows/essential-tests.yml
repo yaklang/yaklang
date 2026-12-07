@@ -14,6 +14,10 @@ on:
       - "common/**"
       - "internal/trafficfixture/**"
       - "embed/**"
+      # The reflect-prune release linker and its anchors live in tools/; a change
+      # to them (or to the CI scripts driving this workflow) must run this suite.
+      - "tools/**"
+      - ".github/scripts/**"
       - ".github/workflows/essential-tests.yml"
       - ".github/workflows/essential-cache-warm.yml"
       - ".github/actions/essential-go-cache/**"
@@ -251,6 +255,64 @@ jobs:
             echo "::error::Reflect-pruned yak binary hit DB init or yak2ssa reflection panic"
             exit 1
           fi
+
+      - name: Record stock reflection golden (unpruned linker)
+        env:
+          GOCACHE: ${{ env.GOCACHE }}
+          GOMODCACHE: ${{ env.GOMODCACHE }}
+        run: |
+          set -euo pipefail
+          ANCHOR_DIR="$RUNNER_TEMP/reflect-anchor"
+          mkdir -p "$ANCHOR_DIR"
+          YAK_REFLECT_GOLDEN_OUT="$ANCHOR_DIR/reflect-golden.ndjson" \
+            go test -v -count=1 -run '^TestReflectPruneScriptClosureAnchor$' ./common/yak
+          test -s "$ANCHOR_DIR/reflect-golden.ndjson"
+          echo "stock reflection golden entries: $(wc -l < "$ANCHOR_DIR/reflect-golden.ndjson")"
+
+      - name: Verify reflect-pruned closure, golden diff and native reflection anchors
+        env:
+          GOCACHE: ${{ env.GOCACHE }}
+          GOMODCACHE: ${{ env.GOMODCACHE }}
+        run: |
+          set -uo pipefail
+          PRUNE_DIR="$RUNNER_TEMP/yak-reflect-prune"
+          ANCHOR_DIR="$RUNNER_TEMP/reflect-anchor"
+          status=0
+          YAK_REFLECT_PRUNE_REPORT="$ANCHOR_DIR/prune-report.json" \
+          YAK_REFLECT_GOLDEN_COMPARE="$ANCHOR_DIR/reflect-golden.ndjson" \
+            go test -v -count=1 \
+            -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile tier2 --verbose --" \
+            -run '^(TestReflectPruneScriptClosureAnchor|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$' \
+            ./common/yak || status=$?
+          echo "--- per-package pruned method report ---"
+          cat "$ANCHOR_DIR/prune-report.json"
+          python3 - "$ANCHOR_DIR/prune-report.json" <<'PY' || status=1
+          import json
+          import sys
+
+          report = json.load(open(sys.argv[1]))
+          by_pkg = report["pruned_by_package"]
+          assert report["total_pruned"] > 0, report
+          assert len(by_pkg) > 0, report
+          print("total pruned:", report["total_pruned"])
+          for pkg, count in sorted(by_pkg.items(), key=lambda kv: -kv[1])[:10]:
+              print(f"{count:8d}  {pkg}")
+          PY
+          exit $status
+
+      - name: Verify reflection anchors with pruning disabled (control)
+        env:
+          GOCACHE: ${{ env.GOCACHE }}
+          GOMODCACHE: ${{ env.GOMODCACHE }}
+        run: |
+          set -euo pipefail
+          PRUNE_DIR="$RUNNER_TEMP/yak-reflect-prune"
+          ANCHOR_DIR="$RUNNER_TEMP/reflect-anchor"
+          YAK_REFLECT_GOLDEN_COMPARE="$ANCHOR_DIR/reflect-golden.ndjson" \
+            go test -v -count=1 \
+            -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile off --verbose --" \
+            -run '^(TestReflectPruneScriptClosureAnchor|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$' \
+            ./common/yak
 
       - name: Package yak artifact
         run: |

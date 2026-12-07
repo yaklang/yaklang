@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,12 @@ func TestPatchDeadcodeAgainstHostGOROOT(t *testing.T) {
 	}
 	if !strings.Contains(s, "loadYakReflectPruneFilter()") {
 		t.Fatalf("patched source missing loadYakReflectPruneFilter()")
+	}
+	if !strings.Contains(s, "YAK_REFLECT_PRUNE_REPORT") {
+		t.Fatalf("patched source missing YAK_REFLECT_PRUNE_REPORT support")
+	}
+	if !strings.Contains(s, "pruned_by_package") {
+		t.Fatalf("patched source missing per-package prune report")
 	}
 	// Idempotent check.
 	patched2, err := PatchDeadcodeSource(patched)
@@ -194,16 +201,42 @@ func main() {
 `)
 
 	sampleBin := filepath.Join(tmp, "sample"+exeSuffix)
+	reportPath := filepath.Join(tmp, "prune-report.json")
 	toolexec := wrapperBin + " exec --link " + patchedLink + " --verbose --"
 	buildSample := exec.Command("go", "build", "-toolexec="+toolexec, "-o", sampleBin, ".")
 	buildSample.Dir = modDir
-	buildSample.Env = append(os.Environ(), "YAK_REFLECT_PRUNE_EXCLUDE=example.com/samplemod/prunedpkg.")
+	buildSample.Env = append(os.Environ(),
+		"YAK_REFLECT_PRUNE_EXCLUDE=example.com/samplemod/prunedpkg.",
+		"YAK_REFLECT_PRUNE_REPORT="+reportPath,
+	)
 	out, err := buildSample.CombinedOutput()
 	if err != nil {
 		t.Fatalf("build sample with patched linker: %v\n%s", err, out)
 	}
 	if !strings.Contains(string(out), "[reflect-prune] pruned 1 reflect-only exported methods") {
 		t.Fatalf("expected verbose prune count = 1, got:\n%s", out)
+	}
+	if !strings.Contains(string(out), "1  example.com/samplemod/prunedpkg") {
+		t.Fatalf("expected per-package verbose prune summary, got:\n%s", out)
+	}
+
+	// Machine-readable per-package report: reviewable by CI without log parsing.
+	reportBytes, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatalf("read per-package prune report: %v", err)
+	}
+	var report struct {
+		TotalPruned     int            `json:"total_pruned"`
+		PrunedByPackage map[string]int `json:"pruned_by_package"`
+	}
+	if err := json.Unmarshal(reportBytes, &report); err != nil {
+		t.Fatalf("parse per-package prune report %q: %v", string(reportBytes), err)
+	}
+	if report.TotalPruned != 1 {
+		t.Fatalf("expected report total_pruned = 1, got %d (%s)", report.TotalPruned, string(reportBytes))
+	}
+	if report.PrunedByPackage["example.com/samplemod/prunedpkg"] != 1 {
+		t.Fatalf("expected report pruned_by_package[prunedpkg] = 1, got %s", string(reportBytes))
 	}
 
 	// 4. Run sample binary: verifies interface dispatch on prunedpkg and reflect on keptpkg.

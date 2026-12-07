@@ -421,6 +421,9 @@ jobs:
               $env:GOARCH = (go env GOHOSTARCH).Trim()
               go build -buildvcs=false -o $wrapperExe ./tools/reflect-prune-link
               if ($LASTEXITCODE -ne 0) { throw "Failed to build reflect-prune-link" }
+              # Anchors: profile rules and deadcode patches must be green before release linking.
+              go test -count=1 ./tools/reflect-prune-link/...
+              if ($LASTEXITCODE -ne 0) { throw "reflect-prune-link anchor tests failed" }
               & $wrapperExe prepare -o $patchedLink
               if ($LASTEXITCODE -ne 0) { throw "Failed to prepare patched linker" }
               $patterns = (& $wrapperExe patterns --profile $pruneProfile).Trim()
@@ -534,6 +537,8 @@ jobs:
               PRUNE_DIR="$(mktemp -d /tmp/yak-reflect-prune.XXXXXX)"
               echo "Preparing reflect-prune linker (profile=${REFLECT_PRUNE_PROFILE}) in ${PRUNE_DIR}"
               CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go build -buildvcs=false -o "${PRUNE_DIR}/reflect-prune-link" ./tools/reflect-prune-link
+              # Anchors: profile rules and deadcode patches must be green before release linking.
+              go test -count=1 ./tools/reflect-prune-link/...
               "${PRUNE_DIR}/reflect-prune-link" prepare -o "${PRUNE_DIR}/yak-link"
               PRUNE_ARGS=(-toolexec "${PRUNE_DIR}/reflect-prune-link exec --link ${PRUNE_DIR}/yak-link --profile ${REFLECT_PRUNE_PROFILE} --verbose --")
             fi

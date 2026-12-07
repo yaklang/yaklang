@@ -38,6 +38,33 @@ Go 链接器在跳过未达方法时，不会改写 `.rodata` 中类型描述符
 - 对于**会被 `yak2ssa`（`common/yak/ssa/extern_instance.go:459`）或 Yak 脚本遍历 `t.Method(i)`** 的类型：若其方法被裁剪，调用 `reflect.(*rtype).Method(i)` 会在 `internal/abi.(*FuncType).NumIn()` 触发空指针 panic。
 - **最佳实践**：所有 `yaklib` 导出签名、内置 AI 工具（77 个）及内置核心插件（49 个）可达的类型包，必须保持在保护白名单中，并用全新 `YAKIT_HOME` 启动初始化作为强制回归门禁。
 
+### 反射裁剪的可审计报告与回归锚点
+
+为了避免“只知道裁了 38099 个方法，却不知道哪些包真的失去了方法”，链接器补丁内置了**逐包统计**（不改变任何裁剪判定逻辑）：
+
+- `YAK_REFLECT_PRUNE_VERBOSE=1`：`stderr` 输出 `pruned N reflect-only exported methods` 以及每个包被裁掉的方法数（如 `common/yak/ssa: 2628`）。
+- `YAK_REFLECT_PRUNE_REPORT=<path>`：写出确定性的 JSON 报告：
+
+```json
+{
+  "all": false,
+  "exclude_patterns": 9,
+  "allow_patterns": 6,
+  "total_pruned": 47672,
+  "pruned_by_package": {
+    "github.com/yaklang/yaklang/common/yak/ssa": 2628,
+    "github.com/yaklang/yaklang/common/yak": 1005
+  }
+}
+```
+
+可执行的回归锚点（`go test`）：
+
+- `common/yak/reflect_prune_anchor_test.go`：
+  - `TestReflectPruneScriptClosureAnchor`：从真实 Yak 脚本引擎全局表（`engine.GetFntable()`）出发遍历**可达反射类型闭包**（导出字段、指针/切片/数组/map/chan 元素、函数签名，且对每个命名类型同时探测 `T` 与 `*T`），对每个类型逐个调用 `NumMethod()/Method(i)`；支持 `YAK_REFLECT_GOLDEN_OUT` 生成 golden NDJSON 与 `YAK_REFLECT_GOLDEN_COMPARE` 做 golden diff。股票构建（无裁剪）必须 0 panic。
+  - `TestReflectPruneNativeMethodFieldAccessAnchor`：执行 `ssa.Parse` + `prog.Program.Funcs` 的最小脚本，覆盖 `native_method.go` 反射路径。
+- `tools/reflect-prune-link/*_test.go`：补丁锚点漂移、profile 白名单、逐包报告、端到端裁剪、以及 `.github/workflows` 门禁脚本的回归校验。
+
 ---
 
 ## 2. 当前方案（`tier2`）实测收益
