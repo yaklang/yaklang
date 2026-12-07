@@ -76,6 +76,10 @@ const (
 	MemOpFlagIsWrite
 	// MemOpFlagFrameSpill marks an uninitialized stack-frame read.
 	MemOpFlagFrameSpill
+	// MemOpFlagRawAddress marks a store whose absolute address has no
+	// ResolvePlaces entry. The operation is kept for aggregate recovery, but
+	// source rendering must not turn it into a memory effect.
+	MemOpFlagRawAddress
 )
 
 // AliasEdgeKind classifies a supplementary memory/pointer edge not already

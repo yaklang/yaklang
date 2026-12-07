@@ -862,7 +862,7 @@ func newRenderCtx(function *ssa.Function) *renderCtx {
 	}
 	if prog := function.GetProgram(); prog != nil {
 		for _, op := range prog.MemFacts().OpsByFunc(function.GetId()) {
-			if op != nil && op.SiteID > 0 {
+			if op != nil && op.SiteID > 0 && ssadb.MemOpFlags(op.Flags)&ssadb.MemOpFlagRawAddress == 0 {
 				rc.memOpsBySite[op.SiteID] = append(rc.memOpsBySite[op.SiteID], op)
 			}
 		}
