@@ -796,3 +796,66 @@ func TestGitCommitRecovery(t *testing.T) {
 	}
 	t.Fatalf("80-byte commit layout missing: %+v", recovered.Structs)
 }
+
+// TestNodeEnvironmentRecovery checks node::Environment in a real node binary.
+// The GetNow view touches isolate_ at 200, isolate_data_ at 208, and
+// timer_base_ at 1552; recovery extends it to the 3272-byte allocation and
+// keeps untouched ranges as padding.
+func TestNodeEnvironmentRecovery(t *testing.T) {
+	binary := os.Getenv("REIFY_NODE_BINARY")
+	if binary == "" {
+		t.Skip("set REIFY_NODE_BINARY to an unstripped node")
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("_ZN4node11Environment6GetNowEv"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if candidate.Size != 3272 {
+			continue
+		}
+		want := map[int64]string{200: "isolate_", 208: "isolate_data_", 1552: "timer_base_"}
+		found := map[int64]structrecover.Field{}
+		for _, field := range candidate.Fields {
+			if _, ok := want[field.Offset]; ok {
+				found[field.Offset] = field
+			}
+		}
+		if len(found) != len(want) {
+			t.Fatalf("Environment fields = %+v, want %v", found, want)
+		}
+		for offset, name := range want {
+			field := found[offset]
+			if field.Name != name || field.Size != 8 {
+				t.Fatalf("Environment offset %d = %+v, want %s/8", offset, field, name)
+			}
+		}
+		if found[200].Kind != structrecover.KindPointer || found[208].Kind != structrecover.KindPointer {
+			t.Fatalf("Environment isolate fields are not pointers: %+v", found)
+		}
+		if found[1552].Kind != structrecover.KindInt {
+			t.Fatalf("Environment timer_base_ is not an integer: %+v", found[1552])
+		}
+		source := structrecover.RenderC([]*structrecover.Struct{candidate})
+		for _, wantSource := range []string{
+			"struct v8_Isolate *isolate_;",
+			"struct node_IsolateData *isolate_data_;",
+			"uint64_t timer_base_;",
+			"uint8_t pad_1560[1712];",
+		} {
+			if !strings.Contains(source, wantSource) {
+				t.Fatalf("Environment C lacks %q:\n%s", wantSource, source)
+			}
+		}
+		return
+	}
+	t.Fatalf("3272-byte Environment layout missing: %+v", recovered.Structs)
+}

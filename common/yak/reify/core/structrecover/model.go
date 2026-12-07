@@ -55,6 +55,11 @@ type Field struct {
 	Char bool `json:"char,omitempty"`
 	// PointerDepth is 1 for T*, 2 for T**, and so on.
 	PointerDepth int `json:"pointer_depth,omitempty"`
+	// Pointee names the target type for a pointer field when a known ABI
+	// supplies it (for example v8::Isolate for Environment.isolate_).
+	Pointee string `json:"pointee,omitempty"`
+	// Unsigned marks an integer or array whose source type is unsigned.
+	Unsigned bool `json:"unsigned,omitempty"`
 	// FunctionPointer marks a pointer used as an indirect call target.
 	FunctionPointer bool `json:"function_pointer,omitempty"`
 	// Nested holds the members of an embedded aggregate. Its offsets are

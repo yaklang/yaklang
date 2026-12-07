@@ -18,10 +18,10 @@ func TestEnvironmentSizeAndUnknownPadding(t *testing.T) {
 	source := RenderC([]*Struct{layout})
 	for _, want := range []string{
 		"uint8_t pad_0[200];",
-		"void *field_200;",
-		"void *field_208;",
+		"struct v8_Isolate *isolate_;",
+		"struct node_IsolateData *isolate_data_;",
 		"uint8_t pad_216[1336];",
-		"int64_t field_1552;",
+		"uint64_t timer_base_;",
 		"uint8_t pad_1560[1712];",
 	} {
 		if !strings.Contains(source, want) {
