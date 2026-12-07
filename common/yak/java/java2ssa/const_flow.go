@@ -117,14 +117,18 @@ func (y *singleFileBuilder) javaNonNull(v ssa.Value) bool {
 }
 
 func foldJavaBinary(x, y *ssa.ConstInst, op ssa.BinaryOpcode) *ssa.ConstInst {
-	if x.IsNumber() && y.IsNumber() {
-		_, leftLong := x.GetRawValue().(int64)
-		_, rightLong := y.GetRawValue().(int64)
-		result := ssa.CalcConstBinary(x, y, op)
-		if result != nil && result.IsNumber() && !leftLong && !rightLong {
-			return ssa.NewConst(int(int32(result.Number())))
+	if _, leftInt := x.Int64(); leftInt {
+		if _, rightInt := y.Int64(); rightInt {
+			_, leftLong := x.GetRawValue().(int64)
+			_, rightLong := y.GetRawValue().(int64)
+			result := ssa.CalcConstBinary(x, y, op)
+			if result != nil && !leftLong && !rightLong {
+				if n, ok := result.Int64(); ok {
+					return ssa.NewConst(int(int32(n)))
+				}
+			}
+			return result
 		}
-		return result
 	}
 	if (op == ssa.OpEq || op == ssa.OpNotEq) && x.IsString() && y.IsString() && (x.Origin != 0 || y.Origin != 0) {
 		// A folded concatenation can represent a freshly allocated String.
@@ -134,11 +138,13 @@ func foldJavaBinary(x, y *ssa.ConstInst, op ssa.BinaryOpcode) *ssa.ConstInst {
 }
 
 func foldJavaShift(left, right *ssa.ConstInst, op ssa.BinaryOpcode, unsigned bool) *ssa.ConstInst {
-	if !left.IsNumber() || !right.IsNumber() {
+	leftVal, leftOK := left.Int64()
+	rightVal, rightOK := right.Int64()
+	if !leftOK || !rightOK {
 		return nil
 	}
 	if x, long := left.GetRawValue().(int64); long {
-		count := right.Number() & 63
+		count := rightVal & 63
 		if op == ssa.OpShl {
 			return ssa.NewConst(x << count)
 		}
@@ -147,8 +153,8 @@ func foldJavaShift(left, right *ssa.ConstInst, op ssa.BinaryOpcode, unsigned boo
 		}
 		return ssa.NewConst(x >> count)
 	}
-	x := int32(left.Number())
-	count := right.Number() & 31
+	x := int32(leftVal)
+	count := rightVal & 31
 	if op == ssa.OpShl {
 		return ssa.NewConst(int(x << count))
 	}
@@ -159,10 +165,12 @@ func foldJavaShift(left, right *ssa.ConstInst, op ssa.BinaryOpcode, unsigned boo
 }
 
 func (y *singleFileBuilder) EmitUnOp(op ssa.UnaryOpcode, value ssa.Value) ssa.Value {
-	if constant, known := ssa.ReachingConstant(value); known && constant.IsNumber() {
-		if result := ssa.CalcConstUnary(constant, op); result != nil && result.IsNumber() {
-			if _, long := constant.GetRawValue().(int64); !long {
-				return y.EmitConstInst(int(int32(result.Number())))
+	if constant, known := ssa.ReachingConstant(value); known && constant.IsInteger() {
+		if result := ssa.CalcConstUnary(constant, op); result != nil {
+			if n, ok := result.Int64(); ok {
+				if _, long := constant.GetRawValue().(int64); !long {
+					return y.EmitConstInst(int(int32(n)))
+				}
 			}
 		}
 	}
@@ -172,12 +180,12 @@ func (y *singleFileBuilder) EmitUnOp(op ssa.UnaryOpcode, value ssa.Value) ssa.Va
 func constantCharAt(receiver, index ssa.Value) (uint16, bool) {
 	text, textKnown := ssa.ReachingConstant(receiver)
 	position, indexKnown := ssa.ReachingConstant(index)
-	if !textKnown || !text.IsString() || !indexKnown || !position.IsNumber() {
+	if !textKnown || !text.IsString() || !indexKnown {
 		return 0, false
 	}
 	units := utf16.Encode([]rune(text.VarString()))
-	i := position.Number()
-	if i < 0 || i >= int64(len(units)) {
+	i, ok := position.Index(len(units))
+	if !ok {
 		return 0, false
 	}
 	return units[i], true
@@ -191,7 +199,7 @@ func (y *singleFileBuilder) constantSwitchCase(condition ssa.Value, cases []java
 	if target.GetRawValue() == nil {
 		return nullCase, nullCase >= 0
 	}
-	if !target.IsNumber() && !target.IsString() {
+	if !target.IsInteger() && !target.IsString() {
 		return 0, false
 	}
 	for index, list := range cases {

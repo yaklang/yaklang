@@ -1888,10 +1888,13 @@ func (y *singleFileBuilder) buildJavaArray(sizes []ssa.Value, typ ssa.Type, slot
 		return array
 	}
 	length, ok := ssa.ReachingConstant(size)
-	if !ok || !length.IsNumber() || length.Number() < 0 || length.Number() > int64(*slots) {
+	if !ok {
 		return array
 	}
-	count := int(length.Number())
+	count, ok := length.IntInRange(0, *slots)
+	if !ok {
+		return array
+	}
 	*slots -= count
 	for i := 0; i < count; i++ {
 		key := y.EmitConstInst(i)

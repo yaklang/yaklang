@@ -792,8 +792,11 @@ func constForReachabilityTruthy(c *ssa.ConstInst) (truthy bool, ok bool) {
 			}
 		}
 	}
-	if c.IsNumber() {
-		return c.Number() != 0, true
+	if value, ok := c.Int64(); ok {
+		return value != 0, true
+	}
+	if value, ok := c.Uint64(); ok {
+		return value != 0, true
 	}
 	return false, false
 }
@@ -802,8 +805,8 @@ func sameConstInstForReach(a, b *ssa.ConstInst) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.IsNumber() && b.IsNumber() {
-		return a.Number() == b.Number()
+	if order, ok := a.CompareInt(b.Const); ok {
+		return order == 0
 	}
 	if a.IsBoolean() && b.IsBoolean() {
 		return a.Boolean() == b.Boolean()
@@ -812,7 +815,9 @@ func sameConstInstForReach(a, b *ssa.ConstInst) bool {
 		return a.VarString() == b.VarString()
 	}
 	if a.IsFloat() && b.IsFloat() {
-		return a.Float() == b.Float()
+		af, _ := a.Float64()
+		bf, _ := b.Float64()
+		return af == bf
 	}
 	return false
 }

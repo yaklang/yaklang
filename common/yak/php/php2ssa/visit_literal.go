@@ -198,8 +198,8 @@ func (y *builder) phpStringPart(v ssa.Value) ssa.Value {
 			}
 			return y.EmitConstInst("")
 		}
-		if c.IsNumber() {
-			return y.EmitConstInst(c.String())
+		if text, ok := c.FormatInt(); ok {
+			return y.EmitConstInst(text)
 		}
 	}
 	if typ := v.GetType(); typ != nil && typ.GetTypeKind() == ssa.StringTypeKind {

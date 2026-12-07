@@ -32,10 +32,13 @@ func javaStringCall(method string, receiver ssa.Value, args []ssa.Value) (any, b
 		bounds := [2]int{0, len(units)}
 		for i, arg := range args {
 			c, ok := ssa.ReachingConstant(arg)
-			if !ok || !c.IsNumber() || c.Number() < 0 || c.Number() > int64(len(units)) {
+			if !ok {
 				return nil, false
 			}
-			pos := int(c.Number())
+			pos, ok := c.IntInRange(0, len(units))
+			if !ok {
+				return nil, false
+			}
 			// A Java substring may split a surrogate pair. An isolated
 			// surrogate has no representation as a Unicode scalar in Go.
 			if pos < len(units) && units[pos] >= 0xdc00 && units[pos] <= 0xdfff {

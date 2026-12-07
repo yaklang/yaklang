@@ -31,8 +31,8 @@ func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
 }
 
 func constantInt(v ssa.Value) (int64, bool) {
-	if c, ok := ssa.ReachingConstant(v); ok && c.IsNumber() {
-		return c.Number(), true
+	if c, ok := ssa.ReachingConstant(v); ok {
+		return c.Int64()
 	}
 	return 0, false
 }

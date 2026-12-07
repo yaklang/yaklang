@@ -298,7 +298,7 @@ func (b *singleFileBuilder) constantInstanceCheck(value, typ ssa.Value) ssa.Valu
 	case "str":
 		matches = c.IsString()
 	case "int":
-		matches = c.IsNumber() || c.IsBoolean()
+		matches = c.IsInteger() || c.IsBoolean()
 	case "bool":
 		matches = c.IsBoolean()
 	case "float":

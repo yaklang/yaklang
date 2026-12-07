@@ -191,27 +191,29 @@ func (y *builder) VisitSwitchStatement(raw phpparser.ISwitchStatementContext) in
 	cases := stmt.AllSwitchCaseBlock()
 	ir.BuildCondition(func() ssa.Value {
 		value := y.VisitParentheses(stmt.Parentheses())
-		if constant, ok := ssa.ReachingConstant(value); ok && constant.IsNumber() && value.GetFunc() == y.Function {
-			// Only fold integral labels. Other PHP case expressions can have
-			// side effects or require PHP's loose cross-type comparison.
-			selected := len(cases)
-			for idx, arm := range cases {
-				if def := stmt.SwitchDefaultBlock(0); def != nil && def.GetStart().GetTokenIndex() < arm.GetStart().GetTokenIndex() {
-					return value
+		if constant, ok := ssa.ReachingConstant(value); ok && value.GetFunc() == y.Function {
+			if target, ok := constant.Int64(); ok {
+				// Only fold integral labels. Other PHP case expressions can have
+				// side effects or require PHP's loose cross-type comparison.
+				selected := len(cases)
+				for idx, arm := range cases {
+					if def := stmt.SwitchDefaultBlock(0); def != nil && def.GetStart().GetTokenIndex() < arm.GetStart().GetTokenIndex() {
+						return value
+					}
+					expr := arm.(*phpparser.SwitchCaseBlockContext).Expression()
+					if expr == nil || expr.GetStart() != expr.GetStop() {
+						return value
+					}
+					num, err := strconv.ParseInt(expr.GetText(), 0, 64)
+					if err != nil {
+						return value
+					}
+					if selected == len(cases) && num == target {
+						selected = idx
+					}
 				}
-				expr := arm.(*phpparser.SwitchCaseBlockContext).Expression()
-				if expr == nil || expr.GetStart() != expr.GetStop() {
-					return value
-				}
-				num, err := strconv.ParseInt(expr.GetText(), 0, 64)
-				if err != nil {
-					return value
-				}
-				if selected == len(cases) && num == constant.Number() {
-					selected = idx
-				}
+				ir.SetKnownCase(selected)
 			}
-			ir.SetKnownCase(selected)
 		}
 		return value
 	})

@@ -177,12 +177,12 @@ func (b *singleFileBuilder) extractStaticSequenceValues(value ssa.Value) ([]ssa.
 		lenValue = size
 	}
 	lengthConst, ok := lenValue.(*ssa.ConstInst)
-	if !ok || !lengthConst.IsNumber() {
+	if !ok {
 		return nil, false
 	}
 
-	length := int(lengthConst.Number())
-	if length < 0 || length > 256 {
+	length, ok := lengthConst.IntInRange(0, 256)
+	if !ok {
 		return nil, false
 	}
 
@@ -202,11 +202,15 @@ func staticValueSortKey(value ssa.Value) string {
 		return ""
 	}
 	if constant, ok := value.(*ssa.ConstInst); ok {
+		if n, ok := constant.Int64(); ok {
+			return fmt.Sprintf("n:%020d", n)
+		}
+		if n, ok := constant.Uint64(); ok {
+			return fmt.Sprintf("n:%020d", n)
+		}
 		switch {
 		case constant.IsString():
 			return "s:" + constant.VarString()
-		case constant.IsNumber():
-			return fmt.Sprintf("n:%020d", constant.Number())
 		case constant.IsBoolean():
 			if constant.Boolean() {
 				return "b:1"
@@ -455,7 +459,7 @@ func (b *singleFileBuilder) VisitWhileStmt(raw *pythonparser.While_stmtContext) 
 			if startVal, okStart := func() (int64, bool) {
 				if val := b.ReadValue(name); val != nil {
 					if c, ok := val.(*ssa.ConstInst); ok && c.IsNormalConst() {
-						return c.Number(), true
+						return c.Int64()
 					}
 				}
 				return 0, false
@@ -957,13 +961,8 @@ func evaluateStaticMatchGuard(guard *pythonparser.TestContext, captures map[stri
 	if captured, ok := captures[text]; ok {
 		if inst, ok := captured.(ssa.Instruction); ok {
 			if constInst, ok := inst.(*ssa.ConstInst); ok {
-				switch {
-				case constInst.IsBoolean():
-					return constInst.Boolean(), true
-				case constInst.IsNumber():
-					return constInst.Number() != 0, true
-				case constInst.IsString():
-					return constInst.VarString() != "", true
+				if truthy, ok := staticConstTruthiness(constInst); ok {
+					return truthy, true
 				}
 			}
 		}

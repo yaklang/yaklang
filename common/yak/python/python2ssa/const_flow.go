@@ -9,6 +9,25 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func staticConstTruthiness(constant *ssa.ConstInst) (bool, bool) {
+	if constant == nil {
+		return false, false
+	}
+	if constant.IsBoolean() {
+		return constant.Boolean(), true
+	}
+	if value, ok := constant.Int64(); ok {
+		return value != 0, true
+	}
+	if value, ok := constant.Uint64(); ok {
+		return value != 0, true
+	}
+	if constant.IsString() {
+		return constant.VarString() != "", true
+	}
+	return false, false
+}
+
 func (b *singleFileBuilder) pythonCondition(value ssa.Value) ssa.Value {
 	constant, known := ssa.ReachingConstant(value)
 	if !known {
@@ -23,12 +42,16 @@ func (b *singleFileBuilder) pythonCondition(value ssa.Value) ssa.Value {
 	case string:
 		return b.EmitConstInst(literal != "")
 	case float32, float64:
-		return b.EmitConstInst(constant.Float() != 0)
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return b.EmitConstInst(constant.Number() != 0)
-	default:
-		return value
+		f, _ := constant.Float64()
+		return b.EmitConstInst(f != 0)
 	}
+	if v, ok := constant.Int64(); ok {
+		return b.EmitConstInst(v != 0)
+	}
+	if v, ok := constant.Uint64(); ok {
+		return b.EmitConstInst(v != 0)
+	}
+	return value
 }
 
 func (b *singleFileBuilder) conditionalValue(condition ssa.Value, whenTrue, whenFalse func() ssa.Value) ssa.Value {
@@ -57,8 +80,8 @@ func (b *singleFileBuilder) EmitBinOp(op ssa.BinaryOpcode, left, right ssa.Value
 }
 
 func pythonInteger(c *ssa.ConstInst) (int64, bool) {
-	if c.IsNumber() {
-		return c.Number(), true
+	if value, ok := c.Int64(); ok {
+		return value, true
 	}
 	if value, ok := c.GetRawValue().(bool); ok {
 		if value {
