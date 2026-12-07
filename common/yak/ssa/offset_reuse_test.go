@@ -40,3 +40,32 @@ func TestOffsetDedupPreservesVariableAliases(t *testing.T) {
 	require.NoError(t, ssadb.GetDB().Where("program_name = ? AND value_id = ?", p.Name, 10).Find(&rows).Error)
 	require.Equal(t, 2, len(rows), "the same value and position may be referenced by different variable names")
 }
+
+// The offset dedup set is cleared at every compile-batch barrier so it cannot
+// grow with the program. That lets a cross-batch repeat reach the UNIQUE index,
+// and the SQLite insert path must skip it instead of failing the batch or
+// writing a second row.
+func TestOffsetDedupResetKeepsRowsUnique(t *testing.T) {
+	p := newResidentDeltaProgram(t)
+	defer closeUnsavedFlushFixture(t, p)()
+	r := memedit.NewRangeFromOffsets(memedit.NewMemEditor("reset"), 0, 5)
+
+	row := ssadb.CreateOffset(r, p.Name)
+	row.ValueID, row.VariableName = 4242, "target"
+	p.Cache.indexes.saveOffsetDedup(row)
+
+	before := p.Cache.indexes.offsetSaved.Count()
+	p.ResetOffsetDedupSet()
+	after := p.Cache.indexes.offsetSaved.Count()
+	require.Greater(t, before, 0, "the first save must populate the dedup set")
+	require.Zero(t, after, "the barrier must drop the batch's dedup entries")
+
+	repeat := ssadb.CreateOffset(r, p.Name)
+	repeat.ValueID, repeat.VariableName = row.ValueID, row.VariableName
+	p.Cache.indexes.saveOffsetDedup(repeat)
+	require.NoError(t, p.Cache.indexes.Flush())
+
+	var rows []ssadb.IrOffset
+	require.NoError(t, ssadb.GetDB().Where("program_name = ? AND value_id = ?", p.Name, row.ValueID).Find(&rows).Error)
+	require.Equal(t, 1, len(rows), "a repeat after the reset must be skipped by the UNIQUE index, not stored twice")
+}

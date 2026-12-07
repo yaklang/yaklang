@@ -116,6 +116,10 @@ func (task compileBatchCleanup) run() error {
 		task.program.ReleasePersistedOrdinaryValues()
 		releaseOrdinary := step()
 		task.program.ReleaseSettledIndexes()
+		// The offset dedup set only has to catch repeats inside one batch. Its
+		// entries are the single largest aux structure left after the flush
+		// (465 MB at 3.8M offsets on a yaklang scan), so drop them here.
+		task.program.ResetOffsetDedupSet()
 		releaseIndex := step()
 		if task.program.Cache.UsesResidentCache() {
 			// The next batch and SQLite's final index builds allocate against

@@ -311,10 +311,16 @@ func appendModelTimes(args []any, model *Model, now time.Time, sqlite, update bo
 // insertSQLiteAuxRows shares the binding layout of the instruction writer.
 // GORM handles explicit primary keys and other dialects. Plain SQLite inserts
 // publish generated IDs just as CreateInBatches does.
-func insertSQLiteAuxRows[T any](db *gorm.DB, items []*T, chunkSize int, prefix string, width int, model func(*T) *Model, appendFields func([]any, *T) []any) error {
+func insertSQLiteAuxRows[T any](db *gorm.DB, items []*T, chunkSize int, prefix string, width int, model func(*T) *Model, appendFields func([]any, *T) []any, orIgnore ...bool) error {
 	if db.Error != nil {
 		return db.Error
 	}
+	// Duplicate-tolerant inserts exist for the SQLite IR path only: the caller
+	// clears its dedup set per compile batch, so a duplicate can still reach the
+	// UNIQUE index and must be skipped instead of failing the batch. Other
+	// dialects keep their dedup set for the whole program and never take this
+	// branch.
+	ignoreDuplicates := len(orIgnore) > 0 && orIgnore[0]
 	_, hasModifier := db.Get("gorm:insert_modifier")
 	_, hasOption := db.Get("gorm:insert_option")
 	if !isSQLiteDB(db) || hasModifier || hasOption {
@@ -355,7 +361,11 @@ func insertSQLiteAuxRows[T any](db *gorm.DB, items []*T, chunkSize int, prefix s
 			}
 			var common uint64
 			args, common = compactSQLiteIrCodeBindings(args, width)
-			result, err := tx.CommonDB().Exec(irCodeInsertQuery(prefix, width, count, common), args...)
+			query := irCodeInsertQuery(prefix, width, count, common)
+			if ignoreDuplicates {
+				query = strings.Replace(query, "INSERT INTO", "INSERT OR IGNORE INTO", 1)
+			}
+			result, err := tx.CommonDB().Exec(query, args...)
 			if err != nil {
 				return err
 			}
