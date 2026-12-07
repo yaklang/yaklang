@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"fmt"
+	"math"
 	"sync"
 )
 
@@ -130,8 +131,13 @@ func (c *Const) Boolean() bool {
 }
 
 func (c *Const) IsNumber() bool {
-	switch c.value.(type) {
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+	// Number exposes a signed value, so larger unsigned values must remain symbolic.
+	switch value := c.value.(type) {
+	case uint:
+		return uint64(value) <= math.MaxInt64
+	case uint64:
+		return value <= math.MaxInt64
+	case int, int8, int16, int32, int64, uint8, uint16, uint32:
 		return true
 	default:
 		return false

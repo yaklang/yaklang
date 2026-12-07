@@ -117,6 +117,36 @@ sink(* #{until: "* & $source"}-> as $origin)
 	}
 }
 
+func TestPythonLocalHelperMutationInvalidatesListFacts(t *testing.T) {
+	program, err := ssaapi.Parse(`def mutate(values):
+	values.pop(0)
+
+values = ["removed", "kept"]
+mutate(values)
+length(len(values))
+item(values[0])
+`, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+	require.NoError(t, err)
+	result, err := program.SyntaxFlowWithError(`
+length(* as $length)
+item(* as $item)
+`)
+	require.NoError(t, err)
+	for _, check := range []struct {
+		name string
+		want string
+	}{
+		{name: "item", want: `"kept"`},
+		{name: "length", want: "1"},
+	} {
+		values := result.GetValues(check.name)
+		require.Len(t, values, 1, check.name)
+		if values[0].IsConstInst() {
+			require.Equal(t, check.want, values[0].String(), "%s resolved to a stale value", check.name)
+		}
+	}
+}
+
 func TestPythonListPopShiftBudget(t *testing.T) {
 	for _, size := range []int{256, 257} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {

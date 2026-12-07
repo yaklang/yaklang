@@ -7664,7 +7664,7 @@
   {
     "rule_id": "source-python-flask-request-fstring-response",
     "rule_name": "Flask 响应插入未转义的请求数据",
-    "hash": "5d18816618b18d58f1519364dc5b0369fa61441bfcb342bbe2bb86a2a0f0240d",
-    "version": "20261206.0001"
+    "hash": "6e347e936f19a27fb18db844d55fca429ec790c17cc582a414d52f1a7c16c0e3",
+    "version": "20261207.0001"
   }
 ]

@@ -73,7 +73,7 @@ ${*.py}.pattern_regex(<<<EXPRESSION
 \k<indent>\K
 (?:return[ \t]+(?:flask\.)?(?:make_response|Response|render_template_string)\([ \t]*|return[ \t]+|(?<response>[A-Za-z_]\w*)[ \t]*\+=[ \t]*\([ \t]*\r?\n\k<indent>[ \t]+)
 (?:
-    f["'][^\r\n]*?\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
+    f["'][^\r\n]*?(?<!\{)(?:\{\{)*\{[ \t]*(?(alias)\k<alias>|\k<raw>)[ \t]*(?:![sra])?(?::[^{}\r\n]+)?\}
   | ["'][^\r\n]*?(?<!\{)\{(?:0)?(?:![sra])?(?::[^{}\r\n]+)?\}[^\r\n]*?["']\.format\([ \t]*
     (?(alias)\k<alias>|\k<raw>)(?:[ \t]*,[^\r\n)]*)?[ \t]*\)
 )
@@ -108,4 +108,12 @@ def greet():
     name = request.form.get("name")
     return f"Hello {escape(name)}"
 NEG
+	"safefile://LiteralBraces.py": <<<LITERAL
+from flask import Flask, request
+app = Flask(__name__)
+@app.route("/literal")
+def literal():
+    name = request.form.get("name")
+    return f"Hello {{name}}"
+LITERAL
 )

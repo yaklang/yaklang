@@ -1080,8 +1080,11 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	call := b.boundCall(obj, actual, nil)
 	b.bindConfigParserOption(obj, actual, call)
 	result := b.ensureDynamicValueType(b.EmitCall(call))
-	if !isKnownPythonFunction(obj) && !isReadOnlyExtern(obj) {
+	if !isReadOnlyExtern(obj) {
 		for _, arg := range args {
+			// A local Python helper may mutate a list through a parameter method.
+			// Those calls do not update the caller's synthetic length or index
+			// facts, so known functions need the same invalidation as opaque calls.
 			// A temporary list literal has no alias to invalidate after the call.
 			// Rewriting its members would make the call appear to receive its own effects.
 			if arg.GetLastVariable() != nil {
@@ -1098,20 +1101,6 @@ func isReadOnlyExtern(value ssa.Value) bool {
 	}
 	_, readOnly := value.GetProgram().ExternInstance[value.GetName()].(ssa.ExternWithReadOnlyArguments)
 	return readOnly
-}
-
-func isKnownPythonFunction(value ssa.Value) bool {
-	if fn, ok := ssa.ToFunction(value); ok {
-		return !fn.IsExtern()
-	}
-	if fn, ok := ssa.ToFunction(value.GetReference()); ok {
-		return !fn.IsExtern()
-	}
-	if captured, ok := ssa.ToFreeValue(value); ok && captured.IsFreeValue {
-		fn, known := ssa.ToFunction(captured.GetDefault())
-		return known && !fn.IsExtern()
-	}
-	return false
 }
 
 // VisitArglist visits an arglist node.
