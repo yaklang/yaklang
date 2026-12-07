@@ -109,6 +109,7 @@ func SetObjectKeyPairs(member Value, pairs []ObjectKeyPair) {
 	value := member.getAnValue()
 	value.relationsMu.Lock()
 	value.ownerPairs = replacement.ownerPairs
+	value.ownerPairSet = replacement.ownerPairSet
 	value.relationsMu.Unlock()
 }
 
