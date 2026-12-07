@@ -540,6 +540,126 @@ func TestWebFuzzerGroupColorOverviewUsesUnusedThenLeastUsedColor(t *testing.T) {
 	require.Equal(t, "blue", overview["recommendedGroupColor"])
 }
 
+func TestCreateWebFuzzerTabsReusesExistingGroup(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+
+	ctx := context.Background()
+	originalLiveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]"})
+	require.NoError(t, err)
+
+	groupID := uuid.NewString() + "-group"
+	firstTabID := uuid.NewString()
+	secondTabID := uuid.NewString()
+	allIDs := []string{groupID, firstTabID, secondTabID}
+	defer func() {
+		_, _ = srv.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: allIDs})
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
+			Key:   yakit.WebFuzzerCacheProjectKey,
+			Value: originalLiveCache.GetValue(),
+		})
+	}()
+
+	created := invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tabs", map[string]any{
+		"groupName": "漏洞328复测",
+		"groupId":   groupID,
+		"openFlag":  false,
+		"tabs": []any{
+			map[string]any{
+				"pageId":  firstTabID,
+				"tabName": "328-对照",
+				"request": "GET /first HTTP/1.1\r\nHost: example.com\r\n\r\n",
+				"isHttps": false,
+			},
+		},
+	})
+	require.Equal(t, "created", created["operation"])
+	require.Equal(t, groupID, created["groupId"])
+	require.Equal(t, "漏洞328复测", created["groupName"])
+
+	// 第二次调用：groupId 已存在，应复用该分组而不是再建一个同 id 分组
+	reused := invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tabs", map[string]any{
+		"groupName": "不应覆盖的名字",
+		"groupId":   groupID,
+		"openFlag":  false,
+		"tabs": []any{
+			map[string]any{
+				"pageId":  secondTabID,
+				"tabName": "328-回读",
+				"request": "GET /second HTTP/1.1\r\nHost: example.com\r\n\r\n",
+				"isHttps": false,
+			},
+		},
+	})
+	require.Equal(t, "created", reused["operation"])
+	require.Equal(t, groupID, reused["groupId"])
+	// 复用时不覆盖已有分组名
+	require.Equal(t, "漏洞328复测", reused["groupName"])
+
+	queried := invokeWebFuzzerTool(t, ctx, srv, "query_web_fuzzer_tabs", map[string]any{})
+	require.EqualValues(t, 1, queried["totalGroups"])
+	require.EqualValues(t, 2, queried["totalTabs"])
+	require.Equal(t, map[string]string{firstTabID: groupID, secondTabID: groupID}, webFuzzerTabMemberships(t, queried))
+
+	// live-cache 里只能有一个该 id 的分组
+	liveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(liveCache.GetValue()), &items))
+	groupCount := 0
+	maxChildSort := int64(0)
+	for _, item := range items {
+		if id, _ := item["id"].(string); id == groupID {
+			groupCount++
+		}
+		if groupIDValue, _ := item["groupId"].(string); groupIDValue == groupID {
+			if sortField, ok := item["sortFieId"].(float64); ok && int64(sortField) > maxChildSort {
+				maxChildSort = int64(sortField)
+			}
+		}
+	}
+	require.Equal(t, 1, groupCount)
+	// 第二个页签排序应接在旧页签(1)之后，而不是与旧页签冲突
+	require.Greater(t, maxChildSort, int64(1))
+}
+
+func TestLoadWebFuzzerStateDedupesDuplicatePageIDs(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+
+	ctx := context.Background()
+	originalLiveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
+			Key:   yakit.WebFuzzerCacheProjectKey,
+			Value: originalLiveCache.GetValue(),
+		})
+	}()
+
+	groupID := uuid.NewString() + "-group"
+	groupConfig, err := yakit.BuildWebFuzzerGroupConfig("漏洞328复测", func(options *yakit.WebFuzzerGroupBuildOptions) {
+		options.GroupID = groupID
+		options.SortField = 1
+	})
+	require.NoError(t, err)
+	// 模拟历史遗留的重复分组：同一个 id 出现两次
+	duplicated := "[" + groupConfig.GetConfig() + "," + groupConfig.GetConfig() + "]"
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: duplicated})
+	require.NoError(t, err)
+
+	queried := invokeWebFuzzerTool(t, ctx, srv, "query_web_fuzzer_tabs", map[string]any{})
+	require.EqualValues(t, 1, queried["totalGroups"])
+}
+
 func invokeWebFuzzerTool(t *testing.T, ctx context.Context, srv *MCPServer, name string, args map[string]any) map[string]any {
 	t.Helper()
 	result, err := InvokeBuiltinTool(ctx, srv, name, args)
