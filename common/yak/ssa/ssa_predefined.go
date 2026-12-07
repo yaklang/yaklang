@@ -406,10 +406,17 @@ type anValue struct {
 	typId       int64
 	relationsMu sync.Mutex
 	userList    []int64
+	// userSet mirrors userList once it grows past relationIndexBuildThreshold.
+	// Shared member symbols accumulate one user per call site, so the linear
+	// duplicate check in AddUser degenerates to O(n^2) on project-sized inputs.
+	userSet map[int64]struct{}
 
 	memberPairs []memberPairRecord
 	ownerPairs  []ownerPairRecord
-	readMembers *resolvedMemberPairs
+	// ownerPairSet mirrors ownerPairs for the same reason: every member access
+	// appends one owner pair and the duplicate scan used to be linear.
+	ownerPairSet map[ownerPairRecord]struct{}
+	readMembers  *resolvedMemberPairs
 
 	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
 	variablesOnce sync.Once

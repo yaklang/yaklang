@@ -53,6 +53,15 @@ func (n *anValue) appendOwnerPairIDs(objectID, keyID int64) {
 	if len(n.ownerPairs) > 0 && n.ownerPairs[len(n.ownerPairs)-1] == pair {
 		return
 	}
+	if n.ownerPairSet != nil {
+		if _, ok := n.ownerPairSet[pair]; ok {
+			return
+		}
+		n.ownerPairSet[pair] = struct{}{}
+		n.ownerPairs = append(n.ownerPairs, pair)
+		n.markPersistenceDirty()
+		return
+	}
 	for _, existed := range n.ownerPairs {
 		if existed == pair {
 			return
@@ -60,6 +69,17 @@ func (n *anValue) appendOwnerPairIDs(objectID, keyID int64) {
 	}
 	n.ownerPairs = append(n.ownerPairs, pair)
 	n.markPersistenceDirty()
+	if len(n.ownerPairs) >= relationIndexBuildThreshold {
+		n.rebuildOwnerPairSetLocked()
+	}
+}
+
+// rebuildOwnerPairSetLocked indexes the current owner pairs. Caller holds relationsMu.
+func (n *anValue) rebuildOwnerPairSetLocked() {
+	n.ownerPairSet = make(map[ownerPairRecord]struct{}, len(n.ownerPairs))
+	for _, pair := range n.ownerPairs {
+		n.ownerPairSet[pair] = struct{}{}
+	}
 }
 
 func (n *anValue) memberPairMatchesKey(pair memberPairRecord, key Value) bool {
