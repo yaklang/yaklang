@@ -536,7 +536,7 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		return core.Region{}, fmt.Errorf("lift: artifact has no symbols")
 	}
 	for _, symbol := range artifact.Image.Symbols {
-		if symbol.Name != name && symbol.Mangled != name {
+		if !sym.MatchesName(symbol, name) {
 			continue
 		}
 		if symbol.Imported {

@@ -28,3 +28,36 @@ func TestLookupReturnsBuiltinSignature(t *testing.T) {
 		t.Fatal("unknown signature matched")
 	}
 }
+
+func TestMatchesNameAcceptsLanguageSignatures(t *testing.T) {
+	entry := Symbol{Name: "_ZNK4Pair3sumEv", Kind: SymbolFunction}
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"_ZNK4Pair3sumEv", true},
+		{"Pair::sum() const", true},
+		{"Pair::sum( )const", true},
+		{"Pair::sum()", false},
+		{"Pair::sum(int) const", false},
+		{"sum", false},
+	}
+	for _, testCase := range cases {
+		if got := MatchesName(entry, testCase.name); got != testCase.want {
+			t.Errorf("MatchesName(%q) = %v, want %v", testCase.name, got, testCase.want)
+		}
+	}
+}
+
+func TestMatchesNameKeepsDisplayAndMangled(t *testing.T) {
+	entry := Symbol{Name: "rust_hello::add", Mangled: "_RNvCs123_4test3add"}
+	if !MatchesName(entry, "rust_hello::add") {
+		t.Fatal("display name did not match")
+	}
+	if !MatchesName(entry, "_RNvCs123_4test3add") {
+		t.Fatal("mangled name did not match")
+	}
+	if MatchesName(entry, "rust_hello::sub") {
+		t.Fatal("unrelated name matched")
+	}
+}
