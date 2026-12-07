@@ -27,3 +27,16 @@ func TestFilterInteriorOnlyKeepsStackView(t *testing.T) {
 		t.Fatalf("stack view was dropped")
 	}
 }
+
+func TestFilterInteriorOnlyKeepsParameterView(t *testing.T) {
+	// A pointer parameter can be observed only through fields at 200 and 1552
+	// (node::Environment::GetNow). It must stay a real object view even though
+	// offset zero was not accessed.
+	interior := &Struct{Interior: true, Size: 1560, Fields: []Field{
+		{Offset: 200, Size: 8},
+		{Offset: 1552, Size: 8},
+	}}
+	if got := filterInteriorOnly([]*Struct{interior}); len(got) != 1 {
+		t.Fatalf("interior parameter view was dropped")
+	}
+}
