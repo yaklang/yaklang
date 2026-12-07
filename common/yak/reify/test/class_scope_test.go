@@ -252,3 +252,37 @@ func TestDerivedClassLayoutFromConstructorCallsWithoutRTTI(t *testing.T) {
 		}
 	}
 }
+
+// TestVirtualBaseLayout compiles a virtual base and checks that the vtable
+// vbase offset places the base subobject: VDerived has its own pointer and d,
+// then the shared VBase subobject at 16.
+func TestVirtualBaseLayout(t *testing.T) {
+	gxx, err := exec.LookPath("g++")
+	if err != nil {
+		t.Skip("g++ is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "virtual.cpp")
+	code := "#include <cstdint>\n" +
+		"struct VBase { uint64_t pad; uint64_t v; virtual ~VBase() {} void setv(uint64_t x){v=x;} };\n" +
+		"struct VDerived : virtual VBase { uint64_t d; void setd(uint64_t x){d=x;} };\n" +
+		"int main(){ VDerived o; o.setv(1); o.setd(2); return int(o.pad + o.v + o.d); }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "virtual")
+	build := exec.Command(gxx, "-O0", "-g", "-fno-pie", "-no-pie", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("g++: %v\n%s", err, output)
+	}
+	layouts := liftClassLayouts(t, binary, "_ZN8VDerived4setdEm")
+	derived := layoutOfSize(layouts, 40)
+	if derived == nil {
+		t.Fatalf("no 40-byte VDerived layout: %s", describeLayouts(layouts))
+	}
+	for _, offset := range []int64{0, 8, 16, 32} {
+		if size := fieldSize(derived, offset); size != 8 {
+			t.Fatalf("VDerived offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
+		}
+	}
+}

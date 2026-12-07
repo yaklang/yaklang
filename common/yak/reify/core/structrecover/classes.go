@@ -48,7 +48,7 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	}
 	switch {
 	case strings.Contains(kindName, "__vmi_class_type_info"):
-		return classBasesMultiple(artifact, info.Address)
+		return classBasesMultiple(artifact, info.Address, class)
 	case strings.Contains(kindName, "__si_class_type_info"):
 		base, ok := readPointer(artifact, info.Address+16)
 		if !ok {
@@ -62,8 +62,10 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	return nil
 }
 
-// classBasesMultiple decodes the base array of a __vmi_class_type_info.
-func classBasesMultiple(artifact *core.Artifact, info uint64) []ClassBase {
+// classBasesMultiple decodes the base array of a __vmi_class_type_info. A
+// virtual base stores its vtable offset, not its object offset; the vtable
+// entry named by that offset holds the byte offset from the complete object.
+func classBasesMultiple(artifact *core.Artifact, info uint64, class string) []ClassBase {
 	count, ok := readUint32(artifact, info+20)
 	if !ok {
 		return nil
@@ -79,13 +81,69 @@ func classBasesMultiple(artifact *core.Artifact, info uint64) []ClassBase {
 		if !ok {
 			continue
 		}
-		class, ok := classFromTypeInfo(artifact.Image, base)
+		baseClass, ok := classFromTypeInfo(artifact.Image, base)
 		if !ok {
 			continue
 		}
-		bases = append(bases, ClassBase{Class: class, Offset: int64(offsetFlags) >> 8})
+		offset := int64(offsetFlags) >> 8
+		if offsetFlags&1 != 0 {
+			// __virtual_mask: offset is an index into the vtable. The vbase
+			// offset lives in the vtable header, before the address point.
+			if virtual, ok := virtualBaseOffset(artifact, info, class, offset); ok {
+				offset = virtual
+			} else {
+				// No vtable entry: the offset stays a vtable index and cannot
+				// place the subobject.
+				continue
+			}
+		}
+		bases = append(bases, ClassBase{Class: baseClass, Offset: offset})
 	}
 	return bases
+}
+
+// virtualBaseOffset reads the virtual base offset a vtable header names. The
+// address point is two words into _ZTV; the entry is at a negative index.
+func virtualBaseOffset(artifact *core.Artifact, info uint64, derived string, vtableOffset int64) (int64, bool) {
+	suffix, ok := classMangledSuffix(derived)
+	if !ok {
+		return 0, false
+	}
+	entry, ok := artifact.Image.SymbolByName("_ZTV" + suffix)
+	if !ok || entry.Address == 0 {
+		return 0, false
+	}
+	// The vtable header starts with the virtual-base offsets, followed by the
+	// offset-to-top and the typeinfo pointer. The address point follows the
+	// typeinfo word; find it by the typeinfo pointer instead of assuming a
+	// header length, which depends on the number of virtual bases.
+	addressPoint := int64(0)
+	for index := int64(0); index < 64; index++ {
+		word, ok := readPointer(artifact, entry.Address+uint64(index*8))
+		if !ok {
+			break
+		}
+		if word == info {
+			addressPoint = int64(entry.Address) + (index+1)*8
+			break
+		}
+	}
+	if addressPoint == 0 {
+		return 0, false
+	}
+	address := addressPoint + vtableOffset
+	if address <= 0 {
+		return 0, false
+	}
+	value, ok := readPointer(artifact, uint64(address))
+	if !ok {
+		return 0, false
+	}
+	offset := int64(value)
+	if offset < 0 || offset >= 1<<20 {
+		return 0, false
+	}
+	return offset, true
 }
 
 // classFromTypeInfo names the class a base-class pointer refers to.
