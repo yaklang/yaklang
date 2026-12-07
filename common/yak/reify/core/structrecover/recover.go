@@ -2545,6 +2545,14 @@ func (r *recovery) build() []*Struct {
 			if (existing.class != "") != (candidate.class != "") {
 				continue
 			}
+			// A partial view that adds no byte range is a duplicate: every one
+			// of its fields already exists in the other layout. Folding it
+			// keeps all observed offsets and removes a second type.
+			if candidate.Fragment && fieldsCoveredBy(candidate, existing) {
+				mergeEvidence(existing, candidate)
+				placed = true
+				break
+			}
 			// A view whose base merges different values is not any one of them;
 			// joining it by shape would attribute another object's offsets.
 			if existing.Fragment || candidate.Fragment {
@@ -2922,6 +2930,25 @@ func (r *recovery) originOf(id int64) int64 {
 		return id
 	}
 	return 0
+}
+
+// fieldsCoveredBy reports whether every field of small has the same offset and
+// size in large. Such a view adds no byte range: folding it keeps all evidence.
+func fieldsCoveredBy(small, large *Struct) bool {
+	if small == nil || large == nil || len(small.Fields) == 0 {
+		return false
+	}
+	byOffset := make(map[int64]Field, len(large.Fields))
+	for _, field := range large.Fields {
+		byOffset[field.Offset] = field
+	}
+	for _, field := range small.Fields {
+		other, ok := byOffset[field.Offset]
+		if !ok || other.Size != field.Size {
+			return false
+		}
+	}
+	return true
 }
 
 // compatibleLayouts reports whether two layouts can describe the same object.
