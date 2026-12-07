@@ -164,7 +164,7 @@ func init() {
 				mcp.Description("Short purpose-oriented group label when grouping this batch; prefer 2-12 characters and never use a sentence"),
 				mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength),
 			),
-			mcp.WithString("groupId", mcp.Description("Optional id for the new group; normally omit and let the backend generate it")),
+			mcp.WithString("groupId", mcp.Description("Optional group id. When it already exists as a group, the new tabs are added to that group instead of creating a duplicate; normally omit and let the backend generate a new id")),
 			mcp.WithString("groupColor",
 				mcp.Description("Strongly recommended when groupName is set. Choose the color yourself from the supported preset names or any custom #RRGGBB value; inspect query_web_fuzzer_tabs first and avoid reusing another group's exact color"),
 				mcp.Pattern(yakit.WebFuzzerGroupColorPattern()),

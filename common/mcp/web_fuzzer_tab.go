@@ -282,23 +282,48 @@ func handleCreateWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 			return nil, err
 		}
 		groupID := "0"
+		groupName := strings.TrimSpace(args.GroupName)
+		reusedGroupName := ""
 		configs := make([]*ypb.FuzzerConfig, 0, len(args.Tabs)+1)
-		if strings.TrimSpace(args.GroupName) != "" {
-			groupConfig, buildErr := yakit.BuildWebFuzzerGroupConfig(args.GroupName, func(opts *yakit.WebFuzzerGroupBuildOptions) {
-				opts.GroupID = strings.TrimSpace(args.GroupID)
-				opts.Color = args.GroupColor
-				opts.SortField = state.nextTopLevelSort()
-			})
-			if buildErr != nil {
-				return nil, buildErr
+		if groupName != "" {
+			requestedGroupID := strings.TrimSpace(args.GroupID)
+			if requestedGroupID != "" {
+				if _, exists := state.ByID[requestedGroupID]; exists {
+					// 复用已有分组：不再新建同 id 分组。
+					// 否则 live-cache 会写入两个相同 id 的分组，前端按 id 挂子标签时会把同一批子标签挂多份，
+					// 并随每次加载成倍放大。
+					existing, requireErr := state.requireGroup(requestedGroupID)
+					if requireErr != nil {
+						return nil, requireErr
+					}
+					groupID = requestedGroupID
+					if existing.Item != nil {
+						reusedGroupName = existing.Item.Verbose
+					}
+				}
 			}
-			groupID = groupConfig.GetPageId()
-			configs = append(configs, groupConfig)
+			if groupID == "0" {
+				groupConfig, buildErr := yakit.BuildWebFuzzerGroupConfig(groupName, func(opts *yakit.WebFuzzerGroupBuildOptions) {
+					opts.GroupID = requestedGroupID
+					opts.Color = args.GroupColor
+					opts.SortField = state.nextTopLevelSort()
+				})
+				if buildErr != nil {
+					return nil, buildErr
+				}
+				groupID = groupConfig.GetPageId()
+				configs = append(configs, groupConfig)
+			}
 		} else if strings.TrimSpace(args.GroupID) != "" {
 			return nil, utils.Error("groupId is only valid when groupName creates a new group")
 		}
 
 		nextTopSort := state.nextTopLevelSort()
+		childSortBase := int64(1)
+		if groupID != "0" {
+			// 复用已有分组时从组内现有最大 sort 之后继续，避免新页签排序与旧页签冲突
+			childSortBase = state.nextGroupSort(groupID)
+		}
 		seen := make(map[string]struct{}, len(configs)+len(args.Tabs))
 		if groupID != "0" {
 			seen[groupID] = struct{}{}
@@ -306,7 +331,7 @@ func handleCreateWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		for index, input := range args.Tabs {
 			sortField := nextTopSort + int64(index)
 			if groupID != "0" {
-				sortField = int64(index + 1)
+				sortField = childSortBase + int64(index)
 			}
 			config, buildErr := input.build(groupID, sortField, "MCP Web Fuzzer "+utils.InterfaceToString(index+1))
 			if buildErr != nil {
@@ -334,7 +359,11 @@ func handleCreateWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		result := webFuzzerMutationResult("created", openFlag, configs, nil)
 		if groupID != "0" {
 			result["groupId"] = groupID
-			result["groupName"] = strings.TrimSpace(args.GroupName)
+			groupNameForResult := groupName
+			if reusedGroupName != "" {
+				groupNameForResult = reusedGroupName
+			}
+			result["groupName"] = groupNameForResult
 		}
 		return NewCommonCallToolResult(result)
 	}
@@ -860,13 +889,21 @@ func loadWebFuzzerState(ctx context.Context, s *MCPServer) (*webFuzzerState, err
 		}
 		configs = response.GetData()
 	}
+	indexByID := make(map[string]int, len(configs))
 	for _, config := range configs {
 		record := &webFuzzerStoredItem{Config: config}
 		item, parseErr := yakit.ParseWebFuzzerConfig(config)
 		record.Item = item
 		record.ParseErr = parseErr
 		record.IsGroup = config.GetType() == yakit.WebFuzzerConfigTypePageGroup || strings.HasSuffix(config.GetPageId(), "group")
-		state.Items = append(state.Items, record)
+		// 同一 pageId 只保留一份（内容取最后一份，与 ByID 的覆盖语义一致）。
+		// 重复节点会让 nextTopLevelSort / emptyGroupsAfter 等基于 Items 的计算失真。
+		if index, exists := indexByID[config.GetPageId()]; exists {
+			state.Items[index] = record
+		} else {
+			indexByID[config.GetPageId()] = len(state.Items)
+			state.Items = append(state.Items, record)
+		}
 		state.ByID[config.GetPageId()] = record
 		if parseErr != nil {
 			state.Errors = append(state.Errors, map[string]any{
