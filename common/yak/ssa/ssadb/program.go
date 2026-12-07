@@ -130,6 +130,11 @@ func MarkProgramMemoryFactsVersion(db *gorm.DB, programName string) error {
 	if db == nil || programName == "" {
 		return nil
 	}
+	if !db.HasTable(&IrProgram{}) {
+		// Program shards contain only IR tables. The catalog row is written
+		// by ProgramShard.Publish from the in-memory IrProgram snapshot.
+		return nil
+	}
 	return db.Model(&IrProgram{}).
 		Where("program_name = ?", programName).
 		Update("mem_facts_version", MemFactsSchemaVersion).Error

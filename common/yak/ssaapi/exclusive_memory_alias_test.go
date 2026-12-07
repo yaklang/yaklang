@@ -86,7 +86,7 @@ func TestMemoryAliasTopDefsFallbackKeepsOperandAndStore(t *testing.T) {
 	cast := b.EmitTypeCast(operand, ssa.NewPointerType())
 	ssa.RecordMemoryRead(cast, address, cast.GetType(), false)
 	p := ssaapi.NewProgram(prog, nil)
-	t.Cleanup(p.Close)
+	t.Cleanup(func() { _ = p.Close() })
 	read, err := p.NewValue(cast)
 	require.NoError(t, err)
 	plain := read.GetTopDefs()

@@ -35,12 +35,16 @@ int main(void) {
 	)
 	require.NoError(t, err)
 	require.NotEmpty(t, compiled, "compile result")
+	// Project compilation uses an isolated SQLite shard when the catalog is
+	// file-backed. Query the program's writer, not the catalog.
+	factDB := compiled[0].Program.Cache.DB()
+	require.NotNil(t, factDB)
 	var objectRows int64
-	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrMemObject{}).
+	require.NoError(t, factDB.Model(&ssadb.IrMemObject{}).
 		Where("program_name = ?", programName).Count(&objectRows).Error)
 	require.Positive(t, objectRows, "memory objects must be stored in ir_mem_objects_v1")
 	var edgeRows int64
-	require.NoError(t, ssadb.GetDB().Model(&ssadb.IrAliasEdge{}).
+	require.NoError(t, factDB.Model(&ssadb.IrAliasEdge{}).
 		Where("program_name = ?", programName).Count(&edgeRows).Error)
 	require.Positive(t, edgeRows, "alias edges must be stored in ir_alias_edges_v1")
 
