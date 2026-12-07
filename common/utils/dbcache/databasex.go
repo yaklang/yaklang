@@ -104,6 +104,7 @@ type Cache[T MemoryItem, D any] struct {
 	// reject keys (rejected keys stay resident unsaved). The saver
 	// goroutine drains in the background and evicts on success.
 	persistLimitBypass atomic.Bool
+	ctx                context.Context
 	cancel             context.CancelFunc
 	wg                 sync.WaitGroup
 
@@ -154,6 +155,7 @@ func NewCache[T MemoryItem, D any](
 	}
 
 	cache := &Cache[T, D]{
+		ctx:              ctx,
 		cancel:           cancel,
 		marshal:          marshal,
 		save:             save,
@@ -172,11 +174,18 @@ func NewCache[T MemoryItem, D any](
 			cache.settle(key, generation, PersistRejected)
 			return false
 		}
-		cache.marshalPipe.Feed(evictionRequest{
+		if !cache.marshalPipe.FeedWithResult(evictionRequest{
 			key:        key,
 			generation: generation,
 			reason:     reason,
-		})
+		}) {
+			outcome := PersistRejected
+			if ctx.Err() != nil {
+				outcome = PersistFailed
+			}
+			cache.settle(key, generation, outcome)
+			return false
+		}
 		return true
 	}
 
@@ -199,7 +208,17 @@ func NewCache[T MemoryItem, D any](
 		if cfg.marshalLimit > 0 && marshal != nil {
 			marshalSlots = make(chan struct{}, cfg.marshalLimit)
 		}
-		cache.marshalPipe = pipeline.NewPipe(ctx, cfg.saveSize, func(request evictionRequest) (*saveTask[D], error) {
+		settleDroppedTask := func(task *saveTask[D]) {
+			if task == nil {
+				return
+			}
+			if marshalSlots != nil {
+				<-marshalSlots
+			}
+			resident.FinishPersist(task.request.key, task.request.generation, false)
+			cache.settle(task.request.key, task.request.generation, PersistFailed)
+		}
+		cache.marshalPipe = pipeline.NewPipeWithOutputDropHandler(ctx, cfg.saveSize, func(request evictionRequest) (*saveTask[D], error) {
 			if marshalSlots != nil {
 				select {
 				case marshalSlots <- struct{}{}:
@@ -242,7 +261,7 @@ func NewCache[T MemoryItem, D any](
 				request: request,
 				data:    data,
 			}, nil
-		})
+		}, settleDroppedTask)
 
 		// Save stores *saveTask[D], so the caller's size function has to
 		// measure task.data. Dropping it here makes the row-count limit the
@@ -280,14 +299,13 @@ func NewCache[T MemoryItem, D any](
 					continue
 				}
 				if cache.saver == nil || cache.saver.failed.Load() {
-					if marshalSlots != nil {
-						<-marshalSlots
-					}
-					resident.FinishPersist(task.request.key, task.request.generation, false)
-					cache.settle(task.request.key, task.request.generation, PersistFailed)
+					settleDroppedTask(task)
 					continue
 				}
-				cache.saver.Save(task)
+				if !cache.saver.SaveWithResult(task) {
+					settleDroppedTask(task)
+					continue
+				}
 			}
 		}()
 	}
@@ -437,19 +455,21 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 		savedBefore = int64(c.saver.Stats().BatchItemsTotal)
 	}
 
-	done := make(chan struct{})
-	go func() {
-		c.resident.Wait()
-		close(done)
-	}()
+	ctxDone := c.ctxDone()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if c.ctxErr() != nil {
+			return
+		}
 		if c.saver != nil {
 			_ = c.saver.Flush()
 		}
-		select {
-		case <-done:
+		if c.resident.PendingCount() == 0 {
+			if c.ctxErr() != nil {
+				return
+			}
+			c.resident.Wait()
 			// Calculate saved delta
 			savedAfter := int64(0)
 			if c.saver != nil {
@@ -478,6 +498,10 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 			c.flushResidentAfter = residentAfter
 			c.flushEnqueueDuration += time.Since(start)
 			c.flushMu.Unlock()
+			return
+		}
+		select {
+		case <-ctxDone:
 			return
 		case <-ticker.C:
 		}
@@ -526,13 +550,12 @@ func (c *Cache[T, D]) closeInternal() error {
 	var closeErr error
 
 	c.closing.Store(true)
-	if c.saver != nil && c.saver.failed.Load() {
-		// A failed saver may leave requests in the marshal pipe with their
-		// resident wait-group entries still pending. Cancel background drain
-		// callbacks before tearing down the pipeline; they must not wait forever
-		// for work that can no longer be persisted.
+	if (c.saver != nil && c.saver.failed.Load()) || c.ctxErr() != nil {
+		// A failed saver or canceled context may leave requests in the marshal
+		// pipe with their resident wait-group entries still pending. Cancel
+		// background drain callbacks before tearing down the pipeline; they must
+		// not wait forever for work that can no longer be persisted.
 		c.stopAsyncDrains(true, false)
-		// Saver has failed — skip drain, just close.
 		// Close marshalPipe first to stop the worker goroutine,
 		// then wait for it to finish (wg.Wait), then close saver.
 		// This prevents send-on-closed-channel race.
@@ -549,7 +572,13 @@ func (c *Cache[T, D]) closeInternal() error {
 			c.resident.CloseWithoutSave()
 		}
 		c.waitAsyncDrains()
-		return c.saver.recordedErr()
+		if c.cancel != nil {
+			c.cancel()
+		}
+		if c.saver != nil && c.saver.recordedErr() != nil {
+			return c.saver.recordedErr()
+		}
+		return c.ctxErr()
 	}
 	// Normal close must let the completion callbacks observe the final
 	// resident state before the cache is closed or cleared.
@@ -570,7 +599,11 @@ func (c *Cache[T, D]) closeInternal() error {
 	}
 	remaining := 0
 	if c.resident != nil {
-		c.resident.Wait()
+		if c.ctxErr() == nil {
+			c.resident.Wait()
+		} else {
+			closeErr = utils.JoinErrors(closeErr, c.ctxErr())
+		}
 		remaining = c.resident.Count()
 		c.resident.CloseWithoutSave()
 	}
@@ -599,6 +632,9 @@ func (c *Cache[T, D]) drainResidentForClose() {
 	}
 	const maxPasses = 8
 	for pass := 0; pass < maxPasses; pass++ {
+		if c.ctxErr() != nil {
+			return
+		}
 		remaining := c.resident.Count()
 		if remaining == 0 {
 			return
@@ -607,6 +643,9 @@ func (c *Cache[T, D]) drainResidentForClose() {
 		c.Flush(utils.EvictionReasonDeleted)
 		after := c.resident.Count()
 		log.Infof("[dbcache-close] pass %d/%d: after flush resident=%d items remaining (evicted=%d)", pass+1, maxPasses, after, remaining-after)
+		if c.ctxErr() != nil {
+			return
+		}
 		if c.marshalPipe != nil && c.marshalPipe.Error() != nil {
 			return
 		}
@@ -666,7 +705,9 @@ func (c *Cache[T, D]) waitPendingBelow(limit int64) {
 		return
 	}
 	for c.resident.PendingCount() > limit {
-		time.Sleep(5 * time.Millisecond)
+		if c.sleepOrCancel(5*time.Millisecond) != nil {
+			return
+		}
 	}
 }
 
@@ -886,7 +927,9 @@ func (c *Cache[T, D]) MarkDirty(keys []int64, reason utils.EvictionReason) {
 	backpressureStart := time.Now()
 	if c.persistLimit > 0 && !c.finalDraining.Load() {
 		for c.resident.PendingCount() > c.persistLimit && !c.closing.Load() {
-			time.Sleep(time.Millisecond)
+			if c.sleepOrCancel(time.Millisecond) != nil {
+				return
+			}
 		}
 	}
 	backpressureDuration := time.Since(backpressureStart)
@@ -970,7 +1013,7 @@ func (c *Cache[T, D]) AsyncDrainAndShrink(onComplete ...func()) {
 	go func() {
 		defer c.asyncDrainWG.Done()
 		// Wait for all pending saves to complete (evict via FinishPersist).
-		if !c.resident.WaitWithCancel(cancel) {
+		if !c.resident.waitWithCancel2(cancel, c.ctxDone()) {
 			return
 		}
 		// Reclaim map memory after bulk eviction.
@@ -999,7 +1042,7 @@ func (c *Cache[T, D]) AsyncDrainKeysAndShrink(keys []int64, onComplete ...func()
 	c.asyncDrainMu.Unlock()
 	go func() {
 		defer c.asyncDrainWG.Done()
-		if !c.resident.WaitForKeysWithCancel(keys, cancel) {
+		if !c.resident.waitForKeysWithCancel2(keys, cancel, c.ctxDone()) {
 			return
 		}
 		c.resident.ShrinkMap()
@@ -1028,9 +1071,47 @@ func (c *Cache[T, D]) MarkDirtyAsync(keys []int64, reason utils.EvictionReason) 
 	c.flushMu.Unlock()
 }
 
+var barrierSlowLogInterval = 30 * time.Second
+
+func (c *Cache[T, D]) ctxDone() <-chan struct{} {
+	if c == nil || c.ctx == nil {
+		return nil
+	}
+	return c.ctx.Done()
+}
+
+func (c *Cache[T, D]) ctxErr() error {
+	if c == nil || c.ctx == nil {
+		return nil
+	}
+	return c.ctx.Err()
+}
+
+func (c *Cache[T, D]) sleepOrCancel(d time.Duration) error {
+	if err := c.ctxErr(); err != nil {
+		return err
+	}
+	timer := time.NewTimer(d)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}()
+	select {
+	case <-c.ctxDone():
+		return c.ctxErr()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // Barrier waits for all pending persistence operations to complete.
 // This is the synchronous wait point used by SaveToDatabase (final barrier)
-// and other close/checkpoint operations. Returns the first write error if any.
+// and other close/checkpoint operations. Returns the first write error if any,
+// or the cache context error if canceled while pending work remains.
 //
 // Barrier does NOT flush resident items — it only waits for items already
 // enqueued via MarkDirty to be persisted. Use Flush for full flush.
@@ -1050,19 +1131,66 @@ func (c *Cache[T, D]) Barrier() error {
 	// wait for every pending request and still return the error to the caller.
 	var firstErr error
 	if c.saver != nil {
-		for c.resident.PendingCount() > 0 {
+		const (
+			initialWait = time.Millisecond
+			maxWait     = 50 * time.Millisecond
+		)
+		wait := initialWait
+		waitStart := time.Now()
+		lastLog := waitStart
+		lastPending := c.resident.PendingCount()
+		for pending := lastPending; pending > 0; pending = c.resident.PendingCount() {
+			if err := c.ctxErr(); err != nil {
+				if firstErr != nil {
+					return firstErr
+				}
+				return err
+			}
 			if err := c.saver.Flush(); err != nil && firstErr == nil {
 				firstErr = err
 			}
-			if c.resident.PendingCount() > 0 {
-				time.Sleep(time.Millisecond)
+			pending = c.resident.PendingCount()
+			if pending == 0 {
+				break
+			}
+			if pending < lastPending {
+				wait = initialWait
+			} else if wait < maxWait {
+				wait = min(wait*2, maxWait)
+			}
+			lastPending = pending
+			if barrierSlowLogInterval > 0 {
+				if now := time.Now(); now.Sub(lastLog) >= barrierSlowLogInterval {
+					lastLog = now
+					log.Warnf("dbcache barrier waiting %s: pending=%d resident=%d saver{%s}",
+						now.Sub(waitStart).Round(time.Second), pending, c.resident.Count(), c.saver.Stats())
+				}
+			}
+			if err := c.sleepOrCancel(wait); err != nil {
+				if firstErr != nil {
+					return firstErr
+				}
+				return err
 			}
 		}
+	}
+
+	if err := c.ctxErr(); err != nil {
+		if firstErr != nil {
+			return firstErr
+		}
+		return err
 	}
 
 	// Preserve the WaitGroup boundary after observing pendingCount == 0. As
 	// with the old Barrier contract, callers must not enqueue new work
 	// concurrently with this final synchronization point.
+	if !c.resident.waitWithCancel2(c.ctxDone(), nil) {
+		if firstErr != nil {
+			return firstErr
+		}
+		return c.ctxErr()
+	}
 	c.resident.Wait()
 	// The persistence barrier also establishes the lifecycle boundary for
 	// post-flush callbacks. SaveToDatabase may close the writer immediately
