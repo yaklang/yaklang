@@ -159,10 +159,15 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
   例外是重复的“2 字节 + 1 字节”三字节步长序列（打包 RGB），会按字节拆开。
 - 指定 `--func` 时加入接收帧地址、返回指针或通过出参写指针的直接被调函数；
   跨过程多层指针仍依赖直接可解析的调用链。
-- 绝对地址视图和全字段位于零偏移之后的视图会被丢弃。256 字节以上且字段
-  不超过 3 个的稀疏视图，只有数组区间覆盖至少四分之一跨度时保留；多个小
-  数组不能用首尾字段掩盖中间空隙。没有符号表时，绝对全局地址仍会拆成多个
-  对象；有符号表时按符号基准折叠。
+- 绝对地址视图和普通对象中全字段位于零偏移之后的视图会被丢弃。调用者传入的
+  指针参数若只访问内部字段，会保留为 `interior` 视图；这类视图的字段相对参数
+  指针，不能当成完整的零偏移对象。256 字节以上且字段不超过 3 个的稀疏视图，
+  只有数组区间覆盖至少四分之一跨度时保留；多个小数组不能用首尾字段掩盖中间
+  空隙。
+- 没有符号表时，绝对全局按 store 地址聚类；8 字节宽的领先 store 与后面
+  8 字节对齐的 4 字节连续 run 会拆成相邻对象，把 pair 的字段偏移保持在
+  pair 内。完全 `strip-all` 后没有函数符号，只能对整程序恢复；此时不能按
+  函数名选择入口，函数边界和调用图不可用。
 
 ## 真实二进制抽样
 
@@ -176,11 +181,11 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 | --- | --- | ---: | ---: | --- |
 | /bin/ls | main | 6 | 2 | `fileinfo` 208 字节未完整恢复 |
 | /bin/ls | gobble_file.constprop.0 | 8 | 4 | 只恢复 `fileinfo` 的子视图 |
-| /bin/ls | print_dir | 7 | 4 | 208 字节视图存在，嵌套 `stat` 仍被展平 |
-| /usr/bin/git | main | 10 | 5 | 小工具结构为主，`commit` 80 字节未恢复 |
+| /bin/ls | print_dir | 9 | 未重新统计 | 208 字节视图的 24:144 是嵌套 `stat`；内层偏移 0/4/16/24/48/56 |
+| /usr/bin/git | main | 10 | 5 | 小工具结构为主，`commit` 80 字节未整体恢复 |
 | /usr/bin/git | lookup_commit | 1 | 1 | 32 字节形状与 `alloc_state` 一致，非语义命中 |
 | /usr/bin/git | cmd_cat_file | 9 | 3 | 多个 100–208 字节视图未匹配 |
-| /usr/bin/node | main | 4 | 2 | 无完整调试信息，仅记录输出 |
+| /usr/bin/node | `GetNow` | 6 | 1 | `Environment` 字段 200/208/1552，见下表 |
 
 “完全一致”只比较字段偏移和宽度，不比较语义名；16 字节 `timespec` 这类常见
 形状会带来巧合命中，因此上表不能当成精确率。抽样前先用 `eu-unstrip` 合并
@@ -193,9 +198,51 @@ reify structs --func lookup_commit --json git-unstripped
 reify structs --func main --json /usr/bin/node
 ```
 
-`/bin/ls`、`git`、`node` 都是 stripped；`node` 的调试文件 2.2 GiB，本次没有
-完整取回，因此 node 只保留恢复输出，没有 DWARF 对照。原始 JSON 和 `pahole`
-输出在 `/mnt/data/scan-outputs/real-sample-20261206/`。
+`/bin/ls`、`git` 和 `/usr/bin/node` 都是 stripped。`/bin/ls` 的 208 字节
+`fileinfo` 布局在 24 偏移处恢复出 144 字节嵌套结构，内层字段仍保持相对
+`stat` 基址的偏移，渲染为匿名嵌套 `struct`；`fileinfo` 的 168/196/200
+字段留在外层。
+
+`node` 的 Arch debuginfo 本次按 buildid 取回：
+
+```sh
+curl -L --retry 3 -o node.debug \
+  https://debuginfod.archlinux.org/buildid/d5c6c1c89a0642c04a7c7381b85e3ad41ce71241/debuginfo
+eu-unstrip /usr/bin/node node.debug -o node-unstripped
+gdb --batch -ex 'set pagination off' -ex 'ptype /o node::Environment' node-unstripped
+```
+
+文件大小 2,269,029,480 字节；DWARF 中 `node::Environment` 为 3272 字节。
+用 `reify structs --func` 时 `--func` 参数必须是 mangled 名，例如
+`_ZN4node11Environment6GetNowEv`，不是 `node::Environment::GetNow()`。
+`GetNow` 和 `GetNowUint64` 的抽样结果如下：
+
+| 函数 | 恢复字段（offset:size） | DWARF 对照 | offset/width 命中 | 指针类型命中 |
+| --- | --- | --- | ---: | ---: |
+| `GetNow` | 200:8, 208:8, 1552:8 | `isolate_`, `isolate_data_`, `timer_base_` | 3/3, 3/3 | 1/2 |
+| `GetNowUint64` | 208:8, 1552:8 | `isolate_data_`, `timer_base_` | 2/2, 2/2 | 1/1 |
+
+合并去重后 offset 3/3、width 3/3（100%）；`isolate_` 在恢复结果中是整数，
+不是指针，因此指针类型只有 1/2。恢复的 span 是 1560 字节，只覆盖被访问的
+字段，不是完整的 3272 字节 `Environment`。原始 JSON 在
+`/mnt/data/scan-outputs/real-sample-20261206/`。
+
+32 位用户态验证使用发行版 `qemu-user` 包中的 `qemu-i386`。本机没有 root，
+因此把包解到 `/mnt/work/cache/qemu-user-root`，不修改系统：
+
+```sh
+curl -L -o qemu-user.pkg.tar.zst \
+  https://geo.mirror.pkgbuild.com/extra/os/x86_64/qemu-user-11.1.4-1-x86_64.pkg.tar.zst
+bsdtar -xf qemu-user.pkg.tar.zst -C qemu-user-root
+PATH=$PWD/qemu-user-root/usr/bin:$PATH \
+  go test ./common/yak/reify/test -run TestQEMUI386UserMode
+```
+
+`TestQEMUI386UserMode` 用 `gcc -m32` 编译动态链接 ELF，在 qemu-i386 用户态
+执行，输出 `42`，PASS（0.06 s）。16 位裸 COM 仍不能用 qemu-i386 用户态：
+`qemu-i386 boot16.bin` 返回 `Exec format error`，因为用户态模拟器只接受
+Linux ELF；16 位实模式继续由 `TestX86RealModeStackArgs` 的 qemu-system-i386
+启动扇区验证。
 
 ## 真实二进制
 
@@ -221,7 +268,15 @@ reify structs --func main --json /usr/bin/node
 - 交叉编译的 amd64、arm64、armv7、riscv64、mips、ppc64、s390x、loong64
   栈聚合由 `TestCrossArchStackLayouts` 检查。
 - `TestStaticGlobalStructRecovery` 检查静态全局 pair 通过符号基准折叠。
+- `TestStaticGlobalStructRecoveryWithoutSymbol` 删除对象符号，检查地址聚类。
+- `TestStaticGlobalStructRecoveryFullyStripped` 用 `objcopy --strip-all` 删除整个
+  符号表，检查 8 字节 pair 仍恢复为 0/4 两个 4 字节字段。
 - `TestMultiLevelHeapPointer` 检查堆指针跨两层被调函数仍能恢复 pair。
+- `TestFileinfoNestedLayout` 检查 208 字节 `fileinfo` 的 24:144 嵌套结构，
+  内层偏移为 0/4/16/24/48/56，且字段不重叠。
+- `TestUnnamedFieldsKeepLayout` 检查无名字段命名后仍保持
+  `field_0`/`field_4`/`field_16` 和原始偏移、宽度、填充。
+- `TestQEMUI386UserMode` 检查 qemu-i386 用户态执行 32 位 cdecl 二进制。
 
 ## 参考
 
