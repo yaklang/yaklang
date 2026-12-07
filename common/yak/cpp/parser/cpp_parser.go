@@ -1693,19 +1693,12 @@ func (s *TranslationUnitContext) EOF() antlr.TerminalNode {
 }
 
 func (s *TranslationUnitContext) DeclarationSeq() IDeclarationSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationSeqContext)
+	return nil
 }
 
 func (s *TranslationUnitContext) GetRuleContext() antlr.RuleContext {
@@ -1721,16 +1714,16 @@ func (p *CPPParser) TranslationUnit() (localctx ITranslationUnitContext) {
 	_ = this
 
 	localctx = NewTranslationUnitContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 0, CPPParserRULE_translationUnit)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(389)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543754443169808157) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1612306258827160573) != 0) {
 		{
@@ -1741,7 +1734,7 @@ func (p *CPPParser) TranslationUnit() (localctx ITranslationUnitContext) {
 	}
 	{
 		p.SetState(391)
-		p.Match(CPPParserEOF)
+		p.MatchFast(CPPParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1829,7 +1822,7 @@ func (s *PrimaryExpressionContext) AllLiteral() []ILiteralContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILiteralContext); ok {
-			tst[i] = t.(ILiteralContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1838,23 +1831,16 @@ func (s *PrimaryExpressionContext) AllLiteral() []ILiteralContext {
 }
 
 func (s *PrimaryExpressionContext) Literal(i int) ILiteralContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralContext); ok {
+		if child, ok := ctx.(ILiteralContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) This() antlr.TerminalNode {
@@ -1862,19 +1848,12 @@ func (s *PrimaryExpressionContext) This() antlr.TerminalNode {
 }
 
 func (s *PrimaryExpressionContext) FoldExpression() IFoldExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFoldExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFoldExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFoldExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) Noexcept() antlr.TerminalNode {
@@ -1886,19 +1865,12 @@ func (s *PrimaryExpressionContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *PrimaryExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) RightParen() antlr.TerminalNode {
@@ -1906,35 +1878,21 @@ func (s *PrimaryExpressionContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *PrimaryExpressionContext) IdExpression() IIdExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) LambdaExpression() ILambdaExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaExpressionContext)
+	return nil
 }
 
 func (s *PrimaryExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -1950,11 +1908,12 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 	_ = this
 
 	localctx = NewPrimaryExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 2, CPPParserRULE_primaryExpression)
 	var _alt int
 
 	p.SetState(411)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -1963,7 +1922,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(394)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -1982,7 +1941,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 			}
 
 			p.SetState(396)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
@@ -1993,7 +1952,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(398)
-			p.Match(CPPParserThis)
+			p.MatchFast(CPPParserThis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2011,7 +1970,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(400)
-			p.Match(CPPParserNoexcept)
+			p.MatchFast(CPPParserNoexcept)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2019,7 +1978,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		}
 		{
 			p.SetState(401)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2031,7 +1990,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		}
 		{
 			p.SetState(403)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2042,7 +2001,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(405)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2054,7 +2013,7 @@ func (p *CPPParser) PrimaryExpression() (localctx IPrimaryExpressionContext) {
 		}
 		{
 			p.SetState(407)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2161,7 +2120,7 @@ func (s *FoldExpressionContext) AllCastExpression() []ICastExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICastExpressionContext); ok {
-			tst[i] = t.(ICastExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2170,23 +2129,16 @@ func (s *FoldExpressionContext) AllCastExpression() []ICastExpressionContext {
 }
 
 func (s *FoldExpressionContext) CastExpression(i int) ICastExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICastExpressionContext); ok {
+		if child, ok := ctx.(ICastExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICastExpressionContext)
+	return nil
 }
 
 func (s *FoldExpressionContext) RightParen() antlr.TerminalNode {
@@ -2206,7 +2158,7 @@ func (s *FoldExpressionContext) AllFoldOperator() []IFoldOperatorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFoldOperatorContext); ok {
-			tst[i] = t.(IFoldOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2215,23 +2167,16 @@ func (s *FoldExpressionContext) AllFoldOperator() []IFoldOperatorContext {
 }
 
 func (s *FoldExpressionContext) FoldOperator(i int) IFoldOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFoldOperatorContext); ok {
+		if child, ok := ctx.(IFoldOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFoldOperatorContext)
+	return nil
 }
 
 func (s *FoldExpressionContext) Ellipsis() antlr.TerminalNode {
@@ -2251,11 +2196,12 @@ func (p *CPPParser) FoldExpression() (localctx IFoldExpressionContext) {
 	_ = this
 
 	localctx = NewFoldExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 4, CPPParserRULE_foldExpression)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(413)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2266,7 +2212,7 @@ func (p *CPPParser) FoldExpression() (localctx IFoldExpressionContext) {
 		p.CastExpression()
 	}
 	p.SetState(427)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2279,7 +2225,7 @@ func (p *CPPParser) FoldExpression() (localctx IFoldExpressionContext) {
 		}
 		{
 			p.SetState(416)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2289,7 +2235,7 @@ func (p *CPPParser) FoldExpression() (localctx IFoldExpressionContext) {
 	case 2:
 		{
 			p.SetState(418)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2311,7 +2257,7 @@ func (p *CPPParser) FoldExpression() (localctx IFoldExpressionContext) {
 		}
 		{
 			p.SetState(423)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2331,7 +2277,7 @@ func (p *CPPParser) FoldExpression() (localctx IFoldExpressionContext) {
 	}
 	{
 		p.SetState(429)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2549,9 +2495,10 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 	_ = this
 
 	localctx = NewFoldOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 6, CPPParserRULE_foldOperator)
 	p.SetState(461)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2561,7 +2508,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(431)
-			p.Match(CPPParserPlus)
+			p.MatchFast(CPPParserPlus)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2572,7 +2519,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(432)
-			p.Match(CPPParserMinus)
+			p.MatchFast(CPPParserMinus)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2583,7 +2530,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(433)
-			p.Match(CPPParserStar)
+			p.MatchFast(CPPParserStar)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2594,7 +2541,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(434)
-			p.Match(CPPParserDiv)
+			p.MatchFast(CPPParserDiv)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2605,7 +2552,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(435)
-			p.Match(CPPParserMod)
+			p.MatchFast(CPPParserMod)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2616,7 +2563,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(436)
-			p.Match(CPPParserCaret)
+			p.MatchFast(CPPParserCaret)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2627,7 +2574,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(437)
-			p.Match(CPPParserAnd)
+			p.MatchFast(CPPParserAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2638,7 +2585,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(438)
-			p.Match(CPPParserOr)
+			p.MatchFast(CPPParserOr)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2649,7 +2596,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 9)
 		{
 			p.SetState(439)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2657,7 +2604,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		}
 		{
 			p.SetState(440)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2668,7 +2615,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(441)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2676,7 +2623,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		}
 		{
 			p.SetState(442)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2687,7 +2634,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 11)
 		{
 			p.SetState(443)
-			p.Match(CPPParserAssign)
+			p.MatchFast(CPPParserAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2698,7 +2645,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 12)
 		{
 			p.SetState(444)
-			p.Match(CPPParserPlusAssign)
+			p.MatchFast(CPPParserPlusAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2709,7 +2656,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 13)
 		{
 			p.SetState(445)
-			p.Match(CPPParserMinusAssign)
+			p.MatchFast(CPPParserMinusAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2720,7 +2667,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 14)
 		{
 			p.SetState(446)
-			p.Match(CPPParserStarAssign)
+			p.MatchFast(CPPParserStarAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2731,7 +2678,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 15)
 		{
 			p.SetState(447)
-			p.Match(CPPParserDivAssign)
+			p.MatchFast(CPPParserDivAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2742,7 +2689,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 16)
 		{
 			p.SetState(448)
-			p.Match(CPPParserModAssign)
+			p.MatchFast(CPPParserModAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2753,7 +2700,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 17)
 		{
 			p.SetState(449)
-			p.Match(CPPParserXorAssign)
+			p.MatchFast(CPPParserXorAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2764,7 +2711,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 18)
 		{
 			p.SetState(450)
-			p.Match(CPPParserAndAssign)
+			p.MatchFast(CPPParserAndAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2775,7 +2722,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 19)
 		{
 			p.SetState(451)
-			p.Match(CPPParserOrAssign)
+			p.MatchFast(CPPParserOrAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2786,7 +2733,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 20)
 		{
 			p.SetState(452)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2797,7 +2744,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 21)
 		{
 			p.SetState(453)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2808,7 +2755,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 22)
 		{
 			p.SetState(454)
-			p.Match(CPPParserLessEqual)
+			p.MatchFast(CPPParserLessEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2819,7 +2766,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 23)
 		{
 			p.SetState(455)
-			p.Match(CPPParserGreaterEqual)
+			p.MatchFast(CPPParserGreaterEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2830,7 +2777,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 24)
 		{
 			p.SetState(456)
-			p.Match(CPPParserEqual)
+			p.MatchFast(CPPParserEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2841,7 +2788,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 25)
 		{
 			p.SetState(457)
-			p.Match(CPPParserNotEqual)
+			p.MatchFast(CPPParserNotEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2852,7 +2799,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 26)
 		{
 			p.SetState(458)
-			p.Match(CPPParserAndAnd)
+			p.MatchFast(CPPParserAndAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2863,7 +2810,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 27)
 		{
 			p.SetState(459)
-			p.Match(CPPParserOrOr)
+			p.MatchFast(CPPParserOrOr)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2874,7 +2821,7 @@ func (p *CPPParser) FoldOperator() (localctx IFoldOperatorContext) {
 		p.EnterOuterAlt(localctx, 28)
 		{
 			p.SetState(460)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2946,35 +2893,21 @@ func NewIdExpressionContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *IdExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *IdExpressionContext) UnqualifiedId() IUnqualifiedIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnqualifiedIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnqualifiedIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnqualifiedIdContext)
+	return nil
 }
 
 func (s *IdExpressionContext) QualifiedId() IQualifiedIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedIdContext)
+	return nil
 }
 
 func (s *IdExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -2990,9 +2923,10 @@ func (p *CPPParser) IdExpression() (localctx IIdExpressionContext) {
 	_ = this
 
 	localctx = NewIdExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 8, CPPParserRULE_idExpression)
 	p.SetState(465)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3087,51 +3021,30 @@ func (s *UnqualifiedIdContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *UnqualifiedIdContext) OperatorFunctionId() IOperatorFunctionIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorFunctionIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorFunctionIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorFunctionIdContext)
+	return nil
 }
 
 func (s *UnqualifiedIdContext) ConversionFunctionId() IConversionFunctionIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConversionFunctionIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConversionFunctionIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConversionFunctionIdContext)
+	return nil
 }
 
 func (s *UnqualifiedIdContext) LiteralOperatorId() ILiteralOperatorIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralOperatorIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralOperatorIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralOperatorIdContext)
+	return nil
 }
 
 func (s *UnqualifiedIdContext) Tilde() antlr.TerminalNode {
@@ -3139,51 +3052,30 @@ func (s *UnqualifiedIdContext) Tilde() antlr.TerminalNode {
 }
 
 func (s *UnqualifiedIdContext) ClassName() IClassNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassNameContext)
+	return nil
 }
 
 func (s *UnqualifiedIdContext) DecltypeSpecifier() IDecltypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDecltypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDecltypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDecltypeSpecifierContext)
+	return nil
 }
 
 func (s *UnqualifiedIdContext) TemplateId() ITemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateIdContext)
+	return nil
 }
 
 func (s *UnqualifiedIdContext) GetRuleContext() antlr.RuleContext {
@@ -3199,9 +3091,10 @@ func (p *CPPParser) UnqualifiedId() (localctx IUnqualifiedIdContext) {
 	_ = this
 
 	localctx = NewUnqualifiedIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 10, CPPParserRULE_unqualifiedId)
 	p.SetState(477)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3211,7 +3104,7 @@ func (p *CPPParser) UnqualifiedId() (localctx IUnqualifiedIdContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(467)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3243,34 +3136,36 @@ func (p *CPPParser) UnqualifiedId() (localctx IUnqualifiedIdContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(471)
-			p.Match(CPPParserTilde)
+			p.MatchFast(CPPParserTilde)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(474)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserIdentifier:
-			{
-				p.SetState(472)
-				p.ClassName()
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case CPPParserDecltype:
-			{
-				p.SetState(473)
-				p.DecltypeSpecifier()
-			}
+			switch _lookahead {
+			case CPPParserIdentifier:
+				{
+					p.SetState(472)
+					p.ClassName()
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case CPPParserDecltype:
+				{
+					p.SetState(473)
+					p.DecltypeSpecifier()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case 6:
@@ -3346,35 +3241,21 @@ func NewQualifiedIdContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *QualifiedIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *QualifiedIdContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *QualifiedIdContext) UnqualifiedId() IUnqualifiedIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnqualifiedIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnqualifiedIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnqualifiedIdContext)
+	return nil
 }
 
 func (s *QualifiedIdContext) Template() antlr.TerminalNode {
@@ -3394,6 +3275,7 @@ func (p *CPPParser) QualifiedId() (localctx IQualifiedIdContext) {
 	_ = this
 
 	localctx = NewQualifiedIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 12, CPPParserRULE_qualifiedId)
 	var _la int
 
@@ -3403,16 +3285,15 @@ func (p *CPPParser) QualifiedId() (localctx IQualifiedIdContext) {
 		p.nestedNameSpecifier(0)
 	}
 	p.SetState(481)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserTemplate {
 		{
 			p.SetState(480)
-			p.Match(CPPParserTemplate)
+			p.MatchFast(CPPParserTemplate)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3496,67 +3377,39 @@ func (s *NestedNameSpecifierContext) Doublecolon() antlr.TerminalNode {
 }
 
 func (s *NestedNameSpecifierContext) TheTypeName() ITheTypeNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeNameContext)
+	return nil
 }
 
 func (s *NestedNameSpecifierContext) NamespaceName() INamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceNameContext)
+	return nil
 }
 
 func (s *NestedNameSpecifierContext) DecltypeSpecifier() IDecltypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDecltypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDecltypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDecltypeSpecifierContext)
+	return nil
 }
 
 func (s *NestedNameSpecifierContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *NestedNameSpecifierContext) Identifier() antlr.TerminalNode {
@@ -3564,19 +3417,12 @@ func (s *NestedNameSpecifierContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *NestedNameSpecifierContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *NestedNameSpecifierContext) Template() antlr.TerminalNode {
@@ -3602,7 +3448,8 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewNestedNameSpecifierContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewNestedNameSpecifierContext(p, _parentctx, _parentState)
+
 	var _prevctx INestedNameSpecifierContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 14
@@ -3613,7 +3460,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(489)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 9, p.GetParserRuleContext()) == 1 {
 		{
@@ -3642,7 +3489,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 	}
 	{
 		p.SetState(491)
-		p.Match(CPPParserDoublecolon)
+		p.MatchFast(CPPParserDoublecolon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3651,7 +3498,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(504)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3661,7 +3508,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
@@ -3674,7 +3521,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 				goto errorExit
 			}
 			p.SetState(499)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -3683,7 +3530,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 			case 1:
 				{
 					p.SetState(494)
-					p.Match(CPPParserIdentifier)
+					p.MatchFast(CPPParserIdentifier)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -3692,16 +3539,15 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 
 			case 2:
 				p.SetState(496)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if _la == CPPParserTemplate {
 					{
 						p.SetState(495)
-						p.Match(CPPParserTemplate)
+						p.MatchFast(CPPParserTemplate)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -3719,7 +3565,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 			}
 			{
 				p.SetState(501)
-				p.Match(CPPParserDoublecolon)
+				p.MatchFast(CPPParserDoublecolon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -3728,7 +3574,7 @@ func (p *CPPParser) nestedNameSpecifier(_p int) (localctx INestedNameSpecifierCo
 
 		}
 		p.SetState(506)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3800,51 +3646,30 @@ func NewLambdaExpressionContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *LambdaExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LambdaExpressionContext) LambdaIntroducer() ILambdaIntroducerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaIntroducerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaIntroducerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaIntroducerContext)
+	return nil
 }
 
 func (s *LambdaExpressionContext) CompoundStatement() ICompoundStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompoundStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompoundStatementContext)
+	return nil
 }
 
 func (s *LambdaExpressionContext) LambdaDeclarator() ILambdaDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaDeclaratorContext)
+	return nil
 }
 
 func (s *LambdaExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -3860,6 +3685,7 @@ func (p *CPPParser) LambdaExpression() (localctx ILambdaExpressionContext) {
 	_ = this
 
 	localctx = NewLambdaExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 16, CPPParserRULE_lambdaExpression)
 	var _la int
 
@@ -3869,11 +3695,10 @@ func (p *CPPParser) LambdaExpression() (localctx ILambdaExpressionContext) {
 		p.LambdaIntroducer()
 	}
 	p.SetState(509)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserLeftParen {
 		{
@@ -3957,19 +3782,12 @@ func (s *LambdaIntroducerContext) RightBracket() antlr.TerminalNode {
 }
 
 func (s *LambdaIntroducerContext) LambdaCapture() ILambdaCaptureContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaCaptureContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaCaptureContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaCaptureContext)
+	return nil
 }
 
 func (s *LambdaIntroducerContext) GetRuleContext() antlr.RuleContext {
@@ -3985,24 +3803,24 @@ func (p *CPPParser) LambdaIntroducer() (localctx ILambdaIntroducerContext) {
 	_ = this
 
 	localctx = NewLambdaIntroducerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 18, CPPParserRULE_lambdaIntroducer)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(513)
-		p.Match(CPPParserLeftBracket)
+		p.MatchFast(CPPParserLeftBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(515)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-69)) & ^0x3f) == 0 && ((int64(1)<<(_la-69))&4563402753) != 0) || _la == CPPParserIdentifier {
 		{
@@ -4013,7 +3831,7 @@ func (p *CPPParser) LambdaIntroducer() (localctx ILambdaIntroducerContext) {
 	}
 	{
 		p.SetState(517)
-		p.Match(CPPParserRightBracket)
+		p.MatchFast(CPPParserRightBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4082,35 +3900,21 @@ func NewLambdaCaptureContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *LambdaCaptureContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LambdaCaptureContext) CaptureList() ICaptureListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaptureListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICaptureListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaptureListContext)
+	return nil
 }
 
 func (s *LambdaCaptureContext) CaptureDefault() ICaptureDefaultContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaptureDefaultContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICaptureDefaultContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaptureDefaultContext)
+	return nil
 }
 
 func (s *LambdaCaptureContext) Comma() antlr.TerminalNode {
@@ -4130,11 +3934,12 @@ func (p *CPPParser) LambdaCapture() (localctx ILambdaCaptureContext) {
 	_ = this
 
 	localctx = NewLambdaCaptureContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 20, CPPParserRULE_lambdaCapture)
 	var _la int
 
 	p.SetState(525)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4154,16 +3959,15 @@ func (p *CPPParser) LambdaCapture() (localctx ILambdaCaptureContext) {
 			p.CaptureDefault()
 		}
 		p.SetState(523)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserComma {
 			{
 				p.SetState(521)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4261,6 +4065,7 @@ func (p *CPPParser) CaptureDefault() (localctx ICaptureDefaultContext) {
 	_ = this
 
 	localctx = NewCaptureDefaultContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 22, CPPParserRULE_captureDefault)
 	var _la int
 
@@ -4353,7 +4158,7 @@ func (s *CaptureListContext) AllCapture() []ICaptureContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICaptureContext); ok {
-			tst[i] = t.(ICaptureContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4362,23 +4167,16 @@ func (s *CaptureListContext) AllCapture() []ICaptureContext {
 }
 
 func (s *CaptureListContext) Capture(i int) ICaptureContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICaptureContext); ok {
+		if child, ok := ctx.(ICaptureContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICaptureContext)
+	return nil
 }
 
 func (s *CaptureListContext) AllComma() []antlr.TerminalNode {
@@ -4406,6 +4204,7 @@ func (p *CPPParser) CaptureList() (localctx ICaptureListContext) {
 	_ = this
 
 	localctx = NewCaptureListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 24, CPPParserRULE_captureList)
 	var _la int
 
@@ -4415,16 +4214,15 @@ func (p *CPPParser) CaptureList() (localctx ICaptureListContext) {
 		p.Capture()
 	}
 	p.SetState(534)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(530)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4436,23 +4234,22 @@ func (p *CPPParser) CaptureList() (localctx ICaptureListContext) {
 		}
 
 		p.SetState(536)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(538)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(537)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4522,35 +4319,21 @@ func NewCaptureContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *CaptureContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *CaptureContext) SimpleCapture() ISimpleCaptureContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleCaptureContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleCaptureContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleCaptureContext)
+	return nil
 }
 
 func (s *CaptureContext) InitCapture() IInitCaptureContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitCaptureContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitCaptureContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitCaptureContext)
+	return nil
 }
 
 func (s *CaptureContext) GetRuleContext() antlr.RuleContext {
@@ -4566,9 +4349,10 @@ func (p *CPPParser) Capture() (localctx ICaptureContext) {
 	_ = this
 
 	localctx = NewCaptureContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 26, CPPParserRULE_capture)
 	p.SetState(542)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4678,59 +4462,61 @@ func (p *CPPParser) SimpleCapture() (localctx ISimpleCaptureContext) {
 	_ = this
 
 	localctx = NewSimpleCaptureContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 28, CPPParserRULE_simpleCapture)
 	var _la int
 
 	p.SetState(549)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAnd, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(545)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserAnd {
+		switch _lookahead {
+		case CPPParserAnd, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(545)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == CPPParserAnd {
+				{
+					p.SetState(544)
+					p.MatchFast(CPPParserAnd)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
 			{
-				p.SetState(544)
-				p.Match(CPPParserAnd)
+				p.SetState(547)
+				p.MatchFast(CPPParserIdentifier)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		}
-		{
-			p.SetState(547)
-			p.Match(CPPParserIdentifier)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case CPPParserThis:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(548)
+				p.MatchFast(CPPParserThis)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case CPPParserThis:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(548)
-			p.Match(CPPParserThis)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -4799,19 +4585,12 @@ func (s *InitCaptureContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *InitCaptureContext) Initializer() IInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerContext)
+	return nil
 }
 
 func (s *InitCaptureContext) And() antlr.TerminalNode {
@@ -4831,21 +4610,21 @@ func (p *CPPParser) InitCapture() (localctx IInitCaptureContext) {
 	_ = this
 
 	localctx = NewInitCaptureContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 30, CPPParserRULE_initCapture)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(552)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAnd {
 		{
 			p.SetState(551)
-			p.Match(CPPParserAnd)
+			p.MatchFast(CPPParserAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4855,7 +4634,7 @@ func (p *CPPParser) InitCapture() (localctx IInitCaptureContext) {
 	}
 	{
 		p.SetState(554)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4940,19 +4719,12 @@ func (s *LambdaDeclaratorContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *LambdaDeclaratorContext) ParameterDeclarationClause() IParameterDeclarationClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterDeclarationClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParameterDeclarationClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterDeclarationClauseContext)
+	return nil
 }
 
 func (s *LambdaDeclaratorContext) Mutable() antlr.TerminalNode {
@@ -4960,51 +4732,30 @@ func (s *LambdaDeclaratorContext) Mutable() antlr.TerminalNode {
 }
 
 func (s *LambdaDeclaratorContext) ExceptionSpecification() IExceptionSpecificationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExceptionSpecificationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExceptionSpecificationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExceptionSpecificationContext)
+	return nil
 }
 
 func (s *LambdaDeclaratorContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *LambdaDeclaratorContext) TrailingReturnType() ITrailingReturnTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITrailingReturnTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITrailingReturnTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITrailingReturnTypeContext)
+	return nil
 }
 
 func (s *LambdaDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -5020,24 +4771,24 @@ func (p *CPPParser) LambdaDeclarator() (localctx ILambdaDeclaratorContext) {
 	_ = this
 
 	localctx = NewLambdaDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 32, CPPParserRULE_lambdaDeclarator)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(557)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(559)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1237504995584196377) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1450159080013308893) != 0) {
 		{
@@ -5048,23 +4799,22 @@ func (p *CPPParser) LambdaDeclarator() (localctx ILambdaDeclaratorContext) {
 	}
 	{
 		p.SetState(561)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(563)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserMutable {
 		{
 			p.SetState(562)
-			p.Match(CPPParserMutable)
+			p.MatchFast(CPPParserMutable)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5073,11 +4823,10 @@ func (p *CPPParser) LambdaDeclarator() (localctx ILambdaDeclaratorContext) {
 
 	}
 	p.SetState(566)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserNoexcept || _la == CPPParserThrow {
 		{
@@ -5087,11 +4836,10 @@ func (p *CPPParser) LambdaDeclarator() (localctx ILambdaDeclaratorContext) {
 
 	}
 	p.SetState(569)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -5101,11 +4849,10 @@ func (p *CPPParser) LambdaDeclarator() (localctx ILambdaDeclaratorContext) {
 
 	}
 	p.SetState(572)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserArrow {
 		{
@@ -5200,51 +4947,30 @@ func NewPostfixExpressionContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *PostfixExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PostfixExpressionContext) PrimaryExpression() IPrimaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrimaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrimaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrimaryExpressionContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) SimpleTypeSpecifier() ISimpleTypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTypeSpecifierContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) TypeNameSpecifier() ITypeNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeNameSpecifierContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) LeftParen() antlr.TerminalNode {
@@ -5256,35 +4982,21 @@ func (s *PostfixExpressionContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *PostfixExpressionContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) Less() antlr.TerminalNode {
@@ -5292,19 +5004,12 @@ func (s *PostfixExpressionContext) Less() antlr.TerminalNode {
 }
 
 func (s *PostfixExpressionContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) Greater() antlr.TerminalNode {
@@ -5312,19 +5017,12 @@ func (s *PostfixExpressionContext) Greater() antlr.TerminalNode {
 }
 
 func (s *PostfixExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) Dynamic_cast() antlr.TerminalNode {
@@ -5344,35 +5042,21 @@ func (s *PostfixExpressionContext) Const_cast() antlr.TerminalNode {
 }
 
 func (s *PostfixExpressionContext) TypeIdOfTheTypeId() ITypeIdOfTheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeIdOfTheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeIdOfTheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeIdOfTheTypeIdContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) PostfixExpression() IPostfixExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixExpressionContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) LeftBracket() antlr.TerminalNode {
@@ -5392,35 +5076,21 @@ func (s *PostfixExpressionContext) Arrow() antlr.TerminalNode {
 }
 
 func (s *PostfixExpressionContext) IdExpression() IIdExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdExpressionContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) PseudoDestructorName() IPseudoDestructorNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPseudoDestructorNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPseudoDestructorNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPseudoDestructorNameContext)
+	return nil
 }
 
 func (s *PostfixExpressionContext) Template() antlr.TerminalNode {
@@ -5454,7 +5124,8 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewPostfixExpressionContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewPostfixExpressionContext(p, _parentctx, _parentState)
+
 	var _prevctx IPostfixExpressionContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 34
@@ -5465,7 +5136,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(604)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5479,76 +5150,80 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 
 	case 2:
 		p.SetState(578)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserDecltype, CPPParserDouble, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
-			{
-				p.SetState(576)
-				p.SimpleTypeSpecifier()
-			}
-
-		case CPPParserTypename_:
-			{
-				p.SetState(577)
-				p.TypeNameSpecifier()
-			}
-
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
-		}
-		p.SetState(586)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserLeftParen:
-			{
-				p.SetState(580)
-				p.Match(CPPParserLeftParen)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			p.SetState(582)
-			p.GetErrorHandler().Sync(p)
+		{
+			_lookahead := p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
-			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
+			switch _lookahead {
+			case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserDecltype, CPPParserDouble, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
 				{
-					p.SetState(581)
-					p.ExpressionList()
+					p.SetState(576)
+					p.SimpleTypeSpecifier()
 				}
 
+			case CPPParserTypename_:
+				{
+					p.SetState(577)
+					p.TypeNameSpecifier()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
 			}
-			{
-				p.SetState(584)
-				p.Match(CPPParserRightParen)
+		}
+
+		p.SetState(586)
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			switch _lookahead {
+			case CPPParserLeftParen:
+				{
+					p.SetState(580)
+					p.MatchFast(CPPParserLeftParen)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				p.SetState(582)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
-					// Recognition error - abort rule
 					goto errorExit
 				}
-			}
 
-		case CPPParserLeftBrace:
-			{
-				p.SetState(585)
-				p.BracedInitList()
-			}
+				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
+					{
+						p.SetState(581)
+						p.ExpressionList()
+					}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+				}
+				{
+					p.SetState(584)
+					p.MatchFast(CPPParserRightParen)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			case CPPParserLeftBrace:
+				{
+					p.SetState(585)
+					p.BracedInitList()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case 3:
@@ -5565,7 +5240,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 		}
 		{
 			p.SetState(589)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5577,7 +5252,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 		}
 		{
 			p.SetState(591)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5585,7 +5260,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 		}
 		{
 			p.SetState(592)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5597,7 +5272,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 		}
 		{
 			p.SetState(594)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5611,14 +5286,14 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 		}
 		{
 			p.SetState(597)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(600)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5641,7 +5316,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 		}
 		{
 			p.SetState(602)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5653,7 +5328,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(633)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5663,12 +5338,12 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(631)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -5685,38 +5360,41 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 				}
 				{
 					p.SetState(607)
-					p.Match(CPPParserLeftBracket)
+					p.MatchFast(CPPParserLeftBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(610)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-
-				switch p.GetTokenStream().LA(1) {
-				case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
-					{
-						p.SetState(608)
-						p.Expression()
+				{
+					_lookahead := p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
 					}
 
-				case CPPParserLeftBrace:
-					{
-						p.SetState(609)
-						p.BracedInitList()
-					}
+					switch _lookahead {
+					case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
+						{
+							p.SetState(608)
+							p.Expression()
+						}
 
-				default:
-					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-					goto errorExit
+					case CPPParserLeftBrace:
+						{
+							p.SetState(609)
+							p.BracedInitList()
+						}
+
+					default:
+						p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+						goto errorExit
+					}
 				}
+
 				{
 					p.SetState(612)
-					p.Match(CPPParserRightBracket)
+					p.MatchFast(CPPParserRightBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5734,18 +5412,17 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 				}
 				{
 					p.SetState(615)
-					p.Match(CPPParserLeftParen)
+					p.MatchFast(CPPParserLeftParen)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(617)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
 					{
@@ -5756,7 +5433,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 				}
 				{
 					p.SetState(619)
-					p.Match(CPPParserRightParen)
+					p.MatchFast(CPPParserRightParen)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5784,7 +5461,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 					}
 				}
 				p.SetState(627)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -5792,16 +5469,15 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 				switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 36, p.GetParserRuleContext()) {
 				case 1:
 					p.SetState(623)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
 
 					if _la == CPPParserTemplate {
 						{
 							p.SetState(622)
-							p.Match(CPPParserTemplate)
+							p.MatchFast(CPPParserTemplate)
 							if p.HasError() {
 								// Recognition error - abort rule
 								goto errorExit
@@ -5851,7 +5527,7 @@ func (p *CPPParser) postfixExpression(_p int) (localctx IPostfixExpressionContex
 
 		}
 		p.SetState(635)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5937,11 +5613,12 @@ func (p *CPPParser) TypeIdOfTheTypeId() (localctx ITypeIdOfTheTypeIdContext) {
 	_ = this
 
 	localctx = NewTypeIdOfTheTypeIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 36, CPPParserRULE_typeIdOfTheTypeId)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(636)
-		p.Match(CPPParserTypeid_)
+		p.MatchFast(CPPParserTypeid_)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6008,19 +5685,12 @@ func NewExpressionListContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ExpressionListContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExpressionListContext) InitializerList() IInitializerListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerListContext)
+	return nil
 }
 
 func (s *ExpressionListContext) GetRuleContext() antlr.RuleContext {
@@ -6036,6 +5706,7 @@ func (p *CPPParser) ExpressionList() (localctx IExpressionListContext) {
 	_ = this
 
 	localctx = NewExpressionListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 38, CPPParserRULE_expressionList)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -6126,7 +5797,7 @@ func (s *PseudoDestructorNameContext) AllTheTypeName() []ITheTypeNameContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITheTypeNameContext); ok {
-			tst[i] = t.(ITheTypeNameContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -6135,39 +5806,25 @@ func (s *PseudoDestructorNameContext) AllTheTypeName() []ITheTypeNameContext {
 }
 
 func (s *PseudoDestructorNameContext) TheTypeName(i int) ITheTypeNameContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeNameContext); ok {
+		if child, ok := ctx.(ITheTypeNameContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeNameContext)
+	return nil
 }
 
 func (s *PseudoDestructorNameContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *PseudoDestructorNameContext) Doublecolon() antlr.TerminalNode {
@@ -6179,35 +5836,21 @@ func (s *PseudoDestructorNameContext) Template() antlr.TerminalNode {
 }
 
 func (s *PseudoDestructorNameContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *PseudoDestructorNameContext) DecltypeSpecifier() IDecltypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDecltypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDecltypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDecltypeSpecifierContext)
+	return nil
 }
 
 func (s *PseudoDestructorNameContext) GetRuleContext() antlr.RuleContext {
@@ -6223,11 +5866,12 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 	_ = this
 
 	localctx = NewPseudoDestructorNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 40, CPPParserRULE_pseudoDestructorName)
 	var _la int
 
 	p.SetState(659)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6236,7 +5880,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(641)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 39, p.GetParserRuleContext()) == 1 {
 			{
@@ -6248,11 +5892,10 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 			goto errorExit
 		}
 		p.SetState(646)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserIdentifier {
 			{
@@ -6261,7 +5904,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 			}
 			{
 				p.SetState(644)
-				p.Match(CPPParserDoublecolon)
+				p.MatchFast(CPPParserDoublecolon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -6271,7 +5914,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 		}
 		{
 			p.SetState(648)
-			p.Match(CPPParserTilde)
+			p.MatchFast(CPPParserTilde)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6290,7 +5933,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 		}
 		{
 			p.SetState(651)
-			p.Match(CPPParserTemplate)
+			p.MatchFast(CPPParserTemplate)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6302,7 +5945,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 		}
 		{
 			p.SetState(653)
-			p.Match(CPPParserDoublecolon)
+			p.MatchFast(CPPParserDoublecolon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6310,7 +5953,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 		}
 		{
 			p.SetState(654)
-			p.Match(CPPParserTilde)
+			p.MatchFast(CPPParserTilde)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6325,7 +5968,7 @@ func (p *CPPParser) PseudoDestructorName() (localctx IPseudoDestructorNameContex
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(657)
-			p.Match(CPPParserTilde)
+			p.MatchFast(CPPParserTilde)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6414,35 +6057,21 @@ func NewUnaryExpressionContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *UnaryExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *UnaryExpressionContext) PostfixExpression() IPostfixExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPostfixExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPostfixExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPostfixExpressionContext)
+	return nil
 }
 
 func (s *UnaryExpressionContext) UnaryExpression() IUnaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnaryExpressionContext)
+	return nil
 }
 
 func (s *UnaryExpressionContext) PlusPlus() antlr.TerminalNode {
@@ -6454,19 +6083,12 @@ func (s *UnaryExpressionContext) MinusMinus() antlr.TerminalNode {
 }
 
 func (s *UnaryExpressionContext) UnaryOperator() IUnaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnaryOperatorContext)
+	return nil
 }
 
 func (s *UnaryExpressionContext) Sizeof() antlr.TerminalNode {
@@ -6478,19 +6100,12 @@ func (s *UnaryExpressionContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *UnaryExpressionContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *UnaryExpressionContext) RightParen() antlr.TerminalNode {
@@ -6510,51 +6125,30 @@ func (s *UnaryExpressionContext) Alignof() antlr.TerminalNode {
 }
 
 func (s *UnaryExpressionContext) NoExceptExpression() INoExceptExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoExceptExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoExceptExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoExceptExpressionContext)
+	return nil
 }
 
 func (s *UnaryExpressionContext) NewExpression_() INewExpression_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewExpression_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewExpression_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewExpression_Context)
+	return nil
 }
 
 func (s *UnaryExpressionContext) DeleteExpression() IDeleteExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeleteExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeleteExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeleteExpressionContext)
+	return nil
 }
 
 func (s *UnaryExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -6570,9 +6164,10 @@ func (p *CPPParser) UnaryExpression() (localctx IUnaryExpressionContext) {
 	_ = this
 
 	localctx = NewUnaryExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 42, CPPParserRULE_unaryExpression)
 	p.SetState(688)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6588,52 +6183,55 @@ func (p *CPPParser) UnaryExpression() (localctx IUnaryExpressionContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(666)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			switch _lookahead {
+			case CPPParserPlusPlus:
+				{
+					p.SetState(662)
+					p.MatchFast(CPPParserPlusPlus)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			case CPPParserMinusMinus:
+				{
+					p.SetState(663)
+					p.MatchFast(CPPParserMinusMinus)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			case CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot:
+				{
+					p.SetState(664)
+					p.UnaryOperator()
+				}
+
+			case CPPParserSizeof:
+				{
+					p.SetState(665)
+					p.MatchFast(CPPParserSizeof)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserPlusPlus:
-			{
-				p.SetState(662)
-				p.Match(CPPParserPlusPlus)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		case CPPParserMinusMinus:
-			{
-				p.SetState(663)
-				p.Match(CPPParserMinusMinus)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		case CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot:
-			{
-				p.SetState(664)
-				p.UnaryOperator()
-			}
-
-		case CPPParserSizeof:
-			{
-				p.SetState(665)
-				p.Match(CPPParserSizeof)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
-		}
 		{
 			p.SetState(668)
 			p.UnaryExpression()
@@ -6643,85 +6241,87 @@ func (p *CPPParser) UnaryExpression() (localctx IUnaryExpressionContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(669)
-			p.Match(CPPParserSizeof)
+			p.MatchFast(CPPParserSizeof)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(678)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserLeftParen:
-			{
-				p.SetState(670)
-				p.Match(CPPParserLeftParen)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(671)
-				p.TheTypeId()
-			}
-			{
-				p.SetState(672)
-				p.Match(CPPParserRightParen)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case CPPParserEllipsis:
-			{
-				p.SetState(674)
-				p.Match(CPPParserEllipsis)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch _lookahead {
+			case CPPParserLeftParen:
+				{
+					p.SetState(670)
+					p.MatchFast(CPPParserLeftParen)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
 				}
-			}
-			{
-				p.SetState(675)
-				p.Match(CPPParserLeftParen)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+				{
+					p.SetState(671)
+					p.TheTypeId()
 				}
-			}
-			{
-				p.SetState(676)
-				p.Match(CPPParserIdentifier)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+				{
+					p.SetState(672)
+					p.MatchFast(CPPParserRightParen)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
 				}
-			}
-			{
-				p.SetState(677)
-				p.Match(CPPParserRightParen)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case CPPParserEllipsis:
+				{
+					p.SetState(674)
+					p.MatchFast(CPPParserEllipsis)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(675)
+					p.MatchFast(CPPParserLeftParen)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(676)
+					p.MatchFast(CPPParserIdentifier)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(677)
+					p.MatchFast(CPPParserRightParen)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(680)
-			p.Match(CPPParserAlignof)
+			p.MatchFast(CPPParserAlignof)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6729,7 +6329,7 @@ func (p *CPPParser) UnaryExpression() (localctx IUnaryExpressionContext) {
 		}
 		{
 			p.SetState(681)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6741,7 +6341,7 @@ func (p *CPPParser) UnaryExpression() (localctx IUnaryExpressionContext) {
 		}
 		{
 			p.SetState(683)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6879,6 +6479,7 @@ func (p *CPPParser) UnaryOperator() (localctx IUnaryOperatorContext) {
 	_ = this
 
 	localctx = NewUnaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 44, CPPParserRULE_unaryOperator)
 	var _la int
 
@@ -6966,19 +6567,12 @@ func (s *NewExpression_Context) New() antlr.TerminalNode {
 }
 
 func (s *NewExpression_Context) NewTypeId() INewTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewTypeIdContext)
+	return nil
 }
 
 func (s *NewExpression_Context) LeftParen() antlr.TerminalNode {
@@ -6986,19 +6580,12 @@ func (s *NewExpression_Context) LeftParen() antlr.TerminalNode {
 }
 
 func (s *NewExpression_Context) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *NewExpression_Context) RightParen() antlr.TerminalNode {
@@ -7010,35 +6597,21 @@ func (s *NewExpression_Context) Doublecolon() antlr.TerminalNode {
 }
 
 func (s *NewExpression_Context) NewPlacement() INewPlacementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewPlacementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewPlacementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewPlacementContext)
+	return nil
 }
 
 func (s *NewExpression_Context) NewInitializer_() INewInitializer_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewInitializer_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewInitializer_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewInitializer_Context)
+	return nil
 }
 
 func (s *NewExpression_Context) GetRuleContext() antlr.RuleContext {
@@ -7054,21 +6627,21 @@ func (p *CPPParser) NewExpression_() (localctx INewExpression_Context) {
 	_ = this
 
 	localctx = NewNewExpression_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 46, CPPParserRULE_newExpression_)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(693)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserDoublecolon {
 		{
 			p.SetState(692)
-			p.Match(CPPParserDoublecolon)
+			p.MatchFast(CPPParserDoublecolon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7078,14 +6651,14 @@ func (p *CPPParser) NewExpression_() (localctx INewExpression_Context) {
 	}
 	{
 		p.SetState(695)
-		p.Match(CPPParserNew)
+		p.MatchFast(CPPParserNew)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(697)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 46, p.GetParserRuleContext()) == 1 {
 		{
@@ -7097,50 +6670,52 @@ func (p *CPPParser) NewExpression_() (localctx INewExpression_Context) {
 		goto errorExit
 	}
 	p.SetState(704)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserStruct, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
+			{
+				p.SetState(699)
+				p.NewTypeId()
+			}
+
+		case CPPParserLeftParen:
+			{
+				p.SetState(700)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(701)
+				p.TheTypeId()
+			}
+			{
+				p.SetState(702)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserStruct, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
-		{
-			p.SetState(699)
-			p.NewTypeId()
-		}
-
-	case CPPParserLeftParen:
-		{
-			p.SetState(700)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(701)
-			p.TheTypeId()
-		}
-		{
-			p.SetState(702)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	p.SetState(707)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserLeftParen || _la == CPPParserLeftBrace {
 		{
@@ -7216,19 +6791,12 @@ func (s *NewPlacementContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *NewPlacementContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *NewPlacementContext) RightParen() antlr.TerminalNode {
@@ -7248,11 +6816,12 @@ func (p *CPPParser) NewPlacement() (localctx INewPlacementContext) {
 	_ = this
 
 	localctx = NewNewPlacementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 48, CPPParserRULE_newPlacement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(709)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7264,7 +6833,7 @@ func (p *CPPParser) NewPlacement() (localctx INewPlacementContext) {
 	}
 	{
 		p.SetState(711)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7332,35 +6901,21 @@ func NewNewTypeIdContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *NewTypeIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NewTypeIdContext) TypeSpecifierSeq() ITypeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierSeqContext)
+	return nil
 }
 
 func (s *NewTypeIdContext) NewDeclarator_() INewDeclarator_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewDeclarator_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewDeclarator_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewDeclarator_Context)
+	return nil
 }
 
 func (s *NewTypeIdContext) GetRuleContext() antlr.RuleContext {
@@ -7376,6 +6931,7 @@ func (p *CPPParser) NewTypeId() (localctx INewTypeIdContext) {
 	_ = this
 
 	localctx = NewNewTypeIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 50, CPPParserRULE_newTypeId)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -7383,7 +6939,7 @@ func (p *CPPParser) NewTypeId() (localctx INewTypeIdContext) {
 		p.TypeSpecifierSeq()
 	}
 	p.SetState(715)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 49, p.GetParserRuleContext()) == 1 {
 		{
@@ -7457,51 +7013,30 @@ func NewNewDeclarator_Context(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *NewDeclarator_Context) GetParser() antlr.Parser { return s.parser }
 
 func (s *NewDeclarator_Context) PointerOperator() IPointerOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPointerOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *NewDeclarator_Context) NewDeclarator_() INewDeclarator_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewDeclarator_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewDeclarator_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewDeclarator_Context)
+	return nil
 }
 
 func (s *NewDeclarator_Context) NoPointerNewDeclarator() INoPointerNewDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerNewDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerNewDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerNewDeclaratorContext)
+	return nil
 }
 
 func (s *NewDeclarator_Context) GetRuleContext() antlr.RuleContext {
@@ -7517,43 +7052,46 @@ func (p *CPPParser) NewDeclarator_() (localctx INewDeclarator_Context) {
 	_ = this
 
 	localctx = NewNewDeclarator_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 52, CPPParserRULE_newDeclarator_)
 	p.SetState(722)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserDecltype, CPPParserStar, CPPParserAnd, CPPParserAndAnd, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(717)
-			p.PointerOperator()
-		}
-		p.SetState(719)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 50, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(718)
-				p.NewDeclarator_()
-			}
-
-		} else if p.HasError() { // JIM
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
 			goto errorExit
 		}
 
-	case CPPParserLeftBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(721)
-			p.noPointerNewDeclarator(0)
-		}
+		switch _lookahead {
+		case CPPParserDecltype, CPPParserStar, CPPParserAnd, CPPParserAndAnd, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(717)
+				p.PointerOperator()
+			}
+			p.SetState(719)
+			p.SyncParser(p)
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 50, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(718)
+					p.NewDeclarator_()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case CPPParserLeftBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(721)
+				p.noPointerNewDeclarator(0)
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -7625,19 +7163,12 @@ func (s *NoPointerNewDeclaratorContext) LeftBracket() antlr.TerminalNode {
 }
 
 func (s *NoPointerNewDeclaratorContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *NoPointerNewDeclaratorContext) RightBracket() antlr.TerminalNode {
@@ -7645,51 +7176,30 @@ func (s *NoPointerNewDeclaratorContext) RightBracket() antlr.TerminalNode {
 }
 
 func (s *NoPointerNewDeclaratorContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *NoPointerNewDeclaratorContext) NoPointerNewDeclarator() INoPointerNewDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerNewDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerNewDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerNewDeclaratorContext)
+	return nil
 }
 
 func (s *NoPointerNewDeclaratorContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *NoPointerNewDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -7711,7 +7221,8 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewNoPointerNewDeclaratorContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewNoPointerNewDeclaratorContext(p, _parentctx, _parentState)
+
 	var _prevctx INoPointerNewDeclaratorContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 54
@@ -7721,7 +7232,7 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(725)
-		p.Match(CPPParserLeftBracket)
+		p.MatchFast(CPPParserLeftBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7733,14 +7244,14 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 	}
 	{
 		p.SetState(727)
-		p.Match(CPPParserRightBracket)
+		p.MatchFast(CPPParserRightBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(729)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 52, p.GetParserRuleContext()) == 1 {
 		{
@@ -7754,7 +7265,7 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(740)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7764,7 +7275,7 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
@@ -7778,7 +7289,7 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 			}
 			{
 				p.SetState(732)
-				p.Match(CPPParserLeftBracket)
+				p.MatchFast(CPPParserLeftBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -7790,14 +7301,14 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 			}
 			{
 				p.SetState(734)
-				p.Match(CPPParserRightBracket)
+				p.MatchFast(CPPParserRightBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(736)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 
 			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 53, p.GetParserRuleContext()) == 1 {
 				{
@@ -7811,7 +7322,7 @@ func (p *CPPParser) noPointerNewDeclarator(_p int) (localctx INoPointerNewDeclar
 
 		}
 		p.SetState(742)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -7892,35 +7403,21 @@ func (s *NewInitializer_Context) RightParen() antlr.TerminalNode {
 }
 
 func (s *NewInitializer_Context) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *NewInitializer_Context) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *NewInitializer_Context) GetRuleContext() antlr.RuleContext {
@@ -7936,59 +7433,61 @@ func (p *CPPParser) NewInitializer_() (localctx INewInitializer_Context) {
 	_ = this
 
 	localctx = NewNewInitializer_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 56, CPPParserRULE_newInitializer_)
 	var _la int
 
 	p.SetState(749)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftParen:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(743)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(745)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
+		switch _lookahead {
+		case CPPParserLeftParen:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(744)
-				p.ExpressionList()
+				p.SetState(743)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(747)
-			p.Match(CPPParserRightParen)
+			p.SetState(745)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case CPPParserLeftBrace:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(748)
-			p.BracedInitList()
-		}
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
+				{
+					p.SetState(744)
+					p.ExpressionList()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+			{
+				p.SetState(747)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserLeftBrace:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(748)
+				p.BracedInitList()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -8059,19 +7558,12 @@ func (s *DeleteExpressionContext) Delete() antlr.TerminalNode {
 }
 
 func (s *DeleteExpressionContext) CastExpression() ICastExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICastExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICastExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICastExpressionContext)
+	return nil
 }
 
 func (s *DeleteExpressionContext) Doublecolon() antlr.TerminalNode {
@@ -8099,21 +7591,21 @@ func (p *CPPParser) DeleteExpression() (localctx IDeleteExpressionContext) {
 	_ = this
 
 	localctx = NewDeleteExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 58, CPPParserRULE_deleteExpression)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(752)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserDoublecolon {
 		{
 			p.SetState(751)
-			p.Match(CPPParserDoublecolon)
+			p.MatchFast(CPPParserDoublecolon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8123,19 +7615,19 @@ func (p *CPPParser) DeleteExpression() (localctx IDeleteExpressionContext) {
 	}
 	{
 		p.SetState(754)
-		p.Match(CPPParserDelete)
+		p.MatchFast(CPPParserDelete)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(757)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 58, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(755)
-			p.Match(CPPParserLeftBracket)
+			p.MatchFast(CPPParserLeftBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8143,7 +7635,7 @@ func (p *CPPParser) DeleteExpression() (localctx IDeleteExpressionContext) {
 		}
 		{
 			p.SetState(756)
-			p.Match(CPPParserRightBracket)
+			p.MatchFast(CPPParserRightBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8229,19 +7721,12 @@ func (s *NoExceptExpressionContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *NoExceptExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *NoExceptExpressionContext) RightParen() antlr.TerminalNode {
@@ -8261,11 +7746,12 @@ func (p *CPPParser) NoExceptExpression() (localctx INoExceptExpressionContext) {
 	_ = this
 
 	localctx = NewNoExceptExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 60, CPPParserRULE_noExceptExpression)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(761)
-		p.Match(CPPParserNoexcept)
+		p.MatchFast(CPPParserNoexcept)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -8273,7 +7759,7 @@ func (p *CPPParser) NoExceptExpression() (localctx INoExceptExpressionContext) {
 	}
 	{
 		p.SetState(762)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -8285,7 +7771,7 @@ func (p *CPPParser) NoExceptExpression() (localctx INoExceptExpressionContext) {
 	}
 	{
 		p.SetState(764)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -8356,19 +7842,12 @@ func NewCastExpressionContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *CastExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *CastExpressionContext) UnaryExpression() IUnaryExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnaryExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnaryExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnaryExpressionContext)
+	return nil
 }
 
 func (s *CastExpressionContext) LeftParen() antlr.TerminalNode {
@@ -8376,19 +7855,12 @@ func (s *CastExpressionContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *CastExpressionContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *CastExpressionContext) RightParen() antlr.TerminalNode {
@@ -8396,19 +7868,12 @@ func (s *CastExpressionContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *CastExpressionContext) CastExpression() ICastExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICastExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICastExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICastExpressionContext)
+	return nil
 }
 
 func (s *CastExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -8424,9 +7889,10 @@ func (p *CPPParser) CastExpression() (localctx ICastExpressionContext) {
 	_ = this
 
 	localctx = NewCastExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 62, CPPParserRULE_castExpression)
 	p.SetState(772)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8443,7 +7909,7 @@ func (p *CPPParser) CastExpression() (localctx ICastExpressionContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(767)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8455,7 +7921,7 @@ func (p *CPPParser) CastExpression() (localctx ICastExpressionContext) {
 		}
 		{
 			p.SetState(769)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8547,7 +8013,7 @@ func (s *PointerMemberExpressionContext) AllCastExpression() []ICastExpressionCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICastExpressionContext); ok {
-			tst[i] = t.(ICastExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -8556,23 +8022,16 @@ func (s *PointerMemberExpressionContext) AllCastExpression() []ICastExpressionCo
 }
 
 func (s *PointerMemberExpressionContext) CastExpression(i int) ICastExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICastExpressionContext); ok {
+		if child, ok := ctx.(ICastExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICastExpressionContext)
+	return nil
 }
 
 func (s *PointerMemberExpressionContext) AllDotStar() []antlr.TerminalNode {
@@ -8604,6 +8063,7 @@ func (p *CPPParser) PointerMemberExpression() (localctx IPointerMemberExpression
 	_ = this
 
 	localctx = NewPointerMemberExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 64, CPPParserRULE_pointerMemberExpression)
 	var _la int
 
@@ -8613,11 +8073,10 @@ func (p *CPPParser) PointerMemberExpression() (localctx IPointerMemberExpression
 		p.CastExpression()
 	}
 	p.SetState(779)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserArrowStar || _la == CPPParserDotStar {
 		{
@@ -8637,11 +8096,11 @@ func (p *CPPParser) PointerMemberExpression() (localctx IPointerMemberExpression
 		}
 
 		p.SetState(781)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -8723,7 +8182,7 @@ func (s *MultiplicativeExpressionContext) AllPointerMemberExpression() []IPointe
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerMemberExpressionContext); ok {
-			tst[i] = t.(IPointerMemberExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -8732,23 +8191,16 @@ func (s *MultiplicativeExpressionContext) AllPointerMemberExpression() []IPointe
 }
 
 func (s *MultiplicativeExpressionContext) PointerMemberExpression(i int) IPointerMemberExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerMemberExpressionContext); ok {
+		if child, ok := ctx.(IPointerMemberExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerMemberExpressionContext)
+	return nil
 }
 
 func (s *MultiplicativeExpressionContext) AllStar() []antlr.TerminalNode {
@@ -8788,6 +8240,7 @@ func (p *CPPParser) MultiplicativeExpression() (localctx IMultiplicativeExpressi
 	_ = this
 
 	localctx = NewMultiplicativeExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 66, CPPParserRULE_multiplicativeExpression)
 	var _la int
 
@@ -8797,11 +8250,10 @@ func (p *CPPParser) MultiplicativeExpression() (localctx IMultiplicativeExpressi
 		p.PointerMemberExpression()
 	}
 	p.SetState(787)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-93)) & ^0x3f) == 0 && ((int64(1)<<(_la-93))&7) != 0 {
 		{
@@ -8821,11 +8273,11 @@ func (p *CPPParser) MultiplicativeExpression() (localctx IMultiplicativeExpressi
 		}
 
 		p.SetState(789)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -8905,7 +8357,7 @@ func (s *AdditiveExpressionContext) AllMultiplicativeExpression() []IMultiplicat
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMultiplicativeExpressionContext); ok {
-			tst[i] = t.(IMultiplicativeExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -8914,23 +8366,16 @@ func (s *AdditiveExpressionContext) AllMultiplicativeExpression() []IMultiplicat
 }
 
 func (s *AdditiveExpressionContext) MultiplicativeExpression(i int) IMultiplicativeExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiplicativeExpressionContext); ok {
+		if child, ok := ctx.(IMultiplicativeExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiplicativeExpressionContext)
+	return nil
 }
 
 func (s *AdditiveExpressionContext) AllPlus() []antlr.TerminalNode {
@@ -8962,6 +8407,7 @@ func (p *CPPParser) AdditiveExpression() (localctx IAdditiveExpressionContext) {
 	_ = this
 
 	localctx = NewAdditiveExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 68, CPPParserRULE_additiveExpression)
 	var _la int
 
@@ -8971,11 +8417,10 @@ func (p *CPPParser) AdditiveExpression() (localctx IAdditiveExpressionContext) {
 		p.MultiplicativeExpression()
 	}
 	p.SetState(795)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserPlus || _la == CPPParserMinus {
 		{
@@ -8995,11 +8440,11 @@ func (p *CPPParser) AdditiveExpression() (localctx IAdditiveExpressionContext) {
 		}
 
 		p.SetState(797)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -9077,7 +8522,7 @@ func (s *ShiftExpressionContext) AllAdditiveExpression() []IAdditiveExpressionCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAdditiveExpressionContext); ok {
-			tst[i] = t.(IAdditiveExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9086,23 +8531,16 @@ func (s *ShiftExpressionContext) AllAdditiveExpression() []IAdditiveExpressionCo
 }
 
 func (s *ShiftExpressionContext) AdditiveExpression(i int) IAdditiveExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAdditiveExpressionContext); ok {
+		if child, ok := ctx.(IAdditiveExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAdditiveExpressionContext)
+	return nil
 }
 
 func (s *ShiftExpressionContext) AllShiftOperator() []IShiftOperatorContext {
@@ -9118,7 +8556,7 @@ func (s *ShiftExpressionContext) AllShiftOperator() []IShiftOperatorContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IShiftOperatorContext); ok {
-			tst[i] = t.(IShiftOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9127,23 +8565,16 @@ func (s *ShiftExpressionContext) AllShiftOperator() []IShiftOperatorContext {
 }
 
 func (s *ShiftExpressionContext) ShiftOperator(i int) IShiftOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IShiftOperatorContext); ok {
+		if child, ok := ctx.(IShiftOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IShiftOperatorContext)
+	return nil
 }
 
 func (s *ShiftExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -9159,6 +8590,7 @@ func (p *CPPParser) ShiftExpression() (localctx IShiftExpressionContext) {
 	_ = this
 
 	localctx = NewShiftExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 70, CPPParserRULE_shiftExpression)
 	var _alt int
 
@@ -9168,7 +8600,7 @@ func (p *CPPParser) ShiftExpression() (localctx IShiftExpressionContext) {
 		p.AdditiveExpression()
 	}
 	p.SetState(804)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -9189,7 +8621,7 @@ func (p *CPPParser) ShiftExpression() (localctx IShiftExpressionContext) {
 
 		}
 		p.SetState(806)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9290,55 +8722,58 @@ func (p *CPPParser) ShiftOperator() (localctx IShiftOperatorContext) {
 	_ = this
 
 	localctx = NewShiftOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 72, CPPParserRULE_shiftOperator)
 	p.SetState(811)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserGreater:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(807)
-			p.Match(CPPParserGreater)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(808)
-			p.Match(CPPParserGreater)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserLess:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(809)
-			p.Match(CPPParserLess)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case CPPParserGreater:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(807)
+				p.MatchFast(CPPParserGreater)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(810)
-			p.Match(CPPParserLess)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(808)
+				p.MatchFast(CPPParserGreater)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserLess:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(809)
+				p.MatchFast(CPPParserLess)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(810)
+				p.MatchFast(CPPParserLess)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -9422,7 +8857,7 @@ func (s *RelationalExpressionContext) AllShiftExpression() []IShiftExpressionCon
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IShiftExpressionContext); ok {
-			tst[i] = t.(IShiftExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9431,23 +8866,16 @@ func (s *RelationalExpressionContext) AllShiftExpression() []IShiftExpressionCon
 }
 
 func (s *RelationalExpressionContext) ShiftExpression(i int) IShiftExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IShiftExpressionContext); ok {
+		if child, ok := ctx.(IShiftExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IShiftExpressionContext)
+	return nil
 }
 
 func (s *RelationalExpressionContext) AllLess() []antlr.TerminalNode {
@@ -9495,6 +8923,7 @@ func (p *CPPParser) RelationalExpression() (localctx IRelationalExpressionContex
 	_ = this
 
 	localctx = NewRelationalExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 74, CPPParserRULE_relationalExpression)
 	var _la int
 
@@ -9506,7 +8935,7 @@ func (p *CPPParser) RelationalExpression() (localctx IRelationalExpressionContex
 		p.ShiftExpression()
 	}
 	p.SetState(818)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -9534,7 +8963,7 @@ func (p *CPPParser) RelationalExpression() (localctx IRelationalExpressionContex
 
 		}
 		p.SetState(820)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9621,7 +9050,7 @@ func (s *EqualityExpressionContext) AllRelationalExpression() []IRelationalExpre
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IRelationalExpressionContext); ok {
-			tst[i] = t.(IRelationalExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9630,23 +9059,16 @@ func (s *EqualityExpressionContext) AllRelationalExpression() []IRelationalExpre
 }
 
 func (s *EqualityExpressionContext) RelationalExpression(i int) IRelationalExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRelationalExpressionContext); ok {
+		if child, ok := ctx.(IRelationalExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRelationalExpressionContext)
+	return nil
 }
 
 func (s *EqualityExpressionContext) AllEqual() []antlr.TerminalNode {
@@ -9678,6 +9100,7 @@ func (p *CPPParser) EqualityExpression() (localctx IEqualityExpressionContext) {
 	_ = this
 
 	localctx = NewEqualityExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 76, CPPParserRULE_equalityExpression)
 	var _la int
 
@@ -9687,11 +9110,10 @@ func (p *CPPParser) EqualityExpression() (localctx IEqualityExpressionContext) {
 		p.RelationalExpression()
 	}
 	p.SetState(826)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserEqual || _la == CPPParserNotEqual {
 		{
@@ -9711,11 +9133,11 @@ func (p *CPPParser) EqualityExpression() (localctx IEqualityExpressionContext) {
 		}
 
 		p.SetState(828)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -9793,7 +9215,7 @@ func (s *AndExpressionContext) AllEqualityExpression() []IEqualityExpressionCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEqualityExpressionContext); ok {
-			tst[i] = t.(IEqualityExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9802,23 +9224,16 @@ func (s *AndExpressionContext) AllEqualityExpression() []IEqualityExpressionCont
 }
 
 func (s *AndExpressionContext) EqualityExpression(i int) IEqualityExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEqualityExpressionContext); ok {
+		if child, ok := ctx.(IEqualityExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEqualityExpressionContext)
+	return nil
 }
 
 func (s *AndExpressionContext) AllAnd() []antlr.TerminalNode {
@@ -9842,6 +9257,7 @@ func (p *CPPParser) AndExpression() (localctx IAndExpressionContext) {
 	_ = this
 
 	localctx = NewAndExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 78, CPPParserRULE_andExpression)
 	var _la int
 
@@ -9851,16 +9267,15 @@ func (p *CPPParser) AndExpression() (localctx IAndExpressionContext) {
 		p.EqualityExpression()
 	}
 	p.SetState(834)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserAnd {
 		{
 			p.SetState(830)
-			p.Match(CPPParserAnd)
+			p.MatchFast(CPPParserAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9872,11 +9287,11 @@ func (p *CPPParser) AndExpression() (localctx IAndExpressionContext) {
 		}
 
 		p.SetState(836)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -9954,7 +9369,7 @@ func (s *ExclusiveOrExpressionContext) AllAndExpression() []IAndExpressionContex
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAndExpressionContext); ok {
-			tst[i] = t.(IAndExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9963,23 +9378,16 @@ func (s *ExclusiveOrExpressionContext) AllAndExpression() []IAndExpressionContex
 }
 
 func (s *ExclusiveOrExpressionContext) AndExpression(i int) IAndExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAndExpressionContext); ok {
+		if child, ok := ctx.(IAndExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAndExpressionContext)
+	return nil
 }
 
 func (s *ExclusiveOrExpressionContext) AllCaret() []antlr.TerminalNode {
@@ -10003,6 +9411,7 @@ func (p *CPPParser) ExclusiveOrExpression() (localctx IExclusiveOrExpressionCont
 	_ = this
 
 	localctx = NewExclusiveOrExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 80, CPPParserRULE_exclusiveOrExpression)
 	var _la int
 
@@ -10012,16 +9421,15 @@ func (p *CPPParser) ExclusiveOrExpression() (localctx IExclusiveOrExpressionCont
 		p.AndExpression()
 	}
 	p.SetState(842)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserCaret {
 		{
 			p.SetState(838)
-			p.Match(CPPParserCaret)
+			p.MatchFast(CPPParserCaret)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10033,11 +9441,11 @@ func (p *CPPParser) ExclusiveOrExpression() (localctx IExclusiveOrExpressionCont
 		}
 
 		p.SetState(844)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -10115,7 +9523,7 @@ func (s *InclusiveOrExpressionContext) AllExclusiveOrExpression() []IExclusiveOr
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExclusiveOrExpressionContext); ok {
-			tst[i] = t.(IExclusiveOrExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10124,23 +9532,16 @@ func (s *InclusiveOrExpressionContext) AllExclusiveOrExpression() []IExclusiveOr
 }
 
 func (s *InclusiveOrExpressionContext) ExclusiveOrExpression(i int) IExclusiveOrExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExclusiveOrExpressionContext); ok {
+		if child, ok := ctx.(IExclusiveOrExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExclusiveOrExpressionContext)
+	return nil
 }
 
 func (s *InclusiveOrExpressionContext) AllOr() []antlr.TerminalNode {
@@ -10164,6 +9565,7 @@ func (p *CPPParser) InclusiveOrExpression() (localctx IInclusiveOrExpressionCont
 	_ = this
 
 	localctx = NewInclusiveOrExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 82, CPPParserRULE_inclusiveOrExpression)
 	var _la int
 
@@ -10173,16 +9575,15 @@ func (p *CPPParser) InclusiveOrExpression() (localctx IInclusiveOrExpressionCont
 		p.ExclusiveOrExpression()
 	}
 	p.SetState(850)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserOr {
 		{
 			p.SetState(846)
-			p.Match(CPPParserOr)
+			p.MatchFast(CPPParserOr)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10194,11 +9595,11 @@ func (p *CPPParser) InclusiveOrExpression() (localctx IInclusiveOrExpressionCont
 		}
 
 		p.SetState(852)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -10276,7 +9677,7 @@ func (s *LogicalAndExpressionContext) AllInclusiveOrExpression() []IInclusiveOrE
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInclusiveOrExpressionContext); ok {
-			tst[i] = t.(IInclusiveOrExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10285,23 +9686,16 @@ func (s *LogicalAndExpressionContext) AllInclusiveOrExpression() []IInclusiveOrE
 }
 
 func (s *LogicalAndExpressionContext) InclusiveOrExpression(i int) IInclusiveOrExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInclusiveOrExpressionContext); ok {
+		if child, ok := ctx.(IInclusiveOrExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInclusiveOrExpressionContext)
+	return nil
 }
 
 func (s *LogicalAndExpressionContext) AllAndAnd() []antlr.TerminalNode {
@@ -10325,6 +9719,7 @@ func (p *CPPParser) LogicalAndExpression() (localctx ILogicalAndExpressionContex
 	_ = this
 
 	localctx = NewLogicalAndExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 84, CPPParserRULE_logicalAndExpression)
 	var _la int
 
@@ -10334,16 +9729,15 @@ func (p *CPPParser) LogicalAndExpression() (localctx ILogicalAndExpressionContex
 		p.InclusiveOrExpression()
 	}
 	p.SetState(858)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserAndAnd {
 		{
 			p.SetState(854)
-			p.Match(CPPParserAndAnd)
+			p.MatchFast(CPPParserAndAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10355,11 +9749,11 @@ func (p *CPPParser) LogicalAndExpression() (localctx ILogicalAndExpressionContex
 		}
 
 		p.SetState(860)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -10437,7 +9831,7 @@ func (s *LogicalOrExpressionContext) AllLogicalAndExpression() []ILogicalAndExpr
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILogicalAndExpressionContext); ok {
-			tst[i] = t.(ILogicalAndExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10446,23 +9840,16 @@ func (s *LogicalOrExpressionContext) AllLogicalAndExpression() []ILogicalAndExpr
 }
 
 func (s *LogicalOrExpressionContext) LogicalAndExpression(i int) ILogicalAndExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILogicalAndExpressionContext); ok {
+		if child, ok := ctx.(ILogicalAndExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILogicalAndExpressionContext)
+	return nil
 }
 
 func (s *LogicalOrExpressionContext) AllOrOr() []antlr.TerminalNode {
@@ -10486,6 +9873,7 @@ func (p *CPPParser) LogicalOrExpression() (localctx ILogicalOrExpressionContext)
 	_ = this
 
 	localctx = NewLogicalOrExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 86, CPPParserRULE_logicalOrExpression)
 	var _la int
 
@@ -10495,16 +9883,15 @@ func (p *CPPParser) LogicalOrExpression() (localctx ILogicalOrExpressionContext)
 		p.LogicalAndExpression()
 	}
 	p.SetState(866)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserOrOr {
 		{
 			p.SetState(862)
-			p.Match(CPPParserOrOr)
+			p.MatchFast(CPPParserOrOr)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10516,11 +9903,11 @@ func (p *CPPParser) LogicalOrExpression() (localctx ILogicalOrExpressionContext)
 		}
 
 		p.SetState(868)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -10587,19 +9974,12 @@ func NewConditionalExpressionContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *ConditionalExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConditionalExpressionContext) LogicalOrExpression() ILogicalOrExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILogicalOrExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILogicalOrExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILogicalOrExpressionContext)
+	return nil
 }
 
 func (s *ConditionalExpressionContext) Question() antlr.TerminalNode {
@@ -10607,19 +9987,12 @@ func (s *ConditionalExpressionContext) Question() antlr.TerminalNode {
 }
 
 func (s *ConditionalExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ConditionalExpressionContext) Colon() antlr.TerminalNode {
@@ -10627,19 +10000,12 @@ func (s *ConditionalExpressionContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ConditionalExpressionContext) AssignmentExpression() IAssignmentExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentExpressionContext)
+	return nil
 }
 
 func (s *ConditionalExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -10655,6 +10021,7 @@ func (p *CPPParser) ConditionalExpression() (localctx IConditionalExpressionCont
 	_ = this
 
 	localctx = NewConditionalExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 88, CPPParserRULE_conditionalExpression)
 	var _la int
 
@@ -10664,16 +10031,15 @@ func (p *CPPParser) ConditionalExpression() (localctx IConditionalExpressionCont
 		p.LogicalOrExpression()
 	}
 	p.SetState(875)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserQuestion {
 		{
 			p.SetState(870)
-			p.Match(CPPParserQuestion)
+			p.MatchFast(CPPParserQuestion)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10685,7 +10051,7 @@ func (p *CPPParser) ConditionalExpression() (localctx IConditionalExpressionCont
 		}
 		{
 			p.SetState(872)
-			p.Match(CPPParserColon)
+			p.MatchFast(CPPParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -10762,83 +10128,48 @@ func NewAssignmentExpressionContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *AssignmentExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignmentExpressionContext) ConditionalExpression() IConditionalExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConditionalExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConditionalExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConditionalExpressionContext)
+	return nil
 }
 
 func (s *AssignmentExpressionContext) LogicalOrExpression() ILogicalOrExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILogicalOrExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILogicalOrExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILogicalOrExpressionContext)
+	return nil
 }
 
 func (s *AssignmentExpressionContext) AssignmentOperator() IAssignmentOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentOperatorContext)
+	return nil
 }
 
 func (s *AssignmentExpressionContext) InitializerClause() IInitializerClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerClauseContext)
+	return nil
 }
 
 func (s *AssignmentExpressionContext) ThrowExpression() IThrowExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IThrowExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IThrowExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IThrowExpressionContext)
+	return nil
 }
 
 func (s *AssignmentExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -10854,9 +10185,10 @@ func (p *CPPParser) AssignmentExpression() (localctx IAssignmentExpressionContex
 	_ = this
 
 	localctx = NewAssignmentExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 90, CPPParserRULE_assignmentExpression)
 	p.SetState(883)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11021,6 +10353,7 @@ func (p *CPPParser) AssignmentOperator() (localctx IAssignmentOperatorContext) {
 	_ = this
 
 	localctx = NewAssignmentOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 92, CPPParserRULE_assignmentOperator)
 	var _la int
 
@@ -11112,7 +10445,7 @@ func (s *ExpressionContext) AllAssignmentExpression() []IAssignmentExpressionCon
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAssignmentExpressionContext); ok {
-			tst[i] = t.(IAssignmentExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11121,23 +10454,16 @@ func (s *ExpressionContext) AllAssignmentExpression() []IAssignmentExpressionCon
 }
 
 func (s *ExpressionContext) AssignmentExpression(i int) IAssignmentExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentExpressionContext); ok {
+		if child, ok := ctx.(IAssignmentExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentExpressionContext)
+	return nil
 }
 
 func (s *ExpressionContext) AllComma() []antlr.TerminalNode {
@@ -11161,6 +10487,7 @@ func (p *CPPParser) Expression() (localctx IExpressionContext) {
 	_ = this
 
 	localctx = NewExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 94, CPPParserRULE_expression)
 	var _la int
 
@@ -11170,16 +10497,15 @@ func (p *CPPParser) Expression() (localctx IExpressionContext) {
 		p.AssignmentExpression()
 	}
 	p.SetState(892)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(888)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11191,11 +10517,11 @@ func (p *CPPParser) Expression() (localctx IExpressionContext) {
 		}
 
 		p.SetState(894)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -11258,19 +10584,12 @@ func NewConstantExpressionContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *ConstantExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConstantExpressionContext) ConditionalExpression() IConditionalExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConditionalExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConditionalExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConditionalExpressionContext)
+	return nil
 }
 
 func (s *ConstantExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -11286,6 +10605,7 @@ func (p *CPPParser) ConstantExpression() (localctx IConstantExpressionContext) {
 	_ = this
 
 	localctx = NewConstantExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 96, CPPParserRULE_constantExpression)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -11361,147 +10681,84 @@ func NewStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *StatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StatementContext) LabeledStatement() ILabeledStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILabeledStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILabeledStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILabeledStatementContext)
+	return nil
 }
 
 func (s *StatementContext) DeclarationStatement() IDeclarationStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationStatementContext)
+	return nil
 }
 
 func (s *StatementContext) ExpressionStatement() IExpressionStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionStatementContext)
+	return nil
 }
 
 func (s *StatementContext) CompoundStatement() ICompoundStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompoundStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompoundStatementContext)
+	return nil
 }
 
 func (s *StatementContext) SelectionStatement() ISelectionStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelectionStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelectionStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelectionStatementContext)
+	return nil
 }
 
 func (s *StatementContext) IterationStatement() IIterationStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIterationStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIterationStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIterationStatementContext)
+	return nil
 }
 
 func (s *StatementContext) JumpStatement() IJumpStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IJumpStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IJumpStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IJumpStatementContext)
+	return nil
 }
 
 func (s *StatementContext) TryBlock() ITryBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITryBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITryBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITryBlockContext)
+	return nil
 }
 
 func (s *StatementContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *StatementContext) GetRuleContext() antlr.RuleContext {
@@ -11517,9 +10774,10 @@ func (p *CPPParser) Statement() (localctx IStatementContext) {
 	_ = this
 
 	localctx = NewStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 98, CPPParserRULE_statement)
 	p.SetState(910)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11542,7 +10800,7 @@ func (p *CPPParser) Statement() (localctx IStatementContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(900)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 75, p.GetParserRuleContext()) == 1 {
 			{
@@ -11554,51 +10812,53 @@ func (p *CPPParser) Statement() (localctx IStatementContext) {
 			goto errorExit
 		}
 		p.SetState(908)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserSemi, CPPParserIdentifier:
-			{
-				p.SetState(902)
-				p.ExpressionStatement()
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case CPPParserLeftBrace:
-			{
-				p.SetState(903)
-				p.CompoundStatement()
-			}
+			switch _lookahead {
+			case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserSemi, CPPParserIdentifier:
+				{
+					p.SetState(902)
+					p.ExpressionStatement()
+				}
 
-		case CPPParserIf, CPPParserSwitch:
-			{
-				p.SetState(904)
-				p.SelectionStatement()
-			}
+			case CPPParserLeftBrace:
+				{
+					p.SetState(903)
+					p.CompoundStatement()
+				}
 
-		case CPPParserDo, CPPParserFor, CPPParserWhile:
-			{
-				p.SetState(905)
-				p.IterationStatement()
-			}
+			case CPPParserIf, CPPParserSwitch:
+				{
+					p.SetState(904)
+					p.SelectionStatement()
+				}
 
-		case CPPParserBreak, CPPParserContinue, CPPParserGoto, CPPParserReturn:
-			{
-				p.SetState(906)
-				p.JumpStatement()
-			}
+			case CPPParserDo, CPPParserFor, CPPParserWhile:
+				{
+					p.SetState(905)
+					p.IterationStatement()
+				}
 
-		case CPPParserTry:
-			{
-				p.SetState(907)
-				p.TryBlock()
-			}
+			case CPPParserBreak, CPPParserContinue, CPPParserGoto, CPPParserReturn:
+				{
+					p.SetState(906)
+					p.JumpStatement()
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case CPPParserTry:
+				{
+					p.SetState(907)
+					p.TryBlock()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case antlr.ATNInvalidAltNumber:
@@ -11675,19 +10935,12 @@ func (s *LabeledStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *LabeledStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *LabeledStatementContext) Identifier() antlr.TerminalNode {
@@ -11699,19 +10952,12 @@ func (s *LabeledStatementContext) Case() antlr.TerminalNode {
 }
 
 func (s *LabeledStatementContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *LabeledStatementContext) Default() antlr.TerminalNode {
@@ -11719,19 +10965,12 @@ func (s *LabeledStatementContext) Default() antlr.TerminalNode {
 }
 
 func (s *LabeledStatementContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *LabeledStatementContext) GetRuleContext() antlr.RuleContext {
@@ -11747,16 +10986,16 @@ func (p *CPPParser) LabeledStatement() (localctx ILabeledStatementContext) {
 	_ = this
 
 	localctx = NewLabeledStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 100, CPPParserRULE_labeledStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(913)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -11766,53 +11005,56 @@ func (p *CPPParser) LabeledStatement() (localctx ILabeledStatementContext) {
 
 	}
 	p.SetState(919)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case CPPParserIdentifier:
+			{
+				p.SetState(915)
+				p.MatchFast(CPPParserIdentifier)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserCase:
+			{
+				p.SetState(916)
+				p.MatchFast(CPPParserCase)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(917)
+				p.ConstantExpression()
+			}
+
+		case CPPParserDefault:
+			{
+				p.SetState(918)
+				p.MatchFast(CPPParserDefault)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserIdentifier:
-		{
-			p.SetState(915)
-			p.Match(CPPParserIdentifier)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserCase:
-		{
-			p.SetState(916)
-			p.Match(CPPParserCase)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(917)
-			p.ConstantExpression()
-		}
-
-	case CPPParserDefault:
-		{
-			p.SetState(918)
-			p.Match(CPPParserDefault)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	{
 		p.SetState(921)
-		p.Match(CPPParserColon)
+		p.MatchFast(CPPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -11888,19 +11130,12 @@ func (s *ExpressionStatementContext) Semi() antlr.TerminalNode {
 }
 
 func (s *ExpressionStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionStatementContext) GetRuleContext() antlr.RuleContext {
@@ -11916,16 +11151,16 @@ func (p *CPPParser) ExpressionStatement() (localctx IExpressionStatementContext)
 	_ = this
 
 	localctx = NewExpressionStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 102, CPPParserRULE_expressionStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(925)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133201) != 0) || _la == CPPParserIdentifier {
 		{
@@ -11936,7 +11171,7 @@ func (p *CPPParser) ExpressionStatement() (localctx IExpressionStatementContext)
 	}
 	{
 		p.SetState(927)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12013,19 +11248,12 @@ func (s *CompoundStatementContext) RightBrace() antlr.TerminalNode {
 }
 
 func (s *CompoundStatementContext) StatementSeq() IStatementSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementSeqContext)
+	return nil
 }
 
 func (s *CompoundStatementContext) GetRuleContext() antlr.RuleContext {
@@ -12041,24 +11269,24 @@ func (p *CPPParser) CompoundStatement() (localctx ICompoundStatementContext) {
 	_ = this
 
 	localctx = NewCompoundStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 104, CPPParserRULE_compoundStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(929)
-		p.Match(CPPParserLeftBrace)
+		p.MatchFast(CPPParserLeftBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(931)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-137360239606498050) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-8989184726396829969) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&89) != 0) {
 		{
@@ -12069,7 +11297,7 @@ func (p *CPPParser) CompoundStatement() (localctx ICompoundStatementContext) {
 	}
 	{
 		p.SetState(933)
-		p.Match(CPPParserRightBrace)
+		p.MatchFast(CPPParserRightBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12149,7 +11377,7 @@ func (s *StatementSeqContext) AllStatement() []IStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementContext); ok {
-			tst[i] = t.(IStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12158,23 +11386,16 @@ func (s *StatementSeqContext) AllStatement() []IStatementContext {
 }
 
 func (s *StatementSeqContext) Statement(i int) IStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
+		if child, ok := ctx.(IStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *StatementSeqContext) GetRuleContext() antlr.RuleContext {
@@ -12190,16 +11411,16 @@ func (p *CPPParser) StatementSeq() (localctx IStatementSeqContext) {
 	_ = this
 
 	localctx = NewStatementSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 106, CPPParserRULE_statementSeq)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(936)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-137360239606498050) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-8989184726396829969) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&89) != 0) {
 		{
@@ -12208,11 +11429,11 @@ func (p *CPPParser) StatementSeq() (localctx IStatementSeqContext) {
 		}
 
 		p.SetState(938)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -12291,19 +11512,12 @@ func (s *SelectionStatementContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *SelectionStatementContext) Condition() IConditionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConditionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConditionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConditionContext)
+	return nil
 }
 
 func (s *SelectionStatementContext) RightParen() antlr.TerminalNode {
@@ -12323,7 +11537,7 @@ func (s *SelectionStatementContext) AllStatement() []IStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementContext); ok {
-			tst[i] = t.(IStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12332,23 +11546,16 @@ func (s *SelectionStatementContext) AllStatement() []IStatementContext {
 }
 
 func (s *SelectionStatementContext) Statement(i int) IStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
+		if child, ok := ctx.(IStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *SelectionStatementContext) Constexpr() antlr.TerminalNode {
@@ -12376,127 +11583,129 @@ func (p *CPPParser) SelectionStatement() (localctx ISelectionStatementContext) {
 	_ = this
 
 	localctx = NewSelectionStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 108, CPPParserRULE_selectionStatement)
 	var _la int
 
 	p.SetState(958)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserIf:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(940)
-			p.Match(CPPParserIf)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(942)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserConstexpr {
+		switch _lookahead {
+		case CPPParserIf:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(941)
-				p.Match(CPPParserConstexpr)
+				p.SetState(940)
+				p.MatchFast(CPPParserIf)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-
-		}
-		{
-			p.SetState(944)
-			p.Match(CPPParserLeftParen)
+			p.SetState(942)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(945)
-			p.Condition()
-		}
-		{
-			p.SetState(946)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(947)
-			p.Statement()
-		}
-		p.SetState(950)
-		p.GetErrorHandler().Sync(p)
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 84, p.GetParserRuleContext()) == 1 {
+			if _la == CPPParserConstexpr {
+				{
+					p.SetState(941)
+					p.MatchFast(CPPParserConstexpr)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
 			{
-				p.SetState(948)
-				p.Match(CPPParserElse)
+				p.SetState(944)
+				p.MatchFast(CPPParserLeftParen)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(949)
+				p.SetState(945)
+				p.Condition()
+			}
+			{
+				p.SetState(946)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(947)
+				p.Statement()
+			}
+			p.SetState(950)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 84, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(948)
+					p.MatchFast(CPPParserElse)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(949)
+					p.Statement()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case CPPParserSwitch:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(952)
+				p.MatchFast(CPPParserSwitch)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(953)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(954)
+				p.Condition()
+			}
+			{
+				p.SetState(955)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(956)
 				p.Statement()
 			}
 
-		} else if p.HasError() { // JIM
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	case CPPParserSwitch:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(952)
-			p.Match(CPPParserSwitch)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(953)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(954)
-			p.Condition()
-		}
-		{
-			p.SetState(955)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(956)
-			p.Statement()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -12565,51 +11774,30 @@ func NewConditionContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ConditionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConditionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ConditionContext) DeclSpecifierSeq() IDeclSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierSeqContext)
+	return nil
 }
 
 func (s *ConditionContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *ConditionContext) Assign() antlr.TerminalNode {
@@ -12617,51 +11805,30 @@ func (s *ConditionContext) Assign() antlr.TerminalNode {
 }
 
 func (s *ConditionContext) InitializerClause() IInitializerClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerClauseContext)
+	return nil
 }
 
 func (s *ConditionContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *ConditionContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ConditionContext) GetRuleContext() antlr.RuleContext {
@@ -12677,9 +11844,10 @@ func (p *CPPParser) Condition() (localctx IConditionContext) {
 	_ = this
 
 	localctx = NewConditionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 110, CPPParserRULE_condition)
 	p.SetState(971)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12695,7 +11863,7 @@ func (p *CPPParser) Condition() (localctx IConditionContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(962)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 86, p.GetParserRuleContext()) == 1 {
 			{
@@ -12715,35 +11883,37 @@ func (p *CPPParser) Condition() (localctx IConditionContext) {
 			p.Declarator()
 		}
 		p.SetState(969)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserAssign:
-			{
-				p.SetState(966)
-				p.Match(CPPParserAssign)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch _lookahead {
+			case CPPParserAssign:
+				{
+					p.SetState(966)
+					p.MatchFast(CPPParserAssign)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
 				}
-			}
-			{
-				p.SetState(967)
-				p.InitializerClause()
-			}
+				{
+					p.SetState(967)
+					p.InitializerClause()
+				}
 
-		case CPPParserLeftBrace:
-			{
-				p.SetState(968)
-				p.BracedInitList()
-			}
+			case CPPParserLeftBrace:
+				{
+					p.SetState(968)
+					p.BracedInitList()
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case antlr.ATNInvalidAltNumber:
@@ -12830,19 +12000,12 @@ func (s *IterationStatementContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *IterationStatementContext) Condition() IConditionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConditionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConditionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConditionContext)
+	return nil
 }
 
 func (s *IterationStatementContext) RightParen() antlr.TerminalNode {
@@ -12850,19 +12013,12 @@ func (s *IterationStatementContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *IterationStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *IterationStatementContext) Do() antlr.TerminalNode {
@@ -12870,19 +12026,12 @@ func (s *IterationStatementContext) Do() antlr.TerminalNode {
 }
 
 func (s *IterationStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IterationStatementContext) Semi() antlr.TerminalNode {
@@ -12894,35 +12043,21 @@ func (s *IterationStatementContext) For() antlr.TerminalNode {
 }
 
 func (s *IterationStatementContext) ForInitStatement() IForInitStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForInitStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForInitStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForInitStatementContext)
+	return nil
 }
 
 func (s *IterationStatementContext) ForRangeDeclaration() IForRangeDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForRangeDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForRangeDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForRangeDeclarationContext)
+	return nil
 }
 
 func (s *IterationStatementContext) Colon() antlr.TerminalNode {
@@ -12930,19 +12065,12 @@ func (s *IterationStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *IterationStatementContext) ForRangeInitializer() IForRangeInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForRangeInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForRangeInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForRangeInitializerContext)
+	return nil
 }
 
 func (s *IterationStatementContext) GetRuleContext() antlr.RuleContext {
@@ -12958,206 +12086,207 @@ func (p *CPPParser) IterationStatement() (localctx IIterationStatementContext) {
 	_ = this
 
 	localctx = NewIterationStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 112, CPPParserRULE_iterationStatement)
 	var _la int
 
 	p.SetState(1006)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserWhile:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(973)
-			p.Match(CPPParserWhile)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(974)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(975)
-			p.Condition()
-		}
-		{
-			p.SetState(976)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(977)
-			p.Statement()
-		}
-
-	case CPPParserDo:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(979)
-			p.Match(CPPParserDo)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(980)
-			p.Statement()
-		}
-		{
-			p.SetState(981)
-			p.Match(CPPParserWhile)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(982)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(983)
-			p.Expression()
-		}
-		{
-			p.SetState(984)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(985)
-			p.Match(CPPParserSemi)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserFor:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(987)
-			p.Match(CPPParserFor)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(988)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1001)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 91, p.GetParserRuleContext()) {
-		case 1:
+		switch _lookahead {
+		case CPPParserWhile:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(989)
-				p.ForInitStatement()
-			}
-			p.SetState(991)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-
-			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-714116761242538754) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384301683) != 0) || _la == CPPParserAttributeGnu || _la == CPPParserIdentifier {
-				{
-					p.SetState(990)
-					p.Condition()
-				}
-
-			}
-			{
-				p.SetState(993)
-				p.Match(CPPParserSemi)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			p.SetState(995)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-
-			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133201) != 0) || _la == CPPParserIdentifier {
-				{
-					p.SetState(994)
-					p.Expression()
-				}
-
-			}
-
-		case 2:
-			{
-				p.SetState(997)
-				p.ForRangeDeclaration()
-			}
-			{
-				p.SetState(998)
-				p.Match(CPPParserColon)
+				p.SetState(973)
+				p.MatchFast(CPPParserWhile)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(999)
-				p.ForRangeInitializer()
+				p.SetState(974)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(975)
+				p.Condition()
+			}
+			{
+				p.SetState(976)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(977)
+				p.Statement()
 			}
 
-		case antlr.ATNInvalidAltNumber:
+		case CPPParserDo:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(979)
+				p.MatchFast(CPPParserDo)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(980)
+				p.Statement()
+			}
+			{
+				p.SetState(981)
+				p.MatchFast(CPPParserWhile)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(982)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(983)
+				p.Expression()
+			}
+			{
+				p.SetState(984)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(985)
+				p.MatchFast(CPPParserSemi)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserFor:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(987)
+				p.MatchFast(CPPParserFor)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(988)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1001)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 91, p.GetParserRuleContext()) {
+			case 1:
+				{
+					p.SetState(989)
+					p.ForInitStatement()
+				}
+				p.SetState(991)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-714116761242538754) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384301683) != 0) || _la == CPPParserAttributeGnu || _la == CPPParserIdentifier {
+					{
+						p.SetState(990)
+						p.Condition()
+					}
+
+				}
+				{
+					p.SetState(993)
+					p.MatchFast(CPPParserSemi)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				p.SetState(995)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133201) != 0) || _la == CPPParserIdentifier {
+					{
+						p.SetState(994)
+						p.Expression()
+					}
+
+				}
+
+			case 2:
+				{
+					p.SetState(997)
+					p.ForRangeDeclaration()
+				}
+				{
+					p.SetState(998)
+					p.MatchFast(CPPParserColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(999)
+					p.ForRangeInitializer()
+				}
+
+			case antlr.ATNInvalidAltNumber:
+				goto errorExit
+			}
+			{
+				p.SetState(1003)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1004)
+				p.Statement()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		{
-			p.SetState(1003)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1004)
-			p.Statement()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -13221,35 +12350,21 @@ func NewForInitStatementContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *ForInitStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForInitStatementContext) ExpressionStatement() IExpressionStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionStatementContext)
+	return nil
 }
 
 func (s *ForInitStatementContext) SimpleDeclaration() ISimpleDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleDeclarationContext)
+	return nil
 }
 
 func (s *ForInitStatementContext) GetRuleContext() antlr.RuleContext {
@@ -13265,9 +12380,10 @@ func (p *CPPParser) ForInitStatement() (localctx IForInitStatementContext) {
 	_ = this
 
 	localctx = NewForInitStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 114, CPPParserRULE_forInitStatement)
 	p.SetState(1010)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13358,51 +12474,30 @@ func NewForRangeDeclarationContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *ForRangeDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForRangeDeclarationContext) DeclSpecifierSeq() IDeclSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierSeqContext)
+	return nil
 }
 
 func (s *ForRangeDeclarationContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *ForRangeDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ForRangeDeclarationContext) LeftBracket() antlr.TerminalNode {
@@ -13410,19 +12505,12 @@ func (s *ForRangeDeclarationContext) LeftBracket() antlr.TerminalNode {
 }
 
 func (s *ForRangeDeclarationContext) IdentifierList() IIdentifierListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierListContext)
+	return nil
 }
 
 func (s *ForRangeDeclarationContext) RightBracket() antlr.TerminalNode {
@@ -13442,7 +12530,7 @@ func (s *ForRangeDeclarationContext) AllPointerOperator() []IPointerOperatorCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerOperatorContext); ok {
-			tst[i] = t.(IPointerOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13451,23 +12539,16 @@ func (s *ForRangeDeclarationContext) AllPointerOperator() []IPointerOperatorCont
 }
 
 func (s *ForRangeDeclarationContext) PointerOperator(i int) IPointerOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
+		if child, ok := ctx.(IPointerOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *ForRangeDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -13483,11 +12564,12 @@ func (p *CPPParser) ForRangeDeclaration() (localctx IForRangeDeclarationContext)
 	_ = this
 
 	localctx = NewForRangeDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 116, CPPParserRULE_forRangeDeclaration)
 	var _la int
 
 	p.SetState(1032)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13496,7 +12578,7 @@ func (p *CPPParser) ForRangeDeclaration() (localctx IForRangeDeclarationContext)
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1013)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 94, p.GetParserRuleContext()) == 1 {
 			{
@@ -13519,7 +12601,7 @@ func (p *CPPParser) ForRangeDeclaration() (localctx IForRangeDeclarationContext)
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1019)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 95, p.GetParserRuleContext()) == 1 {
 			{
@@ -13535,11 +12617,10 @@ func (p *CPPParser) ForRangeDeclaration() (localctx IForRangeDeclarationContext)
 			p.DeclSpecifierSeq()
 		}
 		p.SetState(1025)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == CPPParserDecltype || ((int64((_la-93)) & ^0x3f) == 0 && ((int64(1)<<(_la-93))&2216236679185) != 0) {
 			{
@@ -13548,15 +12629,15 @@ func (p *CPPParser) ForRangeDeclaration() (localctx IForRangeDeclarationContext)
 			}
 
 			p.SetState(1027)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1028)
-			p.Match(CPPParserLeftBracket)
+			p.MatchFast(CPPParserLeftBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13568,7 +12649,7 @@ func (p *CPPParser) ForRangeDeclaration() (localctx IForRangeDeclarationContext)
 		}
 		{
 			p.SetState(1030)
-			p.Match(CPPParserRightBracket)
+			p.MatchFast(CPPParserRightBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13640,35 +12721,21 @@ func NewForRangeInitializerContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *ForRangeInitializerContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForRangeInitializerContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForRangeInitializerContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *ForRangeInitializerContext) GetRuleContext() antlr.RuleContext {
@@ -13684,31 +12751,34 @@ func (p *CPPParser) ForRangeInitializer() (localctx IForRangeInitializerContext)
 	_ = this
 
 	localctx = NewForRangeInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 118, CPPParserRULE_forRangeInitializer)
 	p.SetState(1036)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1034)
-			p.Expression()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserLeftBrace:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1035)
-			p.BracedInitList()
-		}
+		switch _lookahead {
+		case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1034)
+				p.Expression()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserLeftBrace:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1035)
+				p.BracedInitList()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -13802,35 +12872,21 @@ func (s *JumpStatementContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *JumpStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *JumpStatementContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *JumpStatementContext) GetRuleContext() antlr.RuleContext {
@@ -13846,92 +12902,98 @@ func (p *CPPParser) JumpStatement() (localctx IJumpStatementContext) {
 	_ = this
 
 	localctx = NewJumpStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 120, CPPParserRULE_jumpStatement)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1047)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserBreak:
-		{
-			p.SetState(1038)
-			p.Match(CPPParserBreak)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserContinue:
-		{
-			p.SetState(1039)
-			p.Match(CPPParserContinue)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserReturn:
-		{
-			p.SetState(1040)
-			p.Match(CPPParserReturn)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1043)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
+
+		switch _lookahead {
+		case CPPParserBreak:
 			{
-				p.SetState(1041)
-				p.Expression()
+				p.SetState(1038)
+				p.MatchFast(CPPParserBreak)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
 
-		case CPPParserLeftBrace:
+		case CPPParserContinue:
 			{
-				p.SetState(1042)
-				p.BracedInitList()
+				p.SetState(1039)
+				p.MatchFast(CPPParserContinue)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
 
-		case CPPParserSemi:
+		case CPPParserReturn:
+			{
+				p.SetState(1040)
+				p.MatchFast(CPPParserReturn)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1043)
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				switch _lookahead {
+				case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
+					{
+						p.SetState(1041)
+						p.Expression()
+					}
+
+				case CPPParserLeftBrace:
+					{
+						p.SetState(1042)
+						p.BracedInitList()
+					}
+
+				case CPPParserSemi:
+
+				default:
+				}
+			}
+
+		case CPPParserGoto:
+			{
+				p.SetState(1045)
+				p.MatchFast(CPPParserGoto)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1046)
+				p.MatchFast(CPPParserIdentifier)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
 		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	case CPPParserGoto:
-		{
-			p.SetState(1045)
-			p.Match(CPPParserGoto)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1046)
-			p.Match(CPPParserIdentifier)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
+
 	{
 		p.SetState(1049)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13998,19 +13060,12 @@ func NewDeclarationStatementContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *DeclarationStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclarationStatementContext) BlockDeclaration() IBlockDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationStatementContext) GetRuleContext() antlr.RuleContext {
@@ -14026,6 +13081,7 @@ func (p *CPPParser) DeclarationStatement() (localctx IDeclarationStatementContex
 	_ = this
 
 	localctx = NewDeclarationStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 122, CPPParserRULE_declarationStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -14106,7 +13162,7 @@ func (s *DeclarationSeqContext) AllDeclaration() []IDeclarationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDeclarationContext); ok {
-			tst[i] = t.(IDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14115,23 +13171,16 @@ func (s *DeclarationSeqContext) AllDeclaration() []IDeclarationContext {
 }
 
 func (s *DeclarationSeqContext) Declaration(i int) IDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
+		if child, ok := ctx.(IDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationSeqContext) GetRuleContext() antlr.RuleContext {
@@ -14147,16 +13196,16 @@ func (p *CPPParser) DeclarationSeq() (localctx IDeclarationSeqContext) {
 	_ = this
 
 	localctx = NewDeclarationSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 124, CPPParserRULE_declarationSeq)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1054)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543754443169808157) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1612306258827160573) != 0) {
 		{
@@ -14165,11 +13214,11 @@ func (p *CPPParser) DeclarationSeq() (localctx IDeclarationSeqContext) {
 		}
 
 		p.SetState(1056)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -14240,147 +13289,84 @@ func NewDeclarationContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *DeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclarationContext) BlockDeclaration() IBlockDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) FunctionDefinition() IFunctionDefinitionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDefinitionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDefinitionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDefinitionContext)
+	return nil
 }
 
 func (s *DeclarationContext) TemplateDeclaration() ITemplateDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) ExplicitInstantiation() IExplicitInstantiationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExplicitInstantiationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExplicitInstantiationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExplicitInstantiationContext)
+	return nil
 }
 
 func (s *DeclarationContext) ExplicitSpecialization() IExplicitSpecializationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExplicitSpecializationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExplicitSpecializationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExplicitSpecializationContext)
+	return nil
 }
 
 func (s *DeclarationContext) LinkageSpecification() ILinkageSpecificationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILinkageSpecificationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILinkageSpecificationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILinkageSpecificationContext)
+	return nil
 }
 
 func (s *DeclarationContext) NamespaceDefinition() INamespaceDefinitionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceDefinitionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceDefinitionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceDefinitionContext)
+	return nil
 }
 
 func (s *DeclarationContext) EmptyDeclaration_() IEmptyDeclaration_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEmptyDeclaration_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEmptyDeclaration_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEmptyDeclaration_Context)
+	return nil
 }
 
 func (s *DeclarationContext) AttributeDeclaration() IAttributeDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeDeclarationContext)
+	return nil
 }
 
 func (s *DeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -14396,9 +13382,10 @@ func (p *CPPParser) Declaration() (localctx IDeclarationContext) {
 	_ = this
 
 	localctx = NewDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 126, CPPParserRULE_declaration)
 	p.SetState(1067)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14538,131 +13525,75 @@ func NewBlockDeclarationContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *BlockDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BlockDeclarationContext) SimpleDeclaration() ISimpleDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleDeclarationContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) AsmDefinition() IAsmDefinitionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAsmDefinitionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAsmDefinitionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAsmDefinitionContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) NamespaceAliasDefinition() INamespaceAliasDefinitionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceAliasDefinitionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceAliasDefinitionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceAliasDefinitionContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) UsingDeclaration() IUsingDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUsingDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingDeclarationContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) UsingDirective() IUsingDirectiveContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingDirectiveContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUsingDirectiveContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingDirectiveContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) StaticAssertDeclaration() IStaticAssertDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticAssertDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticAssertDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticAssertDeclarationContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) AliasDeclaration() IAliasDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAliasDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAliasDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAliasDeclarationContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) OpaqueEnumDeclaration() IOpaqueEnumDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOpaqueEnumDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOpaqueEnumDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOpaqueEnumDeclarationContext)
+	return nil
 }
 
 func (s *BlockDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -14678,9 +13609,10 @@ func (p *CPPParser) BlockDeclaration() (localctx IBlockDeclarationContext) {
 	_ = this
 
 	localctx = NewBlockDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 128, CPPParserRULE_blockDeclaration)
 	p.SetState(1077)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14823,19 +13755,12 @@ func (s *AliasDeclarationContext) Assign() antlr.TerminalNode {
 }
 
 func (s *AliasDeclarationContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *AliasDeclarationContext) Semi() antlr.TerminalNode {
@@ -14843,19 +13768,12 @@ func (s *AliasDeclarationContext) Semi() antlr.TerminalNode {
 }
 
 func (s *AliasDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *AliasDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -14871,13 +13789,14 @@ func (p *CPPParser) AliasDeclaration() (localctx IAliasDeclarationContext) {
 	_ = this
 
 	localctx = NewAliasDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 130, CPPParserRULE_aliasDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1079)
-		p.Match(CPPParserUsing)
+		p.MatchFast(CPPParserUsing)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14885,18 +13804,17 @@ func (p *CPPParser) AliasDeclaration() (localctx IAliasDeclarationContext) {
 	}
 	{
 		p.SetState(1080)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1082)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -14907,7 +13825,7 @@ func (p *CPPParser) AliasDeclaration() (localctx IAliasDeclarationContext) {
 	}
 	{
 		p.SetState(1084)
-		p.Match(CPPParserAssign)
+		p.MatchFast(CPPParserAssign)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14919,7 +13837,7 @@ func (p *CPPParser) AliasDeclaration() (localctx IAliasDeclarationContext) {
 	}
 	{
 		p.SetState(1086)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15000,51 +13918,30 @@ func (s *SimpleDeclarationContext) Semi() antlr.TerminalNode {
 }
 
 func (s *SimpleDeclarationContext) DeclSpecifierSeq() IDeclSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierSeqContext)
+	return nil
 }
 
 func (s *SimpleDeclarationContext) InitDeclaratorList() IInitDeclaratorListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitDeclaratorListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitDeclaratorListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitDeclaratorListContext)
+	return nil
 }
 
 func (s *SimpleDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *SimpleDeclarationContext) LeftBracket() antlr.TerminalNode {
@@ -15052,19 +13949,12 @@ func (s *SimpleDeclarationContext) LeftBracket() antlr.TerminalNode {
 }
 
 func (s *SimpleDeclarationContext) IdentifierList() IIdentifierListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierListContext)
+	return nil
 }
 
 func (s *SimpleDeclarationContext) RightBracket() antlr.TerminalNode {
@@ -15076,19 +13966,12 @@ func (s *SimpleDeclarationContext) Assign() antlr.TerminalNode {
 }
 
 func (s *SimpleDeclarationContext) InitializerClause() IInitializerClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerClauseContext)
+	return nil
 }
 
 func (s *SimpleDeclarationContext) AllPointerOperator() []IPointerOperatorContext {
@@ -15104,7 +13987,7 @@ func (s *SimpleDeclarationContext) AllPointerOperator() []IPointerOperatorContex
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerOperatorContext); ok {
-			tst[i] = t.(IPointerOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15113,23 +13996,16 @@ func (s *SimpleDeclarationContext) AllPointerOperator() []IPointerOperatorContex
 }
 
 func (s *SimpleDeclarationContext) PointerOperator(i int) IPointerOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
+		if child, ok := ctx.(IPointerOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *SimpleDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -15145,11 +14021,12 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 	_ = this
 
 	localctx = NewSimpleDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 132, CPPParserRULE_simpleDeclaration)
 	var _la int
 
 	p.SetState(1116)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15158,7 +14035,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1089)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 105, p.GetParserRuleContext()) == 1 {
 			{
@@ -15170,11 +14047,10 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 			goto errorExit
 		}
 		p.SetState(1092)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserDecltype || _la == CPPParserOperator || ((int64((_la-85)) & ^0x3f) == 0 && ((int64(1)<<(_la-85))&637725334065409) != 0) {
 			{
@@ -15185,7 +14061,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 		}
 		{
 			p.SetState(1094)
-			p.Match(CPPParserSemi)
+			p.MatchFast(CPPParserSemi)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15199,7 +14075,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 			p.AttributeSpecifierSeq()
 		}
 		p.SetState(1097)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 107, p.GetParserRuleContext()) == 1 {
 			{
@@ -15216,7 +14092,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 		}
 		{
 			p.SetState(1100)
-			p.Match(CPPParserSemi)
+			p.MatchFast(CPPParserSemi)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15230,11 +14106,10 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 			p.DeclSpecifierSeq()
 		}
 		p.SetState(1106)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == CPPParserDecltype || ((int64((_la-93)) & ^0x3f) == 0 && ((int64(1)<<(_la-93))&2216236679185) != 0) {
 			{
@@ -15243,15 +14118,15 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 			}
 
 			p.SetState(1108)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1109)
-			p.Match(CPPParserLeftBracket)
+			p.MatchFast(CPPParserLeftBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15263,7 +14138,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 		}
 		{
 			p.SetState(1111)
-			p.Match(CPPParserRightBracket)
+			p.MatchFast(CPPParserRightBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15271,7 +14146,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 		}
 		{
 			p.SetState(1112)
-			p.Match(CPPParserAssign)
+			p.MatchFast(CPPParserAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15283,7 +14158,7 @@ func (p *CPPParser) SimpleDeclaration() (localctx ISimpleDeclarationContext) {
 		}
 		{
 			p.SetState(1114)
-			p.Match(CPPParserSemi)
+			p.MatchFast(CPPParserSemi)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15385,29 +14260,29 @@ func (p *CPPParser) IdentifierList() (localctx IIdentifierListContext) {
 	_ = this
 
 	localctx = NewIdentifierListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 134, CPPParserRULE_identifierList)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1118)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1123)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1119)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15415,7 +14290,7 @@ func (p *CPPParser) IdentifierList() (localctx IIdentifierListContext) {
 		}
 		{
 			p.SetState(1120)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15423,11 +14298,11 @@ func (p *CPPParser) IdentifierList() (localctx IIdentifierListContext) {
 		}
 
 		p.SetState(1125)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -15504,19 +14379,12 @@ func (s *StaticAssertDeclarationContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *StaticAssertDeclarationContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *StaticAssertDeclarationContext) Comma() antlr.TerminalNode {
@@ -15548,11 +14416,12 @@ func (p *CPPParser) StaticAssertDeclaration() (localctx IStaticAssertDeclaration
 	_ = this
 
 	localctx = NewStaticAssertDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 136, CPPParserRULE_staticAssertDeclaration)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1126)
-		p.Match(CPPParserStatic_assert)
+		p.MatchFast(CPPParserStatic_assert)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15560,7 +14429,7 @@ func (p *CPPParser) StaticAssertDeclaration() (localctx IStaticAssertDeclaration
 	}
 	{
 		p.SetState(1127)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15572,7 +14441,7 @@ func (p *CPPParser) StaticAssertDeclaration() (localctx IStaticAssertDeclaration
 	}
 	{
 		p.SetState(1129)
-		p.Match(CPPParserComma)
+		p.MatchFast(CPPParserComma)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15580,7 +14449,7 @@ func (p *CPPParser) StaticAssertDeclaration() (localctx IStaticAssertDeclaration
 	}
 	{
 		p.SetState(1130)
-		p.Match(CPPParserStringLiteral)
+		p.MatchFast(CPPParserStringLiteral)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15588,7 +14457,7 @@ func (p *CPPParser) StaticAssertDeclaration() (localctx IStaticAssertDeclaration
 	}
 	{
 		p.SetState(1131)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15596,7 +14465,7 @@ func (p *CPPParser) StaticAssertDeclaration() (localctx IStaticAssertDeclaration
 	}
 	{
 		p.SetState(1132)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15679,11 +14548,12 @@ func (p *CPPParser) EmptyDeclaration_() (localctx IEmptyDeclaration_Context) {
 	_ = this
 
 	localctx = NewEmptyDeclaration_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 138, CPPParserRULE_emptyDeclaration_)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1134)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15751,19 +14621,12 @@ func NewAttributeDeclarationContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *AttributeDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AttributeDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *AttributeDeclarationContext) Semi() antlr.TerminalNode {
@@ -15783,6 +14646,7 @@ func (p *CPPParser) AttributeDeclaration() (localctx IAttributeDeclarationContex
 	_ = this
 
 	localctx = NewAttributeDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 140, CPPParserRULE_attributeDeclaration)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -15791,7 +14655,7 @@ func (p *CPPParser) AttributeDeclaration() (localctx IAttributeDeclarationContex
 	}
 	{
 		p.SetState(1137)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15863,51 +14727,30 @@ func NewDeclSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *DeclSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclSpecifierContext) StorageClassSpecifier() IStorageClassSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStorageClassSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStorageClassSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStorageClassSpecifierContext)
+	return nil
 }
 
 func (s *DeclSpecifierContext) TypeSpecifier() ITypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierContext)
+	return nil
 }
 
 func (s *DeclSpecifierContext) FunctionSpecifier() IFunctionSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionSpecifierContext)
+	return nil
 }
 
 func (s *DeclSpecifierContext) Friend() antlr.TerminalNode {
@@ -15935,71 +14778,74 @@ func (p *CPPParser) DeclSpecifier() (localctx IDeclSpecifierContext) {
 	_ = this
 
 	localctx = NewDeclSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 142, CPPParserRULE_declSpecifier)
 	p.SetState(1145)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserExtern, CPPParserMutable, CPPParserRegister, CPPParserStatic, CPPParserThread_local:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1139)
-			p.StorageClassSpecifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserStruct, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1140)
-			p.TypeSpecifier()
-		}
-
-	case CPPParserExplicit, CPPParserInline, CPPParserVirtual:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1141)
-			p.FunctionSpecifier()
-		}
-
-	case CPPParserFriend:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1142)
-			p.Match(CPPParserFriend)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case CPPParserExtern, CPPParserMutable, CPPParserRegister, CPPParserStatic, CPPParserThread_local:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1139)
+				p.StorageClassSpecifier()
 			}
-		}
 
-	case CPPParserTypedef:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(1143)
-			p.Match(CPPParserTypedef)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserStruct, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1140)
+				p.TypeSpecifier()
 			}
-		}
 
-	case CPPParserConstexpr:
-		p.EnterOuterAlt(localctx, 6)
-		{
-			p.SetState(1144)
-			p.Match(CPPParserConstexpr)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case CPPParserExplicit, CPPParserInline, CPPParserVirtual:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1141)
+				p.FunctionSpecifier()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserFriend:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1142)
+				p.MatchFast(CPPParserFriend)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserTypedef:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(1143)
+				p.MatchFast(CPPParserTypedef)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserConstexpr:
+			p.EnterOuterAlt(localctx, 6)
+			{
+				p.SetState(1144)
+				p.MatchFast(CPPParserConstexpr)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -16077,7 +14923,7 @@ func (s *DeclSpecifierSeqContext) AllDeclSpecifier() []IDeclSpecifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDeclSpecifierContext); ok {
-			tst[i] = t.(IDeclSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16086,23 +14932,16 @@ func (s *DeclSpecifierSeqContext) AllDeclSpecifier() []IDeclSpecifierContext {
 }
 
 func (s *DeclSpecifierSeqContext) DeclSpecifier(i int) IDeclSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierContext); ok {
+		if child, ok := ctx.(IDeclSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierContext)
+	return nil
 }
 
 func (s *DeclSpecifierSeqContext) AllAttributeSpecifierSeq() []IAttributeSpecifierSeqContext {
@@ -16118,7 +14957,7 @@ func (s *DeclSpecifierSeqContext) AllAttributeSpecifierSeq() []IAttributeSpecifi
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			tst[i] = t.(IAttributeSpecifierSeqContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16127,23 +14966,16 @@ func (s *DeclSpecifierSeqContext) AllAttributeSpecifierSeq() []IAttributeSpecifi
 }
 
 func (s *DeclSpecifierSeqContext) AttributeSpecifierSeq(i int) IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *DeclSpecifierSeqContext) GetRuleContext() antlr.RuleContext {
@@ -16159,102 +14991,73 @@ func (p *CPPParser) DeclSpecifierSeq() (localctx IDeclSpecifierSeqContext) {
 	_ = this
 
 	localctx = NewDeclSpecifierSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 144, CPPParserRULE_declSpecifierSeq)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1169)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserExplicit, CPPParserExtern, CPPParserFloat, CPPParserFriend, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserRegister, CPPParserShort, CPPParserSigned, CPPParserStatic, CPPParserStruct, CPPParserThread_local, CPPParserTypedef, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(1148)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1 + 1
-		for ok := true; ok; ok = _alt != 1 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1 + 1:
-				{
-					p.SetState(1147)
-					p.DeclSpecifier()
-				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
-			}
-
-			p.SetState(1150)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 112, p.GetParserRuleContext())
+		switch _lookahead {
+		case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserExplicit, CPPParserExtern, CPPParserFloat, CPPParserFriend, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserRegister, CPPParserShort, CPPParserSigned, CPPParserStatic, CPPParserStruct, CPPParserThread_local, CPPParserTypedef, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(1148)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(1153)
-		p.GetErrorHandler().Sync(p)
+			_alt = 1 + 1
+			for ok := true; ok; ok = _alt != 1 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1 + 1:
+					{
+						p.SetState(1147)
+						p.DeclSpecifier()
+					}
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 113, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(1152)
-				p.AttributeSpecifierSeq()
-			}
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-
-	case CPPParserAlignas, CPPParserLeftBracket, CPPParserAttributeGnu:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1155)
-			p.AttributeSpecifierSeq()
-		}
-		{
-			p.SetState(1156)
-			p.DeclSpecifier()
-		}
-		p.SetState(1163)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 115, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				p.SetState(1158)
-				p.GetErrorHandler().Sync(p)
+				p.SetState(1150)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 112, p.GetParserRuleContext())
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
-
-				if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
-					{
-						p.SetState(1157)
-						p.AttributeSpecifierSeq()
-					}
-
-				}
-				{
-					p.SetState(1160)
-					p.DeclSpecifier()
-				}
-
 			}
-			p.SetState(1165)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1153)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 113, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1152)
+					p.AttributeSpecifierSeq()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case CPPParserAlignas, CPPParserLeftBracket, CPPParserAttributeGnu:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1155)
+				p.AttributeSpecifierSeq()
+			}
+			{
+				p.SetState(1156)
+				p.DeclSpecifier()
+			}
+			p.SetState(1163)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -16262,23 +15065,54 @@ func (p *CPPParser) DeclSpecifierSeq() (localctx IDeclSpecifierSeqContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(1167)
-		p.GetErrorHandler().Sync(p)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					p.SetState(1158)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 116, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(1166)
-				p.AttributeSpecifierSeq()
+					if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
+						{
+							p.SetState(1157)
+							p.AttributeSpecifierSeq()
+						}
+
+					}
+					{
+						p.SetState(1160)
+						p.DeclSpecifier()
+					}
+
+				}
+				p.SetState(1165)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 115, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+			p.SetState(1167)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 116, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1166)
+					p.AttributeSpecifierSeq()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
 			}
 
-		} else if p.HasError() { // JIM
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -16377,6 +15211,7 @@ func (p *CPPParser) StorageClassSpecifier() (localctx IStorageClassSpecifierCont
 	_ = this
 
 	localctx = NewStorageClassSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 146, CPPParserRULE_storageClassSpecifier)
 	var _la int
 
@@ -16479,6 +15314,7 @@ func (p *CPPParser) FunctionSpecifier() (localctx IFunctionSpecifierContext) {
 	_ = this
 
 	localctx = NewFunctionSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 148, CPPParserRULE_functionSpecifier)
 	var _la int
 
@@ -16571,11 +15407,12 @@ func (p *CPPParser) TypedefName() (localctx ITypedefNameContext) {
 	_ = this
 
 	localctx = NewTypedefNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 150, CPPParserRULE_typedefName)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1175)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16644,51 +15481,30 @@ func NewTypeSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *TypeSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeSpecifierContext) TrailingTypeSpecifier() ITrailingTypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITrailingTypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITrailingTypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITrailingTypeSpecifierContext)
+	return nil
 }
 
 func (s *TypeSpecifierContext) ClassSpecifier() IClassSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassSpecifierContext)
+	return nil
 }
 
 func (s *TypeSpecifierContext) EnumSpecifier() IEnumSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumSpecifierContext)
+	return nil
 }
 
 func (s *TypeSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -16704,9 +15520,10 @@ func (p *CPPParser) TypeSpecifier() (localctx ITypeSpecifierContext) {
 	_ = this
 
 	localctx = NewTypeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 152, CPPParserRULE_typeSpecifier)
 	p.SetState(1180)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16800,67 +15617,39 @@ func NewTrailingTypeSpecifierContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *TrailingTypeSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TrailingTypeSpecifierContext) SimpleTypeSpecifier() ISimpleTypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTypeSpecifierContext)
+	return nil
 }
 
 func (s *TrailingTypeSpecifierContext) ElaboratedTypeSpecifier() IElaboratedTypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElaboratedTypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IElaboratedTypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElaboratedTypeSpecifierContext)
+	return nil
 }
 
 func (s *TrailingTypeSpecifierContext) TypeNameSpecifier() ITypeNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeNameSpecifierContext)
+	return nil
 }
 
 func (s *TrailingTypeSpecifierContext) CvQualifier() ICvQualifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICvQualifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICvQualifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICvQualifierContext)
+	return nil
 }
 
 func (s *TrailingTypeSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -16876,45 +15665,48 @@ func (p *CPPParser) TrailingTypeSpecifier() (localctx ITrailingTypeSpecifierCont
 	_ = this
 
 	localctx = NewTrailingTypeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 154, CPPParserRULE_trailingTypeSpecifier)
 	p.SetState(1186)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserDecltype, CPPParserDouble, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1182)
-			p.SimpleTypeSpecifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserClass, CPPParserEnum, CPPParserStruct:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1183)
-			p.ElaboratedTypeSpecifier()
-		}
+		switch _lookahead {
+		case CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserDecltype, CPPParserDouble, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1182)
+				p.SimpleTypeSpecifier()
+			}
 
-	case CPPParserTypename_:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1184)
-			p.TypeNameSpecifier()
-		}
+		case CPPParserClass, CPPParserEnum, CPPParserStruct:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1183)
+				p.ElaboratedTypeSpecifier()
+			}
 
-	case CPPParserConst, CPPParserVolatile:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1185)
-			p.CvQualifier()
-		}
+		case CPPParserTypename_:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1184)
+				p.TypeNameSpecifier()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserConst, CPPParserVolatile:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1185)
+				p.CvQualifier()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -16991,7 +15783,7 @@ func (s *TypeSpecifierSeqContext) AllTypeSpecifier() []ITypeSpecifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeSpecifierContext); ok {
-			tst[i] = t.(ITypeSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17000,39 +15792,25 @@ func (s *TypeSpecifierSeqContext) AllTypeSpecifier() []ITypeSpecifierContext {
 }
 
 func (s *TypeSpecifierSeqContext) TypeSpecifier(i int) ITypeSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierContext); ok {
+		if child, ok := ctx.(ITypeSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierContext)
+	return nil
 }
 
 func (s *TypeSpecifierSeqContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *TypeSpecifierSeqContext) GetRuleContext() antlr.RuleContext {
@@ -17048,12 +15826,13 @@ func (p *CPPParser) TypeSpecifierSeq() (localctx ITypeSpecifierSeqContext) {
 	_ = this
 
 	localctx = NewTypeSpecifierSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 156, CPPParserRULE_typeSpecifierSeq)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1189)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17072,14 +15851,14 @@ func (p *CPPParser) TypeSpecifierSeq() (localctx ITypeSpecifierSeqContext) {
 		}
 
 		p.SetState(1191)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 120, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
 	p.SetState(1194)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 121, p.GetParserRuleContext()) == 1 {
 		{
@@ -17165,7 +15944,7 @@ func (s *TrailingTypeSpecifierSeqContext) AllTrailingTypeSpecifier() []ITrailing
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITrailingTypeSpecifierContext); ok {
-			tst[i] = t.(ITrailingTypeSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17174,39 +15953,25 @@ func (s *TrailingTypeSpecifierSeqContext) AllTrailingTypeSpecifier() []ITrailing
 }
 
 func (s *TrailingTypeSpecifierSeqContext) TrailingTypeSpecifier(i int) ITrailingTypeSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITrailingTypeSpecifierContext); ok {
+		if child, ok := ctx.(ITrailingTypeSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITrailingTypeSpecifierContext)
+	return nil
 }
 
 func (s *TrailingTypeSpecifierSeqContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *TrailingTypeSpecifierSeqContext) GetRuleContext() antlr.RuleContext {
@@ -17222,12 +15987,13 @@ func (p *CPPParser) TrailingTypeSpecifierSeq() (localctx ITrailingTypeSpecifierS
 	_ = this
 
 	localctx = NewTrailingTypeSpecifierSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 158, CPPParserRULE_trailingTypeSpecifierSeq)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1197)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17246,14 +16012,14 @@ func (p *CPPParser) TrailingTypeSpecifierSeq() (localctx ITrailingTypeSpecifierS
 		}
 
 		p.SetState(1199)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 122, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
 	p.SetState(1202)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext()) == 1 {
 		{
@@ -17346,6 +16112,7 @@ func (p *CPPParser) SimpleTypeLengthModifier() (localctx ISimpleTypeLengthModifi
 	_ = this
 
 	localctx = NewSimpleTypeLengthModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 160, CPPParserRULE_simpleTypeLengthModifier)
 	var _la int
 
@@ -17443,6 +16210,7 @@ func (p *CPPParser) SimpleTypeSignednessModifier() (localctx ISimpleTypeSignedne
 	_ = this
 
 	localctx = NewSimpleTypeSignednessModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 162, CPPParserRULE_simpleTypeSignednessModifier)
 	var _la int
 
@@ -17537,35 +16305,21 @@ func NewSimpleTypeSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *SimpleTypeSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimpleTypeSpecifierContext) TheTypeName() ITheTypeNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeNameContext)
+	return nil
 }
 
 func (s *SimpleTypeSpecifierContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *SimpleTypeSpecifierContext) Template() antlr.TerminalNode {
@@ -17573,19 +16327,12 @@ func (s *SimpleTypeSpecifierContext) Template() antlr.TerminalNode {
 }
 
 func (s *SimpleTypeSpecifierContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *SimpleTypeSpecifierContext) Char() antlr.TerminalNode {
@@ -17645,19 +16392,12 @@ func (s *SimpleTypeSpecifierContext) Auto() antlr.TerminalNode {
 }
 
 func (s *SimpleTypeSpecifierContext) DecltypeSpecifier() IDecltypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDecltypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDecltypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDecltypeSpecifierContext)
+	return nil
 }
 
 func (s *SimpleTypeSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -17673,9 +16413,10 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 	_ = this
 
 	localctx = NewSimpleTypeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 164, CPPParserRULE_simpleTypeSpecifier)
 	p.SetState(1232)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17684,7 +16425,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1209)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 124, p.GetParserRuleContext()) == 1 {
 			{
@@ -17708,7 +16449,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		}
 		{
 			p.SetState(1213)
-			p.Match(CPPParserTemplate)
+			p.MatchFast(CPPParserTemplate)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17723,7 +16464,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(1216)
-			p.Match(CPPParserChar)
+			p.MatchFast(CPPParserChar)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17734,7 +16475,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1217)
-			p.Match(CPPParserChar16)
+			p.MatchFast(CPPParserChar16)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17745,7 +16486,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(1218)
-			p.Match(CPPParserChar32)
+			p.MatchFast(CPPParserChar32)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17756,7 +16497,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(1219)
-			p.Match(CPPParserWchar)
+			p.MatchFast(CPPParserWchar)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17767,7 +16508,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(1220)
-			p.Match(CPPParserBool)
+			p.MatchFast(CPPParserBool)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17778,7 +16519,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(1221)
-			p.Match(CPPParserShort)
+			p.MatchFast(CPPParserShort)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17789,7 +16530,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 9)
 		{
 			p.SetState(1222)
-			p.Match(CPPParserInt)
+			p.MatchFast(CPPParserInt)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17800,7 +16541,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(1223)
-			p.Match(CPPParserLong)
+			p.MatchFast(CPPParserLong)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17811,7 +16552,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 11)
 		{
 			p.SetState(1224)
-			p.Match(CPPParserFloat)
+			p.MatchFast(CPPParserFloat)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17822,7 +16563,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 12)
 		{
 			p.SetState(1225)
-			p.Match(CPPParserSigned)
+			p.MatchFast(CPPParserSigned)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17833,7 +16574,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 13)
 		{
 			p.SetState(1226)
-			p.Match(CPPParserUnsigned)
+			p.MatchFast(CPPParserUnsigned)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17844,7 +16585,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 14)
 		{
 			p.SetState(1227)
-			p.Match(CPPParserFloat)
+			p.MatchFast(CPPParserFloat)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17855,7 +16596,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 15)
 		{
 			p.SetState(1228)
-			p.Match(CPPParserDouble)
+			p.MatchFast(CPPParserDouble)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17866,7 +16607,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 16)
 		{
 			p.SetState(1229)
-			p.Match(CPPParserVoid)
+			p.MatchFast(CPPParserVoid)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17877,7 +16618,7 @@ func (p *CPPParser) SimpleTypeSpecifier() (localctx ISimpleTypeSpecifierContext)
 		p.EnterOuterAlt(localctx, 17)
 		{
 			p.SetState(1230)
-			p.Match(CPPParserAuto)
+			p.MatchFast(CPPParserAuto)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17958,67 +16699,39 @@ func NewTheTypeNameContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *TheTypeNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TheTypeNameContext) ClassName() IClassNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassNameContext)
+	return nil
 }
 
 func (s *TheTypeNameContext) EnumName() IEnumNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumNameContext)
+	return nil
 }
 
 func (s *TheTypeNameContext) TypedefName() ITypedefNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypedefNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypedefNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypedefNameContext)
+	return nil
 }
 
 func (s *TheTypeNameContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *TheTypeNameContext) GetRuleContext() antlr.RuleContext {
@@ -18034,9 +16747,10 @@ func (p *CPPParser) TheTypeName() (localctx ITheTypeNameContext) {
 	_ = this
 
 	localctx = NewTheTypeNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 166, CPPParserRULE_theTypeName)
 	p.SetState(1238)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18150,19 +16864,12 @@ func (s *DecltypeSpecifierContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *DecltypeSpecifierContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *DecltypeSpecifierContext) Auto() antlr.TerminalNode {
@@ -18182,11 +16889,12 @@ func (p *CPPParser) DecltypeSpecifier() (localctx IDecltypeSpecifierContext) {
 	_ = this
 
 	localctx = NewDecltypeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 168, CPPParserRULE_decltypeSpecifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1240)
-		p.Match(CPPParserDecltype)
+		p.MatchFast(CPPParserDecltype)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18194,14 +16902,14 @@ func (p *CPPParser) DecltypeSpecifier() (localctx IDecltypeSpecifierContext) {
 	}
 	{
 		p.SetState(1241)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1244)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18216,7 +16924,7 @@ func (p *CPPParser) DecltypeSpecifier() (localctx IDecltypeSpecifierContext) {
 	case 2:
 		{
 			p.SetState(1243)
-			p.Match(CPPParserAuto)
+			p.MatchFast(CPPParserAuto)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -18228,7 +16936,7 @@ func (p *CPPParser) DecltypeSpecifier() (localctx IDecltypeSpecifierContext) {
 	}
 	{
 		p.SetState(1246)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18301,19 +17009,12 @@ func NewElaboratedTypeSpecifierContext(parser antlr.Parser, parent antlr.ParserR
 func (s *ElaboratedTypeSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ElaboratedTypeSpecifierContext) ClassKey() IClassKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassKeyContext)
+	return nil
 }
 
 func (s *ElaboratedTypeSpecifierContext) Identifier() antlr.TerminalNode {
@@ -18321,51 +17022,30 @@ func (s *ElaboratedTypeSpecifierContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *ElaboratedTypeSpecifierContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *ElaboratedTypeSpecifierContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *ElaboratedTypeSpecifierContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ElaboratedTypeSpecifierContext) Template() antlr.TerminalNode {
@@ -18389,50 +17069,119 @@ func (p *CPPParser) ElaboratedTypeSpecifier() (localctx IElaboratedTypeSpecifier
 	_ = this
 
 	localctx = NewElaboratedTypeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 170, CPPParserRULE_elaboratedTypeSpecifier)
 	var _la int
 
 	p.SetState(1270)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserClass, CPPParserStruct:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1248)
-			p.ClassKey()
-		}
-		p.SetState(1263)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 131, p.GetParserRuleContext()) {
-		case 1:
-			p.SetState(1250)
-			p.GetErrorHandler().Sync(p)
+		switch _lookahead {
+		case CPPParserClass, CPPParserStruct:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1248)
+				p.ClassKey()
+			}
+			p.SetState(1263)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
-			if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
-				{
-					p.SetState(1249)
-					p.AttributeSpecifierSeq()
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 131, p.GetParserRuleContext()) {
+			case 1:
+				p.SetState(1250)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
 				}
 
-			}
-			p.SetState(1253)
-			p.GetErrorHandler().Sync(p)
+				if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
+					{
+						p.SetState(1249)
+						p.AttributeSpecifierSeq()
+					}
 
-			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 129, p.GetParserRuleContext()) == 1 {
+				}
+				p.SetState(1253)
+				p.SyncParser(p)
+
+				if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 129, p.GetParserRuleContext()) == 1 {
+					{
+						p.SetState(1252)
+						p.nestedNameSpecifier(0)
+					}
+
+				} else if p.HasError() { // JIM
+					goto errorExit
+				}
 				{
-					p.SetState(1252)
+					p.SetState(1255)
+					p.MatchFast(CPPParserIdentifier)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			case 2:
+				{
+					p.SetState(1256)
+					p.SimpleTemplateId()
+				}
+
+			case 3:
+				{
+					p.SetState(1257)
+					p.nestedNameSpecifier(0)
+				}
+				p.SetState(1259)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				if _la == CPPParserTemplate {
+					{
+						p.SetState(1258)
+						p.MatchFast(CPPParserTemplate)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				}
+				{
+					p.SetState(1261)
+					p.SimpleTemplateId()
+				}
+
+			case antlr.ATNInvalidAltNumber:
+				goto errorExit
+			}
+
+		case CPPParserEnum:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1265)
+				p.MatchFast(CPPParserEnum)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1267)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1266)
 					p.nestedNameSpecifier(0)
 				}
 
@@ -18440,86 +17189,18 @@ func (p *CPPParser) ElaboratedTypeSpecifier() (localctx IElaboratedTypeSpecifier
 				goto errorExit
 			}
 			{
-				p.SetState(1255)
-				p.Match(CPPParserIdentifier)
+				p.SetState(1269)
+				p.MatchFast(CPPParserIdentifier)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		case 2:
-			{
-				p.SetState(1256)
-				p.SimpleTemplateId()
-			}
-
-		case 3:
-			{
-				p.SetState(1257)
-				p.nestedNameSpecifier(0)
-			}
-			p.SetState(1259)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-
-			if _la == CPPParserTemplate {
-				{
-					p.SetState(1258)
-					p.Match(CPPParserTemplate)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-
-			}
-			{
-				p.SetState(1261)
-				p.SimpleTemplateId()
-			}
-
-		case antlr.ATNInvalidAltNumber:
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	case CPPParserEnum:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1265)
-			p.Match(CPPParserEnum)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1267)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(1266)
-				p.nestedNameSpecifier(0)
-			}
-
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-		{
-			p.SetState(1269)
-			p.Match(CPPParserIdentifier)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -18598,11 +17279,12 @@ func (p *CPPParser) EnumName() (localctx IEnumNameContext) {
 	_ = this
 
 	localctx = NewEnumNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 172, CPPParserRULE_enumName)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1272)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18673,19 +17355,12 @@ func NewEnumSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *EnumSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumSpecifierContext) EnumHead() IEnumHeadContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumHeadContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumHeadContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumHeadContext)
+	return nil
 }
 
 func (s *EnumSpecifierContext) LeftBrace() antlr.TerminalNode {
@@ -18697,19 +17372,12 @@ func (s *EnumSpecifierContext) RightBrace() antlr.TerminalNode {
 }
 
 func (s *EnumSpecifierContext) EnumeratorList() IEnumeratorListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumeratorListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumeratorListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumeratorListContext)
+	return nil
 }
 
 func (s *EnumSpecifierContext) Comma() antlr.TerminalNode {
@@ -18729,6 +17397,7 @@ func (p *CPPParser) EnumSpecifier() (localctx IEnumSpecifierContext) {
 	_ = this
 
 	localctx = NewEnumSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 174, CPPParserRULE_enumSpecifier)
 	var _la int
 
@@ -18739,18 +17408,17 @@ func (p *CPPParser) EnumSpecifier() (localctx IEnumSpecifierContext) {
 	}
 	{
 		p.SetState(1275)
-		p.Match(CPPParserLeftBrace)
+		p.MatchFast(CPPParserLeftBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1280)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserIdentifier {
 		{
@@ -18758,16 +17426,15 @@ func (p *CPPParser) EnumSpecifier() (localctx IEnumSpecifierContext) {
 			p.EnumeratorList()
 		}
 		p.SetState(1278)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserComma {
 			{
 				p.SetState(1277)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -18779,7 +17446,7 @@ func (p *CPPParser) EnumSpecifier() (localctx IEnumSpecifierContext) {
 	}
 	{
 		p.SetState(1282)
-		p.Match(CPPParserRightBrace)
+		p.MatchFast(CPPParserRightBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18850,35 +17517,21 @@ func NewEnumHeadContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *EnumHeadContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumHeadContext) EnumKey() IEnumKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumKeyContext)
+	return nil
 }
 
 func (s *EnumHeadContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *EnumHeadContext) Identifier() antlr.TerminalNode {
@@ -18886,35 +17539,21 @@ func (s *EnumHeadContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *EnumHeadContext) EnumBase() IEnumBaseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumBaseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumBaseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumBaseContext)
+	return nil
 }
 
 func (s *EnumHeadContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *EnumHeadContext) GetRuleContext() antlr.RuleContext {
@@ -18930,6 +17569,7 @@ func (p *CPPParser) EnumHead() (localctx IEnumHeadContext) {
 	_ = this
 
 	localctx = NewEnumHeadContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 176, CPPParserRULE_enumHead)
 	var _la int
 
@@ -18939,11 +17579,10 @@ func (p *CPPParser) EnumHead() (localctx IEnumHeadContext) {
 		p.EnumKey()
 	}
 	p.SetState(1286)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -18953,15 +17592,14 @@ func (p *CPPParser) EnumHead() (localctx IEnumHeadContext) {
 
 	}
 	p.SetState(1292)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
 		p.SetState(1289)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 137, p.GetParserRuleContext()) == 1 {
 			{
@@ -18974,7 +17612,7 @@ func (p *CPPParser) EnumHead() (localctx IEnumHeadContext) {
 		}
 		{
 			p.SetState(1291)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -18983,11 +17621,10 @@ func (p *CPPParser) EnumHead() (localctx IEnumHeadContext) {
 
 	}
 	p.SetState(1295)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserColon {
 		{
@@ -19061,19 +17698,12 @@ func NewOpaqueEnumDeclarationContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *OpaqueEnumDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *OpaqueEnumDeclarationContext) EnumKey() IEnumKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumKeyContext)
+	return nil
 }
 
 func (s *OpaqueEnumDeclarationContext) Identifier() antlr.TerminalNode {
@@ -19085,35 +17715,21 @@ func (s *OpaqueEnumDeclarationContext) Semi() antlr.TerminalNode {
 }
 
 func (s *OpaqueEnumDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *OpaqueEnumDeclarationContext) EnumBase() IEnumBaseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumBaseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumBaseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumBaseContext)
+	return nil
 }
 
 func (s *OpaqueEnumDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -19129,6 +17745,7 @@ func (p *CPPParser) OpaqueEnumDeclaration() (localctx IOpaqueEnumDeclarationCont
 	_ = this
 
 	localctx = NewOpaqueEnumDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 178, CPPParserRULE_opaqueEnumDeclaration)
 	var _la int
 
@@ -19138,11 +17755,10 @@ func (p *CPPParser) OpaqueEnumDeclaration() (localctx IOpaqueEnumDeclarationCont
 		p.EnumKey()
 	}
 	p.SetState(1299)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -19153,18 +17769,17 @@ func (p *CPPParser) OpaqueEnumDeclaration() (localctx IOpaqueEnumDeclarationCont
 	}
 	{
 		p.SetState(1301)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1303)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserColon {
 		{
@@ -19175,7 +17790,7 @@ func (p *CPPParser) OpaqueEnumDeclaration() (localctx IOpaqueEnumDeclarationCont
 	}
 	{
 		p.SetState(1305)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19268,24 +17883,24 @@ func (p *CPPParser) EnumKey() (localctx IEnumKeyContext) {
 	_ = this
 
 	localctx = NewEnumKeyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 180, CPPParserRULE_enumKey)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1307)
-		p.Match(CPPParserEnum)
+		p.MatchFast(CPPParserEnum)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1309)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserClass || _la == CPPParserStruct {
 		{
@@ -19367,19 +17982,12 @@ func (s *EnumBaseContext) Colon() antlr.TerminalNode {
 }
 
 func (s *EnumBaseContext) TypeSpecifierSeq() ITypeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierSeqContext)
+	return nil
 }
 
 func (s *EnumBaseContext) GetRuleContext() antlr.RuleContext {
@@ -19395,11 +18003,12 @@ func (p *CPPParser) EnumBase() (localctx IEnumBaseContext) {
 	_ = this
 
 	localctx = NewEnumBaseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 182, CPPParserRULE_enumBase)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1311)
-		p.Match(CPPParserColon)
+		p.MatchFast(CPPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19485,7 +18094,7 @@ func (s *EnumeratorListContext) AllEnumeratorDefinition() []IEnumeratorDefinitio
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnumeratorDefinitionContext); ok {
-			tst[i] = t.(IEnumeratorDefinitionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19494,23 +18103,16 @@ func (s *EnumeratorListContext) AllEnumeratorDefinition() []IEnumeratorDefinitio
 }
 
 func (s *EnumeratorListContext) EnumeratorDefinition(i int) IEnumeratorDefinitionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumeratorDefinitionContext); ok {
+		if child, ok := ctx.(IEnumeratorDefinitionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumeratorDefinitionContext)
+	return nil
 }
 
 func (s *EnumeratorListContext) AllComma() []antlr.TerminalNode {
@@ -19534,6 +18136,7 @@ func (p *CPPParser) EnumeratorList() (localctx IEnumeratorListContext) {
 	_ = this
 
 	localctx = NewEnumeratorListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 184, CPPParserRULE_enumeratorList)
 	var _alt int
 
@@ -19543,7 +18146,7 @@ func (p *CPPParser) EnumeratorList() (localctx IEnumeratorListContext) {
 		p.EnumeratorDefinition()
 	}
 	p.SetState(1319)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19555,7 +18158,7 @@ func (p *CPPParser) EnumeratorList() (localctx IEnumeratorListContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1315)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -19568,7 +18171,7 @@ func (p *CPPParser) EnumeratorList() (localctx IEnumeratorListContext) {
 
 		}
 		p.SetState(1321)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -19640,19 +18243,12 @@ func NewEnumeratorDefinitionContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *EnumeratorDefinitionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *EnumeratorDefinitionContext) Enumerator() IEnumeratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumeratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumeratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumeratorContext)
+	return nil
 }
 
 func (s *EnumeratorDefinitionContext) Assign() antlr.TerminalNode {
@@ -19660,19 +18256,12 @@ func (s *EnumeratorDefinitionContext) Assign() antlr.TerminalNode {
 }
 
 func (s *EnumeratorDefinitionContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *EnumeratorDefinitionContext) GetRuleContext() antlr.RuleContext {
@@ -19688,6 +18277,7 @@ func (p *CPPParser) EnumeratorDefinition() (localctx IEnumeratorDefinitionContex
 	_ = this
 
 	localctx = NewEnumeratorDefinitionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 186, CPPParserRULE_enumeratorDefinition)
 	var _la int
 
@@ -19697,16 +18287,15 @@ func (p *CPPParser) EnumeratorDefinition() (localctx IEnumeratorDefinitionContex
 		p.Enumerator()
 	}
 	p.SetState(1325)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAssign {
 		{
 			p.SetState(1323)
-			p.Match(CPPParserAssign)
+			p.MatchFast(CPPParserAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19795,11 +18384,12 @@ func (p *CPPParser) Enumerator() (localctx IEnumeratorContext) {
 	_ = this
 
 	localctx = NewEnumeratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 188, CPPParserRULE_enumerator)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1327)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19867,35 +18457,21 @@ func NewNamespaceNameContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *NamespaceNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NamespaceNameContext) OriginalNamespaceName() IOriginalNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOriginalNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOriginalNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOriginalNamespaceNameContext)
+	return nil
 }
 
 func (s *NamespaceNameContext) NamespaceAlias() INamespaceAliasContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceAliasContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceAliasContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceAliasContext)
+	return nil
 }
 
 func (s *NamespaceNameContext) GetRuleContext() antlr.RuleContext {
@@ -19911,9 +18487,10 @@ func (p *CPPParser) NamespaceName() (localctx INamespaceNameContext) {
 	_ = this
 
 	localctx = NewNamespaceNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 190, CPPParserRULE_namespaceName)
 	p.SetState(1331)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20013,11 +18590,12 @@ func (p *CPPParser) OriginalNamespaceName() (localctx IOriginalNamespaceNameCont
 	_ = this
 
 	localctx = NewOriginalNamespaceNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 192, CPPParserRULE_originalNamespaceName)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1333)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20129,19 +18707,12 @@ func (s *NamespaceDefinitionContext) Identifier(i int) antlr.TerminalNode {
 }
 
 func (s *NamespaceDefinitionContext) DeclarationSeq() IDeclarationSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationSeqContext)
+	return nil
 }
 
 func (s *NamespaceDefinitionContext) AllDoublecolon() []antlr.TerminalNode {
@@ -20165,21 +18736,21 @@ func (p *CPPParser) NamespaceDefinition() (localctx INamespaceDefinitionContext)
 	_ = this
 
 	localctx = NewNamespaceDefinitionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 194, CPPParserRULE_namespaceDefinition)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1336)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserInline {
 		{
 			p.SetState(1335)
-			p.Match(CPPParserInline)
+			p.MatchFast(CPPParserInline)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20189,39 +18760,37 @@ func (p *CPPParser) NamespaceDefinition() (localctx INamespaceDefinitionContext)
 	}
 	{
 		p.SetState(1338)
-		p.Match(CPPParserNamespace)
+		p.MatchFast(CPPParserNamespace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1347)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserIdentifier {
 		{
 			p.SetState(1339)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1344)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == CPPParserDoublecolon {
 			{
 				p.SetState(1340)
-				p.Match(CPPParserDoublecolon)
+				p.MatchFast(CPPParserDoublecolon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20229,7 +18798,7 @@ func (p *CPPParser) NamespaceDefinition() (localctx INamespaceDefinitionContext)
 			}
 			{
 				p.SetState(1341)
-				p.Match(CPPParserIdentifier)
+				p.MatchFast(CPPParserIdentifier)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20237,28 +18806,27 @@ func (p *CPPParser) NamespaceDefinition() (localctx INamespaceDefinitionContext)
 			}
 
 			p.SetState(1346)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	}
 	{
 		p.SetState(1349)
-		p.Match(CPPParserLeftBrace)
+		p.MatchFast(CPPParserLeftBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1351)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543754443169808157) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1612306258827160573) != 0) {
 		{
@@ -20272,7 +18840,7 @@ func (p *CPPParser) NamespaceDefinition() (localctx INamespaceDefinitionContext)
 	}
 	{
 		p.SetState(1353)
-		p.Match(CPPParserRightBrace)
+		p.MatchFast(CPPParserRightBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20355,11 +18923,12 @@ func (p *CPPParser) NamespaceAlias() (localctx INamespaceAliasContext) {
 	_ = this
 
 	localctx = NewNamespaceAliasContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 196, CPPParserRULE_namespaceAlias)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1355)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20442,19 +19011,12 @@ func (s *NamespaceAliasDefinitionContext) Assign() antlr.TerminalNode {
 }
 
 func (s *NamespaceAliasDefinitionContext) QualifiedNamespaceSpecifier() IQualifiedNamespaceSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceSpecifierContext)
+	return nil
 }
 
 func (s *NamespaceAliasDefinitionContext) Semi() antlr.TerminalNode {
@@ -20474,11 +19036,12 @@ func (p *CPPParser) NamespaceAliasDefinition() (localctx INamespaceAliasDefiniti
 	_ = this
 
 	localctx = NewNamespaceAliasDefinitionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 198, CPPParserRULE_namespaceAliasDefinition)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1357)
-		p.Match(CPPParserNamespace)
+		p.MatchFast(CPPParserNamespace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20486,7 +19049,7 @@ func (p *CPPParser) NamespaceAliasDefinition() (localctx INamespaceAliasDefiniti
 	}
 	{
 		p.SetState(1358)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20494,7 +19057,7 @@ func (p *CPPParser) NamespaceAliasDefinition() (localctx INamespaceAliasDefiniti
 	}
 	{
 		p.SetState(1359)
-		p.Match(CPPParserAssign)
+		p.MatchFast(CPPParserAssign)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20506,7 +19069,7 @@ func (p *CPPParser) NamespaceAliasDefinition() (localctx INamespaceAliasDefiniti
 	}
 	{
 		p.SetState(1361)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20574,35 +19137,21 @@ func NewQualifiedNamespaceSpecifierContext(parser antlr.Parser, parent antlr.Par
 func (s *QualifiedNamespaceSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *QualifiedNamespaceSpecifierContext) NamespaceName() INamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceNameContext)
+	return nil
 }
 
 func (s *QualifiedNamespaceSpecifierContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *QualifiedNamespaceSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -20618,10 +19167,11 @@ func (p *CPPParser) QualifiedNamespaceSpecifier() (localctx IQualifiedNamespaceS
 	_ = this
 
 	localctx = NewQualifiedNamespaceSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 200, CPPParserRULE_qualifiedNamespaceSpecifier)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1364)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
 		{
@@ -20706,19 +19256,12 @@ func (s *UsingDeclarationContext) Using() antlr.TerminalNode {
 }
 
 func (s *UsingDeclarationContext) UnqualifiedId() IUnqualifiedIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnqualifiedIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnqualifiedIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnqualifiedIdContext)
+	return nil
 }
 
 func (s *UsingDeclarationContext) Semi() antlr.TerminalNode {
@@ -20726,19 +19269,12 @@ func (s *UsingDeclarationContext) Semi() antlr.TerminalNode {
 }
 
 func (s *UsingDeclarationContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *UsingDeclarationContext) Doublecolon() antlr.TerminalNode {
@@ -20762,20 +19298,21 @@ func (p *CPPParser) UsingDeclaration() (localctx IUsingDeclarationContext) {
 	_ = this
 
 	localctx = NewUsingDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 202, CPPParserRULE_usingDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1368)
-		p.Match(CPPParserUsing)
+		p.MatchFast(CPPParserUsing)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1374)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20783,16 +19320,15 @@ func (p *CPPParser) UsingDeclaration() (localctx IUsingDeclarationContext) {
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 152, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(1370)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserTypename_ {
 			{
 				p.SetState(1369)
-				p.Match(CPPParserTypename_)
+				p.MatchFast(CPPParserTypename_)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20808,7 +19344,7 @@ func (p *CPPParser) UsingDeclaration() (localctx IUsingDeclarationContext) {
 	case 2:
 		{
 			p.SetState(1373)
-			p.Match(CPPParserDoublecolon)
+			p.MatchFast(CPPParserDoublecolon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20824,7 +19360,7 @@ func (p *CPPParser) UsingDeclaration() (localctx IUsingDeclarationContext) {
 	}
 	{
 		p.SetState(1377)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20904,19 +19440,12 @@ func (s *UsingDirectiveContext) Namespace() antlr.TerminalNode {
 }
 
 func (s *UsingDirectiveContext) NamespaceName() INamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceNameContext)
+	return nil
 }
 
 func (s *UsingDirectiveContext) Semi() antlr.TerminalNode {
@@ -20924,35 +19453,21 @@ func (s *UsingDirectiveContext) Semi() antlr.TerminalNode {
 }
 
 func (s *UsingDirectiveContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *UsingDirectiveContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *UsingDirectiveContext) GetRuleContext() antlr.RuleContext {
@@ -20968,16 +19483,16 @@ func (p *CPPParser) UsingDirective() (localctx IUsingDirectiveContext) {
 	_ = this
 
 	localctx = NewUsingDirectiveContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 204, CPPParserRULE_usingDirective)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1380)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -20988,7 +19503,7 @@ func (p *CPPParser) UsingDirective() (localctx IUsingDirectiveContext) {
 	}
 	{
 		p.SetState(1382)
-		p.Match(CPPParserUsing)
+		p.MatchFast(CPPParserUsing)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20996,14 +19511,14 @@ func (p *CPPParser) UsingDirective() (localctx IUsingDirectiveContext) {
 	}
 	{
 		p.SetState(1383)
-		p.Match(CPPParserNamespace)
+		p.MatchFast(CPPParserNamespace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1385)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext()) == 1 {
 		{
@@ -21020,7 +19535,7 @@ func (p *CPPParser) UsingDirective() (localctx IUsingDirectiveContext) {
 	}
 	{
 		p.SetState(1388)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21123,11 +19638,12 @@ func (p *CPPParser) AsmDefinition() (localctx IAsmDefinitionContext) {
 	_ = this
 
 	localctx = NewAsmDefinitionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 206, CPPParserRULE_asmDefinition)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1390)
-		p.Match(CPPParserAsm)
+		p.MatchFast(CPPParserAsm)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21135,7 +19651,7 @@ func (p *CPPParser) AsmDefinition() (localctx IAsmDefinitionContext) {
 	}
 	{
 		p.SetState(1391)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21143,7 +19659,7 @@ func (p *CPPParser) AsmDefinition() (localctx IAsmDefinitionContext) {
 	}
 	{
 		p.SetState(1392)
-		p.Match(CPPParserStringLiteral)
+		p.MatchFast(CPPParserStringLiteral)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21151,7 +19667,7 @@ func (p *CPPParser) AsmDefinition() (localctx IAsmDefinitionContext) {
 	}
 	{
 		p.SetState(1393)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21159,7 +19675,7 @@ func (p *CPPParser) AsmDefinition() (localctx IAsmDefinitionContext) {
 	}
 	{
 		p.SetState(1394)
-		p.Match(CPPParserSemi)
+		p.MatchFast(CPPParserSemi)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21247,35 +19763,21 @@ func (s *LinkageSpecificationContext) RightBrace() antlr.TerminalNode {
 }
 
 func (s *LinkageSpecificationContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *LinkageSpecificationContext) DeclarationSeq() IDeclarationSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationSeqContext)
+	return nil
 }
 
 func (s *LinkageSpecificationContext) GetRuleContext() antlr.RuleContext {
@@ -21291,13 +19793,14 @@ func (p *CPPParser) LinkageSpecification() (localctx ILinkageSpecificationContex
 	_ = this
 
 	localctx = NewLinkageSpecificationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 208, CPPParserRULE_linkageSpecification)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1396)
-		p.Match(CPPParserExtern)
+		p.MatchFast(CPPParserExtern)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21305,60 +19808,61 @@ func (p *CPPParser) LinkageSpecification() (localctx ILinkageSpecificationContex
 	}
 	{
 		p.SetState(1397)
-		p.Match(CPPParserStringLiteral)
+		p.MatchFast(CPPParserStringLiteral)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1404)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftBrace:
-		{
-			p.SetState(1398)
-			p.Match(CPPParserLeftBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1400)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543754443169808157) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1612306258827160573) != 0) {
+		switch _lookahead {
+		case CPPParserLeftBrace:
 			{
-				p.SetState(1399)
-				p.DeclarationSeq()
+				p.SetState(1398)
+				p.MatchFast(CPPParserLeftBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(1402)
-			p.Match(CPPParserRightBrace)
+			p.SetState(1400)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case CPPParserAlignas, CPPParserAsm, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserExplicit, CPPParserExtern, CPPParserFloat, CPPParserFriend, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserNamespace, CPPParserOperator, CPPParserRegister, CPPParserShort, CPPParserSigned, CPPParserStatic, CPPParserStatic_assert, CPPParserStruct, CPPParserTemplate, CPPParserThread_local, CPPParserTypedef, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserUsing, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserStar, CPPParserAnd, CPPParserTilde, CPPParserAndAnd, CPPParserDoublecolon, CPPParserSemi, CPPParserEllipsis, CPPParserAttributeGnu, CPPParserIdentifier:
-		{
-			p.SetState(1403)
-			p.Declaration()
-		}
+			if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543754443169808157) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1612306258827160573) != 0) {
+				{
+					p.SetState(1399)
+					p.DeclarationSeq()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+			{
+				p.SetState(1402)
+				p.MatchFast(CPPParserRightBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserAlignas, CPPParserAsm, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserExplicit, CPPParserExtern, CPPParserFloat, CPPParserFriend, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserNamespace, CPPParserOperator, CPPParserRegister, CPPParserShort, CPPParserSigned, CPPParserStatic, CPPParserStatic_assert, CPPParserStruct, CPPParserTemplate, CPPParserThread_local, CPPParserTypedef, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserUsing, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserStar, CPPParserAnd, CPPParserTilde, CPPParserAndAnd, CPPParserDoublecolon, CPPParserSemi, CPPParserEllipsis, CPPParserAttributeGnu, CPPParserIdentifier:
+			{
+				p.SetState(1403)
+				p.Declaration()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -21434,7 +19938,7 @@ func (s *AttributeSpecifierSeqContext) AllAttributeSpecifier() []IAttributeSpeci
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeSpecifierContext); ok {
-			tst[i] = t.(IAttributeSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -21443,23 +19947,16 @@ func (s *AttributeSpecifierSeqContext) AllAttributeSpecifier() []IAttributeSpeci
 }
 
 func (s *AttributeSpecifierSeqContext) AttributeSpecifier(i int) IAttributeSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierContext); ok {
+		if child, ok := ctx.(IAttributeSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierContext)
+	return nil
 }
 
 func (s *AttributeSpecifierSeqContext) GetRuleContext() antlr.RuleContext {
@@ -21475,12 +19972,13 @@ func (p *CPPParser) AttributeSpecifierSeq() (localctx IAttributeSpecifierSeqCont
 	_ = this
 
 	localctx = NewAttributeSpecifierSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 210, CPPParserRULE_attributeSpecifierSeq)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1407)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21499,7 +19997,7 @@ func (p *CPPParser) AttributeSpecifierSeq() (localctx IAttributeSpecifierSeqCont
 		}
 
 		p.SetState(1409)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 157, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -21593,35 +20091,21 @@ func (s *AttributeSpecifierContext) RightBracket(i int) antlr.TerminalNode {
 }
 
 func (s *AttributeSpecifierContext) AttributeList() IAttributeListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeListContext)
+	return nil
 }
 
 func (s *AttributeSpecifierContext) AlignmentSpecifier() IAlignmentSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAlignmentSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAlignmentSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAlignmentSpecifierContext)
+	return nil
 }
 
 func (s *AttributeSpecifierContext) AttributeGnu() antlr.TerminalNode {
@@ -21645,19 +20129,12 @@ func (s *AttributeSpecifierContext) RightParen(i int) antlr.TerminalNode {
 }
 
 func (s *AttributeSpecifierContext) BalancedTokenSeq() IBalancedTokenSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBalancedTokenSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBalancedTokenSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBalancedTokenSeqContext)
+	return nil
 }
 
 func (s *AttributeSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -21673,132 +20150,133 @@ func (p *CPPParser) AttributeSpecifier() (localctx IAttributeSpecifierContext) {
 	_ = this
 
 	localctx = NewAttributeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 212, CPPParserRULE_attributeSpecifier)
 	var _la int
 
 	p.SetState(1427)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftBracket:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1411)
-			p.Match(CPPParserLeftBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1412)
-			p.Match(CPPParserLeftBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1414)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserIdentifier {
+		switch _lookahead {
+		case CPPParserLeftBracket:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1413)
-				p.AttributeList()
+				p.SetState(1411)
+				p.MatchFast(CPPParserLeftBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1412)
+				p.MatchFast(CPPParserLeftBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1414)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		}
-		{
-			p.SetState(1416)
-			p.Match(CPPParserRightBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1417)
-			p.Match(CPPParserRightBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
+			if _la == CPPParserIdentifier {
+				{
+					p.SetState(1413)
+					p.AttributeList()
+				}
 
-	case CPPParserAlignas:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1418)
-			p.AlignmentSpecifier()
-		}
+			}
+			{
+				p.SetState(1416)
+				p.MatchFast(CPPParserRightBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1417)
+				p.MatchFast(CPPParserRightBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	case CPPParserAttributeGnu:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1419)
-			p.Match(CPPParserAttributeGnu)
+		case CPPParserAlignas:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1418)
+				p.AlignmentSpecifier()
+			}
+
+		case CPPParserAttributeGnu:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1419)
+				p.MatchFast(CPPParserAttributeGnu)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1420)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1421)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1423)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(1420)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-88080385) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&1048575) != 0) {
+				{
+					p.SetState(1422)
+					p.BalancedTokenSeq()
+				}
+
 			}
-		}
-		{
-			p.SetState(1421)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(1425)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		p.SetState(1423)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
+			{
+				p.SetState(1426)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
-
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-88080385) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&1048575) != 0) {
-			{
-				p.SetState(1422)
-				p.BalancedTokenSeq()
-			}
-
-		}
-		{
-			p.SetState(1425)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1426)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -21878,35 +20356,21 @@ func (s *AlignmentSpecifierContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *AlignmentSpecifierContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *AlignmentSpecifierContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *AlignmentSpecifierContext) Ellipsis() antlr.TerminalNode {
@@ -21926,13 +20390,14 @@ func (p *CPPParser) AlignmentSpecifier() (localctx IAlignmentSpecifierContext) {
 	_ = this
 
 	localctx = NewAlignmentSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 214, CPPParserRULE_alignmentSpecifier)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1429)
-		p.Match(CPPParserAlignas)
+		p.MatchFast(CPPParserAlignas)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21940,14 +20405,14 @@ func (p *CPPParser) AlignmentSpecifier() (localctx IAlignmentSpecifierContext) {
 	}
 	{
 		p.SetState(1430)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1433)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21969,16 +20434,15 @@ func (p *CPPParser) AlignmentSpecifier() (localctx IAlignmentSpecifierContext) {
 		goto errorExit
 	}
 	p.SetState(1436)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(1435)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21988,7 +20452,7 @@ func (p *CPPParser) AlignmentSpecifier() (localctx IAlignmentSpecifierContext) {
 	}
 	{
 		p.SetState(1438)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22071,7 +20535,7 @@ func (s *AttributeListContext) AllAttribute() []IAttributeContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeContext); ok {
-			tst[i] = t.(IAttributeContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22080,23 +20544,16 @@ func (s *AttributeListContext) AllAttribute() []IAttributeContext {
 }
 
 func (s *AttributeListContext) Attribute(i int) IAttributeContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeContext); ok {
+		if child, ok := ctx.(IAttributeContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeContext)
+	return nil
 }
 
 func (s *AttributeListContext) AllComma() []antlr.TerminalNode {
@@ -22124,6 +20581,7 @@ func (p *CPPParser) AttributeList() (localctx IAttributeListContext) {
 	_ = this
 
 	localctx = NewAttributeListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 216, CPPParserRULE_attributeList)
 	var _la int
 
@@ -22133,16 +20591,15 @@ func (p *CPPParser) AttributeList() (localctx IAttributeListContext) {
 		p.Attribute()
 	}
 	p.SetState(1445)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1441)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -22154,23 +20611,22 @@ func (p *CPPParser) AttributeList() (localctx IAttributeListContext) {
 		}
 
 		p.SetState(1447)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1449)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(1448)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -22246,19 +20702,12 @@ func (s *AttributeContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *AttributeContext) AttributeNamespace() IAttributeNamespaceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeNamespaceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeNamespaceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeNamespaceContext)
+	return nil
 }
 
 func (s *AttributeContext) Doublecolon() antlr.TerminalNode {
@@ -22266,19 +20715,12 @@ func (s *AttributeContext) Doublecolon() antlr.TerminalNode {
 }
 
 func (s *AttributeContext) AttributeArgumentClause() IAttributeArgumentClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeArgumentClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeArgumentClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeArgumentClauseContext)
+	return nil
 }
 
 func (s *AttributeContext) GetRuleContext() antlr.RuleContext {
@@ -22294,12 +20736,13 @@ func (p *CPPParser) Attribute() (localctx IAttributeContext) {
 	_ = this
 
 	localctx = NewAttributeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 218, CPPParserRULE_attribute)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1454)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 165, p.GetParserRuleContext()) == 1 {
 		{
@@ -22308,7 +20751,7 @@ func (p *CPPParser) Attribute() (localctx IAttributeContext) {
 		}
 		{
 			p.SetState(1452)
-			p.Match(CPPParserDoublecolon)
+			p.MatchFast(CPPParserDoublecolon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -22320,18 +20763,17 @@ func (p *CPPParser) Attribute() (localctx IAttributeContext) {
 	}
 	{
 		p.SetState(1456)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1458)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserLeftParen {
 		{
@@ -22417,11 +20859,12 @@ func (p *CPPParser) AttributeNamespace() (localctx IAttributeNamespaceContext) {
 	_ = this
 
 	localctx = NewAttributeNamespaceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 220, CPPParserRULE_attributeNamespace)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1460)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22498,19 +20941,12 @@ func (s *AttributeArgumentClauseContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *AttributeArgumentClauseContext) BalancedTokenSeq() IBalancedTokenSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBalancedTokenSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBalancedTokenSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBalancedTokenSeqContext)
+	return nil
 }
 
 func (s *AttributeArgumentClauseContext) GetRuleContext() antlr.RuleContext {
@@ -22526,24 +20962,24 @@ func (p *CPPParser) AttributeArgumentClause() (localctx IAttributeArgumentClause
 	_ = this
 
 	localctx = NewAttributeArgumentClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 222, CPPParserRULE_attributeArgumentClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1462)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1464)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-88080385) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&1048575) != 0) {
 		{
@@ -22554,7 +20990,7 @@ func (p *CPPParser) AttributeArgumentClause() (localctx IAttributeArgumentClause
 	}
 	{
 		p.SetState(1466)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -22634,7 +21070,7 @@ func (s *BalancedTokenSeqContext) AllBalancedToken() []IBalancedTokenContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBalancedTokenContext); ok {
-			tst[i] = t.(IBalancedTokenContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22643,23 +21079,16 @@ func (s *BalancedTokenSeqContext) AllBalancedToken() []IBalancedTokenContext {
 }
 
 func (s *BalancedTokenSeqContext) BalancedToken(i int) IBalancedTokenContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBalancedTokenContext); ok {
+		if child, ok := ctx.(IBalancedTokenContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBalancedTokenContext)
+	return nil
 }
 
 func (s *BalancedTokenSeqContext) GetRuleContext() antlr.RuleContext {
@@ -22675,16 +21104,16 @@ func (p *CPPParser) BalancedTokenSeq() (localctx IBalancedTokenSeqContext) {
 	_ = this
 
 	localctx = NewBalancedTokenSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 224, CPPParserRULE_balancedTokenSeq)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1469)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-88080385) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&1048575) != 0) {
 		{
@@ -22693,11 +21122,11 @@ func (p *CPPParser) BalancedTokenSeq() (localctx IBalancedTokenSeqContext) {
 		}
 
 		p.SetState(1471)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -22780,19 +21209,12 @@ func (s *BalancedTokenContext) LeftParen(i int) antlr.TerminalNode {
 }
 
 func (s *BalancedTokenContext) BalancedTokenSeq() IBalancedTokenSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBalancedTokenSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBalancedTokenSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBalancedTokenSeqContext)
+	return nil
 }
 
 func (s *BalancedTokenContext) AllRightParen() []antlr.TerminalNode {
@@ -22848,126 +21270,129 @@ func (p *CPPParser) BalancedToken() (localctx IBalancedTokenContext) {
 	_ = this
 
 	localctx = NewBalancedTokenContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 226, CPPParserRULE_balancedToken)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1490)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftParen:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1473)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1474)
-			p.BalancedTokenSeq()
-		}
-		{
-			p.SetState(1475)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserLeftBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1477)
-			p.Match(CPPParserLeftBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1478)
-			p.BalancedTokenSeq()
-		}
-		{
-			p.SetState(1479)
-			p.Match(CPPParserRightBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserLeftBrace:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1481)
-			p.Match(CPPParserLeftBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1482)
-			p.BalancedTokenSeq()
-		}
-		{
-			p.SetState(1483)
-			p.Match(CPPParserRightBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserMultiLineMacro, CPPParserDirective, CPPParserAlignas, CPPParserAlignof, CPPParserAsm, CPPParserAuto, CPPParserBool, CPPParserBreak, CPPParserCase, CPPParserCatch, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserConst_cast, CPPParserContinue, CPPParserDecltype, CPPParserDefault, CPPParserDelete, CPPParserDo, CPPParserDouble, CPPParserDynamic_cast, CPPParserElse, CPPParserEnum, CPPParserExplicit, CPPParserExport, CPPParserExtern, CPPParserFalse_, CPPParserFinal, CPPParserFloat, CPPParserFor, CPPParserFriend, CPPParserGoto, CPPParserIf, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserNamespace, CPPParserNew, CPPParserNoexcept, CPPParserNullptr, CPPParserOperator, CPPParserOverride, CPPParserPrivate, CPPParserProtected, CPPParserPublic, CPPParserRegister, CPPParserReinterpret_cast, CPPParserReturn, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic, CPPParserStatic_assert, CPPParserStatic_cast, CPPParserStruct, CPPParserSwitch, CPPParserTemplate, CPPParserThis, CPPParserThread_local, CPPParserThrow, CPPParserTrue_, CPPParserTry, CPPParserTypedef, CPPParserTypeid_, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserUsing, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserWhile, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserDiv, CPPParserMod, CPPParserCaret, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserAssign, CPPParserLess, CPPParserGreater, CPPParserPlusAssign, CPPParserMinusAssign, CPPParserStarAssign, CPPParserDivAssign, CPPParserModAssign, CPPParserXorAssign, CPPParserAndAssign, CPPParserOrAssign, CPPParserLeftShiftAssign, CPPParserRightShiftAssign, CPPParserEqual, CPPParserNotEqual, CPPParserLessEqual, CPPParserGreaterEqual, CPPParserAndAnd, CPPParserOrOr, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserComma, CPPParserArrowStar, CPPParserArrow, CPPParserQuestion, CPPParserColon, CPPParserDoublecolon, CPPParserSemi, CPPParserDot, CPPParserDotStar, CPPParserEllipsis, CPPParserAttributeGnu, CPPParserPragmaDirective, CPPParserIdentifier, CPPParserDecimalLiteral, CPPParserOctalLiteral, CPPParserHexadecimalLiteral, CPPParserBinaryLiteral, CPPParserIntegersuffix, CPPParserUserDefinedIntegerLiteral, CPPParserUserDefinedFloatingLiteral, CPPParserUserDefinedStringLiteral, CPPParserUserDefinedCharacterLiteral, CPPParserWhitespace, CPPParserNewline, CPPParserBlockComment, CPPParserLineComment:
-		p.EnterOuterAlt(localctx, 4)
-		p.SetState(1486)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(1485)
-					_la = p.GetTokenStream().LA(1)
 
-					if _la <= 0 || ((int64((_la-85)) & ^0x3f) == 0 && ((int64(1)<<(_la-85))&63) != 0) {
-						p.GetErrorHandler().RecoverInline(p)
-					} else {
-						p.GetErrorHandler().ReportMatch(p)
-						p.Consume()
-					}
+		switch _lookahead {
+		case CPPParserLeftParen:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1473)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
 				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+			}
+			{
+				p.SetState(1474)
+				p.BalancedTokenSeq()
+			}
+			{
+				p.SetState(1475)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
 
-			p.SetState(1488)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 169, p.GetParserRuleContext())
+		case CPPParserLeftBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1477)
+				p.MatchFast(CPPParserLeftBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1478)
+				p.BalancedTokenSeq()
+			}
+			{
+				p.SetState(1479)
+				p.MatchFast(CPPParserRightBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserLeftBrace:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1481)
+				p.MatchFast(CPPParserLeftBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1482)
+				p.BalancedTokenSeq()
+			}
+			{
+				p.SetState(1483)
+				p.MatchFast(CPPParserRightBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserMultiLineMacro, CPPParserDirective, CPPParserAlignas, CPPParserAlignof, CPPParserAsm, CPPParserAuto, CPPParserBool, CPPParserBreak, CPPParserCase, CPPParserCatch, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserConst_cast, CPPParserContinue, CPPParserDecltype, CPPParserDefault, CPPParserDelete, CPPParserDo, CPPParserDouble, CPPParserDynamic_cast, CPPParserElse, CPPParserEnum, CPPParserExplicit, CPPParserExport, CPPParserExtern, CPPParserFalse_, CPPParserFinal, CPPParserFloat, CPPParserFor, CPPParserFriend, CPPParserGoto, CPPParserIf, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserNamespace, CPPParserNew, CPPParserNoexcept, CPPParserNullptr, CPPParserOperator, CPPParserOverride, CPPParserPrivate, CPPParserProtected, CPPParserPublic, CPPParserRegister, CPPParserReinterpret_cast, CPPParserReturn, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic, CPPParserStatic_assert, CPPParserStatic_cast, CPPParserStruct, CPPParserSwitch, CPPParserTemplate, CPPParserThis, CPPParserThread_local, CPPParserThrow, CPPParserTrue_, CPPParserTry, CPPParserTypedef, CPPParserTypeid_, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserUsing, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserWhile, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserDiv, CPPParserMod, CPPParserCaret, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserAssign, CPPParserLess, CPPParserGreater, CPPParserPlusAssign, CPPParserMinusAssign, CPPParserStarAssign, CPPParserDivAssign, CPPParserModAssign, CPPParserXorAssign, CPPParserAndAssign, CPPParserOrAssign, CPPParserLeftShiftAssign, CPPParserRightShiftAssign, CPPParserEqual, CPPParserNotEqual, CPPParserLessEqual, CPPParserGreaterEqual, CPPParserAndAnd, CPPParserOrOr, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserComma, CPPParserArrowStar, CPPParserArrow, CPPParserQuestion, CPPParserColon, CPPParserDoublecolon, CPPParserSemi, CPPParserDot, CPPParserDotStar, CPPParserEllipsis, CPPParserAttributeGnu, CPPParserPragmaDirective, CPPParserIdentifier, CPPParserDecimalLiteral, CPPParserOctalLiteral, CPPParserHexadecimalLiteral, CPPParserBinaryLiteral, CPPParserIntegersuffix, CPPParserUserDefinedIntegerLiteral, CPPParserUserDefinedFloatingLiteral, CPPParserUserDefinedStringLiteral, CPPParserUserDefinedCharacterLiteral, CPPParserWhitespace, CPPParserNewline, CPPParserBlockComment, CPPParserLineComment:
+			p.EnterOuterAlt(localctx, 4)
+			p.SetState(1486)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
-		}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(1485)
+						_la = p.GetTokenStream().LA(1)
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+						if _la <= 0 || ((int64((_la-85)) & ^0x3f) == 0 && ((int64(1)<<(_la-85))&63) != 0) {
+							p.GetErrorHandler().RecoverInline(p)
+						} else {
+							p.GetErrorHandler().ReportMatch(p)
+							p.Consume()
+						}
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
+
+				p.SetState(1488)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 169, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -23045,7 +21470,7 @@ func (s *InitDeclaratorListContext) AllInitDeclarator() []IInitDeclaratorContext
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInitDeclaratorContext); ok {
-			tst[i] = t.(IInitDeclaratorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23054,23 +21479,16 @@ func (s *InitDeclaratorListContext) AllInitDeclarator() []IInitDeclaratorContext
 }
 
 func (s *InitDeclaratorListContext) InitDeclarator(i int) IInitDeclaratorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitDeclaratorContext); ok {
+		if child, ok := ctx.(IInitDeclaratorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitDeclaratorContext)
+	return nil
 }
 
 func (s *InitDeclaratorListContext) AllComma() []antlr.TerminalNode {
@@ -23094,6 +21512,7 @@ func (p *CPPParser) InitDeclaratorList() (localctx IInitDeclaratorListContext) {
 	_ = this
 
 	localctx = NewInitDeclaratorListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 228, CPPParserRULE_initDeclaratorList)
 	var _la int
 
@@ -23103,16 +21522,15 @@ func (p *CPPParser) InitDeclaratorList() (localctx IInitDeclaratorListContext) {
 		p.InitDeclarator()
 	}
 	p.SetState(1497)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1493)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -23124,11 +21542,11 @@ func (p *CPPParser) InitDeclaratorList() (localctx IInitDeclaratorListContext) {
 		}
 
 		p.SetState(1499)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -23192,35 +21610,21 @@ func NewInitDeclaratorContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *InitDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *InitDeclaratorContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *InitDeclaratorContext) Initializer() IInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerContext)
+	return nil
 }
 
 func (s *InitDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -23236,6 +21640,7 @@ func (p *CPPParser) InitDeclarator() (localctx IInitDeclaratorContext) {
 	_ = this
 
 	localctx = NewInitDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 230, CPPParserRULE_initDeclarator)
 	var _la int
 
@@ -23245,11 +21650,10 @@ func (p *CPPParser) InitDeclarator() (localctx IInitDeclaratorContext) {
 		p.Declarator()
 	}
 	p.SetState(1502)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if (int64((_la-85)) & ^0x3f) == 0 && ((int64(1)<<(_la-85))&65553) != 0 {
 		{
@@ -23322,67 +21726,39 @@ func NewDeclaratorContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *DeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclaratorContext) PointerDeclarator() IPointerDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPointerDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerDeclaratorContext)
+	return nil
 }
 
 func (s *DeclaratorContext) NoPointerDeclarator() INoPointerDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerDeclaratorContext)
+	return nil
 }
 
 func (s *DeclaratorContext) ParametersAndQualifiers() IParametersAndQualifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParametersAndQualifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParametersAndQualifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParametersAndQualifiersContext)
+	return nil
 }
 
 func (s *DeclaratorContext) TrailingReturnType() ITrailingReturnTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITrailingReturnTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITrailingReturnTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITrailingReturnTypeContext)
+	return nil
 }
 
 func (s *DeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -23398,9 +21774,10 @@ func (p *CPPParser) Declarator() (localctx IDeclaratorContext) {
 	_ = this
 
 	localctx = NewDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 232, CPPParserRULE_declarator)
 	p.SetState(1509)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23496,19 +21873,12 @@ func NewPointerDeclaratorContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *PointerDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PointerDeclaratorContext) NoPointerDeclarator() INoPointerDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerDeclaratorContext)
+	return nil
 }
 
 func (s *PointerDeclaratorContext) AllPointerOperator() []IPointerOperatorContext {
@@ -23524,7 +21894,7 @@ func (s *PointerDeclaratorContext) AllPointerOperator() []IPointerOperatorContex
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerOperatorContext); ok {
-			tst[i] = t.(IPointerOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23533,23 +21903,16 @@ func (s *PointerDeclaratorContext) AllPointerOperator() []IPointerOperatorContex
 }
 
 func (s *PointerDeclaratorContext) PointerOperator(i int) IPointerOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
+		if child, ok := ctx.(IPointerOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *PointerDeclaratorContext) AllConst() []antlr.TerminalNode {
@@ -23573,6 +21936,7 @@ func (p *CPPParser) PointerDeclarator() (localctx IPointerDeclaratorContext) {
 	_ = this
 
 	localctx = NewPointerDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 234, CPPParserRULE_pointerDeclarator)
 	var _la int
 
@@ -23580,7 +21944,7 @@ func (p *CPPParser) PointerDeclarator() (localctx IPointerDeclaratorContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1517)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23595,16 +21959,15 @@ func (p *CPPParser) PointerDeclarator() (localctx IPointerDeclaratorContext) {
 				p.PointerOperator()
 			}
 			p.SetState(1513)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == CPPParserConst {
 				{
 					p.SetState(1512)
-					p.Match(CPPParserConst)
+					p.MatchFast(CPPParserConst)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -23615,7 +21978,7 @@ func (p *CPPParser) PointerDeclarator() (localctx IPointerDeclaratorContext) {
 
 		}
 		p.SetState(1519)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -23698,35 +22061,21 @@ func NewNoPointerDeclaratorContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *NoPointerDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NoPointerDeclaratorContext) DeclaratorId() IDeclaratorIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorIdContext)
+	return nil
 }
 
 func (s *NoPointerDeclaratorContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *NoPointerDeclaratorContext) LeftParen() antlr.TerminalNode {
@@ -23734,19 +22083,12 @@ func (s *NoPointerDeclaratorContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *NoPointerDeclaratorContext) PointerDeclarator() IPointerDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPointerDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerDeclaratorContext)
+	return nil
 }
 
 func (s *NoPointerDeclaratorContext) RightParen() antlr.TerminalNode {
@@ -23754,35 +22096,21 @@ func (s *NoPointerDeclaratorContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *NoPointerDeclaratorContext) NoPointerDeclarator() INoPointerDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerDeclaratorContext)
+	return nil
 }
 
 func (s *NoPointerDeclaratorContext) ParametersAndQualifiers() IParametersAndQualifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParametersAndQualifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParametersAndQualifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParametersAndQualifiersContext)
+	return nil
 }
 
 func (s *NoPointerDeclaratorContext) LeftBracket() antlr.TerminalNode {
@@ -23794,19 +22122,12 @@ func (s *NoPointerDeclaratorContext) RightBracket() antlr.TerminalNode {
 }
 
 func (s *NoPointerDeclaratorContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *NoPointerDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -23828,7 +22149,8 @@ func (p *CPPParser) noPointerDeclarator(_p int) (localctx INoPointerDeclaratorCo
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewNoPointerDeclaratorContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewNoPointerDeclaratorContext(p, _parentctx, _parentState)
+
 	var _prevctx INoPointerDeclaratorContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 236
@@ -23839,59 +22161,62 @@ func (p *CPPParser) noPointerDeclarator(_p int) (localctx INoPointerDeclaratorCo
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1531)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserDecltype, CPPParserOperator, CPPParserTilde, CPPParserDoublecolon, CPPParserEllipsis, CPPParserIdentifier:
-		{
-			p.SetState(1523)
-			p.DeclaratorId()
-		}
-		p.SetState(1525)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(1524)
-				p.AttributeSpecifierSeq()
-			}
-
-		} else if p.HasError() { // JIM
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
 			goto errorExit
 		}
 
-	case CPPParserLeftParen:
-		{
-			p.SetState(1527)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case CPPParserDecltype, CPPParserOperator, CPPParserTilde, CPPParserDoublecolon, CPPParserEllipsis, CPPParserIdentifier:
+			{
+				p.SetState(1523)
+				p.DeclaratorId()
 			}
-		}
-		{
-			p.SetState(1528)
-			p.PointerDeclarator()
-		}
-		{
-			p.SetState(1529)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
+			p.SetState(1525)
+			p.SyncParser(p)
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 176, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1524)
+					p.AttributeSpecifierSeq()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case CPPParserLeftParen:
+			{
+				p.SetState(1527)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1528)
+				p.PointerDeclarator()
+			}
+			{
+				p.SetState(1529)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(1547)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -23901,7 +22226,7 @@ func (p *CPPParser) noPointerDeclarator(_p int) (localctx INoPointerDeclaratorCo
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
@@ -23914,70 +22239,71 @@ func (p *CPPParser) noPointerDeclarator(_p int) (localctx INoPointerDeclaratorCo
 				goto errorExit
 			}
 			p.SetState(1543)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case CPPParserLeftParen:
-				{
-					p.SetState(1534)
-					p.ParametersAndQualifiers()
-				}
-
-			case CPPParserLeftBracket:
-				{
-					p.SetState(1535)
-					p.Match(CPPParserLeftBracket)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				p.SetState(1537)
-				p.GetErrorHandler().Sync(p)
+			{
+				_lookahead := p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
-				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
+				switch _lookahead {
+				case CPPParserLeftParen:
 					{
-						p.SetState(1536)
-						p.ConstantExpression()
+						p.SetState(1534)
+						p.ParametersAndQualifiers()
 					}
 
-				}
-				{
-					p.SetState(1539)
-					p.Match(CPPParserRightBracket)
+				case CPPParserLeftBracket:
+					{
+						p.SetState(1535)
+						p.MatchFast(CPPParserLeftBracket)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(1537)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
-						// Recognition error - abort rule
 						goto errorExit
 					}
-				}
-				p.SetState(1541)
-				p.GetErrorHandler().Sync(p)
 
-				if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 179, p.GetParserRuleContext()) == 1 {
+					if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
+						{
+							p.SetState(1536)
+							p.ConstantExpression()
+						}
+
+					}
 					{
-						p.SetState(1540)
-						p.AttributeSpecifierSeq()
+						p.SetState(1539)
+						p.MatchFast(CPPParserRightBracket)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(1541)
+					p.SyncParser(p)
+
+					if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 179, p.GetParserRuleContext()) == 1 {
+						{
+							p.SetState(1540)
+							p.AttributeSpecifierSeq()
+						}
+
+					} else if p.HasError() { // JIM
+						goto errorExit
 					}
 
-				} else if p.HasError() { // JIM
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 					goto errorExit
 				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
 			}
 
 		}
 		p.SetState(1549)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -24061,83 +22387,48 @@ func (s *ParametersAndQualifiersContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *ParametersAndQualifiersContext) ParameterDeclarationClause() IParameterDeclarationClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterDeclarationClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParameterDeclarationClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterDeclarationClauseContext)
+	return nil
 }
 
 func (s *ParametersAndQualifiersContext) CvQualifierSeq() ICvQualifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICvQualifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICvQualifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICvQualifierSeqContext)
+	return nil
 }
 
 func (s *ParametersAndQualifiersContext) RefQualifier() IRefQualifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRefQualifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRefQualifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRefQualifierContext)
+	return nil
 }
 
 func (s *ParametersAndQualifiersContext) ExceptionSpecification() IExceptionSpecificationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExceptionSpecificationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExceptionSpecificationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExceptionSpecificationContext)
+	return nil
 }
 
 func (s *ParametersAndQualifiersContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ParametersAndQualifiersContext) GetRuleContext() antlr.RuleContext {
@@ -24153,24 +22444,24 @@ func (p *CPPParser) ParametersAndQualifiers() (localctx IParametersAndQualifiers
 	_ = this
 
 	localctx = NewParametersAndQualifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 238, CPPParserRULE_parametersAndQualifiers)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1550)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1552)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1237504995584196377) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1450159080013308893) != 0) {
 		{
@@ -24181,14 +22472,14 @@ func (p *CPPParser) ParametersAndQualifiers() (localctx IParametersAndQualifiers
 	}
 	{
 		p.SetState(1554)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1556)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 183, p.GetParserRuleContext()) == 1 {
 		{
@@ -24200,7 +22491,7 @@ func (p *CPPParser) ParametersAndQualifiers() (localctx IParametersAndQualifiers
 		goto errorExit
 	}
 	p.SetState(1559)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 184, p.GetParserRuleContext()) == 1 {
 		{
@@ -24212,7 +22503,7 @@ func (p *CPPParser) ParametersAndQualifiers() (localctx IParametersAndQualifiers
 		goto errorExit
 	}
 	p.SetState(1562)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 185, p.GetParserRuleContext()) == 1 {
 		{
@@ -24224,7 +22515,7 @@ func (p *CPPParser) ParametersAndQualifiers() (localctx IParametersAndQualifiers
 		goto errorExit
 	}
 	p.SetState(1565)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 186, p.GetParserRuleContext()) == 1 {
 		{
@@ -24302,35 +22593,21 @@ func (s *TrailingReturnTypeContext) Arrow() antlr.TerminalNode {
 }
 
 func (s *TrailingReturnTypeContext) TrailingTypeSpecifierSeq() ITrailingTypeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITrailingTypeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITrailingTypeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITrailingTypeSpecifierSeqContext)
+	return nil
 }
 
 func (s *TrailingReturnTypeContext) AbstractDeclarator() IAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *TrailingReturnTypeContext) GetRuleContext() antlr.RuleContext {
@@ -24346,11 +22623,12 @@ func (p *CPPParser) TrailingReturnType() (localctx ITrailingReturnTypeContext) {
 	_ = this
 
 	localctx = NewTrailingReturnTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 240, CPPParserRULE_trailingReturnType)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1567)
-		p.Match(CPPParserArrow)
+		p.MatchFast(CPPParserArrow)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -24361,7 +22639,7 @@ func (p *CPPParser) TrailingReturnType() (localctx ITrailingReturnTypeContext) {
 		p.TrailingTypeSpecifierSeq()
 	}
 	p.SetState(1570)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 187, p.GetParserRuleContext()) == 1 {
 		{
@@ -24446,19 +22724,12 @@ func (s *PointerOperatorContext) AndAnd() antlr.TerminalNode {
 }
 
 func (s *PointerOperatorContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *PointerOperatorContext) Star() antlr.TerminalNode {
@@ -24466,35 +22737,21 @@ func (s *PointerOperatorContext) Star() antlr.TerminalNode {
 }
 
 func (s *PointerOperatorContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *PointerOperatorContext) CvQualifierSeq() ICvQualifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICvQualifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICvQualifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICvQualifierSeqContext)
+	return nil
 }
 
 func (s *PointerOperatorContext) GetRuleContext() antlr.RuleContext {
@@ -24510,94 +22767,96 @@ func (p *CPPParser) PointerOperator() (localctx IPointerOperatorContext) {
 	_ = this
 
 	localctx = NewPointerOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 242, CPPParserRULE_pointerOperator)
 	var _la int
 
 	p.SetState(1586)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAnd, CPPParserAndAnd:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1572)
-			_la = p.GetTokenStream().LA(1)
-
-			if !(_la == CPPParserAnd || _la == CPPParserAndAnd) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
-			}
-		}
-		p.SetState(1574)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 188, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(1573)
-				p.AttributeSpecifierSeq()
-			}
-
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-
-	case CPPParserDecltype, CPPParserStar, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 2)
-		p.SetState(1577)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
+		switch _lookahead {
+		case CPPParserAnd, CPPParserAndAnd:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1576)
-				p.nestedNameSpecifier(0)
-			}
+				p.SetState(1572)
+				_la = p.GetTokenStream().LA(1)
 
-		}
-		{
-			p.SetState(1579)
-			p.Match(CPPParserStar)
-			if p.HasError() {
-				// Recognition error - abort rule
+				if !(_la == CPPParserAnd || _la == CPPParserAndAnd) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
+			}
+			p.SetState(1574)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 188, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1573)
+					p.AttributeSpecifierSeq()
+				}
+
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-		}
-		p.SetState(1581)
-		p.GetErrorHandler().Sync(p)
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 190, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(1580)
-				p.AttributeSpecifierSeq()
+		case CPPParserDecltype, CPPParserStar, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 2)
+			p.SetState(1577)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-		p.SetState(1584)
-		p.GetErrorHandler().Sync(p)
+			if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
+				{
+					p.SetState(1576)
+					p.nestedNameSpecifier(0)
+				}
 
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 191, p.GetParserRuleContext()) == 1 {
+			}
 			{
-				p.SetState(1583)
-				p.CvQualifierSeq()
+				p.SetState(1579)
+				p.MatchFast(CPPParserStar)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1581)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 190, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1580)
+					p.AttributeSpecifierSeq()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+			p.SetState(1584)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 191, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1583)
+					p.CvQualifierSeq()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
 			}
 
-		} else if p.HasError() { // JIM
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -24673,7 +22932,7 @@ func (s *CvQualifierSeqContext) AllCvQualifier() []ICvQualifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICvQualifierContext); ok {
-			tst[i] = t.(ICvQualifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24682,23 +22941,16 @@ func (s *CvQualifierSeqContext) AllCvQualifier() []ICvQualifierContext {
 }
 
 func (s *CvQualifierSeqContext) CvQualifier(i int) ICvQualifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICvQualifierContext); ok {
+		if child, ok := ctx.(ICvQualifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICvQualifierContext)
+	return nil
 }
 
 func (s *CvQualifierSeqContext) GetRuleContext() antlr.RuleContext {
@@ -24714,12 +22966,13 @@ func (p *CPPParser) CvQualifierSeq() (localctx ICvQualifierSeqContext) {
 	_ = this
 
 	localctx = NewCvQualifierSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 244, CPPParserRULE_cvQualifierSeq)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1589)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24738,7 +22991,7 @@ func (p *CPPParser) CvQualifierSeq() (localctx ICvQualifierSeqContext) {
 		}
 
 		p.SetState(1591)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -24826,6 +23079,7 @@ func (p *CPPParser) CvQualifier() (localctx ICvQualifierContext) {
 	_ = this
 
 	localctx = NewCvQualifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 246, CPPParserRULE_cvQualifier)
 	var _la int
 
@@ -24923,6 +23177,7 @@ func (p *CPPParser) RefQualifier() (localctx IRefQualifierContext) {
 	_ = this
 
 	localctx = NewRefQualifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 248, CPPParserRULE_refQualifier)
 	var _la int
 
@@ -25000,19 +23255,12 @@ func NewDeclaratorIdContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *DeclaratorIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclaratorIdContext) IdExpression() IIdExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdExpressionContext)
+	return nil
 }
 
 func (s *DeclaratorIdContext) Ellipsis() antlr.TerminalNode {
@@ -25032,21 +23280,21 @@ func (p *CPPParser) DeclaratorId() (localctx IDeclaratorIdContext) {
 	_ = this
 
 	localctx = NewDeclaratorIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 250, CPPParserRULE_declaratorId)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1598)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(1597)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25120,35 +23368,21 @@ func NewTheTypeIdContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *TheTypeIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TheTypeIdContext) TypeSpecifierSeq() ITypeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierSeqContext)
+	return nil
 }
 
 func (s *TheTypeIdContext) AbstractDeclarator() IAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *TheTypeIdContext) GetRuleContext() antlr.RuleContext {
@@ -25164,6 +23398,7 @@ func (p *CPPParser) TheTypeId() (localctx ITheTypeIdContext) {
 	_ = this
 
 	localctx = NewTheTypeIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 252, CPPParserRULE_theTypeId)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -25171,7 +23406,7 @@ func (p *CPPParser) TheTypeId() (localctx ITheTypeIdContext) {
 		p.TypeSpecifierSeq()
 	}
 	p.SetState(1604)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 195, p.GetParserRuleContext()) == 1 {
 		{
@@ -25253,83 +23488,48 @@ func NewAbstractDeclaratorContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *AbstractDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AbstractDeclaratorContext) PointerAbstractDeclarator() IPointerAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPointerAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) ParametersAndQualifiers() IParametersAndQualifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParametersAndQualifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParametersAndQualifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParametersAndQualifiersContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) TrailingReturnType() ITrailingReturnTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITrailingReturnTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITrailingReturnTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITrailingReturnTypeContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) NoPointerAbstractDeclarator() INoPointerAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) AbstractPackDeclarator() IAbstractPackDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAbstractPackDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAbstractPackDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAbstractPackDeclaratorContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) LeftBracket() antlr.TerminalNode {
@@ -25353,7 +23553,7 @@ func (s *AbstractDeclaratorContext) AllPointerOperator() []IPointerOperatorConte
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerOperatorContext); ok {
-			tst[i] = t.(IPointerOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -25362,55 +23562,34 @@ func (s *AbstractDeclaratorContext) AllPointerOperator() []IPointerOperatorConte
 }
 
 func (s *AbstractDeclaratorContext) PointerOperator(i int) IPointerOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
+		if child, ok := ctx.(IPointerOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *AbstractDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -25426,11 +23605,12 @@ func (p *CPPParser) AbstractDeclarator() (localctx IAbstractDeclaratorContext) {
 	_ = this
 
 	localctx = NewAbstractDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 254, CPPParserRULE_abstractDeclarator)
 	var _la int
 
 	p.SetState(1628)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25446,7 +23626,7 @@ func (p *CPPParser) AbstractDeclarator() (localctx IAbstractDeclaratorContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1608)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 196, p.GetParserRuleContext()) == 1 {
 			{
@@ -25476,11 +23656,10 @@ func (p *CPPParser) AbstractDeclarator() (localctx IAbstractDeclaratorContext) {
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		p.SetState(1617)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == CPPParserDecltype || ((int64((_la-93)) & ^0x3f) == 0 && ((int64(1)<<(_la-93))&2216236679185) != 0) {
 			{
@@ -25489,26 +23668,25 @@ func (p *CPPParser) AbstractDeclarator() (localctx IAbstractDeclaratorContext) {
 			}
 
 			p.SetState(1619)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1620)
-			p.Match(CPPParserLeftBracket)
+			p.MatchFast(CPPParserLeftBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1622)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
 			{
@@ -25519,14 +23697,14 @@ func (p *CPPParser) AbstractDeclarator() (localctx IAbstractDeclaratorContext) {
 		}
 		{
 			p.SetState(1624)
-			p.Match(CPPParserRightBracket)
+			p.MatchFast(CPPParserRightBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1626)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 199, p.GetParserRuleContext()) == 1 {
 			{
@@ -25604,19 +23782,12 @@ func NewPointerAbstractDeclaratorContext(parser antlr.Parser, parent antlr.Parse
 func (s *PointerAbstractDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PointerAbstractDeclaratorContext) NoPointerAbstractDeclarator() INoPointerAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *PointerAbstractDeclaratorContext) AllPointerOperator() []IPointerOperatorContext {
@@ -25632,7 +23803,7 @@ func (s *PointerAbstractDeclaratorContext) AllPointerOperator() []IPointerOperat
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerOperatorContext); ok {
-			tst[i] = t.(IPointerOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -25641,23 +23812,16 @@ func (s *PointerAbstractDeclaratorContext) AllPointerOperator() []IPointerOperat
 }
 
 func (s *PointerAbstractDeclaratorContext) PointerOperator(i int) IPointerOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
+		if child, ok := ctx.(IPointerOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *PointerAbstractDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -25673,12 +23837,13 @@ func (p *CPPParser) PointerAbstractDeclarator() (localctx IPointerAbstractDeclar
 	_ = this
 
 	localctx = NewPointerAbstractDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 256, CPPParserRULE_pointerAbstractDeclarator)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1633)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25695,7 +23860,7 @@ func (p *CPPParser) PointerAbstractDeclarator() (localctx IPointerAbstractDeclar
 
 		}
 		p.SetState(1635)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -25705,27 +23870,29 @@ func (p *CPPParser) PointerAbstractDeclarator() (localctx IPointerAbstractDeclar
 		}
 	}
 	p.SetState(1638)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftParen:
-		{
-			p.SetState(1636)
-			p.NoPointerAbstractDeclarator()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserDecltype, CPPParserStar, CPPParserAnd, CPPParserAndAnd, CPPParserDoublecolon, CPPParserIdentifier:
-		{
-			p.SetState(1637)
-			p.PointerOperator()
-		}
+		switch _lookahead {
+		case CPPParserLeftParen:
+			{
+				p.SetState(1636)
+				p.NoPointerAbstractDeclarator()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserDecltype, CPPParserStar, CPPParserAnd, CPPParserAndAnd, CPPParserDoublecolon, CPPParserIdentifier:
+			{
+				p.SetState(1637)
+				p.PointerOperator()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -25812,7 +23979,7 @@ func (s *NoPointerAbstractDeclaratorContext) AllParametersAndQualifiers() []IPar
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParametersAndQualifiersContext); ok {
-			tst[i] = t.(IParametersAndQualifiersContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -25821,23 +23988,16 @@ func (s *NoPointerAbstractDeclaratorContext) AllParametersAndQualifiers() []IPar
 }
 
 func (s *NoPointerAbstractDeclaratorContext) ParametersAndQualifiers(i int) IParametersAndQualifiersContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParametersAndQualifiersContext); ok {
+		if child, ok := ctx.(IParametersAndQualifiersContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParametersAndQualifiersContext)
+	return nil
 }
 
 func (s *NoPointerAbstractDeclaratorContext) LeftParen() antlr.TerminalNode {
@@ -25845,19 +24005,12 @@ func (s *NoPointerAbstractDeclaratorContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *NoPointerAbstractDeclaratorContext) PointerAbstractDeclarator() IPointerAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPointerAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *NoPointerAbstractDeclaratorContext) RightParen() antlr.TerminalNode {
@@ -25893,7 +24046,7 @@ func (s *NoPointerAbstractDeclaratorContext) AllConstantExpression() []IConstant
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstantExpressionContext); ok {
-			tst[i] = t.(IConstantExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -25902,23 +24055,16 @@ func (s *NoPointerAbstractDeclaratorContext) AllConstantExpression() []IConstant
 }
 
 func (s *NoPointerAbstractDeclaratorContext) ConstantExpression(i int) IConstantExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
+		if child, ok := ctx.(IConstantExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *NoPointerAbstractDeclaratorContext) AllAttributeSpecifierSeq() []IAttributeSpecifierSeqContext {
@@ -25934,7 +24080,7 @@ func (s *NoPointerAbstractDeclaratorContext) AllAttributeSpecifierSeq() []IAttri
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			tst[i] = t.(IAttributeSpecifierSeqContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -25943,23 +24089,16 @@ func (s *NoPointerAbstractDeclaratorContext) AllAttributeSpecifierSeq() []IAttri
 }
 
 func (s *NoPointerAbstractDeclaratorContext) AttributeSpecifierSeq(i int) IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *NoPointerAbstractDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -25975,6 +24114,7 @@ func (p *CPPParser) NoPointerAbstractDeclarator() (localctx INoPointerAbstractDe
 	_ = this
 
 	localctx = NewNoPointerAbstractDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 258, CPPParserRULE_noPointerAbstractDeclarator)
 	var _la int
 
@@ -25982,7 +24122,7 @@ func (p *CPPParser) NoPointerAbstractDeclarator() (localctx INoPointerAbstractDe
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1645)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25997,7 +24137,7 @@ func (p *CPPParser) NoPointerAbstractDeclarator() (localctx INoPointerAbstractDe
 	case 2:
 		{
 			p.SetState(1641)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -26009,7 +24149,7 @@ func (p *CPPParser) NoPointerAbstractDeclarator() (localctx INoPointerAbstractDe
 		}
 		{
 			p.SetState(1643)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -26020,7 +24160,7 @@ func (p *CPPParser) NoPointerAbstractDeclarator() (localctx INoPointerAbstractDe
 		goto errorExit
 	}
 	p.SetState(1658)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26031,70 +24171,71 @@ func (p *CPPParser) NoPointerAbstractDeclarator() (localctx INoPointerAbstractDe
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1656)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case CPPParserLeftParen:
-				{
-					p.SetState(1647)
-					p.ParametersAndQualifiers()
-				}
-
-			case CPPParserLeftBracket:
-				{
-					p.SetState(1648)
-					p.Match(CPPParserLeftBracket)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				p.SetState(1650)
-				p.GetErrorHandler().Sync(p)
+			{
+				_lookahead := p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
-				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
+				switch _lookahead {
+				case CPPParserLeftParen:
 					{
-						p.SetState(1649)
-						p.ConstantExpression()
+						p.SetState(1647)
+						p.ParametersAndQualifiers()
 					}
 
-				}
-				{
-					p.SetState(1652)
-					p.Match(CPPParserRightBracket)
+				case CPPParserLeftBracket:
+					{
+						p.SetState(1648)
+						p.MatchFast(CPPParserLeftBracket)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(1650)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
-						// Recognition error - abort rule
 						goto errorExit
 					}
-				}
-				p.SetState(1654)
-				p.GetErrorHandler().Sync(p)
 
-				if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
+					if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
+						{
+							p.SetState(1649)
+							p.ConstantExpression()
+						}
+
+					}
 					{
-						p.SetState(1653)
-						p.AttributeSpecifierSeq()
+						p.SetState(1652)
+						p.MatchFast(CPPParserRightBracket)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(1654)
+					p.SyncParser(p)
+
+					if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
+						{
+							p.SetState(1653)
+							p.AttributeSpecifierSeq()
+						}
+
+					} else if p.HasError() { // JIM
+						goto errorExit
 					}
 
-				} else if p.HasError() { // JIM
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 					goto errorExit
 				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
 			}
 
 		}
 		p.SetState(1660)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26166,19 +24307,12 @@ func NewAbstractPackDeclaratorContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *AbstractPackDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AbstractPackDeclaratorContext) NoPointerAbstractPackDeclarator() INoPointerAbstractPackDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoPointerAbstractPackDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoPointerAbstractPackDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoPointerAbstractPackDeclaratorContext)
+	return nil
 }
 
 func (s *AbstractPackDeclaratorContext) AllPointerOperator() []IPointerOperatorContext {
@@ -26194,7 +24328,7 @@ func (s *AbstractPackDeclaratorContext) AllPointerOperator() []IPointerOperatorC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPointerOperatorContext); ok {
-			tst[i] = t.(IPointerOperatorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26203,23 +24337,16 @@ func (s *AbstractPackDeclaratorContext) AllPointerOperator() []IPointerOperatorC
 }
 
 func (s *AbstractPackDeclaratorContext) PointerOperator(i int) IPointerOperatorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
+		if child, ok := ctx.(IPointerOperatorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *AbstractPackDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -26235,16 +24362,16 @@ func (p *CPPParser) AbstractPackDeclarator() (localctx IAbstractPackDeclaratorCo
 	_ = this
 
 	localctx = NewAbstractPackDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 260, CPPParserRULE_abstractPackDeclarator)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1664)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserDecltype || ((int64((_la-93)) & ^0x3f) == 0 && ((int64(1)<<(_la-93))&2216236679185) != 0) {
 		{
@@ -26253,11 +24380,11 @@ func (p *CPPParser) AbstractPackDeclarator() (localctx IAbstractPackDeclaratorCo
 		}
 
 		p.SetState(1666)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1667)
@@ -26350,7 +24477,7 @@ func (s *NoPointerAbstractPackDeclaratorContext) AllParametersAndQualifiers() []
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParametersAndQualifiersContext); ok {
-			tst[i] = t.(IParametersAndQualifiersContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26359,23 +24486,16 @@ func (s *NoPointerAbstractPackDeclaratorContext) AllParametersAndQualifiers() []
 }
 
 func (s *NoPointerAbstractPackDeclaratorContext) ParametersAndQualifiers(i int) IParametersAndQualifiersContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParametersAndQualifiersContext); ok {
+		if child, ok := ctx.(IParametersAndQualifiersContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParametersAndQualifiersContext)
+	return nil
 }
 
 func (s *NoPointerAbstractPackDeclaratorContext) AllLeftBracket() []antlr.TerminalNode {
@@ -26407,7 +24527,7 @@ func (s *NoPointerAbstractPackDeclaratorContext) AllConstantExpression() []ICons
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstantExpressionContext); ok {
-			tst[i] = t.(IConstantExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26416,23 +24536,16 @@ func (s *NoPointerAbstractPackDeclaratorContext) AllConstantExpression() []ICons
 }
 
 func (s *NoPointerAbstractPackDeclaratorContext) ConstantExpression(i int) IConstantExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
+		if child, ok := ctx.(IConstantExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *NoPointerAbstractPackDeclaratorContext) AllAttributeSpecifierSeq() []IAttributeSpecifierSeqContext {
@@ -26448,7 +24561,7 @@ func (s *NoPointerAbstractPackDeclaratorContext) AllAttributeSpecifierSeq() []IA
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			tst[i] = t.(IAttributeSpecifierSeqContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26457,23 +24570,16 @@ func (s *NoPointerAbstractPackDeclaratorContext) AllAttributeSpecifierSeq() []IA
 }
 
 func (s *NoPointerAbstractPackDeclaratorContext) AttributeSpecifierSeq(i int) IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *NoPointerAbstractPackDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -26489,6 +24595,7 @@ func (p *CPPParser) NoPointerAbstractPackDeclarator() (localctx INoPointerAbstra
 	_ = this
 
 	localctx = NewNoPointerAbstractPackDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 262, CPPParserRULE_noPointerAbstractPackDeclarator)
 	var _la int
 
@@ -26497,14 +24604,14 @@ func (p *CPPParser) NoPointerAbstractPackDeclarator() (localctx INoPointerAbstra
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1669)
-		p.Match(CPPParserEllipsis)
+		p.MatchFast(CPPParserEllipsis)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1681)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26515,70 +24622,71 @@ func (p *CPPParser) NoPointerAbstractPackDeclarator() (localctx INoPointerAbstra
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1679)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case CPPParserLeftParen:
-				{
-					p.SetState(1670)
-					p.ParametersAndQualifiers()
-				}
-
-			case CPPParserLeftBracket:
-				{
-					p.SetState(1671)
-					p.Match(CPPParserLeftBracket)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				p.SetState(1673)
-				p.GetErrorHandler().Sync(p)
+			{
+				_lookahead := p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
-				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
+				switch _lookahead {
+				case CPPParserLeftParen:
 					{
-						p.SetState(1672)
-						p.ConstantExpression()
+						p.SetState(1670)
+						p.ParametersAndQualifiers()
 					}
 
-				}
-				{
-					p.SetState(1675)
-					p.Match(CPPParserRightBracket)
+				case CPPParserLeftBracket:
+					{
+						p.SetState(1671)
+						p.MatchFast(CPPParserLeftBracket)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(1673)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
-						// Recognition error - abort rule
 						goto errorExit
 					}
-				}
-				p.SetState(1677)
-				p.GetErrorHandler().Sync(p)
 
-				if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 210, p.GetParserRuleContext()) == 1 {
+					if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133137) != 0) || _la == CPPParserIdentifier {
+						{
+							p.SetState(1672)
+							p.ConstantExpression()
+						}
+
+					}
 					{
-						p.SetState(1676)
-						p.AttributeSpecifierSeq()
+						p.SetState(1675)
+						p.MatchFast(CPPParserRightBracket)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(1677)
+					p.SyncParser(p)
+
+					if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 210, p.GetParserRuleContext()) == 1 {
+						{
+							p.SetState(1676)
+							p.AttributeSpecifierSeq()
+						}
+
+					} else if p.HasError() { // JIM
+						goto errorExit
 					}
 
-				} else if p.HasError() { // JIM
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 					goto errorExit
 				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
 			}
 
 		}
 		p.SetState(1683)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26650,19 +24758,12 @@ func NewParameterDeclarationClauseContext(parser antlr.Parser, parent antlr.Pars
 func (s *ParameterDeclarationClauseContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParameterDeclarationClauseContext) ParameterDeclarationList() IParameterDeclarationListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterDeclarationListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParameterDeclarationListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterDeclarationListContext)
+	return nil
 }
 
 func (s *ParameterDeclarationClauseContext) Ellipsis() antlr.TerminalNode {
@@ -26686,6 +24787,7 @@ func (p *CPPParser) ParameterDeclarationClause() (localctx IParameterDeclaration
 	_ = this
 
 	localctx = NewParameterDeclarationClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 264, CPPParserRULE_parameterDeclarationClause)
 	var _la int
 
@@ -26695,24 +24797,22 @@ func (p *CPPParser) ParameterDeclarationClause() (localctx IParameterDeclaration
 		p.ParameterDeclarationList()
 	}
 	p.SetState(1689)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserComma || _la == CPPParserEllipsis {
 		p.SetState(1686)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserComma {
 			{
 				p.SetState(1685)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -26722,7 +24822,7 @@ func (p *CPPParser) ParameterDeclarationClause() (localctx IParameterDeclaration
 		}
 		{
 			p.SetState(1688)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -26806,7 +24906,7 @@ func (s *ParameterDeclarationListContext) AllParameterDeclaration() []IParameter
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IParameterDeclarationContext); ok {
-			tst[i] = t.(IParameterDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26815,23 +24915,16 @@ func (s *ParameterDeclarationListContext) AllParameterDeclaration() []IParameter
 }
 
 func (s *ParameterDeclarationListContext) ParameterDeclaration(i int) IParameterDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterDeclarationContext); ok {
+		if child, ok := ctx.(IParameterDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterDeclarationContext)
+	return nil
 }
 
 func (s *ParameterDeclarationListContext) AllComma() []antlr.TerminalNode {
@@ -26855,6 +24948,7 @@ func (p *CPPParser) ParameterDeclarationList() (localctx IParameterDeclarationLi
 	_ = this
 
 	localctx = NewParameterDeclarationListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 266, CPPParserRULE_parameterDeclarationList)
 	var _alt int
 
@@ -26864,7 +24958,7 @@ func (p *CPPParser) ParameterDeclarationList() (localctx IParameterDeclarationLi
 		p.ParameterDeclaration()
 	}
 	p.SetState(1696)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26876,7 +24970,7 @@ func (p *CPPParser) ParameterDeclarationList() (localctx IParameterDeclarationLi
 		if _alt == 1 {
 			{
 				p.SetState(1692)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -26889,7 +24983,7 @@ func (p *CPPParser) ParameterDeclarationList() (localctx IParameterDeclarationLi
 
 		}
 		p.SetState(1698)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26964,51 +25058,30 @@ func NewParameterDeclarationContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *ParameterDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParameterDeclarationContext) DeclSpecifierSeq() IDeclSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierSeqContext)
+	return nil
 }
 
 func (s *ParameterDeclarationContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *ParameterDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ParameterDeclarationContext) Assign() antlr.TerminalNode {
@@ -27016,35 +25089,21 @@ func (s *ParameterDeclarationContext) Assign() antlr.TerminalNode {
 }
 
 func (s *ParameterDeclarationContext) InitializerClause() IInitializerClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerClauseContext)
+	return nil
 }
 
 func (s *ParameterDeclarationContext) AbstractDeclarator() IAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *ParameterDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -27060,12 +25119,13 @@ func (p *CPPParser) ParameterDeclaration() (localctx IParameterDeclarationContex
 	_ = this
 
 	localctx = NewParameterDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 268, CPPParserRULE_parameterDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1700)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 216, p.GetParserRuleContext()) == 1 {
 		{
@@ -27081,7 +25141,7 @@ func (p *CPPParser) ParameterDeclaration() (localctx IParameterDeclarationContex
 		p.DeclSpecifierSeq()
 	}
 	p.SetState(1707)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27095,7 +25155,7 @@ func (p *CPPParser) ParameterDeclaration() (localctx IParameterDeclarationContex
 
 	case 2:
 		p.SetState(1705)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 217, p.GetParserRuleContext()) == 1 {
 			{
@@ -27111,16 +25171,15 @@ func (p *CPPParser) ParameterDeclaration() (localctx IParameterDeclarationContex
 		goto errorExit
 	}
 	p.SetState(1711)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAssign {
 		{
 			p.SetState(1709)
-			p.Match(CPPParserAssign)
+			p.MatchFast(CPPParserAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27197,83 +25256,48 @@ func NewFunctionDefinitionContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *FunctionDefinitionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionDefinitionContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *FunctionDefinitionContext) FunctionBody() IFunctionBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionBodyContext)
+	return nil
 }
 
 func (s *FunctionDefinitionContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *FunctionDefinitionContext) DeclSpecifierSeq() IDeclSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierSeqContext)
+	return nil
 }
 
 func (s *FunctionDefinitionContext) VirtualSpecifierSeq() IVirtualSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVirtualSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVirtualSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVirtualSpecifierSeqContext)
+	return nil
 }
 
 func (s *FunctionDefinitionContext) GetRuleContext() antlr.RuleContext {
@@ -27289,12 +25313,13 @@ func (p *CPPParser) FunctionDefinition() (localctx IFunctionDefinitionContext) {
 	_ = this
 
 	localctx = NewFunctionDefinitionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 270, CPPParserRULE_functionDefinition)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1714)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 220, p.GetParserRuleContext()) == 1 {
 		{
@@ -27306,7 +25331,7 @@ func (p *CPPParser) FunctionDefinition() (localctx IFunctionDefinitionContext) {
 		goto errorExit
 	}
 	p.SetState(1717)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 221, p.GetParserRuleContext()) == 1 {
 		{
@@ -27322,11 +25347,10 @@ func (p *CPPParser) FunctionDefinition() (localctx IFunctionDefinitionContext) {
 		p.Declarator()
 	}
 	p.SetState(1721)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserFinal || _la == CPPParserOverride {
 		{
@@ -27406,51 +25430,30 @@ func NewFunctionBodyContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *FunctionBodyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionBodyContext) CompoundStatement() ICompoundStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompoundStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompoundStatementContext)
+	return nil
 }
 
 func (s *FunctionBodyContext) ConstructorInitializer() IConstructorInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstructorInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstructorInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstructorInitializerContext)
+	return nil
 }
 
 func (s *FunctionBodyContext) FunctionTryBlock() IFunctionTryBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionTryBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionTryBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionTryBlockContext)
+	return nil
 }
 
 func (s *FunctionBodyContext) Assign() antlr.TerminalNode {
@@ -27482,77 +25485,79 @@ func (p *CPPParser) FunctionBody() (localctx IFunctionBodyContext) {
 	_ = this
 
 	localctx = NewFunctionBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 272, CPPParserRULE_functionBody)
 	var _la int
 
 	p.SetState(1733)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftBrace, CPPParserColon:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(1726)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserColon {
+		switch _lookahead {
+		case CPPParserLeftBrace, CPPParserColon:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(1726)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == CPPParserColon {
+				{
+					p.SetState(1725)
+					p.ConstructorInitializer()
+				}
+
+			}
 			{
-				p.SetState(1725)
-				p.ConstructorInitializer()
+				p.SetState(1728)
+				p.CompoundStatement()
 			}
 
-		}
-		{
-			p.SetState(1728)
-			p.CompoundStatement()
-		}
-
-	case CPPParserTry:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1729)
-			p.FunctionTryBlock()
-		}
-
-	case CPPParserAssign:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1730)
-			p.Match(CPPParserAssign)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case CPPParserTry:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1729)
+				p.FunctionTryBlock()
 			}
-		}
-		{
-			p.SetState(1731)
-			_la = p.GetTokenStream().LA(1)
 
-			if !(_la == CPPParserDefault || _la == CPPParserDelete) {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
+		case CPPParserAssign:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1730)
+				p.MatchFast(CPPParserAssign)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1732)
-			p.Match(CPPParserSemi)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
+			{
+				p.SetState(1731)
+				_la = p.GetTokenStream().LA(1)
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+				if !(_la == CPPParserDefault || _la == CPPParserDelete) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
+			}
+			{
+				p.SetState(1732)
+				p.MatchFast(CPPParserSemi)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -27618,19 +25623,12 @@ func NewInitializerContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *InitializerContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *InitializerContext) BraceOrEqualInitializer() IBraceOrEqualInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBraceOrEqualInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBraceOrEqualInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBraceOrEqualInitializerContext)
+	return nil
 }
 
 func (s *InitializerContext) LeftParen() antlr.TerminalNode {
@@ -27638,19 +25636,12 @@ func (s *InitializerContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *InitializerContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *InitializerContext) RightParen() antlr.TerminalNode {
@@ -27670,47 +25661,50 @@ func (p *CPPParser) Initializer() (localctx IInitializerContext) {
 	_ = this
 
 	localctx = NewInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 274, CPPParserRULE_initializer)
 	p.SetState(1740)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftBrace, CPPParserAssign:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1735)
-			p.BraceOrEqualInitializer()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserLeftParen:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1736)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case CPPParserLeftBrace, CPPParserAssign:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1735)
+				p.BraceOrEqualInitializer()
 			}
-		}
-		{
-			p.SetState(1737)
-			p.ExpressionList()
-		}
-		{
-			p.SetState(1738)
-			p.Match(CPPParserRightParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserLeftParen:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1736)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1737)
+				p.ExpressionList()
+			}
+			{
+				p.SetState(1738)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -27779,35 +25773,21 @@ func (s *BraceOrEqualInitializerContext) Assign() antlr.TerminalNode {
 }
 
 func (s *BraceOrEqualInitializerContext) InitializerClause() IInitializerClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerClauseContext)
+	return nil
 }
 
 func (s *BraceOrEqualInitializerContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *BraceOrEqualInitializerContext) GetRuleContext() antlr.RuleContext {
@@ -27823,39 +25803,42 @@ func (p *CPPParser) BraceOrEqualInitializer() (localctx IBraceOrEqualInitializer
 	_ = this
 
 	localctx = NewBraceOrEqualInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 276, CPPParserRULE_braceOrEqualInitializer)
 	p.SetState(1745)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAssign:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1742)
-			p.Match(CPPParserAssign)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case CPPParserAssign:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1742)
+				p.MatchFast(CPPParserAssign)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1743)
-			p.InitializerClause()
-		}
+			{
+				p.SetState(1743)
+				p.InitializerClause()
+			}
 
-	case CPPParserLeftBrace:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1744)
-			p.BracedInitList()
-		}
+		case CPPParserLeftBrace:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1744)
+				p.BracedInitList()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -27919,35 +25902,21 @@ func NewInitializerClauseContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *InitializerClauseContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *InitializerClauseContext) AssignmentExpression() IAssignmentExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentExpressionContext)
+	return nil
 }
 
 func (s *InitializerClauseContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *InitializerClauseContext) GetRuleContext() antlr.RuleContext {
@@ -27963,31 +25932,34 @@ func (p *CPPParser) InitializerClause() (localctx IInitializerClauseContext) {
 	_ = this
 
 	localctx = NewInitializerClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 278, CPPParserRULE_initializerClause)
 	p.SetState(1749)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1747)
-			p.AssignmentExpression()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserLeftBrace:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1748)
-			p.BracedInitList()
-		}
+		switch _lookahead {
+		case CPPParserIntegerLiteral, CPPParserCharacterLiteral, CPPParserFloatingLiteral, CPPParserStringLiteral, CPPParserBooleanLiteral, CPPParserPointerLiteral, CPPParserUserDefinedLiteral, CPPParserAlignof, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserConst_cast, CPPParserDecltype, CPPParserDelete, CPPParserDouble, CPPParserDynamic_cast, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserNew, CPPParserNoexcept, CPPParserOperator, CPPParserReinterpret_cast, CPPParserShort, CPPParserSigned, CPPParserSizeof, CPPParserStatic_cast, CPPParserThis, CPPParserThrow, CPPParserTypeid_, CPPParserTypename_, CPPParserUnsigned, CPPParserVoid, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserPlus, CPPParserMinus, CPPParserStar, CPPParserAnd, CPPParserOr, CPPParserTilde, CPPParserNot, CPPParserPlusPlus, CPPParserMinusMinus, CPPParserDoublecolon, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1747)
+				p.AssignmentExpression()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserLeftBrace:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1748)
+				p.BracedInitList()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -28067,7 +26039,7 @@ func (s *InitializerListContext) AllInitializerClause() []IInitializerClauseCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInitializerClauseContext); ok {
-			tst[i] = t.(IInitializerClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -28076,23 +26048,16 @@ func (s *InitializerListContext) AllInitializerClause() []IInitializerClauseCont
 }
 
 func (s *InitializerListContext) InitializerClause(i int) IInitializerClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerClauseContext); ok {
+		if child, ok := ctx.(IInitializerClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerClauseContext)
+	return nil
 }
 
 func (s *InitializerListContext) AllEllipsis() []antlr.TerminalNode {
@@ -28124,6 +26089,7 @@ func (p *CPPParser) InitializerList() (localctx IInitializerListContext) {
 	_ = this
 
 	localctx = NewInitializerListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 280, CPPParserRULE_initializerList)
 	var _la int
 
@@ -28135,16 +26101,15 @@ func (p *CPPParser) InitializerList() (localctx IInitializerListContext) {
 		p.InitializerClause()
 	}
 	p.SetState(1753)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(1752)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28153,7 +26118,7 @@ func (p *CPPParser) InitializerList() (localctx IInitializerListContext) {
 
 	}
 	p.SetState(1762)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28165,7 +26130,7 @@ func (p *CPPParser) InitializerList() (localctx IInitializerListContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1755)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28176,16 +26141,15 @@ func (p *CPPParser) InitializerList() (localctx IInitializerListContext) {
 				p.InitializerClause()
 			}
 			p.SetState(1758)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == CPPParserEllipsis {
 				{
 					p.SetState(1757)
-					p.Match(CPPParserEllipsis)
+					p.MatchFast(CPPParserEllipsis)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -28196,7 +26160,7 @@ func (p *CPPParser) InitializerList() (localctx IInitializerListContext) {
 
 		}
 		p.SetState(1764)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28277,19 +26241,12 @@ func (s *BracedInitListContext) RightBrace() antlr.TerminalNode {
 }
 
 func (s *BracedInitListContext) InitializerList() IInitializerListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInitializerListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInitializerListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInitializerListContext)
+	return nil
 }
 
 func (s *BracedInitListContext) Comma() antlr.TerminalNode {
@@ -28309,24 +26266,24 @@ func (p *CPPParser) BracedInitList() (localctx IBracedInitListContext) {
 	_ = this
 
 	localctx = NewBracedInitListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 282, CPPParserRULE_bracedInitList)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1765)
-		p.Match(CPPParserLeftBrace)
+		p.MatchFast(CPPParserLeftBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1770)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
 		{
@@ -28334,16 +26291,15 @@ func (p *CPPParser) BracedInitList() (localctx IBracedInitListContext) {
 			p.InitializerList()
 		}
 		p.SetState(1768)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserComma {
 			{
 				p.SetState(1767)
-				p.Match(CPPParserComma)
+				p.MatchFast(CPPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28355,7 +26311,7 @@ func (p *CPPParser) BracedInitList() (localctx IBracedInitListContext) {
 	}
 	{
 		p.SetState(1772)
-		p.Match(CPPParserRightBrace)
+		p.MatchFast(CPPParserRightBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -28427,19 +26383,12 @@ func (s *ClassNameContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *ClassNameContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *ClassNameContext) GetRuleContext() antlr.RuleContext {
@@ -28455,9 +26404,10 @@ func (p *CPPParser) ClassName() (localctx IClassNameContext) {
 	_ = this
 
 	localctx = NewClassNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 284, CPPParserRULE_className)
 	p.SetState(1776)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28467,7 +26417,7 @@ func (p *CPPParser) ClassName() (localctx IClassNameContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1774)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28548,19 +26498,12 @@ func NewClassSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ClassSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassSpecifierContext) ClassHead() IClassHeadContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassHeadContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassHeadContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassHeadContext)
+	return nil
 }
 
 func (s *ClassSpecifierContext) LeftBrace() antlr.TerminalNode {
@@ -28572,19 +26515,12 @@ func (s *ClassSpecifierContext) RightBrace() antlr.TerminalNode {
 }
 
 func (s *ClassSpecifierContext) MemberSpecification() IMemberSpecificationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberSpecificationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberSpecificationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberSpecificationContext)
+	return nil
 }
 
 func (s *ClassSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -28600,6 +26536,7 @@ func (p *CPPParser) ClassSpecifier() (localctx IClassSpecifierContext) {
 	_ = this
 
 	localctx = NewClassSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 286, CPPParserRULE_classSpecifier)
 	var _la int
 
@@ -28610,18 +26547,17 @@ func (p *CPPParser) ClassSpecifier() (localctx IClassSpecifierContext) {
 	}
 	{
 		p.SetState(1779)
-		p.Match(CPPParserLeftBrace)
+		p.MatchFast(CPPParserLeftBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1781)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543877313594212121) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1616809858454531069) != 0) {
 		{
@@ -28632,7 +26568,7 @@ func (p *CPPParser) ClassSpecifier() (localctx IClassSpecifierContext) {
 	}
 	{
 		p.SetState(1783)
-		p.Match(CPPParserRightBrace)
+		p.MatchFast(CPPParserRightBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -28704,83 +26640,48 @@ func NewClassHeadContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ClassHeadContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassHeadContext) ClassKey() IClassKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassKeyContext)
+	return nil
 }
 
 func (s *ClassHeadContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ClassHeadContext) ClassHeadName() IClassHeadNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassHeadNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassHeadNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassHeadNameContext)
+	return nil
 }
 
 func (s *ClassHeadContext) BaseClause() IBaseClauseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBaseClauseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBaseClauseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBaseClauseContext)
+	return nil
 }
 
 func (s *ClassHeadContext) ClassVirtSpecifier() IClassVirtSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassVirtSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassVirtSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassVirtSpecifierContext)
+	return nil
 }
 
 func (s *ClassHeadContext) Union() antlr.TerminalNode {
@@ -28800,135 +26701,131 @@ func (p *CPPParser) ClassHead() (localctx IClassHeadContext) {
 	_ = this
 
 	localctx = NewClassHeadContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 288, CPPParserRULE_classHead)
 	var _la int
 
 	p.SetState(1808)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserClass, CPPParserStruct:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1785)
-			p.ClassKey()
-		}
-		p.SetState(1787)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
+		switch _lookahead {
+		case CPPParserClass, CPPParserStruct:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1786)
-				p.AttributeSpecifierSeq()
+				p.SetState(1785)
+				p.ClassKey()
 			}
-
-		}
-		p.SetState(1793)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
-			{
-				p.SetState(1789)
-				p.ClassHeadName()
-			}
-			p.SetState(1791)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1787)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
-			if _la == CPPParserFinal {
+			if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 				{
-					p.SetState(1790)
-					p.ClassVirtSpecifier()
+					p.SetState(1786)
+					p.AttributeSpecifierSeq()
+				}
+
+			}
+			p.SetState(1793)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
+				{
+					p.SetState(1789)
+					p.ClassHeadName()
+				}
+				p.SetState(1791)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				if _la == CPPParserFinal {
+					{
+						p.SetState(1790)
+						p.ClassVirtSpecifier()
+					}
+
+				}
+
+			}
+			p.SetState(1796)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == CPPParserColon {
+				{
+					p.SetState(1795)
+					p.BaseClause()
 				}
 
 			}
 
-		}
-		p.SetState(1796)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == CPPParserColon {
+		case CPPParserUnion:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(1795)
-				p.BaseClause()
+				p.SetState(1798)
+				p.MatchFast(CPPParserUnion)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-
-	case CPPParserUnion:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1798)
-			p.Match(CPPParserUnion)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1800)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
-			{
-				p.SetState(1799)
-				p.AttributeSpecifierSeq()
-			}
-
-		}
-		p.SetState(1806)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
-			{
-				p.SetState(1802)
-				p.ClassHeadName()
-			}
-			p.SetState(1804)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1800)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
-			if _la == CPPParserFinal {
+			if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 				{
-					p.SetState(1803)
-					p.ClassVirtSpecifier()
+					p.SetState(1799)
+					p.AttributeSpecifierSeq()
+				}
+
+			}
+			p.SetState(1806)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == CPPParserDecltype || _la == CPPParserDoublecolon || _la == CPPParserIdentifier {
+				{
+					p.SetState(1802)
+					p.ClassHeadName()
+				}
+				p.SetState(1804)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				if _la == CPPParserFinal {
+					{
+						p.SetState(1803)
+						p.ClassVirtSpecifier()
+					}
+
 				}
 
 			}
 
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -28992,35 +26889,21 @@ func NewClassHeadNameContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *ClassHeadNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassHeadNameContext) ClassName() IClassNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassNameContext)
+	return nil
 }
 
 func (s *ClassHeadNameContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *ClassHeadNameContext) GetRuleContext() antlr.RuleContext {
@@ -29036,10 +26919,11 @@ func (p *CPPParser) ClassHeadName() (localctx IClassHeadNameContext) {
 	_ = this
 
 	localctx = NewClassHeadNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 290, CPPParserRULE_classHeadName)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1811)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 243, p.GetParserRuleContext()) == 1 {
 		{
@@ -29131,11 +27015,12 @@ func (p *CPPParser) ClassVirtSpecifier() (localctx IClassVirtSpecifierContext) {
 	_ = this
 
 	localctx = NewClassVirtSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 292, CPPParserRULE_classVirtSpecifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1815)
-		p.Match(CPPParserFinal)
+		p.MatchFast(CPPParserFinal)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29223,6 +27108,7 @@ func (p *CPPParser) ClassKey() (localctx IClassKeyContext) {
 	_ = this
 
 	localctx = NewClassKeyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 294, CPPParserRULE_classKey)
 	var _la int
 
@@ -29316,7 +27202,7 @@ func (s *MemberSpecificationContext) AllMemberDeclaration() []IMemberDeclaration
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMemberDeclarationContext); ok {
-			tst[i] = t.(IMemberDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29325,23 +27211,16 @@ func (s *MemberSpecificationContext) AllMemberDeclaration() []IMemberDeclaration
 }
 
 func (s *MemberSpecificationContext) MemberDeclaration(i int) IMemberDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberDeclarationContext); ok {
+		if child, ok := ctx.(IMemberDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberDeclarationContext)
+	return nil
 }
 
 func (s *MemberSpecificationContext) AllAccessSpecifier() []IAccessSpecifierContext {
@@ -29357,7 +27236,7 @@ func (s *MemberSpecificationContext) AllAccessSpecifier() []IAccessSpecifierCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAccessSpecifierContext); ok {
-			tst[i] = t.(IAccessSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29366,23 +27245,16 @@ func (s *MemberSpecificationContext) AllAccessSpecifier() []IAccessSpecifierCont
 }
 
 func (s *MemberSpecificationContext) AccessSpecifier(i int) IAccessSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAccessSpecifierContext); ok {
+		if child, ok := ctx.(IAccessSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAccessSpecifierContext)
+	return nil
 }
 
 func (s *MemberSpecificationContext) AllColon() []antlr.TerminalNode {
@@ -29406,56 +27278,58 @@ func (p *CPPParser) MemberSpecification() (localctx IMemberSpecificationContext)
 	_ = this
 
 	localctx = NewMemberSpecificationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 296, CPPParserRULE_memberSpecification)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1823)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = ((int64((_la-10)) & ^0x3f) == 0 && ((int64(1)<<(_la-10))&1543877313594212121) != 0) || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&1616809858454531069) != 0) {
 		p.SetState(1823)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserAlignas, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserExplicit, CPPParserExtern, CPPParserFloat, CPPParserFriend, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserOperator, CPPParserRegister, CPPParserShort, CPPParserSigned, CPPParserStatic, CPPParserStatic_assert, CPPParserStruct, CPPParserTemplate, CPPParserThread_local, CPPParserTypedef, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserUsing, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserStar, CPPParserAnd, CPPParserTilde, CPPParserAndAnd, CPPParserColon, CPPParserDoublecolon, CPPParserSemi, CPPParserEllipsis, CPPParserAttributeGnu, CPPParserIdentifier:
-			{
-				p.SetState(1819)
-				p.MemberDeclaration()
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case CPPParserPrivate, CPPParserProtected, CPPParserPublic:
-			{
-				p.SetState(1820)
-				p.AccessSpecifier()
-			}
-			{
-				p.SetState(1821)
-				p.Match(CPPParserColon)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch _lookahead {
+			case CPPParserAlignas, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserConstexpr, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserExplicit, CPPParserExtern, CPPParserFloat, CPPParserFriend, CPPParserInline, CPPParserInt, CPPParserLong, CPPParserMutable, CPPParserOperator, CPPParserRegister, CPPParserShort, CPPParserSigned, CPPParserStatic, CPPParserStatic_assert, CPPParserStruct, CPPParserTemplate, CPPParserThread_local, CPPParserTypedef, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserUsing, CPPParserVirtual, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserLeftParen, CPPParserLeftBracket, CPPParserStar, CPPParserAnd, CPPParserTilde, CPPParserAndAnd, CPPParserColon, CPPParserDoublecolon, CPPParserSemi, CPPParserEllipsis, CPPParserAttributeGnu, CPPParserIdentifier:
+				{
+					p.SetState(1819)
+					p.MemberDeclaration()
 				}
-			}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case CPPParserPrivate, CPPParserProtected, CPPParserPublic:
+				{
+					p.SetState(1820)
+					p.AccessSpecifier()
+				}
+				{
+					p.SetState(1821)
+					p.MatchFast(CPPParserColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 		p.SetState(1825)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -29531,147 +27405,84 @@ func (s *MemberDeclarationContext) Semi() antlr.TerminalNode {
 }
 
 func (s *MemberDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) DeclSpecifierSeq() IDeclSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclSpecifierSeqContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) MemberDeclaratorList() IMemberDeclaratorListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberDeclaratorListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberDeclaratorListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberDeclaratorListContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) FunctionDefinition() IFunctionDefinitionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDefinitionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDefinitionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDefinitionContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) UsingDeclaration() IUsingDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUsingDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUsingDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUsingDeclarationContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) StaticAssertDeclaration() IStaticAssertDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticAssertDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticAssertDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticAssertDeclarationContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) TemplateDeclaration() ITemplateDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateDeclarationContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) AliasDeclaration() IAliasDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAliasDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAliasDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAliasDeclarationContext)
+	return nil
 }
 
 func (s *MemberDeclarationContext) EmptyDeclaration_() IEmptyDeclaration_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEmptyDeclaration_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEmptyDeclaration_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEmptyDeclaration_Context)
+	return nil
 }
 
 func (s *MemberDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -29687,11 +27498,12 @@ func (p *CPPParser) MemberDeclaration() (localctx IMemberDeclarationContext) {
 	_ = this
 
 	localctx = NewMemberDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 298, CPPParserRULE_memberDeclaration)
 	var _la int
 
 	p.SetState(1843)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29700,7 +27512,7 @@ func (p *CPPParser) MemberDeclaration() (localctx IMemberDeclarationContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1828)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 246, p.GetParserRuleContext()) == 1 {
 			{
@@ -29712,7 +27524,7 @@ func (p *CPPParser) MemberDeclaration() (localctx IMemberDeclarationContext) {
 			goto errorExit
 		}
 		p.SetState(1831)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 247, p.GetParserRuleContext()) == 1 {
 			{
@@ -29724,11 +27536,10 @@ func (p *CPPParser) MemberDeclaration() (localctx IMemberDeclarationContext) {
 			goto errorExit
 		}
 		p.SetState(1834)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&4503599694480384) != 0) || ((int64((_la-85)) & ^0x3f) == 0 && ((int64(1)<<(_la-85))&780661845676293) != 0) {
 			{
@@ -29739,7 +27550,7 @@ func (p *CPPParser) MemberDeclaration() (localctx IMemberDeclarationContext) {
 		}
 		{
 			p.SetState(1836)
-			p.Match(CPPParserSemi)
+			p.MatchFast(CPPParserSemi)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29867,7 +27678,7 @@ func (s *MemberDeclaratorListContext) AllMemberDeclarator() []IMemberDeclaratorC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMemberDeclaratorContext); ok {
-			tst[i] = t.(IMemberDeclaratorContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29876,23 +27687,16 @@ func (s *MemberDeclaratorListContext) AllMemberDeclarator() []IMemberDeclaratorC
 }
 
 func (s *MemberDeclaratorListContext) MemberDeclarator(i int) IMemberDeclaratorContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberDeclaratorContext); ok {
+		if child, ok := ctx.(IMemberDeclaratorContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberDeclaratorContext)
+	return nil
 }
 
 func (s *MemberDeclaratorListContext) AllComma() []antlr.TerminalNode {
@@ -29916,6 +27720,7 @@ func (p *CPPParser) MemberDeclaratorList() (localctx IMemberDeclaratorListContex
 	_ = this
 
 	localctx = NewMemberDeclaratorListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 300, CPPParserRULE_memberDeclaratorList)
 	var _la int
 
@@ -29925,16 +27730,15 @@ func (p *CPPParser) MemberDeclaratorList() (localctx IMemberDeclaratorListContex
 		p.MemberDeclarator()
 	}
 	p.SetState(1850)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1846)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29946,11 +27750,11 @@ func (p *CPPParser) MemberDeclaratorList() (localctx IMemberDeclaratorListContex
 		}
 
 		p.SetState(1852)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -30020,67 +27824,39 @@ func NewMemberDeclaratorContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *MemberDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MemberDeclaratorContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *MemberDeclaratorContext) VirtualSpecifierSeq() IVirtualSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVirtualSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVirtualSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVirtualSpecifierSeqContext)
+	return nil
 }
 
 func (s *MemberDeclaratorContext) PureSpecifier() IPureSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPureSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPureSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPureSpecifierContext)
+	return nil
 }
 
 func (s *MemberDeclaratorContext) BraceOrEqualInitializer() IBraceOrEqualInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBraceOrEqualInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBraceOrEqualInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBraceOrEqualInitializerContext)
+	return nil
 }
 
 func (s *MemberDeclaratorContext) Colon() antlr.TerminalNode {
@@ -30088,19 +27864,12 @@ func (s *MemberDeclaratorContext) Colon() antlr.TerminalNode {
 }
 
 func (s *MemberDeclaratorContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *MemberDeclaratorContext) Identifier() antlr.TerminalNode {
@@ -30108,19 +27877,12 @@ func (s *MemberDeclaratorContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *MemberDeclaratorContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *MemberDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -30136,11 +27898,12 @@ func (p *CPPParser) MemberDeclarator() (localctx IMemberDeclaratorContext) {
 	_ = this
 
 	localctx = NewMemberDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 302, CPPParserRULE_memberDeclarator)
 	var _la int
 
 	p.SetState(1873)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30153,7 +27916,7 @@ func (p *CPPParser) MemberDeclarator() (localctx IMemberDeclaratorContext) {
 			p.Declarator()
 		}
 		p.SetState(1862)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30213,16 +27976,15 @@ func (p *CPPParser) MemberDeclarator() (localctx IMemberDeclaratorContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(1866)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserIdentifier {
 			{
 				p.SetState(1865)
-				p.Match(CPPParserIdentifier)
+				p.MatchFast(CPPParserIdentifier)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30231,11 +27993,10 @@ func (p *CPPParser) MemberDeclarator() (localctx IMemberDeclaratorContext) {
 
 		}
 		p.SetState(1869)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 			{
@@ -30246,7 +28007,7 @@ func (p *CPPParser) MemberDeclarator() (localctx IMemberDeclaratorContext) {
 		}
 		{
 			p.SetState(1871)
-			p.Match(CPPParserColon)
+			p.MatchFast(CPPParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30334,7 +28095,7 @@ func (s *VirtualSpecifierSeqContext) AllVirtualSpecifier() []IVirtualSpecifierCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IVirtualSpecifierContext); ok {
-			tst[i] = t.(IVirtualSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30343,23 +28104,16 @@ func (s *VirtualSpecifierSeqContext) AllVirtualSpecifier() []IVirtualSpecifierCo
 }
 
 func (s *VirtualSpecifierSeqContext) VirtualSpecifier(i int) IVirtualSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVirtualSpecifierContext); ok {
+		if child, ok := ctx.(IVirtualSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVirtualSpecifierContext)
+	return nil
 }
 
 func (s *VirtualSpecifierSeqContext) GetRuleContext() antlr.RuleContext {
@@ -30375,16 +28129,16 @@ func (p *CPPParser) VirtualSpecifierSeq() (localctx IVirtualSpecifierSeqContext)
 	_ = this
 
 	localctx = NewVirtualSpecifierSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 304, CPPParserRULE_virtualSpecifierSeq)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1876)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == CPPParserFinal || _la == CPPParserOverride {
 		{
@@ -30393,11 +28147,11 @@ func (p *CPPParser) VirtualSpecifierSeq() (localctx IVirtualSpecifierSeqContext)
 		}
 
 		p.SetState(1878)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -30481,6 +28235,7 @@ func (p *CPPParser) VirtualSpecifier() (localctx IVirtualSpecifierContext) {
 	_ = this
 
 	localctx = NewVirtualSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 306, CPPParserRULE_virtualSpecifier)
 	var _la int
 
@@ -30578,11 +28333,12 @@ func (p *CPPParser) PureSpecifier() (localctx IPureSpecifierContext) {
 	_ = this
 
 	localctx = NewPureSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 308, CPPParserRULE_pureSpecifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1882)
-		p.Match(CPPParserAssign)
+		p.MatchFast(CPPParserAssign)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30590,7 +28346,7 @@ func (p *CPPParser) PureSpecifier() (localctx IPureSpecifierContext) {
 	}
 	{
 		p.SetState(1883)
-		p.Match(CPPParserIntegerLiteral)
+		p.MatchFast(CPPParserIntegerLiteral)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30662,19 +28418,12 @@ func (s *BaseClauseContext) Colon() antlr.TerminalNode {
 }
 
 func (s *BaseClauseContext) BaseSpecifierList() IBaseSpecifierListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBaseSpecifierListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBaseSpecifierListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBaseSpecifierListContext)
+	return nil
 }
 
 func (s *BaseClauseContext) GetRuleContext() antlr.RuleContext {
@@ -30690,11 +28439,12 @@ func (p *CPPParser) BaseClause() (localctx IBaseClauseContext) {
 	_ = this
 
 	localctx = NewBaseClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 310, CPPParserRULE_baseClause)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1885)
-		p.Match(CPPParserColon)
+		p.MatchFast(CPPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30782,7 +28532,7 @@ func (s *BaseSpecifierListContext) AllBaseSpecifier() []IBaseSpecifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBaseSpecifierContext); ok {
-			tst[i] = t.(IBaseSpecifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30791,23 +28541,16 @@ func (s *BaseSpecifierListContext) AllBaseSpecifier() []IBaseSpecifierContext {
 }
 
 func (s *BaseSpecifierListContext) BaseSpecifier(i int) IBaseSpecifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBaseSpecifierContext); ok {
+		if child, ok := ctx.(IBaseSpecifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBaseSpecifierContext)
+	return nil
 }
 
 func (s *BaseSpecifierListContext) AllEllipsis() []antlr.TerminalNode {
@@ -30839,6 +28582,7 @@ func (p *CPPParser) BaseSpecifierList() (localctx IBaseSpecifierListContext) {
 	_ = this
 
 	localctx = NewBaseSpecifierListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 312, CPPParserRULE_baseSpecifierList)
 	var _la int
 
@@ -30848,16 +28592,15 @@ func (p *CPPParser) BaseSpecifierList() (localctx IBaseSpecifierListContext) {
 		p.BaseSpecifier()
 	}
 	p.SetState(1890)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(1889)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30866,16 +28609,15 @@ func (p *CPPParser) BaseSpecifierList() (localctx IBaseSpecifierListContext) {
 
 	}
 	p.SetState(1899)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1892)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30886,16 +28628,15 @@ func (p *CPPParser) BaseSpecifierList() (localctx IBaseSpecifierListContext) {
 			p.BaseSpecifier()
 		}
 		p.SetState(1895)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserEllipsis {
 			{
 				p.SetState(1894)
-				p.Match(CPPParserEllipsis)
+				p.MatchFast(CPPParserEllipsis)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30905,11 +28646,11 @@ func (p *CPPParser) BaseSpecifierList() (localctx IBaseSpecifierListContext) {
 		}
 
 		p.SetState(1901)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -30975,19 +28716,12 @@ func NewBaseSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *BaseSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BaseSpecifierContext) BaseTypeSpecifier() IBaseTypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBaseTypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBaseTypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBaseTypeSpecifierContext)
+	return nil
 }
 
 func (s *BaseSpecifierContext) Virtual() antlr.TerminalNode {
@@ -30995,35 +28729,21 @@ func (s *BaseSpecifierContext) Virtual() antlr.TerminalNode {
 }
 
 func (s *BaseSpecifierContext) AccessSpecifier() IAccessSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAccessSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAccessSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAccessSpecifierContext)
+	return nil
 }
 
 func (s *BaseSpecifierContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *BaseSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -31039,16 +28759,16 @@ func (p *CPPParser) BaseSpecifier() (localctx IBaseSpecifierContext) {
 	_ = this
 
 	localctx = NewBaseSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 314, CPPParserRULE_baseSpecifier)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1903)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
 		{
@@ -31058,77 +28778,77 @@ func (p *CPPParser) BaseSpecifier() (localctx IBaseSpecifierContext) {
 
 	}
 	p.SetState(1917)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserDecltype, CPPParserDoublecolon, CPPParserIdentifier:
-		{
-			p.SetState(1905)
-			p.BaseTypeSpecifier()
-		}
-
-	case CPPParserVirtual:
-		{
-			p.SetState(1906)
-			p.Match(CPPParserVirtual)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1908)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&126100789566373888) != 0 {
+		switch _lookahead {
+		case CPPParserDecltype, CPPParserDoublecolon, CPPParserIdentifier:
 			{
-				p.SetState(1907)
-				p.AccessSpecifier()
+				p.SetState(1905)
+				p.BaseTypeSpecifier()
 			}
 
-		}
-		{
-			p.SetState(1910)
-			p.BaseTypeSpecifier()
-		}
-
-	case CPPParserPrivate, CPPParserProtected, CPPParserPublic:
-		{
-			p.SetState(1911)
-			p.AccessSpecifier()
-		}
-		p.SetState(1913)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == CPPParserVirtual {
+		case CPPParserVirtual:
 			{
-				p.SetState(1912)
-				p.Match(CPPParserVirtual)
+				p.SetState(1906)
+				p.MatchFast(CPPParserVirtual)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
+			p.SetState(1908)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-		}
-		{
-			p.SetState(1915)
-			p.BaseTypeSpecifier()
-		}
+			if (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&126100789566373888) != 0 {
+				{
+					p.SetState(1907)
+					p.AccessSpecifier()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+			{
+				p.SetState(1910)
+				p.BaseTypeSpecifier()
+			}
+
+		case CPPParserPrivate, CPPParserProtected, CPPParserPublic:
+			{
+				p.SetState(1911)
+				p.AccessSpecifier()
+			}
+			p.SetState(1913)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == CPPParserVirtual {
+				{
+					p.SetState(1912)
+					p.MatchFast(CPPParserVirtual)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
+			{
+				p.SetState(1915)
+				p.BaseTypeSpecifier()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -31193,51 +28913,30 @@ func NewClassOrDeclTypeContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *ClassOrDeclTypeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ClassOrDeclTypeContext) ClassName() IClassNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassNameContext)
+	return nil
 }
 
 func (s *ClassOrDeclTypeContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *ClassOrDeclTypeContext) DecltypeSpecifier() IDecltypeSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDecltypeSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDecltypeSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDecltypeSpecifierContext)
+	return nil
 }
 
 func (s *ClassOrDeclTypeContext) GetRuleContext() antlr.RuleContext {
@@ -31253,9 +28952,10 @@ func (p *CPPParser) ClassOrDeclType() (localctx IClassOrDeclTypeContext) {
 	_ = this
 
 	localctx = NewClassOrDeclTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 316, CPPParserRULE_classOrDeclType)
 	p.SetState(1924)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -31264,7 +28964,7 @@ func (p *CPPParser) ClassOrDeclType() (localctx IClassOrDeclTypeContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1920)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 263, p.GetParserRuleContext()) == 1 {
 			{
@@ -31351,19 +29051,12 @@ func NewBaseTypeSpecifierContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *BaseTypeSpecifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *BaseTypeSpecifierContext) ClassOrDeclType() IClassOrDeclTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassOrDeclTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassOrDeclTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassOrDeclTypeContext)
+	return nil
 }
 
 func (s *BaseTypeSpecifierContext) GetRuleContext() antlr.RuleContext {
@@ -31379,6 +29072,7 @@ func (p *CPPParser) BaseTypeSpecifier() (localctx IBaseTypeSpecifierContext) {
 	_ = this
 
 	localctx = NewBaseTypeSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 318, CPPParserRULE_baseTypeSpecifier)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -31472,6 +29166,7 @@ func (p *CPPParser) AccessSpecifier() (localctx IAccessSpecifierContext) {
 	_ = this
 
 	localctx = NewAccessSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 320, CPPParserRULE_accessSpecifier)
 	var _la int
 
@@ -31553,19 +29248,12 @@ func (s *ConversionFunctionIdContext) Operator() antlr.TerminalNode {
 }
 
 func (s *ConversionFunctionIdContext) ConversionTypeId() IConversionTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConversionTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConversionTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConversionTypeIdContext)
+	return nil
 }
 
 func (s *ConversionFunctionIdContext) GetRuleContext() antlr.RuleContext {
@@ -31581,11 +29269,12 @@ func (p *CPPParser) ConversionFunctionId() (localctx IConversionFunctionIdContex
 	_ = this
 
 	localctx = NewConversionFunctionIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 322, CPPParserRULE_conversionFunctionId)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1930)
-		p.Match(CPPParserOperator)
+		p.MatchFast(CPPParserOperator)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -31657,35 +29346,21 @@ func NewConversionTypeIdContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *ConversionTypeIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConversionTypeIdContext) TypeSpecifierSeq() ITypeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ConversionTypeIdContext) ConversionDeclarator() IConversionDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConversionDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConversionDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConversionDeclaratorContext)
+	return nil
 }
 
 func (s *ConversionTypeIdContext) GetRuleContext() antlr.RuleContext {
@@ -31701,6 +29376,7 @@ func (p *CPPParser) ConversionTypeId() (localctx IConversionTypeIdContext) {
 	_ = this
 
 	localctx = NewConversionTypeIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 324, CPPParserRULE_conversionTypeId)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -31708,7 +29384,7 @@ func (p *CPPParser) ConversionTypeId() (localctx IConversionTypeIdContext) {
 		p.TypeSpecifierSeq()
 	}
 	p.SetState(1935)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 265, p.GetParserRuleContext()) == 1 {
 		{
@@ -31781,35 +29457,21 @@ func NewConversionDeclaratorContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *ConversionDeclaratorContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConversionDeclaratorContext) PointerOperator() IPointerOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPointerOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPointerOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPointerOperatorContext)
+	return nil
 }
 
 func (s *ConversionDeclaratorContext) ConversionDeclarator() IConversionDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConversionDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConversionDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConversionDeclaratorContext)
+	return nil
 }
 
 func (s *ConversionDeclaratorContext) GetRuleContext() antlr.RuleContext {
@@ -31825,6 +29487,7 @@ func (p *CPPParser) ConversionDeclarator() (localctx IConversionDeclaratorContex
 	_ = this
 
 	localctx = NewConversionDeclaratorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 326, CPPParserRULE_conversionDeclarator)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -31832,7 +29495,7 @@ func (p *CPPParser) ConversionDeclarator() (localctx IConversionDeclaratorContex
 		p.PointerOperator()
 	}
 	p.SetState(1939)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 266, p.GetParserRuleContext()) == 1 {
 		{
@@ -31909,19 +29572,12 @@ func (s *ConstructorInitializerContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ConstructorInitializerContext) MemInitializerList() IMemInitializerListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemInitializerListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemInitializerListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemInitializerListContext)
+	return nil
 }
 
 func (s *ConstructorInitializerContext) GetRuleContext() antlr.RuleContext {
@@ -31937,11 +29593,12 @@ func (p *CPPParser) ConstructorInitializer() (localctx IConstructorInitializerCo
 	_ = this
 
 	localctx = NewConstructorInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 328, CPPParserRULE_constructorInitializer)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1941)
-		p.Match(CPPParserColon)
+		p.MatchFast(CPPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32029,7 +29686,7 @@ func (s *MemInitializerListContext) AllMemInitializer() []IMemInitializerContext
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMemInitializerContext); ok {
-			tst[i] = t.(IMemInitializerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32038,23 +29695,16 @@ func (s *MemInitializerListContext) AllMemInitializer() []IMemInitializerContext
 }
 
 func (s *MemInitializerListContext) MemInitializer(i int) IMemInitializerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemInitializerContext); ok {
+		if child, ok := ctx.(IMemInitializerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemInitializerContext)
+	return nil
 }
 
 func (s *MemInitializerListContext) AllEllipsis() []antlr.TerminalNode {
@@ -32086,6 +29736,7 @@ func (p *CPPParser) MemInitializerList() (localctx IMemInitializerListContext) {
 	_ = this
 
 	localctx = NewMemInitializerListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 330, CPPParserRULE_memInitializerList)
 	var _la int
 
@@ -32095,16 +29746,15 @@ func (p *CPPParser) MemInitializerList() (localctx IMemInitializerListContext) {
 		p.MemInitializer()
 	}
 	p.SetState(1946)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(1945)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32113,16 +29763,15 @@ func (p *CPPParser) MemInitializerList() (localctx IMemInitializerListContext) {
 
 	}
 	p.SetState(1955)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1948)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32133,16 +29782,15 @@ func (p *CPPParser) MemInitializerList() (localctx IMemInitializerListContext) {
 			p.MemInitializer()
 		}
 		p.SetState(1951)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserEllipsis {
 			{
 				p.SetState(1950)
-				p.Match(CPPParserEllipsis)
+				p.MatchFast(CPPParserEllipsis)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32152,11 +29800,11 @@ func (p *CPPParser) MemInitializerList() (localctx IMemInitializerListContext) {
 		}
 
 		p.SetState(1957)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -32223,19 +29871,12 @@ func NewMemInitializerContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *MemInitializerContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MemInitializerContext) MemInitializerId() IMemInitializerIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemInitializerIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemInitializerIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemInitializerIdContext)
+	return nil
 }
 
 func (s *MemInitializerContext) LeftParen() antlr.TerminalNode {
@@ -32247,35 +29888,21 @@ func (s *MemInitializerContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *MemInitializerContext) BracedInitList() IBracedInitListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBracedInitListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBracedInitListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBracedInitListContext)
+	return nil
 }
 
 func (s *MemInitializerContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *MemInitializerContext) GetRuleContext() antlr.RuleContext {
@@ -32291,6 +29918,7 @@ func (p *CPPParser) MemInitializer() (localctx IMemInitializerContext) {
 	_ = this
 
 	localctx = NewMemInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 332, CPPParserRULE_memInitializer)
 	var _la int
 
@@ -32300,53 +29928,54 @@ func (p *CPPParser) MemInitializer() (localctx IMemInitializerContext) {
 		p.MemInitializerId()
 	}
 	p.SetState(1965)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserLeftParen:
-		{
-			p.SetState(1959)
-			p.Match(CPPParserLeftParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1961)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
+		switch _lookahead {
+		case CPPParserLeftParen:
 			{
-				p.SetState(1960)
-				p.ExpressionList()
+				p.SetState(1959)
+				p.MatchFast(CPPParserLeftParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(1963)
-			p.Match(CPPParserRightParen)
+			p.SetState(1961)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case CPPParserLeftBrace:
-		{
-			p.SetState(1964)
-			p.BracedInitList()
-		}
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474400910417) != 0) || _la == CPPParserIdentifier {
+				{
+					p.SetState(1960)
+					p.ExpressionList()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+			{
+				p.SetState(1963)
+				p.MatchFast(CPPParserRightParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case CPPParserLeftBrace:
+			{
+				p.SetState(1964)
+				p.BracedInitList()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -32410,19 +30039,12 @@ func NewMemInitializerIdContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *MemInitializerIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MemInitializerIdContext) ClassOrDeclType() IClassOrDeclTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassOrDeclTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassOrDeclTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassOrDeclTypeContext)
+	return nil
 }
 
 func (s *MemInitializerIdContext) Identifier() antlr.TerminalNode {
@@ -32442,9 +30064,10 @@ func (p *CPPParser) MemInitializerId() (localctx IMemInitializerIdContext) {
 	_ = this
 
 	localctx = NewMemInitializerIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 334, CPPParserRULE_memInitializerId)
 	p.SetState(1969)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32461,7 +30084,7 @@ func (p *CPPParser) MemInitializerId() (localctx IMemInitializerIdContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1968)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32537,19 +30160,12 @@ func (s *OperatorFunctionIdContext) Operator() antlr.TerminalNode {
 }
 
 func (s *OperatorFunctionIdContext) TheOperator() ITheOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheOperatorContext)
+	return nil
 }
 
 func (s *OperatorFunctionIdContext) GetRuleContext() antlr.RuleContext {
@@ -32565,11 +30181,12 @@ func (p *CPPParser) OperatorFunctionId() (localctx IOperatorFunctionIdContext) {
 	_ = this
 
 	localctx = NewOperatorFunctionIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 336, CPPParserRULE_operatorFunctionId)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1971)
-		p.Match(CPPParserOperator)
+		p.MatchFast(CPPParserOperator)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32676,9 +30293,10 @@ func (p *CPPParser) LiteralOperatorId() (localctx ILiteralOperatorIdContext) {
 	_ = this
 
 	localctx = NewLiteralOperatorIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 338, CPPParserRULE_literalOperatorId)
 	p.SetState(1982)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32688,57 +30306,59 @@ func (p *CPPParser) LiteralOperatorId() (localctx ILiteralOperatorIdContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1974)
-			p.Match(CPPParserOperator)
+			p.MatchFast(CPPParserOperator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1978)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case CPPParserStringLiteral:
-			{
-				p.SetState(1975)
-				p.Match(CPPParserStringLiteral)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(1976)
-				p.Match(CPPParserIdentifier)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case CPPParserUserDefinedStringLiteral:
-			{
-				p.SetState(1977)
-				p.Match(CPPParserUserDefinedStringLiteral)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch _lookahead {
+			case CPPParserStringLiteral:
+				{
+					p.SetState(1975)
+					p.MatchFast(CPPParserStringLiteral)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
 				}
-			}
+				{
+					p.SetState(1976)
+					p.MatchFast(CPPParserIdentifier)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case CPPParserUserDefinedStringLiteral:
+				{
+					p.SetState(1977)
+					p.MatchFast(CPPParserUserDefinedStringLiteral)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1980)
-			p.Match(CPPParserOperator)
+			p.MatchFast(CPPParserOperator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32746,7 +30366,7 @@ func (p *CPPParser) LiteralOperatorId() (localctx ILiteralOperatorIdContext) {
 		}
 		{
 			p.SetState(1981)
-			p.Match(CPPParserUserDefinedLiteral)
+			p.MatchFast(CPPParserUserDefinedLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32829,19 +30449,12 @@ func (s *TemplateDeclarationContext) Less() antlr.TerminalNode {
 }
 
 func (s *TemplateDeclarationContext) TemplateParameterList() ITemplateParameterListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateParameterListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateParameterListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateParameterListContext)
+	return nil
 }
 
 func (s *TemplateDeclarationContext) Greater() antlr.TerminalNode {
@@ -32849,19 +30462,12 @@ func (s *TemplateDeclarationContext) Greater() antlr.TerminalNode {
 }
 
 func (s *TemplateDeclarationContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *TemplateDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -32877,11 +30483,12 @@ func (p *CPPParser) TemplateDeclaration() (localctx ITemplateDeclarationContext)
 	_ = this
 
 	localctx = NewTemplateDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 340, CPPParserRULE_templateDeclaration)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1984)
-		p.Match(CPPParserTemplate)
+		p.MatchFast(CPPParserTemplate)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32889,7 +30496,7 @@ func (p *CPPParser) TemplateDeclaration() (localctx ITemplateDeclarationContext)
 	}
 	{
 		p.SetState(1985)
-		p.Match(CPPParserLess)
+		p.MatchFast(CPPParserLess)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32901,7 +30508,7 @@ func (p *CPPParser) TemplateDeclaration() (localctx ITemplateDeclarationContext)
 	}
 	{
 		p.SetState(1987)
-		p.Match(CPPParserGreater)
+		p.MatchFast(CPPParserGreater)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32987,7 +30594,7 @@ func (s *TemplateParameterListContext) AllTemplateParameter() []ITemplateParamet
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateParameterContext); ok {
-			tst[i] = t.(ITemplateParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32996,23 +30603,16 @@ func (s *TemplateParameterListContext) AllTemplateParameter() []ITemplateParamet
 }
 
 func (s *TemplateParameterListContext) TemplateParameter(i int) ITemplateParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateParameterContext); ok {
+		if child, ok := ctx.(ITemplateParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateParameterContext)
+	return nil
 }
 
 func (s *TemplateParameterListContext) AllComma() []antlr.TerminalNode {
@@ -33036,6 +30636,7 @@ func (p *CPPParser) TemplateParameterList() (localctx ITemplateParameterListCont
 	_ = this
 
 	localctx = NewTemplateParameterListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 342, CPPParserRULE_templateParameterList)
 	var _la int
 
@@ -33045,16 +30646,15 @@ func (p *CPPParser) TemplateParameterList() (localctx ITemplateParameterListCont
 		p.TemplateParameter()
 	}
 	p.SetState(1995)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(1991)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33066,11 +30666,11 @@ func (p *CPPParser) TemplateParameterList() (localctx ITemplateParameterListCont
 		}
 
 		p.SetState(1997)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -33134,35 +30734,21 @@ func NewTemplateParameterContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *TemplateParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TemplateParameterContext) TypeParameter() ITypeParameterContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParameterContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeParameterContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParameterContext)
+	return nil
 }
 
 func (s *TemplateParameterContext) ParameterDeclaration() IParameterDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParameterDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParameterDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParameterDeclarationContext)
+	return nil
 }
 
 func (s *TemplateParameterContext) GetRuleContext() antlr.RuleContext {
@@ -33178,9 +30764,10 @@ func (p *CPPParser) TemplateParameter() (localctx ITemplateParameterContext) {
 	_ = this
 
 	localctx = NewTemplateParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 344, CPPParserRULE_templateParameter)
 	p.SetState(2000)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33285,19 +30872,12 @@ func (s *TypeParameterContext) Assign() antlr.TerminalNode {
 }
 
 func (s *TypeParameterContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *TypeParameterContext) Template() antlr.TerminalNode {
@@ -33309,19 +30889,12 @@ func (s *TypeParameterContext) Less() antlr.TerminalNode {
 }
 
 func (s *TypeParameterContext) TemplateParameterList() ITemplateParameterListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateParameterListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateParameterListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateParameterListContext)
+	return nil
 }
 
 func (s *TypeParameterContext) Greater() antlr.TerminalNode {
@@ -33349,81 +30922,84 @@ func (p *CPPParser) TypeParameter() (localctx ITypeParameterContext) {
 	_ = this
 
 	localctx = NewTypeParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 346, CPPParserRULE_typeParameter)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2011)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserClass, CPPParserTemplate:
-		p.SetState(2007)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserTemplate {
-			{
-				p.SetState(2002)
-				p.Match(CPPParserTemplate)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(2003)
-				p.Match(CPPParserLess)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(2004)
-				p.TemplateParameterList()
-			}
-			{
-				p.SetState(2005)
-				p.Match(CPPParserGreater)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		}
-		{
-			p.SetState(2009)
-			p.Match(CPPParserClass)
+		switch _lookahead {
+		case CPPParserClass, CPPParserTemplate:
+			p.SetState(2007)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case CPPParserTypename_:
-		{
-			p.SetState(2010)
-			p.Match(CPPParserTypename_)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			if _la == CPPParserTemplate {
+				{
+					p.SetState(2002)
+					p.MatchFast(CPPParserTemplate)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(2003)
+					p.MatchFast(CPPParserLess)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(2004)
+					p.TemplateParameterList()
+				}
+				{
+					p.SetState(2005)
+					p.MatchFast(CPPParserGreater)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
 			}
-		}
+			{
+				p.SetState(2009)
+				p.MatchFast(CPPParserClass)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserTypename_:
+			{
+				p.SetState(2010)
+				p.MatchFast(CPPParserTypename_)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	p.SetState(2024)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33431,16 +31007,15 @@ func (p *CPPParser) TypeParameter() (localctx ITypeParameterContext) {
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 282, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(2014)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserEllipsis {
 			{
 				p.SetState(2013)
-				p.Match(CPPParserEllipsis)
+				p.MatchFast(CPPParserEllipsis)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33449,16 +31024,15 @@ func (p *CPPParser) TypeParameter() (localctx ITypeParameterContext) {
 
 		}
 		p.SetState(2017)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserIdentifier {
 			{
 				p.SetState(2016)
-				p.Match(CPPParserIdentifier)
+				p.MatchFast(CPPParserIdentifier)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33469,16 +31043,15 @@ func (p *CPPParser) TypeParameter() (localctx ITypeParameterContext) {
 
 	case 2:
 		p.SetState(2020)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserIdentifier {
 			{
 				p.SetState(2019)
-				p.Match(CPPParserIdentifier)
+				p.MatchFast(CPPParserIdentifier)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33488,7 +31061,7 @@ func (p *CPPParser) TypeParameter() (localctx ITypeParameterContext) {
 		}
 		{
 			p.SetState(2022)
-			p.Match(CPPParserAssign)
+			p.MatchFast(CPPParserAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33566,19 +31139,12 @@ func NewSimpleTemplateIdContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *SimpleTemplateIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SimpleTemplateIdContext) TemplateName() ITemplateNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateNameContext)
+	return nil
 }
 
 func (s *SimpleTemplateIdContext) Less() antlr.TerminalNode {
@@ -33590,19 +31156,12 @@ func (s *SimpleTemplateIdContext) Greater() antlr.TerminalNode {
 }
 
 func (s *SimpleTemplateIdContext) TemplateArgumentList() ITemplateArgumentListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateArgumentListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateArgumentListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateArgumentListContext)
+	return nil
 }
 
 func (s *SimpleTemplateIdContext) GetRuleContext() antlr.RuleContext {
@@ -33618,6 +31177,7 @@ func (p *CPPParser) SimpleTemplateId() (localctx ISimpleTemplateIdContext) {
 	_ = this
 
 	localctx = NewSimpleTemplateIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 348, CPPParserRULE_simpleTemplateId)
 	var _la int
 
@@ -33628,18 +31188,17 @@ func (p *CPPParser) SimpleTemplateId() (localctx ISimpleTemplateIdContext) {
 	}
 	{
 		p.SetState(2027)
-		p.Match(CPPParserLess)
+		p.MatchFast(CPPParserLess)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2029)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979472930990334) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384268307) != 0) || _la == CPPParserIdentifier {
 		{
@@ -33650,7 +31209,7 @@ func (p *CPPParser) SimpleTemplateId() (localctx ISimpleTemplateIdContext) {
 	}
 	{
 		p.SetState(2031)
-		p.Match(CPPParserGreater)
+		p.MatchFast(CPPParserGreater)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -33722,19 +31281,12 @@ func NewTemplateIdContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *TemplateIdContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TemplateIdContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *TemplateIdContext) Less() antlr.TerminalNode {
@@ -33746,51 +31298,30 @@ func (s *TemplateIdContext) Greater() antlr.TerminalNode {
 }
 
 func (s *TemplateIdContext) OperatorFunctionId() IOperatorFunctionIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorFunctionIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorFunctionIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorFunctionIdContext)
+	return nil
 }
 
 func (s *TemplateIdContext) LiteralOperatorId() ILiteralOperatorIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralOperatorIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralOperatorIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralOperatorIdContext)
+	return nil
 }
 
 func (s *TemplateIdContext) TemplateArgumentList() ITemplateArgumentListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateArgumentListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateArgumentListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateArgumentListContext)
+	return nil
 }
 
 func (s *TemplateIdContext) GetRuleContext() antlr.RuleContext {
@@ -33806,81 +31337,83 @@ func (p *CPPParser) TemplateId() (localctx ITemplateIdContext) {
 	_ = this
 
 	localctx = NewTemplateIdContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 350, CPPParserRULE_templateId)
 	var _la int
 
 	p.SetState(2044)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2033)
-			p.SimpleTemplateId()
-		}
-
-	case CPPParserOperator:
-		p.EnterOuterAlt(localctx, 2)
-		p.SetState(2036)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 284, p.GetParserRuleContext()) {
-		case 1:
+		switch _lookahead {
+		case CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2034)
-				p.OperatorFunctionId()
+				p.SetState(2033)
+				p.SimpleTemplateId()
 			}
 
-		case 2:
-			{
-				p.SetState(2035)
-				p.LiteralOperatorId()
-			}
-
-		case antlr.ATNInvalidAltNumber:
-			goto errorExit
-		}
-		{
-			p.SetState(2038)
-			p.Match(CPPParserLess)
+		case CPPParserOperator:
+			p.EnterOuterAlt(localctx, 2)
+			p.SetState(2036)
+			p.SyncParser(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		p.SetState(2040)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979472930990334) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384268307) != 0) || _la == CPPParserIdentifier {
-			{
-				p.SetState(2039)
-				p.TemplateArgumentList()
-			}
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 284, p.GetParserRuleContext()) {
+			case 1:
+				{
+					p.SetState(2034)
+					p.OperatorFunctionId()
+				}
 
-		}
-		{
-			p.SetState(2042)
-			p.Match(CPPParserGreater)
-			if p.HasError() {
-				// Recognition error - abort rule
+			case 2:
+				{
+					p.SetState(2035)
+					p.LiteralOperatorId()
+				}
+
+			case antlr.ATNInvalidAltNumber:
 				goto errorExit
 			}
-		}
+			{
+				p.SetState(2038)
+				p.MatchFast(CPPParserLess)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2040)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979472930990334) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384268307) != 0) || _la == CPPParserIdentifier {
+				{
+					p.SetState(2039)
+					p.TemplateArgumentList()
+				}
+
+			}
+			{
+				p.SetState(2042)
+				p.MatchFast(CPPParserGreater)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -33959,11 +31492,12 @@ func (p *CPPParser) TemplateName() (localctx ITemplateNameContext) {
 	_ = this
 
 	localctx = NewTemplateNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 352, CPPParserRULE_templateName)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2046)
-		p.Match(CPPParserIdentifier)
+		p.MatchFast(CPPParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34047,7 +31581,7 @@ func (s *TemplateArgumentListContext) AllTemplateArgument() []ITemplateArgumentC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateArgumentContext); ok {
-			tst[i] = t.(ITemplateArgumentContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34056,23 +31590,16 @@ func (s *TemplateArgumentListContext) AllTemplateArgument() []ITemplateArgumentC
 }
 
 func (s *TemplateArgumentListContext) TemplateArgument(i int) ITemplateArgumentContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateArgumentContext); ok {
+		if child, ok := ctx.(ITemplateArgumentContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateArgumentContext)
+	return nil
 }
 
 func (s *TemplateArgumentListContext) AllEllipsis() []antlr.TerminalNode {
@@ -34104,6 +31631,7 @@ func (p *CPPParser) TemplateArgumentList() (localctx ITemplateArgumentListContex
 	_ = this
 
 	localctx = NewTemplateArgumentListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 354, CPPParserRULE_templateArgumentList)
 	var _la int
 
@@ -34113,16 +31641,15 @@ func (p *CPPParser) TemplateArgumentList() (localctx ITemplateArgumentListContex
 		p.TemplateArgument()
 	}
 	p.SetState(2050)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(2049)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34131,16 +31658,15 @@ func (p *CPPParser) TemplateArgumentList() (localctx ITemplateArgumentListContex
 
 	}
 	p.SetState(2059)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(2052)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34151,16 +31677,15 @@ func (p *CPPParser) TemplateArgumentList() (localctx ITemplateArgumentListContex
 			p.TemplateArgument()
 		}
 		p.SetState(2055)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserEllipsis {
 			{
 				p.SetState(2054)
-				p.Match(CPPParserEllipsis)
+				p.MatchFast(CPPParserEllipsis)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -34170,11 +31695,11 @@ func (p *CPPParser) TemplateArgumentList() (localctx ITemplateArgumentListContex
 		}
 
 		p.SetState(2061)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -34239,51 +31764,30 @@ func NewTemplateArgumentContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *TemplateArgumentContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TemplateArgumentContext) TheTypeId() ITheTypeIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITheTypeIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *TemplateArgumentContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *TemplateArgumentContext) IdExpression() IIdExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdExpressionContext)
+	return nil
 }
 
 func (s *TemplateArgumentContext) GetRuleContext() antlr.RuleContext {
@@ -34299,9 +31803,10 @@ func (p *CPPParser) TemplateArgument() (localctx ITemplateArgumentContext) {
 	_ = this
 
 	localctx = NewTemplateArgumentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 356, CPPParserRULE_templateArgument)
 	p.SetState(2065)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -34400,19 +31905,12 @@ func (s *TypeNameSpecifierContext) Typename_() antlr.TerminalNode {
 }
 
 func (s *TypeNameSpecifierContext) NestedNameSpecifier() INestedNameSpecifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INestedNameSpecifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INestedNameSpecifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INestedNameSpecifierContext)
+	return nil
 }
 
 func (s *TypeNameSpecifierContext) Identifier() antlr.TerminalNode {
@@ -34420,19 +31918,12 @@ func (s *TypeNameSpecifierContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *TypeNameSpecifierContext) SimpleTemplateId() ISimpleTemplateIdContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISimpleTemplateIdContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISimpleTemplateIdContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISimpleTemplateIdContext)
+	return nil
 }
 
 func (s *TypeNameSpecifierContext) Template() antlr.TerminalNode {
@@ -34452,13 +31943,14 @@ func (p *CPPParser) TypeNameSpecifier() (localctx ITypeNameSpecifierContext) {
 	_ = this
 
 	localctx = NewTypeNameSpecifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 358, CPPParserRULE_typeNameSpecifier)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2067)
-		p.Match(CPPParserTypename_)
+		p.MatchFast(CPPParserTypename_)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34469,7 +31961,7 @@ func (p *CPPParser) TypeNameSpecifier() (localctx ITypeNameSpecifierContext) {
 		p.nestedNameSpecifier(0)
 	}
 	p.SetState(2074)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -34478,7 +31970,7 @@ func (p *CPPParser) TypeNameSpecifier() (localctx ITypeNameSpecifierContext) {
 	case 1:
 		{
 			p.SetState(2069)
-			p.Match(CPPParserIdentifier)
+			p.MatchFast(CPPParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34487,16 +31979,15 @@ func (p *CPPParser) TypeNameSpecifier() (localctx ITypeNameSpecifierContext) {
 
 	case 2:
 		p.SetState(2071)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserTemplate {
 			{
 				p.SetState(2070)
-				p.Match(CPPParserTemplate)
+				p.MatchFast(CPPParserTemplate)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -34579,19 +32070,12 @@ func (s *ExplicitInstantiationContext) Template() antlr.TerminalNode {
 }
 
 func (s *ExplicitInstantiationContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *ExplicitInstantiationContext) Extern() antlr.TerminalNode {
@@ -34611,21 +32095,21 @@ func (p *CPPParser) ExplicitInstantiation() (localctx IExplicitInstantiationCont
 	_ = this
 
 	localctx = NewExplicitInstantiationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 360, CPPParserRULE_explicitInstantiation)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2077)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserExtern {
 		{
 			p.SetState(2076)
-			p.Match(CPPParserExtern)
+			p.MatchFast(CPPParserExtern)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -34635,7 +32119,7 @@ func (p *CPPParser) ExplicitInstantiation() (localctx IExplicitInstantiationCont
 	}
 	{
 		p.SetState(2079)
-		p.Match(CPPParserTemplate)
+		p.MatchFast(CPPParserTemplate)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34721,19 +32205,12 @@ func (s *ExplicitSpecializationContext) Greater() antlr.TerminalNode {
 }
 
 func (s *ExplicitSpecializationContext) Declaration() IDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclarationContext)
+	return nil
 }
 
 func (s *ExplicitSpecializationContext) GetRuleContext() antlr.RuleContext {
@@ -34749,11 +32226,12 @@ func (p *CPPParser) ExplicitSpecialization() (localctx IExplicitSpecializationCo
 	_ = this
 
 	localctx = NewExplicitSpecializationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 362, CPPParserRULE_explicitSpecialization)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2082)
-		p.Match(CPPParserTemplate)
+		p.MatchFast(CPPParserTemplate)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34761,7 +32239,7 @@ func (p *CPPParser) ExplicitSpecialization() (localctx IExplicitSpecializationCo
 	}
 	{
 		p.SetState(2083)
-		p.Match(CPPParserLess)
+		p.MatchFast(CPPParserLess)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34769,7 +32247,7 @@ func (p *CPPParser) ExplicitSpecialization() (localctx IExplicitSpecializationCo
 	}
 	{
 		p.SetState(2084)
-		p.Match(CPPParserGreater)
+		p.MatchFast(CPPParserGreater)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34846,35 +32324,21 @@ func (s *TryBlockContext) Try() antlr.TerminalNode {
 }
 
 func (s *TryBlockContext) CompoundStatement() ICompoundStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompoundStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompoundStatementContext)
+	return nil
 }
 
 func (s *TryBlockContext) HandlerSeq() IHandlerSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHandlerSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHandlerSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHandlerSeqContext)
+	return nil
 }
 
 func (s *TryBlockContext) GetRuleContext() antlr.RuleContext {
@@ -34890,11 +32354,12 @@ func (p *CPPParser) TryBlock() (localctx ITryBlockContext) {
 	_ = this
 
 	localctx = NewTryBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 364, CPPParserRULE_tryBlock)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2087)
-		p.Match(CPPParserTry)
+		p.MatchFast(CPPParserTry)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34976,51 +32441,30 @@ func (s *FunctionTryBlockContext) Try() antlr.TerminalNode {
 }
 
 func (s *FunctionTryBlockContext) CompoundStatement() ICompoundStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompoundStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompoundStatementContext)
+	return nil
 }
 
 func (s *FunctionTryBlockContext) HandlerSeq() IHandlerSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHandlerSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHandlerSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHandlerSeqContext)
+	return nil
 }
 
 func (s *FunctionTryBlockContext) ConstructorInitializer() IConstructorInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstructorInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstructorInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstructorInitializerContext)
+	return nil
 }
 
 func (s *FunctionTryBlockContext) GetRuleContext() antlr.RuleContext {
@@ -35036,24 +32480,24 @@ func (p *CPPParser) FunctionTryBlock() (localctx IFunctionTryBlockContext) {
 	_ = this
 
 	localctx = NewFunctionTryBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 366, CPPParserRULE_functionTryBlock)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2091)
-		p.Match(CPPParserTry)
+		p.MatchFast(CPPParserTry)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2093)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserColon {
 		{
@@ -35144,7 +32588,7 @@ func (s *HandlerSeqContext) AllHandler() []IHandlerContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IHandlerContext); ok {
-			tst[i] = t.(IHandlerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -35153,23 +32597,16 @@ func (s *HandlerSeqContext) AllHandler() []IHandlerContext {
 }
 
 func (s *HandlerSeqContext) Handler(i int) IHandlerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHandlerContext); ok {
+		if child, ok := ctx.(IHandlerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHandlerContext)
+	return nil
 }
 
 func (s *HandlerSeqContext) GetRuleContext() antlr.RuleContext {
@@ -35185,16 +32622,16 @@ func (p *CPPParser) HandlerSeq() (localctx IHandlerSeqContext) {
 	_ = this
 
 	localctx = NewHandlerSeqContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 368, CPPParserRULE_handlerSeq)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2099)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == CPPParserCatch {
 		{
@@ -35203,11 +32640,11 @@ func (p *CPPParser) HandlerSeq() (localctx IHandlerSeqContext) {
 		}
 
 		p.SetState(2101)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -35282,19 +32719,12 @@ func (s *HandlerContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *HandlerContext) ExceptionDeclaration() IExceptionDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExceptionDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExceptionDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExceptionDeclarationContext)
+	return nil
 }
 
 func (s *HandlerContext) RightParen() antlr.TerminalNode {
@@ -35302,19 +32732,12 @@ func (s *HandlerContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *HandlerContext) CompoundStatement() ICompoundStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICompoundStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICompoundStatementContext)
+	return nil
 }
 
 func (s *HandlerContext) GetRuleContext() antlr.RuleContext {
@@ -35330,11 +32753,12 @@ func (p *CPPParser) Handler() (localctx IHandlerContext) {
 	_ = this
 
 	localctx = NewHandlerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 370, CPPParserRULE_handler)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2103)
-		p.Match(CPPParserCatch)
+		p.MatchFast(CPPParserCatch)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -35342,7 +32766,7 @@ func (p *CPPParser) Handler() (localctx IHandlerContext) {
 	}
 	{
 		p.SetState(2104)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -35354,7 +32778,7 @@ func (p *CPPParser) Handler() (localctx IHandlerContext) {
 	}
 	{
 		p.SetState(2106)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -35429,67 +32853,39 @@ func NewExceptionDeclarationContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *ExceptionDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExceptionDeclarationContext) TypeSpecifierSeq() ITypeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ExceptionDeclarationContext) AttributeSpecifierSeq() IAttributeSpecifierSeqContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeSpecifierSeqContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributeSpecifierSeqContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeSpecifierSeqContext)
+	return nil
 }
 
 func (s *ExceptionDeclarationContext) Declarator() IDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclaratorContext)
+	return nil
 }
 
 func (s *ExceptionDeclarationContext) AbstractDeclarator() IAbstractDeclaratorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAbstractDeclaratorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAbstractDeclaratorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAbstractDeclaratorContext)
+	return nil
 }
 
 func (s *ExceptionDeclarationContext) Ellipsis() antlr.TerminalNode {
@@ -35509,71 +32905,73 @@ func (p *CPPParser) ExceptionDeclaration() (localctx IExceptionDeclarationContex
 	_ = this
 
 	localctx = NewExceptionDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 372, CPPParserRULE_exceptionDeclaration)
 	var _la int
 
 	p.SetState(2118)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserAlignas, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserStruct, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserLeftBracket, CPPParserDoublecolon, CPPParserAttributeGnu, CPPParserIdentifier:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(2110)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
-			{
-				p.SetState(2109)
-				p.AttributeSpecifierSeq()
-			}
-
-		}
-		{
-			p.SetState(2112)
-			p.TypeSpecifierSeq()
-		}
-		p.SetState(2115)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 297, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(2113)
-				p.Declarator()
-			}
-
-		} else if p.HasError() { // JIM
-			goto errorExit
-		} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 297, p.GetParserRuleContext()) == 2 {
-			{
-				p.SetState(2114)
-				p.AbstractDeclarator()
-			}
-
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-
-	case CPPParserEllipsis:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2117)
-			p.Match(CPPParserEllipsis)
+		switch _lookahead {
+		case CPPParserAlignas, CPPParserAuto, CPPParserBool, CPPParserChar, CPPParserChar16, CPPParserChar32, CPPParserClass, CPPParserConst, CPPParserDecltype, CPPParserDouble, CPPParserEnum, CPPParserFloat, CPPParserInt, CPPParserLong, CPPParserShort, CPPParserSigned, CPPParserStruct, CPPParserTypename_, CPPParserUnion, CPPParserUnsigned, CPPParserVoid, CPPParserVolatile, CPPParserWchar, CPPParserLeftBracket, CPPParserDoublecolon, CPPParserAttributeGnu, CPPParserIdentifier:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(2110)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			if _la == CPPParserAlignas || _la == CPPParserLeftBracket || _la == CPPParserAttributeGnu {
+				{
+					p.SetState(2109)
+					p.AttributeSpecifierSeq()
+				}
+
+			}
+			{
+				p.SetState(2112)
+				p.TypeSpecifierSeq()
+			}
+			p.SetState(2115)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 297, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(2113)
+					p.Declarator()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 297, p.GetParserRuleContext()) == 2 {
+				{
+					p.SetState(2114)
+					p.AbstractDeclarator()
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+
+		case CPPParserEllipsis:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2117)
+				p.MatchFast(CPPParserEllipsis)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35641,19 +33039,12 @@ func (s *ThrowExpressionContext) Throw() antlr.TerminalNode {
 }
 
 func (s *ThrowExpressionContext) AssignmentExpression() IAssignmentExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentExpressionContext)
+	return nil
 }
 
 func (s *ThrowExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -35669,24 +33060,24 @@ func (p *CPPParser) ThrowExpression() (localctx IThrowExpressionContext) {
 	_ = this
 
 	localctx = NewThrowExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 374, CPPParserRULE_throwExpression)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2120)
-		p.Match(CPPParserThrow)
+		p.MatchFast(CPPParserThrow)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2122)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8364979464334764286) != 0) || ((int64((_la-65)) & ^0x3f) == 0 && ((int64(1)<<(_la-65))&4719772474384133201) != 0) || _la == CPPParserIdentifier {
 		{
@@ -35757,35 +33148,21 @@ func NewExceptionSpecificationContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *ExceptionSpecificationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExceptionSpecificationContext) DynamicExceptionSpecification() IDynamicExceptionSpecificationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDynamicExceptionSpecificationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDynamicExceptionSpecificationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDynamicExceptionSpecificationContext)
+	return nil
 }
 
 func (s *ExceptionSpecificationContext) NoExceptSpecification() INoExceptSpecificationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INoExceptSpecificationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INoExceptSpecificationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INoExceptSpecificationContext)
+	return nil
 }
 
 func (s *ExceptionSpecificationContext) GetRuleContext() antlr.RuleContext {
@@ -35801,31 +33178,34 @@ func (p *CPPParser) ExceptionSpecification() (localctx IExceptionSpecificationCo
 	_ = this
 
 	localctx = NewExceptionSpecificationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 376, CPPParserRULE_exceptionSpecification)
 	p.SetState(2126)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case CPPParserThrow:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2124)
-			p.DynamicExceptionSpecification()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case CPPParserNoexcept:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2125)
-			p.NoExceptSpecification()
-		}
+		switch _lookahead {
+		case CPPParserThrow:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2124)
+				p.DynamicExceptionSpecification()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case CPPParserNoexcept:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2125)
+				p.NoExceptSpecification()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35903,19 +33283,12 @@ func (s *DynamicExceptionSpecificationContext) RightParen() antlr.TerminalNode {
 }
 
 func (s *DynamicExceptionSpecificationContext) TypeIdList() ITypeIdListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeIdListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeIdListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeIdListContext)
+	return nil
 }
 
 func (s *DynamicExceptionSpecificationContext) GetRuleContext() antlr.RuleContext {
@@ -35931,13 +33304,14 @@ func (p *CPPParser) DynamicExceptionSpecification() (localctx IDynamicExceptionS
 	_ = this
 
 	localctx = NewDynamicExceptionSpecificationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 378, CPPParserRULE_dynamicExceptionSpecification)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2128)
-		p.Match(CPPParserThrow)
+		p.MatchFast(CPPParserThrow)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -35945,18 +33319,17 @@ func (p *CPPParser) DynamicExceptionSpecification() (localctx IDynamicExceptionS
 	}
 	{
 		p.SetState(2129)
-		p.Match(CPPParserLeftParen)
+		p.MatchFast(CPPParserLeftParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(2131)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-13)) & ^0x3f) == 0 && ((int64(1)<<(_la-13))&-9213942612181769245) != 0) || ((int64((_la-77)) & ^0x3f) == 0 && ((int64(1)<<(_la-77))&145241087982698611) != 0) {
 		{
@@ -35967,7 +33340,7 @@ func (p *CPPParser) DynamicExceptionSpecification() (localctx IDynamicExceptionS
 	}
 	{
 		p.SetState(2133)
-		p.Match(CPPParserRightParen)
+		p.MatchFast(CPPParserRightParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -36051,7 +33424,7 @@ func (s *TypeIdListContext) AllTheTypeId() []ITheTypeIdContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITheTypeIdContext); ok {
-			tst[i] = t.(ITheTypeIdContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -36060,23 +33433,16 @@ func (s *TypeIdListContext) AllTheTypeId() []ITheTypeIdContext {
 }
 
 func (s *TypeIdListContext) TheTypeId(i int) ITheTypeIdContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITheTypeIdContext); ok {
+		if child, ok := ctx.(ITheTypeIdContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITheTypeIdContext)
+	return nil
 }
 
 func (s *TypeIdListContext) AllEllipsis() []antlr.TerminalNode {
@@ -36108,6 +33474,7 @@ func (p *CPPParser) TypeIdList() (localctx ITypeIdListContext) {
 	_ = this
 
 	localctx = NewTypeIdListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 380, CPPParserRULE_typeIdList)
 	var _la int
 
@@ -36117,16 +33484,15 @@ func (p *CPPParser) TypeIdList() (localctx ITypeIdListContext) {
 		p.TheTypeId()
 	}
 	p.SetState(2137)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == CPPParserEllipsis {
 		{
 			p.SetState(2136)
-			p.Match(CPPParserEllipsis)
+			p.MatchFast(CPPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36135,16 +33501,15 @@ func (p *CPPParser) TypeIdList() (localctx ITypeIdListContext) {
 
 	}
 	p.SetState(2146)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == CPPParserComma {
 		{
 			p.SetState(2139)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36155,16 +33520,15 @@ func (p *CPPParser) TypeIdList() (localctx ITypeIdListContext) {
 			p.TheTypeId()
 		}
 		p.SetState(2142)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == CPPParserEllipsis {
 			{
 				p.SetState(2141)
-				p.Match(CPPParserEllipsis)
+				p.MatchFast(CPPParserEllipsis)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -36174,11 +33538,11 @@ func (p *CPPParser) TypeIdList() (localctx ITypeIdListContext) {
 		}
 
 		p.SetState(2148)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -36252,19 +33616,12 @@ func (s *NoExceptSpecificationContext) LeftParen() antlr.TerminalNode {
 }
 
 func (s *NoExceptSpecificationContext) ConstantExpression() IConstantExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantExpressionContext)
+	return nil
 }
 
 func (s *NoExceptSpecificationContext) RightParen() antlr.TerminalNode {
@@ -36284,9 +33641,10 @@ func (p *CPPParser) NoExceptSpecification() (localctx INoExceptSpecificationCont
 	_ = this
 
 	localctx = NewNoExceptSpecificationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 382, CPPParserRULE_noExceptSpecification)
 	p.SetState(2155)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -36296,7 +33654,7 @@ func (p *CPPParser) NoExceptSpecification() (localctx INoExceptSpecificationCont
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2149)
-			p.Match(CPPParserNoexcept)
+			p.MatchFast(CPPParserNoexcept)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36304,7 +33662,7 @@ func (p *CPPParser) NoExceptSpecification() (localctx INoExceptSpecificationCont
 		}
 		{
 			p.SetState(2150)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36316,7 +33674,7 @@ func (p *CPPParser) NoExceptSpecification() (localctx INoExceptSpecificationCont
 		}
 		{
 			p.SetState(2152)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36327,7 +33685,7 @@ func (p *CPPParser) NoExceptSpecification() (localctx INoExceptSpecificationCont
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2154)
-			p.Match(CPPParserNoexcept)
+			p.MatchFast(CPPParserNoexcept)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36619,9 +33977,10 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 	_ = this
 
 	localctx = NewTheOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 384, CPPParserRULE_theOperator)
 	p.SetState(2209)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -36631,19 +33990,19 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2157)
-			p.Match(CPPParserNew)
+			p.MatchFast(CPPParserNew)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2160)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 306, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(2158)
-				p.Match(CPPParserLeftBracket)
+				p.MatchFast(CPPParserLeftBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -36651,7 +34010,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 			}
 			{
 				p.SetState(2159)
-				p.Match(CPPParserRightBracket)
+				p.MatchFast(CPPParserRightBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -36666,19 +34025,19 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2162)
-			p.Match(CPPParserDelete)
+			p.MatchFast(CPPParserDelete)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2165)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 307, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(2163)
-				p.Match(CPPParserLeftBracket)
+				p.MatchFast(CPPParserLeftBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -36686,7 +34045,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 			}
 			{
 				p.SetState(2164)
-				p.Match(CPPParserRightBracket)
+				p.MatchFast(CPPParserRightBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -36701,7 +34060,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(2167)
-			p.Match(CPPParserPlus)
+			p.MatchFast(CPPParserPlus)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36712,7 +34071,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(2168)
-			p.Match(CPPParserMinus)
+			p.MatchFast(CPPParserMinus)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36723,7 +34082,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(2169)
-			p.Match(CPPParserStar)
+			p.MatchFast(CPPParserStar)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36734,7 +34093,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(2170)
-			p.Match(CPPParserDiv)
+			p.MatchFast(CPPParserDiv)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36745,7 +34104,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(2171)
-			p.Match(CPPParserMod)
+			p.MatchFast(CPPParserMod)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36756,7 +34115,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(2172)
-			p.Match(CPPParserCaret)
+			p.MatchFast(CPPParserCaret)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36767,7 +34126,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 9)
 		{
 			p.SetState(2173)
-			p.Match(CPPParserAnd)
+			p.MatchFast(CPPParserAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36778,7 +34137,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(2174)
-			p.Match(CPPParserOr)
+			p.MatchFast(CPPParserOr)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36789,7 +34148,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 11)
 		{
 			p.SetState(2175)
-			p.Match(CPPParserTilde)
+			p.MatchFast(CPPParserTilde)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36800,7 +34159,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 12)
 		{
 			p.SetState(2176)
-			p.Match(CPPParserNot)
+			p.MatchFast(CPPParserNot)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36811,7 +34170,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 13)
 		{
 			p.SetState(2177)
-			p.Match(CPPParserAssign)
+			p.MatchFast(CPPParserAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36822,7 +34181,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 14)
 		{
 			p.SetState(2178)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36833,7 +34192,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 15)
 		{
 			p.SetState(2179)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36844,7 +34203,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 16)
 		{
 			p.SetState(2180)
-			p.Match(CPPParserGreaterEqual)
+			p.MatchFast(CPPParserGreaterEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36855,7 +34214,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 17)
 		{
 			p.SetState(2181)
-			p.Match(CPPParserPlusAssign)
+			p.MatchFast(CPPParserPlusAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36866,7 +34225,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 18)
 		{
 			p.SetState(2182)
-			p.Match(CPPParserMinusAssign)
+			p.MatchFast(CPPParserMinusAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36877,7 +34236,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 19)
 		{
 			p.SetState(2183)
-			p.Match(CPPParserStarAssign)
+			p.MatchFast(CPPParserStarAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36888,7 +34247,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 20)
 		{
 			p.SetState(2184)
-			p.Match(CPPParserDivAssign)
+			p.MatchFast(CPPParserDivAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36899,7 +34258,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 21)
 		{
 			p.SetState(2185)
-			p.Match(CPPParserModAssign)
+			p.MatchFast(CPPParserModAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36910,7 +34269,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 22)
 		{
 			p.SetState(2186)
-			p.Match(CPPParserXorAssign)
+			p.MatchFast(CPPParserXorAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36921,7 +34280,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 23)
 		{
 			p.SetState(2187)
-			p.Match(CPPParserAndAssign)
+			p.MatchFast(CPPParserAndAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36932,7 +34291,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 24)
 		{
 			p.SetState(2188)
-			p.Match(CPPParserOrAssign)
+			p.MatchFast(CPPParserOrAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36943,7 +34302,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 25)
 		{
 			p.SetState(2189)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36951,7 +34310,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		}
 		{
 			p.SetState(2190)
-			p.Match(CPPParserLess)
+			p.MatchFast(CPPParserLess)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36962,7 +34321,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 26)
 		{
 			p.SetState(2191)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36970,7 +34329,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		}
 		{
 			p.SetState(2192)
-			p.Match(CPPParserGreater)
+			p.MatchFast(CPPParserGreater)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36981,7 +34340,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 27)
 		{
 			p.SetState(2193)
-			p.Match(CPPParserRightShiftAssign)
+			p.MatchFast(CPPParserRightShiftAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36992,7 +34351,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 28)
 		{
 			p.SetState(2194)
-			p.Match(CPPParserLeftShiftAssign)
+			p.MatchFast(CPPParserLeftShiftAssign)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37003,7 +34362,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 29)
 		{
 			p.SetState(2195)
-			p.Match(CPPParserEqual)
+			p.MatchFast(CPPParserEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37014,7 +34373,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 30)
 		{
 			p.SetState(2196)
-			p.Match(CPPParserNotEqual)
+			p.MatchFast(CPPParserNotEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37025,7 +34384,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 31)
 		{
 			p.SetState(2197)
-			p.Match(CPPParserLessEqual)
+			p.MatchFast(CPPParserLessEqual)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37036,7 +34395,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 32)
 		{
 			p.SetState(2198)
-			p.Match(CPPParserAndAnd)
+			p.MatchFast(CPPParserAndAnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37047,7 +34406,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 33)
 		{
 			p.SetState(2199)
-			p.Match(CPPParserOrOr)
+			p.MatchFast(CPPParserOrOr)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37058,7 +34417,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 34)
 		{
 			p.SetState(2200)
-			p.Match(CPPParserPlusPlus)
+			p.MatchFast(CPPParserPlusPlus)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37069,7 +34428,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 35)
 		{
 			p.SetState(2201)
-			p.Match(CPPParserMinusMinus)
+			p.MatchFast(CPPParserMinusMinus)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37080,7 +34439,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 36)
 		{
 			p.SetState(2202)
-			p.Match(CPPParserComma)
+			p.MatchFast(CPPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37091,7 +34450,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 37)
 		{
 			p.SetState(2203)
-			p.Match(CPPParserArrowStar)
+			p.MatchFast(CPPParserArrowStar)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37102,7 +34461,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 38)
 		{
 			p.SetState(2204)
-			p.Match(CPPParserArrow)
+			p.MatchFast(CPPParserArrow)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37113,7 +34472,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 39)
 		{
 			p.SetState(2205)
-			p.Match(CPPParserLeftParen)
+			p.MatchFast(CPPParserLeftParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37121,7 +34480,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		}
 		{
 			p.SetState(2206)
-			p.Match(CPPParserRightParen)
+			p.MatchFast(CPPParserRightParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37132,7 +34491,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		p.EnterOuterAlt(localctx, 40)
 		{
 			p.SetState(2207)
-			p.Match(CPPParserLeftBracket)
+			p.MatchFast(CPPParserLeftBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37140,7 +34499,7 @@ func (p *CPPParser) TheOperator() (localctx ITheOperatorContext) {
 		}
 		{
 			p.SetState(2208)
-			p.Match(CPPParserRightBracket)
+			p.MatchFast(CPPParserRightBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37257,6 +34616,7 @@ func (p *CPPParser) Literal() (localctx ILiteralContext) {
 	_ = this
 
 	localctx = NewLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 386, CPPParserRULE_literal)
 	var _la int
 

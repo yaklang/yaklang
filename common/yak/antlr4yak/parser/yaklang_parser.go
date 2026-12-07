@@ -1011,19 +1011,12 @@ func NewProgramContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *ProgramContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ProgramContext) StatementList() IStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementListContext)
+	return nil
 }
 
 func (s *ProgramContext) EOF() antlr.TerminalNode {
@@ -1043,7 +1036,7 @@ func (s *ProgramContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1052,23 +1045,16 @@ func (s *ProgramContext) AllWs() []IWsContext {
 }
 
 func (s *ProgramContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *ProgramContext) GetRuleContext() antlr.RuleContext {
@@ -1084,12 +1070,13 @@ func (p *YaklangParser) Program() (localctx IProgramContext) {
 	_ = this
 
 	localctx = NewProgramContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 0, YaklangParserRULE_program)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(177)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -1106,7 +1093,7 @@ func (p *YaklangParser) Program() (localctx IProgramContext) {
 
 		}
 		p.SetState(179)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -1121,7 +1108,7 @@ func (p *YaklangParser) Program() (localctx IProgramContext) {
 	}
 	{
 		p.SetState(181)
-		p.Match(YaklangParserEOF)
+		p.MatchFast(YaklangParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1201,7 +1188,7 @@ func (s *StatementListContext) AllStatement() []IStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementContext); ok {
-			tst[i] = t.(IStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1210,23 +1197,16 @@ func (s *StatementListContext) AllStatement() []IStatementContext {
 }
 
 func (s *StatementListContext) Statement(i int) IStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
+		if child, ok := ctx.(IStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *StatementListContext) GetRuleContext() antlr.RuleContext {
@@ -1242,12 +1222,13 @@ func (p *YaklangParser) StatementList() (localctx IStatementListContext) {
 	_ = this
 
 	localctx = NewStatementListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 2, YaklangParserRULE_statementList)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(184)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -1266,7 +1247,7 @@ func (p *YaklangParser) StatementList() (localctx IStatementListContext) {
 		}
 
 		p.SetState(186)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -1353,339 +1334,192 @@ func NewStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *StatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StatementContext) LineCommentStmt() ILineCommentStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILineCommentStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILineCommentStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILineCommentStmtContext)
+	return nil
 }
 
 func (s *StatementContext) Eos() IEosContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEosContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEosContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEosContext)
+	return nil
 }
 
 func (s *StatementContext) DeclareVariableExpressionStmt() IDeclareVariableExpressionStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareVariableExpressionStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareVariableExpressionStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareVariableExpressionStmtContext)
+	return nil
 }
 
 func (s *StatementContext) AssignExpressionStmt() IAssignExpressionStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignExpressionStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignExpressionStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignExpressionStmtContext)
+	return nil
 }
 
 func (s *StatementContext) ExpressionStmt() IExpressionStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionStmtContext)
+	return nil
 }
 
 func (s *StatementContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *StatementContext) TryStmt() ITryStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITryStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITryStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITryStmtContext)
+	return nil
 }
 
 func (s *StatementContext) Empty() IEmptyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEmptyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEmptyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEmptyContext)
+	return nil
 }
 
 func (s *StatementContext) SelectStmt() ISelectStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelectStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelectStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelectStmtContext)
+	return nil
 }
 
 func (s *StatementContext) IfStmt() IIfStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIfStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIfStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIfStmtContext)
+	return nil
 }
 
 func (s *StatementContext) SwitchStmt() ISwitchStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISwitchStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISwitchStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISwitchStmtContext)
+	return nil
 }
 
 func (s *StatementContext) ForRangeStmt() IForRangeStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForRangeStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForRangeStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForRangeStmtContext)
+	return nil
 }
 
 func (s *StatementContext) ForStmt() IForStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForStmtContext)
+	return nil
 }
 
 func (s *StatementContext) BreakStmt() IBreakStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBreakStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBreakStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBreakStmtContext)
+	return nil
 }
 
 func (s *StatementContext) ReturnStmt() IReturnStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReturnStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReturnStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReturnStmtContext)
+	return nil
 }
 
 func (s *StatementContext) ContinueStmt() IContinueStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IContinueStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IContinueStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IContinueStmtContext)
+	return nil
 }
 
 func (s *StatementContext) FallthroughStmt() IFallthroughStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFallthroughStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFallthroughStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFallthroughStmtContext)
+	return nil
 }
 
 func (s *StatementContext) IncludeStmt() IIncludeStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIncludeStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIncludeStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIncludeStmtContext)
+	return nil
 }
 
 func (s *StatementContext) DeferStmt() IDeferStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeferStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeferStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeferStmtContext)
+	return nil
 }
 
 func (s *StatementContext) GoStmt() IGoStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGoStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGoStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGoStmtContext)
+	return nil
 }
 
 func (s *StatementContext) AssertStmt() IAssertStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssertStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssertStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssertStmtContext)
+	return nil
 }
 
 func (s *StatementContext) GetRuleContext() antlr.RuleContext {
@@ -1701,9 +1535,10 @@ func (p *YaklangParser) Statement() (localctx IStatementContext) {
 	_ = this
 
 	localctx = NewStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 4, YaklangParserRULE_statement)
 	p.SetState(236)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -1990,7 +1825,7 @@ func (s *TryStmtContext) AllBlock() []IBlockContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBlockContext); ok {
-			tst[i] = t.(IBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1999,23 +1834,16 @@ func (s *TryStmtContext) AllBlock() []IBlockContext {
 }
 
 func (s *TryStmtContext) Block(i int) IBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
+		if child, ok := ctx.(IBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *TryStmtContext) Catch() antlr.TerminalNode {
@@ -2043,13 +1871,14 @@ func (p *YaklangParser) TryStmt() (localctx ITryStmtContext) {
 	_ = this
 
 	localctx = NewTryStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 6, YaklangParserRULE_tryStmt)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(238)
-		p.Match(YaklangParserTry)
+		p.MatchFast(YaklangParserTry)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2061,23 +1890,22 @@ func (p *YaklangParser) TryStmt() (localctx ITryStmtContext) {
 	}
 	{
 		p.SetState(240)
-		p.Match(YaklangParserCatch)
+		p.MatchFast(YaklangParserCatch)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(242)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserIdentifier {
 		{
 			p.SetState(241)
-			p.Match(YaklangParserIdentifier)
+			p.MatchFast(YaklangParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2090,16 +1918,15 @@ func (p *YaklangParser) TryStmt() (localctx ITryStmtContext) {
 		p.Block()
 	}
 	p.SetState(247)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserFinally {
 		{
 			p.SetState(245)
-			p.Match(YaklangParserFinally)
+			p.MatchFast(YaklangParserFinally)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2172,19 +1999,12 @@ func NewExpressionStmtContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ExpressionStmtContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExpressionStmtContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionStmtContext) GetRuleContext() antlr.RuleContext {
@@ -2200,6 +2020,7 @@ func (p *YaklangParser) ExpressionStmt() (localctx IExpressionStmtContext) {
 	_ = this
 
 	localctx = NewExpressionStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 8, YaklangParserRULE_expressionStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -2267,19 +2088,12 @@ func NewAssignExpressionStmtContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *AssignExpressionStmtContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignExpressionStmtContext) AssignExpression() IAssignExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignExpressionContext)
+	return nil
 }
 
 func (s *AssignExpressionStmtContext) GetRuleContext() antlr.RuleContext {
@@ -2295,6 +2109,7 @@ func (p *YaklangParser) AssignExpressionStmt() (localctx IAssignExpressionStmtCo
 	_ = this
 
 	localctx = NewAssignExpressionStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 10, YaklangParserRULE_assignExpressionStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -2383,6 +2198,7 @@ func (p *YaklangParser) LineCommentStmt() (localctx ILineCommentStmtContext) {
 	_ = this
 
 	localctx = NewLineCommentStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 12, YaklangParserRULE_lineCommentStmt)
 	var _la int
 
@@ -2480,11 +2296,12 @@ func (p *YaklangParser) IncludeStmt() (localctx IIncludeStmtContext) {
 	_ = this
 
 	localctx = NewIncludeStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 14, YaklangParserRULE_includeStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(255)
-		p.Match(YaklangParserInclude)
+		p.MatchFast(YaklangParserInclude)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2492,7 +2309,7 @@ func (p *YaklangParser) IncludeStmt() (localctx IIncludeStmtContext) {
 	}
 	{
 		p.SetState(256)
-		p.Match(YaklangParserStringLiteral)
+		p.MatchFast(YaklangParserStringLiteral)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2566,51 +2383,30 @@ func (s *DeferStmtContext) Defer() antlr.TerminalNode {
 }
 
 func (s *DeferStmtContext) RecoverStmt() IRecoverStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRecoverStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRecoverStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRecoverStmtContext)
+	return nil
 }
 
 func (s *DeferStmtContext) PanicStmt() IPanicStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPanicStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPanicStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPanicStmtContext)
+	return nil
 }
 
 func (s *DeferStmtContext) CallExpr() ICallExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICallExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICallExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICallExprContext)
+	return nil
 }
 
 func (s *DeferStmtContext) GetRuleContext() antlr.RuleContext {
@@ -2626,18 +2422,19 @@ func (p *YaklangParser) DeferStmt() (localctx IDeferStmtContext) {
 	_ = this
 
 	localctx = NewDeferStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 16, YaklangParserRULE_deferStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(258)
-		p.Match(YaklangParserDefer)
+		p.MatchFast(YaklangParserDefer)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(262)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2730,19 +2527,12 @@ func (s *GoStmtContext) Go() antlr.TerminalNode {
 }
 
 func (s *GoStmtContext) CallExpr() ICallExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICallExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICallExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICallExprContext)
+	return nil
 }
 
 func (s *GoStmtContext) GetRuleContext() antlr.RuleContext {
@@ -2758,11 +2548,12 @@ func (p *YaklangParser) GoStmt() (localctx IGoStmtContext) {
 	_ = this
 
 	localctx = NewGoStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 18, YaklangParserRULE_goStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(264)
-		p.Match(YaklangParserGo)
+		p.MatchFast(YaklangParserGo)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2853,7 +2644,7 @@ func (s *AssertStmtContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2862,23 +2653,16 @@ func (s *AssertStmtContext) AllExpression() []IExpressionContext {
 }
 
 func (s *AssertStmtContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *AssertStmtContext) AllComma() []antlr.TerminalNode {
@@ -2902,13 +2686,14 @@ func (p *YaklangParser) AssertStmt() (localctx IAssertStmtContext) {
 	_ = this
 
 	localctx = NewAssertStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 20, YaklangParserRULE_assertStmt)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(267)
-		p.Match(YaklangParserAssert)
+		p.MatchFast(YaklangParserAssert)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2919,16 +2704,15 @@ func (p *YaklangParser) AssertStmt() (localctx IAssertStmtContext) {
 		p.expression(0)
 	}
 	p.SetState(273)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == YaklangParserComma {
 		{
 			p.SetState(269)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2940,11 +2724,11 @@ func (p *YaklangParser) AssertStmt() (localctx IAssertStmtContext) {
 		}
 
 		p.SetState(275)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -3023,11 +2807,12 @@ func (p *YaklangParser) FallthroughStmt() (localctx IFallthroughStmtContext) {
 	_ = this
 
 	localctx = NewFallthroughStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 22, YaklangParserRULE_fallthroughStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(276)
-		p.Match(YaklangParserFallthrough)
+		p.MatchFast(YaklangParserFallthrough)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3110,11 +2895,12 @@ func (p *YaklangParser) BreakStmt() (localctx IBreakStmtContext) {
 	_ = this
 
 	localctx = NewBreakStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 24, YaklangParserRULE_breakStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(278)
-		p.Match(YaklangParserBreak)
+		p.MatchFast(YaklangParserBreak)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3197,11 +2983,12 @@ func (p *YaklangParser) ContinueStmt() (localctx IContinueStmtContext) {
 	_ = this
 
 	localctx = NewContinueStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 26, YaklangParserRULE_continueStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(280)
-		p.Match(YaklangParserContinue)
+		p.MatchFast(YaklangParserContinue)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3273,19 +3060,12 @@ func (s *ReturnStmtContext) Return() antlr.TerminalNode {
 }
 
 func (s *ReturnStmtContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *ReturnStmtContext) GetRuleContext() antlr.RuleContext {
@@ -3301,24 +3081,24 @@ func (p *YaklangParser) ReturnStmt() (localctx IReturnStmtContext) {
 	_ = this
 
 	localctx = NewReturnStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 28, YaklangParserRULE_returnStmt)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(282)
-		p.Match(YaklangParserReturn)
+		p.MatchFast(YaklangParserReturn)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(284)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -3389,35 +3169,21 @@ func NewCallExprContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *CallExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *CallExprContext) FunctionCallExpr() IFunctionCallExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallExprContext)
+	return nil
 }
 
 func (s *CallExprContext) InstanceCode() IInstanceCodeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInstanceCodeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInstanceCodeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInstanceCodeContext)
+	return nil
 }
 
 func (s *CallExprContext) GetRuleContext() antlr.RuleContext {
@@ -3433,9 +3199,10 @@ func (p *YaklangParser) CallExpr() (localctx ICallExprContext) {
 	_ = this
 
 	localctx = NewCallExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 30, YaklangParserRULE_callExpr)
 	p.SetState(288)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3519,19 +3286,12 @@ func NewFunctionCallExprContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *FunctionCallExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionCallExprContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *FunctionCallExprContext) GetRuleContext() antlr.RuleContext {
@@ -3547,6 +3307,7 @@ func (p *YaklangParser) FunctionCallExpr() (localctx IFunctionCallExprContext) {
 	_ = this
 
 	localctx = NewFunctionCallExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 32, YaklangParserRULE_functionCallExpr)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -3623,35 +3384,21 @@ func (s *ForStmtContext) For() antlr.TerminalNode {
 }
 
 func (s *ForStmtContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *ForStmtContext) ForStmtCond() IForStmtCondContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForStmtCondContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForStmtCondContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForStmtCondContext)
+	return nil
 }
 
 func (s *ForStmtContext) LParen() antlr.TerminalNode {
@@ -3663,19 +3410,12 @@ func (s *ForStmtContext) RParen() antlr.TerminalNode {
 }
 
 func (s *ForStmtContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForStmtContext) GetRuleContext() antlr.RuleContext {
@@ -3691,18 +3431,19 @@ func (p *YaklangParser) ForStmt() (localctx IForStmtContext) {
 	_ = this
 
 	localctx = NewForStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 34, YaklangParserRULE_forStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(292)
-		p.Match(YaklangParserFor)
+		p.MatchFast(YaklangParserFor)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(299)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 9, p.GetParserRuleContext()) == 1 {
 		{
@@ -3715,7 +3456,7 @@ func (p *YaklangParser) ForStmt() (localctx IForStmtContext) {
 	} else if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 9, p.GetParserRuleContext()) == 2 {
 		{
 			p.SetState(294)
-			p.Match(YaklangParserLParen)
+			p.MatchFast(YaklangParserLParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3727,7 +3468,7 @@ func (p *YaklangParser) ForStmt() (localctx IForStmtContext) {
 		}
 		{
 			p.SetState(296)
-			p.Match(YaklangParserRParen)
+			p.MatchFast(YaklangParserRParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3822,51 +3563,30 @@ func (s *ForStmtCondContext) SemiColon(i int) antlr.TerminalNode {
 }
 
 func (s *ForStmtCondContext) ForFirstExpr() IForFirstExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForFirstExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForFirstExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForFirstExprContext)
+	return nil
 }
 
 func (s *ForStmtCondContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForStmtCondContext) ForThirdExpr() IForThirdExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForThirdExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForThirdExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForThirdExprContext)
+	return nil
 }
 
 func (s *ForStmtCondContext) GetRuleContext() antlr.RuleContext {
@@ -3882,16 +3602,16 @@ func (p *YaklangParser) ForStmtCond() (localctx IForStmtCondContext) {
 	_ = this
 
 	localctx = NewForStmtCondContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 36, YaklangParserRULE_forStmtCond)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(304)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -3902,18 +3622,17 @@ func (p *YaklangParser) ForStmtCond() (localctx IForStmtCondContext) {
 	}
 	{
 		p.SetState(306)
-		p.Match(YaklangParserSemiColon)
+		p.MatchFast(YaklangParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(308)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -3924,14 +3643,14 @@ func (p *YaklangParser) ForStmtCond() (localctx IForStmtCondContext) {
 	}
 	{
 		p.SetState(310)
-		p.Match(YaklangParserSemiColon)
+		p.MatchFast(YaklangParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(312)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 12, p.GetParserRuleContext()) == 1 {
 		{
@@ -4004,35 +3723,21 @@ func NewForFirstExprContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ForFirstExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForFirstExprContext) AssignExpression() IAssignExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignExpressionContext)
+	return nil
 }
 
 func (s *ForFirstExprContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForFirstExprContext) GetRuleContext() antlr.RuleContext {
@@ -4048,9 +3753,10 @@ func (p *YaklangParser) ForFirstExpr() (localctx IForFirstExprContext) {
 	_ = this
 
 	localctx = NewForFirstExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 38, YaklangParserRULE_forFirstExpr)
 	p.SetState(316)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4135,35 +3841,21 @@ func NewForThirdExprContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ForThirdExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForThirdExprContext) AssignExpression() IAssignExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignExpressionContext)
+	return nil
 }
 
 func (s *ForThirdExprContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForThirdExprContext) GetRuleContext() antlr.RuleContext {
@@ -4179,9 +3871,10 @@ func (p *YaklangParser) ForThirdExpr() (localctx IForThirdExprContext) {
 	_ = this
 
 	localctx = NewForThirdExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 40, YaklangParserRULE_forThirdExpr)
 	p.SetState(320)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4276,35 +3969,21 @@ func (s *ForRangeStmtContext) For() antlr.TerminalNode {
 }
 
 func (s *ForRangeStmtContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForRangeStmtContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *ForRangeStmtContext) Range() antlr.TerminalNode {
@@ -4316,19 +3995,12 @@ func (s *ForRangeStmtContext) In() antlr.TerminalNode {
 }
 
 func (s *ForRangeStmtContext) LeftExpressionList() ILeftExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILeftExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILeftExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILeftExpressionListContext)
+	return nil
 }
 
 func (s *ForRangeStmtContext) ColonAssignEq() antlr.TerminalNode {
@@ -4352,20 +4024,21 @@ func (p *YaklangParser) ForRangeStmt() (localctx IForRangeStmtContext) {
 	_ = this
 
 	localctx = NewForRangeStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 42, YaklangParserRULE_forRangeStmt)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(322)
-		p.Match(YaklangParserFor)
+		p.MatchFast(YaklangParserFor)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(333)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4373,11 +4046,10 @@ func (p *YaklangParser) ForRangeStmt() (localctx IForRangeStmtContext) {
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(326)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -4399,7 +4071,7 @@ func (p *YaklangParser) ForRangeStmt() (localctx IForRangeStmtContext) {
 		}
 		{
 			p.SetState(328)
-			p.Match(YaklangParserRange)
+			p.MatchFast(YaklangParserRange)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4408,11 +4080,10 @@ func (p *YaklangParser) ForRangeStmt() (localctx IForRangeStmtContext) {
 
 	case 2:
 		p.SetState(330)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -4423,7 +4094,7 @@ func (p *YaklangParser) ForRangeStmt() (localctx IForRangeStmtContext) {
 		}
 		{
 			p.SetState(332)
-			p.Match(YaklangParserIn)
+			p.MatchFast(YaklangParserIn)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4529,19 +4200,12 @@ func (s *SwitchStmtContext) RBrace() antlr.TerminalNode {
 }
 
 func (s *SwitchStmtContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SwitchStmtContext) AllCase() []antlr.TerminalNode {
@@ -4565,7 +4229,7 @@ func (s *SwitchStmtContext) AllExpressionList() []IExpressionListContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionListContext); ok {
-			tst[i] = t.(IExpressionListContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4574,23 +4238,16 @@ func (s *SwitchStmtContext) AllExpressionList() []IExpressionListContext {
 }
 
 func (s *SwitchStmtContext) ExpressionList(i int) IExpressionListContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
+		if child, ok := ctx.(IExpressionListContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *SwitchStmtContext) AllColon() []antlr.TerminalNode {
@@ -4618,7 +4275,7 @@ func (s *SwitchStmtContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4627,23 +4284,16 @@ func (s *SwitchStmtContext) AllWs() []IWsContext {
 }
 
 func (s *SwitchStmtContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *SwitchStmtContext) SemiColon() antlr.TerminalNode {
@@ -4663,7 +4313,7 @@ func (s *SwitchStmtContext) AllStatementList() []IStatementListContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementListContext); ok {
-			tst[i] = t.(IStatementListContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4672,23 +4322,16 @@ func (s *SwitchStmtContext) AllStatementList() []IStatementListContext {
 }
 
 func (s *SwitchStmtContext) StatementList(i int) IStatementListContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementListContext); ok {
+		if child, ok := ctx.(IStatementListContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementListContext)
+	return nil
 }
 
 func (s *SwitchStmtContext) GetRuleContext() antlr.RuleContext {
@@ -4704,6 +4347,7 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 	_ = this
 
 	localctx = NewSwitchStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 44, YaklangParserRULE_switchStmt)
 	var _la int
 
@@ -4712,14 +4356,14 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(338)
-		p.Match(YaklangParserSwitch)
+		p.MatchFast(YaklangParserSwitch)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(340)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext()) == 1 {
 		{
@@ -4732,14 +4376,14 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 	}
 	{
 		p.SetState(342)
-		p.Match(YaklangParserLBrace)
+		p.MatchFast(YaklangParserLBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(357)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4750,11 +4394,10 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(346)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -4763,15 +4406,15 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 				}
 
 				p.SetState(348)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(349)
-				p.Match(YaklangParserCase)
+				p.MatchFast(YaklangParserCase)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4783,14 +4426,14 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 			}
 			{
 				p.SetState(351)
-				p.Match(YaklangParserColon)
+				p.MatchFast(YaklangParserColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(353)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 
 			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext()) == 1 {
 				{
@@ -4804,7 +4447,7 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 
 		}
 		p.SetState(359)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4814,15 +4457,14 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 		}
 	}
 	p.SetState(371)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 24, p.GetParserRuleContext()) == 1 {
 		p.SetState(363)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 			{
@@ -4831,15 +4473,15 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 			}
 
 			p.SetState(365)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(366)
-			p.Match(YaklangParserDefault)
+			p.MatchFast(YaklangParserDefault)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4847,14 +4489,14 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 		}
 		{
 			p.SetState(367)
-			p.Match(YaklangParserColon)
+			p.MatchFast(YaklangParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(369)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) == 1 {
 			{
@@ -4870,11 +4512,10 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 		goto errorExit
 	}
 	p.SetState(376)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -4883,23 +4524,22 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 		}
 
 		p.SetState(378)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(380)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserSemiColon {
 		{
 			p.SetState(379)
-			p.Match(YaklangParserSemiColon)
+			p.MatchFast(YaklangParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4909,7 +4549,7 @@ func (p *YaklangParser) SwitchStmt() (localctx ISwitchStmtContext) {
 	}
 	{
 		p.SetState(382)
-		p.Match(YaklangParserRBrace)
+		p.MatchFast(YaklangParserRBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4989,19 +4629,12 @@ func (s *PanicStmtContext) LParen() antlr.TerminalNode {
 }
 
 func (s *PanicStmtContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *PanicStmtContext) RParen() antlr.TerminalNode {
@@ -5021,7 +4654,7 @@ func (s *PanicStmtContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5030,23 +4663,16 @@ func (s *PanicStmtContext) AllWs() []IWsContext {
 }
 
 func (s *PanicStmtContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *PanicStmtContext) GetRuleContext() antlr.RuleContext {
@@ -5062,13 +4688,14 @@ func (p *YaklangParser) PanicStmt() (localctx IPanicStmtContext) {
 	_ = this
 
 	localctx = NewPanicStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 46, YaklangParserRULE_panicStmt)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(384)
-		p.Match(YaklangParserPanic)
+		p.MatchFast(YaklangParserPanic)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5076,18 +4703,17 @@ func (p *YaklangParser) PanicStmt() (localctx IPanicStmtContext) {
 	}
 	{
 		p.SetState(385)
-		p.Match(YaklangParserLParen)
+		p.MatchFast(YaklangParserLParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(389)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -5096,22 +4722,21 @@ func (p *YaklangParser) PanicStmt() (localctx IPanicStmtContext) {
 		}
 
 		p.SetState(391)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(392)
 		p.expression(0)
 	}
 	p.SetState(396)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -5120,15 +4745,15 @@ func (p *YaklangParser) PanicStmt() (localctx IPanicStmtContext) {
 		}
 
 		p.SetState(398)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(399)
-		p.Match(YaklangParserRParen)
+		p.MatchFast(YaklangParserRParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5221,11 +4846,12 @@ func (p *YaklangParser) RecoverStmt() (localctx IRecoverStmtContext) {
 	_ = this
 
 	localctx = NewRecoverStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 48, YaklangParserRULE_recoverStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(401)
-		p.Match(YaklangParserRecover)
+		p.MatchFast(YaklangParserRecover)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5233,7 +4859,7 @@ func (p *YaklangParser) RecoverStmt() (localctx IRecoverStmtContext) {
 	}
 	{
 		p.SetState(402)
-		p.Match(YaklangParserLParen)
+		p.MatchFast(YaklangParserLParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5241,7 +4867,7 @@ func (p *YaklangParser) RecoverStmt() (localctx IRecoverStmtContext) {
 	}
 	{
 		p.SetState(403)
-		p.Match(YaklangParserRParen)
+		p.MatchFast(YaklangParserRParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5333,7 +4959,7 @@ func (s *IfStmtContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5342,23 +4968,16 @@ func (s *IfStmtContext) AllExpression() []IExpressionContext {
 }
 
 func (s *IfStmtContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IfStmtContext) AllBlock() []IBlockContext {
@@ -5374,7 +4993,7 @@ func (s *IfStmtContext) AllBlock() []IBlockContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBlockContext); ok {
-			tst[i] = t.(IBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5383,39 +5002,25 @@ func (s *IfStmtContext) AllBlock() []IBlockContext {
 }
 
 func (s *IfStmtContext) Block(i int) IBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
+		if child, ok := ctx.(IBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *IfStmtContext) IfStmtInit() IIfStmtInitContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIfStmtInitContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIfStmtInitContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIfStmtInitContext)
+	return nil
 }
 
 func (s *IfStmtContext) SemiColon() antlr.TerminalNode {
@@ -5431,19 +5036,12 @@ func (s *IfStmtContext) Elif(i int) antlr.TerminalNode {
 }
 
 func (s *IfStmtContext) ElseBlock() IElseBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElseBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IElseBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElseBlockContext)
+	return nil
 }
 
 func (s *IfStmtContext) GetRuleContext() antlr.RuleContext {
@@ -5459,20 +5057,21 @@ func (p *YaklangParser) IfStmt() (localctx IIfStmtContext) {
 	_ = this
 
 	localctx = NewIfStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 50, YaklangParserRULE_ifStmt)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(405)
-		p.Match(YaklangParserIf)
+		p.MatchFast(YaklangParserIf)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(409)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext()) == 1 {
 		{
@@ -5481,7 +5080,7 @@ func (p *YaklangParser) IfStmt() (localctx IIfStmtContext) {
 		}
 		{
 			p.SetState(407)
-			p.Match(YaklangParserSemiColon)
+			p.MatchFast(YaklangParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5500,7 +5099,7 @@ func (p *YaklangParser) IfStmt() (localctx IIfStmtContext) {
 		p.Block()
 	}
 	p.SetState(419)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5512,7 +5111,7 @@ func (p *YaklangParser) IfStmt() (localctx IIfStmtContext) {
 		if _alt == 1 {
 			{
 				p.SetState(413)
-				p.Match(YaklangParserElif)
+				p.MatchFast(YaklangParserElif)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -5529,7 +5128,7 @@ func (p *YaklangParser) IfStmt() (localctx IIfStmtContext) {
 
 		}
 		p.SetState(421)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5539,7 +5138,7 @@ func (p *YaklangParser) IfStmt() (localctx IIfStmtContext) {
 		}
 	}
 	p.SetState(423)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 31, p.GetParserRuleContext()) == 1 {
 		{
@@ -5613,51 +5212,30 @@ func NewIfStmtInitContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *IfStmtInitContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *IfStmtInitContext) AssignExpression() IAssignExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignExpressionContext)
+	return nil
 }
 
 func (s *IfStmtInitContext) DeclareVariableExpression() IDeclareVariableExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareVariableExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareVariableExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareVariableExpressionContext)
+	return nil
 }
 
 func (s *IfStmtInitContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IfStmtInitContext) GetRuleContext() antlr.RuleContext {
@@ -5673,9 +5251,10 @@ func (p *YaklangParser) IfStmtInit() (localctx IIfStmtInitContext) {
 	_ = this
 
 	localctx = NewIfStmtInitContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 52, YaklangParserRULE_ifStmtInit)
 	p.SetState(428)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5772,35 +5351,21 @@ func (s *ElseBlockContext) Else() antlr.TerminalNode {
 }
 
 func (s *ElseBlockContext) IfStmt() IIfStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIfStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIfStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIfStmtContext)
+	return nil
 }
 
 func (s *ElseBlockContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *ElseBlockContext) GetRuleContext() antlr.RuleContext {
@@ -5816,38 +5381,41 @@ func (p *YaklangParser) ElseBlock() (localctx IElseBlockContext) {
 	_ = this
 
 	localctx = NewElseBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 54, YaklangParserRULE_elseBlock)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(430)
-		p.Match(YaklangParserElse)
+		p.MatchFast(YaklangParserElse)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(433)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserIf:
-		{
-			p.SetState(431)
-			p.IfStmt()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case YaklangParserLBrace:
-		{
-			p.SetState(432)
-			p.Block()
-		}
+		switch _lookahead {
+		case YaklangParserIf:
+			{
+				p.SetState(431)
+				p.IfStmt()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case YaklangParserLBrace:
+			{
+				p.SetState(432)
+				p.Block()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -5934,7 +5502,7 @@ func (s *BlockContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5943,39 +5511,25 @@ func (s *BlockContext) AllWs() []IWsContext {
 }
 
 func (s *BlockContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *BlockContext) StatementList() IStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementListContext)
+	return nil
 }
 
 func (s *BlockContext) GetRuleContext() antlr.RuleContext {
@@ -5991,6 +5545,7 @@ func (p *YaklangParser) Block() (localctx IBlockContext) {
 	_ = this
 
 	localctx = NewBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 56, YaklangParserRULE_block)
 	var _la int
 
@@ -5999,14 +5554,14 @@ func (p *YaklangParser) Block() (localctx IBlockContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(435)
-		p.Match(YaklangParserLBrace)
+		p.MatchFast(YaklangParserLBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(439)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6023,7 +5578,7 @@ func (p *YaklangParser) Block() (localctx IBlockContext) {
 
 		}
 		p.SetState(441)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -6033,7 +5588,7 @@ func (p *YaklangParser) Block() (localctx IBlockContext) {
 		}
 	}
 	p.SetState(443)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext()) == 1 {
 		{
@@ -6045,11 +5600,10 @@ func (p *YaklangParser) Block() (localctx IBlockContext) {
 		goto errorExit
 	}
 	p.SetState(448)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -6058,15 +5612,15 @@ func (p *YaklangParser) Block() (localctx IBlockContext) {
 		}
 
 		p.SetState(450)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(451)
-		p.Match(YaklangParserRBrace)
+		p.MatchFast(YaklangParserRBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6143,19 +5697,12 @@ func (s *EmptyContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *EmptyContext) Ws() IWsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *EmptyContext) GetRuleContext() antlr.RuleContext {
@@ -6171,46 +5718,49 @@ func (p *YaklangParser) Empty() (localctx IEmptyContext) {
 	_ = this
 
 	localctx = NewEmptyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 58, YaklangParserRULE_empty)
 	p.SetState(456)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserEOS:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(453)
-			p.Match(YaklangParserEOS)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case YaklangParserEOS:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(453)
+				p.MatchFast(YaklangParserEOS)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case YaklangParserSemiColon:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(454)
-			p.Match(YaklangParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case YaklangParserSemiColon:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(454)
+				p.MatchFast(YaklangParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case YaklangParserCOMMENT, YaklangParserLINE_COMMENT, YaklangParserLF:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(455)
-			p.Ws()
-		}
+		case YaklangParserCOMMENT, YaklangParserLINE_COMMENT, YaklangParserLF:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(455)
+				p.Ws()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -6339,6 +5889,7 @@ func (p *YaklangParser) InplaceAssignOperator() (localctx IInplaceAssignOperator
 	_ = this
 
 	localctx = NewInplaceAssignOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 60, YaklangParserRULE_inplaceAssignOperator)
 	var _la int
 
@@ -6423,35 +5974,21 @@ func NewAssignExpressionContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *AssignExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignExpressionContext) LeftExpressionList() ILeftExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILeftExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILeftExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILeftExpressionListContext)
+	return nil
 }
 
 func (s *AssignExpressionContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *AssignExpressionContext) AssignEq() antlr.TerminalNode {
@@ -6463,19 +6000,12 @@ func (s *AssignExpressionContext) ColonAssignEq() antlr.TerminalNode {
 }
 
 func (s *AssignExpressionContext) LeftExpression() ILeftExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILeftExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILeftExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILeftExpressionContext)
+	return nil
 }
 
 func (s *AssignExpressionContext) PlusPlus() antlr.TerminalNode {
@@ -6487,35 +6017,21 @@ func (s *AssignExpressionContext) SubSub() antlr.TerminalNode {
 }
 
 func (s *AssignExpressionContext) InplaceAssignOperator() IInplaceAssignOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInplaceAssignOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInplaceAssignOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInplaceAssignOperatorContext)
+	return nil
 }
 
 func (s *AssignExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *AssignExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -6531,11 +6047,12 @@ func (p *YaklangParser) AssignExpression() (localctx IAssignExpressionContext) {
 	_ = this
 
 	localctx = NewAssignExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 62, YaklangParserRULE_assignExpression)
 	var _la int
 
 	p.SetState(471)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6660,19 +6177,12 @@ func NewDeclareVariableExpressionStmtContext(parser antlr.Parser, parent antlr.P
 func (s *DeclareVariableExpressionStmtContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclareVariableExpressionStmtContext) DeclareVariableExpression() IDeclareVariableExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareVariableExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareVariableExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareVariableExpressionContext)
+	return nil
 }
 
 func (s *DeclareVariableExpressionStmtContext) GetRuleContext() antlr.RuleContext {
@@ -6688,6 +6198,7 @@ func (p *YaklangParser) DeclareVariableExpressionStmt() (localctx IDeclareVariab
 	_ = this
 
 	localctx = NewDeclareVariableExpressionStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 64, YaklangParserRULE_declareVariableExpressionStmt)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -6756,35 +6267,21 @@ func NewDeclareVariableExpressionContext(parser antlr.Parser, parent antlr.Parse
 func (s *DeclareVariableExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DeclareVariableExpressionContext) DeclareVariableOnly() IDeclareVariableOnlyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareVariableOnlyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareVariableOnlyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareVariableOnlyContext)
+	return nil
 }
 
 func (s *DeclareVariableExpressionContext) DeclareAndAssignExpression() IDeclareAndAssignExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareAndAssignExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareAndAssignExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareAndAssignExpressionContext)
+	return nil
 }
 
 func (s *DeclareVariableExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -6800,9 +6297,10 @@ func (p *YaklangParser) DeclareVariableExpression() (localctx IDeclareVariableEx
 	_ = this
 
 	localctx = NewDeclareVariableExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 66, YaklangParserRULE_declareVariableExpression)
 	p.SetState(477)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -6922,13 +6420,14 @@ func (p *YaklangParser) DeclareVariableOnly() (localctx IDeclareVariableOnlyCont
 	_ = this
 
 	localctx = NewDeclareVariableOnlyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 68, YaklangParserRULE_declareVariableOnly)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(479)
-		p.Match(YaklangParserVar)
+		p.MatchFast(YaklangParserVar)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6936,23 +6435,22 @@ func (p *YaklangParser) DeclareVariableOnly() (localctx IDeclareVariableOnlyCont
 	}
 	{
 		p.SetState(480)
-		p.Match(YaklangParserIdentifier)
+		p.MatchFast(YaklangParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(485)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == YaklangParserComma {
 		{
 			p.SetState(481)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6960,7 +6458,7 @@ func (p *YaklangParser) DeclareVariableOnly() (localctx IDeclareVariableOnlyCont
 		}
 		{
 			p.SetState(482)
-			p.Match(YaklangParserIdentifier)
+			p.MatchFast(YaklangParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6968,11 +6466,11 @@ func (p *YaklangParser) DeclareVariableOnly() (localctx IDeclareVariableOnlyCont
 		}
 
 		p.SetState(487)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -7043,35 +6541,21 @@ func (s *DeclareAndAssignExpressionContext) Var() antlr.TerminalNode {
 }
 
 func (s *DeclareAndAssignExpressionContext) LeftExpressionList() ILeftExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILeftExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILeftExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILeftExpressionListContext)
+	return nil
 }
 
 func (s *DeclareAndAssignExpressionContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *DeclareAndAssignExpressionContext) AssignEq() antlr.TerminalNode {
@@ -7095,13 +6579,14 @@ func (p *YaklangParser) DeclareAndAssignExpression() (localctx IDeclareAndAssign
 	_ = this
 
 	localctx = NewDeclareAndAssignExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 70, YaklangParserRULE_declareAndAssignExpression)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(488)
-		p.Match(YaklangParserVar)
+		p.MatchFast(YaklangParserVar)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7204,7 +6689,7 @@ func (s *LeftExpressionListContext) AllLeftExpression() []ILeftExpressionContext
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILeftExpressionContext); ok {
-			tst[i] = t.(ILeftExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7213,23 +6698,16 @@ func (s *LeftExpressionListContext) AllLeftExpression() []ILeftExpressionContext
 }
 
 func (s *LeftExpressionListContext) LeftExpression(i int) ILeftExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILeftExpressionContext); ok {
+		if child, ok := ctx.(ILeftExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILeftExpressionContext)
+	return nil
 }
 
 func (s *LeftExpressionListContext) AllComma() []antlr.TerminalNode {
@@ -7253,7 +6731,7 @@ func (s *LeftExpressionListContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7262,23 +6740,16 @@ func (s *LeftExpressionListContext) AllWs() []IWsContext {
 }
 
 func (s *LeftExpressionListContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *LeftExpressionListContext) GetRuleContext() antlr.RuleContext {
@@ -7294,6 +6765,7 @@ func (p *YaklangParser) LeftExpressionList() (localctx ILeftExpressionListContex
 	_ = this
 
 	localctx = NewLeftExpressionListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 72, YaklangParserRULE_leftExpressionList)
 	var _la int
 
@@ -7303,19 +6775,17 @@ func (p *YaklangParser) LeftExpressionList() (localctx ILeftExpressionListContex
 		p.LeftExpression()
 	}
 	p.SetState(510)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-71)) & ^0x3f) == 0 && ((int64(1)<<(_la-71))&1744830465) != 0 {
 		p.SetState(497)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 			{
@@ -7324,26 +6794,25 @@ func (p *YaklangParser) LeftExpressionList() (localctx ILeftExpressionListContex
 			}
 
 			p.SetState(499)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(500)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(504)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 			{
@@ -7352,11 +6821,11 @@ func (p *YaklangParser) LeftExpressionList() (localctx ILeftExpressionListContex
 			}
 
 			p.SetState(506)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(507)
@@ -7364,11 +6833,11 @@ func (p *YaklangParser) LeftExpressionList() (localctx ILeftExpressionListContex
 		}
 
 		p.SetState(512)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -7477,6 +6946,7 @@ func (p *YaklangParser) UnaryOperator() (localctx IUnaryOperatorContext) {
 	_ = this
 
 	localctx = NewUnaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 74, YaklangParserRULE_unaryOperator)
 	var _la int
 
@@ -7594,6 +7064,7 @@ func (p *YaklangParser) BitBinaryOperator() (localctx IBitBinaryOperatorContext)
 	_ = this
 
 	localctx = NewBitBinaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 76, YaklangParserRULE_bitBinaryOperator)
 	var _la int
 
@@ -7691,6 +7162,7 @@ func (p *YaklangParser) AdditiveBinaryOperator() (localctx IAdditiveBinaryOperat
 	_ = this
 
 	localctx = NewAdditiveBinaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 78, YaklangParserRULE_additiveBinaryOperator)
 	var _la int
 
@@ -7793,6 +7265,7 @@ func (p *YaklangParser) MultiplicativeBinaryOperator() (localctx IMultiplicative
 	_ = this
 
 	localctx = NewMultiplicativeBinaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 80, YaklangParserRULE_multiplicativeBinaryOperator)
 	var _la int
 
@@ -7915,6 +7388,7 @@ func (p *YaklangParser) ComparisonBinaryOperator() (localctx IComparisonBinaryOp
 	_ = this
 
 	localctx = NewComparisonBinaryOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 82, YaklangParserRULE_comparisonBinaryOperator)
 	var _la int
 
@@ -7996,19 +7470,12 @@ func (s *LeftExpressionContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *LeftExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *LeftExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -8024,9 +7491,10 @@ func (p *YaklangParser) LeftExpression() (localctx ILeftExpressionContext) {
 	_ = this
 
 	localctx = NewLeftExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 84, YaklangParserRULE_leftExpression)
 	p.SetState(525)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8036,7 +7504,7 @@ func (p *YaklangParser) LeftExpression() (localctx ILeftExpressionContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(523)
-			p.Match(YaklangParserIdentifier)
+			p.MatchFast(YaklangParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8143,19 +7611,12 @@ func NewExpressionContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *ExpressionContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExpressionContext) TypeLiteral() ITypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *ExpressionContext) LParen() antlr.TerminalNode {
@@ -8179,7 +7640,7 @@ func (s *ExpressionContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -8188,23 +7649,16 @@ func (s *ExpressionContext) AllWs() []IWsContext {
 }
 
 func (s *ExpressionContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *ExpressionContext) AllExpression() []IExpressionContext {
@@ -8220,7 +7674,7 @@ func (s *ExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -8229,87 +7683,52 @@ func (s *ExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionContext) Literal() ILiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralContext)
+	return nil
 }
 
 func (s *ExpressionContext) AnonymousFunctionDecl() IAnonymousFunctionDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnonymousFunctionDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnonymousFunctionDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnonymousFunctionDeclContext)
+	return nil
 }
 
 func (s *ExpressionContext) PanicStmt() IPanicStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPanicStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPanicStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPanicStmtContext)
+	return nil
 }
 
 func (s *ExpressionContext) RecoverStmt() IRecoverStmtContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IRecoverStmtContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IRecoverStmtContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IRecoverStmtContext)
+	return nil
 }
 
 func (s *ExpressionContext) Identifier() antlr.TerminalNode {
@@ -8317,131 +7736,75 @@ func (s *ExpressionContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *ExpressionContext) ParenExpression() IParenExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenExpressionContext)
+	return nil
 }
 
 func (s *ExpressionContext) InstanceCode() IInstanceCodeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInstanceCodeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInstanceCodeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInstanceCodeContext)
+	return nil
 }
 
 func (s *ExpressionContext) MakeExpression() IMakeExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMakeExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMakeExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMakeExpressionContext)
+	return nil
 }
 
 func (s *ExpressionContext) UnaryOperator() IUnaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnaryOperatorContext)
+	return nil
 }
 
 func (s *ExpressionContext) BitBinaryOperator() IBitBinaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBitBinaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBitBinaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBitBinaryOperatorContext)
+	return nil
 }
 
 func (s *ExpressionContext) MultiplicativeBinaryOperator() IMultiplicativeBinaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMultiplicativeBinaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMultiplicativeBinaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMultiplicativeBinaryOperatorContext)
+	return nil
 }
 
 func (s *ExpressionContext) AdditiveBinaryOperator() IAdditiveBinaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAdditiveBinaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAdditiveBinaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAdditiveBinaryOperatorContext)
+	return nil
 }
 
 func (s *ExpressionContext) ComparisonBinaryOperator() IComparisonBinaryOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IComparisonBinaryOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IComparisonBinaryOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IComparisonBinaryOperatorContext)
+	return nil
 }
 
 func (s *ExpressionContext) In() antlr.TerminalNode {
@@ -8473,51 +7836,30 @@ func (s *ExpressionContext) ChanIn() antlr.TerminalNode {
 }
 
 func (s *ExpressionContext) MemberCall() IMemberCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallContext)
+	return nil
 }
 
 func (s *ExpressionContext) SliceCall() ISliceCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISliceCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISliceCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISliceCallContext)
+	return nil
 }
 
 func (s *ExpressionContext) FunctionCall() IFunctionCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallContext)
+	return nil
 }
 
 func (s *ExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -8539,7 +7881,8 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewExpressionContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewExpressionContext(p, _parentctx, _parentState)
+
 	var _prevctx IExpressionContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 86
@@ -8550,7 +7893,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(558)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8563,14 +7906,14 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(529)
-			p.Match(YaklangParserLParen)
+			p.MatchFast(YaklangParserLParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(533)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8587,7 +7930,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 
 			}
 			p.SetState(535)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -8597,11 +7940,10 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 		p.SetState(537)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -8611,11 +7953,10 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 
 		}
 		p.SetState(542)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 			{
@@ -8624,15 +7965,15 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 			}
 
 			p.SetState(544)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(545)
-			p.Match(YaklangParserRParen)
+			p.MatchFast(YaklangParserRParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8666,7 +8007,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 	case 6:
 		{
 			p.SetState(551)
-			p.Match(YaklangParserIdentifier)
+			p.MatchFast(YaklangParserIdentifier)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8706,7 +8047,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(659)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8716,12 +8057,12 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(657)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -8741,11 +8082,10 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					p.BitBinaryOperator()
 				}
 				p.SetState(565)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -8754,11 +8094,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(567)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(568)
@@ -8779,11 +8119,10 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					p.MultiplicativeBinaryOperator()
 				}
 				p.SetState(575)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -8792,11 +8131,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(577)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(578)
@@ -8817,11 +8156,10 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					p.AdditiveBinaryOperator()
 				}
 				p.SetState(585)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -8830,11 +8168,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(587)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(588)
@@ -8855,11 +8193,10 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					p.ComparisonBinaryOperator()
 				}
 				p.SetState(595)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -8868,11 +8205,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(597)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(598)
@@ -8889,16 +8226,15 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					goto errorExit
 				}
 				p.SetState(602)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if _la == YaklangParserNotLiteral {
 					{
 						p.SetState(601)
-						p.Match(YaklangParserNotLiteral)
+						p.MatchFast(YaklangParserNotLiteral)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -8908,7 +8244,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(604)
-					p.Match(YaklangParserIn)
+					p.MatchFast(YaklangParserIn)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -8930,18 +8266,17 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(607)
-					p.Match(YaklangParserLogicAnd)
+					p.MatchFast(YaklangParserLogicAnd)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(611)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -8950,11 +8285,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(613)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(614)
@@ -8972,18 +8307,17 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(616)
-					p.Match(YaklangParserLogicOr)
+					p.MatchFast(YaklangParserLogicOr)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(620)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -8992,11 +8326,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(622)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(623)
@@ -9014,18 +8348,17 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(625)
-					p.Match(YaklangParserQuestion)
+					p.MatchFast(YaklangParserQuestion)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(629)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -9034,22 +8367,21 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(631)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(632)
 					p.expression(0)
 				}
 				p.SetState(636)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -9058,26 +8390,25 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(638)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(639)
-					p.Match(YaklangParserColon)
+					p.MatchFast(YaklangParserColon)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(643)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 					{
@@ -9086,11 +8417,11 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					}
 
 					p.SetState(645)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(646)
@@ -9108,7 +8439,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(649)
-					p.Match(YaklangParserChanIn)
+					p.MatchFast(YaklangParserChanIn)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -9129,33 +8460,35 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 					goto errorExit
 				}
 				p.SetState(655)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-
-				switch p.GetTokenStream().LA(1) {
-				case YaklangParserDot:
-					{
-						p.SetState(652)
-						p.MemberCall()
+				{
+					_lookahead := p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
 					}
 
-				case YaklangParserLBracket:
-					{
-						p.SetState(653)
-						p.SliceCall()
-					}
+					switch _lookahead {
+					case YaklangParserDot:
+						{
+							p.SetState(652)
+							p.MemberCall()
+						}
 
-				case YaklangParserLParen:
-					{
-						p.SetState(654)
-						p.FunctionCall()
-					}
+					case YaklangParserLBracket:
+						{
+							p.SetState(653)
+							p.SliceCall()
+						}
 
-				default:
-					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-					goto errorExit
+					case YaklangParserLParen:
+						{
+							p.SetState(654)
+							p.FunctionCall()
+						}
+
+					default:
+						p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+						goto errorExit
+					}
 				}
 
 			case antlr.ATNInvalidAltNumber:
@@ -9164,7 +8497,7 @@ func (p *YaklangParser) expression(_p int) (localctx IExpressionContext) {
 
 		}
 		p.SetState(661)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9258,7 +8591,7 @@ func (s *ParenExpressionContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9267,39 +8600,25 @@ func (s *ParenExpressionContext) AllWs() []IWsContext {
 }
 
 func (s *ParenExpressionContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *ParenExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ParenExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -9315,6 +8634,7 @@ func (p *YaklangParser) ParenExpression() (localctx IParenExpressionContext) {
 	_ = this
 
 	localctx = NewParenExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 88, YaklangParserRULE_parenExpression)
 	var _la int
 
@@ -9323,14 +8643,14 @@ func (p *YaklangParser) ParenExpression() (localctx IParenExpressionContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(662)
-		p.Match(YaklangParserLParen)
+		p.MatchFast(YaklangParserLParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(666)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -9347,7 +8667,7 @@ func (p *YaklangParser) ParenExpression() (localctx IParenExpressionContext) {
 
 		}
 		p.SetState(668)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9357,11 +8677,10 @@ func (p *YaklangParser) ParenExpression() (localctx IParenExpressionContext) {
 		}
 	}
 	p.SetState(670)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -9371,11 +8690,10 @@ func (p *YaklangParser) ParenExpression() (localctx IParenExpressionContext) {
 
 	}
 	p.SetState(675)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -9384,15 +8702,15 @@ func (p *YaklangParser) ParenExpression() (localctx IParenExpressionContext) {
 		}
 
 		p.SetState(677)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(678)
-		p.Match(YaklangParserRParen)
+		p.MatchFast(YaklangParserRParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9474,19 +8792,12 @@ func (s *MakeExpressionContext) LParen() antlr.TerminalNode {
 }
 
 func (s *MakeExpressionContext) TypeLiteral() ITypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *MakeExpressionContext) RParen() antlr.TerminalNode {
@@ -9506,7 +8817,7 @@ func (s *MakeExpressionContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9515,23 +8826,16 @@ func (s *MakeExpressionContext) AllWs() []IWsContext {
 }
 
 func (s *MakeExpressionContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *MakeExpressionContext) Comma() antlr.TerminalNode {
@@ -9539,19 +8843,12 @@ func (s *MakeExpressionContext) Comma() antlr.TerminalNode {
 }
 
 func (s *MakeExpressionContext) ExpressionListMultiline() IExpressionListMultilineContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListMultilineContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListMultilineContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListMultilineContext)
+	return nil
 }
 
 func (s *MakeExpressionContext) GetRuleContext() antlr.RuleContext {
@@ -9567,13 +8864,14 @@ func (p *YaklangParser) MakeExpression() (localctx IMakeExpressionContext) {
 	_ = this
 
 	localctx = NewMakeExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 90, YaklangParserRULE_makeExpression)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(680)
-		p.Match(YaklangParserMake)
+		p.MatchFast(YaklangParserMake)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9581,18 +8879,17 @@ func (p *YaklangParser) MakeExpression() (localctx IMakeExpressionContext) {
 	}
 	{
 		p.SetState(681)
-		p.Match(YaklangParserLParen)
+		p.MatchFast(YaklangParserLParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(685)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -9601,38 +8898,36 @@ func (p *YaklangParser) MakeExpression() (localctx IMakeExpressionContext) {
 		}
 
 		p.SetState(687)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(688)
 		p.TypeLiteral()
 	}
 	p.SetState(697)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserComma {
 		{
 			p.SetState(689)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(693)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 			{
@@ -9641,11 +8936,11 @@ func (p *YaklangParser) MakeExpression() (localctx IMakeExpressionContext) {
 			}
 
 			p.SetState(695)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(696)
@@ -9655,7 +8950,7 @@ func (p *YaklangParser) MakeExpression() (localctx IMakeExpressionContext) {
 	}
 	{
 		p.SetState(699)
-		p.Match(YaklangParserRParen)
+		p.MatchFast(YaklangParserRParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9736,35 +9031,21 @@ func (s *TypeLiteralContext) Var() antlr.TerminalNode {
 }
 
 func (s *TypeLiteralContext) SliceTypeLiteral() ISliceTypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISliceTypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISliceTypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISliceTypeLiteralContext)
+	return nil
 }
 
 func (s *TypeLiteralContext) MapTypeLiteral() IMapTypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapTypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMapTypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapTypeLiteralContext)
+	return nil
 }
 
 func (s *TypeLiteralContext) Chan() antlr.TerminalNode {
@@ -9772,19 +9053,12 @@ func (s *TypeLiteralContext) Chan() antlr.TerminalNode {
 }
 
 func (s *TypeLiteralContext) TypeLiteral() ITypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *TypeLiteralContext) InterfaceEmptyType() antlr.TerminalNode {
@@ -9804,79 +9078,82 @@ func (p *YaklangParser) TypeLiteral() (localctx ITypeLiteralContext) {
 	_ = this
 
 	localctx = NewTypeLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 92, YaklangParserRULE_typeLiteral)
 	p.SetState(708)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserVarTypeName:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(701)
-			p.Match(YaklangParserVarTypeName)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case YaklangParserVarTypeName:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(701)
+				p.MatchFast(YaklangParserVarTypeName)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case YaklangParserVar:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(702)
-			p.Match(YaklangParserVar)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case YaklangParserVar:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(702)
+				p.MatchFast(YaklangParserVar)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case YaklangParserLBracket:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(703)
-			p.SliceTypeLiteral()
-		}
-
-	case YaklangParserMap:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(704)
-			p.MapTypeLiteral()
-		}
-
-	case YaklangParserChan:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(705)
-			p.Match(YaklangParserChan)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case YaklangParserLBracket:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(703)
+				p.SliceTypeLiteral()
 			}
-		}
-		{
-			p.SetState(706)
-			p.TypeLiteral()
-		}
 
-	case YaklangParserInterfaceEmptyType:
-		p.EnterOuterAlt(localctx, 6)
-		{
-			p.SetState(707)
-			p.Match(YaklangParserInterfaceEmptyType)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case YaklangParserMap:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(704)
+				p.MapTypeLiteral()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case YaklangParserChan:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(705)
+				p.MatchFast(YaklangParserChan)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(706)
+				p.TypeLiteral()
+			}
+
+		case YaklangParserInterfaceEmptyType:
+			p.EnterOuterAlt(localctx, 6)
+			{
+				p.SetState(707)
+				p.MatchFast(YaklangParserInterfaceEmptyType)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -9949,19 +9226,12 @@ func (s *SliceTypeLiteralContext) RBracket() antlr.TerminalNode {
 }
 
 func (s *SliceTypeLiteralContext) TypeLiteral() ITypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *SliceTypeLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -9977,11 +9247,12 @@ func (p *YaklangParser) SliceTypeLiteral() (localctx ISliceTypeLiteralContext) {
 	_ = this
 
 	localctx = NewSliceTypeLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 94, YaklangParserRULE_sliceTypeLiteral)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(710)
-		p.Match(YaklangParserLBracket)
+		p.MatchFast(YaklangParserLBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9989,7 +9260,7 @@ func (p *YaklangParser) SliceTypeLiteral() (localctx ISliceTypeLiteralContext) {
 	}
 	{
 		p.SetState(711)
-		p.Match(YaklangParserRBracket)
+		p.MatchFast(YaklangParserRBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10084,7 +9355,7 @@ func (s *MapTypeLiteralContext) AllTypeLiteral() []ITypeLiteralContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeLiteralContext); ok {
-			tst[i] = t.(ITypeLiteralContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10093,23 +9364,16 @@ func (s *MapTypeLiteralContext) AllTypeLiteral() []ITypeLiteralContext {
 }
 
 func (s *MapTypeLiteralContext) TypeLiteral(i int) ITypeLiteralContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
+		if child, ok := ctx.(ITypeLiteralContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *MapTypeLiteralContext) RBracket() antlr.TerminalNode {
@@ -10129,11 +9393,12 @@ func (p *YaklangParser) MapTypeLiteral() (localctx IMapTypeLiteralContext) {
 	_ = this
 
 	localctx = NewMapTypeLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 96, YaklangParserRULE_mapTypeLiteral)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(714)
-		p.Match(YaklangParserMap)
+		p.MatchFast(YaklangParserMap)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10141,7 +9406,7 @@ func (p *YaklangParser) MapTypeLiteral() (localctx IMapTypeLiteralContext) {
 	}
 	{
 		p.SetState(715)
-		p.Match(YaklangParserLBracket)
+		p.MatchFast(YaklangParserLBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10153,7 +9418,7 @@ func (p *YaklangParser) MapTypeLiteral() (localctx IMapTypeLiteralContext) {
 	}
 	{
 		p.SetState(717)
-		p.Match(YaklangParserRBracket)
+		p.MatchFast(YaklangParserRBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10225,19 +9490,12 @@ func NewFuncTypeRefContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *FuncTypeRefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FuncTypeRefContext) TypeLiteral() ITypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *FuncTypeRefContext) Identifier() antlr.TerminalNode {
@@ -10257,35 +9515,38 @@ func (p *YaklangParser) FuncTypeRef() (localctx IFuncTypeRefContext) {
 	_ = this
 
 	localctx = NewFuncTypeRefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 98, YaklangParserRULE_funcTypeRef)
 	p.SetState(722)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserMap, YaklangParserChan, YaklangParserVar, YaklangParserInterfaceEmptyType, YaklangParserVarTypeName, YaklangParserLBracket:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(720)
-			p.TypeLiteral()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case YaklangParserIdentifier:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(721)
-			p.Match(YaklangParserIdentifier)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case YaklangParserMap, YaklangParserChan, YaklangParserVar, YaklangParserInterfaceEmptyType, YaklangParserVarTypeName, YaklangParserLBracket:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(720)
+				p.TypeLiteral()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case YaklangParserIdentifier:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(721)
+				p.MatchFast(YaklangParserIdentifier)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -10353,19 +9614,12 @@ func (s *InstanceCodeContext) Func() antlr.TerminalNode {
 }
 
 func (s *InstanceCodeContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *InstanceCodeContext) GetRuleContext() antlr.RuleContext {
@@ -10381,11 +9635,12 @@ func (p *YaklangParser) InstanceCode() (localctx IInstanceCodeContext) {
 	_ = this
 
 	localctx = NewInstanceCodeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 100, YaklangParserRULE_instanceCode)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(724)
-		p.Match(YaklangParserFunc)
+		p.MatchFast(YaklangParserFunc)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10479,51 +9734,30 @@ func (s *AnonymousFunctionDeclContext) RParen() antlr.TerminalNode {
 }
 
 func (s *AnonymousFunctionDeclContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *AnonymousFunctionDeclContext) FunctionNameDecl() IFunctionNameDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionNameDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionNameDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionNameDeclContext)
+	return nil
 }
 
 func (s *AnonymousFunctionDeclContext) FunctionParamDecl() IFunctionParamDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionParamDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionParamDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionParamDeclContext)
+	return nil
 }
 
 func (s *AnonymousFunctionDeclContext) AllWs() []IWsContext {
@@ -10539,7 +9773,7 @@ func (s *AnonymousFunctionDeclContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10548,39 +9782,25 @@ func (s *AnonymousFunctionDeclContext) AllWs() []IWsContext {
 }
 
 func (s *AnonymousFunctionDeclContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *AnonymousFunctionDeclContext) FunctionResultType() IFunctionResultTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionResultTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionResultTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionResultTypeContext)
+	return nil
 }
 
 func (s *AnonymousFunctionDeclContext) EqGt() antlr.TerminalNode {
@@ -10592,19 +9812,12 @@ func (s *AnonymousFunctionDeclContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *AnonymousFunctionDeclContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *AnonymousFunctionDeclContext) GetRuleContext() antlr.RuleContext {
@@ -10620,91 +9833,74 @@ func (p *YaklangParser) AnonymousFunctionDecl() (localctx IAnonymousFunctionDecl
 	_ = this
 
 	localctx = NewAnonymousFunctionDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 102, YaklangParserRULE_anonymousFunctionDecl)
 	var _la int
 
 	var _alt int
 
 	p.SetState(765)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserFunc:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(727)
-			p.Match(YaklangParserFunc)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(729)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == YaklangParserIdentifier {
+		switch _lookahead {
+		case YaklangParserFunc:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(728)
-				p.FunctionNameDecl()
+				p.SetState(727)
+				p.MatchFast(YaklangParserFunc)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(731)
-			p.Match(YaklangParserLParen)
+			p.SetState(729)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		p.SetState(733)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if (int64((_la-40)) & ^0x3f) == 0 && ((int64(1)<<(_la-40))&3746994889972252673) != 0 {
-			{
-				p.SetState(732)
-				p.FunctionParamDecl()
-			}
-
-		}
-		{
-			p.SetState(735)
-			p.Match(YaklangParserRParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(739)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 72, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
+			if _la == YaklangParserIdentifier {
 				{
-					p.SetState(736)
-					p.Ws()
+					p.SetState(728)
+					p.FunctionNameDecl()
 				}
 
 			}
-			p.SetState(741)
-			p.GetErrorHandler().Sync(p)
+			{
+				p.SetState(731)
+				p.MatchFast(YaklangParserLParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(733)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if (int64((_la-40)) & ^0x3f) == 0 && ((int64(1)<<(_la-40))&3746994889972252673) != 0 {
+				{
+					p.SetState(732)
+					p.FunctionParamDecl()
+				}
+
+			}
+			{
+				p.SetState(735)
+				p.MatchFast(YaklangParserRParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(739)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -10712,135 +9908,153 @@ func (p *YaklangParser) AnonymousFunctionDecl() (localctx IAnonymousFunctionDecl
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(743)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(736)
+						p.Ws()
+					}
 
-		if (int64((_la-24)) & ^0x3f) == 0 && ((int64(1)<<(_la-24))&5497558211587) != 0 {
-			{
-				p.SetState(742)
-				p.FunctionResultType()
-			}
-
-		}
-		p.SetState(748)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
-			{
-				p.SetState(745)
-				p.Ws()
-			}
-
-			p.SetState(750)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(751)
-			p.Block()
-		}
-
-	case YaklangParserIdentifier, YaklangParserLParen:
-		p.EnterOuterAlt(localctx, 2)
-		p.SetState(758)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case YaklangParserLParen:
-			{
-				p.SetState(752)
-				p.Match(YaklangParserLParen)
+				}
+				p.SetState(741)
+				p.SyncParser(p)
 				if p.HasError() {
-					// Recognition error - abort rule
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 72, p.GetParserRuleContext())
+				if p.HasError() {
 					goto errorExit
 				}
 			}
-			p.SetState(754)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(743)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
-			if (int64((_la-40)) & ^0x3f) == 0 && ((int64(1)<<(_la-40))&3746994889972252673) != 0 {
+			if (int64((_la-24)) & ^0x3f) == 0 && ((int64(1)<<(_la-24))&5497558211587) != 0 {
 				{
-					p.SetState(753)
-					p.FunctionParamDecl()
+					p.SetState(742)
+					p.FunctionResultType()
+				}
+
+			}
+			p.SetState(748)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+				{
+					p.SetState(745)
+					p.Ws()
+				}
+
+				p.SetState(750)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
 				}
 
 			}
 			{
-				p.SetState(756)
-				p.Match(YaklangParserRParen)
+				p.SetState(751)
+				p.Block()
+			}
+
+		case YaklangParserIdentifier, YaklangParserLParen:
+			p.EnterOuterAlt(localctx, 2)
+			p.SetState(758)
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				switch _lookahead {
+				case YaklangParserLParen:
+					{
+						p.SetState(752)
+						p.MatchFast(YaklangParserLParen)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(754)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+					if (int64((_la-40)) & ^0x3f) == 0 && ((int64(1)<<(_la-40))&3746994889972252673) != 0 {
+						{
+							p.SetState(753)
+							p.FunctionParamDecl()
+						}
+
+					}
+					{
+						p.SetState(756)
+						p.MatchFast(YaklangParserRParen)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				case YaklangParserIdentifier:
+					{
+						p.SetState(757)
+						p.MatchFast(YaklangParserIdentifier)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
+			}
+
+			{
+				p.SetState(760)
+				p.MatchFast(YaklangParserEqGt)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
+			p.SetState(763)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-		case YaklangParserIdentifier:
-			{
-				p.SetState(757)
-				p.Match(YaklangParserIdentifier)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 77, p.GetParserRuleContext()) {
+			case 1:
+				{
+					p.SetState(761)
+					p.Block()
 				}
+
+			case 2:
+				{
+					p.SetState(762)
+					p.expression(0)
+				}
+
+			case antlr.ATNInvalidAltNumber:
+				goto errorExit
 			}
 
 		default:
 			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		{
-			p.SetState(760)
-			p.Match(YaklangParserEqGt)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(763)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 77, p.GetParserRuleContext()) {
-		case 1:
-			{
-				p.SetState(761)
-				p.Block()
-			}
-
-		case 2:
-			{
-				p.SetState(762)
-				p.expression(0)
-			}
-
-		case antlr.ATNInvalidAltNumber:
-			goto errorExit
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -10919,11 +10133,12 @@ func (p *YaklangParser) FunctionNameDecl() (localctx IFunctionNameDeclContext) {
 	_ = this
 
 	localctx = NewFunctionNameDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 104, YaklangParserRULE_functionNameDecl)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(767)
-		p.Match(YaklangParserIdentifier)
+		p.MatchFast(YaklangParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -11008,7 +10223,7 @@ func (s *FunctionParamDeclContext) AllFunctionParam() []IFunctionParamContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFunctionParamContext); ok {
-			tst[i] = t.(IFunctionParamContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11017,23 +10232,16 @@ func (s *FunctionParamDeclContext) AllFunctionParam() []IFunctionParamContext {
 }
 
 func (s *FunctionParamDeclContext) FunctionParam(i int) IFunctionParamContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionParamContext); ok {
+		if child, ok := ctx.(IFunctionParamContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionParamContext)
+	return nil
 }
 
 func (s *FunctionParamDeclContext) AllWs() []IWsContext {
@@ -11049,7 +10257,7 @@ func (s *FunctionParamDeclContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11058,23 +10266,16 @@ func (s *FunctionParamDeclContext) AllWs() []IWsContext {
 }
 
 func (s *FunctionParamDeclContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *FunctionParamDeclContext) AllComma() []antlr.TerminalNode {
@@ -11102,6 +10303,7 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 	_ = this
 
 	localctx = NewFunctionParamDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 106, YaklangParserRULE_functionParamDecl)
 	var _la int
 
@@ -11109,11 +10311,10 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(772)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -11122,18 +10323,18 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 		}
 
 		p.SetState(774)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(775)
 		p.FunctionParam()
 	}
 	p.SetState(792)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11144,11 +10345,10 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(779)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -11157,26 +10357,25 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 				}
 
 				p.SetState(781)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(782)
-				p.Match(YaklangParserComma)
+				p.MatchFast(YaklangParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(786)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -11185,11 +10384,11 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 				}
 
 				p.SetState(788)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(789)
@@ -11198,7 +10397,7 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 
 		}
 		p.SetState(794)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11208,16 +10407,15 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 		}
 	}
 	p.SetState(796)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserEllipsis {
 		{
 			p.SetState(795)
-			p.Match(YaklangParserEllipsis)
+			p.MatchFast(YaklangParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11226,7 +10424,7 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 
 	}
 	p.SetState(801)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11243,7 +10441,7 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 
 		}
 		p.SetState(803)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11253,16 +10451,15 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 		}
 	}
 	p.SetState(805)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserComma {
 		{
 			p.SetState(804)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -11271,11 +10468,10 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 
 	}
 	p.SetState(810)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -11284,11 +10480,11 @@ func (p *YaklangParser) FunctionParamDecl() (localctx IFunctionParamDeclContext)
 		}
 
 		p.SetState(812)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -11358,19 +10554,12 @@ func (s *FunctionParamContext) Identifier() antlr.TerminalNode {
 }
 
 func (s *FunctionParamContext) FuncTypeRef() IFuncTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFuncTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFuncTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFuncTypeRefContext)
+	return nil
 }
 
 func (s *FunctionParamContext) AllWs() []IWsContext {
@@ -11386,7 +10575,7 @@ func (s *FunctionParamContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11395,23 +10584,16 @@ func (s *FunctionParamContext) AllWs() []IWsContext {
 }
 
 func (s *FunctionParamContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *FunctionParamContext) GetRuleContext() antlr.RuleContext {
@@ -11427,28 +10609,28 @@ func (p *YaklangParser) FunctionParam() (localctx IFunctionParamContext) {
 	_ = this
 
 	localctx = NewFunctionParamContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 108, YaklangParserRULE_functionParam)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(813)
-		p.Match(YaklangParserIdentifier)
+		p.MatchFast(YaklangParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(821)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 88, p.GetParserRuleContext()) == 1 {
 		p.SetState(817)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 			{
@@ -11457,11 +10639,11 @@ func (p *YaklangParser) FunctionParam() (localctx IFunctionParamContext) {
 			}
 
 			p.SetState(819)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(820)
@@ -11551,7 +10733,7 @@ func (s *FunctionResultTypeContext) AllFuncTypeRef() []IFuncTypeRefContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFuncTypeRefContext); ok {
-			tst[i] = t.(IFuncTypeRefContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11560,23 +10742,16 @@ func (s *FunctionResultTypeContext) AllFuncTypeRef() []IFuncTypeRefContext {
 }
 
 func (s *FunctionResultTypeContext) FuncTypeRef(i int) IFuncTypeRefContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFuncTypeRefContext); ok {
+		if child, ok := ctx.(IFuncTypeRefContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFuncTypeRefContext)
+	return nil
 }
 
 func (s *FunctionResultTypeContext) LParen() antlr.TerminalNode {
@@ -11600,7 +10775,7 @@ func (s *FunctionResultTypeContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11609,23 +10784,16 @@ func (s *FunctionResultTypeContext) AllWs() []IWsContext {
 }
 
 func (s *FunctionResultTypeContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *FunctionResultTypeContext) AllComma() []antlr.TerminalNode {
@@ -11649,126 +10817,62 @@ func (p *YaklangParser) FunctionResultType() (localctx IFunctionResultTypeContex
 	_ = this
 
 	localctx = NewFunctionResultTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 110, YaklangParserRULE_functionResultType)
 	var _la int
 
 	var _alt int
 
 	p.SetState(859)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserMap, YaklangParserChan, YaklangParserVar, YaklangParserInterfaceEmptyType, YaklangParserVarTypeName, YaklangParserIdentifier, YaklangParserLBracket:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(823)
-			p.FuncTypeRef()
-		}
-
-	case YaklangParserLParen:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(824)
-			p.Match(YaklangParserLParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(828)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+		switch _lookahead {
+		case YaklangParserMap, YaklangParserChan, YaklangParserVar, YaklangParserInterfaceEmptyType, YaklangParserVarTypeName, YaklangParserIdentifier, YaklangParserLBracket:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(825)
-				p.Ws()
+				p.SetState(823)
+				p.FuncTypeRef()
 			}
 
-			p.SetState(830)
-			p.GetErrorHandler().Sync(p)
+		case YaklangParserLParen:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(824)
+				p.MatchFast(YaklangParserLParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(828)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(831)
-			p.FuncTypeRef()
-		}
-		p.SetState(848)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 92, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				p.SetState(835)
-				p.GetErrorHandler().Sync(p)
+
+			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+				{
+					p.SetState(825)
+					p.Ws()
+				}
+
+				p.SetState(830)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
-
-				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
-					{
-						p.SetState(832)
-						p.Ws()
-					}
-
-					p.SetState(837)
-					p.GetErrorHandler().Sync(p)
-					if p.HasError() {
-						goto errorExit
-					}
-					_la = p.GetTokenStream().LA(1)
-				}
-				{
-					p.SetState(838)
-					p.Match(YaklangParserComma)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				p.SetState(842)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
-				_la = p.GetTokenStream().LA(1)
-
-				for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
-					{
-						p.SetState(839)
-						p.Ws()
-					}
-
-					p.SetState(844)
-					p.GetErrorHandler().Sync(p)
-					if p.HasError() {
-						goto errorExit
-					}
-					_la = p.GetTokenStream().LA(1)
-				}
-				{
-					p.SetState(845)
-					p.FuncTypeRef()
 				}
 
 			}
-			p.SetState(850)
-			p.GetErrorHandler().Sync(p)
+			{
+				p.SetState(831)
+				p.FuncTypeRef()
+			}
+			p.SetState(848)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -11776,39 +10880,102 @@ func (p *YaklangParser) FunctionResultType() (localctx IFunctionResultTypeContex
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(854)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					p.SetState(835)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+					for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+						{
+							p.SetState(832)
+							p.Ws()
+						}
+
+						p.SetState(837)
+						_la = p.SyncLA1For(p)
+						if p.HasError() {
+							goto errorExit
+						}
+
+					}
+					{
+						p.SetState(838)
+						p.MatchFast(YaklangParserComma)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					p.SetState(842)
+					_la = p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+					for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+						{
+							p.SetState(839)
+							p.Ws()
+						}
+
+						p.SetState(844)
+						_la = p.SyncLA1For(p)
+						if p.HasError() {
+							goto errorExit
+						}
+
+					}
+					{
+						p.SetState(845)
+						p.FuncTypeRef()
+					}
+
+				}
+				p.SetState(850)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 92, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+			p.SetState(854)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+				{
+					p.SetState(851)
+					p.Ws()
+				}
+
+				p.SetState(856)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(857)
+				p.MatchFast(YaklangParserRParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
-
-		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
-			{
-				p.SetState(851)
-				p.Ws()
-			}
-
-			p.SetState(856)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(857)
-			p.Match(YaklangParserRParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -11882,19 +11049,12 @@ func (s *FunctionCallContext) RParen() antlr.TerminalNode {
 }
 
 func (s *FunctionCallContext) OrdinaryArguments() IOrdinaryArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOrdinaryArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOrdinaryArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOrdinaryArgumentsContext)
+	return nil
 }
 
 func (s *FunctionCallContext) Wavy() antlr.TerminalNode {
@@ -11914,24 +11074,24 @@ func (p *YaklangParser) FunctionCall() (localctx IFunctionCallContext) {
 	_ = this
 
 	localctx = NewFunctionCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 112, YaklangParserRULE_functionCall)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(861)
-		p.Match(YaklangParserLParen)
+		p.MatchFast(YaklangParserLParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(863)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&70076954837013) != 0) {
 		{
@@ -11942,19 +11102,19 @@ func (p *YaklangParser) FunctionCall() (localctx IFunctionCallContext) {
 	}
 	{
 		p.SetState(865)
-		p.Match(YaklangParserRParen)
+		p.MatchFast(YaklangParserRParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(867)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 96, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(866)
-			p.Match(YaklangParserWavy)
+			p.MatchFast(YaklangParserWavy)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12043,7 +11203,7 @@ func (s *OrdinaryArgumentsContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12052,23 +11212,16 @@ func (s *OrdinaryArgumentsContext) AllExpression() []IExpressionContext {
 }
 
 func (s *OrdinaryArgumentsContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *OrdinaryArgumentsContext) AllWs() []IWsContext {
@@ -12084,7 +11237,7 @@ func (s *OrdinaryArgumentsContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12093,23 +11246,16 @@ func (s *OrdinaryArgumentsContext) AllWs() []IWsContext {
 }
 
 func (s *OrdinaryArgumentsContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *OrdinaryArgumentsContext) AllComma() []antlr.TerminalNode {
@@ -12137,6 +11283,7 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 	_ = this
 
 	localctx = NewOrdinaryArgumentsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 114, YaklangParserRULE_ordinaryArguments)
 	var _la int
 
@@ -12144,11 +11291,10 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(872)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -12157,18 +11303,18 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 		}
 
 		p.SetState(874)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(875)
 		p.expression(0)
 	}
 	p.SetState(892)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12179,11 +11325,10 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(879)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -12192,26 +11337,25 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 				}
 
 				p.SetState(881)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(882)
-				p.Match(YaklangParserComma)
+				p.MatchFast(YaklangParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(886)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -12220,11 +11364,11 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 				}
 
 				p.SetState(888)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(889)
@@ -12233,7 +11377,7 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 
 		}
 		p.SetState(894)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -12243,16 +11387,15 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 		}
 	}
 	p.SetState(896)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserEllipsis {
 		{
 			p.SetState(895)
-			p.Match(YaklangParserEllipsis)
+			p.MatchFast(YaklangParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12261,7 +11404,7 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 
 	}
 	p.SetState(901)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12278,7 +11421,7 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 
 		}
 		p.SetState(903)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -12288,16 +11431,15 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 		}
 	}
 	p.SetState(905)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserComma {
 		{
 			p.SetState(904)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12306,11 +11448,10 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 
 	}
 	p.SetState(910)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -12319,11 +11460,11 @@ func (p *YaklangParser) OrdinaryArguments() (localctx IOrdinaryArgumentsContext)
 		}
 
 		p.SetState(912)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -12412,13 +11553,14 @@ func (p *YaklangParser) MemberCall() (localctx IMemberCallContext) {
 	_ = this
 
 	localctx = NewMemberCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 116, YaklangParserRULE_memberCall)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(913)
-		p.Match(YaklangParserDot)
+		p.MatchFast(YaklangParserDot)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12529,7 +11671,7 @@ func (s *SliceCallContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -12538,23 +11680,16 @@ func (s *SliceCallContext) AllExpression() []IExpressionContext {
 }
 
 func (s *SliceCallContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SliceCallContext) GetRuleContext() antlr.RuleContext {
@@ -12570,11 +11705,12 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 	_ = this
 
 	localctx = NewSliceCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 118, YaklangParserRULE_sliceCall)
 	var _la int
 
 	p.SetState(942)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12584,18 +11720,17 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(916)
-			p.Match(YaklangParserLBracket)
+			p.MatchFast(YaklangParserLBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(918)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -12606,18 +11741,17 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		}
 		{
 			p.SetState(920)
-			p.Match(YaklangParserColon)
+			p.MatchFast(YaklangParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(922)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -12628,18 +11762,17 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		}
 		{
 			p.SetState(924)
-			p.Match(YaklangParserColon)
+			p.MatchFast(YaklangParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(926)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -12650,7 +11783,7 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		}
 		{
 			p.SetState(928)
-			p.Match(YaklangParserRBracket)
+			p.MatchFast(YaklangParserRBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12661,18 +11794,17 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(929)
-			p.Match(YaklangParserLBracket)
+			p.MatchFast(YaklangParserLBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(931)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -12683,18 +11815,17 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		}
 		{
 			p.SetState(933)
-			p.Match(YaklangParserColon)
+			p.MatchFast(YaklangParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(935)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 			{
@@ -12705,7 +11836,7 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		}
 		{
 			p.SetState(937)
-			p.Match(YaklangParserRBracket)
+			p.MatchFast(YaklangParserRBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12716,7 +11847,7 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(938)
-			p.Match(YaklangParserLBracket)
+			p.MatchFast(YaklangParserLBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12728,7 +11859,7 @@ func (p *YaklangParser) SliceCall() (localctx ISliceCallContext) {
 		}
 		{
 			p.SetState(940)
-			p.Match(YaklangParserRBracket)
+			p.MatchFast(YaklangParserRBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12809,67 +11940,39 @@ func NewLiteralContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *LiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LiteralContext) TemplateStringLiteral() ITemplateStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateStringLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) StringLiteral() IStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) NumericLiteral() INumericLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INumericLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INumericLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INumericLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) CharacterLiteral() ICharacterLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICharacterLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICharacterLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICharacterLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) UndefinedLiteral() antlr.TerminalNode {
@@ -12881,83 +11984,48 @@ func (s *LiteralContext) NilLiteral() antlr.TerminalNode {
 }
 
 func (s *LiteralContext) BoolLiteral() IBoolLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBoolLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBoolLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBoolLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) MapLiteral() IMapLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMapLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) SliceTypedLiteral() ISliceTypedLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISliceTypedLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISliceTypedLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISliceTypedLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) TypeLiteral() ITypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) SliceLiteral() ISliceLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISliceLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISliceLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISliceLiteralContext)
+	return nil
 }
 
 func (s *LiteralContext) GetRuleContext() antlr.RuleContext {
@@ -12973,9 +12041,10 @@ func (p *YaklangParser) Literal() (localctx ILiteralContext) {
 	_ = this
 
 	localctx = NewLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 120, YaklangParserRULE_literal)
 	p.SetState(955)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13013,7 +12082,7 @@ func (p *YaklangParser) Literal() (localctx ILiteralContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(948)
-			p.Match(YaklangParserUndefinedLiteral)
+			p.MatchFast(YaklangParserUndefinedLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13024,7 +12093,7 @@ func (p *YaklangParser) Literal() (localctx ILiteralContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(949)
-			p.Match(YaklangParserNilLiteral)
+			p.MatchFast(YaklangParserNilLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13151,6 +12220,7 @@ func (p *YaklangParser) NumericLiteral() (localctx INumericLiteralContext) {
 	_ = this
 
 	localctx = NewNumericLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 122, YaklangParserRULE_numericLiteral)
 	var _la int
 
@@ -13254,19 +12324,12 @@ func (s *StringLiteralContext) CRLFEndDoc() antlr.TerminalNode {
 }
 
 func (s *StringLiteralContext) CrlfHereDoc() ICrlfHereDocContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICrlfHereDocContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICrlfHereDocContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICrlfHereDocContext)
+	return nil
 }
 
 func (s *StringLiteralContext) LFEndDoc() antlr.TerminalNode {
@@ -13274,19 +12337,12 @@ func (s *StringLiteralContext) LFEndDoc() antlr.TerminalNode {
 }
 
 func (s *StringLiteralContext) LfHereDoc() ILfHereDocContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILfHereDocContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILfHereDocContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILfHereDocContext)
+	return nil
 }
 
 func (s *StringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -13302,11 +12358,12 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 	_ = this
 
 	localctx = NewStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 124, YaklangParserRULE_stringLiteral)
 	var _la int
 
 	p.SetState(974)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13316,7 +12373,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(959)
-			p.Match(YaklangParserStringLiteral)
+			p.MatchFast(YaklangParserStringLiteral)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13327,7 +12384,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(960)
-			p.Match(YaklangParserStartNowDoc)
+			p.MatchFast(YaklangParserStartNowDoc)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13335,7 +12392,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		}
 		{
 			p.SetState(961)
-			p.Match(YaklangParserHereDocIdentifierName)
+			p.MatchFast(YaklangParserHereDocIdentifierName)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13343,18 +12400,17 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		}
 		{
 			p.SetState(962)
-			p.Match(YaklangParserHereDocIdentifierBreak)
+			p.MatchFast(YaklangParserHereDocIdentifierBreak)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(964)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == YaklangParserCRLFHereDocText {
 			{
@@ -13365,7 +12421,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		}
 		{
 			p.SetState(966)
-			p.Match(YaklangParserCRLFEndDoc)
+			p.MatchFast(YaklangParserCRLFEndDoc)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13376,7 +12432,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(967)
-			p.Match(YaklangParserStartNowDoc)
+			p.MatchFast(YaklangParserStartNowDoc)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13384,7 +12440,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		}
 		{
 			p.SetState(968)
-			p.Match(YaklangParserHereDocIdentifierName)
+			p.MatchFast(YaklangParserHereDocIdentifierName)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13392,18 +12448,17 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		}
 		{
 			p.SetState(969)
-			p.Match(YaklangParserHereDocIdentifierBreak)
+			p.MatchFast(YaklangParserHereDocIdentifierBreak)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(971)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == YaklangParserLFHereDocText {
 			{
@@ -13414,7 +12469,7 @@ func (p *YaklangParser) StringLiteral() (localctx IStringLiteralContext) {
 		}
 		{
 			p.SetState(973)
-			p.Match(YaklangParserLFEndDoc)
+			p.MatchFast(YaklangParserLFEndDoc)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13506,21 +12561,21 @@ func (p *YaklangParser) CrlfHereDoc() (localctx ICrlfHereDocContext) {
 	_ = this
 
 	localctx = NewCrlfHereDocContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 126, YaklangParserRULE_crlfHereDoc)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(977)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == YaklangParserCRLFHereDocText {
 		{
 			p.SetState(976)
-			p.Match(YaklangParserCRLFHereDocText)
+			p.MatchFast(YaklangParserCRLFHereDocText)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13528,11 +12583,11 @@ func (p *YaklangParser) CrlfHereDoc() (localctx ICrlfHereDocContext) {
 		}
 
 		p.SetState(979)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -13616,21 +12671,21 @@ func (p *YaklangParser) LfHereDoc() (localctx ILfHereDocContext) {
 	_ = this
 
 	localctx = NewLfHereDocContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 128, YaklangParserRULE_lfHereDoc)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(982)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == YaklangParserLFHereDocText {
 		{
 			p.SetState(981)
-			p.Match(YaklangParserLFHereDocText)
+			p.MatchFast(YaklangParserLFHereDocText)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13638,11 +12693,11 @@ func (p *YaklangParser) LfHereDoc() (localctx ILfHereDocContext) {
 		}
 
 		p.SetState(984)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -13728,7 +12783,7 @@ func (s *TemplateSingleQuoteStringLiteralContext) AllTemplateSingleQuoteStringAt
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateSingleQuoteStringAtomContext); ok {
-			tst[i] = t.(ITemplateSingleQuoteStringAtomContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13737,23 +12792,16 @@ func (s *TemplateSingleQuoteStringLiteralContext) AllTemplateSingleQuoteStringAt
 }
 
 func (s *TemplateSingleQuoteStringLiteralContext) TemplateSingleQuoteStringAtom(i int) ITemplateSingleQuoteStringAtomContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateSingleQuoteStringAtomContext); ok {
+		if child, ok := ctx.(ITemplateSingleQuoteStringAtomContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateSingleQuoteStringAtomContext)
+	return nil
 }
 
 func (s *TemplateSingleQuoteStringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -13769,24 +12817,24 @@ func (p *YaklangParser) TemplateSingleQuoteStringLiteral() (localctx ITemplateSi
 	_ = this
 
 	localctx = NewTemplateSingleQuoteStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 130, YaklangParserRULE_templateSingleQuoteStringLiteral)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(986)
-		p.Match(YaklangParserTemplateSingleQuoteStringStart)
+		p.MatchFast(YaklangParserTemplateSingleQuoteStringStart)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(990)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == YaklangParserTemplateSingleQuoteStringCharacter || _la == YaklangParserTemplateSingleQuoteStringStartExpression {
 		{
@@ -13795,15 +12843,15 @@ func (p *YaklangParser) TemplateSingleQuoteStringLiteral() (localctx ITemplateSi
 		}
 
 		p.SetState(992)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(993)
-		p.Match(YaklangParserTemplateSingleQuoteStringCharacterStringEnd)
+		p.MatchFast(YaklangParserTemplateSingleQuoteStringCharacterStringEnd)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13893,7 +12941,7 @@ func (s *TemplateDoubleQuoteStringLiteralContext) AllTemplateDoubleQuoteStringAt
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateDoubleQuoteStringAtomContext); ok {
-			tst[i] = t.(ITemplateDoubleQuoteStringAtomContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13902,23 +12950,16 @@ func (s *TemplateDoubleQuoteStringLiteralContext) AllTemplateDoubleQuoteStringAt
 }
 
 func (s *TemplateDoubleQuoteStringLiteralContext) TemplateDoubleQuoteStringAtom(i int) ITemplateDoubleQuoteStringAtomContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateDoubleQuoteStringAtomContext); ok {
+		if child, ok := ctx.(ITemplateDoubleQuoteStringAtomContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateDoubleQuoteStringAtomContext)
+	return nil
 }
 
 func (s *TemplateDoubleQuoteStringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -13934,24 +12975,24 @@ func (p *YaklangParser) TemplateDoubleQuoteStringLiteral() (localctx ITemplateDo
 	_ = this
 
 	localctx = NewTemplateDoubleQuoteStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 132, YaklangParserRULE_templateDoubleQuoteStringLiteral)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(995)
-		p.Match(YaklangParserTemplateDoubleQuoteStringStart)
+		p.MatchFast(YaklangParserTemplateDoubleQuoteStringStart)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(999)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == YaklangParserTemplateDoubleQuoteStringCharacter || _la == YaklangParserTemplateDoubleQuoteStringStartExpression {
 		{
@@ -13960,15 +13001,15 @@ func (p *YaklangParser) TemplateDoubleQuoteStringLiteral() (localctx ITemplateDo
 		}
 
 		p.SetState(1001)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1002)
-		p.Match(YaklangParserTemplateDoubleQuoteStringCharacterStringEnd)
+		p.MatchFast(YaklangParserTemplateDoubleQuoteStringCharacterStringEnd)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14058,7 +13099,7 @@ func (s *TemplateBackTickStringLiteralContext) AllTemplateBackTickStringAtom() [
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITemplateBackTickStringAtomContext); ok {
-			tst[i] = t.(ITemplateBackTickStringAtomContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14067,23 +13108,16 @@ func (s *TemplateBackTickStringLiteralContext) AllTemplateBackTickStringAtom() [
 }
 
 func (s *TemplateBackTickStringLiteralContext) TemplateBackTickStringAtom(i int) ITemplateBackTickStringAtomContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateBackTickStringAtomContext); ok {
+		if child, ok := ctx.(ITemplateBackTickStringAtomContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateBackTickStringAtomContext)
+	return nil
 }
 
 func (s *TemplateBackTickStringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -14099,24 +13133,24 @@ func (p *YaklangParser) TemplateBackTickStringLiteral() (localctx ITemplateBackT
 	_ = this
 
 	localctx = NewTemplateBackTickStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 134, YaklangParserRULE_templateBackTickStringLiteral)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1004)
-		p.Match(YaklangParserTemplateBackTickStringStart)
+		p.MatchFast(YaklangParserTemplateBackTickStringStart)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1008)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == YaklangParserTemplateBackTickStringCharacter || _la == YaklangParserTemplateBackTickStringStartExpression {
 		{
@@ -14125,15 +13159,15 @@ func (p *YaklangParser) TemplateBackTickStringLiteral() (localctx ITemplateBackT
 		}
 
 		p.SetState(1010)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1011)
-		p.Match(YaklangParserTemplateBackTickStringCharacterStringEnd)
+		p.MatchFast(YaklangParserTemplateBackTickStringCharacterStringEnd)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14202,51 +13236,30 @@ func NewTemplateStringLiteralContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *TemplateStringLiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TemplateStringLiteralContext) TemplateSingleQuoteStringLiteral() ITemplateSingleQuoteStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateSingleQuoteStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateSingleQuoteStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateSingleQuoteStringLiteralContext)
+	return nil
 }
 
 func (s *TemplateStringLiteralContext) TemplateDoubleQuoteStringLiteral() ITemplateDoubleQuoteStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateDoubleQuoteStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateDoubleQuoteStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateDoubleQuoteStringLiteralContext)
+	return nil
 }
 
 func (s *TemplateStringLiteralContext) TemplateBackTickStringLiteral() ITemplateBackTickStringLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITemplateBackTickStringLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITemplateBackTickStringLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITemplateBackTickStringLiteralContext)
+	return nil
 }
 
 func (s *TemplateStringLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -14262,38 +13275,41 @@ func (p *YaklangParser) TemplateStringLiteral() (localctx ITemplateStringLiteral
 	_ = this
 
 	localctx = NewTemplateStringLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 136, YaklangParserRULE_templateStringLiteral)
 	p.SetState(1016)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserTemplateSingleQuoteStringStart:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1013)
-			p.TemplateSingleQuoteStringLiteral()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case YaklangParserTemplateDoubleQuoteStringStart:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1014)
-			p.TemplateDoubleQuoteStringLiteral()
-		}
+		switch _lookahead {
+		case YaklangParserTemplateSingleQuoteStringStart:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1013)
+				p.TemplateSingleQuoteStringLiteral()
+			}
 
-	case YaklangParserTemplateBackTickStringStart:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1015)
-			p.TemplateBackTickStringLiteral()
-		}
+		case YaklangParserTemplateDoubleQuoteStringStart:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1014)
+				p.TemplateDoubleQuoteStringLiteral()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case YaklangParserTemplateBackTickStringStart:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1015)
+				p.TemplateBackTickStringLiteral()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -14372,19 +13388,12 @@ func (s *TemplateSingleQuoteStringAtomContext) TemplateSingleQuoteStringStartExp
 }
 
 func (s *TemplateSingleQuoteStringAtomContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *TemplateSingleQuoteStringAtomContext) TemplateCloseBrace() antlr.TerminalNode {
@@ -14404,75 +13413,78 @@ func (p *YaklangParser) TemplateSingleQuoteStringAtom() (localctx ITemplateSingl
 	_ = this
 
 	localctx = NewTemplateSingleQuoteStringAtomContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 138, YaklangParserRULE_templateSingleQuoteStringAtom)
 	var _alt int
 
 	p.SetState(1027)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserTemplateSingleQuoteStringCharacter:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(1019)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(1018)
-					p.Match(YaklangParserTemplateSingleQuoteStringCharacter)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+
+		switch _lookahead {
+		case YaklangParserTemplateSingleQuoteStringCharacter:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(1019)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(1018)
+						p.MatchFast(YaklangParserTemplateSingleQuoteStringCharacter)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
 				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				p.SetState(1021)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 121, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
 
-			p.SetState(1021)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 121, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
+		case YaklangParserTemplateSingleQuoteStringStartExpression:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1023)
+				p.MatchFast(YaklangParserTemplateSingleQuoteStringStartExpression)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
+			{
+				p.SetState(1024)
+				p.expression(0)
+			}
+			{
+				p.SetState(1025)
+				p.MatchFast(YaklangParserTemplateCloseBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	case YaklangParserTemplateSingleQuoteStringStartExpression:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1023)
-			p.Match(YaklangParserTemplateSingleQuoteStringStartExpression)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(1024)
-			p.expression(0)
-		}
-		{
-			p.SetState(1025)
-			p.Match(YaklangParserTemplateCloseBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -14551,19 +13563,12 @@ func (s *TemplateDoubleQuoteStringAtomContext) TemplateDoubleQuoteStringStartExp
 }
 
 func (s *TemplateDoubleQuoteStringAtomContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *TemplateDoubleQuoteStringAtomContext) TemplateCloseBrace() antlr.TerminalNode {
@@ -14583,75 +13588,78 @@ func (p *YaklangParser) TemplateDoubleQuoteStringAtom() (localctx ITemplateDoubl
 	_ = this
 
 	localctx = NewTemplateDoubleQuoteStringAtomContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 140, YaklangParserRULE_templateDoubleQuoteStringAtom)
 	var _alt int
 
 	p.SetState(1038)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserTemplateDoubleQuoteStringCharacter:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(1030)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(1029)
-					p.Match(YaklangParserTemplateDoubleQuoteStringCharacter)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+
+		switch _lookahead {
+		case YaklangParserTemplateDoubleQuoteStringCharacter:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(1030)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(1029)
+						p.MatchFast(YaklangParserTemplateDoubleQuoteStringCharacter)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
 				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				p.SetState(1032)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
 
-			p.SetState(1032)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 123, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
+		case YaklangParserTemplateDoubleQuoteStringStartExpression:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1034)
+				p.MatchFast(YaklangParserTemplateDoubleQuoteStringStartExpression)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
+			{
+				p.SetState(1035)
+				p.expression(0)
+			}
+			{
+				p.SetState(1036)
+				p.MatchFast(YaklangParserTemplateCloseBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	case YaklangParserTemplateDoubleQuoteStringStartExpression:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1034)
-			p.Match(YaklangParserTemplateDoubleQuoteStringStartExpression)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(1035)
-			p.expression(0)
-		}
-		{
-			p.SetState(1036)
-			p.Match(YaklangParserTemplateCloseBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -14730,19 +13738,12 @@ func (s *TemplateBackTickStringAtomContext) TemplateBackTickStringStartExpressio
 }
 
 func (s *TemplateBackTickStringAtomContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *TemplateBackTickStringAtomContext) TemplateCloseBrace() antlr.TerminalNode {
@@ -14762,75 +13763,78 @@ func (p *YaklangParser) TemplateBackTickStringAtom() (localctx ITemplateBackTick
 	_ = this
 
 	localctx = NewTemplateBackTickStringAtomContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 142, YaklangParserRULE_templateBackTickStringAtom)
 	var _alt int
 
 	p.SetState(1049)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserTemplateBackTickStringCharacter:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(1041)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(1040)
-					p.Match(YaklangParserTemplateBackTickStringCharacter)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+
+		switch _lookahead {
+		case YaklangParserTemplateBackTickStringCharacter:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(1041)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(1040)
+						p.MatchFast(YaklangParserTemplateBackTickStringCharacter)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
 				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				p.SetState(1043)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 125, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
 
-			p.SetState(1043)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 125, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
+		case YaklangParserTemplateBackTickStringStartExpression:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1045)
+				p.MatchFast(YaklangParserTemplateBackTickStringStartExpression)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
+			{
+				p.SetState(1046)
+				p.expression(0)
+			}
+			{
+				p.SetState(1047)
+				p.MatchFast(YaklangParserTemplateCloseBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	case YaklangParserTemplateBackTickStringStartExpression:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1045)
-			p.Match(YaklangParserTemplateBackTickStringStartExpression)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(1046)
-			p.expression(0)
-		}
-		{
-			p.SetState(1047)
-			p.Match(YaklangParserTemplateCloseBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -14914,6 +13918,7 @@ func (p *YaklangParser) BoolLiteral() (localctx IBoolLiteralContext) {
 	_ = this
 
 	localctx = NewBoolLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 144, YaklangParserRULE_boolLiteral)
 	var _la int
 
@@ -15006,11 +14011,12 @@ func (p *YaklangParser) CharacterLiteral() (localctx ICharacterLiteralContext) {
 	_ = this
 
 	localctx = NewCharacterLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 146, YaklangParserRULE_characterLiteral)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1053)
-		p.Match(YaklangParserCharacterLiteral)
+		p.MatchFast(YaklangParserCharacterLiteral)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15101,7 +14107,7 @@ func (s *SliceLiteralContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15110,39 +14116,25 @@ func (s *SliceLiteralContext) AllWs() []IWsContext {
 }
 
 func (s *SliceLiteralContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *SliceLiteralContext) ExpressionListMultiline() IExpressionListMultilineContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListMultilineContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListMultilineContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListMultilineContext)
+	return nil
 }
 
 func (s *SliceLiteralContext) GetRuleContext() antlr.RuleContext {
@@ -15158,6 +14150,7 @@ func (p *YaklangParser) SliceLiteral() (localctx ISliceLiteralContext) {
 	_ = this
 
 	localctx = NewSliceLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 148, YaklangParserRULE_sliceLiteral)
 	var _la int
 
@@ -15166,14 +14159,14 @@ func (p *YaklangParser) SliceLiteral() (localctx ISliceLiteralContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1055)
-		p.Match(YaklangParserLBracket)
+		p.MatchFast(YaklangParserLBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1059)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15190,7 +14183,7 @@ func (p *YaklangParser) SliceLiteral() (localctx ISliceLiteralContext) {
 
 		}
 		p.SetState(1061)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15200,11 +14193,10 @@ func (p *YaklangParser) SliceLiteral() (localctx ISliceLiteralContext) {
 		}
 	}
 	p.SetState(1063)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -15214,11 +14206,10 @@ func (p *YaklangParser) SliceLiteral() (localctx ISliceLiteralContext) {
 
 	}
 	p.SetState(1068)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -15227,15 +14218,15 @@ func (p *YaklangParser) SliceLiteral() (localctx ISliceLiteralContext) {
 		}
 
 		p.SetState(1070)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1071)
-		p.Match(YaklangParserRBracket)
+		p.MatchFast(YaklangParserRBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15308,19 +14299,12 @@ func NewSliceTypedLiteralContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *SliceTypedLiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SliceTypedLiteralContext) SliceTypeLiteral() ISliceTypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISliceTypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISliceTypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISliceTypeLiteralContext)
+	return nil
 }
 
 func (s *SliceTypedLiteralContext) LBrace() antlr.TerminalNode {
@@ -15344,7 +14328,7 @@ func (s *SliceTypedLiteralContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15353,39 +14337,25 @@ func (s *SliceTypedLiteralContext) AllWs() []IWsContext {
 }
 
 func (s *SliceTypedLiteralContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *SliceTypedLiteralContext) ExpressionListMultiline() IExpressionListMultilineContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListMultilineContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListMultilineContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListMultilineContext)
+	return nil
 }
 
 func (s *SliceTypedLiteralContext) SemiColon() antlr.TerminalNode {
@@ -15405,6 +14375,7 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 	_ = this
 
 	localctx = NewSliceTypedLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 150, YaklangParserRULE_sliceTypedLiteral)
 	var _la int
 
@@ -15417,14 +14388,14 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 	}
 	{
 		p.SetState(1074)
-		p.Match(YaklangParserLBrace)
+		p.MatchFast(YaklangParserLBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1078)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15441,7 +14412,7 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 
 		}
 		p.SetState(1080)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15451,11 +14422,10 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 		}
 	}
 	p.SetState(1082)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -15465,11 +14435,10 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 
 	}
 	p.SetState(1087)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -15478,23 +14447,22 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 		}
 
 		p.SetState(1089)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1091)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserSemiColon {
 		{
 			p.SetState(1090)
-			p.Match(YaklangParserSemiColon)
+			p.MatchFast(YaklangParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15504,7 +14472,7 @@ func (p *YaklangParser) SliceTypedLiteral() (localctx ISliceTypedLiteralContext)
 	}
 	{
 		p.SetState(1093)
-		p.Match(YaklangParserRBrace)
+		p.MatchFast(YaklangParserRBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -15590,7 +14558,7 @@ func (s *ExpressionListContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15599,23 +14567,16 @@ func (s *ExpressionListContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ExpressionListContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionListContext) AllComma() []antlr.TerminalNode {
@@ -15639,7 +14600,7 @@ func (s *ExpressionListContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15648,23 +14609,16 @@ func (s *ExpressionListContext) AllWs() []IWsContext {
 }
 
 func (s *ExpressionListContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *ExpressionListContext) AllLF() []antlr.TerminalNode {
@@ -15688,6 +14642,7 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 	_ = this
 
 	localctx = NewExpressionListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 152, YaklangParserRULE_expressionList)
 	var _la int
 
@@ -15699,7 +14654,7 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 		p.expression(0)
 	}
 	p.SetState(1112)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15710,11 +14665,10 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1099)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -15723,26 +14677,25 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 				}
 
 				p.SetState(1101)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1102)
-				p.Match(YaklangParserComma)
+				p.MatchFast(YaklangParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1106)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -15751,11 +14704,11 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 				}
 
 				p.SetState(1108)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1109)
@@ -15764,7 +14717,7 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 
 		}
 		p.SetState(1114)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15774,20 +14727,19 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 		}
 	}
 	p.SetState(1122)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 138, p.GetParserRuleContext()) == 1 {
 		p.SetState(1118)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == YaklangParserLF {
 			{
 				p.SetState(1115)
-				p.Match(YaklangParserLF)
+				p.MatchFast(YaklangParserLF)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -15795,15 +14747,15 @@ func (p *YaklangParser) ExpressionList() (localctx IExpressionListContext) {
 			}
 
 			p.SetState(1120)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1121)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15891,7 +14843,7 @@ func (s *ExpressionListMultilineContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15900,23 +14852,16 @@ func (s *ExpressionListMultilineContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ExpressionListMultilineContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionListMultilineContext) AllComma() []antlr.TerminalNode {
@@ -15940,7 +14885,7 @@ func (s *ExpressionListMultilineContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15949,23 +14894,16 @@ func (s *ExpressionListMultilineContext) AllWs() []IWsContext {
 }
 
 func (s *ExpressionListMultilineContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *ExpressionListMultilineContext) GetRuleContext() antlr.RuleContext {
@@ -15981,6 +14919,7 @@ func (p *YaklangParser) ExpressionListMultiline() (localctx IExpressionListMulti
 	_ = this
 
 	localctx = NewExpressionListMultilineContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 154, YaklangParserRULE_expressionListMultiline)
 	var _la int
 
@@ -15992,7 +14931,7 @@ func (p *YaklangParser) ExpressionListMultiline() (localctx IExpressionListMulti
 		p.expression(0)
 	}
 	p.SetState(1135)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16004,18 +14943,17 @@ func (p *YaklangParser) ExpressionListMultiline() (localctx IExpressionListMulti
 		if _alt == 1 {
 			{
 				p.SetState(1125)
-				p.Match(YaklangParserComma)
+				p.MatchFast(YaklangParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1129)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -16024,11 +14962,11 @@ func (p *YaklangParser) ExpressionListMultiline() (localctx IExpressionListMulti
 				}
 
 				p.SetState(1131)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1132)
@@ -16037,7 +14975,7 @@ func (p *YaklangParser) ExpressionListMultiline() (localctx IExpressionListMulti
 
 		}
 		p.SetState(1137)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16047,16 +14985,15 @@ func (p *YaklangParser) ExpressionListMultiline() (localctx IExpressionListMulti
 		}
 	}
 	p.SetState(1139)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserComma {
 		{
 			p.SetState(1138)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16131,19 +15068,12 @@ func NewMapLiteralContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *MapLiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MapLiteralContext) MapTypedLiteral() IMapTypedLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapTypedLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMapTypedLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapTypedLiteralContext)
+	return nil
 }
 
 func (s *MapLiteralContext) LBrace() antlr.TerminalNode {
@@ -16167,7 +15097,7 @@ func (s *MapLiteralContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16176,39 +15106,25 @@ func (s *MapLiteralContext) AllWs() []IWsContext {
 }
 
 func (s *MapLiteralContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *MapLiteralContext) MapPairs() IMapPairsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapPairsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMapPairsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapPairsContext)
+	return nil
 }
 
 func (s *MapLiteralContext) SemiColon() antlr.TerminalNode {
@@ -16228,54 +15144,39 @@ func (p *YaklangParser) MapLiteral() (localctx IMapLiteralContext) {
 	_ = this
 
 	localctx = NewMapLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 156, YaklangParserRULE_mapLiteral)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1162)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserMap:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1141)
-			p.MapTypedLiteral()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case YaklangParserLBrace:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1142)
-			p.Match(YaklangParserLBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case YaklangParserMap:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1141)
+				p.MapTypedLiteral()
 			}
-		}
-		p.SetState(1146)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 142, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(1143)
-					p.Ws()
+
+		case YaklangParserLBrace:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1142)
+				p.MatchFast(YaklangParserLBrace)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
 				}
-
 			}
-			p.SetState(1148)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1146)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -16283,71 +15184,86 @@ func (p *YaklangParser) MapLiteral() (localctx IMapLiteralContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		p.SetState(1150)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(1143)
+						p.Ws()
+					}
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
-			{
-				p.SetState(1149)
-				p.MapPairs()
+				}
+				p.SetState(1148)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 142, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
-
-		}
-		p.SetState(1155)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
-			{
-				p.SetState(1152)
-				p.Ws()
-			}
-
-			p.SetState(1157)
-			p.GetErrorHandler().Sync(p)
+			p.SetState(1150)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		p.SetState(1159)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == YaklangParserSemiColon {
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
+				{
+					p.SetState(1149)
+					p.MapPairs()
+				}
+
+			}
+			p.SetState(1155)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
+				{
+					p.SetState(1152)
+					p.Ws()
+				}
+
+				p.SetState(1157)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			p.SetState(1159)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == YaklangParserSemiColon {
+				{
+					p.SetState(1158)
+					p.MatchFast(YaklangParserSemiColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
 			{
-				p.SetState(1158)
-				p.Match(YaklangParserSemiColon)
+				p.SetState(1161)
+				p.MatchFast(YaklangParserRBrace)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(1161)
-			p.Match(YaklangParserRBrace)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -16416,19 +15332,12 @@ func NewMapTypedLiteralContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *MapTypedLiteralContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MapTypedLiteralContext) MapTypeLiteral() IMapTypeLiteralContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapTypeLiteralContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMapTypeLiteralContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapTypeLiteralContext)
+	return nil
 }
 
 func (s *MapTypedLiteralContext) LBrace() antlr.TerminalNode {
@@ -16452,7 +15361,7 @@ func (s *MapTypedLiteralContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16461,39 +15370,25 @@ func (s *MapTypedLiteralContext) AllWs() []IWsContext {
 }
 
 func (s *MapTypedLiteralContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *MapTypedLiteralContext) MapPairs() IMapPairsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapPairsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMapPairsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapPairsContext)
+	return nil
 }
 
 func (s *MapTypedLiteralContext) SemiColon() antlr.TerminalNode {
@@ -16513,6 +15408,7 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 	_ = this
 
 	localctx = NewMapTypedLiteralContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 158, YaklangParserRULE_mapTypedLiteral)
 	var _la int
 
@@ -16525,14 +15421,14 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 	}
 	{
 		p.SetState(1165)
-		p.Match(YaklangParserLBrace)
+		p.MatchFast(YaklangParserLBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1169)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16549,7 +15445,7 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 
 		}
 		p.SetState(1171)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16559,11 +15455,10 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 		}
 	}
 	p.SetState(1173)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&592792607902400518) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&69853616537621) != 0) {
 		{
@@ -16573,11 +15468,10 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 
 	}
 	p.SetState(1178)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -16586,23 +15480,22 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 		}
 
 		p.SetState(1180)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1182)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserSemiColon {
 		{
 			p.SetState(1181)
-			p.Match(YaklangParserSemiColon)
+			p.MatchFast(YaklangParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16612,7 +15505,7 @@ func (p *YaklangParser) MapTypedLiteral() (localctx IMapTypedLiteralContext) {
 	}
 	{
 		p.SetState(1184)
-		p.Match(YaklangParserRBrace)
+		p.MatchFast(YaklangParserRBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16696,7 +15589,7 @@ func (s *MapPairsContext) AllMapPair() []IMapPairContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMapPairContext); ok {
-			tst[i] = t.(IMapPairContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16705,23 +15598,16 @@ func (s *MapPairsContext) AllMapPair() []IMapPairContext {
 }
 
 func (s *MapPairsContext) MapPair(i int) IMapPairContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMapPairContext); ok {
+		if child, ok := ctx.(IMapPairContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMapPairContext)
+	return nil
 }
 
 func (s *MapPairsContext) AllComma() []antlr.TerminalNode {
@@ -16745,7 +15631,7 @@ func (s *MapPairsContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16754,23 +15640,16 @@ func (s *MapPairsContext) AllWs() []IWsContext {
 }
 
 func (s *MapPairsContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *MapPairsContext) GetRuleContext() antlr.RuleContext {
@@ -16786,6 +15665,7 @@ func (p *YaklangParser) MapPairs() (localctx IMapPairsContext) {
 	_ = this
 
 	localctx = NewMapPairsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 160, YaklangParserRULE_mapPairs)
 	var _la int
 
@@ -16797,7 +15677,7 @@ func (p *YaklangParser) MapPairs() (localctx IMapPairsContext) {
 		p.MapPair()
 	}
 	p.SetState(1197)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16809,18 +15689,17 @@ func (p *YaklangParser) MapPairs() (localctx IMapPairsContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1187)
-				p.Match(YaklangParserComma)
+				p.MatchFast(YaklangParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1191)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -16829,11 +15708,11 @@ func (p *YaklangParser) MapPairs() (localctx IMapPairsContext) {
 				}
 
 				p.SetState(1193)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1194)
@@ -16842,7 +15721,7 @@ func (p *YaklangParser) MapPairs() (localctx IMapPairsContext) {
 
 		}
 		p.SetState(1199)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -16852,16 +15731,15 @@ func (p *YaklangParser) MapPairs() (localctx IMapPairsContext) {
 		}
 	}
 	p.SetState(1201)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserComma {
 		{
 			p.SetState(1200)
-			p.Match(YaklangParserComma)
+			p.MatchFast(YaklangParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16944,7 +15822,7 @@ func (s *MapPairContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16953,23 +15831,16 @@ func (s *MapPairContext) AllExpression() []IExpressionContext {
 }
 
 func (s *MapPairContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MapPairContext) Colon() antlr.TerminalNode {
@@ -16989,6 +15860,7 @@ func (p *YaklangParser) MapPair() (localctx IMapPairContext) {
 	_ = this
 
 	localctx = NewMapPairContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 162, YaklangParserRULE_mapPair)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -16997,7 +15869,7 @@ func (p *YaklangParser) MapPair() (localctx IMapPairContext) {
 	}
 	{
 		p.SetState(1204)
-		p.Match(YaklangParserColon)
+		p.MatchFast(YaklangParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -17109,6 +15981,7 @@ func (p *YaklangParser) Ws() (localctx IWsContext) {
 	_ = this
 
 	localctx = NewWsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 164, YaklangParserRULE_ws)
 	var _la int
 
@@ -17116,7 +15989,7 @@ func (p *YaklangParser) Ws() (localctx IWsContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1208)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17142,7 +16015,7 @@ func (p *YaklangParser) Ws() (localctx IWsContext) {
 		}
 
 		p.SetState(1210)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 154, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -17245,85 +16118,88 @@ func (p *YaklangParser) Eos() (localctx IEosContext) {
 	_ = this
 
 	localctx = NewEosContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 166, YaklangParserRULE_eos)
 	var _alt int
 
 	p.SetState(1220)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserSemiColon:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1212)
-			p.Match(YaklangParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case YaklangParserLF:
-		p.EnterOuterAlt(localctx, 2)
-		p.SetState(1214)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = 1
-		for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			switch _alt {
-			case 1:
-				{
-					p.SetState(1213)
-					p.Match(YaklangParserLF)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+
+		switch _lookahead {
+		case YaklangParserSemiColon:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1212)
+				p.MatchFast(YaklangParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case YaklangParserLF:
+			p.EnterOuterAlt(localctx, 2)
+			p.SetState(1214)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = 1
+			for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				switch _alt {
+				case 1:
+					{
+						p.SetState(1213)
+						p.MatchFast(YaklangParserLF)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
 				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				p.SetState(1216)
+				p.SyncParser(p)
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 155, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
 			}
 
-			p.SetState(1216)
-			p.GetErrorHandler().Sync(p)
-			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 155, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
+		case YaklangParserCOMMENT:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1218)
+				p.MatchFast(YaklangParserCOMMENT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
+
+		case YaklangParserLINE_COMMENT:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1219)
+				p.MatchFast(YaklangParserLINE_COMMENT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	case YaklangParserCOMMENT:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1218)
-			p.Match(YaklangParserCOMMENT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case YaklangParserLINE_COMMENT:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1219)
-			p.Match(YaklangParserLINE_COMMENT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -17417,7 +16293,7 @@ func (s *SelectStmtContext) AllSelectClause() []ISelectClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISelectClauseContext); ok {
-			tst[i] = t.(ISelectClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17426,23 +16302,16 @@ func (s *SelectStmtContext) AllSelectClause() []ISelectClauseContext {
 }
 
 func (s *SelectStmtContext) SelectClause(i int) ISelectClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelectClauseContext); ok {
+		if child, ok := ctx.(ISelectClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelectClauseContext)
+	return nil
 }
 
 func (s *SelectStmtContext) AllWs() []IWsContext {
@@ -17458,7 +16327,7 @@ func (s *SelectStmtContext) AllWs() []IWsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IWsContext); ok {
-			tst[i] = t.(IWsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17467,23 +16336,16 @@ func (s *SelectStmtContext) AllWs() []IWsContext {
 }
 
 func (s *SelectStmtContext) Ws(i int) IWsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWsContext); ok {
+		if child, ok := ctx.(IWsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWsContext)
+	return nil
 }
 
 func (s *SelectStmtContext) SemiColon() antlr.TerminalNode {
@@ -17503,6 +16365,7 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 	_ = this
 
 	localctx = NewSelectStmtContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 168, YaklangParserRULE_selectStmt)
 	var _la int
 
@@ -17517,7 +16380,7 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 	}
 	{
 		p.SetState(1223)
-		p.Match(YaklangParserIdentifier)
+		p.MatchFast(YaklangParserIdentifier)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -17525,14 +16388,14 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 	}
 	{
 		p.SetState(1224)
-		p.Match(YaklangParserLBrace)
+		p.MatchFast(YaklangParserLBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1234)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17543,11 +16406,10 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
 			p.SetState(1228)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 				{
@@ -17556,11 +16418,11 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 				}
 
 				p.SetState(1230)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
+
 			}
 			{
 				p.SetState(1231)
@@ -17569,7 +16431,7 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 
 		}
 		p.SetState(1236)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -17579,11 +16441,10 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 		}
 	}
 	p.SetState(1240)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-98)) & ^0x3f) == 0 && ((int64(1)<<(_la-98))&13) != 0 {
 		{
@@ -17592,23 +16453,22 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 		}
 
 		p.SetState(1242)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1244)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == YaklangParserSemiColon {
 		{
 			p.SetState(1243)
-			p.Match(YaklangParserSemiColon)
+			p.MatchFast(YaklangParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17618,7 +16478,7 @@ func (p *YaklangParser) SelectStmt() (localctx ISelectStmtContext) {
 	}
 	{
 		p.SetState(1246)
-		p.Match(YaklangParserRBrace)
+		p.MatchFast(YaklangParserRBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -17697,19 +16557,12 @@ func (s *SelectClauseContext) Case() antlr.TerminalNode {
 }
 
 func (s *SelectClauseContext) SelectComm() ISelectCommContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISelectCommContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISelectCommContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISelectCommContext)
+	return nil
 }
 
 func (s *SelectClauseContext) Default() antlr.TerminalNode {
@@ -17717,19 +16570,12 @@ func (s *SelectClauseContext) Default() antlr.TerminalNode {
 }
 
 func (s *SelectClauseContext) StatementList() IStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementListContext)
+	return nil
 }
 
 func (s *SelectClauseContext) GetRuleContext() antlr.RuleContext {
@@ -17745,53 +16591,57 @@ func (p *YaklangParser) SelectClause() (localctx ISelectClauseContext) {
 	_ = this
 
 	localctx = NewSelectClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 170, YaklangParserRULE_selectClause)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1251)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case YaklangParserCase:
+			{
+				p.SetState(1248)
+				p.MatchFast(YaklangParserCase)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1249)
+				p.SelectComm()
+			}
+
+		case YaklangParserDefault:
+			{
+				p.SetState(1250)
+				p.MatchFast(YaklangParserDefault)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case YaklangParserCase:
-		{
-			p.SetState(1248)
-			p.Match(YaklangParserCase)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1249)
-			p.SelectComm()
-		}
-
-	case YaklangParserDefault:
-		{
-			p.SetState(1250)
-			p.Match(YaklangParserDefault)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	{
 		p.SetState(1253)
-		p.Match(YaklangParserColon)
+		p.MatchFast(YaklangParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1255)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 162, p.GetParserRuleContext()) == 1 {
 		{
@@ -17864,35 +16714,21 @@ func NewSelectCommContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *SelectCommContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SelectCommContext) AssignExpression() IAssignExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignExpressionContext)
+	return nil
 }
 
 func (s *SelectCommContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SelectCommContext) GetRuleContext() antlr.RuleContext {
@@ -17908,9 +16744,10 @@ func (p *YaklangParser) SelectComm() (localctx ISelectCommContext) {
 	_ = this
 
 	localctx = NewSelectCommContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 172, YaklangParserRULE_selectComm)
 	p.SetState(1259)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}

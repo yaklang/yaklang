@@ -7,9 +7,21 @@ func GetGoParserSerializedATN() []int32 {
 	return GoParserParserStaticData.serializedATN
 }
 
+// GetGoParserATN returns the grammar's shared, initialized ATN.
+func GetGoParserATN() *antlr.ATN {
+	GoParserInit()
+	return GoParserParserStaticData.atn
+}
+
 func GetGoLexerSerializedATN() []int32 {
 	GoLexerInit()
 	return GoLexerLexerStaticData.serializedATN
+}
+
+// GetGoLexerATN returns the grammar's shared, initialized ATN.
+func GetGoLexerATN() *antlr.ATN {
+	GoLexerInit()
+	return GoLexerLexerStaticData.atn
 }
 
 func (l *GoLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

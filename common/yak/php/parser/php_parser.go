@@ -1919,7 +1919,7 @@ func (s *HtmlDocumentContext) AllHtmlDocumentElement() []IHtmlDocumentElementCon
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IHtmlDocumentElementContext); ok {
-			tst[i] = t.(IHtmlDocumentElementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1928,23 +1928,16 @@ func (s *HtmlDocumentContext) AllHtmlDocumentElement() []IHtmlDocumentElementCon
 }
 
 func (s *HtmlDocumentContext) HtmlDocumentElement(i int) IHtmlDocumentElementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHtmlDocumentElementContext); ok {
+		if child, ok := ctx.(IHtmlDocumentElementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHtmlDocumentElementContext)
+	return nil
 }
 
 func (s *HtmlDocumentContext) AllPhpBlock() []IPhpBlockContext {
@@ -1960,7 +1953,7 @@ func (s *HtmlDocumentContext) AllPhpBlock() []IPhpBlockContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IPhpBlockContext); ok {
-			tst[i] = t.(IPhpBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1969,23 +1962,16 @@ func (s *HtmlDocumentContext) AllPhpBlock() []IPhpBlockContext {
 }
 
 func (s *HtmlDocumentContext) PhpBlock(i int) IPhpBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPhpBlockContext); ok {
+		if child, ok := ctx.(IPhpBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPhpBlockContext)
+	return nil
 }
 
 func (s *HtmlDocumentContext) GetRuleContext() antlr.RuleContext {
@@ -2001,17 +1987,18 @@ func (p *PHPParser) HtmlDocument() (localctx IHtmlDocumentContext) {
 	_ = this
 
 	localctx = NewHtmlDocumentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 0, PHPParserRULE_htmlDocument)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(347)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(346)
-			p.Match(PHPParserShebang)
+			p.MatchFast(PHPParserShebang)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2022,7 +2009,7 @@ func (p *PHPParser) HtmlDocument() (localctx IHtmlDocumentContext) {
 		goto errorExit
 	}
 	p.SetState(350)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext()) == 1 {
 		{
@@ -2034,7 +2021,7 @@ func (p *PHPParser) HtmlDocument() (localctx IHtmlDocumentContext) {
 		goto errorExit
 	}
 	p.SetState(358)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2049,7 +2036,7 @@ func (p *PHPParser) HtmlDocument() (localctx IHtmlDocumentContext) {
 				p.PhpBlock()
 			}
 			p.SetState(354)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 
 			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 2, p.GetParserRuleContext()) == 1 {
 				{
@@ -2063,7 +2050,7 @@ func (p *PHPParser) HtmlDocument() (localctx IHtmlDocumentContext) {
 
 		}
 		p.SetState(360)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -2074,7 +2061,7 @@ func (p *PHPParser) HtmlDocument() (localctx IHtmlDocumentContext) {
 	}
 	{
 		p.SetState(361)
-		p.Match(PHPParserEOF)
+		p.MatchFast(PHPParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2156,7 +2143,7 @@ func (s *HtmlDocumentElementContext) AllHtmlElement() []IHtmlElementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IHtmlElementContext); ok {
-			tst[i] = t.(IHtmlElementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2165,23 +2152,16 @@ func (s *HtmlDocumentElementContext) AllHtmlElement() []IHtmlElementContext {
 }
 
 func (s *HtmlDocumentElementContext) HtmlElement(i int) IHtmlElementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHtmlElementContext); ok {
+		if child, ok := ctx.(IHtmlElementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHtmlElementContext)
+	return nil
 }
 
 func (s *HtmlDocumentElementContext) AllScriptText() []antlr.TerminalNode {
@@ -2205,12 +2185,13 @@ func (p *PHPParser) HtmlDocumentElement() (localctx IHtmlDocumentElementContext)
 	_ = this
 
 	localctx = NewHtmlDocumentElementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 2, PHPParserRULE_htmlDocumentElement)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(365)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2219,31 +2200,33 @@ func (p *PHPParser) HtmlDocumentElement() (localctx IHtmlDocumentElementContext)
 		switch _alt {
 		case 1:
 			p.SetState(365)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserHtmlScriptClose, PHPParserStyleBody:
-				{
-					p.SetState(363)
-					p.HtmlElement()
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
 				}
 
-			case PHPParserScriptText:
-				{
-					p.SetState(364)
-					p.Match(PHPParserScriptText)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+				switch _lookahead {
+				case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserHtmlScriptClose, PHPParserStyleBody:
+					{
+						p.SetState(363)
+						p.HtmlElement()
 					}
-				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				case PHPParserScriptText:
+					{
+						p.SetState(364)
+						p.MatchFast(PHPParserScriptText)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
 		default:
@@ -2252,7 +2235,7 @@ func (p *PHPParser) HtmlDocumentElement() (localctx IHtmlDocumentElementContext)
 		}
 
 		p.SetState(367)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -2333,7 +2316,7 @@ func (s *InlineHtmlContext) AllHtmlElement() []IHtmlElementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IHtmlElementContext); ok {
-			tst[i] = t.(IHtmlElementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2342,39 +2325,25 @@ func (s *InlineHtmlContext) AllHtmlElement() []IHtmlElementContext {
 }
 
 func (s *InlineHtmlContext) HtmlElement(i int) IHtmlElementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHtmlElementContext); ok {
+		if child, ok := ctx.(IHtmlElementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHtmlElementContext)
+	return nil
 }
 
 func (s *InlineHtmlContext) ScriptText() IScriptTextContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IScriptTextContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IScriptTextContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IScriptTextContext)
+	return nil
 }
 
 func (s *InlineHtmlContext) GetRuleContext() antlr.RuleContext {
@@ -2390,49 +2359,51 @@ func (p *PHPParser) InlineHtml() (localctx IInlineHtmlContext) {
 	_ = this
 
 	localctx = NewInlineHtmlContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 4, PHPParserRULE_inlineHtml)
 	var _la int
 
 	p.SetState(375)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserHtmlScriptClose, PHPParserStyleBody:
-		p.EnterOuterAlt(localctx, 1)
-		p.SetState(370)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for ok := true; ok; ok = ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&357337860972) != 0) {
-			{
-				p.SetState(369)
-				p.HtmlElement()
-			}
-
-			p.SetState(372)
-			p.GetErrorHandler().Sync(p)
+		switch _lookahead {
+		case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserHtmlScriptClose, PHPParserStyleBody:
+			p.EnterOuterAlt(localctx, 1)
+			p.SetState(370)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
 
-	case PHPParserScriptText:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(374)
-			p.ScriptText()
-		}
+			for ok := true; ok; ok = ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&357337860972) != 0) {
+				{
+					p.SetState(369)
+					p.HtmlElement()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+				p.SetState(372)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+
+		case PHPParserScriptText:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(374)
+				p.ScriptText()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -2631,293 +2602,295 @@ func (p *PHPParser) HtmlElement() (localctx IHtmlElementContext) {
 	_ = this
 
 	localctx = NewHtmlElementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 6, PHPParserRULE_htmlElement)
 	var _la int
 
 	p.SetState(406)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserHtmlDtd:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(377)
-			p.Match(PHPParserHtmlDtd)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlClose:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(378)
-			p.Match(PHPParserHtmlClose)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlStyleOpen:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(379)
-			p.Match(PHPParserHtmlStyleOpen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlOpen:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(380)
-			p.Match(PHPParserHtmlOpen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlName:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(381)
-			p.Match(PHPParserHtmlName)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlSlashClose:
-		p.EnterOuterAlt(localctx, 6)
-		{
-			p.SetState(382)
-			p.Match(PHPParserHtmlSlashClose)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlSlash:
-		p.EnterOuterAlt(localctx, 7)
-		{
-			p.SetState(383)
-			p.Match(PHPParserHtmlSlash)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlText:
-		p.EnterOuterAlt(localctx, 8)
-		{
-			p.SetState(384)
-			p.Match(PHPParserHtmlText)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlEquals:
-		p.EnterOuterAlt(localctx, 9)
-		{
-			p.SetState(385)
-			p.Match(PHPParserHtmlEquals)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlStartQuoteString:
-		p.EnterOuterAlt(localctx, 10)
-		{
-			p.SetState(386)
-			p.Match(PHPParserHtmlStartQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlEndQuoteString:
-		p.EnterOuterAlt(localctx, 11)
-		{
-			p.SetState(387)
-			p.Match(PHPParserHtmlEndQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlStartDoubleQuoteString:
-		p.EnterOuterAlt(localctx, 12)
-		{
-			p.SetState(388)
-			p.Match(PHPParserHtmlStartDoubleQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlEndDoubleQuoteString:
-		p.EnterOuterAlt(localctx, 13)
-		{
-			p.SetState(389)
-			p.Match(PHPParserHtmlEndDoubleQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlHex:
-		p.EnterOuterAlt(localctx, 14)
-		{
-			p.SetState(390)
-			p.Match(PHPParserHtmlHex)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlDecimal:
-		p.EnterOuterAlt(localctx, 15)
-		{
-			p.SetState(391)
-			p.Match(PHPParserHtmlDecimal)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlQuoteString:
-		p.EnterOuterAlt(localctx, 16)
-		{
-			p.SetState(392)
-			p.Match(PHPParserHtmlQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlDoubleQuoteString:
-		p.EnterOuterAlt(localctx, 17)
-		{
-			p.SetState(393)
-			p.Match(PHPParserHtmlDoubleQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserStyleBody:
-		p.EnterOuterAlt(localctx, 18)
-		{
-			p.SetState(394)
-			p.Match(PHPParserStyleBody)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlScriptOpen:
-		p.EnterOuterAlt(localctx, 19)
-		{
-			p.SetState(395)
-			p.Match(PHPParserHtmlScriptOpen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserHtmlScriptClose:
-		p.EnterOuterAlt(localctx, 20)
-		{
-			p.SetState(396)
-			p.Match(PHPParserHtmlScriptClose)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserXmlStart:
-		p.EnterOuterAlt(localctx, 21)
-		{
-			p.SetState(397)
-			p.Match(PHPParserXmlStart)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(401)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for _la == PHPParserXmlText {
+		switch _lookahead {
+		case PHPParserHtmlDtd:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(398)
-				p.Match(PHPParserXmlText)
+				p.SetState(377)
+				p.MatchFast(PHPParserHtmlDtd)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-			p.SetState(403)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
+		case PHPParserHtmlClose:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(378)
+				p.MatchFast(PHPParserHtmlClose)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(404)
-			p.Match(PHPParserXmlClose)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	case PHPParserNumberSign:
-		p.EnterOuterAlt(localctx, 22)
-		{
-			p.SetState(405)
-			p.Match(PHPParserNumberSign)
+		case PHPParserHtmlStyleOpen:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(379)
+				p.MatchFast(PHPParserHtmlStyleOpen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlOpen:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(380)
+				p.MatchFast(PHPParserHtmlOpen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlName:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(381)
+				p.MatchFast(PHPParserHtmlName)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlSlashClose:
+			p.EnterOuterAlt(localctx, 6)
+			{
+				p.SetState(382)
+				p.MatchFast(PHPParserHtmlSlashClose)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlSlash:
+			p.EnterOuterAlt(localctx, 7)
+			{
+				p.SetState(383)
+				p.MatchFast(PHPParserHtmlSlash)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlText:
+			p.EnterOuterAlt(localctx, 8)
+			{
+				p.SetState(384)
+				p.MatchFast(PHPParserHtmlText)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlEquals:
+			p.EnterOuterAlt(localctx, 9)
+			{
+				p.SetState(385)
+				p.MatchFast(PHPParserHtmlEquals)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlStartQuoteString:
+			p.EnterOuterAlt(localctx, 10)
+			{
+				p.SetState(386)
+				p.MatchFast(PHPParserHtmlStartQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlEndQuoteString:
+			p.EnterOuterAlt(localctx, 11)
+			{
+				p.SetState(387)
+				p.MatchFast(PHPParserHtmlEndQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlStartDoubleQuoteString:
+			p.EnterOuterAlt(localctx, 12)
+			{
+				p.SetState(388)
+				p.MatchFast(PHPParserHtmlStartDoubleQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlEndDoubleQuoteString:
+			p.EnterOuterAlt(localctx, 13)
+			{
+				p.SetState(389)
+				p.MatchFast(PHPParserHtmlEndDoubleQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlHex:
+			p.EnterOuterAlt(localctx, 14)
+			{
+				p.SetState(390)
+				p.MatchFast(PHPParserHtmlHex)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlDecimal:
+			p.EnterOuterAlt(localctx, 15)
+			{
+				p.SetState(391)
+				p.MatchFast(PHPParserHtmlDecimal)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlQuoteString:
+			p.EnterOuterAlt(localctx, 16)
+			{
+				p.SetState(392)
+				p.MatchFast(PHPParserHtmlQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlDoubleQuoteString:
+			p.EnterOuterAlt(localctx, 17)
+			{
+				p.SetState(393)
+				p.MatchFast(PHPParserHtmlDoubleQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserStyleBody:
+			p.EnterOuterAlt(localctx, 18)
+			{
+				p.SetState(394)
+				p.MatchFast(PHPParserStyleBody)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlScriptOpen:
+			p.EnterOuterAlt(localctx, 19)
+			{
+				p.SetState(395)
+				p.MatchFast(PHPParserHtmlScriptOpen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserHtmlScriptClose:
+			p.EnterOuterAlt(localctx, 20)
+			{
+				p.SetState(396)
+				p.MatchFast(PHPParserHtmlScriptClose)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserXmlStart:
+			p.EnterOuterAlt(localctx, 21)
+			{
+				p.SetState(397)
+				p.MatchFast(PHPParserXmlStart)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(401)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			for _la == PHPParserXmlText {
+				{
+					p.SetState(398)
+					p.MatchFast(PHPParserXmlText)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+				p.SetState(403)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(404)
+				p.MatchFast(PHPParserXmlClose)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserNumberSign:
+			p.EnterOuterAlt(localctx, 22)
+			{
+				p.SetState(405)
+				p.MatchFast(PHPParserNumberSign)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -3001,21 +2974,21 @@ func (p *PHPParser) ScriptText() (localctx IScriptTextContext) {
 	_ = this
 
 	localctx = NewScriptTextContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 8, PHPParserRULE_scriptText)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(409)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == PHPParserScriptText {
 		{
 			p.SetState(408)
-			p.Match(PHPParserScriptText)
+			p.MatchFast(PHPParserScriptText)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -3023,11 +2996,11 @@ func (p *PHPParser) ScriptText() (localctx IScriptTextContext) {
 		}
 
 		p.SetState(411)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -3119,7 +3092,7 @@ func (s *PhpBlockContext) AllImportStatement() []IImportStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IImportStatementContext); ok {
-			tst[i] = t.(IImportStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3128,23 +3101,16 @@ func (s *PhpBlockContext) AllImportStatement() []IImportStatementContext {
 }
 
 func (s *PhpBlockContext) ImportStatement(i int) IImportStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IImportStatementContext); ok {
+		if child, ok := ctx.(IImportStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IImportStatementContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllUseDeclaration() []IUseDeclarationContext {
@@ -3160,7 +3126,7 @@ func (s *PhpBlockContext) AllUseDeclaration() []IUseDeclarationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUseDeclarationContext); ok {
-			tst[i] = t.(IUseDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3169,23 +3135,16 @@ func (s *PhpBlockContext) AllUseDeclaration() []IUseDeclarationContext {
 }
 
 func (s *PhpBlockContext) UseDeclaration(i int) IUseDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUseDeclarationContext); ok {
+		if child, ok := ctx.(IUseDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUseDeclarationContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllNamespaceDeclaration() []INamespaceDeclarationContext {
@@ -3201,7 +3160,7 @@ func (s *PhpBlockContext) AllNamespaceDeclaration() []INamespaceDeclarationConte
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamespaceDeclarationContext); ok {
-			tst[i] = t.(INamespaceDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3210,23 +3169,16 @@ func (s *PhpBlockContext) AllNamespaceDeclaration() []INamespaceDeclarationConte
 }
 
 func (s *PhpBlockContext) NamespaceDeclaration(i int) INamespaceDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceDeclarationContext); ok {
+		if child, ok := ctx.(INamespaceDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceDeclarationContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllFunctionDeclaration() []IFunctionDeclarationContext {
@@ -3242,7 +3194,7 @@ func (s *PhpBlockContext) AllFunctionDeclaration() []IFunctionDeclarationContext
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFunctionDeclarationContext); ok {
-			tst[i] = t.(IFunctionDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3251,23 +3203,16 @@ func (s *PhpBlockContext) AllFunctionDeclaration() []IFunctionDeclarationContext
 }
 
 func (s *PhpBlockContext) FunctionDeclaration(i int) IFunctionDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDeclarationContext); ok {
+		if child, ok := ctx.(IFunctionDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDeclarationContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllClassDeclaration() []IClassDeclarationContext {
@@ -3283,7 +3228,7 @@ func (s *PhpBlockContext) AllClassDeclaration() []IClassDeclarationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassDeclarationContext); ok {
-			tst[i] = t.(IClassDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3292,23 +3237,16 @@ func (s *PhpBlockContext) AllClassDeclaration() []IClassDeclarationContext {
 }
 
 func (s *PhpBlockContext) ClassDeclaration(i int) IClassDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassDeclarationContext); ok {
+		if child, ok := ctx.(IClassDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassDeclarationContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllGlobalConstantDeclaration() []IGlobalConstantDeclarationContext {
@@ -3324,7 +3262,7 @@ func (s *PhpBlockContext) AllGlobalConstantDeclaration() []IGlobalConstantDeclar
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IGlobalConstantDeclarationContext); ok {
-			tst[i] = t.(IGlobalConstantDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3333,23 +3271,16 @@ func (s *PhpBlockContext) AllGlobalConstantDeclaration() []IGlobalConstantDeclar
 }
 
 func (s *PhpBlockContext) GlobalConstantDeclaration(i int) IGlobalConstantDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGlobalConstantDeclarationContext); ok {
+		if child, ok := ctx.(IGlobalConstantDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGlobalConstantDeclarationContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllEnumDeclaration() []IEnumDeclarationContext {
@@ -3365,7 +3296,7 @@ func (s *PhpBlockContext) AllEnumDeclaration() []IEnumDeclarationContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnumDeclarationContext); ok {
-			tst[i] = t.(IEnumDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3374,23 +3305,16 @@ func (s *PhpBlockContext) AllEnumDeclaration() []IEnumDeclarationContext {
 }
 
 func (s *PhpBlockContext) EnumDeclaration(i int) IEnumDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumDeclarationContext); ok {
+		if child, ok := ctx.(IEnumDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumDeclarationContext)
+	return nil
 }
 
 func (s *PhpBlockContext) AllStatement() []IStatementContext {
@@ -3406,7 +3330,7 @@ func (s *PhpBlockContext) AllStatement() []IStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatementContext); ok {
-			tst[i] = t.(IStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3415,23 +3339,16 @@ func (s *PhpBlockContext) AllStatement() []IStatementContext {
 }
 
 func (s *PhpBlockContext) Statement(i int) IStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
+		if child, ok := ctx.(IStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *PhpBlockContext) PHPEnd() antlr.TerminalNode {
@@ -3455,6 +3372,7 @@ func (p *PHPParser) PhpBlock() (localctx IPhpBlockContext) {
 	_ = this
 
 	localctx = NewPhpBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 10, PHPParserRULE_phpBlock)
 	var _la int
 
@@ -3462,7 +3380,7 @@ func (p *PHPParser) PhpBlock() (localctx IPhpBlockContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(416)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3479,7 +3397,7 @@ func (p *PHPParser) PhpBlock() (localctx IPhpBlockContext) {
 
 		}
 		p.SetState(418)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3489,7 +3407,7 @@ func (p *PHPParser) PhpBlock() (localctx IPhpBlockContext) {
 		}
 	}
 	p.SetState(426)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3498,7 +3416,7 @@ func (p *PHPParser) PhpBlock() (localctx IPhpBlockContext) {
 		switch _alt {
 		case 1:
 			p.SetState(426)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -3556,14 +3474,14 @@ func (p *PHPParser) PhpBlock() (localctx IPhpBlockContext) {
 		}
 
 		p.SetState(428)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 13, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
 	p.SetState(431)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 14, p.GetParserRuleContext()) == 1 {
 		{
@@ -3653,19 +3571,12 @@ func (s *ImportStatementContext) Namespace() antlr.TerminalNode {
 }
 
 func (s *ImportStatementContext) NamespaceUseDeclaration() INamespaceUseDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceUseDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceUseDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceUseDeclarationContext)
+	return nil
 }
 
 func (s *ImportStatementContext) SemiColon() antlr.TerminalNode {
@@ -3685,11 +3596,12 @@ func (p *PHPParser) ImportStatement() (localctx IImportStatementContext) {
 	_ = this
 
 	localctx = NewImportStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 12, PHPParserRULE_importStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(433)
-		p.Match(PHPParserImport)
+		p.MatchFast(PHPParserImport)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3697,7 +3609,7 @@ func (p *PHPParser) ImportStatement() (localctx IImportStatementContext) {
 	}
 	{
 		p.SetState(434)
-		p.Match(PHPParserNamespace)
+		p.MatchFast(PHPParserNamespace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3709,7 +3621,7 @@ func (p *PHPParser) ImportStatement() (localctx IImportStatementContext) {
 	}
 	{
 		p.SetState(436)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -3782,115 +3694,66 @@ func NewTopStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *TopStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TopStatementContext) UseDeclaration() IUseDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUseDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUseDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUseDeclarationContext)
+	return nil
 }
 
 func (s *TopStatementContext) NamespaceDeclaration() INamespaceDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceDeclarationContext)
+	return nil
 }
 
 func (s *TopStatementContext) FunctionDeclaration() IFunctionDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDeclarationContext)
+	return nil
 }
 
 func (s *TopStatementContext) ClassDeclaration() IClassDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassDeclarationContext)
+	return nil
 }
 
 func (s *TopStatementContext) GlobalConstantDeclaration() IGlobalConstantDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGlobalConstantDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGlobalConstantDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGlobalConstantDeclarationContext)
+	return nil
 }
 
 func (s *TopStatementContext) EnumDeclaration() IEnumDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumDeclarationContext)
+	return nil
 }
 
 func (s *TopStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *TopStatementContext) GetRuleContext() antlr.RuleContext {
@@ -3906,9 +3769,10 @@ func (p *PHPParser) TopStatement() (localctx ITopStatementContext) {
 	_ = this
 
 	localctx = NewTopStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 14, PHPParserRULE_topStatement)
 	p.SetState(445)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4046,19 +3910,12 @@ func (s *UseDeclarationContext) Use() antlr.TerminalNode {
 }
 
 func (s *UseDeclarationContext) UseDeclarationContentList() IUseDeclarationContentListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUseDeclarationContentListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUseDeclarationContentListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUseDeclarationContentListContext)
+	return nil
 }
 
 func (s *UseDeclarationContext) SemiColon() antlr.TerminalNode {
@@ -4086,20 +3943,21 @@ func (p *PHPParser) UseDeclaration() (localctx IUseDeclarationContext) {
 	_ = this
 
 	localctx = NewUseDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 16, PHPParserRULE_useDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(447)
-		p.Match(PHPParserUse)
+		p.MatchFast(PHPParserUse)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(449)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 16, p.GetParserRuleContext()) == 1 {
 		{
@@ -4130,7 +3988,7 @@ func (p *PHPParser) UseDeclaration() (localctx IUseDeclarationContext) {
 	}
 	{
 		p.SetState(452)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4212,7 +4070,7 @@ func (s *UseDeclarationContentListContext) AllNamespaceUseDeclaration() []INames
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamespaceUseDeclarationContext); ok {
-			tst[i] = t.(INamespaceUseDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4221,23 +4079,16 @@ func (s *UseDeclarationContentListContext) AllNamespaceUseDeclaration() []INames
 }
 
 func (s *UseDeclarationContentListContext) NamespaceUseDeclaration(i int) INamespaceUseDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceUseDeclarationContext); ok {
+		if child, ok := ctx.(INamespaceUseDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceUseDeclarationContext)
+	return nil
 }
 
 func (s *UseDeclarationContentListContext) AllComma() []antlr.TerminalNode {
@@ -4261,6 +4112,7 @@ func (p *PHPParser) UseDeclarationContentList() (localctx IUseDeclarationContent
 	_ = this
 
 	localctx = NewUseDeclarationContentListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 18, PHPParserRULE_useDeclarationContentList)
 	var _la int
 
@@ -4270,16 +4122,15 @@ func (p *PHPParser) UseDeclarationContentList() (localctx IUseDeclarationContent
 		p.NamespaceUseDeclaration()
 	}
 	p.SetState(459)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(455)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4291,11 +4142,11 @@ func (p *PHPParser) UseDeclarationContentList() (localctx IUseDeclarationContent
 		}
 
 		p.SetState(461)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -4373,7 +4224,7 @@ func (s *NamespacePathContext) AllIdentifier() []IIdentifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdentifierContext); ok {
-			tst[i] = t.(IIdentifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4382,23 +4233,16 @@ func (s *NamespacePathContext) AllIdentifier() []IIdentifierContext {
 }
 
 func (s *NamespacePathContext) Identifier(i int) IIdentifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
+		if child, ok := ctx.(IIdentifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *NamespacePathContext) AllNamespaceSeparator() []antlr.TerminalNode {
@@ -4422,6 +4266,7 @@ func (p *PHPParser) NamespacePath() (localctx INamespacePathContext) {
 	_ = this
 
 	localctx = NewNamespacePathContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 20, PHPParserRULE_namespacePath)
 	var _la int
 
@@ -4429,16 +4274,15 @@ func (p *PHPParser) NamespacePath() (localctx INamespacePathContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(463)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserNamespaceSeparator {
 		{
 			p.SetState(462)
-			p.Match(PHPParserNamespaceSeparator)
+			p.MatchFast(PHPParserNamespaceSeparator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4451,7 +4295,7 @@ func (p *PHPParser) NamespacePath() (localctx INamespacePathContext) {
 		p.Identifier()
 	}
 	p.SetState(470)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4463,7 +4307,7 @@ func (p *PHPParser) NamespacePath() (localctx INamespacePathContext) {
 		if _alt == 1 {
 			{
 				p.SetState(466)
-				p.Match(PHPParserNamespaceSeparator)
+				p.MatchFast(PHPParserNamespaceSeparator)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -4476,7 +4320,7 @@ func (p *PHPParser) NamespacePath() (localctx INamespacePathContext) {
 
 		}
 		p.SetState(472)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4564,19 +4408,12 @@ func (s *NamespaceDeclarationContext) CloseCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *NamespaceDeclarationContext) NamespacePath() INamespacePathContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespacePathContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespacePathContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespacePathContext)
+	return nil
 }
 
 func (s *NamespaceDeclarationContext) SemiColon() antlr.TerminalNode {
@@ -4596,7 +4433,7 @@ func (s *NamespaceDeclarationContext) AllNamespaceStatement() []INamespaceStatem
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamespaceStatementContext); ok {
-			tst[i] = t.(INamespaceStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4605,23 +4442,16 @@ func (s *NamespaceDeclarationContext) AllNamespaceStatement() []INamespaceStatem
 }
 
 func (s *NamespaceDeclarationContext) NamespaceStatement(i int) INamespaceStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceStatementContext); ok {
+		if child, ok := ctx.(INamespaceStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceStatementContext)
+	return nil
 }
 
 func (s *NamespaceDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -4637,6 +4467,7 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 	_ = this
 
 	localctx = NewNamespaceDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 22, PHPParserRULE_namespaceDeclaration)
 	var _la int
 
@@ -4651,14 +4482,14 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 	}
 	{
 		p.SetState(474)
-		p.Match(PHPParserNamespace)
+		p.MatchFast(PHPParserNamespace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(494)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4666,11 +4497,10 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(476)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-848822976643073) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&144115188058944511) != 0) || _la == PHPParserNamespaceSeparator || _la == PHPParserLabel {
 			{
@@ -4681,18 +4511,17 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 		}
 		{
 			p.SetState(478)
-			p.Match(PHPParserOpenCurlyBracket)
+			p.MatchFast(PHPParserOpenCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(482)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-17200488445076) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-1) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&3573412790271) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70336709945889) != 0) {
 			{
@@ -4701,15 +4530,15 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 			}
 
 			p.SetState(484)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(485)
-			p.Match(PHPParserCloseCurlyBracket)
+			p.MatchFast(PHPParserCloseCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4723,14 +4552,14 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 		}
 		{
 			p.SetState(487)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(491)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4747,7 +4576,7 @@ func (p *PHPParser) NamespaceDeclaration() (localctx INamespaceDeclarationContex
 
 			}
 			p.SetState(493)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -4829,19 +4658,12 @@ func (s *NamespaceDeclarationSemiContext) Namespace() antlr.TerminalNode {
 }
 
 func (s *NamespaceDeclarationSemiContext) NamespacePath() INamespacePathContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespacePathContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespacePathContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespacePathContext)
+	return nil
 }
 
 func (s *NamespaceDeclarationSemiContext) SemiColon() antlr.TerminalNode {
@@ -4861,7 +4683,7 @@ func (s *NamespaceDeclarationSemiContext) AllNamespaceStatement() []INamespaceSt
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamespaceStatementContext); ok {
-			tst[i] = t.(INamespaceStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4870,23 +4692,16 @@ func (s *NamespaceDeclarationSemiContext) AllNamespaceStatement() []INamespaceSt
 }
 
 func (s *NamespaceDeclarationSemiContext) NamespaceStatement(i int) INamespaceStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceStatementContext); ok {
+		if child, ok := ctx.(INamespaceStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceStatementContext)
+	return nil
 }
 
 func (s *NamespaceDeclarationSemiContext) GetRuleContext() antlr.RuleContext {
@@ -4902,13 +4717,14 @@ func (p *PHPParser) NamespaceDeclarationSemi() (localctx INamespaceDeclarationSe
 	_ = this
 
 	localctx = NewNamespaceDeclarationSemiContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 24, PHPParserRULE_namespaceDeclarationSemi)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(496)
-		p.Match(PHPParserNamespace)
+		p.MatchFast(PHPParserNamespace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4920,18 +4736,17 @@ func (p *PHPParser) NamespaceDeclarationSemi() (localctx INamespaceDeclarationSe
 	}
 	{
 		p.SetState(498)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(502)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-17200488445076) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-1) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&3573412790271) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70336709945889) != 0) {
 		{
@@ -4940,11 +4755,11 @@ func (p *PHPParser) NamespaceDeclarationSemi() (localctx INamespaceDeclarationSe
 		}
 
 		p.SetState(504)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -5012,99 +4827,57 @@ func NewNamespaceStatementContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *NamespaceStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NamespaceStatementContext) UseDeclaration() IUseDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUseDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUseDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUseDeclarationContext)
+	return nil
 }
 
 func (s *NamespaceStatementContext) FunctionDeclaration() IFunctionDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDeclarationContext)
+	return nil
 }
 
 func (s *NamespaceStatementContext) ClassDeclaration() IClassDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassDeclarationContext)
+	return nil
 }
 
 func (s *NamespaceStatementContext) GlobalConstantDeclaration() IGlobalConstantDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGlobalConstantDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGlobalConstantDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGlobalConstantDeclarationContext)
+	return nil
 }
 
 func (s *NamespaceStatementContext) EnumDeclaration() IEnumDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEnumDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumDeclarationContext)
+	return nil
 }
 
 func (s *NamespaceStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *NamespaceStatementContext) GetRuleContext() antlr.RuleContext {
@@ -5120,9 +4893,10 @@ func (p *PHPParser) NamespaceStatement() (localctx INamespaceStatementContext) {
 	_ = this
 
 	localctx = NewNamespaceStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 26, PHPParserRULE_namespaceStatement)
 	p.SetState(511)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5247,7 +5021,7 @@ func (s *NamespaceDeclarationBodyContext) AllNamespaceStatement() []INamespaceSt
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamespaceStatementContext); ok {
-			tst[i] = t.(INamespaceStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5256,23 +5030,16 @@ func (s *NamespaceDeclarationBodyContext) AllNamespaceStatement() []INamespaceSt
 }
 
 func (s *NamespaceDeclarationBodyContext) NamespaceStatement(i int) INamespaceStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceStatementContext); ok {
+		if child, ok := ctx.(INamespaceStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceStatementContext)
+	return nil
 }
 
 func (s *NamespaceDeclarationBodyContext) GetRuleContext() antlr.RuleContext {
@@ -5288,16 +5055,16 @@ func (p *PHPParser) NamespaceDeclarationBody() (localctx INamespaceDeclarationBo
 	_ = this
 
 	localctx = NewNamespaceDeclarationBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 28, PHPParserRULE_namespaceDeclarationBody)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(516)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-17200488445076) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&-1) != 0) || ((int64((_la-128)) & ^0x3f) == 0 && ((int64(1)<<(_la-128))&3573412790271) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70336709945889) != 0) {
 		{
@@ -5306,11 +5073,11 @@ func (p *PHPParser) NamespaceDeclarationBody() (localctx INamespaceDeclarationBo
 		}
 
 		p.SetState(518)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -5386,7 +5153,7 @@ func (s *NamespaceUseDeclarationsContext) AllUseDeclaration() []IUseDeclarationC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IUseDeclarationContext); ok {
-			tst[i] = t.(IUseDeclarationContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5395,23 +5162,16 @@ func (s *NamespaceUseDeclarationsContext) AllUseDeclaration() []IUseDeclarationC
 }
 
 func (s *NamespaceUseDeclarationsContext) UseDeclaration(i int) IUseDeclarationContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUseDeclarationContext); ok {
+		if child, ok := ctx.(IUseDeclarationContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUseDeclarationContext)
+	return nil
 }
 
 func (s *NamespaceUseDeclarationsContext) GetRuleContext() antlr.RuleContext {
@@ -5427,16 +5187,16 @@ func (p *PHPParser) NamespaceUseDeclarations() (localctx INamespaceUseDeclaratio
 	_ = this
 
 	localctx = NewNamespaceUseDeclarationsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 30, PHPParserRULE_namespaceUseDeclarations)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(520)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == PHPParserUse {
 		{
@@ -5445,11 +5205,11 @@ func (p *PHPParser) NamespaceUseDeclarations() (localctx INamespaceUseDeclaratio
 		}
 
 		p.SetState(522)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -5526,19 +5286,12 @@ func (s *FunctionDeclarationContext) Function_() antlr.TerminalNode {
 }
 
 func (s *FunctionDeclarationContext) CallableIdentifier() ICallableIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICallableIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICallableIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICallableIdentifierContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) OpenRoundBracket() antlr.TerminalNode {
@@ -5546,19 +5299,12 @@ func (s *FunctionDeclarationContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *FunctionDeclarationContext) FormalParameterList() IFormalParameterListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFormalParameterListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFormalParameterListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFormalParameterListContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) CloseRoundBracket() antlr.TerminalNode {
@@ -5566,35 +5312,21 @@ func (s *FunctionDeclarationContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *FunctionDeclarationContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) Ampersand() antlr.TerminalNode {
@@ -5606,19 +5338,12 @@ func (s *FunctionDeclarationContext) Colon() antlr.TerminalNode {
 }
 
 func (s *FunctionDeclarationContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *FunctionDeclarationContext) QuestionMark() antlr.TerminalNode {
@@ -5638,16 +5363,16 @@ func (p *PHPParser) FunctionDeclaration() (localctx IFunctionDeclarationContext)
 	_ = this
 
 	localctx = NewFunctionDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 32, PHPParserRULE_functionDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(525)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -5658,23 +5383,22 @@ func (p *PHPParser) FunctionDeclaration() (localctx IFunctionDeclarationContext)
 	}
 	{
 		p.SetState(527)
-		p.Match(PHPParserFunction_)
+		p.MatchFast(PHPParserFunction_)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(529)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAmpersand {
 		{
 			p.SetState(528)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5688,7 +5412,7 @@ func (p *PHPParser) FunctionDeclaration() (localctx IFunctionDeclarationContext)
 	}
 	{
 		p.SetState(532)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5700,39 +5424,37 @@ func (p *PHPParser) FunctionDeclaration() (localctx IFunctionDeclarationContext)
 	}
 	{
 		p.SetState(534)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(540)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserColon {
 		{
 			p.SetState(535)
-			p.Match(PHPParserColon)
+			p.MatchFast(PHPParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(537)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserQuestionMark {
 			{
 				p.SetState(536)
-				p.Match(PHPParserQuestionMark)
+				p.MatchFast(PHPParserQuestionMark)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -5834,35 +5556,21 @@ func (s *ClassDeclarationContext) CloseCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) ClassEntryType() IClassEntryTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassEntryTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassEntryTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassEntryTypeContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) Interface() antlr.TerminalNode {
@@ -5870,19 +5578,12 @@ func (s *ClassDeclarationContext) Interface() antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) Private() antlr.TerminalNode {
@@ -5902,7 +5603,7 @@ func (s *ClassDeclarationContext) AllClassModifier() []IClassModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassModifierContext); ok {
-			tst[i] = t.(IClassModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5911,23 +5612,16 @@ func (s *ClassDeclarationContext) AllClassModifier() []IClassModifierContext {
 }
 
 func (s *ClassDeclarationContext) ClassModifier(i int) IClassModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassModifierContext); ok {
+		if child, ok := ctx.(IClassModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassModifierContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) Partial() antlr.TerminalNode {
@@ -5947,7 +5641,7 @@ func (s *ClassDeclarationContext) AllClassStatement() []IClassStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassStatementContext); ok {
-			tst[i] = t.(IClassStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5956,23 +5650,16 @@ func (s *ClassDeclarationContext) AllClassStatement() []IClassStatementContext {
 }
 
 func (s *ClassDeclarationContext) ClassStatement(i int) IClassStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassStatementContext); ok {
+		if child, ok := ctx.(IClassStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassStatementContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) Extends() antlr.TerminalNode {
@@ -5980,19 +5667,12 @@ func (s *ClassDeclarationContext) Extends() antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) QualifiedStaticTypeRef() IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) Implements() antlr.TerminalNode {
@@ -6000,19 +5680,12 @@ func (s *ClassDeclarationContext) Implements() antlr.TerminalNode {
 }
 
 func (s *ClassDeclarationContext) InterfaceList() IInterfaceListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInterfaceListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInterfaceListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInterfaceListContext)
+	return nil
 }
 
 func (s *ClassDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -6028,16 +5701,16 @@ func (p *PHPParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 	_ = this
 
 	localctx = NewClassDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 34, PHPParserRULE_classDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(545)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -6047,16 +5720,15 @@ func (p *PHPParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 
 	}
 	p.SetState(548)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserPrivate {
 		{
 			p.SetState(547)
-			p.Match(PHPParserPrivate)
+			p.MatchFast(PHPParserPrivate)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6065,11 +5737,10 @@ func (p *PHPParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 
 	}
 	p.SetState(553)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserAbstract || _la == PHPParserFinal || _la == PHPParserReadonly {
 		{
@@ -6078,23 +5749,22 @@ func (p *PHPParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		}
 
 		p.SetState(555)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(557)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserPartial {
 		{
 			p.SetState(556)
-			p.Match(PHPParserPartial)
+			p.MatchFast(PHPParserPartial)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6103,120 +5773,119 @@ func (p *PHPParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 
 	}
 	p.SetState(575)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserClass, PHPParserTrait:
-		{
-			p.SetState(559)
-			p.ClassEntryType()
-		}
-		{
-			p.SetState(560)
-			p.Identifier()
-		}
-		p.SetState(563)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserExtends {
+		switch _lookahead {
+		case PHPParserClass, PHPParserTrait:
 			{
-				p.SetState(561)
-				p.Match(PHPParserExtends)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
+				p.SetState(559)
+				p.ClassEntryType()
 			}
 			{
-				p.SetState(562)
-				p.QualifiedStaticTypeRef()
+				p.SetState(560)
+				p.Identifier()
 			}
-
-		}
-		p.SetState(567)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == PHPParserImplements {
-			{
-				p.SetState(565)
-				p.Match(PHPParserImplements)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(566)
-				p.InterfaceList()
-			}
-
-		}
-
-	case PHPParserInterface:
-		{
-			p.SetState(569)
-			p.Match(PHPParserInterface)
+			p.SetState(563)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(570)
-			p.Identifier()
-		}
-		p.SetState(573)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserExtends {
+			if _la == PHPParserExtends {
+				{
+					p.SetState(561)
+					p.MatchFast(PHPParserExtends)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(562)
+					p.QualifiedStaticTypeRef()
+				}
+
+			}
+			p.SetState(567)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == PHPParserImplements {
+				{
+					p.SetState(565)
+					p.MatchFast(PHPParserImplements)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(566)
+					p.InterfaceList()
+				}
+
+			}
+
+		case PHPParserInterface:
 			{
-				p.SetState(571)
-				p.Match(PHPParserExtends)
+				p.SetState(569)
+				p.MatchFast(PHPParserInterface)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(572)
-				p.InterfaceList()
+				p.SetState(570)
+				p.Identifier()
+			}
+			p.SetState(573)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		}
+			if _la == PHPParserExtends {
+				{
+					p.SetState(571)
+					p.MatchFast(PHPParserExtends)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(572)
+					p.InterfaceList()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	{
 		p.SetState(577)
-		p.Match(PHPParserOpenCurlyBracket)
+		p.MatchFast(PHPParserOpenCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(581)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&144167964633989120) != 0) || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&6757727313330209) != 0) {
 		{
@@ -6225,15 +5894,15 @@ func (p *PHPParser) ClassDeclaration() (localctx IClassDeclarationContext) {
 		}
 
 		p.SetState(583)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(584)
-		p.Match(PHPParserCloseCurlyBracket)
+		p.MatchFast(PHPParserCloseCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6321,6 +5990,7 @@ func (p *PHPParser) ClassEntryType() (localctx IClassEntryTypeContext) {
 	_ = this
 
 	localctx = NewClassEntryTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 36, PHPParserRULE_classEntryType)
 	var _la int
 
@@ -6412,7 +6082,7 @@ func (s *InterfaceListContext) AllQualifiedStaticTypeRef() []IQualifiedStaticTyp
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			tst[i] = t.(IQualifiedStaticTypeRefContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -6421,23 +6091,16 @@ func (s *InterfaceListContext) AllQualifiedStaticTypeRef() []IQualifiedStaticTyp
 }
 
 func (s *InterfaceListContext) QualifiedStaticTypeRef(i int) IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *InterfaceListContext) AllComma() []antlr.TerminalNode {
@@ -6461,6 +6124,7 @@ func (p *PHPParser) InterfaceList() (localctx IInterfaceListContext) {
 	_ = this
 
 	localctx = NewInterfaceListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 38, PHPParserRULE_interfaceList)
 	var _la int
 
@@ -6470,16 +6134,15 @@ func (p *PHPParser) InterfaceList() (localctx IInterfaceListContext) {
 		p.QualifiedStaticTypeRef()
 	}
 	p.SetState(593)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(589)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6491,11 +6154,11 @@ func (p *PHPParser) InterfaceList() (localctx IInterfaceListContext) {
 		}
 
 		p.SetState(595)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -6573,7 +6236,7 @@ func (s *TypeParameterListContext) AllTypeParameterDecl() []ITypeParameterDeclCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeParameterDeclContext); ok {
-			tst[i] = t.(ITypeParameterDeclContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -6582,23 +6245,16 @@ func (s *TypeParameterListContext) AllTypeParameterDecl() []ITypeParameterDeclCo
 }
 
 func (s *TypeParameterListContext) TypeParameterDecl(i int) ITypeParameterDeclContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParameterDeclContext); ok {
+		if child, ok := ctx.(ITypeParameterDeclContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParameterDeclContext)
+	return nil
 }
 
 func (s *TypeParameterListContext) AllComma() []antlr.TerminalNode {
@@ -6622,6 +6278,7 @@ func (p *PHPParser) TypeParameterList() (localctx ITypeParameterListContext) {
 	_ = this
 
 	localctx = NewTypeParameterListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 40, PHPParserRULE_typeParameterList)
 	var _la int
 
@@ -6631,16 +6288,15 @@ func (p *PHPParser) TypeParameterList() (localctx ITypeParameterListContext) {
 		p.TypeParameterDecl()
 	}
 	p.SetState(601)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(597)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6652,11 +6308,11 @@ func (p *PHPParser) TypeParameterList() (localctx ITypeParameterListContext) {
 		}
 
 		p.SetState(603)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -6734,7 +6390,7 @@ func (s *TypeParameterWithDefaultsListContext) AllTypeParameterWithDefaultDecl()
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeParameterWithDefaultDeclContext); ok {
-			tst[i] = t.(ITypeParameterWithDefaultDeclContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -6743,23 +6399,16 @@ func (s *TypeParameterWithDefaultsListContext) AllTypeParameterWithDefaultDecl()
 }
 
 func (s *TypeParameterWithDefaultsListContext) TypeParameterWithDefaultDecl(i int) ITypeParameterWithDefaultDeclContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeParameterWithDefaultDeclContext); ok {
+		if child, ok := ctx.(ITypeParameterWithDefaultDeclContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeParameterWithDefaultDeclContext)
+	return nil
 }
 
 func (s *TypeParameterWithDefaultsListContext) AllComma() []antlr.TerminalNode {
@@ -6783,6 +6432,7 @@ func (p *PHPParser) TypeParameterWithDefaultsList() (localctx ITypeParameterWith
 	_ = this
 
 	localctx = NewTypeParameterWithDefaultsListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 42, PHPParserRULE_typeParameterWithDefaultsList)
 	var _la int
 
@@ -6792,16 +6442,15 @@ func (p *PHPParser) TypeParameterWithDefaultsList() (localctx ITypeParameterWith
 		p.TypeParameterWithDefaultDecl()
 	}
 	p.SetState(609)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(605)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -6813,11 +6462,11 @@ func (p *PHPParser) TypeParameterWithDefaultsList() (localctx ITypeParameterWith
 		}
 
 		p.SetState(611)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -6881,35 +6530,21 @@ func NewTypeParameterDeclContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *TypeParameterDeclContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeParameterDeclContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *TypeParameterDeclContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *TypeParameterDeclContext) GetRuleContext() antlr.RuleContext {
@@ -6925,16 +6560,16 @@ func (p *PHPParser) TypeParameterDecl() (localctx ITypeParameterDeclContext) {
 	_ = this
 
 	localctx = NewTypeParameterDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 44, PHPParserRULE_typeParameterDecl)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(613)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -7012,19 +6647,12 @@ func NewTypeParameterWithDefaultDeclContext(parser antlr.Parser, parent antlr.Pa
 func (s *TypeParameterWithDefaultDeclContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeParameterWithDefaultDeclContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *TypeParameterWithDefaultDeclContext) Eq() antlr.TerminalNode {
@@ -7032,51 +6660,30 @@ func (s *TypeParameterWithDefaultDeclContext) Eq() antlr.TerminalNode {
 }
 
 func (s *TypeParameterWithDefaultDeclContext) QualifiedStaticTypeRef() IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *TypeParameterWithDefaultDeclContext) PrimitiveType() IPrimitiveTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrimitiveTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrimitiveTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrimitiveTypeContext)
+	return nil
 }
 
 func (s *TypeParameterWithDefaultDeclContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *TypeParameterWithDefaultDeclContext) GetRuleContext() antlr.RuleContext {
@@ -7092,16 +6699,16 @@ func (p *PHPParser) TypeParameterWithDefaultDecl() (localctx ITypeParameterWithD
 	_ = this
 
 	localctx = NewTypeParameterWithDefaultDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 46, PHPParserRULE_typeParameterWithDefaultDecl)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(618)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -7116,14 +6723,14 @@ func (p *PHPParser) TypeParameterWithDefaultDecl() (localctx ITypeParameterWithD
 	}
 	{
 		p.SetState(621)
-		p.Match(PHPParserEq)
+		p.MatchFast(PHPParserEq)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(624)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7209,19 +6816,12 @@ func NewCallableIdentifierContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *CallableIdentifierContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *CallableIdentifierContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *CallableIdentifierContext) Require() antlr.TerminalNode {
@@ -7253,68 +6853,71 @@ func (p *PHPParser) CallableIdentifier() (localctx ICallableIdentifierContext) {
 	_ = this
 
 	localctx = NewCallableIdentifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 48, PHPParserRULE_callableIdentifier)
 	p.SetState(631)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(626)
-			p.Identifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserRequire:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(627)
-			p.Match(PHPParserRequire)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(626)
+				p.Identifier()
 			}
-		}
 
-	case PHPParserRequireOnce:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(628)
-			p.Match(PHPParserRequireOnce)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserRequire:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(627)
+				p.MatchFast(PHPParserRequire)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserThrow:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(629)
-			p.Match(PHPParserThrow)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserRequireOnce:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(628)
+				p.MatchFast(PHPParserRequireOnce)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserSet_Include_Path:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(630)
-			p.Match(PHPParserSet_Include_Path)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserThrow:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(629)
+				p.MatchFast(PHPParserThrow)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserSet_Include_Path:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(630)
+				p.MatchFast(PHPParserSet_Include_Path)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -7390,7 +6993,7 @@ func (s *AttributesContext) AllAttributeGroup() []IAttributeGroupContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeGroupContext); ok {
-			tst[i] = t.(IAttributeGroupContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7399,23 +7002,16 @@ func (s *AttributesContext) AllAttributeGroup() []IAttributeGroupContext {
 }
 
 func (s *AttributesContext) AttributeGroup(i int) IAttributeGroupContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeGroupContext); ok {
+		if child, ok := ctx.(IAttributeGroupContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeGroupContext)
+	return nil
 }
 
 func (s *AttributesContext) GetRuleContext() antlr.RuleContext {
@@ -7431,16 +7027,16 @@ func (p *PHPParser) Attributes() (localctx IAttributesContext) {
 	_ = this
 
 	localctx = NewAttributesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 50, PHPParserRULE_attributes)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(634)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == PHPParserAttributeStart {
 		{
@@ -7449,11 +7045,11 @@ func (p *PHPParser) Attributes() (localctx IAttributesContext) {
 		}
 
 		p.SetState(636)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -7539,7 +7135,7 @@ func (s *AttributeGroupContext) AllAttribute() []IAttributeContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttributeContext); ok {
-			tst[i] = t.(IAttributeContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7548,23 +7144,16 @@ func (s *AttributeGroupContext) AllAttribute() []IAttributeContext {
 }
 
 func (s *AttributeGroupContext) Attribute(i int) IAttributeContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributeContext); ok {
+		if child, ok := ctx.(IAttributeContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributeContext)
+	return nil
 }
 
 func (s *AttributeGroupContext) CloseSquareBracket() antlr.TerminalNode {
@@ -7572,19 +7161,12 @@ func (s *AttributeGroupContext) CloseSquareBracket() antlr.TerminalNode {
 }
 
 func (s *AttributeGroupContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *AttributeGroupContext) Colon() antlr.TerminalNode {
@@ -7612,20 +7194,21 @@ func (p *PHPParser) AttributeGroup() (localctx IAttributeGroupContext) {
 	_ = this
 
 	localctx = NewAttributeGroupContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 52, PHPParserRULE_attributeGroup)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(638)
-		p.Match(PHPParserAttributeStart)
+		p.MatchFast(PHPParserAttributeStart)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(642)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 49, p.GetParserRuleContext()) == 1 {
 		{
@@ -7634,7 +7217,7 @@ func (p *PHPParser) AttributeGroup() (localctx IAttributeGroupContext) {
 		}
 		{
 			p.SetState(640)
-			p.Match(PHPParserColon)
+			p.MatchFast(PHPParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7649,16 +7232,15 @@ func (p *PHPParser) AttributeGroup() (localctx IAttributeGroupContext) {
 		p.Attribute()
 	}
 	p.SetState(649)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(645)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -7670,15 +7252,15 @@ func (p *PHPParser) AttributeGroup() (localctx IAttributeGroupContext) {
 		}
 
 		p.SetState(651)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(652)
-		p.Match(PHPParserCloseSquareBracket)
+		p.MatchFast(PHPParserCloseSquareBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -7746,35 +7328,21 @@ func NewAttributeContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *AttributeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AttributeContext) QualifiedNamespaceName() IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *AttributeContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 func (s *AttributeContext) GetRuleContext() antlr.RuleContext {
@@ -7790,6 +7358,7 @@ func (p *PHPParser) Attribute() (localctx IAttributeContext) {
 	_ = this
 
 	localctx = NewAttributeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 54, PHPParserRULE_attribute)
 	var _la int
 
@@ -7799,11 +7368,10 @@ func (p *PHPParser) Attribute() (localctx IAttributeContext) {
 		p.QualifiedNamespaceName()
 	}
 	p.SetState(656)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserOpenRoundBracket {
 		{
@@ -7886,7 +7454,7 @@ func (s *InnerStatementListContext) AllInnerStatement() []IInnerStatementContext
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInnerStatementContext); ok {
-			tst[i] = t.(IInnerStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -7895,23 +7463,16 @@ func (s *InnerStatementListContext) AllInnerStatement() []IInnerStatementContext
 }
 
 func (s *InnerStatementListContext) InnerStatement(i int) IInnerStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementContext); ok {
+		if child, ok := ctx.(IInnerStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementContext)
+	return nil
 }
 
 func (s *InnerStatementListContext) GetRuleContext() antlr.RuleContext {
@@ -7927,12 +7488,13 @@ func (p *PHPParser) InnerStatementList() (localctx IInnerStatementListContext) {
 	_ = this
 
 	localctx = NewInnerStatementListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 56, PHPParserRULE_innerStatementList)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(661)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -7949,7 +7511,7 @@ func (p *PHPParser) InnerStatementList() (localctx IInnerStatementListContext) {
 
 		}
 		p.SetState(663)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -8021,51 +7583,30 @@ func NewInnerStatementContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *InnerStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *InnerStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *InnerStatementContext) FunctionDeclaration() IFunctionDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDeclarationContext)
+	return nil
 }
 
 func (s *InnerStatementContext) ClassDeclaration() IClassDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassDeclarationContext)
+	return nil
 }
 
 func (s *InnerStatementContext) GetRuleContext() antlr.RuleContext {
@@ -8081,9 +7622,10 @@ func (p *PHPParser) InnerStatement() (localctx IInnerStatementContext) {
 	_ = this
 
 	localctx = NewInnerStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 58, PHPParserRULE_innerStatement)
 	p.SetState(667)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8195,11 +7737,12 @@ func (p *PHPParser) LabelStatement() (localctx ILabelStatementContext) {
 	_ = this
 
 	localctx = NewLabelStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 60, PHPParserRULE_labelStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(669)
-		p.Match(PHPParserLabel)
+		p.MatchFast(PHPParserLabel)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -8207,7 +7750,7 @@ func (p *PHPParser) LabelStatement() (localctx ILabelStatementContext) {
 	}
 	{
 		p.SetState(670)
-		p.Match(PHPParserColon)
+		p.MatchFast(PHPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -8297,179 +7840,102 @@ func NewStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *StatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StatementContext) LabelStatement() ILabelStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILabelStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILabelStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILabelStatementContext)
+	return nil
 }
 
 func (s *StatementContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *StatementContext) IfStatement() IIfStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIfStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIfStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIfStatementContext)
+	return nil
 }
 
 func (s *StatementContext) WhileStatement() IWhileStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IWhileStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IWhileStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IWhileStatementContext)
+	return nil
 }
 
 func (s *StatementContext) DoWhileStatement() IDoWhileStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDoWhileStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDoWhileStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDoWhileStatementContext)
+	return nil
 }
 
 func (s *StatementContext) ForStatement() IForStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForStatementContext)
+	return nil
 }
 
 func (s *StatementContext) SwitchStatement() ISwitchStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISwitchStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISwitchStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISwitchStatementContext)
+	return nil
 }
 
 func (s *StatementContext) BreakStatement() IBreakStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBreakStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBreakStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBreakStatementContext)
+	return nil
 }
 
 func (s *StatementContext) ContinueStatement() IContinueStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IContinueStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IContinueStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IContinueStatementContext)
+	return nil
 }
 
 func (s *StatementContext) ReturnStatement() IReturnStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReturnStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReturnStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReturnStatementContext)
+	return nil
 }
 
 func (s *StatementContext) YieldExpression() IYieldExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IYieldExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IYieldExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IYieldExpressionContext)
+	return nil
 }
 
 func (s *StatementContext) SemiColon() antlr.TerminalNode {
@@ -8477,195 +7943,111 @@ func (s *StatementContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *StatementContext) GlobalStatement() IGlobalStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGlobalStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGlobalStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGlobalStatementContext)
+	return nil
 }
 
 func (s *StatementContext) StaticVariableStatement() IStaticVariableStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticVariableStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticVariableStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticVariableStatementContext)
+	return nil
 }
 
 func (s *StatementContext) EchoStatement() IEchoStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEchoStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEchoStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEchoStatementContext)
+	return nil
 }
 
 func (s *StatementContext) ExpressionStatement() IExpressionStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionStatementContext)
+	return nil
 }
 
 func (s *StatementContext) UnsetStatement() IUnsetStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IUnsetStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IUnsetStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IUnsetStatementContext)
+	return nil
 }
 
 func (s *StatementContext) ForeachStatement() IForeachStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForeachStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForeachStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForeachStatementContext)
+	return nil
 }
 
 func (s *StatementContext) TryCatchFinally() ITryCatchFinallyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITryCatchFinallyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITryCatchFinallyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITryCatchFinallyContext)
+	return nil
 }
 
 func (s *StatementContext) ThrowStatement() IThrowStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IThrowStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IThrowStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IThrowStatementContext)
+	return nil
 }
 
 func (s *StatementContext) GotoStatement() IGotoStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IGotoStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IGotoStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IGotoStatementContext)
+	return nil
 }
 
 func (s *StatementContext) DeclareStatement() IDeclareStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareStatementContext)
+	return nil
 }
 
 func (s *StatementContext) EmptyStatement_() IEmptyStatement_Context {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEmptyStatement_Context); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IEmptyStatement_Context); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEmptyStatement_Context)
+	return nil
 }
 
 func (s *StatementContext) InlineHtmlStatement() IInlineHtmlStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInlineHtmlStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInlineHtmlStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInlineHtmlStatementContext)
+	return nil
 }
 
 func (s *StatementContext) GetRuleContext() antlr.RuleContext {
@@ -8681,9 +8063,10 @@ func (p *PHPParser) Statement() (localctx IStatementContext) {
 	_ = this
 
 	localctx = NewStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 62, PHPParserRULE_statement)
 	p.SetState(697)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -8767,7 +8150,7 @@ func (p *PHPParser) Statement() (localctx IStatementContext) {
 		}
 		{
 			p.SetState(683)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -8938,11 +8321,12 @@ func (p *PHPParser) EmptyStatement_() (localctx IEmptyStatement_Context) {
 	_ = this
 
 	localctx = NewEmptyStatement_Context(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 64, PHPParserRULE_emptyStatement_)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(699)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9015,19 +8399,12 @@ func (s *BlockStatementContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *BlockStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *BlockStatementContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -9047,11 +8424,12 @@ func (p *PHPParser) BlockStatement() (localctx IBlockStatementContext) {
 	_ = this
 
 	localctx = NewBlockStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 66, PHPParserRULE_blockStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(701)
-		p.Match(PHPParserOpenCurlyBracket)
+		p.MatchFast(PHPParserOpenCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9063,7 +8441,7 @@ func (p *PHPParser) BlockStatement() (localctx IBlockStatementContext) {
 	}
 	{
 		p.SetState(703)
-		p.Match(PHPParserCloseCurlyBracket)
+		p.MatchFast(PHPParserCloseCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9146,35 +8524,21 @@ func (s *IfStatementContext) If() antlr.TerminalNode {
 }
 
 func (s *IfStatementContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *IfStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *IfStatementContext) AllElseIfStatement() []IElseIfStatementContext {
@@ -9190,7 +8554,7 @@ func (s *IfStatementContext) AllElseIfStatement() []IElseIfStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IElseIfStatementContext); ok {
-			tst[i] = t.(IElseIfStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9199,39 +8563,25 @@ func (s *IfStatementContext) AllElseIfStatement() []IElseIfStatementContext {
 }
 
 func (s *IfStatementContext) ElseIfStatement(i int) IElseIfStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElseIfStatementContext); ok {
+		if child, ok := ctx.(IElseIfStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElseIfStatementContext)
+	return nil
 }
 
 func (s *IfStatementContext) ElseStatement() IElseStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElseStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IElseStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElseStatementContext)
+	return nil
 }
 
 func (s *IfStatementContext) Colon() antlr.TerminalNode {
@@ -9239,19 +8589,12 @@ func (s *IfStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *IfStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *IfStatementContext) EndIf() antlr.TerminalNode {
@@ -9275,7 +8618,7 @@ func (s *IfStatementContext) AllElseIfColonStatement() []IElseIfColonStatementCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IElseIfColonStatementContext); ok {
-			tst[i] = t.(IElseIfColonStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -9284,39 +8627,25 @@ func (s *IfStatementContext) AllElseIfColonStatement() []IElseIfColonStatementCo
 }
 
 func (s *IfStatementContext) ElseIfColonStatement(i int) IElseIfColonStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElseIfColonStatementContext); ok {
+		if child, ok := ctx.(IElseIfColonStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElseIfColonStatementContext)
+	return nil
 }
 
 func (s *IfStatementContext) ElseColonStatement() IElseColonStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IElseColonStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IElseColonStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IElseColonStatementContext)
+	return nil
 }
 
 func (s *IfStatementContext) GetRuleContext() antlr.RuleContext {
@@ -9332,13 +8661,14 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 	_ = this
 
 	localctx = NewIfStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 68, PHPParserRULE_ifStatement)
 	var _la int
 
 	var _alt int
 
 	p.SetState(733)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -9348,7 +8678,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(705)
-			p.Match(PHPParserIf)
+			p.MatchFast(PHPParserIf)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9363,7 +8693,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 			p.Statement()
 		}
 		p.SetState(711)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -9380,7 +8710,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 
 			}
 			p.SetState(713)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -9390,7 +8720,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 			}
 		}
 		p.SetState(715)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 56, p.GetParserRuleContext()) == 1 {
 			{
@@ -9406,7 +8736,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(717)
-			p.Match(PHPParserIf)
+			p.MatchFast(PHPParserIf)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9418,7 +8748,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 		}
 		{
 			p.SetState(719)
-			p.Match(PHPParserColon)
+			p.MatchFast(PHPParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9429,11 +8759,10 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 			p.InnerStatementList()
 		}
 		p.SetState(724)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserElseIf {
 			{
@@ -9442,18 +8771,17 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 			}
 
 			p.SetState(726)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(728)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserElse {
 			{
@@ -9464,7 +8792,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 		}
 		{
 			p.SetState(730)
-			p.Match(PHPParserEndIf)
+			p.MatchFast(PHPParserEndIf)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9472,7 +8800,7 @@ func (p *PHPParser) IfStatement() (localctx IIfStatementContext) {
 		}
 		{
 			p.SetState(731)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -9549,35 +8877,21 @@ func (s *ElseIfStatementContext) ElseIf() antlr.TerminalNode {
 }
 
 func (s *ElseIfStatementContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *ElseIfStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *ElseIfStatementContext) GetRuleContext() antlr.RuleContext {
@@ -9593,11 +8907,12 @@ func (p *PHPParser) ElseIfStatement() (localctx IElseIfStatementContext) {
 	_ = this
 
 	localctx = NewElseIfStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 70, PHPParserRULE_elseIfStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(735)
-		p.Match(PHPParserElseIf)
+		p.MatchFast(PHPParserElseIf)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9679,19 +8994,12 @@ func (s *ElseIfColonStatementContext) ElseIf() antlr.TerminalNode {
 }
 
 func (s *ElseIfColonStatementContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *ElseIfColonStatementContext) Colon() antlr.TerminalNode {
@@ -9699,19 +9007,12 @@ func (s *ElseIfColonStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ElseIfColonStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *ElseIfColonStatementContext) GetRuleContext() antlr.RuleContext {
@@ -9727,11 +9028,12 @@ func (p *PHPParser) ElseIfColonStatement() (localctx IElseIfColonStatementContex
 	_ = this
 
 	localctx = NewElseIfColonStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 72, PHPParserRULE_elseIfColonStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(739)
-		p.Match(PHPParserElseIf)
+		p.MatchFast(PHPParserElseIf)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9743,7 +9045,7 @@ func (p *PHPParser) ElseIfColonStatement() (localctx IElseIfColonStatementContex
 	}
 	{
 		p.SetState(741)
-		p.Match(PHPParserColon)
+		p.MatchFast(PHPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9819,19 +9121,12 @@ func (s *ElseStatementContext) Else() antlr.TerminalNode {
 }
 
 func (s *ElseStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *ElseStatementContext) GetRuleContext() antlr.RuleContext {
@@ -9847,11 +9142,12 @@ func (p *PHPParser) ElseStatement() (localctx IElseStatementContext) {
 	_ = this
 
 	localctx = NewElseStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 74, PHPParserRULE_elseStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(744)
-		p.Match(PHPParserElse)
+		p.MatchFast(PHPParserElse)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9932,19 +9228,12 @@ func (s *ElseColonStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ElseColonStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *ElseColonStatementContext) GetRuleContext() antlr.RuleContext {
@@ -9960,11 +9249,12 @@ func (p *PHPParser) ElseColonStatement() (localctx IElseColonStatementContext) {
 	_ = this
 
 	localctx = NewElseColonStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 76, PHPParserRULE_elseColonStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(747)
-		p.Match(PHPParserElse)
+		p.MatchFast(PHPParserElse)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -9972,7 +9262,7 @@ func (p *PHPParser) ElseColonStatement() (localctx IElseColonStatementContext) {
 	}
 	{
 		p.SetState(748)
-		p.Match(PHPParserColon)
+		p.MatchFast(PHPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10053,35 +9343,21 @@ func (s *WhileStatementContext) While() antlr.TerminalNode {
 }
 
 func (s *WhileStatementContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *WhileStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *WhileStatementContext) Colon() antlr.TerminalNode {
@@ -10089,19 +9365,12 @@ func (s *WhileStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *WhileStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *WhileStatementContext) EndWhile() antlr.TerminalNode {
@@ -10125,11 +9394,12 @@ func (p *PHPParser) WhileStatement() (localctx IWhileStatementContext) {
 	_ = this
 
 	localctx = NewWhileStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 78, PHPParserRULE_whileStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(751)
-		p.Match(PHPParserWhile)
+		p.MatchFast(PHPParserWhile)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10140,51 +9410,53 @@ func (p *PHPParser) WhileStatement() (localctx IWhileStatementContext) {
 		p.Parentheses()
 	}
 	p.SetState(759)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		{
-			p.SetState(753)
-			p.Statement()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserColon:
-		{
-			p.SetState(754)
-			p.Match(PHPParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			{
+				p.SetState(753)
+				p.Statement()
 			}
-		}
-		{
-			p.SetState(755)
-			p.InnerStatementList()
-		}
-		{
-			p.SetState(756)
-			p.Match(PHPParserEndWhile)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(757)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserColon:
+			{
+				p.SetState(754)
+				p.MatchFast(PHPParserColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(755)
+				p.InnerStatementList()
+			}
+			{
+				p.SetState(756)
+				p.MatchFast(PHPParserEndWhile)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(757)
+				p.MatchFast(PHPParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -10255,19 +9527,12 @@ func (s *DoWhileStatementContext) Do() antlr.TerminalNode {
 }
 
 func (s *DoWhileStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *DoWhileStatementContext) While() antlr.TerminalNode {
@@ -10275,19 +9540,12 @@ func (s *DoWhileStatementContext) While() antlr.TerminalNode {
 }
 
 func (s *DoWhileStatementContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *DoWhileStatementContext) SemiColon() antlr.TerminalNode {
@@ -10307,11 +9565,12 @@ func (p *PHPParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 	_ = this
 
 	localctx = NewDoWhileStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 80, PHPParserRULE_doWhileStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(761)
-		p.Match(PHPParserDo)
+		p.MatchFast(PHPParserDo)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10323,7 +9582,7 @@ func (p *PHPParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 	}
 	{
 		p.SetState(763)
-		p.Match(PHPParserWhile)
+		p.MatchFast(PHPParserWhile)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10335,7 +9594,7 @@ func (p *PHPParser) DoWhileStatement() (localctx IDoWhileStatementContext) {
 	}
 	{
 		p.SetState(765)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10433,19 +9692,12 @@ func (s *ForStatementContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *ForStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *ForStatementContext) Colon() antlr.TerminalNode {
@@ -10453,19 +9705,12 @@ func (s *ForStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ForStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *ForStatementContext) EndFor() antlr.TerminalNode {
@@ -10473,51 +9718,30 @@ func (s *ForStatementContext) EndFor() antlr.TerminalNode {
 }
 
 func (s *ForStatementContext) ForInit() IForInitContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForInitContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForInitContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForInitContext)
+	return nil
 }
 
 func (s *ForStatementContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *ForStatementContext) ForUpdate() IForUpdateContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForUpdateContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForUpdateContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForUpdateContext)
+	return nil
 }
 
 func (s *ForStatementContext) GetRuleContext() antlr.RuleContext {
@@ -10533,13 +9757,14 @@ func (p *PHPParser) ForStatement() (localctx IForStatementContext) {
 	_ = this
 
 	localctx = NewForStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 82, PHPParserRULE_forStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(767)
-		p.Match(PHPParserFor)
+		p.MatchFast(PHPParserFor)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -10547,18 +9772,17 @@ func (p *PHPParser) ForStatement() (localctx IForStatementContext) {
 	}
 	{
 		p.SetState(768)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(770)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 		{
@@ -10569,18 +9793,17 @@ func (p *PHPParser) ForStatement() (localctx IForStatementContext) {
 	}
 	{
 		p.SetState(772)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(774)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 		{
@@ -10591,18 +9814,17 @@ func (p *PHPParser) ForStatement() (localctx IForStatementContext) {
 	}
 	{
 		p.SetState(776)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(778)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 		{
@@ -10613,58 +9835,60 @@ func (p *PHPParser) ForStatement() (localctx IForStatementContext) {
 	}
 	{
 		p.SetState(780)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(787)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		{
-			p.SetState(781)
-			p.Statement()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserColon:
-		{
-			p.SetState(782)
-			p.Match(PHPParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			{
+				p.SetState(781)
+				p.Statement()
 			}
-		}
-		{
-			p.SetState(783)
-			p.InnerStatementList()
-		}
-		{
-			p.SetState(784)
-			p.Match(PHPParserEndFor)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(785)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserColon:
+			{
+				p.SetState(782)
+				p.MatchFast(PHPParserColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(783)
+				p.InnerStatementList()
+			}
+			{
+				p.SetState(784)
+				p.MatchFast(PHPParserEndFor)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(785)
+				p.MatchFast(PHPParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -10727,19 +9951,12 @@ func NewForInitContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *ForInitContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForInitContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *ForInitContext) GetRuleContext() antlr.RuleContext {
@@ -10755,6 +9972,7 @@ func (p *PHPParser) ForInit() (localctx IForInitContext) {
 	_ = this
 
 	localctx = NewForInitContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 84, PHPParserRULE_forInit)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -10822,19 +10040,12 @@ func NewForUpdateContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *ForUpdateContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ForUpdateContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *ForUpdateContext) GetRuleContext() antlr.RuleContext {
@@ -10850,6 +10061,7 @@ func (p *PHPParser) ForUpdate() (localctx IForUpdateContext) {
 	_ = this
 
 	localctx = NewForUpdateContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 86, PHPParserRULE_forUpdate)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -10932,19 +10144,12 @@ func (s *SwitchStatementContext) Switch() antlr.TerminalNode {
 }
 
 func (s *SwitchStatementContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *SwitchStatementContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -10984,7 +10189,7 @@ func (s *SwitchStatementContext) AllSwitchCaseBlock() []ISwitchCaseBlockContext 
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISwitchCaseBlockContext); ok {
-			tst[i] = t.(ISwitchCaseBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -10993,23 +10198,16 @@ func (s *SwitchStatementContext) AllSwitchCaseBlock() []ISwitchCaseBlockContext 
 }
 
 func (s *SwitchStatementContext) SwitchCaseBlock(i int) ISwitchCaseBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISwitchCaseBlockContext); ok {
+		if child, ok := ctx.(ISwitchCaseBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISwitchCaseBlockContext)
+	return nil
 }
 
 func (s *SwitchStatementContext) AllSwitchDefaultBlock() []ISwitchDefaultBlockContext {
@@ -11025,7 +10223,7 @@ func (s *SwitchStatementContext) AllSwitchDefaultBlock() []ISwitchDefaultBlockCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISwitchDefaultBlockContext); ok {
-			tst[i] = t.(ISwitchDefaultBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11034,23 +10232,16 @@ func (s *SwitchStatementContext) AllSwitchDefaultBlock() []ISwitchDefaultBlockCo
 }
 
 func (s *SwitchStatementContext) SwitchDefaultBlock(i int) ISwitchDefaultBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISwitchDefaultBlockContext); ok {
+		if child, ok := ctx.(ISwitchDefaultBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISwitchDefaultBlockContext)
+	return nil
 }
 
 func (s *SwitchStatementContext) GetRuleContext() antlr.RuleContext {
@@ -11066,13 +10257,14 @@ func (p *PHPParser) SwitchStatement() (localctx ISwitchStatementContext) {
 	_ = this
 
 	localctx = NewSwitchStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 88, PHPParserRULE_switchStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(793)
-		p.Match(PHPParserSwitch)
+		p.MatchFast(PHPParserSwitch)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -11083,173 +10275,175 @@ func (p *PHPParser) SwitchStatement() (localctx ISwitchStatementContext) {
 		p.Parentheses()
 	}
 	p.SetState(820)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserOpenCurlyBracket:
-		{
-			p.SetState(795)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(797)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserSemiColon {
+		switch _lookahead {
+		case PHPParserOpenCurlyBracket:
 			{
-				p.SetState(796)
-				p.Match(PHPParserSemiColon)
+				p.SetState(795)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(797)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == PHPParserSemiColon {
+				{
+					p.SetState(796)
+					p.MatchFast(PHPParserSemiColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
+			p.SetState(803)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for _la == PHPParserCase || _la == PHPParserDefault {
+				p.SetState(801)
+				{
+					_lookahead := p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+					switch _lookahead {
+					case PHPParserCase:
+						{
+							p.SetState(799)
+							p.SwitchCaseBlock()
+						}
+
+					case PHPParserDefault:
+						{
+							p.SetState(800)
+							p.SwitchDefaultBlock()
+						}
+
+					default:
+						p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+						goto errorExit
+					}
+				}
+
+				p.SetState(805)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(806)
+				p.MatchFast(PHPParserCloseCurlyBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		}
-		p.SetState(803)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for _la == PHPParserCase || _la == PHPParserDefault {
-			p.SetState(801)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case PHPParserCase:
-				{
-					p.SetState(799)
-					p.SwitchCaseBlock()
-				}
-
-			case PHPParserDefault:
-				{
-					p.SetState(800)
-					p.SwitchDefaultBlock()
-				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
-			}
-
-			p.SetState(805)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(806)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserColon:
-		{
-			p.SetState(807)
-			p.Match(PHPParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(809)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == PHPParserSemiColon {
+		case PHPParserColon:
 			{
-				p.SetState(808)
-				p.Match(PHPParserSemiColon)
+				p.SetState(807)
+				p.MatchFast(PHPParserColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(809)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == PHPParserSemiColon {
+				{
+					p.SetState(808)
+					p.MatchFast(PHPParserSemiColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
+			p.SetState(815)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			for _la == PHPParserCase || _la == PHPParserDefault {
+				p.SetState(813)
+				{
+					_lookahead := p.SyncLA1For(p)
+					if p.HasError() {
+						goto errorExit
+					}
+
+					switch _lookahead {
+					case PHPParserCase:
+						{
+							p.SetState(811)
+							p.SwitchCaseBlock()
+						}
+
+					case PHPParserDefault:
+						{
+							p.SetState(812)
+							p.SwitchDefaultBlock()
+						}
+
+					default:
+						p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+						goto errorExit
+					}
+				}
+
+				p.SetState(817)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(818)
+				p.MatchFast(PHPParserEndSwitch)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(819)
+				p.MatchFast(PHPParserSemiColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		}
-		p.SetState(815)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
-
-		for _la == PHPParserCase || _la == PHPParserDefault {
-			p.SetState(813)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case PHPParserCase:
-				{
-					p.SetState(811)
-					p.SwitchCaseBlock()
-				}
-
-			case PHPParserDefault:
-				{
-					p.SetState(812)
-					p.SwitchDefaultBlock()
-				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
-			}
-
-			p.SetState(817)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(818)
-			p.Match(PHPParserEndSwitch)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(819)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -11321,35 +10515,21 @@ func (s *SwitchCaseBlockContext) Case() antlr.TerminalNode {
 }
 
 func (s *SwitchCaseBlockContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SwitchCaseBlockContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *SwitchCaseBlockContext) Colon() antlr.TerminalNode {
@@ -11377,6 +10557,7 @@ func (p *PHPParser) SwitchCaseBlock() (localctx ISwitchCaseBlockContext) {
 	_ = this
 
 	localctx = NewSwitchCaseBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 90, PHPParserRULE_switchCaseBlock)
 	var _la int
 
@@ -11385,7 +10566,7 @@ func (p *PHPParser) SwitchCaseBlock() (localctx ISwitchCaseBlockContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(822)
-		p.Match(PHPParserCase)
+		p.MatchFast(PHPParserCase)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -11407,7 +10588,7 @@ func (p *PHPParser) SwitchCaseBlock() (localctx ISwitchCaseBlockContext) {
 		}
 	}
 	p.SetState(828)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11419,7 +10600,7 @@ func (p *PHPParser) SwitchCaseBlock() (localctx ISwitchCaseBlockContext) {
 		if _alt == 1 {
 			{
 				p.SetState(825)
-				p.Match(PHPParserSemiColon)
+				p.MatchFast(PHPParserSemiColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11428,7 +10609,7 @@ func (p *PHPParser) SwitchCaseBlock() (localctx ISwitchCaseBlockContext) {
 
 		}
 		p.SetState(830)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11510,19 +10691,12 @@ func (s *SwitchDefaultBlockContext) Default() antlr.TerminalNode {
 }
 
 func (s *SwitchDefaultBlockContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *SwitchDefaultBlockContext) Colon() antlr.TerminalNode {
@@ -11550,6 +10724,7 @@ func (p *PHPParser) SwitchDefaultBlock() (localctx ISwitchDefaultBlockContext) {
 	_ = this
 
 	localctx = NewSwitchDefaultBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 92, PHPParserRULE_switchDefaultBlock)
 	var _la int
 
@@ -11558,7 +10733,7 @@ func (p *PHPParser) SwitchDefaultBlock() (localctx ISwitchDefaultBlockContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(833)
-		p.Match(PHPParserDefault)
+		p.MatchFast(PHPParserDefault)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -11576,7 +10751,7 @@ func (p *PHPParser) SwitchDefaultBlock() (localctx ISwitchDefaultBlockContext) {
 		}
 	}
 	p.SetState(838)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11588,7 +10763,7 @@ func (p *PHPParser) SwitchDefaultBlock() (localctx ISwitchDefaultBlockContext) {
 		if _alt == 1 {
 			{
 				p.SetState(835)
-				p.Match(PHPParserSemiColon)
+				p.MatchFast(PHPParserSemiColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -11597,7 +10772,7 @@ func (p *PHPParser) SwitchDefaultBlock() (localctx ISwitchDefaultBlockContext) {
 
 		}
 		p.SetState(840)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -11681,19 +10856,12 @@ func NewSwitchBlockContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *SwitchBlockContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *SwitchBlockContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *SwitchBlockContext) AllColon() []antlr.TerminalNode {
@@ -11741,7 +10909,7 @@ func (s *SwitchBlockContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -11750,23 +10918,16 @@ func (s *SwitchBlockContext) AllExpression() []IExpressionContext {
 }
 
 func (s *SwitchBlockContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SwitchBlockContext) GetRuleContext() antlr.RuleContext {
@@ -11782,6 +10943,7 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 	_ = this
 
 	localctx = NewSwitchBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 94, PHPParserRULE_switchBlock)
 	var _la int
 
@@ -11789,7 +10951,7 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(855)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -11798,40 +10960,43 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 		switch _alt {
 		case 1:
 			p.SetState(846)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				switch _lookahead {
+				case PHPParserCase:
+					{
+						p.SetState(843)
+						p.MatchFast(PHPParserCase)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					{
+						p.SetState(844)
+						p.expression(0)
+					}
+
+				case PHPParserDefault:
+					{
+						p.SetState(845)
+						p.MatchFast(PHPParserDefault)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
-			switch p.GetTokenStream().LA(1) {
-			case PHPParserCase:
-				{
-					p.SetState(843)
-					p.Match(PHPParserCase)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(844)
-					p.expression(0)
-				}
-
-			case PHPParserDefault:
-				{
-					p.SetState(845)
-					p.Match(PHPParserDefault)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
-			}
 			{
 				p.SetState(848)
 				_la = p.GetTokenStream().LA(1)
@@ -11844,7 +11009,7 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 				}
 			}
 			p.SetState(852)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -11856,7 +11021,7 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 				if _alt == 1 {
 					{
 						p.SetState(849)
-						p.Match(PHPParserSemiColon)
+						p.MatchFast(PHPParserSemiColon)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -11865,7 +11030,7 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 
 				}
 				p.SetState(854)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 				if p.HasError() {
 					goto errorExit
 				}
@@ -11881,7 +11046,7 @@ func (p *PHPParser) SwitchBlock() (localctx ISwitchBlockContext) {
 		}
 
 		p.SetState(857)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 76, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -11962,19 +11127,12 @@ func (s *BreakStatementContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *BreakStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *BreakStatementContext) GetRuleContext() antlr.RuleContext {
@@ -11990,24 +11148,24 @@ func (p *PHPParser) BreakStatement() (localctx IBreakStatementContext) {
 	_ = this
 
 	localctx = NewBreakStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 96, PHPParserRULE_breakStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(861)
-		p.Match(PHPParserBreak)
+		p.MatchFast(PHPParserBreak)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(863)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 		{
@@ -12018,7 +11176,7 @@ func (p *PHPParser) BreakStatement() (localctx IBreakStatementContext) {
 	}
 	{
 		p.SetState(865)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12095,19 +11253,12 @@ func (s *ContinueStatementContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *ContinueStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ContinueStatementContext) GetRuleContext() antlr.RuleContext {
@@ -12123,24 +11274,24 @@ func (p *PHPParser) ContinueStatement() (localctx IContinueStatementContext) {
 	_ = this
 
 	localctx = NewContinueStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 98, PHPParserRULE_continueStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(867)
-		p.Match(PHPParserContinue)
+		p.MatchFast(PHPParserContinue)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(869)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 		{
@@ -12151,7 +11302,7 @@ func (p *PHPParser) ContinueStatement() (localctx IContinueStatementContext) {
 	}
 	{
 		p.SetState(871)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12228,19 +11379,12 @@ func (s *ReturnStatementContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *ReturnStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ReturnStatementContext) GetRuleContext() antlr.RuleContext {
@@ -12256,24 +11400,24 @@ func (p *PHPParser) ReturnStatement() (localctx IReturnStatementContext) {
 	_ = this
 
 	localctx = NewReturnStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 100, PHPParserRULE_returnStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(873)
-		p.Match(PHPParserReturn)
+		p.MatchFast(PHPParserReturn)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(875)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 		{
@@ -12284,7 +11428,7 @@ func (p *PHPParser) ReturnStatement() (localctx IReturnStatementContext) {
 	}
 	{
 		p.SetState(877)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12352,19 +11496,12 @@ func NewExpressionStatementContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *ExpressionStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ExpressionStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionStatementContext) SemiColon() antlr.TerminalNode {
@@ -12384,6 +11521,7 @@ func (p *PHPParser) ExpressionStatement() (localctx IExpressionStatementContext)
 	_ = this
 
 	localctx = NewExpressionStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 102, PHPParserRULE_expressionStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -12392,7 +11530,7 @@ func (p *PHPParser) ExpressionStatement() (localctx IExpressionStatementContext)
 	}
 	{
 		p.SetState(880)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12471,19 +11609,12 @@ func (s *UnsetStatementContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *UnsetStatementContext) ChainList() IChainListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainListContext)
+	return nil
 }
 
 func (s *UnsetStatementContext) CloseRoundBracket() antlr.TerminalNode {
@@ -12507,11 +11638,12 @@ func (p *PHPParser) UnsetStatement() (localctx IUnsetStatementContext) {
 	_ = this
 
 	localctx = NewUnsetStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 104, PHPParserRULE_unsetStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(882)
-		p.Match(PHPParserUnset)
+		p.MatchFast(PHPParserUnset)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12519,7 +11651,7 @@ func (p *PHPParser) UnsetStatement() (localctx IUnsetStatementContext) {
 	}
 	{
 		p.SetState(883)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12531,7 +11663,7 @@ func (p *PHPParser) UnsetStatement() (localctx IUnsetStatementContext) {
 	}
 	{
 		p.SetState(885)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12539,7 +11671,7 @@ func (p *PHPParser) UnsetStatement() (localctx IUnsetStatementContext) {
 	}
 	{
 		p.SetState(886)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -12637,19 +11769,12 @@ func (s *ForeachStatementContext) OpenRoundBracket(i int) antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) As() antlr.TerminalNode {
@@ -12657,19 +11782,12 @@ func (s *ForeachStatementContext) As() antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) ArrayDestructuring() IArrayDestructuringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayDestructuringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayDestructuringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayDestructuringContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) AllCloseRoundBracket() []antlr.TerminalNode {
@@ -12681,35 +11799,21 @@ func (s *ForeachStatementContext) CloseRoundBracket(i int) antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) Assignable() IAssignableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) List() antlr.TerminalNode {
@@ -12717,19 +11821,12 @@ func (s *ForeachStatementContext) List() antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) AssignmentList() IAssignmentListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentListContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) DoubleArrow() antlr.TerminalNode {
@@ -12737,19 +11834,12 @@ func (s *ForeachStatementContext) DoubleArrow() antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) Colon() antlr.TerminalNode {
@@ -12757,19 +11847,12 @@ func (s *ForeachStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) EndForeach() antlr.TerminalNode {
@@ -12785,19 +11868,12 @@ func (s *ForeachStatementContext) Ampersand() antlr.TerminalNode {
 }
 
 func (s *ForeachStatementContext) ForeachValue() IForeachValueContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IForeachValueContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IForeachValueContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IForeachValueContext)
+	return nil
 }
 
 func (s *ForeachStatementContext) GetRuleContext() antlr.RuleContext {
@@ -12813,20 +11889,21 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	_ = this
 
 	localctx = NewForeachStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 106, PHPParserRULE_foreachStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(888)
-		p.Match(PHPParserForeach)
+		p.MatchFast(PHPParserForeach)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(951)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -12835,7 +11912,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	case 1:
 		{
 			p.SetState(889)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12847,7 +11924,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(891)
-			p.Match(PHPParserAs)
+			p.MatchFast(PHPParserAs)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12859,7 +11936,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(893)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12869,7 +11946,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	case 2:
 		{
 			p.SetState(895)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12881,23 +11958,22 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(897)
-			p.Match(PHPParserAs)
+			p.MatchFast(PHPParserAs)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(899)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAmpersand {
 			{
 				p.SetState(898)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12910,11 +11986,10 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 			p.Assignable()
 		}
 		p.SetState(903)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserDoubleArrow {
 			{
@@ -12925,7 +12000,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(905)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12935,7 +12010,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	case 3:
 		{
 			p.SetState(907)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -12947,23 +12022,22 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(909)
-			p.Match(PHPParserAs)
+			p.MatchFast(PHPParserAs)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(911)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAmpersand {
 			{
 				p.SetState(910)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -12976,11 +12050,10 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 			p.Assignable()
 		}
 		p.SetState(915)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserDoubleArrow {
 			{
@@ -12991,7 +12064,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(917)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13001,7 +12074,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	case 4:
 		{
 			p.SetState(919)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13013,7 +12086,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(921)
-			p.Match(PHPParserAs)
+			p.MatchFast(PHPParserAs)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13021,7 +12094,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(922)
-			p.Match(PHPParserList)
+			p.MatchFast(PHPParserList)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13029,7 +12102,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(923)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13041,7 +12114,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(925)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13049,7 +12122,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(926)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13059,7 +12132,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	case 5:
 		{
 			p.SetState(928)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13071,23 +12144,22 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(930)
-			p.Match(PHPParserAs)
+			p.MatchFast(PHPParserAs)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(932)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAmpersand {
 			{
 				p.SetState(931)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -13101,7 +12173,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(935)
-			p.Match(PHPParserDoubleArrow)
+			p.MatchFast(PHPParserDoubleArrow)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13109,7 +12181,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(936)
-			p.Match(PHPParserList)
+			p.MatchFast(PHPParserList)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13117,7 +12189,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(937)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13129,7 +12201,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(939)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13137,7 +12209,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(940)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13147,7 +12219,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 	case 6:
 		{
 			p.SetState(942)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13159,7 +12231,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(944)
-			p.Match(PHPParserAs)
+			p.MatchFast(PHPParserAs)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13167,7 +12239,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(945)
-			p.Match(PHPParserList)
+			p.MatchFast(PHPParserList)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13175,7 +12247,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(946)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13187,7 +12259,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(948)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13195,7 +12267,7 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		}
 		{
 			p.SetState(949)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13206,51 +12278,53 @@ func (p *PHPParser) ForeachStatement() (localctx IForeachStatementContext) {
 		goto errorExit
 	}
 	p.SetState(959)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		{
-			p.SetState(953)
-			p.Statement()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserColon:
-		{
-			p.SetState(954)
-			p.Match(PHPParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			{
+				p.SetState(953)
+				p.Statement()
 			}
-		}
-		{
-			p.SetState(955)
-			p.InnerStatementList()
-		}
-		{
-			p.SetState(956)
-			p.Match(PHPParserEndForeach)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(957)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserColon:
+			{
+				p.SetState(954)
+				p.MatchFast(PHPParserColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(955)
+				p.InnerStatementList()
+			}
+			{
+				p.SetState(956)
+				p.MatchFast(PHPParserEndForeach)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(957)
+				p.MatchFast(PHPParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -13320,35 +12394,21 @@ func (s *ForeachValueContext) DoubleArrow() antlr.TerminalNode {
 }
 
 func (s *ForeachValueContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *ForeachValueContext) ArrayDestructuring() IArrayDestructuringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayDestructuringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayDestructuringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayDestructuringContext)
+	return nil
 }
 
 func (s *ForeachValueContext) Ampersand() antlr.TerminalNode {
@@ -13368,29 +12428,29 @@ func (p *PHPParser) ForeachValue() (localctx IForeachValueContext) {
 	_ = this
 
 	localctx = NewForeachValueContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 108, PHPParserRULE_foreachValue)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(961)
-		p.Match(PHPParserDoubleArrow)
+		p.MatchFast(PHPParserDoubleArrow)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(963)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAmpersand {
 		{
 			p.SetState(962)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13399,27 +12459,29 @@ func (p *PHPParser) ForeachValue() (localctx IForeachValueContext) {
 
 	}
 	p.SetState(967)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserDollar, PHPParserVarName, PHPParserLabel, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		{
-			p.SetState(965)
-			p.Chain()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserOpenSquareBracket:
-		{
-			p.SetState(966)
-			p.ArrayDestructuring()
-		}
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserDollar, PHPParserVarName, PHPParserLabel, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			{
+				p.SetState(965)
+				p.Chain()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserOpenSquareBracket:
+			{
+				p.SetState(966)
+				p.ArrayDestructuring()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -13490,35 +12552,21 @@ func (s *TryCatchFinallyContext) Try() antlr.TerminalNode {
 }
 
 func (s *TryCatchFinallyContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *TryCatchFinallyContext) FinallyStatement() IFinallyStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFinallyStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFinallyStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFinallyStatementContext)
+	return nil
 }
 
 func (s *TryCatchFinallyContext) AllCatchClause() []ICatchClauseContext {
@@ -13534,7 +12582,7 @@ func (s *TryCatchFinallyContext) AllCatchClause() []ICatchClauseContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ICatchClauseContext); ok {
-			tst[i] = t.(ICatchClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13543,23 +12591,16 @@ func (s *TryCatchFinallyContext) AllCatchClause() []ICatchClauseContext {
 }
 
 func (s *TryCatchFinallyContext) CatchClause(i int) ICatchClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICatchClauseContext); ok {
+		if child, ok := ctx.(ICatchClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICatchClauseContext)
+	return nil
 }
 
 func (s *TryCatchFinallyContext) GetRuleContext() antlr.RuleContext {
@@ -13575,6 +12616,7 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 	_ = this
 
 	localctx = NewTryCatchFinallyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 110, PHPParserRULE_tryCatchFinally)
 	var _la int
 
@@ -13583,7 +12625,7 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(969)
-		p.Match(PHPParserTry)
+		p.MatchFast(PHPParserTry)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13594,7 +12636,7 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 		p.BlockStatement()
 	}
 	p.SetState(986)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -13602,7 +12644,7 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 92, p.GetParserRuleContext()) {
 	case 1:
 		p.SetState(972)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -13621,14 +12663,14 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 			}
 
 			p.SetState(974)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 89, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
 		}
 		p.SetState(977)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 90, p.GetParserRuleContext()) == 1 {
 			{
@@ -13642,11 +12684,10 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 
 	case 2:
 		p.SetState(982)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserCatch {
 			{
@@ -13655,11 +12696,11 @@ func (p *PHPParser) TryCatchFinally() (localctx ITryCatchFinallyContext) {
 			}
 
 			p.SetState(984)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(985)
@@ -13758,7 +12799,7 @@ func (s *CatchClauseContext) AllQualifiedStaticTypeRef() []IQualifiedStaticTypeR
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			tst[i] = t.(IQualifiedStaticTypeRefContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -13767,23 +12808,16 @@ func (s *CatchClauseContext) AllQualifiedStaticTypeRef() []IQualifiedStaticTypeR
 }
 
 func (s *CatchClauseContext) QualifiedStaticTypeRef(i int) IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *CatchClauseContext) CloseRoundBracket() antlr.TerminalNode {
@@ -13791,19 +12825,12 @@ func (s *CatchClauseContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *CatchClauseContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *CatchClauseContext) AllPipe() []antlr.TerminalNode {
@@ -13831,13 +12858,14 @@ func (p *PHPParser) CatchClause() (localctx ICatchClauseContext) {
 	_ = this
 
 	localctx = NewCatchClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 112, PHPParserRULE_catchClause)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(988)
-		p.Match(PHPParserCatch)
+		p.MatchFast(PHPParserCatch)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13845,7 +12873,7 @@ func (p *PHPParser) CatchClause() (localctx ICatchClauseContext) {
 	}
 	{
 		p.SetState(989)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13856,16 +12884,15 @@ func (p *PHPParser) CatchClause() (localctx ICatchClauseContext) {
 		p.QualifiedStaticTypeRef()
 	}
 	p.SetState(995)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserPipe {
 		{
 			p.SetState(991)
-			p.Match(PHPParserPipe)
+			p.MatchFast(PHPParserPipe)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13877,23 +12904,22 @@ func (p *PHPParser) CatchClause() (localctx ICatchClauseContext) {
 		}
 
 		p.SetState(997)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(999)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserVarName {
 		{
 			p.SetState(998)
-			p.Match(PHPParserVarName)
+			p.MatchFast(PHPParserVarName)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -13903,7 +12929,7 @@ func (p *PHPParser) CatchClause() (localctx ICatchClauseContext) {
 	}
 	{
 		p.SetState(1001)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -13979,19 +13005,12 @@ func (s *FinallyStatementContext) Finally() antlr.TerminalNode {
 }
 
 func (s *FinallyStatementContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *FinallyStatementContext) GetRuleContext() antlr.RuleContext {
@@ -14007,11 +13026,12 @@ func (p *PHPParser) FinallyStatement() (localctx IFinallyStatementContext) {
 	_ = this
 
 	localctx = NewFinallyStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 114, PHPParserRULE_finallyStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1004)
-		p.Match(PHPParserFinally)
+		p.MatchFast(PHPParserFinally)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14088,19 +13108,12 @@ func (s *ThrowStatementContext) Throw() antlr.TerminalNode {
 }
 
 func (s *ThrowStatementContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ThrowStatementContext) SemiColon() antlr.TerminalNode {
@@ -14120,11 +13133,12 @@ func (p *PHPParser) ThrowStatement() (localctx IThrowStatementContext) {
 	_ = this
 
 	localctx = NewThrowStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 116, PHPParserRULE_throwStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1007)
-		p.Match(PHPParserThrow)
+		p.MatchFast(PHPParserThrow)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14136,7 +13150,7 @@ func (p *PHPParser) ThrowStatement() (localctx IThrowStatementContext) {
 	}
 	{
 		p.SetState(1009)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14209,19 +13223,12 @@ func (s *GotoStatementContext) Goto() antlr.TerminalNode {
 }
 
 func (s *GotoStatementContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *GotoStatementContext) SemiColon() antlr.TerminalNode {
@@ -14241,11 +13248,12 @@ func (p *PHPParser) GotoStatement() (localctx IGotoStatementContext) {
 	_ = this
 
 	localctx = NewGotoStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 118, PHPParserRULE_gotoStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1011)
-		p.Match(PHPParserGoto)
+		p.MatchFast(PHPParserGoto)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14257,7 +13265,7 @@ func (p *PHPParser) GotoStatement() (localctx IGotoStatementContext) {
 	}
 	{
 		p.SetState(1013)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14340,19 +13348,12 @@ func (s *DeclareStatementContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *DeclareStatementContext) DeclareList() IDeclareListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDeclareListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDeclareListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDeclareListContext)
+	return nil
 }
 
 func (s *DeclareStatementContext) CloseRoundBracket() antlr.TerminalNode {
@@ -14360,19 +13361,12 @@ func (s *DeclareStatementContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *DeclareStatementContext) Statement() IStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatementContext)
+	return nil
 }
 
 func (s *DeclareStatementContext) Colon() antlr.TerminalNode {
@@ -14380,19 +13374,12 @@ func (s *DeclareStatementContext) Colon() antlr.TerminalNode {
 }
 
 func (s *DeclareStatementContext) InnerStatementList() IInnerStatementListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInnerStatementListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInnerStatementListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInnerStatementListContext)
+	return nil
 }
 
 func (s *DeclareStatementContext) EndDeclare() antlr.TerminalNode {
@@ -14416,11 +13403,12 @@ func (p *PHPParser) DeclareStatement() (localctx IDeclareStatementContext) {
 	_ = this
 
 	localctx = NewDeclareStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 120, PHPParserRULE_declareStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1015)
-		p.Match(PHPParserDeclare)
+		p.MatchFast(PHPParserDeclare)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14428,7 +13416,7 @@ func (p *PHPParser) DeclareStatement() (localctx IDeclareStatementContext) {
 	}
 	{
 		p.SetState(1016)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -14440,58 +13428,60 @@ func (p *PHPParser) DeclareStatement() (localctx IDeclareStatementContext) {
 	}
 	{
 		p.SetState(1018)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1025)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		{
-			p.SetState(1019)
-			p.Statement()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserColon:
-		{
-			p.SetState(1020)
-			p.Match(PHPParserColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserScriptText, PHPParserHtmlScriptClose, PHPParserStyleBody, PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserFunction_, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInclude, PHPParserIncludeOnce, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserRequire, PHPParserRequireOnce, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserThrow, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserInc, PHPParserDec, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserAmpersand, PHPParserBang, PHPParserPlus, PHPParserMinus, PHPParserTilde, PHPParserSuppressWarnings, PHPParserDollar, PHPParserOpenRoundBracket, PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket, PHPParserSemiColon, PHPParserSet_Include_Path, PHPParserVarName, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary, PHPParserBackQuoteString, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			{
+				p.SetState(1019)
+				p.Statement()
 			}
-		}
-		{
-			p.SetState(1021)
-			p.InnerStatementList()
-		}
-		{
-			p.SetState(1022)
-			p.Match(PHPParserEndDeclare)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1023)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserColon:
+			{
+				p.SetState(1020)
+				p.MatchFast(PHPParserColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1021)
+				p.InnerStatementList()
+			}
+			{
+				p.SetState(1022)
+				p.MatchFast(PHPParserEndDeclare)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1023)
+				p.MatchFast(PHPParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -14569,7 +13559,7 @@ func (s *InlineHtmlStatementContext) AllHtmlElement() []IHtmlElementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IHtmlElementContext); ok {
-			tst[i] = t.(IHtmlElementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14578,23 +13568,16 @@ func (s *InlineHtmlStatementContext) AllHtmlElement() []IHtmlElementContext {
 }
 
 func (s *InlineHtmlStatementContext) HtmlElement(i int) IHtmlElementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHtmlElementContext); ok {
+		if child, ok := ctx.(IHtmlElementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHtmlElementContext)
+	return nil
 }
 
 func (s *InlineHtmlStatementContext) AllScriptText() []antlr.TerminalNode {
@@ -14618,12 +13601,13 @@ func (p *PHPParser) InlineHtmlStatement() (localctx IInlineHtmlStatementContext)
 	_ = this
 
 	localctx = NewInlineHtmlStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 122, PHPParserRULE_inlineHtmlStatement)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1029)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -14632,31 +13616,33 @@ func (p *PHPParser) InlineHtmlStatement() (localctx IInlineHtmlStatementContext)
 		switch _alt {
 		case 1:
 			p.SetState(1029)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetTokenStream().LA(1) {
-			case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserHtmlScriptClose, PHPParserStyleBody:
-				{
-					p.SetState(1027)
-					p.HtmlElement()
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
 				}
 
-			case PHPParserScriptText:
-				{
-					p.SetState(1028)
-					p.Match(PHPParserScriptText)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+				switch _lookahead {
+				case PHPParserHtmlText, PHPParserXmlStart, PHPParserHtmlScriptOpen, PHPParserHtmlStyleOpen, PHPParserHtmlDtd, PHPParserHtmlOpen, PHPParserNumberSign, PHPParserHtmlClose, PHPParserHtmlSlashClose, PHPParserHtmlSlash, PHPParserHtmlEquals, PHPParserHtmlStartQuoteString, PHPParserHtmlStartDoubleQuoteString, PHPParserHtmlHex, PHPParserHtmlDecimal, PHPParserHtmlName, PHPParserHtmlEndQuoteString, PHPParserHtmlQuoteString, PHPParserHtmlEndDoubleQuoteString, PHPParserHtmlDoubleQuoteString, PHPParserHtmlScriptClose, PHPParserStyleBody:
+					{
+						p.SetState(1027)
+						p.HtmlElement()
 					}
-				}
 
-			default:
-				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-				goto errorExit
+				case PHPParserScriptText:
+					{
+						p.SetState(1028)
+						p.MatchFast(PHPParserScriptText)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
 		default:
@@ -14665,7 +13651,7 @@ func (p *PHPParser) InlineHtmlStatement() (localctx IInlineHtmlStatementContext)
 		}
 
 		p.SetState(1031)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 97, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -14747,7 +13733,7 @@ func (s *DeclareListContext) AllDirective() []IDirectiveContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDirectiveContext); ok {
-			tst[i] = t.(IDirectiveContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -14756,23 +13742,16 @@ func (s *DeclareListContext) AllDirective() []IDirectiveContext {
 }
 
 func (s *DeclareListContext) Directive(i int) IDirectiveContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDirectiveContext); ok {
+		if child, ok := ctx.(IDirectiveContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDirectiveContext)
+	return nil
 }
 
 func (s *DeclareListContext) AllComma() []antlr.TerminalNode {
@@ -14796,6 +13775,7 @@ func (p *PHPParser) DeclareList() (localctx IDeclareListContext) {
 	_ = this
 
 	localctx = NewDeclareListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 124, PHPParserRULE_declareList)
 	var _la int
 
@@ -14805,16 +13785,15 @@ func (p *PHPParser) DeclareList() (localctx IDeclareListContext) {
 		p.Directive()
 	}
 	p.SetState(1038)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(1034)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -14826,11 +13805,11 @@ func (p *PHPParser) DeclareList() (localctx IDeclareListContext) {
 		}
 
 		p.SetState(1040)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -14907,19 +13886,12 @@ func (s *DirectiveContext) Eq() antlr.TerminalNode {
 }
 
 func (s *DirectiveContext) NumericConstant() INumericConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INumericConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INumericConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INumericConstantContext)
+	return nil
 }
 
 func (s *DirectiveContext) Real() antlr.TerminalNode {
@@ -14951,113 +13923,118 @@ func (p *PHPParser) Directive() (localctx IDirectiveContext) {
 	_ = this
 
 	localctx = NewDirectiveContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 126, PHPParserRULE_directive)
 	p.SetState(1053)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserTicks:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1041)
-			p.Match(PHPParserTicks)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1042)
-			p.Match(PHPParserEq)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1045)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		switch p.GetTokenStream().LA(1) {
-		case PHPParserOctal, PHPParserDecimal, PHPParserHex, PHPParserBinary:
+		switch _lookahead {
+		case PHPParserTicks:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1043)
-				p.NumericConstant()
+				p.SetState(1041)
+				p.MatchFast(PHPParserTicks)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1042)
+				p.MatchFast(PHPParserEq)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1045)
+			{
+				_lookahead := p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				switch _lookahead {
+				case PHPParserOctal, PHPParserDecimal, PHPParserHex, PHPParserBinary:
+					{
+						p.SetState(1043)
+						p.NumericConstant()
+					}
+
+				case PHPParserReal:
+					{
+						p.SetState(1044)
+						p.MatchFast(PHPParserReal)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				default:
+					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+					goto errorExit
+				}
 			}
 
-		case PHPParserReal:
+		case PHPParserEncoding:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(1044)
-				p.Match(PHPParserReal)
+				p.SetState(1047)
+				p.MatchFast(PHPParserEncoding)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1048)
+				p.MatchFast(PHPParserEq)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1049)
+				p.MatchFast(PHPParserSingleQuoteString)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
+		case PHPParserStrictTypes:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1050)
+				p.MatchFast(PHPParserStrictTypes)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1051)
+				p.MatchFast(PHPParserEq)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1052)
+				p.NumericConstant()
+			}
+
 		default:
 			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	case PHPParserEncoding:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1047)
-			p.Match(PHPParserEncoding)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1048)
-			p.Match(PHPParserEq)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1049)
-			p.Match(PHPParserSingleQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserStrictTypes:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1050)
-			p.Match(PHPParserStrictTypes)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1051)
-			p.Match(PHPParserEq)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1052)
-			p.NumericConstant()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -15135,7 +14112,7 @@ func (s *FormalParameterListContext) AllFormalParameter() []IFormalParameterCont
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFormalParameterContext); ok {
-			tst[i] = t.(IFormalParameterContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15144,23 +14121,16 @@ func (s *FormalParameterListContext) AllFormalParameter() []IFormalParameterCont
 }
 
 func (s *FormalParameterListContext) FormalParameter(i int) IFormalParameterContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFormalParameterContext); ok {
+		if child, ok := ctx.(IFormalParameterContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFormalParameterContext)
+	return nil
 }
 
 func (s *FormalParameterListContext) AllComma() []antlr.TerminalNode {
@@ -15184,6 +14154,7 @@ func (p *PHPParser) FormalParameterList() (localctx IFormalParameterListContext)
 	_ = this
 
 	localctx = NewFormalParameterListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 128, PHPParserRULE_formalParameterList)
 	var _la int
 
@@ -15191,11 +14162,10 @@ func (p *PHPParser) FormalParameterList() (localctx IFormalParameterListContext)
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1056)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-44)) & ^0x3f) == 0 && ((int64(1)<<(_la-44))&-1697645953286145) != 0) || ((int64((_la-108)) & ^0x3f) == 0 && ((int64(1)<<(_la-108))&288230376117889023) != 0) || ((int64((_la-199)) & ^0x3f) == 0 && ((int64(1)<<(_la-199))&6442582035) != 0) {
 		{
@@ -15205,7 +14175,7 @@ func (p *PHPParser) FormalParameterList() (localctx IFormalParameterListContext)
 
 	}
 	p.SetState(1062)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15217,7 +14187,7 @@ func (p *PHPParser) FormalParameterList() (localctx IFormalParameterListContext)
 		if _alt == 1 {
 			{
 				p.SetState(1058)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -15230,7 +14200,7 @@ func (p *PHPParser) FormalParameterList() (localctx IFormalParameterListContext)
 
 		}
 		p.SetState(1064)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15240,16 +14210,15 @@ func (p *PHPParser) FormalParameterList() (localctx IFormalParameterListContext)
 		}
 	}
 	p.SetState(1066)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserComma {
 		{
 			p.SetState(1065)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15325,35 +14294,21 @@ func NewFormalParameterContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *FormalParameterContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FormalParameterContext) VariableInitializer() IVariableInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableInitializerContext)
+	return nil
 }
 
 func (s *FormalParameterContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *FormalParameterContext) AllMemberModifier() []IMemberModifierContext {
@@ -15369,7 +14324,7 @@ func (s *FormalParameterContext) AllMemberModifier() []IMemberModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMemberModifierContext); ok {
-			tst[i] = t.(IMemberModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15378,23 +14333,16 @@ func (s *FormalParameterContext) AllMemberModifier() []IMemberModifierContext {
 }
 
 func (s *FormalParameterContext) MemberModifier(i int) IMemberModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifierContext); ok {
+		if child, ok := ctx.(IMemberModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifierContext)
+	return nil
 }
 
 func (s *FormalParameterContext) QuestionMark() antlr.TerminalNode {
@@ -15402,19 +14350,12 @@ func (s *FormalParameterContext) QuestionMark() antlr.TerminalNode {
 }
 
 func (s *FormalParameterContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *FormalParameterContext) Ampersand() antlr.TerminalNode {
@@ -15438,6 +14379,7 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 	_ = this
 
 	localctx = NewFormalParameterContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 130, PHPParserRULE_formalParameter)
 	var _la int
 
@@ -15445,11 +14387,10 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1069)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -15459,7 +14400,7 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 
 	}
 	p.SetState(1074)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15476,7 +14417,7 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 
 		}
 		p.SetState(1076)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -15486,16 +14427,15 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 		}
 	}
 	p.SetState(1078)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserQuestionMark {
 		{
 			p.SetState(1077)
-			p.Match(PHPParserQuestionMark)
+			p.MatchFast(PHPParserQuestionMark)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15504,11 +14444,10 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 
 	}
 	p.SetState(1081)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-848822976643073) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&144115188058944511) != 0) || _la == PHPParserNamespaceSeparator || _la == PHPParserLabel {
 		{
@@ -15518,16 +14457,15 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 
 	}
 	p.SetState(1084)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAmpersand {
 		{
 			p.SetState(1083)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15536,16 +14474,15 @@ func (p *PHPParser) FormalParameter() (localctx IFormalParameterContext) {
 
 	}
 	p.SetState(1087)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserEllipsis {
 		{
 			p.SetState(1086)
-			p.Match(PHPParserEllipsis)
+			p.MatchFast(PHPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15620,51 +14557,30 @@ func NewTypeHintContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *TypeHintContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeHintContext) TypeHintAtom() ITypeHintAtomContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintAtomContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintAtomContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintAtomContext)
+	return nil
 }
 
 func (s *TypeHintContext) TypeHintIntersection() ITypeHintIntersectionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintIntersectionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintIntersectionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintIntersectionContext)
+	return nil
 }
 
 func (s *TypeHintContext) TypeHintUnion() ITypeHintUnionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintUnionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintUnionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintUnionContext)
+	return nil
 }
 
 func (s *TypeHintContext) GetRuleContext() antlr.RuleContext {
@@ -15680,9 +14596,10 @@ func (p *PHPParser) TypeHint() (localctx ITypeHintContext) {
 	_ = this
 
 	localctx = NewTypeHintContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 132, PHPParserRULE_typeHint)
 	p.SetState(1094)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15779,35 +14696,21 @@ func (s *TypeHintAtomContext) Callable() antlr.TerminalNode {
 }
 
 func (s *TypeHintAtomContext) PrimitiveType() IPrimitiveTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrimitiveTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrimitiveTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrimitiveTypeContext)
+	return nil
 }
 
 func (s *TypeHintAtomContext) QualifiedStaticTypeRef() IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *TypeHintAtomContext) GetRuleContext() antlr.RuleContext {
@@ -15823,9 +14726,10 @@ func (p *PHPParser) TypeHintAtom() (localctx ITypeHintAtomContext) {
 	_ = this
 
 	localctx = NewTypeHintAtomContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 134, PHPParserRULE_typeHintAtom)
 	p.SetState(1099)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -15835,7 +14739,7 @@ func (p *PHPParser) TypeHintAtom() (localctx ITypeHintAtomContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1096)
-			p.Match(PHPParserCallable)
+			p.MatchFast(PHPParserCallable)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -15935,7 +14839,7 @@ func (s *TypeHintIntersectionContext) AllTypeHintAtom() []ITypeHintAtomContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeHintAtomContext); ok {
-			tst[i] = t.(ITypeHintAtomContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -15944,23 +14848,16 @@ func (s *TypeHintIntersectionContext) AllTypeHintAtom() []ITypeHintAtomContext {
 }
 
 func (s *TypeHintIntersectionContext) TypeHintAtom(i int) ITypeHintAtomContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintAtomContext); ok {
+		if child, ok := ctx.(ITypeHintAtomContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintAtomContext)
+	return nil
 }
 
 func (s *TypeHintIntersectionContext) AllAmpersand() []antlr.TerminalNode {
@@ -15984,6 +14881,7 @@ func (p *PHPParser) TypeHintIntersection() (localctx ITypeHintIntersectionContex
 	_ = this
 
 	localctx = NewTypeHintIntersectionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 136, PHPParserRULE_typeHintIntersection)
 	var _alt int
 
@@ -15993,7 +14891,7 @@ func (p *PHPParser) TypeHintIntersection() (localctx ITypeHintIntersectionContex
 		p.TypeHintAtom()
 	}
 	p.SetState(1104)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -16003,7 +14901,7 @@ func (p *PHPParser) TypeHintIntersection() (localctx ITypeHintIntersectionContex
 		case 1:
 			{
 				p.SetState(1102)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -16020,7 +14918,7 @@ func (p *PHPParser) TypeHintIntersection() (localctx ITypeHintIntersectionContex
 		}
 
 		p.SetState(1106)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 112, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -16102,7 +15000,7 @@ func (s *TypeHintUnionContext) AllTypeHintAtom() []ITypeHintAtomContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITypeHintAtomContext); ok {
-			tst[i] = t.(ITypeHintAtomContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16111,23 +15009,16 @@ func (s *TypeHintUnionContext) AllTypeHintAtom() []ITypeHintAtomContext {
 }
 
 func (s *TypeHintUnionContext) TypeHintAtom(i int) ITypeHintAtomContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintAtomContext); ok {
+		if child, ok := ctx.(ITypeHintAtomContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintAtomContext)
+	return nil
 }
 
 func (s *TypeHintUnionContext) AllPipe() []antlr.TerminalNode {
@@ -16151,6 +15042,7 @@ func (p *PHPParser) TypeHintUnion() (localctx ITypeHintUnionContext) {
 	_ = this
 
 	localctx = NewTypeHintUnionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 138, PHPParserRULE_typeHintUnion)
 	var _la int
 
@@ -16160,16 +15052,15 @@ func (p *PHPParser) TypeHintUnion() (localctx ITypeHintUnionContext) {
 		p.TypeHintAtom()
 	}
 	p.SetState(1111)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == PHPParserPipe {
 		{
 			p.SetState(1109)
-			p.Match(PHPParserPipe)
+			p.MatchFast(PHPParserPipe)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16181,11 +15072,11 @@ func (p *PHPParser) TypeHintUnion() (localctx ITypeHintUnionContext) {
 		}
 
 		p.SetState(1113)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -16269,7 +15160,7 @@ func (s *GlobalStatementContext) AllChain() []IChainContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IChainContext); ok {
-			tst[i] = t.(IChainContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16278,23 +15169,16 @@ func (s *GlobalStatementContext) AllChain() []IChainContext {
 }
 
 func (s *GlobalStatementContext) Chain(i int) IChainContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
+		if child, ok := ctx.(IChainContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *GlobalStatementContext) SemiColon() antlr.TerminalNode {
@@ -16322,13 +15206,14 @@ func (p *PHPParser) GlobalStatement() (localctx IGlobalStatementContext) {
 	_ = this
 
 	localctx = NewGlobalStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 140, PHPParserRULE_globalStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1115)
-		p.Match(PHPParserGlobal)
+		p.MatchFast(PHPParserGlobal)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16339,16 +15224,15 @@ func (p *PHPParser) GlobalStatement() (localctx IGlobalStatementContext) {
 		p.Chain()
 	}
 	p.SetState(1121)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(1117)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16360,15 +15244,15 @@ func (p *PHPParser) GlobalStatement() (localctx IGlobalStatementContext) {
 		}
 
 		p.SetState(1123)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1124)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16441,19 +15325,12 @@ func (s *EchoStatementContext) Echo() antlr.TerminalNode {
 }
 
 func (s *EchoStatementContext) ExpressionList() IExpressionListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionListContext)
+	return nil
 }
 
 func (s *EchoStatementContext) SemiColon() antlr.TerminalNode {
@@ -16473,11 +15350,12 @@ func (p *PHPParser) EchoStatement() (localctx IEchoStatementContext) {
 	_ = this
 
 	localctx = NewEchoStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 142, PHPParserRULE_echoStatement)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1126)
-		p.Match(PHPParserEcho)
+		p.MatchFast(PHPParserEcho)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16489,7 +15367,7 @@ func (p *PHPParser) EchoStatement() (localctx IEchoStatementContext) {
 	}
 	{
 		p.SetState(1128)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16577,7 +15455,7 @@ func (s *StaticVariableStatementContext) AllVariableInitializer() []IVariableIni
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IVariableInitializerContext); ok {
-			tst[i] = t.(IVariableInitializerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16586,23 +15464,16 @@ func (s *StaticVariableStatementContext) AllVariableInitializer() []IVariableIni
 }
 
 func (s *StaticVariableStatementContext) VariableInitializer(i int) IVariableInitializerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableInitializerContext); ok {
+		if child, ok := ctx.(IVariableInitializerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableInitializerContext)
+	return nil
 }
 
 func (s *StaticVariableStatementContext) SemiColon() antlr.TerminalNode {
@@ -16630,13 +15501,14 @@ func (p *PHPParser) StaticVariableStatement() (localctx IStaticVariableStatement
 	_ = this
 
 	localctx = NewStaticVariableStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 144, PHPParserRULE_staticVariableStatement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1130)
-		p.Match(PHPParserStatic)
+		p.MatchFast(PHPParserStatic)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16647,16 +15519,15 @@ func (p *PHPParser) StaticVariableStatement() (localctx IStaticVariableStatement
 		p.VariableInitializer()
 	}
 	p.SetState(1136)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(1132)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -16668,15 +15539,15 @@ func (p *PHPParser) StaticVariableStatement() (localctx IStaticVariableStatement
 		}
 
 		p.SetState(1138)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1139)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -16755,11 +15626,9 @@ type FunctionContext struct {
 }
 
 func NewFunctionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *FunctionContext {
-	var p = new(FunctionContext)
-
-	InitEmptyClassStatementContext(&p.ClassStatementContext)
+	p := &FunctionContext{ClassStatementContext: *ctx.(*ClassStatementContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_classStatement)
 	p.parser = parser
-	p.CopyAll(ctx.(*ClassStatementContext))
 
 	return p
 }
@@ -16773,19 +15642,12 @@ func (s *FunctionContext) Function_() antlr.TerminalNode {
 }
 
 func (s *FunctionContext) CallableIdentifier() ICallableIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICallableIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICallableIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICallableIdentifierContext)
+	return nil
 }
 
 func (s *FunctionContext) OpenRoundBracket() antlr.TerminalNode {
@@ -16793,19 +15655,12 @@ func (s *FunctionContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *FunctionContext) FormalParameterList() IFormalParameterListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFormalParameterListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFormalParameterListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFormalParameterListContext)
+	return nil
 }
 
 func (s *FunctionContext) CloseRoundBracket() antlr.TerminalNode {
@@ -16813,51 +15668,30 @@ func (s *FunctionContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *FunctionContext) MethodBody() IMethodBodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMethodBodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMethodBodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMethodBodyContext)
+	return nil
 }
 
 func (s *FunctionContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *FunctionContext) MemberModifiers() IMemberModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifiersContext)
+	return nil
 }
 
 func (s *FunctionContext) Ampersand() antlr.TerminalNode {
@@ -16865,35 +15699,21 @@ func (s *FunctionContext) Ampersand() antlr.TerminalNode {
 }
 
 func (s *FunctionContext) BaseCtorCall() IBaseCtorCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBaseCtorCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBaseCtorCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBaseCtorCallContext)
+	return nil
 }
 
 func (s *FunctionContext) ReturnTypeDecl() IReturnTypeDeclContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IReturnTypeDeclContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IReturnTypeDeclContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IReturnTypeDeclContext)
+	return nil
 }
 
 type TraitUseContext struct {
@@ -16901,11 +15721,9 @@ type TraitUseContext struct {
 }
 
 func NewTraitUseContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *TraitUseContext {
-	var p = new(TraitUseContext)
-
-	InitEmptyClassStatementContext(&p.ClassStatementContext)
+	p := &TraitUseContext{ClassStatementContext: *ctx.(*ClassStatementContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_classStatement)
 	p.parser = parser
-	p.CopyAll(ctx.(*ClassStatementContext))
 
 	return p
 }
@@ -16919,35 +15737,21 @@ func (s *TraitUseContext) Use() antlr.TerminalNode {
 }
 
 func (s *TraitUseContext) QualifiedNamespaceNameList() IQualifiedNamespaceNameListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameListContext)
+	return nil
 }
 
 func (s *TraitUseContext) TraitAdaptations() ITraitAdaptationsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITraitAdaptationsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITraitAdaptationsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITraitAdaptationsContext)
+	return nil
 }
 
 type ConstContext struct {
@@ -16955,11 +15759,9 @@ type ConstContext struct {
 }
 
 func NewConstContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ConstContext {
-	var p = new(ConstContext)
-
-	InitEmptyClassStatementContext(&p.ClassStatementContext)
+	p := &ConstContext{ClassStatementContext: *ctx.(*ClassStatementContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_classStatement)
 	p.parser = parser
-	p.CopyAll(ctx.(*ClassStatementContext))
 
 	return p
 }
@@ -16985,7 +15787,7 @@ func (s *ConstContext) AllIdentifierInitializer() []IIdentifierInitializerContex
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdentifierInitializerContext); ok {
-			tst[i] = t.(IIdentifierInitializerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -16994,23 +15796,16 @@ func (s *ConstContext) AllIdentifierInitializer() []IIdentifierInitializerContex
 }
 
 func (s *ConstContext) IdentifierInitializer(i int) IIdentifierInitializerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierInitializerContext); ok {
+		if child, ok := ctx.(IIdentifierInitializerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierInitializerContext)
+	return nil
 }
 
 func (s *ConstContext) SemiColon() antlr.TerminalNode {
@@ -17018,51 +15813,30 @@ func (s *ConstContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *ConstContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *ConstContext) MemberModifiers() IMemberModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifiersContext)
+	return nil
 }
 
 func (s *ConstContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *ConstContext) AllComma() []antlr.TerminalNode {
@@ -17078,11 +15852,9 @@ type PropertyModifiersVariableContext struct {
 }
 
 func NewPropertyModifiersVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *PropertyModifiersVariableContext {
-	var p = new(PropertyModifiersVariableContext)
-
-	InitEmptyClassStatementContext(&p.ClassStatementContext)
+	p := &PropertyModifiersVariableContext{ClassStatementContext: *ctx.(*ClassStatementContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_classStatement)
 	p.parser = parser
-	p.CopyAll(ctx.(*ClassStatementContext))
 
 	return p
 }
@@ -17092,19 +15864,12 @@ func (s *PropertyModifiersVariableContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *PropertyModifiersVariableContext) PropertyModifiers() IPropertyModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPropertyModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPropertyModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPropertyModifiersContext)
+	return nil
 }
 
 func (s *PropertyModifiersVariableContext) AllVariableInitializer() []IVariableInitializerContext {
@@ -17120,7 +15885,7 @@ func (s *PropertyModifiersVariableContext) AllVariableInitializer() []IVariableI
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IVariableInitializerContext); ok {
-			tst[i] = t.(IVariableInitializerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17129,23 +15894,16 @@ func (s *PropertyModifiersVariableContext) AllVariableInitializer() []IVariableI
 }
 
 func (s *PropertyModifiersVariableContext) VariableInitializer(i int) IVariableInitializerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableInitializerContext); ok {
+		if child, ok := ctx.(IVariableInitializerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableInitializerContext)
+	return nil
 }
 
 func (s *PropertyModifiersVariableContext) SemiColon() antlr.TerminalNode {
@@ -17153,19 +15911,12 @@ func (s *PropertyModifiersVariableContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *PropertyModifiersVariableContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *PropertyModifiersVariableContext) QuestionMark() antlr.TerminalNode {
@@ -17173,19 +15924,12 @@ func (s *PropertyModifiersVariableContext) QuestionMark() antlr.TerminalNode {
 }
 
 func (s *PropertyModifiersVariableContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *PropertyModifiersVariableContext) AllComma() []antlr.TerminalNode {
@@ -17200,12 +15944,24 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 	this := p
 	_ = this
 
-	localctx = NewClassStatementContext(p, p.GetParserRuleContext(), p.GetState())
+	var _ruleEntry antlr.ParserRuleContext
+	_entry, _reuseEntry := p.TakeRuleEntryContext(PHPParserRULE_classStatement)
+	if _entry != nil {
+		base := _entry.(*ClassStatementContext)
+		*base = *NewClassStatementContext(p, p.GetParserRuleContext(), p.GetState())
+		localctx = base
+	} else {
+		localctx = NewClassStatementContext(p, p.GetParserRuleContext(), p.GetState())
+	}
+	if _reuseEntry {
+		_ruleEntry = localctx
+	}
+
 	p.EnterRule(localctx, 146, PHPParserRULE_classStatement)
 	var _la int
 
 	p.SetState(1205)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17214,9 +15970,13 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 	case 1:
 		localctx = NewTraitUseContext(p, localctx)
 		p.EnterOuterAlt(localctx, 1)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(1141)
-			p.Match(PHPParserUse)
+			p.MatchFast(PHPParserUse)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17234,12 +15994,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 	case 2:
 		localctx = NewPropertyModifiersVariableContext(p, localctx)
 		p.EnterOuterAlt(localctx, 2)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		p.SetState(1146)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAttributeStart {
 			{
@@ -17253,16 +16016,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 			p.PropertyModifiers()
 		}
 		p.SetState(1150)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserQuestionMark {
 			{
 				p.SetState(1149)
-				p.Match(PHPParserQuestionMark)
+				p.MatchFast(PHPParserQuestionMark)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17271,11 +16033,10 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 
 		}
 		p.SetState(1153)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-848822976643073) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&144115188058944511) != 0) || _la == PHPParserNamespaceSeparator || _la == PHPParserLabel {
 			{
@@ -17289,16 +16050,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 			p.VariableInitializer()
 		}
 		p.SetState(1160)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserComma {
 			{
 				p.SetState(1156)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17310,15 +16070,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 			}
 
 			p.SetState(1162)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1163)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17328,12 +16088,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 	case 3:
 		localctx = NewConstContext(p, localctx)
 		p.EnterOuterAlt(localctx, 3)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		p.SetState(1166)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAttributeStart {
 			{
@@ -17343,11 +16106,10 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 
 		}
 		p.SetState(1169)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAbstract || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&2327872274433) != 0) {
 			{
@@ -17358,14 +16120,14 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 		}
 		{
 			p.SetState(1171)
-			p.Match(PHPParserConst)
+			p.MatchFast(PHPParserConst)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1173)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 122, p.GetParserRuleContext()) == 1 {
 			{
@@ -17381,16 +16143,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 			p.IdentifierInitializer()
 		}
 		p.SetState(1180)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserComma {
 			{
 				p.SetState(1176)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17402,15 +16163,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 			}
 
 			p.SetState(1182)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1183)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17420,12 +16181,15 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 	case 4:
 		localctx = NewFunctionContext(p, localctx)
 		p.EnterOuterAlt(localctx, 4)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		p.SetState(1186)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAttributeStart {
 			{
@@ -17435,11 +16199,10 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 
 		}
 		p.SetState(1189)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAbstract || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&2327872274433) != 0) {
 			{
@@ -17450,23 +16213,22 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 		}
 		{
 			p.SetState(1191)
-			p.Match(PHPParserFunction_)
+			p.MatchFast(PHPParserFunction_)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1193)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAmpersand {
 			{
 				p.SetState(1192)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -17480,7 +16242,7 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 		}
 		{
 			p.SetState(1196)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -17492,14 +16254,14 @@ func (p *PHPParser) ClassStatement() (localctx IClassStatementContext) {
 		}
 		{
 			p.SetState(1198)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1201)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 127, p.GetParserRuleContext()) == 1 {
 			{
@@ -17615,7 +16377,7 @@ func (s *TraitAdaptationsContext) AllTraitAdaptationStatement() []ITraitAdaptati
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ITraitAdaptationStatementContext); ok {
-			tst[i] = t.(ITraitAdaptationStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -17624,23 +16386,16 @@ func (s *TraitAdaptationsContext) AllTraitAdaptationStatement() []ITraitAdaptati
 }
 
 func (s *TraitAdaptationsContext) TraitAdaptationStatement(i int) ITraitAdaptationStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITraitAdaptationStatementContext); ok {
+		if child, ok := ctx.(ITraitAdaptationStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITraitAdaptationStatementContext)
+	return nil
 }
 
 func (s *TraitAdaptationsContext) GetRuleContext() antlr.RuleContext {
@@ -17656,69 +16411,71 @@ func (p *PHPParser) TraitAdaptations() (localctx ITraitAdaptationsContext) {
 	_ = this
 
 	localctx = NewTraitAdaptationsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 148, PHPParserRULE_traitAdaptations)
 	var _la int
 
 	p.SetState(1216)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserSemiColon:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1207)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1208)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1212)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		for ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-848822976643073) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&144115188058944511) != 0) || _la == PHPParserNamespaceSeparator || _la == PHPParserLabel {
+		switch _lookahead {
+		case PHPParserSemiColon:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1209)
-				p.TraitAdaptationStatement()
+				p.SetState(1207)
+				p.MatchFast(PHPParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
 
-			p.SetState(1214)
-			p.GetErrorHandler().Sync(p)
+		case PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1208)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1212)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
-		}
-		{
-			p.SetState(1215)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			for ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-848822976643073) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&144115188058944511) != 0) || _la == PHPParserNamespaceSeparator || _la == PHPParserLabel {
+				{
+					p.SetState(1209)
+					p.TraitAdaptationStatement()
+				}
+
+				p.SetState(1214)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+			}
+			{
+				p.SetState(1215)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -17782,35 +16539,21 @@ func NewTraitAdaptationStatementContext(parser antlr.Parser, parent antlr.Parser
 func (s *TraitAdaptationStatementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TraitAdaptationStatementContext) TraitPrecedence() ITraitPrecedenceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITraitPrecedenceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITraitPrecedenceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITraitPrecedenceContext)
+	return nil
 }
 
 func (s *TraitAdaptationStatementContext) TraitAlias() ITraitAliasContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITraitAliasContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITraitAliasContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITraitAliasContext)
+	return nil
 }
 
 func (s *TraitAdaptationStatementContext) GetRuleContext() antlr.RuleContext {
@@ -17826,9 +16569,10 @@ func (p *PHPParser) TraitAdaptationStatement() (localctx ITraitAdaptationStateme
 	_ = this
 
 	localctx = NewTraitAdaptationStatementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 150, PHPParserRULE_traitAdaptationStatement)
 	p.SetState(1220)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -17917,19 +16661,12 @@ func NewTraitPrecedenceContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *TraitPrecedenceContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TraitPrecedenceContext) QualifiedNamespaceName() IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *TraitPrecedenceContext) DoubleColon() antlr.TerminalNode {
@@ -17937,19 +16674,12 @@ func (s *TraitPrecedenceContext) DoubleColon() antlr.TerminalNode {
 }
 
 func (s *TraitPrecedenceContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *TraitPrecedenceContext) InsteadOf() antlr.TerminalNode {
@@ -17957,19 +16687,12 @@ func (s *TraitPrecedenceContext) InsteadOf() antlr.TerminalNode {
 }
 
 func (s *TraitPrecedenceContext) QualifiedNamespaceNameList() IQualifiedNamespaceNameListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameListContext)
+	return nil
 }
 
 func (s *TraitPrecedenceContext) SemiColon() antlr.TerminalNode {
@@ -17989,6 +16712,7 @@ func (p *PHPParser) TraitPrecedence() (localctx ITraitPrecedenceContext) {
 	_ = this
 
 	localctx = NewTraitPrecedenceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 152, PHPParserRULE_traitPrecedence)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -17997,7 +16721,7 @@ func (p *PHPParser) TraitPrecedence() (localctx ITraitPrecedenceContext) {
 	}
 	{
 		p.SetState(1223)
-		p.Match(PHPParserDoubleColon)
+		p.MatchFast(PHPParserDoubleColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18009,7 +16733,7 @@ func (p *PHPParser) TraitPrecedence() (localctx ITraitPrecedenceContext) {
 	}
 	{
 		p.SetState(1225)
-		p.Match(PHPParserInsteadOf)
+		p.MatchFast(PHPParserInsteadOf)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18021,7 +16745,7 @@ func (p *PHPParser) TraitPrecedence() (localctx ITraitPrecedenceContext) {
 	}
 	{
 		p.SetState(1227)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18092,19 +16816,12 @@ func NewTraitAliasContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *TraitAliasContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TraitAliasContext) TraitMethodReference() ITraitMethodReferenceContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITraitMethodReferenceContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITraitMethodReferenceContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITraitMethodReferenceContext)
+	return nil
 }
 
 func (s *TraitAliasContext) As() antlr.TerminalNode {
@@ -18116,35 +16833,21 @@ func (s *TraitAliasContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *TraitAliasContext) MemberModifier() IMemberModifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberModifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifierContext)
+	return nil
 }
 
 func (s *TraitAliasContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *TraitAliasContext) GetRuleContext() antlr.RuleContext {
@@ -18160,6 +16863,7 @@ func (p *PHPParser) TraitAlias() (localctx ITraitAliasContext) {
 	_ = this
 
 	localctx = NewTraitAliasContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 154, PHPParserRULE_traitAlias)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -18168,14 +16872,14 @@ func (p *PHPParser) TraitAlias() (localctx ITraitAliasContext) {
 	}
 	{
 		p.SetState(1230)
-		p.Match(PHPParserAs)
+		p.MatchFast(PHPParserAs)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1236)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -18189,7 +16893,7 @@ func (p *PHPParser) TraitAlias() (localctx ITraitAliasContext) {
 
 	case 2:
 		p.SetState(1233)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 132, p.GetParserRuleContext()) == 1 {
 			{
@@ -18210,7 +16914,7 @@ func (p *PHPParser) TraitAlias() (localctx ITraitAliasContext) {
 	}
 	{
 		p.SetState(1238)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18279,35 +16983,21 @@ func NewTraitMethodReferenceContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *TraitMethodReferenceContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TraitMethodReferenceContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *TraitMethodReferenceContext) QualifiedNamespaceName() IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *TraitMethodReferenceContext) DoubleColon() antlr.TerminalNode {
@@ -18327,10 +17017,11 @@ func (p *PHPParser) TraitMethodReference() (localctx ITraitMethodReferenceContex
 	_ = this
 
 	localctx = NewTraitMethodReferenceContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 156, PHPParserRULE_traitMethodReference)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1243)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 134, p.GetParserRuleContext()) == 1 {
 		{
@@ -18339,7 +17030,7 @@ func (p *PHPParser) TraitMethodReference() (localctx ITraitMethodReferenceContex
 		}
 		{
 			p.SetState(1241)
-			p.Match(PHPParserDoubleColon)
+			p.MatchFast(PHPParserDoubleColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -18420,35 +17111,21 @@ func (s *BaseCtorCallContext) Colon() antlr.TerminalNode {
 }
 
 func (s *BaseCtorCallContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *BaseCtorCallContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 func (s *BaseCtorCallContext) GetRuleContext() antlr.RuleContext {
@@ -18464,13 +17141,14 @@ func (p *PHPParser) BaseCtorCall() (localctx IBaseCtorCallContext) {
 	_ = this
 
 	localctx = NewBaseCtorCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 158, PHPParserRULE_baseCtorCall)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1247)
-		p.Match(PHPParserColon)
+		p.MatchFast(PHPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -18481,11 +17159,10 @@ func (p *PHPParser) BaseCtorCall() (localctx IBaseCtorCallContext) {
 		p.Identifier()
 	}
 	p.SetState(1250)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserOpenRoundBracket {
 		{
@@ -18561,19 +17238,12 @@ func (s *ReturnTypeDeclContext) Colon() antlr.TerminalNode {
 }
 
 func (s *ReturnTypeDeclContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *ReturnTypeDeclContext) QuestionMark() antlr.TerminalNode {
@@ -18593,29 +17263,29 @@ func (p *PHPParser) ReturnTypeDecl() (localctx IReturnTypeDeclContext) {
 	_ = this
 
 	localctx = NewReturnTypeDeclContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 160, PHPParserRULE_returnTypeDecl)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1252)
-		p.Match(PHPParserColon)
+		p.MatchFast(PHPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1254)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserQuestionMark {
 		{
 			p.SetState(1253)
-			p.Match(PHPParserQuestionMark)
+			p.MatchFast(PHPParserQuestionMark)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -18693,19 +17363,12 @@ func (s *MethodBodyContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *MethodBodyContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *MethodBodyContext) GetRuleContext() antlr.RuleContext {
@@ -18721,35 +17384,38 @@ func (p *PHPParser) MethodBody() (localctx IMethodBodyContext) {
 	_ = this
 
 	localctx = NewMethodBodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 162, PHPParserRULE_methodBody)
 	p.SetState(1260)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserSemiColon:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1258)
-			p.Match(PHPParserSemiColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserSemiColon:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1258)
+				p.MatchFast(PHPParserSemiColon)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1259)
-			p.BlockStatement()
-		}
+		case PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1259)
+				p.BlockStatement()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -18813,19 +17479,12 @@ func NewPropertyModifiersContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *PropertyModifiersContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PropertyModifiersContext) MemberModifiers() IMemberModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifiersContext)
+	return nil
 }
 
 func (s *PropertyModifiersContext) Var() antlr.TerminalNode {
@@ -18845,35 +17504,38 @@ func (p *PHPParser) PropertyModifiers() (localctx IPropertyModifiersContext) {
 	_ = this
 
 	localctx = NewPropertyModifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 164, PHPParserRULE_propertyModifiers)
 	p.SetState(1264)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserFinal, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserStatic:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1262)
-			p.MemberModifiers()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserVar:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1263)
-			p.Match(PHPParserVar)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserFinal, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserStatic:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1262)
+				p.MemberModifiers()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserVar:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1263)
+				p.MatchFast(PHPParserVar)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -18949,7 +17611,7 @@ func (s *MemberModifiersContext) AllMemberModifier() []IMemberModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMemberModifierContext); ok {
-			tst[i] = t.(IMemberModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -18958,23 +17620,16 @@ func (s *MemberModifiersContext) AllMemberModifier() []IMemberModifierContext {
 }
 
 func (s *MemberModifiersContext) MemberModifier(i int) IMemberModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifierContext); ok {
+		if child, ok := ctx.(IMemberModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifierContext)
+	return nil
 }
 
 func (s *MemberModifiersContext) GetRuleContext() antlr.RuleContext {
@@ -18990,12 +17645,13 @@ func (p *PHPParser) MemberModifiers() (localctx IMemberModifiersContext) {
 	_ = this
 
 	localctx = NewMemberModifiersContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 166, PHPParserRULE_memberModifiers)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1267)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -19014,7 +17670,7 @@ func (p *PHPParser) MemberModifiers() (localctx IMemberModifiersContext) {
 		}
 
 		p.SetState(1269)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 139, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
@@ -19091,19 +17747,12 @@ func (s *VariableInitializerContext) Eq() antlr.TerminalNode {
 }
 
 func (s *VariableInitializerContext) ConstantInitializer() IConstantInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantInitializerContext)
+	return nil
 }
 
 func (s *VariableInitializerContext) GetRuleContext() antlr.RuleContext {
@@ -19119,29 +17768,29 @@ func (p *PHPParser) VariableInitializer() (localctx IVariableInitializerContext)
 	_ = this
 
 	localctx = NewVariableInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 168, PHPParserRULE_variableInitializer)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1271)
-		p.Match(PHPParserVarName)
+		p.MatchFast(PHPParserVarName)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1274)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserEq {
 		{
 			p.SetState(1272)
-			p.Match(PHPParserEq)
+			p.MatchFast(PHPParserEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19221,35 +17870,21 @@ func (s *IdentifierInitializerContext) Eq() antlr.TerminalNode {
 }
 
 func (s *IdentifierInitializerContext) ConstantInitializer() IConstantInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantInitializerContext)
+	return nil
 }
 
 func (s *IdentifierInitializerContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *IdentifierInitializerContext) Function_() antlr.TerminalNode {
@@ -19269,38 +17904,42 @@ func (p *PHPParser) IdentifierInitializer() (localctx IIdentifierInitializerCont
 	_ = this
 
 	localctx = NewIdentifierInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 170, PHPParserRULE_identifierInitializer)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1278)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
-		{
-			p.SetState(1276)
-			p.Identifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserFunction_:
-		{
-			p.SetState(1277)
-			p.Match(PHPParserFunction_)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
+			{
+				p.SetState(1276)
+				p.Identifier()
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserFunction_:
+			{
+				p.SetState(1277)
+				p.MatchFast(PHPParserFunction_)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	{
 		p.SetState(1280)
-		p.Match(PHPParserEq)
+		p.MatchFast(PHPParserEq)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19393,7 +18032,7 @@ func (s *GlobalConstantDeclarationContext) AllIdentifierInitializer() []IIdentif
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdentifierInitializerContext); ok {
-			tst[i] = t.(IIdentifierInitializerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19402,23 +18041,16 @@ func (s *GlobalConstantDeclarationContext) AllIdentifierInitializer() []IIdentif
 }
 
 func (s *GlobalConstantDeclarationContext) IdentifierInitializer(i int) IIdentifierInitializerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierInitializerContext); ok {
+		if child, ok := ctx.(IIdentifierInitializerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierInitializerContext)
+	return nil
 }
 
 func (s *GlobalConstantDeclarationContext) SemiColon() antlr.TerminalNode {
@@ -19426,19 +18058,12 @@ func (s *GlobalConstantDeclarationContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *GlobalConstantDeclarationContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *GlobalConstantDeclarationContext) AllComma() []antlr.TerminalNode {
@@ -19462,16 +18087,16 @@ func (p *PHPParser) GlobalConstantDeclaration() (localctx IGlobalConstantDeclara
 	_ = this
 
 	localctx = NewGlobalConstantDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 172, PHPParserRULE_globalConstantDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1284)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -19482,7 +18107,7 @@ func (p *PHPParser) GlobalConstantDeclaration() (localctx IGlobalConstantDeclara
 	}
 	{
 		p.SetState(1286)
-		p.Match(PHPParserConst)
+		p.MatchFast(PHPParserConst)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19493,16 +18118,15 @@ func (p *PHPParser) GlobalConstantDeclaration() (localctx IGlobalConstantDeclara
 		p.IdentifierInitializer()
 	}
 	p.SetState(1292)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(1288)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19514,15 +18138,15 @@ func (p *PHPParser) GlobalConstantDeclaration() (localctx IGlobalConstantDeclara
 		}
 
 		p.SetState(1294)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1295)
-		p.Match(PHPParserSemiColon)
+		p.MatchFast(PHPParserSemiColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19603,19 +18227,12 @@ func (s *EnumDeclarationContext) Enum_() antlr.TerminalNode {
 }
 
 func (s *EnumDeclarationContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *EnumDeclarationContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -19635,19 +18252,12 @@ func (s *EnumDeclarationContext) Implements() antlr.TerminalNode {
 }
 
 func (s *EnumDeclarationContext) InterfaceList() IInterfaceListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInterfaceListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInterfaceListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInterfaceListContext)
+	return nil
 }
 
 func (s *EnumDeclarationContext) AllEnumItem() []IEnumItemContext {
@@ -19663,7 +18273,7 @@ func (s *EnumDeclarationContext) AllEnumItem() []IEnumItemContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IEnumItemContext); ok {
-			tst[i] = t.(IEnumItemContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19672,23 +18282,16 @@ func (s *EnumDeclarationContext) AllEnumItem() []IEnumItemContext {
 }
 
 func (s *EnumDeclarationContext) EnumItem(i int) IEnumItemContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IEnumItemContext); ok {
+		if child, ok := ctx.(IEnumItemContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IEnumItemContext)
+	return nil
 }
 
 func (s *EnumDeclarationContext) IntType() antlr.TerminalNode {
@@ -19712,13 +18315,14 @@ func (p *PHPParser) EnumDeclaration() (localctx IEnumDeclarationContext) {
 	_ = this
 
 	localctx = NewEnumDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 174, PHPParserRULE_enumDeclaration)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1297)
-		p.Match(PHPParserEnum_)
+		p.MatchFast(PHPParserEnum_)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19729,16 +18333,15 @@ func (p *PHPParser) EnumDeclaration() (localctx IEnumDeclarationContext) {
 		p.Identifier()
 	}
 	p.SetState(1301)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserColon {
 		{
 			p.SetState(1299)
-			p.Match(PHPParserColon)
+			p.MatchFast(PHPParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19758,16 +18361,15 @@ func (p *PHPParser) EnumDeclaration() (localctx IEnumDeclarationContext) {
 
 	}
 	p.SetState(1305)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserImplements {
 		{
 			p.SetState(1303)
-			p.Match(PHPParserImplements)
+			p.MatchFast(PHPParserImplements)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -19781,18 +18383,17 @@ func (p *PHPParser) EnumDeclaration() (localctx IEnumDeclarationContext) {
 	}
 	{
 		p.SetState(1307)
-		p.Match(PHPParserOpenCurlyBracket)
+		p.MatchFast(PHPParserOpenCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1311)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&153175163888730112) != 0) || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&2254127685959713) != 0) {
 		{
@@ -19801,15 +18402,15 @@ func (p *PHPParser) EnumDeclaration() (localctx IEnumDeclarationContext) {
 		}
 
 		p.SetState(1313)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1314)
-		p.Match(PHPParserCloseCurlyBracket)
+		p.MatchFast(PHPParserCloseCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -19896,19 +18497,12 @@ func (s *EnumItemContext) Case() antlr.TerminalNode {
 }
 
 func (s *EnumItemContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *EnumItemContext) SemiColon() antlr.TerminalNode {
@@ -19920,19 +18514,12 @@ func (s *EnumItemContext) Eq() antlr.TerminalNode {
 }
 
 func (s *EnumItemContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *EnumItemContext) Const() antlr.TerminalNode {
@@ -19952,7 +18539,7 @@ func (s *EnumItemContext) AllIdentifierInitializer() []IIdentifierInitializerCon
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdentifierInitializerContext); ok {
-			tst[i] = t.(IIdentifierInitializerContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -19961,71 +18548,43 @@ func (s *EnumItemContext) AllIdentifierInitializer() []IIdentifierInitializerCon
 }
 
 func (s *EnumItemContext) IdentifierInitializer(i int) IIdentifierInitializerContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierInitializerContext); ok {
+		if child, ok := ctx.(IIdentifierInitializerContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierInitializerContext)
+	return nil
 }
 
 func (s *EnumItemContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *EnumItemContext) MemberModifiers() IMemberModifiersContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberModifiersContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberModifiersContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberModifiersContext)
+	return nil
 }
 
 func (s *EnumItemContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *EnumItemContext) AllComma() []antlr.TerminalNode {
@@ -20037,19 +18596,12 @@ func (s *EnumItemContext) Comma(i int) antlr.TerminalNode {
 }
 
 func (s *EnumItemContext) FunctionDeclaration() IFunctionDeclarationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionDeclarationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionDeclarationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionDeclarationContext)
+	return nil
 }
 
 func (s *EnumItemContext) Use() antlr.TerminalNode {
@@ -20057,35 +18609,21 @@ func (s *EnumItemContext) Use() antlr.TerminalNode {
 }
 
 func (s *EnumItemContext) QualifiedNamespaceNameList() IQualifiedNamespaceNameListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameListContext)
+	return nil
 }
 
 func (s *EnumItemContext) TraitAdaptations() ITraitAdaptationsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITraitAdaptationsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITraitAdaptationsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITraitAdaptationsContext)
+	return nil
 }
 
 func (s *EnumItemContext) GetRuleContext() antlr.RuleContext {
@@ -20101,11 +18639,12 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 	_ = this
 
 	localctx = NewEnumItemContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 176, PHPParserRULE_enumItem)
 	var _la int
 
 	p.SetState(1352)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20115,7 +18654,7 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1316)
-			p.Match(PHPParserCase)
+			p.MatchFast(PHPParserCase)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20126,16 +18665,15 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 			p.Identifier()
 		}
 		p.SetState(1320)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserEq {
 			{
 				p.SetState(1318)
-				p.Match(PHPParserEq)
+				p.MatchFast(PHPParserEq)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20149,7 +18687,7 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 		}
 		{
 			p.SetState(1322)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20159,11 +18697,10 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1325)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAttributeStart {
 			{
@@ -20173,11 +18710,10 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 
 		}
 		p.SetState(1328)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAbstract || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&2327872274433) != 0) {
 			{
@@ -20188,14 +18724,14 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 		}
 		{
 			p.SetState(1330)
-			p.Match(PHPParserConst)
+			p.MatchFast(PHPParserConst)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1332)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 150, p.GetParserRuleContext()) == 1 {
 			{
@@ -20211,16 +18747,15 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 			p.IdentifierInitializer()
 		}
 		p.SetState(1339)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserComma {
 			{
 				p.SetState(1335)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20232,15 +18767,15 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 			}
 
 			p.SetState(1341)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1342)
-			p.Match(PHPParserSemiColon)
+			p.MatchFast(PHPParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20250,11 +18785,10 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(1345)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAbstract || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&2327872274433) != 0) {
 			{
@@ -20272,7 +18806,7 @@ func (p *PHPParser) EnumItem() (localctx IEnumItemContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1348)
-			p.Match(PHPParserUse)
+			p.MatchFast(PHPParserUse)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20366,7 +18900,7 @@ func (s *ExpressionListContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20375,23 +18909,16 @@ func (s *ExpressionListContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ExpressionListContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ExpressionListContext) AllComma() []antlr.TerminalNode {
@@ -20415,6 +18942,7 @@ func (p *PHPParser) ExpressionList() (localctx IExpressionListContext) {
 	_ = this
 
 	localctx = NewExpressionListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 178, PHPParserRULE_expressionList)
 	var _la int
 
@@ -20424,16 +18952,15 @@ func (p *PHPParser) ExpressionList() (localctx IExpressionListContext) {
 		p.expression(0)
 	}
 	p.SetState(1359)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(1355)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20445,11 +18972,11 @@ func (p *PHPParser) ExpressionList() (localctx IExpressionListContext) {
 		}
 
 		p.SetState(1361)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -20518,19 +19045,12 @@ func (s *ParenthesesContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *ParenthesesContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ParenthesesContext) CloseRoundBracket() antlr.TerminalNode {
@@ -20550,11 +19070,12 @@ func (p *PHPParser) Parentheses() (localctx IParenthesesContext) {
 	_ = this
 
 	localctx = NewParenthesesContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 180, PHPParserRULE_parentheses)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1362)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20566,7 +19087,7 @@ func (p *PHPParser) Parentheses() (localctx IParenthesesContext) {
 	}
 	{
 		p.SetState(1364)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -20648,7 +19169,7 @@ func (s *FullyQualifiedNamespaceExprContext) AllIdentifier() []IIdentifierContex
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIdentifierContext); ok {
-			tst[i] = t.(IIdentifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -20657,23 +19178,16 @@ func (s *FullyQualifiedNamespaceExprContext) AllIdentifier() []IIdentifierContex
 }
 
 func (s *FullyQualifiedNamespaceExprContext) Identifier(i int) IIdentifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
+		if child, ok := ctx.(IIdentifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *FullyQualifiedNamespaceExprContext) AllNamespaceSeparator() []antlr.TerminalNode {
@@ -20697,6 +19211,7 @@ func (p *PHPParser) FullyQualifiedNamespaceExpr() (localctx IFullyQualifiedNames
 	_ = this
 
 	localctx = NewFullyQualifiedNamespaceExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 182, PHPParserRULE_fullyQualifiedNamespaceExpr)
 	var _la int
 
@@ -20704,16 +19219,15 @@ func (p *PHPParser) FullyQualifiedNamespaceExpr() (localctx IFullyQualifiedNames
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1367)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserNamespaceSeparator {
 		{
 			p.SetState(1366)
-			p.Match(PHPParserNamespaceSeparator)
+			p.MatchFast(PHPParserNamespaceSeparator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -20727,14 +19241,14 @@ func (p *PHPParser) FullyQualifiedNamespaceExpr() (localctx IFullyQualifiedNames
 	}
 	{
 		p.SetState(1370)
-		p.Match(PHPParserNamespaceSeparator)
+		p.MatchFast(PHPParserNamespaceSeparator)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1376)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20750,7 +19264,7 @@ func (p *PHPParser) FullyQualifiedNamespaceExpr() (localctx IFullyQualifiedNames
 			}
 			{
 				p.SetState(1372)
-				p.Match(PHPParserNamespaceSeparator)
+				p.MatchFast(PHPParserNamespaceSeparator)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -20759,7 +19273,7 @@ func (p *PHPParser) FullyQualifiedNamespaceExpr() (localctx IFullyQualifiedNames
 
 		}
 		p.SetState(1378)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -20834,35 +19348,21 @@ func NewStaticClassExprContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *StaticClassExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StaticClassExprContext) StaticClassExprFunctionMember() IStaticClassExprFunctionMemberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprFunctionMemberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprFunctionMemberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprFunctionMemberContext)
+	return nil
 }
 
 func (s *StaticClassExprContext) StaticClassExprVariableMember() IStaticClassExprVariableMemberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprVariableMemberContext)
+	return nil
 }
 
 func (s *StaticClassExprContext) GetRuleContext() antlr.RuleContext {
@@ -20878,9 +19378,10 @@ func (p *PHPParser) StaticClassExpr() (localctx IStaticClassExprContext) {
 	_ = this
 
 	localctx = NewStaticClassExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 184, PHPParserRULE_staticClassExpr)
 	p.SetState(1383)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -20966,19 +19467,12 @@ func NewStaticClassExprFunctionMemberContext(parser antlr.Parser, parent antlr.P
 func (s *StaticClassExprFunctionMemberContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StaticClassExprFunctionMemberContext) StaticClass() IStaticClassContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassContext)
+	return nil
 }
 
 func (s *StaticClassExprFunctionMemberContext) DoubleColon() antlr.TerminalNode {
@@ -20986,19 +19480,12 @@ func (s *StaticClassExprFunctionMemberContext) DoubleColon() antlr.TerminalNode 
 }
 
 func (s *StaticClassExprFunctionMemberContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *StaticClassExprFunctionMemberContext) GetRuleContext() antlr.RuleContext {
@@ -21014,6 +19501,7 @@ func (p *PHPParser) StaticClassExprFunctionMember() (localctx IStaticClassExprFu
 	_ = this
 
 	localctx = NewStaticClassExprFunctionMemberContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 186, PHPParserRULE_staticClassExprFunctionMember)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -21022,7 +19510,7 @@ func (p *PHPParser) StaticClassExprFunctionMember() (localctx IStaticClassExprFu
 	}
 	{
 		p.SetState(1386)
-		p.Match(PHPParserDoubleColon)
+		p.MatchFast(PHPParserDoubleColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21095,19 +19583,12 @@ func NewStaticClassExprVariableMemberContext(parser antlr.Parser, parent antlr.P
 func (s *StaticClassExprVariableMemberContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StaticClassExprVariableMemberContext) StaticClass() IStaticClassContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassContext)
+	return nil
 }
 
 func (s *StaticClassExprVariableMemberContext) DoubleColon() antlr.TerminalNode {
@@ -21115,19 +19596,12 @@ func (s *StaticClassExprVariableMemberContext) DoubleColon() antlr.TerminalNode 
 }
 
 func (s *StaticClassExprVariableMemberContext) Variable() IVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableContext)
+	return nil
 }
 
 func (s *StaticClassExprVariableMemberContext) GetRuleContext() antlr.RuleContext {
@@ -21143,6 +19617,7 @@ func (p *PHPParser) StaticClassExprVariableMember() (localctx IStaticClassExprVa
 	_ = this
 
 	localctx = NewStaticClassExprVariableMemberContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 188, PHPParserRULE_staticClassExprVariableMember)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -21151,7 +19626,7 @@ func (p *PHPParser) StaticClassExprVariableMember() (localctx IStaticClassExprVa
 	}
 	{
 		p.SetState(1390)
-		p.Match(PHPParserDoubleColon)
+		p.MatchFast(PHPParserDoubleColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -21225,67 +19700,39 @@ func NewStaticClassContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *StaticClassContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StaticClassContext) FullyQualifiedNamespaceExpr() IFullyQualifiedNamespaceExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFullyQualifiedNamespaceExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFullyQualifiedNamespaceExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFullyQualifiedNamespaceExprContext)
+	return nil
 }
 
 func (s *StaticClassContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *StaticClassContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *StaticClassContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *StaticClassContext) GetRuleContext() antlr.RuleContext {
@@ -21301,9 +19748,10 @@ func (p *PHPParser) StaticClass() (localctx IStaticClassContext) {
 	_ = this
 
 	localctx = NewStaticClassContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 190, PHPParserRULE_staticClass)
 	p.SetState(1397)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21408,19 +19856,12 @@ func NewMemberCallKeyContext(parser antlr.Parser, parent antlr.ParserRuleContext
 func (s *MemberCallKeyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *MemberCallKeyContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *MemberCallKeyContext) Require() antlr.TerminalNode {
@@ -21432,35 +19873,21 @@ func (s *MemberCallKeyContext) RequireOnce() antlr.TerminalNode {
 }
 
 func (s *MemberCallKeyContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *MemberCallKeyContext) Variable() IVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableContext)
+	return nil
 }
 
 func (s *MemberCallKeyContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -21468,19 +19895,12 @@ func (s *MemberCallKeyContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *MemberCallKeyContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MemberCallKeyContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -21500,83 +19920,86 @@ func (p *PHPParser) MemberCallKey() (localctx IMemberCallKeyContext) {
 	_ = this
 
 	localctx = NewMemberCallKeyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 192, PHPParserRULE_memberCallKey)
 	p.SetState(1408)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1399)
-			p.Identifier()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserRequire:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1400)
-			p.Match(PHPParserRequire)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1399)
+				p.Identifier()
 			}
-		}
 
-	case PHPParserRequireOnce:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1401)
-			p.Match(PHPParserRequireOnce)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserRequire:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1400)
+				p.MatchFast(PHPParserRequire)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserStartNowDoc, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(1402)
-			p.String_()
-		}
-
-	case PHPParserDollar, PHPParserVarName:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(1403)
-			p.Variable()
-		}
-
-	case PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 6)
-		{
-			p.SetState(1404)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserRequireOnce:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1401)
+				p.MatchFast(PHPParserRequireOnce)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1405)
-			p.expression(0)
-		}
-		{
-			p.SetState(1406)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserStartNowDoc, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(1402)
+				p.String_()
+			}
+
+		case PHPParserDollar, PHPParserVarName:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(1403)
+				p.Variable()
+			}
+
+		case PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 6)
+			{
+				p.SetState(1404)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1405)
+				p.expression(0)
+			}
+			{
+				p.SetState(1406)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -21641,51 +20064,30 @@ func NewIndexMemberCallKeyContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *IndexMemberCallKeyContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *IndexMemberCallKeyContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *IndexMemberCallKeyContext) NumericConstant() INumericConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INumericConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INumericConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INumericConstantContext)
+	return nil
 }
 
 func (s *IndexMemberCallKeyContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IndexMemberCallKeyContext) GetRuleContext() antlr.RuleContext {
@@ -21701,9 +20103,10 @@ func (p *PHPParser) IndexMemberCallKey() (localctx IIndexMemberCallKeyContext) {
 	_ = this
 
 	localctx = NewIndexMemberCallKeyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 194, PHPParserRULE_indexMemberCallKey)
 	p.SetState(1413)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21797,19 +20200,12 @@ func NewDynamicStaticClassExprContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *DynamicStaticClassExprContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DynamicStaticClassExprContext) DynamicStaticReceiver() IDynamicStaticReceiverContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDynamicStaticReceiverContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDynamicStaticReceiverContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDynamicStaticReceiverContext)
+	return nil
 }
 
 func (s *DynamicStaticClassExprContext) DoubleColon() antlr.TerminalNode {
@@ -21817,35 +20213,21 @@ func (s *DynamicStaticClassExprContext) DoubleColon() antlr.TerminalNode {
 }
 
 func (s *DynamicStaticClassExprContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *DynamicStaticClassExprContext) Variable() IVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableContext)
+	return nil
 }
 
 func (s *DynamicStaticClassExprContext) GetRuleContext() antlr.RuleContext {
@@ -21861,9 +20243,10 @@ func (p *PHPParser) DynamicStaticClassExpr() (localctx IDynamicStaticClassExprCo
 	_ = this
 
 	localctx = NewDynamicStaticClassExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 196, PHPParserRULE_dynamicStaticClassExpr)
 	p.SetState(1423)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -21877,7 +20260,7 @@ func (p *PHPParser) DynamicStaticClassExpr() (localctx IDynamicStaticClassExprCo
 		}
 		{
 			p.SetState(1416)
-			p.Match(PHPParserDoubleColon)
+			p.MatchFast(PHPParserDoubleColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21896,7 +20279,7 @@ func (p *PHPParser) DynamicStaticClassExpr() (localctx IDynamicStaticClassExprCo
 		}
 		{
 			p.SetState(1420)
-			p.Match(PHPParserDoubleColon)
+			p.MatchFast(PHPParserDoubleColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -21974,35 +20357,21 @@ func NewDynamicStaticReceiverContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *DynamicStaticReceiverContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DynamicStaticReceiverContext) StaticClassExpr() IStaticClassExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverContext) DynamicStaticReceiverBase() IDynamicStaticReceiverBaseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDynamicStaticReceiverBaseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDynamicStaticReceiverBaseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDynamicStaticReceiverBaseContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverContext) AllDynamicStaticReceiverAccess() []IDynamicStaticReceiverAccessContext {
@@ -22018,7 +20387,7 @@ func (s *DynamicStaticReceiverContext) AllDynamicStaticReceiverAccess() []IDynam
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IDynamicStaticReceiverAccessContext); ok {
-			tst[i] = t.(IDynamicStaticReceiverAccessContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22027,23 +20396,16 @@ func (s *DynamicStaticReceiverContext) AllDynamicStaticReceiverAccess() []IDynam
 }
 
 func (s *DynamicStaticReceiverContext) DynamicStaticReceiverAccess(i int) IDynamicStaticReceiverAccessContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDynamicStaticReceiverAccessContext); ok {
+		if child, ok := ctx.(IDynamicStaticReceiverAccessContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDynamicStaticReceiverAccessContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverContext) GetRuleContext() antlr.RuleContext {
@@ -22059,11 +20421,12 @@ func (p *PHPParser) DynamicStaticReceiver() (localctx IDynamicStaticReceiverCont
 	_ = this
 
 	localctx = NewDynamicStaticReceiverContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 198, PHPParserRULE_dynamicStaticReceiver)
 	var _la int
 
 	p.SetState(1433)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22083,11 +20446,10 @@ func (p *PHPParser) DynamicStaticReceiver() (localctx IDynamicStaticReceiverCont
 			p.DynamicStaticReceiverBase()
 		}
 		p.SetState(1430)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for (int64((_la-193)) & ^0x3f) == 0 && ((int64(1)<<(_la-193))&335544353) != 0 {
 			{
@@ -22096,11 +20458,11 @@ func (p *PHPParser) DynamicStaticReceiver() (localctx IDynamicStaticReceiverCont
 			}
 
 			p.SetState(1432)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	case antlr.ATNInvalidAltNumber:
@@ -22169,51 +20531,30 @@ func NewDynamicStaticReceiverBaseContext(parser antlr.Parser, parent antlr.Parse
 func (s *DynamicStaticReceiverBaseContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *DynamicStaticReceiverBaseContext) FunctionCall() IFunctionCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverBaseContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverBaseContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverBaseContext) GetRuleContext() antlr.RuleContext {
@@ -22229,9 +20570,10 @@ func (p *PHPParser) DynamicStaticReceiverBase() (localctx IDynamicStaticReceiver
 	_ = this
 
 	localctx = NewDynamicStaticReceiverBaseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 200, PHPParserRULE_dynamicStaticReceiverBase)
 	p.SetState(1438)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -22330,35 +20672,21 @@ func (s *DynamicStaticReceiverAccessContext) ObjectOperator() antlr.TerminalNode
 }
 
 func (s *DynamicStaticReceiverAccessContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverAccessContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverAccessContext) NullsafeObjectOperator() antlr.TerminalNode {
@@ -22366,19 +20694,12 @@ func (s *DynamicStaticReceiverAccessContext) NullsafeObjectOperator() antlr.Term
 }
 
 func (s *DynamicStaticReceiverAccessContext) SquareCurlyExpression() ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (s *DynamicStaticReceiverAccessContext) GetRuleContext() antlr.RuleContext {
@@ -22394,84 +20715,85 @@ func (p *PHPParser) DynamicStaticReceiverAccess() (localctx IDynamicStaticReceiv
 	_ = this
 
 	localctx = NewDynamicStaticReceiverAccessContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 202, PHPParserRULE_dynamicStaticReceiverAccess)
 	var _la int
 
 	p.SetState(1451)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserObjectOperator:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1440)
-			p.Match(PHPParserObjectOperator)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1441)
-			p.MemberCallKey()
-		}
-		p.SetState(1443)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserOpenRoundBracket {
+		switch _lookahead {
+		case PHPParserObjectOperator:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1442)
-				p.Arguments()
+				p.SetState(1440)
+				p.MatchFast(PHPParserObjectOperator)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-
-	case PHPParserNullsafeObjectOperator:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1445)
-			p.Match(PHPParserNullsafeObjectOperator)
+			{
+				p.SetState(1441)
+				p.MemberCallKey()
+			}
+			p.SetState(1443)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(1446)
-			p.MemberCallKey()
-		}
-		p.SetState(1448)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserOpenRoundBracket {
-			{
-				p.SetState(1447)
-				p.Arguments()
+			if _la == PHPParserOpenRoundBracket {
+				{
+					p.SetState(1442)
+					p.Arguments()
+				}
+
 			}
 
-		}
+		case PHPParserNullsafeObjectOperator:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1445)
+				p.MatchFast(PHPParserNullsafeObjectOperator)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1446)
+				p.MemberCallKey()
+			}
+			p.SetState(1448)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-	case PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1450)
-			p.SquareCurlyExpression()
-		}
+			if _la == PHPParserOpenRoundBracket {
+				{
+					p.SetState(1447)
+					p.Arguments()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+
+		case PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1450)
+				p.SquareCurlyExpression()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -22546,11 +20868,9 @@ type SpecialWordExpressionContext struct {
 }
 
 func NewSpecialWordExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *SpecialWordExpressionContext {
-	var p = new(SpecialWordExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &SpecialWordExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22572,19 +20892,12 @@ func (s *SpecialWordExpressionContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *SpecialWordExpressionContext) AssignmentList() IAssignmentListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentListContext)
+	return nil
 }
 
 func (s *SpecialWordExpressionContext) CloseRoundBracket() antlr.TerminalNode {
@@ -22596,19 +20909,12 @@ func (s *SpecialWordExpressionContext) Eq() antlr.TerminalNode {
 }
 
 func (s *SpecialWordExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SpecialWordExpressionContext) Throw() antlr.TerminalNode {
@@ -22620,11 +20926,9 @@ type ShortQualifiedNameExpressionContext struct {
 }
 
 func NewShortQualifiedNameExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ShortQualifiedNameExpressionContext {
-	var p = new(ShortQualifiedNameExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ShortQualifiedNameExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22634,19 +20938,12 @@ func (s *ShortQualifiedNameExpressionContext) GetRuleContext() antlr.RuleContext
 }
 
 func (s *ShortQualifiedNameExpressionContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *ShortQualifiedNameExpressionContext) NamespaceSeparator() antlr.TerminalNode {
@@ -22658,11 +20955,9 @@ type ArrayCreationExpressionContext struct {
 }
 
 func NewArrayCreationExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ArrayCreationExpressionContext {
-	var p = new(ArrayCreationExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ArrayCreationExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22672,19 +20967,12 @@ func (s *ArrayCreationExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *ArrayCreationExpressionContext) ArrayCreation() IArrayCreationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayCreationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayCreationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayCreationContext)
+	return nil
 }
 
 type BackQuoteStringExpressionContext struct {
@@ -22692,11 +20980,9 @@ type BackQuoteStringExpressionContext struct {
 }
 
 func NewBackQuoteStringExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *BackQuoteStringExpressionContext {
-	var p = new(BackQuoteStringExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &BackQuoteStringExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22714,11 +21000,9 @@ type MemberCallExpressionContext struct {
 }
 
 func NewMemberCallExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *MemberCallExpressionContext {
-	var p = new(MemberCallExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &MemberCallExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22728,19 +21012,12 @@ func (s *MemberCallExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *MemberCallExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MemberCallExpressionContext) ObjectOperator() antlr.TerminalNode {
@@ -22748,19 +21025,12 @@ func (s *MemberCallExpressionContext) ObjectOperator() antlr.TerminalNode {
 }
 
 func (s *MemberCallExpressionContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *MemberCallExpressionContext) NullsafeObjectOperator() antlr.TerminalNode {
@@ -22772,11 +21042,9 @@ type ArrayCreationUnpackExpressionContext struct {
 }
 
 func NewArrayCreationUnpackExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ArrayCreationUnpackExpressionContext {
-	var p = new(ArrayCreationUnpackExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ArrayCreationUnpackExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22786,19 +21054,12 @@ func (s *ArrayCreationUnpackExpressionContext) GetRuleContext() antlr.RuleContex
 }
 
 func (s *ArrayCreationUnpackExpressionContext) LeftArrayCreation() ILeftArrayCreationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILeftArrayCreationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILeftArrayCreationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILeftArrayCreationContext)
+	return nil
 }
 
 func (s *ArrayCreationUnpackExpressionContext) Eq() antlr.TerminalNode {
@@ -22806,19 +21067,12 @@ func (s *ArrayCreationUnpackExpressionContext) Eq() antlr.TerminalNode {
 }
 
 func (s *ArrayCreationUnpackExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type KeywordNewExpressionContext struct {
@@ -22826,11 +21080,9 @@ type KeywordNewExpressionContext struct {
 }
 
 func NewKeywordNewExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *KeywordNewExpressionContext {
-	var p = new(KeywordNewExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &KeywordNewExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22840,19 +21092,12 @@ func (s *KeywordNewExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *KeywordNewExpressionContext) NewExpr() INewExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewExprContext)
+	return nil
 }
 
 type MatchExpressionContext struct {
@@ -22860,11 +21105,9 @@ type MatchExpressionContext struct {
 }
 
 func NewMatchExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *MatchExpressionContext {
-	var p = new(MatchExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &MatchExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22874,19 +21117,12 @@ func (s *MatchExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *MatchExpressionContext) MatchExpr() IMatchExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMatchExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMatchExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMatchExprContext)
+	return nil
 }
 
 type FunctionCallExpressionContext struct {
@@ -22894,11 +21130,9 @@ type FunctionCallExpressionContext struct {
 }
 
 func NewFunctionCallExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *FunctionCallExpressionContext {
-	var p = new(FunctionCallExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &FunctionCallExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22908,35 +21142,21 @@ func (s *FunctionCallExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *FunctionCallExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *FunctionCallExpressionContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 type LogicalExpressionContext struct {
@@ -22945,11 +21165,9 @@ type LogicalExpressionContext struct {
 }
 
 func NewLogicalExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *LogicalExpressionContext {
-	var p = new(LogicalExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &LogicalExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -22975,7 +21193,7 @@ func (s *LogicalExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -22984,23 +21202,16 @@ func (s *LogicalExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *LogicalExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *LogicalExpressionContext) LogicalAnd() antlr.TerminalNode {
@@ -23020,11 +21231,9 @@ type PrintExpressionContext struct {
 }
 
 func NewPrintExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *PrintExpressionContext {
-	var p = new(PrintExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &PrintExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23038,19 +21247,12 @@ func (s *PrintExpressionContext) Print() antlr.TerminalNode {
 }
 
 func (s *PrintExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type PostfixIncDecExpressionContext struct {
@@ -23058,11 +21260,9 @@ type PostfixIncDecExpressionContext struct {
 }
 
 func NewPostfixIncDecExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *PostfixIncDecExpressionContext {
-	var p = new(PostfixIncDecExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &PostfixIncDecExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23072,19 +21272,12 @@ func (s *PostfixIncDecExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *PostfixIncDecExpressionContext) AssignableChain() IAssignableChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableChainContext)
+	return nil
 }
 
 func (s *PostfixIncDecExpressionContext) Inc() antlr.TerminalNode {
@@ -23100,11 +21293,9 @@ type FunctionCallAssignableReferenceAssignmentExpressionContext struct {
 }
 
 func NewFunctionCallAssignableReferenceAssignmentExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *FunctionCallAssignableReferenceAssignmentExpressionContext {
-	var p = new(FunctionCallAssignableReferenceAssignmentExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &FunctionCallAssignableReferenceAssignmentExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23114,19 +21305,12 @@ func (s *FunctionCallAssignableReferenceAssignmentExpressionContext) GetRuleCont
 }
 
 func (s *FunctionCallAssignableReferenceAssignmentExpressionContext) FunctionCallAssignable() IFunctionCallAssignableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallAssignableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallAssignableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallAssignableContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableReferenceAssignmentExpressionContext) Eq() antlr.TerminalNode {
@@ -23138,19 +21322,12 @@ func (s *FunctionCallAssignableReferenceAssignmentExpressionContext) Ampersand()
 }
 
 func (s *FunctionCallAssignableReferenceAssignmentExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type IncludeExpressionContext struct {
@@ -23158,11 +21335,9 @@ type IncludeExpressionContext struct {
 }
 
 func NewIncludeExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *IncludeExpressionContext {
-	var p = new(IncludeExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &IncludeExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23172,19 +21347,12 @@ func (s *IncludeExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *IncludeExpressionContext) Include() IIncludeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIncludeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIncludeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIncludeContext)
+	return nil
 }
 
 func (s *IncludeExpressionContext) Set_Include_Path() antlr.TerminalNode {
@@ -23192,19 +21360,12 @@ func (s *IncludeExpressionContext) Set_Include_Path() antlr.TerminalNode {
 }
 
 func (s *IncludeExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type IndexCallExpressionContext struct {
@@ -23212,11 +21373,9 @@ type IndexCallExpressionContext struct {
 }
 
 func NewIndexCallExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *IndexCallExpressionContext {
-	var p = new(IndexCallExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &IndexCallExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23226,19 +21385,12 @@ func (s *IndexCallExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *IndexCallExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IndexCallExpressionContext) OpenSquareBracket() antlr.TerminalNode {
@@ -23246,19 +21398,12 @@ func (s *IndexCallExpressionContext) OpenSquareBracket() antlr.TerminalNode {
 }
 
 func (s *IndexCallExpressionContext) IndexMemberCallKey() IIndexMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndexMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexMemberCallKeyContext)
+	return nil
 }
 
 func (s *IndexCallExpressionContext) CloseSquareBracket() antlr.TerminalNode {
@@ -23270,11 +21415,9 @@ type ReferenceAssignmentExpressionContext struct {
 }
 
 func NewReferenceAssignmentExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ReferenceAssignmentExpressionContext {
-	var p = new(ReferenceAssignmentExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ReferenceAssignmentExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23284,19 +21427,12 @@ func (s *ReferenceAssignmentExpressionContext) GetRuleContext() antlr.RuleContex
 }
 
 func (s *ReferenceAssignmentExpressionContext) AssignableChain() IAssignableChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableChainContext)
+	return nil
 }
 
 func (s *ReferenceAssignmentExpressionContext) Eq() antlr.TerminalNode {
@@ -23308,19 +21444,12 @@ func (s *ReferenceAssignmentExpressionContext) Ampersand() antlr.TerminalNode {
 }
 
 func (s *ReferenceAssignmentExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type CloneExpressionContext struct {
@@ -23328,11 +21457,9 @@ type CloneExpressionContext struct {
 }
 
 func NewCloneExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *CloneExpressionContext {
-	var p = new(CloneExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &CloneExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23346,19 +21473,12 @@ func (s *CloneExpressionContext) Clone() antlr.TerminalNode {
 }
 
 func (s *CloneExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type UnaryOperatorExpressionContext struct {
@@ -23366,11 +21486,9 @@ type UnaryOperatorExpressionContext struct {
 }
 
 func NewUnaryOperatorExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *UnaryOperatorExpressionContext {
-	var p = new(UnaryOperatorExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &UnaryOperatorExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23380,19 +21498,12 @@ func (s *UnaryOperatorExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *UnaryOperatorExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *UnaryOperatorExpressionContext) Tilde() antlr.TerminalNode {
@@ -23420,11 +21531,9 @@ type FunctionCallAssignableAssignmentExpressionContext struct {
 }
 
 func NewFunctionCallAssignableAssignmentExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *FunctionCallAssignableAssignmentExpressionContext {
-	var p = new(FunctionCallAssignableAssignmentExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &FunctionCallAssignableAssignmentExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23434,51 +21543,30 @@ func (s *FunctionCallAssignableAssignmentExpressionContext) GetRuleContext() ant
 }
 
 func (s *FunctionCallAssignableAssignmentExpressionContext) FunctionCallAssignable() IFunctionCallAssignableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallAssignableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallAssignableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallAssignableContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableAssignmentExpressionContext) AssignmentOperator() IAssignmentOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentOperatorContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableAssignmentExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type ParenthesisExpressionContext struct {
@@ -23486,11 +21574,9 @@ type ParenthesisExpressionContext struct {
 }
 
 func NewParenthesisExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ParenthesisExpressionContext {
-	var p = new(ParenthesisExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ParenthesisExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23504,19 +21590,12 @@ func (s *ParenthesisExpressionContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *ParenthesisExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ParenthesisExpressionContext) CloseRoundBracket() antlr.TerminalNode {
@@ -23529,11 +21608,9 @@ type SpaceshipExpressionContext struct {
 }
 
 func NewSpaceshipExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *SpaceshipExpressionContext {
-	var p = new(SpaceshipExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &SpaceshipExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23559,7 +21636,7 @@ func (s *SpaceshipExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23568,23 +21645,16 @@ func (s *SpaceshipExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *SpaceshipExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SpaceshipExpressionContext) Spaceship() antlr.TerminalNode {
@@ -23597,11 +21667,9 @@ type ConditionalExpressionContext struct {
 }
 
 func NewConditionalExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ConditionalExpressionContext {
-	var p = new(ConditionalExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ConditionalExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23627,7 +21695,7 @@ func (s *ConditionalExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23636,23 +21704,16 @@ func (s *ConditionalExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ConditionalExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ConditionalExpressionContext) Colon() antlr.TerminalNode {
@@ -23668,11 +21729,9 @@ type DynamicStaticClassAccessExpressionContext struct {
 }
 
 func NewDynamicStaticClassAccessExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *DynamicStaticClassAccessExpressionContext {
-	var p = new(DynamicStaticClassAccessExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &DynamicStaticClassAccessExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23682,19 +21741,12 @@ func (s *DynamicStaticClassAccessExpressionContext) GetRuleContext() antlr.RuleC
 }
 
 func (s *DynamicStaticClassAccessExpressionContext) DynamicStaticClassExpr() IDynamicStaticClassExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDynamicStaticClassExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDynamicStaticClassExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDynamicStaticClassExprContext)
+	return nil
 }
 
 type TemplateExpressionContext struct {
@@ -23702,11 +21754,9 @@ type TemplateExpressionContext struct {
 }
 
 func NewTemplateExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *TemplateExpressionContext {
-	var p = new(TemplateExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &TemplateExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23728,19 +21778,12 @@ func (s *TemplateExpressionContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *TemplateExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *TemplateExpressionContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -23752,11 +21795,9 @@ type VariableExpressionContext struct {
 }
 
 func NewVariableExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *VariableExpressionContext {
-	var p = new(VariableExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &VariableExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23766,19 +21807,12 @@ func (s *VariableExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *VariableExpressionContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *VariableExpressionContext) Ampersand() antlr.TerminalNode {
@@ -23791,11 +21825,9 @@ type NullCoalescingExpressionContext struct {
 }
 
 func NewNullCoalescingExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *NullCoalescingExpressionContext {
-	var p = new(NullCoalescingExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &NullCoalescingExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23821,7 +21853,7 @@ func (s *NullCoalescingExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23830,23 +21862,16 @@ func (s *NullCoalescingExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *NullCoalescingExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *NullCoalescingExpressionContext) NullCoalescing() antlr.TerminalNode {
@@ -23858,11 +21883,9 @@ type DefinedOrScanDefinedExpressionContext struct {
 }
 
 func NewDefinedOrScanDefinedExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *DefinedOrScanDefinedExpressionContext {
-	var p = new(DefinedOrScanDefinedExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &DefinedOrScanDefinedExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23872,19 +21895,12 @@ func (s *DefinedOrScanDefinedExpressionContext) GetRuleContext() antlr.RuleConte
 }
 
 func (s *DefinedOrScanDefinedExpressionContext) DefineExpr() IDefineExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IDefineExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IDefineExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IDefineExprContext)
+	return nil
 }
 
 type ArithmeticExpressionContext struct {
@@ -23893,11 +21909,9 @@ type ArithmeticExpressionContext struct {
 }
 
 func NewArithmeticExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ArithmeticExpressionContext {
-	var p = new(ArithmeticExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ArithmeticExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23923,7 +21937,7 @@ func (s *ArithmeticExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -23932,23 +21946,16 @@ func (s *ArithmeticExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ArithmeticExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ArithmeticExpressionContext) Pow() antlr.TerminalNode {
@@ -23984,11 +21991,9 @@ type ScalarExpressionContext struct {
 }
 
 func NewScalarExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ScalarExpressionContext {
-	var p = new(ScalarExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ScalarExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -23998,35 +22003,21 @@ func (s *ScalarExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *ScalarExpressionContext) Constant() IConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantContext)
+	return nil
 }
 
 func (s *ScalarExpressionContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *ScalarExpressionContext) Label() antlr.TerminalNode {
@@ -24038,11 +22029,9 @@ type PrefixIncDecExpressionContext struct {
 }
 
 func NewPrefixIncDecExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *PrefixIncDecExpressionContext {
-	var p = new(PrefixIncDecExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &PrefixIncDecExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24052,19 +22041,12 @@ func (s *PrefixIncDecExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *PrefixIncDecExpressionContext) AssignableChain() IAssignableChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableChainContext)
+	return nil
 }
 
 func (s *PrefixIncDecExpressionContext) Inc() antlr.TerminalNode {
@@ -24081,11 +22063,9 @@ type ComparisonExpressionContext struct {
 }
 
 func NewComparisonExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ComparisonExpressionContext {
-	var p = new(ComparisonExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ComparisonExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24111,7 +22091,7 @@ func (s *ComparisonExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24120,23 +22100,16 @@ func (s *ComparisonExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ComparisonExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ComparisonExpressionContext) ShiftLeft() antlr.TerminalNode {
@@ -24184,11 +22157,9 @@ type ParentExpressionContext struct {
 }
 
 func NewParentExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ParentExpressionContext {
-	var p = new(ParentExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &ParentExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24206,19 +22177,12 @@ func (s *ParentExpressionContext) DoubleColon() antlr.TerminalNode {
 }
 
 func (s *ParentExpressionContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 type IndexLegacyCallExpressionContext struct {
@@ -24226,11 +22190,9 @@ type IndexLegacyCallExpressionContext struct {
 }
 
 func NewIndexLegacyCallExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *IndexLegacyCallExpressionContext {
-	var p = new(IndexLegacyCallExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &IndexLegacyCallExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24240,19 +22202,12 @@ func (s *IndexLegacyCallExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *IndexLegacyCallExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IndexLegacyCallExpressionContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -24268,19 +22223,12 @@ func (s *IndexLegacyCallExpressionContext) ObjectOperator() antlr.TerminalNode {
 }
 
 func (s *IndexLegacyCallExpressionContext) IndexMemberCallKey() IIndexMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndexMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexMemberCallKeyContext)
+	return nil
 }
 
 type OrdinaryAssignmentExpressionContext struct {
@@ -24288,11 +22236,9 @@ type OrdinaryAssignmentExpressionContext struct {
 }
 
 func NewOrdinaryAssignmentExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *OrdinaryAssignmentExpressionContext {
-	var p = new(OrdinaryAssignmentExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &OrdinaryAssignmentExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24302,51 +22248,30 @@ func (s *OrdinaryAssignmentExpressionContext) GetRuleContext() antlr.RuleContext
 }
 
 func (s *OrdinaryAssignmentExpressionContext) AssignableChain() IAssignableChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableChainContext)
+	return nil
 }
 
 func (s *OrdinaryAssignmentExpressionContext) AssignmentOperator() IAssignmentOperatorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentOperatorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentOperatorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentOperatorContext)
+	return nil
 }
 
 func (s *OrdinaryAssignmentExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type DirectFunctionCallExpressionContext struct {
@@ -24354,11 +22279,9 @@ type DirectFunctionCallExpressionContext struct {
 }
 
 func NewDirectFunctionCallExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *DirectFunctionCallExpressionContext {
-	var p = new(DirectFunctionCallExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &DirectFunctionCallExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24368,19 +22291,12 @@ func (s *DirectFunctionCallExpressionContext) GetRuleContext() antlr.RuleContext
 }
 
 func (s *DirectFunctionCallExpressionContext) FunctionCall() IFunctionCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallContext)
+	return nil
 }
 
 type CastExpressionContext struct {
@@ -24388,11 +22304,9 @@ type CastExpressionContext struct {
 }
 
 func NewCastExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *CastExpressionContext {
-	var p = new(CastExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &CastExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24406,19 +22320,12 @@ func (s *CastExpressionContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *CastExpressionContext) CastOperation() ICastOperationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICastOperationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ICastOperationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ICastOperationContext)
+	return nil
 }
 
 func (s *CastExpressionContext) CloseRoundBracket() antlr.TerminalNode {
@@ -24426,19 +22333,12 @@ func (s *CastExpressionContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *CastExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type InstanceOfExpressionContext struct {
@@ -24446,11 +22346,9 @@ type InstanceOfExpressionContext struct {
 }
 
 func NewInstanceOfExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *InstanceOfExpressionContext {
-	var p = new(InstanceOfExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &InstanceOfExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24472,7 +22370,7 @@ func (s *InstanceOfExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24481,23 +22379,16 @@ func (s *InstanceOfExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *InstanceOfExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *InstanceOfExpressionContext) InstanceOf() antlr.TerminalNode {
@@ -24509,11 +22400,9 @@ type LambdaFunctionExpressionContext struct {
 }
 
 func NewLambdaFunctionExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *LambdaFunctionExpressionContext {
-	var p = new(LambdaFunctionExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &LambdaFunctionExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24523,19 +22412,12 @@ func (s *LambdaFunctionExpressionContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *LambdaFunctionExpressionContext) LambdaFunctionExpr() ILambdaFunctionExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaFunctionExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaFunctionExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaFunctionExprContext)
+	return nil
 }
 
 type BitwiseExpressionContext struct {
@@ -24544,11 +22426,9 @@ type BitwiseExpressionContext struct {
 }
 
 func NewBitwiseExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *BitwiseExpressionContext {
-	var p = new(BitwiseExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &BitwiseExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24574,7 +22454,7 @@ func (s *BitwiseExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -24583,23 +22463,16 @@ func (s *BitwiseExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *BitwiseExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *BitwiseExpressionContext) Ampersand() antlr.TerminalNode {
@@ -24627,11 +22500,9 @@ type FullyQualifiedNamespaceExpressionContext struct {
 }
 
 func NewFullyQualifiedNamespaceExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *FullyQualifiedNamespaceExpressionContext {
-	var p = new(FullyQualifiedNamespaceExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &FullyQualifiedNamespaceExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24641,19 +22512,12 @@ func (s *FullyQualifiedNamespaceExpressionContext) GetRuleContext() antlr.RuleCo
 }
 
 func (s *FullyQualifiedNamespaceExpressionContext) FullyQualifiedNamespaceExpr() IFullyQualifiedNamespaceExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFullyQualifiedNamespaceExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFullyQualifiedNamespaceExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFullyQualifiedNamespaceExprContext)
+	return nil
 }
 
 type StaticClassAccessExpressionContext struct {
@@ -24661,11 +22525,9 @@ type StaticClassAccessExpressionContext struct {
 }
 
 func NewStaticClassAccessExpressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *StaticClassAccessExpressionContext {
-	var p = new(StaticClassAccessExpressionContext)
-
-	InitEmptyExpressionContext(&p.ExpressionContext)
+	p := &StaticClassAccessExpressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_expression)
 	p.parser = parser
-	p.CopyAll(ctx.(*ExpressionContext))
 
 	return p
 }
@@ -24675,19 +22537,12 @@ func (s *StaticClassAccessExpressionContext) GetRuleContext() antlr.RuleContext 
 }
 
 func (s *StaticClassAccessExpressionContext) StaticClassExpr() IStaticClassExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprContext)
+	return nil
 }
 
 func (s *StaticClassAccessExpressionContext) NamespaceSeparator() antlr.TerminalNode {
@@ -24705,7 +22560,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewExpressionContext(p, p.GetParserRuleContext(), _parentState)
+	var _ruleEntry antlr.ParserRuleContext
+	localctx = NewExpressionContext(p, _parentctx, _parentState)
+
 	var _prevctx IExpressionContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 204
@@ -24722,7 +22579,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1543)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -24731,11 +22588,15 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 1:
 		localctx = NewCloneExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 
 		{
 			p.SetState(1454)
-			p.Match(PHPParserClone)
+			p.MatchFast(PHPParserClone)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24749,6 +22610,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 2:
 		localctx = NewKeywordNewExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1456)
@@ -24758,6 +22623,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 3:
 		localctx = NewLambdaFunctionExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1457)
@@ -24767,6 +22636,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 4:
 		localctx = NewMatchExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1458)
@@ -24776,6 +22649,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 5:
 		localctx = NewDirectFunctionCallExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1459)
@@ -24785,6 +22662,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 6:
 		localctx = NewFullyQualifiedNamespaceExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1460)
@@ -24794,10 +22675,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 7:
 		localctx = NewParentExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1461)
-			p.Match(PHPParserParent_)
+			p.MatchFast(PHPParserParent_)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24805,7 +22690,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1462)
-			p.Match(PHPParserDoubleColon)
+			p.MatchFast(PHPParserDoubleColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24819,6 +22704,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 8:
 		localctx = NewDynamicStaticClassAccessExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1464)
@@ -24828,14 +22717,18 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 9:
 		localctx = NewStaticClassAccessExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		p.SetState(1466)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 168, p.GetParserRuleContext()) == 1 {
 			{
 				p.SetState(1465)
-				p.Match(PHPParserNamespaceSeparator)
+				p.MatchFast(PHPParserNamespaceSeparator)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -24853,6 +22746,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 10:
 		localctx = NewShortQualifiedNameExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1469)
@@ -24862,10 +22759,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 11:
 		localctx = NewShortQualifiedNameExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1470)
-			p.Match(PHPParserNamespaceSeparator)
+			p.MatchFast(PHPParserNamespaceSeparator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24879,18 +22780,21 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 12:
 		localctx = NewVariableExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		p.SetState(1473)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAmpersand {
 			{
 				p.SetState(1472)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -24906,6 +22810,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 13:
 		localctx = NewArrayCreationExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1476)
@@ -24915,6 +22823,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 14:
 		localctx = NewScalarExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1477)
@@ -24924,6 +22836,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 15:
 		localctx = NewScalarExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1478)
@@ -24933,6 +22849,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 16:
 		localctx = NewDefinedOrScanDefinedExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1479)
@@ -24942,10 +22862,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 17:
 		localctx = NewPrintExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1480)
-			p.Match(PHPParserPrint)
+			p.MatchFast(PHPParserPrint)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24959,10 +22883,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 18:
 		localctx = NewScalarExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1482)
-			p.Match(PHPParserLabel)
+			p.MatchFast(PHPParserLabel)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24972,10 +22900,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 19:
 		localctx = NewBackQuoteStringExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1483)
-			p.Match(PHPParserBackQuoteString)
+			p.MatchFast(PHPParserBackQuoteString)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -24985,10 +22917,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 20:
 		localctx = NewParenthesisExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1484)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25000,7 +22936,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1486)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25010,6 +22946,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 21:
 		localctx = NewIncludeExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1488)
@@ -25019,10 +22959,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 22:
 		localctx = NewIncludeExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1489)
-			p.Match(PHPParserSet_Include_Path)
+			p.MatchFast(PHPParserSet_Include_Path)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25036,10 +22980,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 23:
 		localctx = NewSpecialWordExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1491)
-			p.Match(PHPParserYield)
+			p.MatchFast(PHPParserYield)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25049,10 +22997,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 24:
 		localctx = NewSpecialWordExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1492)
-			p.Match(PHPParserList)
+			p.MatchFast(PHPParserList)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25060,7 +23012,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1493)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25072,7 +23024,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1495)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25080,7 +23032,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1496)
-			p.Match(PHPParserEq)
+			p.MatchFast(PHPParserEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25094,10 +23046,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 25:
 		localctx = NewSpecialWordExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1499)
-			p.Match(PHPParserThrow)
+			p.MatchFast(PHPParserThrow)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25111,10 +23067,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 26:
 		localctx = NewCastExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1501)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25126,7 +23086,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1503)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25140,6 +23100,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 27:
 		localctx = NewUnaryOperatorExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1506)
@@ -25160,6 +23124,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 28:
 		localctx = NewUnaryOperatorExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1508)
@@ -25180,6 +23148,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 29:
 		localctx = NewPrefixIncDecExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1510)
@@ -25200,6 +23172,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 30:
 		localctx = NewPostfixIncDecExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1512)
@@ -25220,6 +23196,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 31:
 		localctx = NewArrayCreationUnpackExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1515)
@@ -25227,7 +23207,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1516)
-			p.Match(PHPParserEq)
+			p.MatchFast(PHPParserEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25241,6 +23221,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 32:
 		localctx = NewFunctionCallAssignableReferenceAssignmentExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1519)
@@ -25248,7 +23232,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1520)
-			p.Match(PHPParserEq)
+			p.MatchFast(PHPParserEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25256,7 +23240,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1521)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25270,6 +23254,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 33:
 		localctx = NewFunctionCallAssignableAssignmentExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1524)
@@ -25287,6 +23275,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 34:
 		localctx = NewReferenceAssignmentExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1528)
@@ -25294,7 +23286,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1529)
-			p.Match(PHPParserEq)
+			p.MatchFast(PHPParserEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25302,7 +23294,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1530)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25316,6 +23308,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 35:
 		localctx = NewOrdinaryAssignmentExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1533)
@@ -25333,10 +23329,14 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	case 36:
 		localctx = NewTemplateExpressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		_prevctx = localctx
 		{
 			p.SetState(1537)
-			p.Match(PHPParserDoubleQuote)
+			p.MatchFast(PHPParserDoubleQuote)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25344,7 +23344,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1538)
-			p.Match(PHPParserOpenCurlyBracket)
+			p.MatchFast(PHPParserOpenCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25356,7 +23356,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1540)
-			p.Match(PHPParserCloseCurlyBracket)
+			p.MatchFast(PHPParserCloseCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25364,7 +23364,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		{
 			p.SetState(1541)
-			p.Match(PHPParserDoubleQuote)
+			p.MatchFast(PHPParserDoubleQuote)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -25376,7 +23376,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(1627)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -25386,19 +23386,21 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(1625)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
 			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 174, p.GetParserRuleContext()) {
 			case 1:
-				localctx = NewArithmeticExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ArithmeticExpressionContext {
+					return NewArithmeticExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1545)
 
@@ -25409,7 +23411,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1546)
 
-					var _m = p.Match(PHPParserPow)
+					var _m = p.MatchFast(PHPParserPow)
 
 					localctx.(*ArithmeticExpressionContext).op = _m
 					if p.HasError() {
@@ -25423,7 +23425,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 2:
-				localctx = NewInstanceOfExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *InstanceOfExpressionContext {
+					return NewInstanceOfExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1548)
 
@@ -25433,7 +23437,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1549)
-					p.Match(PHPParserInstanceOf)
+					p.MatchFast(PHPParserInstanceOf)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25445,7 +23449,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 3:
-				localctx = NewArithmeticExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ArithmeticExpressionContext {
+					return NewArithmeticExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1551)
 
@@ -25477,7 +23483,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 4:
-				localctx = NewArithmeticExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ArithmeticExpressionContext {
+					return NewArithmeticExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1554)
 
@@ -25509,7 +23517,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 5:
-				localctx = NewComparisonExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ComparisonExpressionContext {
+					return NewComparisonExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1557)
 
@@ -25541,7 +23551,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 6:
-				localctx = NewComparisonExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ComparisonExpressionContext {
+					return NewComparisonExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1560)
 
@@ -25573,7 +23585,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 7:
-				localctx = NewComparisonExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ComparisonExpressionContext {
+					return NewComparisonExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1563)
 
@@ -25605,7 +23619,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 8:
-				localctx = NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *BitwiseExpressionContext {
+					return NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1566)
 
@@ -25616,7 +23632,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1567)
 
-					var _m = p.Match(PHPParserAmpersand)
+					var _m = p.MatchFast(PHPParserAmpersand)
 
 					localctx.(*BitwiseExpressionContext).op = _m
 					if p.HasError() {
@@ -25630,7 +23646,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 9:
-				localctx = NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *BitwiseExpressionContext {
+					return NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1569)
 
@@ -25641,7 +23659,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1570)
 
-					var _m = p.Match(PHPParserCaret)
+					var _m = p.MatchFast(PHPParserCaret)
 
 					localctx.(*BitwiseExpressionContext).op = _m
 					if p.HasError() {
@@ -25655,7 +23673,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 10:
-				localctx = NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *BitwiseExpressionContext {
+					return NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1572)
 
@@ -25666,7 +23686,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1573)
 
-					var _m = p.Match(PHPParserPipe)
+					var _m = p.MatchFast(PHPParserPipe)
 
 					localctx.(*BitwiseExpressionContext).op = _m
 					if p.HasError() {
@@ -25680,7 +23700,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 11:
-				localctx = NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *BitwiseExpressionContext {
+					return NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1575)
 
@@ -25691,7 +23713,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1576)
 
-					var _m = p.Match(PHPParserBooleanAnd)
+					var _m = p.MatchFast(PHPParserBooleanAnd)
 
 					localctx.(*BitwiseExpressionContext).op = _m
 					if p.HasError() {
@@ -25705,7 +23727,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 12:
-				localctx = NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *BitwiseExpressionContext {
+					return NewBitwiseExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1578)
 
@@ -25716,7 +23740,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1579)
 
-					var _m = p.Match(PHPParserBooleanOr)
+					var _m = p.MatchFast(PHPParserBooleanOr)
 
 					localctx.(*BitwiseExpressionContext).op = _m
 					if p.HasError() {
@@ -25730,7 +23754,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 13:
-				localctx = NewConditionalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *ConditionalExpressionContext {
+					return NewConditionalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1581)
 
@@ -25741,7 +23767,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1582)
 
-					var _m = p.Match(PHPParserQuestionMark)
+					var _m = p.MatchFast(PHPParserQuestionMark)
 
 					localctx.(*ConditionalExpressionContext).op = _m
 					if p.HasError() {
@@ -25750,11 +23776,10 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				p.SetState(1584)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
 					{
@@ -25765,7 +23790,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1586)
-					p.Match(PHPParserColon)
+					p.MatchFast(PHPParserColon)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25777,7 +23802,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 14:
-				localctx = NewNullCoalescingExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *NullCoalescingExpressionContext {
+					return NewNullCoalescingExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1588)
 
@@ -25788,7 +23815,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1589)
 
-					var _m = p.Match(PHPParserNullCoalescing)
+					var _m = p.MatchFast(PHPParserNullCoalescing)
 
 					localctx.(*NullCoalescingExpressionContext).op = _m
 					if p.HasError() {
@@ -25802,7 +23829,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 15:
-				localctx = NewSpaceshipExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *SpaceshipExpressionContext {
+					return NewSpaceshipExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1591)
 
@@ -25813,7 +23842,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1592)
 
-					var _m = p.Match(PHPParserSpaceship)
+					var _m = p.MatchFast(PHPParserSpaceship)
 
 					localctx.(*SpaceshipExpressionContext).op = _m
 					if p.HasError() {
@@ -25827,7 +23856,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 16:
-				localctx = NewLogicalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *LogicalExpressionContext {
+					return NewLogicalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1594)
 
@@ -25838,7 +23869,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1595)
 
-					var _m = p.Match(PHPParserLogicalAnd)
+					var _m = p.MatchFast(PHPParserLogicalAnd)
 
 					localctx.(*LogicalExpressionContext).op = _m
 					if p.HasError() {
@@ -25852,7 +23883,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 17:
-				localctx = NewLogicalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *LogicalExpressionContext {
+					return NewLogicalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1597)
 
@@ -25863,7 +23896,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1598)
 
-					var _m = p.Match(PHPParserLogicalXor)
+					var _m = p.MatchFast(PHPParserLogicalXor)
 
 					localctx.(*LogicalExpressionContext).op = _m
 					if p.HasError() {
@@ -25877,7 +23910,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 18:
-				localctx = NewLogicalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *LogicalExpressionContext {
+					return NewLogicalExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1600)
 
@@ -25888,7 +23923,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				{
 					p.SetState(1601)
 
-					var _m = p.Match(PHPParserLogicalOr)
+					var _m = p.MatchFast(PHPParserLogicalOr)
 
 					localctx.(*LogicalExpressionContext).op = _m
 					if p.HasError() {
@@ -25902,7 +23937,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 19:
-				localctx = NewMemberCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *MemberCallExpressionContext {
+					return NewMemberCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1603)
 
@@ -25912,7 +23949,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1604)
-					p.Match(PHPParserObjectOperator)
+					p.MatchFast(PHPParserObjectOperator)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25924,7 +23961,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 20:
-				localctx = NewMemberCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *MemberCallExpressionContext {
+					return NewMemberCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1606)
 
@@ -25934,7 +23973,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1607)
-					p.Match(PHPParserNullsafeObjectOperator)
+					p.MatchFast(PHPParserNullsafeObjectOperator)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25946,7 +23985,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 21:
-				localctx = NewIndexCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *IndexCallExpressionContext {
+					return NewIndexCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1609)
 
@@ -25956,7 +23997,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1610)
-					p.Match(PHPParserOpenSquareBracket)
+					p.MatchFast(PHPParserOpenSquareBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25968,7 +24009,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1612)
-					p.Match(PHPParserCloseSquareBracket)
+					p.MatchFast(PHPParserCloseSquareBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -25976,7 +24017,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 22:
-				localctx = NewIndexLegacyCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *IndexLegacyCallExpressionContext {
+					return NewIndexLegacyCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1614)
 
@@ -25985,16 +24028,15 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 					goto errorExit
 				}
 				p.SetState(1616)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if _la == PHPParserObjectOperator {
 					{
 						p.SetState(1615)
-						p.Match(PHPParserObjectOperator)
+						p.MatchFast(PHPParserObjectOperator)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -26004,18 +24046,17 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1618)
-					p.Match(PHPParserOpenCurlyBracket)
+					p.MatchFast(PHPParserOpenCurlyBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(1620)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334562462241) != 0) {
 					{
@@ -26026,7 +24067,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 				{
 					p.SetState(1622)
-					p.Match(PHPParserCloseCurlyBracket)
+					p.MatchFast(PHPParserCloseCurlyBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -26034,7 +24075,9 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 23:
-				localctx = NewFunctionCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *FunctionCallExpressionContext {
+					return NewFunctionCallExpressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_expression)
 				p.SetState(1623)
 
@@ -26053,7 +24096,7 @@ func (p *PHPParser) expression(_p int) (localctx IExpressionContext) {
 
 		}
 		p.SetState(1629)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26135,11 +24178,9 @@ type FlexiMemberAccessContext struct {
 }
 
 func NewFlexiMemberAccessContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *FlexiMemberAccessContext {
-	var p = new(FlexiMemberAccessContext)
-
-	InitEmptyFlexiVariableContext(&p.FlexiVariableContext)
+	p := &FlexiMemberAccessContext{FlexiVariableContext: *ctx.(*FlexiVariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_flexiVariable)
 	p.parser = parser
-	p.CopyAll(ctx.(*FlexiVariableContext))
 
 	return p
 }
@@ -26149,19 +24190,12 @@ func (s *FlexiMemberAccessContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *FlexiMemberAccessContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *FlexiMemberAccessContext) ObjectOperator() antlr.TerminalNode {
@@ -26169,35 +24203,21 @@ func (s *FlexiMemberAccessContext) ObjectOperator() antlr.TerminalNode {
 }
 
 func (s *FlexiMemberAccessContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *FlexiMemberAccessContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 type IndexLegacyCallVariableContext struct {
@@ -26205,11 +24225,9 @@ type IndexLegacyCallVariableContext struct {
 }
 
 func NewIndexLegacyCallVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *IndexLegacyCallVariableContext {
-	var p = new(IndexLegacyCallVariableContext)
-
-	InitEmptyFlexiVariableContext(&p.FlexiVariableContext)
+	p := &IndexLegacyCallVariableContext{FlexiVariableContext: *ctx.(*FlexiVariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_flexiVariable)
 	p.parser = parser
-	p.CopyAll(ctx.(*FlexiVariableContext))
 
 	return p
 }
@@ -26219,19 +24237,12 @@ func (s *IndexLegacyCallVariableContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *IndexLegacyCallVariableContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *IndexLegacyCallVariableContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -26243,19 +24254,12 @@ func (s *IndexLegacyCallVariableContext) CloseCurlyBracket() antlr.TerminalNode 
 }
 
 func (s *IndexLegacyCallVariableContext) IndexMemberCallKey() IIndexMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndexMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexMemberCallKeyContext)
+	return nil
 }
 
 type IndexVariableContext struct {
@@ -26263,11 +24267,9 @@ type IndexVariableContext struct {
 }
 
 func NewIndexVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *IndexVariableContext {
-	var p = new(IndexVariableContext)
-
-	InitEmptyFlexiVariableContext(&p.FlexiVariableContext)
+	p := &IndexVariableContext{FlexiVariableContext: *ctx.(*FlexiVariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_flexiVariable)
 	p.parser = parser
-	p.CopyAll(ctx.(*FlexiVariableContext))
 
 	return p
 }
@@ -26277,19 +24279,12 @@ func (s *IndexVariableContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *IndexVariableContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *IndexVariableContext) OpenSquareBracket() antlr.TerminalNode {
@@ -26301,19 +24296,12 @@ func (s *IndexVariableContext) CloseSquareBracket() antlr.TerminalNode {
 }
 
 func (s *IndexVariableContext) IndexMemberCallKey() IIndexMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndexMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexMemberCallKeyContext)
+	return nil
 }
 
 type CustomVariableContext struct {
@@ -26321,11 +24309,9 @@ type CustomVariableContext struct {
 }
 
 func NewCustomVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *CustomVariableContext {
-	var p = new(CustomVariableContext)
-
-	InitEmptyFlexiVariableContext(&p.FlexiVariableContext)
+	p := &CustomVariableContext{FlexiVariableContext: *ctx.(*FlexiVariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_flexiVariable)
 	p.parser = parser
-	p.CopyAll(ctx.(*FlexiVariableContext))
 
 	return p
 }
@@ -26335,19 +24321,12 @@ func (s *CustomVariableContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *CustomVariableContext) Variable() IVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVariableContext)
+	return nil
 }
 
 func (p *PHPParser) FlexiVariable() (localctx IFlexiVariableContext) {
@@ -26361,7 +24340,19 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewFlexiVariableContext(p, p.GetParserRuleContext(), _parentState)
+	var _ruleEntry antlr.ParserRuleContext
+	_entry, _reuseEntry := p.TakeRuleEntryContext(PHPParserRULE_flexiVariable)
+	if _entry != nil {
+		base := _entry.(*FlexiVariableContext)
+		*base = *NewFlexiVariableContext(p, _parentctx, _parentState)
+		localctx = base
+	} else {
+		localctx = NewFlexiVariableContext(p, _parentctx, _parentState)
+	}
+	if _reuseEntry {
+		_ruleEntry = localctx
+	}
+
 	var _prevctx IFlexiVariableContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 206
@@ -26373,6 +24364,10 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 	p.EnterOuterAlt(localctx, 1)
 	localctx = NewCustomVariableContext(p, localctx)
 	p.SetParserRuleContext(localctx)
+	if _ruleEntry != nil {
+		p.RecycleRuleEntryContext(_ruleEntry)
+		_ruleEntry = nil
+	}
 	_prevctx = localctx
 
 	{
@@ -26382,7 +24377,7 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(1653)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -26392,19 +24387,21 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(1651)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
 			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 179, p.GetParserRuleContext()) {
 			case 1:
-				localctx = NewIndexVariableContext(p, NewFlexiVariableContext(p, _parentctx, _parentState))
+				localctx = func() *IndexVariableContext {
+					return NewIndexVariableContext(p, NewFlexiVariableContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_flexiVariable)
 				p.SetState(1633)
 
@@ -26414,18 +24411,17 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 				{
 					p.SetState(1634)
-					p.Match(PHPParserOpenSquareBracket)
+					p.MatchFast(PHPParserOpenSquareBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(1636)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334562462241) != 0) {
 					{
@@ -26436,7 +24432,7 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 				{
 					p.SetState(1638)
-					p.Match(PHPParserCloseSquareBracket)
+					p.MatchFast(PHPParserCloseSquareBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -26444,7 +24440,9 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 
 			case 2:
-				localctx = NewIndexLegacyCallVariableContext(p, NewFlexiVariableContext(p, _parentctx, _parentState))
+				localctx = func() *IndexLegacyCallVariableContext {
+					return NewIndexLegacyCallVariableContext(p, NewFlexiVariableContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_flexiVariable)
 				p.SetState(1639)
 
@@ -26454,18 +24452,17 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 				{
 					p.SetState(1640)
-					p.Match(PHPParserOpenCurlyBracket)
+					p.MatchFast(PHPParserOpenCurlyBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
 					}
 				}
 				p.SetState(1642)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334562462241) != 0) {
 					{
@@ -26476,7 +24473,7 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 				{
 					p.SetState(1644)
-					p.Match(PHPParserCloseCurlyBracket)
+					p.MatchFast(PHPParserCloseCurlyBracket)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -26484,7 +24481,9 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 
 			case 3:
-				localctx = NewFlexiMemberAccessContext(p, NewFlexiVariableContext(p, _parentctx, _parentState))
+				localctx = func() *FlexiMemberAccessContext {
+					return NewFlexiMemberAccessContext(p, NewFlexiVariableContext(p, _parentctx, _parentState))
+				}()
 				p.PushNewRecursionContext(localctx, _startState, PHPParserRULE_flexiVariable)
 				p.SetState(1645)
 
@@ -26494,7 +24493,7 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 				}
 				{
 					p.SetState(1646)
-					p.Match(PHPParserObjectOperator)
+					p.MatchFast(PHPParserObjectOperator)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -26505,7 +24504,7 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 					p.MemberCallKey()
 				}
 				p.SetState(1649)
-				p.GetErrorHandler().Sync(p)
+				p.SyncParser(p)
 
 				if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 178, p.GetParserRuleContext()) == 1 {
 					{
@@ -26523,7 +24522,7 @@ func (p *PHPParser) flexiVariable(_p int) (localctx IFlexiVariableContext) {
 
 		}
 		p.SetState(1655)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -26607,19 +24606,12 @@ func (s *DefineExprContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *DefineExprContext) ConstantString() IConstantStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantStringContext)
+	return nil
 }
 
 func (s *DefineExprContext) Comma() antlr.TerminalNode {
@@ -26627,19 +24619,12 @@ func (s *DefineExprContext) Comma() antlr.TerminalNode {
 }
 
 func (s *DefineExprContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *DefineExprContext) CloseRoundBracket() antlr.TerminalNode {
@@ -26663,91 +24648,94 @@ func (p *PHPParser) DefineExpr() (localctx IDefineExprContext) {
 	_ = this
 
 	localctx = NewDefineExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 208, PHPParserRULE_defineExpr)
 	p.SetState(1668)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserDefine:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1656)
-			p.Match(PHPParserDefine)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1657)
-			p.Match(PHPParserOpenRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1658)
-			p.ConstantString()
-		}
-		{
-			p.SetState(1659)
-			p.Match(PHPParserComma)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1660)
-			p.expression(0)
-		}
-		{
-			p.SetState(1661)
-			p.Match(PHPParserCloseRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserDefined:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1663)
-			p.Match(PHPParserDefined)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserDefine:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(1656)
+				p.MatchFast(PHPParserDefine)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1664)
-			p.Match(PHPParserOpenRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(1657)
+				p.MatchFast(PHPParserOpenRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(1665)
-			p.expression(0)
-		}
-		{
-			p.SetState(1666)
-			p.Match(PHPParserCloseRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(1658)
+				p.ConstantString()
 			}
-		}
+			{
+				p.SetState(1659)
+				p.MatchFast(PHPParserComma)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1660)
+				p.expression(0)
+			}
+			{
+				p.SetState(1661)
+				p.MatchFast(PHPParserCloseRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserDefined:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1663)
+				p.MatchFast(PHPParserDefined)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1664)
+				p.MatchFast(PHPParserOpenRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(1665)
+				p.expression(0)
+			}
+			{
+				p.SetState(1666)
+				p.MatchFast(PHPParserCloseRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -26822,11 +24810,9 @@ type NormalVariableContext struct {
 }
 
 func NewNormalVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *NormalVariableContext {
-	var p = new(NormalVariableContext)
-
-	InitEmptyVariableContext(&p.VariableContext)
+	p := &NormalVariableContext{VariableContext: *ctx.(*VariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_variable)
 	p.parser = parser
-	p.CopyAll(ctx.(*VariableContext))
 
 	return p
 }
@@ -26852,7 +24838,7 @@ func (s *NormalVariableContext) AllSquareCurlyExpression() []ISquareCurlyExpress
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			tst[i] = t.(ISquareCurlyExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26861,23 +24847,16 @@ func (s *NormalVariableContext) AllSquareCurlyExpression() []ISquareCurlyExpress
 }
 
 func (s *NormalVariableContext) SquareCurlyExpression(i int) ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 type DynamicVariableContext struct {
@@ -26885,11 +24864,9 @@ type DynamicVariableContext struct {
 }
 
 func NewDynamicVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *DynamicVariableContext {
-	var p = new(DynamicVariableContext)
-
-	InitEmptyVariableContext(&p.VariableContext)
+	p := &DynamicVariableContext{VariableContext: *ctx.(*VariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_variable)
 	p.parser = parser
-	p.CopyAll(ctx.(*VariableContext))
 
 	return p
 }
@@ -26923,7 +24900,7 @@ func (s *DynamicVariableContext) AllSquareCurlyExpression() []ISquareCurlyExpres
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			tst[i] = t.(ISquareCurlyExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -26932,23 +24909,16 @@ func (s *DynamicVariableContext) AllSquareCurlyExpression() []ISquareCurlyExpres
 }
 
 func (s *DynamicVariableContext) SquareCurlyExpression(i int) ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 type MemberCallVariableContext struct {
@@ -26956,11 +24926,9 @@ type MemberCallVariableContext struct {
 }
 
 func NewMemberCallVariableContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *MemberCallVariableContext {
-	var p = new(MemberCallVariableContext)
-
-	InitEmptyVariableContext(&p.VariableContext)
+	p := &MemberCallVariableContext{VariableContext: *ctx.(*VariableContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_variable)
 	p.parser = parser
-	p.CopyAll(ctx.(*VariableContext))
 
 	return p
 }
@@ -26974,19 +24942,12 @@ func (s *MemberCallVariableContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *MemberCallVariableContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MemberCallVariableContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -27014,7 +24975,7 @@ func (s *MemberCallVariableContext) AllSquareCurlyExpression() []ISquareCurlyExp
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			tst[i] = t.(ISquareCurlyExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -27023,37 +24984,42 @@ func (s *MemberCallVariableContext) AllSquareCurlyExpression() []ISquareCurlyExp
 }
 
 func (s *MemberCallVariableContext) SquareCurlyExpression(i int) ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (p *PHPParser) Variable() (localctx IVariableContext) {
 	this := p
 	_ = this
 
-	localctx = NewVariableContext(p, p.GetParserRuleContext(), p.GetState())
+	var _ruleEntry antlr.ParserRuleContext
+	_entry, _reuseEntry := p.TakeRuleEntryContext(PHPParserRULE_variable)
+	if _entry != nil {
+		base := _entry.(*VariableContext)
+		*base = *NewVariableContext(p, p.GetParserRuleContext(), p.GetState())
+		localctx = base
+	} else {
+		localctx = NewVariableContext(p, p.GetParserRuleContext(), p.GetState())
+	}
+	if _reuseEntry {
+		_ruleEntry = localctx
+	}
+
 	p.EnterRule(localctx, 210, PHPParserRULE_variable)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1703)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27062,16 +25028,20 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 	case 1:
 		localctx = NewNormalVariableContext(p, localctx)
 		p.EnterOuterAlt(localctx, 1)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(1670)
-			p.Match(PHPParserVarName)
+			p.MatchFast(PHPParserVarName)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1674)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27088,7 +25058,7 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 
 			}
 			p.SetState(1676)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27101,17 +25071,20 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 	case 2:
 		localctx = NewDynamicVariableContext(p, localctx)
 		p.EnterOuterAlt(localctx, 2)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		p.SetState(1678)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for ok := true; ok; ok = _la == PHPParserDollar {
 			{
 				p.SetState(1677)
-				p.Match(PHPParserDollar)
+				p.MatchFast(PHPParserDollar)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27119,22 +25092,22 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 			}
 
 			p.SetState(1680)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1682)
-			p.Match(PHPParserVarName)
+			p.MatchFast(PHPParserVarName)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1686)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27151,7 +25124,7 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 
 			}
 			p.SetState(1688)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27164,17 +25137,20 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 	case 3:
 		localctx = NewMemberCallVariableContext(p, localctx)
 		p.EnterOuterAlt(localctx, 3)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		p.SetState(1690)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for ok := true; ok; ok = _la == PHPParserDollar {
 			{
 				p.SetState(1689)
-				p.Match(PHPParserDollar)
+				p.MatchFast(PHPParserDollar)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -27182,15 +25158,15 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 			}
 
 			p.SetState(1692)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1694)
-			p.Match(PHPParserOpenCurlyBracket)
+			p.MatchFast(PHPParserOpenCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -27202,14 +25178,14 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 		}
 		{
 			p.SetState(1696)
-			p.Match(PHPParserCloseCurlyBracket)
+			p.MatchFast(PHPParserCloseCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1700)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -27226,7 +25202,7 @@ func (p *PHPParser) Variable() (localctx IVariableContext) {
 
 			}
 			p.SetState(1702)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -27304,19 +25280,12 @@ func NewIncludeContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *IncludeContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *IncludeContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IncludeContext) Include() antlr.TerminalNode {
@@ -27348,6 +25317,7 @@ func (p *PHPParser) Include() (localctx IIncludeContext) {
 	_ = this
 
 	localctx = NewIncludeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 212, PHPParserRULE_include)
 	var _la int
 
@@ -27432,19 +25402,12 @@ func NewLeftArrayCreationContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *LeftArrayCreationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *LeftArrayCreationContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *LeftArrayCreationContext) OpenRoundBracket() antlr.TerminalNode {
@@ -27456,35 +25419,21 @@ func (s *LeftArrayCreationContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *LeftArrayCreationContext) ArrayItemList() IArrayItemListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayItemListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayItemListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayItemListContext)
+	return nil
 }
 
 func (s *LeftArrayCreationContext) ArrayDestructuring() IArrayDestructuringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayDestructuringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayDestructuringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayDestructuringContext)
+	return nil
 }
 
 func (s *LeftArrayCreationContext) GetRuleContext() antlr.RuleContext {
@@ -27500,63 +25449,65 @@ func (p *PHPParser) LeftArrayCreation() (localctx ILeftArrayCreationContext) {
 	_ = this
 
 	localctx = NewLeftArrayCreationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 214, PHPParserRULE_leftArrayCreation)
 	var _la int
 
 	p.SetState(1716)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1708)
-			p.Identifier()
-		}
-		{
-			p.SetState(1709)
-			p.Match(PHPParserOpenRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1711)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1710)
-				p.ArrayItemList()
+				p.SetState(1708)
+				p.Identifier()
 			}
-
-		}
-		{
-			p.SetState(1713)
-			p.Match(PHPParserCloseRoundBracket)
+			{
+				p.SetState(1709)
+				p.MatchFast(PHPParserOpenRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1711)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case PHPParserOpenSquareBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1715)
-			p.ArrayDestructuring()
-		}
+			if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+				{
+					p.SetState(1710)
+					p.ArrayItemList()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+			{
+				p.SetState(1713)
+				p.MatchFast(PHPParserCloseRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserOpenSquareBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(1715)
+				p.ArrayDestructuring()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -27620,35 +25571,21 @@ func NewAssignableContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 func (s *AssignableContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignableContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *AssignableContext) ArrayCreation() IArrayCreationContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayCreationContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayCreationContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayCreationContext)
+	return nil
 }
 
 func (s *AssignableContext) GetRuleContext() antlr.RuleContext {
@@ -27664,9 +25601,10 @@ func (p *PHPParser) Assignable() (localctx IAssignableContext) {
 	_ = this
 
 	localctx = NewAssignableContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 216, PHPParserRULE_assignable)
 	p.SetState(1720)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -27769,19 +25707,12 @@ func (s *ArrayCreationContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *ArrayCreationContext) ArrayItemList() IArrayItemListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayItemListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayItemListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayItemListContext)
+	return nil
 }
 
 func (s *ArrayCreationContext) List() antlr.TerminalNode {
@@ -27813,150 +25744,150 @@ func (p *PHPParser) ArrayCreation() (localctx IArrayCreationContext) {
 	_ = this
 
 	localctx = NewArrayCreationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 218, PHPParserRULE_arrayCreation)
 	var _la int
 
 	p.SetState(1742)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserArray:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(1722)
-			p.Match(PHPParserArray)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1723)
-			p.Match(PHPParserOpenRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1725)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+		switch _lookahead {
+		case PHPParserArray:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(1724)
-				p.ArrayItemList()
+				p.SetState(1722)
+				p.MatchFast(PHPParserArray)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(1727)
-			p.Match(PHPParserCloseRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserList:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(1728)
-			p.Match(PHPParserList)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(1729)
-			p.Match(PHPParserOpenRoundBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(1731)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
 			{
-				p.SetState(1730)
-				p.ArrayItemList()
+				p.SetState(1723)
+				p.MatchFast(PHPParserOpenRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(1733)
-			p.Match(PHPParserCloseRoundBracket)
+			p.SetState(1725)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case PHPParserOpenSquareBracket:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(1734)
-			p.Match(PHPParserOpenSquareBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+				{
+					p.SetState(1724)
+					p.ArrayItemList()
+				}
+
 			}
-		}
-		p.SetState(1736)
-		p.GetErrorHandler().Sync(p)
-
-		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext()) == 1 {
 			{
-				p.SetState(1735)
-				p.Match(PHPParserEllipsis)
+				p.SetState(1727)
+				p.MatchFast(PHPParserCloseRoundBracket)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		} else if p.HasError() { // JIM
-			goto errorExit
-		}
-		p.SetState(1739)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+		case PHPParserList:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(1738)
-				p.ArrayItemList()
+				p.SetState(1728)
+				p.MatchFast(PHPParserList)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(1741)
-			p.Match(PHPParserCloseSquareBracket)
+			{
+				p.SetState(1729)
+				p.MatchFast(PHPParserOpenRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1731)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+				{
+					p.SetState(1730)
+					p.ArrayItemList()
+				}
+
+			}
+			{
+				p.SetState(1733)
+				p.MatchFast(PHPParserCloseRoundBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserOpenSquareBracket:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(1734)
+				p.MatchFast(PHPParserOpenSquareBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(1736)
+			p.SyncParser(p)
+
+			if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 193, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(1735)
+					p.MatchFast(PHPParserEllipsis)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			} else if p.HasError() { // JIM
+				goto errorExit
+			}
+			p.SetState(1739)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
+				{
+					p.SetState(1738)
+					p.ArrayItemList()
+				}
+
+			}
+			{
+				p.SetState(1741)
+				p.MatchFast(PHPParserCloseSquareBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -28042,7 +25973,7 @@ func (s *ArrayDestructuringContext) AllIndexedDestructItem() []IIndexedDestructI
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IIndexedDestructItemContext); ok {
-			tst[i] = t.(IIndexedDestructItemContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -28051,23 +25982,16 @@ func (s *ArrayDestructuringContext) AllIndexedDestructItem() []IIndexedDestructI
 }
 
 func (s *ArrayDestructuringContext) IndexedDestructItem(i int) IIndexedDestructItemContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndexedDestructItemContext); ok {
+		if child, ok := ctx.(IIndexedDestructItemContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndexedDestructItemContext)
+	return nil
 }
 
 func (s *ArrayDestructuringContext) CloseSquareBracket() antlr.TerminalNode {
@@ -28095,7 +26019,7 @@ func (s *ArrayDestructuringContext) AllKeyedDestructItem() []IKeyedDestructItemC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IKeyedDestructItemContext); ok {
-			tst[i] = t.(IKeyedDestructItemContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -28104,23 +26028,16 @@ func (s *ArrayDestructuringContext) AllKeyedDestructItem() []IKeyedDestructItemC
 }
 
 func (s *ArrayDestructuringContext) KeyedDestructItem(i int) IKeyedDestructItemContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyedDestructItemContext); ok {
+		if child, ok := ctx.(IKeyedDestructItemContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyedDestructItemContext)
+	return nil
 }
 
 func (s *ArrayDestructuringContext) GetRuleContext() antlr.RuleContext {
@@ -28136,13 +26053,14 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 	_ = this
 
 	localctx = NewArrayDestructuringContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 220, PHPParserRULE_arrayDestructuring)
 	var _la int
 
 	var _alt int
 
 	p.SetState(1789)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28152,23 +26070,22 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1744)
-			p.Match(PHPParserOpenSquareBracket)
+			p.MatchFast(PHPParserOpenSquareBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1748)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserComma {
 			{
 				p.SetState(1745)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28176,18 +26093,18 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 			}
 
 			p.SetState(1750)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1751)
 			p.IndexedDestructItem()
 		}
 		p.SetState(1760)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28198,16 +26115,15 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(1753)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for ok := true; ok; ok = _la == PHPParserComma {
 					{
 						p.SetState(1752)
-						p.Match(PHPParserComma)
+						p.MatchFast(PHPParserComma)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -28215,11 +26131,11 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 					}
 
 					p.SetState(1755)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(1757)
@@ -28228,7 +26144,7 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 
 			}
 			p.SetState(1762)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -28238,16 +26154,15 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 			}
 		}
 		p.SetState(1766)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserComma {
 			{
 				p.SetState(1763)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28255,15 +26170,15 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 			}
 
 			p.SetState(1768)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		{
 			p.SetState(1769)
-			p.Match(PHPParserCloseSquareBracket)
+			p.MatchFast(PHPParserCloseSquareBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28274,7 +26189,7 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1771)
-			p.Match(PHPParserOpenSquareBracket)
+			p.MatchFast(PHPParserOpenSquareBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28285,7 +26200,7 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 			p.KeyedDestructItem()
 		}
 		p.SetState(1781)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -28296,16 +26211,15 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				p.SetState(1774)
-				p.GetErrorHandler().Sync(p)
+				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
 				}
-				_la = p.GetTokenStream().LA(1)
 
 				for ok := true; ok; ok = _la == PHPParserComma {
 					{
 						p.SetState(1773)
-						p.Match(PHPParserComma)
+						p.MatchFast(PHPParserComma)
 						if p.HasError() {
 							// Recognition error - abort rule
 							goto errorExit
@@ -28313,11 +26227,11 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 					}
 
 					p.SetState(1776)
-					p.GetErrorHandler().Sync(p)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
 					}
-					_la = p.GetTokenStream().LA(1)
+
 				}
 				{
 					p.SetState(1778)
@@ -28326,7 +26240,7 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 
 			}
 			p.SetState(1783)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -28336,16 +26250,15 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 			}
 		}
 		p.SetState(1785)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserComma {
 			{
 				p.SetState(1784)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28355,7 +26268,7 @@ func (p *PHPParser) ArrayDestructuring() (localctx IArrayDestructuringContext) {
 		}
 		{
 			p.SetState(1787)
-			p.Match(PHPParserCloseSquareBracket)
+			p.MatchFast(PHPParserCloseSquareBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28427,19 +26340,12 @@ func NewIndexedDestructItemContext(parser antlr.Parser, parent antlr.ParserRuleC
 func (s *IndexedDestructItemContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *IndexedDestructItemContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *IndexedDestructItemContext) Ampersand() antlr.TerminalNode {
@@ -28459,21 +26365,21 @@ func (p *PHPParser) IndexedDestructItem() (localctx IIndexedDestructItemContext)
 	_ = this
 
 	localctx = NewIndexedDestructItemContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 222, PHPParserRULE_indexedDestructItem)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1792)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAmpersand {
 		{
 			p.SetState(1791)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28549,35 +26455,21 @@ func NewKeyedDestructItemContext(parser antlr.Parser, parent antlr.ParserRuleCon
 func (s *KeyedDestructItemContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *KeyedDestructItemContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *KeyedDestructItemContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *KeyedDestructItemContext) DoubleArrow() antlr.TerminalNode {
@@ -28601,12 +26493,13 @@ func (p *PHPParser) KeyedDestructItem() (localctx IKeyedDestructItemContext) {
 	_ = this
 
 	localctx = NewKeyedDestructItemContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 224, PHPParserRULE_keyedDestructItem)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1799)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 205, p.GetParserRuleContext()) == 1 {
 		{
@@ -28615,7 +26508,7 @@ func (p *PHPParser) KeyedDestructItem() (localctx IKeyedDestructItemContext) {
 		}
 		{
 			p.SetState(1797)
-			p.Match(PHPParserDoubleArrow)
+			p.MatchFast(PHPParserDoubleArrow)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28626,16 +26519,15 @@ func (p *PHPParser) KeyedDestructItem() (localctx IKeyedDestructItemContext) {
 		goto errorExit
 	}
 	p.SetState(1802)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAmpersand {
 		{
 			p.SetState(1801)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28729,19 +26621,12 @@ func (s *LambdaFunctionExprContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *LambdaFunctionExprContext) FormalParameterList() IFormalParameterListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFormalParameterListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFormalParameterListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFormalParameterListContext)
+	return nil
 }
 
 func (s *LambdaFunctionExprContext) CloseRoundBracket() antlr.TerminalNode {
@@ -28749,19 +26634,12 @@ func (s *LambdaFunctionExprContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *LambdaFunctionExprContext) BlockStatement() IBlockStatementContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockStatementContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockStatementContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockStatementContext)
+	return nil
 }
 
 func (s *LambdaFunctionExprContext) Static() antlr.TerminalNode {
@@ -28773,19 +26651,12 @@ func (s *LambdaFunctionExprContext) Ampersand() antlr.TerminalNode {
 }
 
 func (s *LambdaFunctionExprContext) LambdaFunctionUseVars() ILambdaFunctionUseVarsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaFunctionUseVarsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILambdaFunctionUseVarsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaFunctionUseVarsContext)
+	return nil
 }
 
 func (s *LambdaFunctionExprContext) Colon() antlr.TerminalNode {
@@ -28793,19 +26664,12 @@ func (s *LambdaFunctionExprContext) Colon() antlr.TerminalNode {
 }
 
 func (s *LambdaFunctionExprContext) TypeHint() ITypeHintContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeHintContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeHintContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeHintContext)
+	return nil
 }
 
 func (s *LambdaFunctionExprContext) QuestionMark() antlr.TerminalNode {
@@ -28821,19 +26685,12 @@ func (s *LambdaFunctionExprContext) DoubleArrow() antlr.TerminalNode {
 }
 
 func (s *LambdaFunctionExprContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *LambdaFunctionExprContext) GetRuleContext() antlr.RuleContext {
@@ -28849,11 +26706,12 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 	_ = this
 
 	localctx = NewLambdaFunctionExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 226, PHPParserRULE_lambdaFunctionExpr)
 	var _la int
 
 	p.SetState(1845)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -28862,16 +26720,15 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(1807)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserStatic {
 			{
 				p.SetState(1806)
-				p.Match(PHPParserStatic)
+				p.MatchFast(PHPParserStatic)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28881,23 +26738,22 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1809)
-			p.Match(PHPParserFunction_)
+			p.MatchFast(PHPParserFunction_)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1811)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAmpersand {
 			{
 				p.SetState(1810)
-				p.Match(PHPParserAmpersand)
+				p.MatchFast(PHPParserAmpersand)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -28907,7 +26763,7 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1813)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -28919,18 +26775,17 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1815)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1817)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserUse {
 			{
@@ -28940,32 +26795,30 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 
 		}
 		p.SetState(1824)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserColon {
 			{
 				p.SetState(1819)
-				p.Match(PHPParserColon)
+				p.MatchFast(PHPParserColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1821)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == PHPParserQuestionMark {
 				{
 					p.SetState(1820)
-					p.Match(PHPParserQuestionMark)
+					p.MatchFast(PHPParserQuestionMark)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -28987,16 +26840,15 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(1829)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserStatic {
 			{
 				p.SetState(1828)
-				p.Match(PHPParserStatic)
+				p.MatchFast(PHPParserStatic)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -29006,7 +26858,7 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1831)
-			p.Match(PHPParserLambdaFn)
+			p.MatchFast(PHPParserLambdaFn)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29014,7 +26866,7 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1832)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29026,39 +26878,37 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1834)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(1840)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserColon {
 			{
 				p.SetState(1835)
-				p.Match(PHPParserColon)
+				p.MatchFast(PHPParserColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			p.SetState(1837)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == PHPParserQuestionMark {
 				{
 					p.SetState(1836)
-					p.Match(PHPParserQuestionMark)
+					p.MatchFast(PHPParserQuestionMark)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -29074,7 +26924,7 @@ func (p *PHPParser) LambdaFunctionExpr() (localctx ILambdaFunctionExprContext) {
 		}
 		{
 			p.SetState(1842)
-			p.Match(PHPParserDoubleArrow)
+			p.MatchFast(PHPParserDoubleArrow)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29166,19 +27016,12 @@ func (s *MatchExprContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *MatchExprContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MatchExprContext) CloseRoundBracket() antlr.TerminalNode {
@@ -29202,7 +27045,7 @@ func (s *MatchExprContext) AllMatchItem() []IMatchItemContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IMatchItemContext); ok {
-			tst[i] = t.(IMatchItemContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29211,23 +27054,16 @@ func (s *MatchExprContext) AllMatchItem() []IMatchItemContext {
 }
 
 func (s *MatchExprContext) MatchItem(i int) IMatchItemContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMatchItemContext); ok {
+		if child, ok := ctx.(IMatchItemContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMatchItemContext)
+	return nil
 }
 
 func (s *MatchExprContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -29255,6 +27091,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 	_ = this
 
 	localctx = NewMatchExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 228, PHPParserRULE_matchExpr)
 	var _la int
 
@@ -29263,7 +27100,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1847)
-		p.Match(PHPParserMatch_)
+		p.MatchFast(PHPParserMatch_)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29271,7 +27108,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 	}
 	{
 		p.SetState(1848)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29283,7 +27120,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 	}
 	{
 		p.SetState(1850)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29291,7 +27128,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 	}
 	{
 		p.SetState(1851)
-		p.Match(PHPParserOpenCurlyBracket)
+		p.MatchFast(PHPParserOpenCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29302,7 +27139,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 		p.MatchItem()
 	}
 	p.SetState(1857)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29314,7 +27151,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1853)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -29327,7 +27164,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 
 		}
 		p.SetState(1859)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -29337,16 +27174,15 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 		}
 	}
 	p.SetState(1861)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserComma {
 		{
 			p.SetState(1860)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29356,7 +27192,7 @@ func (p *PHPParser) MatchExpr() (localctx IMatchExprContext) {
 	}
 	{
 		p.SetState(1863)
-		p.Match(PHPParserCloseCurlyBracket)
+		p.MatchFast(PHPParserCloseCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29439,7 +27275,7 @@ func (s *MatchItemContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29448,23 +27284,16 @@ func (s *MatchItemContext) AllExpression() []IExpressionContext {
 }
 
 func (s *MatchItemContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *MatchItemContext) DoubleArrow() antlr.TerminalNode {
@@ -29492,6 +27321,7 @@ func (p *PHPParser) MatchItem() (localctx IMatchItemContext) {
 	_ = this
 
 	localctx = NewMatchItemContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 230, PHPParserRULE_matchItem)
 	var _la int
 
@@ -29503,7 +27333,7 @@ func (p *PHPParser) MatchItem() (localctx IMatchItemContext) {
 		p.expression(0)
 	}
 	p.SetState(1870)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29515,7 +27345,7 @@ func (p *PHPParser) MatchItem() (localctx IMatchItemContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1866)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -29528,7 +27358,7 @@ func (p *PHPParser) MatchItem() (localctx IMatchItemContext) {
 
 		}
 		p.SetState(1872)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -29538,16 +27368,15 @@ func (p *PHPParser) MatchItem() (localctx IMatchItemContext) {
 		}
 	}
 	p.SetState(1874)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserComma {
 		{
 			p.SetState(1873)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29557,7 +27386,7 @@ func (p *PHPParser) MatchItem() (localctx IMatchItemContext) {
 	}
 	{
 		p.SetState(1876)
-		p.Match(PHPParserDoubleArrow)
+		p.MatchFast(PHPParserDoubleArrow)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -29635,51 +27464,30 @@ func (s *NewExprContext) New() antlr.TerminalNode {
 }
 
 func (s *NewExprContext) AnonymousClass() IAnonymousClassContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnonymousClassContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnonymousClassContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnonymousClassContext)
+	return nil
 }
 
 func (s *NewExprContext) TypeRef() ITypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITypeRefContext)
+	return nil
 }
 
 func (s *NewExprContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 func (s *NewExprContext) GetRuleContext() antlr.RuleContext {
@@ -29695,9 +27503,10 @@ func (p *PHPParser) NewExpr() (localctx INewExprContext) {
 	_ = this
 
 	localctx = NewNewExprContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 232, PHPParserRULE_newExpr)
 	p.SetState(1886)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -29707,7 +27516,7 @@ func (p *PHPParser) NewExpr() (localctx INewExprContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1879)
-			p.Match(PHPParserNew)
+			p.MatchFast(PHPParserNew)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29722,7 +27531,7 @@ func (p *PHPParser) NewExpr() (localctx INewExprContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1881)
-			p.Match(PHPParserNew)
+			p.MatchFast(PHPParserNew)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -29733,7 +27542,7 @@ func (p *PHPParser) NewExpr() (localctx INewExprContext) {
 			p.TypeRef()
 		}
 		p.SetState(1884)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 220, p.GetParserRuleContext()) == 1 {
 			{
@@ -29890,6 +27699,7 @@ func (p *PHPParser) AssignmentOperator() (localctx IAssignmentOperatorContext) {
 	_ = this
 
 	localctx = NewAssignmentOperatorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 234, PHPParserRULE_assignmentOperator)
 	var _la int
 
@@ -29986,7 +27796,7 @@ func (s *YieldExpressionContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -29995,23 +27805,16 @@ func (s *YieldExpressionContext) AllExpression() []IExpressionContext {
 }
 
 func (s *YieldExpressionContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *YieldExpressionContext) From() antlr.TerminalNode {
@@ -30035,20 +27838,21 @@ func (p *PHPParser) YieldExpression() (localctx IYieldExpressionContext) {
 	_ = this
 
 	localctx = NewYieldExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 236, PHPParserRULE_yieldExpression)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1890)
-		p.Match(PHPParserYield)
+		p.MatchFast(PHPParserYield)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1898)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30060,16 +27864,15 @@ func (p *PHPParser) YieldExpression() (localctx IYieldExpressionContext) {
 			p.expression(0)
 		}
 		p.SetState(1894)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserDoubleArrow {
 			{
 				p.SetState(1892)
-				p.Match(PHPParserDoubleArrow)
+				p.MatchFast(PHPParserDoubleArrow)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30085,7 +27888,7 @@ func (p *PHPParser) YieldExpression() (localctx IYieldExpressionContext) {
 	case 2:
 		{
 			p.SetState(1896)
-			p.Match(PHPParserFrom)
+			p.MatchFast(PHPParserFrom)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30175,7 +27978,7 @@ func (s *ArrayItemListContext) AllArrayItem() []IArrayItemContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IArrayItemContext); ok {
-			tst[i] = t.(IArrayItemContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30184,23 +27987,16 @@ func (s *ArrayItemListContext) AllArrayItem() []IArrayItemContext {
 }
 
 func (s *ArrayItemListContext) ArrayItem(i int) IArrayItemContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayItemContext); ok {
+		if child, ok := ctx.(IArrayItemContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayItemContext)
+	return nil
 }
 
 func (s *ArrayItemListContext) AllComma() []antlr.TerminalNode {
@@ -30224,6 +28020,7 @@ func (p *PHPParser) ArrayItemList() (localctx IArrayItemListContext) {
 	_ = this
 
 	localctx = NewArrayItemListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 238, PHPParserRULE_arrayItemList)
 	var _alt int
 
@@ -30233,7 +28030,7 @@ func (p *PHPParser) ArrayItemList() (localctx IArrayItemListContext) {
 		p.ArrayItem()
 	}
 	p.SetState(1905)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30245,7 +28042,7 @@ func (p *PHPParser) ArrayItemList() (localctx IArrayItemListContext) {
 		if _alt == 1 {
 			{
 				p.SetState(1901)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30258,7 +28055,7 @@ func (p *PHPParser) ArrayItemList() (localctx IArrayItemListContext) {
 
 		}
 		p.SetState(1907)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -30268,12 +28065,12 @@ func (p *PHPParser) ArrayItemList() (localctx IArrayItemListContext) {
 		}
 	}
 	p.SetState(1909)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 225, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(1908)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30365,7 +28162,7 @@ func (s *ArrayItemContext) AllExpression() []IExpressionContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t.(IExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30374,23 +28171,16 @@ func (s *ArrayItemContext) AllExpression() []IExpressionContext {
 }
 
 func (s *ArrayItemContext) Expression(i int) IExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ArrayItemContext) DoubleArrow() antlr.TerminalNode {
@@ -30402,19 +28192,12 @@ func (s *ArrayItemContext) Ampersand() antlr.TerminalNode {
 }
 
 func (s *ArrayItemContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *ArrayItemContext) GetRuleContext() antlr.RuleContext {
@@ -30430,11 +28213,12 @@ func (p *PHPParser) ArrayItem() (localctx IArrayItemContext) {
 	_ = this
 
 	localctx = NewArrayItemContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 240, PHPParserRULE_arrayItem)
 	var _la int
 
 	p.SetState(1925)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30444,7 +28228,7 @@ func (p *PHPParser) ArrayItem() (localctx IArrayItemContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(1911)
-			p.Match(PHPParserEllipsis)
+			p.MatchFast(PHPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30462,16 +28246,15 @@ func (p *PHPParser) ArrayItem() (localctx IArrayItemContext) {
 			p.expression(0)
 		}
 		p.SetState(1916)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserDoubleArrow {
 			{
 				p.SetState(1914)
-				p.Match(PHPParserDoubleArrow)
+				p.MatchFast(PHPParserDoubleArrow)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30487,7 +28270,7 @@ func (p *PHPParser) ArrayItem() (localctx IArrayItemContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		p.SetState(1921)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 227, p.GetParserRuleContext()) == 1 {
 			{
@@ -30496,7 +28279,7 @@ func (p *PHPParser) ArrayItem() (localctx IArrayItemContext) {
 			}
 			{
 				p.SetState(1919)
-				p.Match(PHPParserDoubleArrow)
+				p.MatchFast(PHPParserDoubleArrow)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -30508,7 +28291,7 @@ func (p *PHPParser) ArrayItem() (localctx IArrayItemContext) {
 		}
 		{
 			p.SetState(1923)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30609,7 +28392,7 @@ func (s *LambdaFunctionUseVarsContext) AllLambdaFunctionUseVar() []ILambdaFuncti
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ILambdaFunctionUseVarContext); ok {
-			tst[i] = t.(ILambdaFunctionUseVarContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -30618,23 +28401,16 @@ func (s *LambdaFunctionUseVarsContext) AllLambdaFunctionUseVar() []ILambdaFuncti
 }
 
 func (s *LambdaFunctionUseVarsContext) LambdaFunctionUseVar(i int) ILambdaFunctionUseVarContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILambdaFunctionUseVarContext); ok {
+		if child, ok := ctx.(ILambdaFunctionUseVarContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILambdaFunctionUseVarContext)
+	return nil
 }
 
 func (s *LambdaFunctionUseVarsContext) CloseRoundBracket() antlr.TerminalNode {
@@ -30662,13 +28438,14 @@ func (p *PHPParser) LambdaFunctionUseVars() (localctx ILambdaFunctionUseVarsCont
 	_ = this
 
 	localctx = NewLambdaFunctionUseVarsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 242, PHPParserRULE_lambdaFunctionUseVars)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(1927)
-		p.Match(PHPParserUse)
+		p.MatchFast(PHPParserUse)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30676,7 +28453,7 @@ func (p *PHPParser) LambdaFunctionUseVars() (localctx ILambdaFunctionUseVarsCont
 	}
 	{
 		p.SetState(1928)
-		p.Match(PHPParserOpenRoundBracket)
+		p.MatchFast(PHPParserOpenRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30687,16 +28464,15 @@ func (p *PHPParser) LambdaFunctionUseVars() (localctx ILambdaFunctionUseVarsCont
 		p.LambdaFunctionUseVar()
 	}
 	p.SetState(1934)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(1930)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30708,15 +28484,15 @@ func (p *PHPParser) LambdaFunctionUseVars() (localctx ILambdaFunctionUseVarsCont
 		}
 
 		p.SetState(1936)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1937)
-		p.Match(PHPParserCloseRoundBracket)
+		p.MatchFast(PHPParserCloseRoundBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30804,21 +28580,21 @@ func (p *PHPParser) LambdaFunctionUseVar() (localctx ILambdaFunctionUseVarContex
 	_ = this
 
 	localctx = NewLambdaFunctionUseVarContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 244, PHPParserRULE_lambdaFunctionUseVar)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1940)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAmpersand {
 		{
 			p.SetState(1939)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -30828,7 +28604,7 @@ func (p *PHPParser) LambdaFunctionUseVar() (localctx ILambdaFunctionUseVarContex
 	}
 	{
 		p.SetState(1942)
-		p.Match(PHPParserVarName)
+		p.MatchFast(PHPParserVarName)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -30896,19 +28672,12 @@ func NewQualifiedStaticTypeRefContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *QualifiedStaticTypeRefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *QualifiedStaticTypeRefContext) QualifiedNamespaceName() IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *QualifiedStaticTypeRefContext) Static() antlr.TerminalNode {
@@ -30928,9 +28697,10 @@ func (p *PHPParser) QualifiedStaticTypeRef() (localctx IQualifiedStaticTypeRefCo
 	_ = this
 
 	localctx = NewQualifiedStaticTypeRefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 246, PHPParserRULE_qualifiedStaticTypeRef)
 	p.SetState(1946)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -30947,7 +28717,7 @@ func (p *PHPParser) QualifiedStaticTypeRef() (localctx IQualifiedStaticTypeRefCo
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(1945)
-			p.Match(PHPParserStatic)
+			p.MatchFast(PHPParserStatic)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -31024,51 +28794,30 @@ func NewTypeRefContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *TypeRefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *TypeRefContext) IndirectTypeRef() IIndirectTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIndirectTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIndirectTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIndirectTypeRefContext)
+	return nil
 }
 
 func (s *TypeRefContext) QualifiedNamespaceName() IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *TypeRefContext) PrimitiveType() IPrimitiveTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrimitiveTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrimitiveTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrimitiveTypeContext)
+	return nil
 }
 
 func (s *TypeRefContext) Static() antlr.TerminalNode {
@@ -31076,51 +28825,30 @@ func (s *TypeRefContext) Static() antlr.TerminalNode {
 }
 
 func (s *TypeRefContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *TypeRefContext) StaticClassExprVariableMember() IStaticClassExprVariableMemberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprVariableMemberContext)
+	return nil
 }
 
 func (s *TypeRefContext) AnonymousClass() IAnonymousClassContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAnonymousClassContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAnonymousClassContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAnonymousClassContext)
+	return nil
 }
 
 func (s *TypeRefContext) GetRuleContext() antlr.RuleContext {
@@ -31136,6 +28864,7 @@ func (p *PHPParser) TypeRef() (localctx ITypeRefContext) {
 	_ = this
 
 	localctx = NewTypeRefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 248, PHPParserRULE_typeRef)
 
 	if interpreter := p.GetInterpreter(); interpreter.GetPredictionMode() == antlr.PredictionModeSLL && p.IsDynamicTypeRefAhead() {
@@ -31144,7 +28873,7 @@ func (p *PHPParser) TypeRef() (localctx ITypeRefContext) {
 	}
 
 	p.SetState(1955)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -31175,7 +28904,7 @@ func (p *PHPParser) TypeRef() (localctx ITypeRefContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(1951)
-			p.Match(PHPParserStatic)
+			p.MatchFast(PHPParserStatic)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -31291,19 +29020,12 @@ func (s *AnonymousClassContext) CloseCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *AnonymousClassContext) ClassEntryType() IClassEntryTypeContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassEntryTypeContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassEntryTypeContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassEntryTypeContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Interface() antlr.TerminalNode {
@@ -31311,35 +29033,21 @@ func (s *AnonymousClassContext) Interface() antlr.TerminalNode {
 }
 
 func (s *AnonymousClassContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Attributes() IAttributesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttributesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttributesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttributesContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Private() antlr.TerminalNode {
@@ -31359,7 +29067,7 @@ func (s *AnonymousClassContext) AllClassModifier() []IClassModifierContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassModifierContext); ok {
-			tst[i] = t.(IClassModifierContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31368,23 +29076,16 @@ func (s *AnonymousClassContext) AllClassModifier() []IClassModifierContext {
 }
 
 func (s *AnonymousClassContext) ClassModifier(i int) IClassModifierContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassModifierContext); ok {
+		if child, ok := ctx.(IClassModifierContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassModifierContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Partial() antlr.TerminalNode {
@@ -31404,7 +29105,7 @@ func (s *AnonymousClassContext) AllClassStatement() []IClassStatementContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IClassStatementContext); ok {
-			tst[i] = t.(IClassStatementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -31413,39 +29114,25 @@ func (s *AnonymousClassContext) AllClassStatement() []IClassStatementContext {
 }
 
 func (s *AnonymousClassContext) ClassStatement(i int) IClassStatementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassStatementContext); ok {
+		if child, ok := ctx.(IClassStatementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassStatementContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Arguments() IArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Extends() antlr.TerminalNode {
@@ -31453,19 +29140,12 @@ func (s *AnonymousClassContext) Extends() antlr.TerminalNode {
 }
 
 func (s *AnonymousClassContext) QualifiedStaticTypeRef() IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) Implements() antlr.TerminalNode {
@@ -31473,19 +29153,12 @@ func (s *AnonymousClassContext) Implements() antlr.TerminalNode {
 }
 
 func (s *AnonymousClassContext) InterfaceList() IInterfaceListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInterfaceListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IInterfaceListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInterfaceListContext)
+	return nil
 }
 
 func (s *AnonymousClassContext) GetRuleContext() antlr.RuleContext {
@@ -31501,16 +29174,16 @@ func (p *PHPParser) AnonymousClass() (localctx IAnonymousClassContext) {
 	_ = this
 
 	localctx = NewAnonymousClassContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 250, PHPParserRULE_anonymousClass)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(1958)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserAttributeStart {
 		{
@@ -31520,16 +29193,15 @@ func (p *PHPParser) AnonymousClass() (localctx IAnonymousClassContext) {
 
 	}
 	p.SetState(1961)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserPrivate {
 		{
 			p.SetState(1960)
-			p.Match(PHPParserPrivate)
+			p.MatchFast(PHPParserPrivate)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -31538,11 +29210,10 @@ func (p *PHPParser) AnonymousClass() (localctx IAnonymousClassContext) {
 
 	}
 	p.SetState(1966)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserAbstract || _la == PHPParserFinal || _la == PHPParserReadonly {
 		{
@@ -31551,23 +29222,22 @@ func (p *PHPParser) AnonymousClass() (localctx IAnonymousClassContext) {
 		}
 
 		p.SetState(1968)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(1970)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserPartial {
 		{
 			p.SetState(1969)
-			p.Match(PHPParserPartial)
+			p.MatchFast(PHPParserPartial)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -31576,130 +29246,128 @@ func (p *PHPParser) AnonymousClass() (localctx IAnonymousClassContext) {
 
 	}
 	p.SetState(1990)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserClass, PHPParserTrait:
-		{
-			p.SetState(1972)
-			p.ClassEntryType()
-		}
-		p.SetState(1974)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserOpenRoundBracket {
+		switch _lookahead {
+		case PHPParserClass, PHPParserTrait:
 			{
-				p.SetState(1973)
-				p.Arguments()
+				p.SetState(1972)
+				p.ClassEntryType()
 			}
-
-		}
-		p.SetState(1978)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == PHPParserExtends {
-			{
-				p.SetState(1976)
-				p.Match(PHPParserExtends)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(1977)
-				p.QualifiedStaticTypeRef()
-			}
-
-		}
-		p.SetState(1982)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == PHPParserImplements {
-			{
-				p.SetState(1980)
-				p.Match(PHPParserImplements)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(1981)
-				p.InterfaceList()
-			}
-
-		}
-
-	case PHPParserInterface:
-		{
-			p.SetState(1984)
-			p.Match(PHPParserInterface)
+			p.SetState(1974)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(1985)
-			p.Identifier()
-		}
-		p.SetState(1988)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserExtends {
+			if _la == PHPParserOpenRoundBracket {
+				{
+					p.SetState(1973)
+					p.Arguments()
+				}
+
+			}
+			p.SetState(1978)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == PHPParserExtends {
+				{
+					p.SetState(1976)
+					p.MatchFast(PHPParserExtends)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(1977)
+					p.QualifiedStaticTypeRef()
+				}
+
+			}
+			p.SetState(1982)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == PHPParserImplements {
+				{
+					p.SetState(1980)
+					p.MatchFast(PHPParserImplements)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(1981)
+					p.InterfaceList()
+				}
+
+			}
+
+		case PHPParserInterface:
 			{
-				p.SetState(1986)
-				p.Match(PHPParserExtends)
+				p.SetState(1984)
+				p.MatchFast(PHPParserInterface)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(1987)
-				p.InterfaceList()
+				p.SetState(1985)
+				p.Identifier()
+			}
+			p.SetState(1988)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		}
+			if _la == PHPParserExtends {
+				{
+					p.SetState(1986)
+					p.MatchFast(PHPParserExtends)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(1987)
+					p.InterfaceList()
+				}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
+
 	{
 		p.SetState(1992)
-		p.Match(PHPParserOpenCurlyBracket)
+		p.MatchFast(PHPParserOpenCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(1996)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&144167964633989120) != 0) || ((int64((_la-82)) & ^0x3f) == 0 && ((int64(1)<<(_la-82))&6757727313330209) != 0) {
 		{
@@ -31708,15 +29376,15 @@ func (p *PHPParser) AnonymousClass() (localctx IAnonymousClassContext) {
 		}
 
 		p.SetState(1998)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	{
 		p.SetState(1999)
-		p.Match(PHPParserCloseCurlyBracket)
+		p.MatchFast(PHPParserCloseCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -31785,19 +29453,12 @@ func NewIndirectTypeRefContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *IndirectTypeRefContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *IndirectTypeRefContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *IndirectTypeRefContext) ObjectOperator() antlr.TerminalNode {
@@ -31805,19 +29466,12 @@ func (s *IndirectTypeRefContext) ObjectOperator() antlr.TerminalNode {
 }
 
 func (s *IndirectTypeRefContext) MemberCallKey() IMemberCallKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberCallKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberCallKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberCallKeyContext)
+	return nil
 }
 
 func (s *IndirectTypeRefContext) GetRuleContext() antlr.RuleContext {
@@ -31833,6 +29487,7 @@ func (p *PHPParser) IndirectTypeRef() (localctx IIndirectTypeRefContext) {
 	_ = this
 
 	localctx = NewIndirectTypeRefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 252, PHPParserRULE_indirectTypeRef)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -31841,7 +29496,7 @@ func (p *PHPParser) IndirectTypeRef() (localctx IIndirectTypeRefContext) {
 	}
 	{
 		p.SetState(2002)
-		p.Match(PHPParserObjectOperator)
+		p.MatchFast(PHPParserObjectOperator)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -31913,19 +29568,12 @@ func NewQualifiedNamespaceNameContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *QualifiedNamespaceNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *QualifiedNamespaceNameContext) NamespacePath() INamespacePathContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespacePathContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespacePathContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespacePathContext)
+	return nil
 }
 
 func (s *QualifiedNamespaceNameContext) Namespace() antlr.TerminalNode {
@@ -31945,15 +29593,16 @@ func (p *PHPParser) QualifiedNamespaceName() (localctx IQualifiedNamespaceNameCo
 	_ = this
 
 	localctx = NewQualifiedNamespaceNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 254, PHPParserRULE_qualifiedNamespaceName)
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2006)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 243, p.GetParserRuleContext()) == 1 {
 		{
 			p.SetState(2005)
-			p.Match(PHPParserNamespace)
+			p.MatchFast(PHPParserNamespace)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32032,19 +29681,12 @@ func NewNamespaceUseDeclarationContext(parser antlr.Parser, parent antlr.ParserR
 func (s *NamespaceUseDeclarationContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NamespaceUseDeclarationContext) NamespacePath() INamespacePathContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespacePathContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespacePathContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespacePathContext)
+	return nil
 }
 
 func (s *NamespaceUseDeclarationContext) As() antlr.TerminalNode {
@@ -32052,19 +29694,12 @@ func (s *NamespaceUseDeclarationContext) As() antlr.TerminalNode {
 }
 
 func (s *NamespaceUseDeclarationContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *NamespaceUseDeclarationContext) NamespaceSeparator() antlr.TerminalNode {
@@ -32072,19 +29707,12 @@ func (s *NamespaceUseDeclarationContext) NamespaceSeparator() antlr.TerminalNode
 }
 
 func (s *NamespaceUseDeclarationContext) NamespaceUseTail() INamespaceUseTailContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceUseTailContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceUseTailContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceUseTailContext)
+	return nil
 }
 
 func (s *NamespaceUseDeclarationContext) GetRuleContext() antlr.RuleContext {
@@ -32100,11 +29728,12 @@ func (p *PHPParser) NamespaceUseDeclaration() (localctx INamespaceUseDeclaration
 	_ = this
 
 	localctx = NewNamespaceUseDeclarationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 256, PHPParserRULE_namespaceUseDeclaration)
 	var _la int
 
 	p.SetState(2019)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32117,16 +29746,15 @@ func (p *PHPParser) NamespaceUseDeclaration() (localctx INamespaceUseDeclaration
 			p.NamespacePath()
 		}
 		p.SetState(2013)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAs {
 			{
 				p.SetState(2011)
-				p.Match(PHPParserAs)
+				p.MatchFast(PHPParserAs)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32147,7 +29775,7 @@ func (p *PHPParser) NamespaceUseDeclaration() (localctx INamespaceUseDeclaration
 		}
 		{
 			p.SetState(2016)
-			p.Match(PHPParserNamespaceSeparator)
+			p.MatchFast(PHPParserNamespaceSeparator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32243,7 +29871,7 @@ func (s *NamespaceUseTailContext) AllNamespaceUseClause() []INamespaceUseClauseC
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INamespaceUseClauseContext); ok {
-			tst[i] = t.(INamespaceUseClauseContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32252,23 +29880,16 @@ func (s *NamespaceUseTailContext) AllNamespaceUseClause() []INamespaceUseClauseC
 }
 
 func (s *NamespaceUseTailContext) NamespaceUseClause(i int) INamespaceUseClauseContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceUseClauseContext); ok {
+		if child, ok := ctx.(INamespaceUseClauseContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceUseClauseContext)
+	return nil
 }
 
 func (s *NamespaceUseTailContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -32296,6 +29917,7 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 	_ = this
 
 	localctx = NewNamespaceUseTailContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 258, PHPParserRULE_namespaceUseTail)
 	var _la int
 
@@ -32304,7 +29926,7 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2021)
-		p.Match(PHPParserOpenCurlyBracket)
+		p.MatchFast(PHPParserOpenCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32315,7 +29937,7 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 		p.NamespaceUseClause()
 	}
 	p.SetState(2027)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32327,7 +29949,7 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2023)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32340,7 +29962,7 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 
 		}
 		p.SetState(2029)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32350,16 +29972,15 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 		}
 	}
 	p.SetState(2031)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == PHPParserComma {
 		{
 			p.SetState(2030)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32369,7 +29990,7 @@ func (p *PHPParser) NamespaceUseTail() (localctx INamespaceUseTailContext) {
 	}
 	{
 		p.SetState(2033)
-		p.Match(PHPParserCloseCurlyBracket)
+		p.MatchFast(PHPParserCloseCurlyBracket)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -32440,19 +30061,12 @@ func NewNamespaceUseClauseContext(parser antlr.Parser, parent antlr.ParserRuleCo
 func (s *NamespaceUseClauseContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NamespaceUseClauseContext) NamespacePath() INamespacePathContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespacePathContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespacePathContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespacePathContext)
+	return nil
 }
 
 func (s *NamespaceUseClauseContext) As() antlr.TerminalNode {
@@ -32460,19 +30074,12 @@ func (s *NamespaceUseClauseContext) As() antlr.TerminalNode {
 }
 
 func (s *NamespaceUseClauseContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *NamespaceUseClauseContext) NamespaceSeparator() antlr.TerminalNode {
@@ -32480,19 +30087,12 @@ func (s *NamespaceUseClauseContext) NamespaceSeparator() antlr.TerminalNode {
 }
 
 func (s *NamespaceUseClauseContext) NamespaceUseTail() INamespaceUseTailContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamespaceUseTailContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamespaceUseTailContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamespaceUseTailContext)
+	return nil
 }
 
 func (s *NamespaceUseClauseContext) GetRuleContext() antlr.RuleContext {
@@ -32508,11 +30108,12 @@ func (p *PHPParser) NamespaceUseClause() (localctx INamespaceUseClauseContext) {
 	_ = this
 
 	localctx = NewNamespaceUseClauseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 260, PHPParserRULE_namespaceUseClause)
 	var _la int
 
 	p.SetState(2044)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32525,16 +30126,15 @@ func (p *PHPParser) NamespaceUseClause() (localctx INamespaceUseClauseContext) {
 			p.NamespacePath()
 		}
 		p.SetState(2038)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserAs {
 			{
 				p.SetState(2036)
-				p.Match(PHPParserAs)
+				p.MatchFast(PHPParserAs)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32555,7 +30155,7 @@ func (p *PHPParser) NamespaceUseClause() (localctx INamespaceUseClauseContext) {
 		}
 		{
 			p.SetState(2041)
-			p.Match(PHPParserNamespaceSeparator)
+			p.MatchFast(PHPParserNamespaceSeparator)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32645,7 +30245,7 @@ func (s *QualifiedNamespaceNameListContext) AllQualifiedNamespaceName() []IQuali
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			tst[i] = t.(IQualifiedNamespaceNameContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32654,23 +30254,16 @@ func (s *QualifiedNamespaceNameListContext) AllQualifiedNamespaceName() []IQuali
 }
 
 func (s *QualifiedNamespaceNameListContext) QualifiedNamespaceName(i int) IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *QualifiedNamespaceNameListContext) AllComma() []antlr.TerminalNode {
@@ -32694,6 +30287,7 @@ func (p *PHPParser) QualifiedNamespaceNameList() (localctx IQualifiedNamespaceNa
 	_ = this
 
 	localctx = NewQualifiedNamespaceNameListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 262, PHPParserRULE_qualifiedNamespaceNameList)
 	var _la int
 
@@ -32703,16 +30297,15 @@ func (p *PHPParser) QualifiedNamespaceNameList() (localctx IQualifiedNamespaceNa
 		p.QualifiedNamespaceName()
 	}
 	p.SetState(2051)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(2047)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32724,11 +30317,11 @@ func (p *PHPParser) QualifiedNamespaceNameList() (localctx IQualifiedNamespaceNa
 		}
 
 		p.SetState(2053)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -32821,7 +30414,7 @@ func (s *ArgumentsContext) AllActualArgument() []IActualArgumentContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IActualArgumentContext); ok {
-			tst[i] = t.(IActualArgumentContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -32830,23 +30423,16 @@ func (s *ArgumentsContext) AllActualArgument() []IActualArgumentContext {
 }
 
 func (s *ArgumentsContext) ActualArgument(i int) IActualArgumentContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IActualArgumentContext); ok {
+		if child, ok := ctx.(IActualArgumentContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IActualArgumentContext)
+	return nil
 }
 
 func (s *ArgumentsContext) AllComma() []antlr.TerminalNode {
@@ -32870,13 +30456,14 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 	_ = this
 
 	localctx = NewArgumentsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 264, PHPParserRULE_arguments)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2072)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -32886,7 +30473,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2054)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32894,7 +30481,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 		}
 		{
 			p.SetState(2055)
-			p.Match(PHPParserEllipsis)
+			p.MatchFast(PHPParserEllipsis)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32902,7 +30489,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 		}
 		{
 			p.SetState(2056)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -32913,18 +30500,17 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2057)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2059)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334562462305) != 0) {
 			{
@@ -32934,7 +30520,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 
 		}
 		p.SetState(2065)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -32946,7 +30532,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 			if _alt == 1 {
 				{
 					p.SetState(2061)
-					p.Match(PHPParserComma)
+					p.MatchFast(PHPParserComma)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -32959,7 +30545,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 
 			}
 			p.SetState(2067)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -32969,16 +30555,15 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 			}
 		}
 		p.SetState(2069)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserComma {
 			{
 				p.SetState(2068)
-				p.Match(PHPParserComma)
+				p.MatchFast(PHPParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -32988,7 +30573,7 @@ func (p *PHPParser) Arguments() (localctx IArgumentsContext) {
 		}
 		{
 			p.SetState(2071)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33066,35 +30651,21 @@ func NewActualArgumentContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ActualArgumentContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ActualArgumentContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *ActualArgumentContext) ArgumentName() IArgumentNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgumentNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentNameContext)
+	return nil
 }
 
 func (s *ActualArgumentContext) Ellipsis() antlr.TerminalNode {
@@ -33106,19 +30677,12 @@ func (s *ActualArgumentContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *ActualArgumentContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *ActualArgumentContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -33130,19 +30694,12 @@ func (s *ActualArgumentContext) Ampersand() antlr.TerminalNode {
 }
 
 func (s *ActualArgumentContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *ActualArgumentContext) GetRuleContext() antlr.RuleContext {
@@ -33158,11 +30715,12 @@ func (p *PHPParser) ActualArgument() (localctx IActualArgumentContext) {
 	_ = this
 
 	localctx = NewActualArgumentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 266, PHPParserRULE_actualArgument)
 	var _la int
 
 	p.SetState(2087)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33171,7 +30729,7 @@ func (p *PHPParser) ActualArgument() (localctx IActualArgumentContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		p.SetState(2075)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 
 		if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 255, p.GetParserRuleContext()) == 1 {
 			{
@@ -33183,16 +30741,15 @@ func (p *PHPParser) ActualArgument() (localctx IActualArgumentContext) {
 			goto errorExit
 		}
 		p.SetState(2078)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == PHPParserEllipsis {
 			{
 				p.SetState(2077)
-				p.Match(PHPParserEllipsis)
+				p.MatchFast(PHPParserEllipsis)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33209,7 +30766,7 @@ func (p *PHPParser) ActualArgument() (localctx IActualArgumentContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2081)
-			p.Match(PHPParserOpenCurlyBracket)
+			p.MatchFast(PHPParserOpenCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33221,7 +30778,7 @@ func (p *PHPParser) ActualArgument() (localctx IActualArgumentContext) {
 		}
 		{
 			p.SetState(2083)
-			p.Match(PHPParserCloseCurlyBracket)
+			p.MatchFast(PHPParserCloseCurlyBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33232,7 +30789,7 @@ func (p *PHPParser) ActualArgument() (localctx IActualArgumentContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(2085)
-			p.Match(PHPParserAmpersand)
+			p.MatchFast(PHPParserAmpersand)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33308,19 +30865,12 @@ func NewArgumentNameContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *ArgumentNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ArgumentNameContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *ArgumentNameContext) Colon() antlr.TerminalNode {
@@ -33340,6 +30890,7 @@ func (p *PHPParser) ArgumentName() (localctx IArgumentNameContext) {
 	_ = this
 
 	localctx = NewArgumentNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 268, PHPParserRULE_argumentName)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -33348,7 +30899,7 @@ func (p *PHPParser) ArgumentName() (localctx IArgumentNameContext) {
 	}
 	{
 		p.SetState(2090)
-		p.Match(PHPParserColon)
+		p.MatchFast(PHPParserColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -33427,11 +30978,9 @@ type UnitializerContext struct {
 }
 
 func NewUnitializerContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *UnitializerContext {
-	var p = new(UnitializerContext)
-
-	InitEmptyConstantInitializerContext(&p.ConstantInitializerContext)
+	p := &UnitializerContext{ConstantInitializerContext: *ctx.(*ConstantInitializerContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_constantInitializer)
 	p.parser = parser
-	p.CopyAll(ctx.(*ConstantInitializerContext))
 
 	return p
 }
@@ -33441,19 +30990,12 @@ func (s *UnitializerContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *UnitializerContext) ConstantInitializer() IConstantInitializerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantInitializerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantInitializerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantInitializerContext)
+	return nil
 }
 
 func (s *UnitializerContext) Plus() antlr.TerminalNode {
@@ -33469,11 +31011,9 @@ type ConstantStringitializerContext struct {
 }
 
 func NewConstantStringitializerContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ConstantStringitializerContext {
-	var p = new(ConstantStringitializerContext)
-
-	InitEmptyConstantInitializerContext(&p.ConstantInitializerContext)
+	p := &ConstantStringitializerContext{ConstantInitializerContext: *ctx.(*ConstantInitializerContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_constantInitializer)
 	p.parser = parser
-	p.CopyAll(ctx.(*ConstantInitializerContext))
 
 	return p
 }
@@ -33495,7 +31035,7 @@ func (s *ConstantStringitializerContext) AllConstantString() []IConstantStringCo
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IConstantStringContext); ok {
-			tst[i] = t.(IConstantStringContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -33504,23 +31044,16 @@ func (s *ConstantStringitializerContext) AllConstantString() []IConstantStringCo
 }
 
 func (s *ConstantStringitializerContext) ConstantString(i int) IConstantStringContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantStringContext); ok {
+		if child, ok := ctx.(IConstantStringContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantStringContext)
+	return nil
 }
 
 func (s *ConstantStringitializerContext) AllDot() []antlr.TerminalNode {
@@ -33536,11 +31069,9 @@ type ExpressionitializerContext struct {
 }
 
 func NewExpressionitializerContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ExpressionitializerContext {
-	var p = new(ExpressionitializerContext)
-
-	InitEmptyConstantInitializerContext(&p.ConstantInitializerContext)
+	p := &ExpressionitializerContext{ConstantInitializerContext: *ctx.(*ConstantInitializerContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_constantInitializer)
 	p.parser = parser
-	p.CopyAll(ctx.(*ConstantInitializerContext))
 
 	return p
 }
@@ -33550,19 +31081,12 @@ func (s *ExpressionitializerContext) GetRuleContext() antlr.RuleContext {
 }
 
 func (s *ExpressionitializerContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 type ArrayInitializerContext struct {
@@ -33570,11 +31094,9 @@ type ArrayInitializerContext struct {
 }
 
 func NewArrayInitializerContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ArrayInitializerContext {
-	var p = new(ArrayInitializerContext)
-
-	InitEmptyConstantInitializerContext(&p.ConstantInitializerContext)
+	p := &ArrayInitializerContext{ConstantInitializerContext: *ctx.(*ConstantInitializerContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PHPParserRULE_constantInitializer)
 	p.parser = parser
-	p.CopyAll(ctx.(*ConstantInitializerContext))
 
 	return p
 }
@@ -33596,19 +31118,12 @@ func (s *ArrayInitializerContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *ArrayInitializerContext) ArrayItemList() IArrayItemListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayItemListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayItemListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayItemListContext)
+	return nil
 }
 
 func (s *ArrayInitializerContext) Comma() antlr.TerminalNode {
@@ -33627,12 +31142,24 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 	this := p
 	_ = this
 
-	localctx = NewConstantInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+	var _ruleEntry antlr.ParserRuleContext
+	_entry, _reuseEntry := p.TakeRuleEntryContext(PHPParserRULE_constantInitializer)
+	if _entry != nil {
+		base := _entry.(*ConstantInitializerContext)
+		*base = *NewConstantInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+		localctx = base
+	} else {
+		localctx = NewConstantInitializerContext(p, p.GetParserRuleContext(), p.GetState())
+	}
+	if _reuseEntry {
+		_ruleEntry = localctx
+	}
+
 	p.EnterRule(localctx, 270, PHPParserRULE_constantInitializer)
 	var _la int
 
 	p.SetState(2120)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -33641,21 +31168,24 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 	case 1:
 		localctx = NewConstantStringitializerContext(p, localctx)
 		p.EnterOuterAlt(localctx, 1)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(2092)
 			p.ConstantString()
 		}
 		p.SetState(2097)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == PHPParserDot {
 			{
 				p.SetState(2093)
-				p.Match(PHPParserDot)
+				p.MatchFast(PHPParserDot)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -33667,19 +31197,23 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 			}
 
 			p.SetState(2099)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 
 	case 2:
 		localctx = NewArrayInitializerContext(p, localctx)
 		p.EnterOuterAlt(localctx, 2)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(2100)
-			p.Match(PHPParserArray)
+			p.MatchFast(PHPParserArray)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33687,18 +31221,17 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 		}
 		{
 			p.SetState(2101)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2106)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
 			{
@@ -33706,16 +31239,15 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 				p.ArrayItemList()
 			}
 			p.SetState(2104)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == PHPParserComma {
 				{
 					p.SetState(2103)
-					p.Match(PHPParserComma)
+					p.MatchFast(PHPParserComma)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -33727,7 +31259,7 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 		}
 		{
 			p.SetState(2108)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33737,20 +31269,23 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 	case 3:
 		localctx = NewArrayInitializerContext(p, localctx)
 		p.EnterOuterAlt(localctx, 3)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(2109)
-			p.Match(PHPParserOpenSquareBracket)
+			p.MatchFast(PHPParserOpenSquareBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2114)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
 			{
@@ -33758,16 +31293,15 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 				p.ArrayItemList()
 			}
 			p.SetState(2112)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
 
 			if _la == PHPParserComma {
 				{
 					p.SetState(2111)
-					p.Match(PHPParserComma)
+					p.MatchFast(PHPParserComma)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -33779,7 +31313,7 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 		}
 		{
 			p.SetState(2116)
-			p.Match(PHPParserCloseSquareBracket)
+			p.MatchFast(PHPParserCloseSquareBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -33789,6 +31323,10 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 	case 4:
 		localctx = NewUnitializerContext(p, localctx)
 		p.EnterOuterAlt(localctx, 4)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(2117)
 			_la = p.GetTokenStream().LA(1)
@@ -33808,6 +31346,10 @@ func (p *PHPParser) ConstantInitializer() (localctx IConstantInitializerContext)
 	case 5:
 		localctx = NewExpressionitializerContext(p, localctx)
 		p.EnterOuterAlt(localctx, 5)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
 		{
 			p.SetState(2119)
 			p.expression(0)
@@ -33878,35 +31420,21 @@ func NewConstantStringContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *ConstantStringContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ConstantStringContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *ConstantStringContext) Constant() IConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IConstantContext)
+	return nil
 }
 
 func (s *ConstantStringContext) GetRuleContext() antlr.RuleContext {
@@ -33922,31 +31450,34 @@ func (p *PHPParser) ConstantString() (localctx IConstantStringContext) {
 	_ = this
 
 	localctx = NewConstantStringContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 272, PHPParserRULE_constantString)
 	p.SetState(2124)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserStartNowDoc, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2122)
-			p.String_()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserBooleanConstant, PHPParserNull, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2123)
-			p.Constant()
-		}
+		switch _lookahead {
+		case PHPParserStartNowDoc, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2122)
+				p.String_()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserBooleanConstant, PHPParserNull, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2123)
+				p.Constant()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -34015,35 +31546,21 @@ func (s *ConstantContext) Null() antlr.TerminalNode {
 }
 
 func (s *ConstantContext) LiteralConstant() ILiteralConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILiteralConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILiteralConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILiteralConstantContext)
+	return nil
 }
 
 func (s *ConstantContext) MagicConstant() IMagicConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMagicConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMagicConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMagicConstantContext)
+	return nil
 }
 
 func (s *ConstantContext) GetRuleContext() antlr.RuleContext {
@@ -34059,42 +31576,45 @@ func (p *PHPParser) Constant() (localctx IConstantContext) {
 	_ = this
 
 	localctx = NewConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 274, PHPParserRULE_constant)
 	p.SetState(2129)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserNull:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2126)
-			p.Match(PHPParserNull)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserNull:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2126)
+				p.MatchFast(PHPParserNull)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserBooleanConstant, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2127)
-			p.LiteralConstant()
-		}
+		case PHPParserBooleanConstant, PHPParserLabel, PHPParserOctal, PHPParserDecimal, PHPParserReal, PHPParserHex, PHPParserBinary:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2127)
+				p.LiteralConstant()
+			}
 
-	case PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2128)
-			p.MagicConstant()
-		}
+		case PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2128)
+				p.MagicConstant()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -34168,35 +31688,21 @@ func (s *LiteralConstantContext) BooleanConstant() antlr.TerminalNode {
 }
 
 func (s *LiteralConstantContext) NumericConstant() INumericConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INumericConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INumericConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INumericConstantContext)
+	return nil
 }
 
 func (s *LiteralConstantContext) StringConstant() IStringConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringConstantContext)
+	return nil
 }
 
 func (s *LiteralConstantContext) GetRuleContext() antlr.RuleContext {
@@ -34212,53 +31718,56 @@ func (p *PHPParser) LiteralConstant() (localctx ILiteralConstantContext) {
 	_ = this
 
 	localctx = NewLiteralConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 276, PHPParserRULE_literalConstant)
 	p.SetState(2135)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserReal:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2131)
-			p.Match(PHPParserReal)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserReal:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2131)
+				p.MatchFast(PHPParserReal)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserBooleanConstant:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2132)
-			p.Match(PHPParserBooleanConstant)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserBooleanConstant:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2132)
+				p.MatchFast(PHPParserBooleanConstant)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserOctal, PHPParserDecimal, PHPParserHex, PHPParserBinary:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2133)
-			p.NumericConstant()
-		}
+		case PHPParserOctal, PHPParserDecimal, PHPParserHex, PHPParserBinary:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2133)
+				p.NumericConstant()
+			}
 
-	case PHPParserLabel:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(2134)
-			p.StringConstant()
-		}
+		case PHPParserLabel:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(2134)
+				p.StringConstant()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -34352,6 +31861,7 @@ func (p *PHPParser) NumericConstant() (localctx INumericConstantContext) {
 	_ = this
 
 	localctx = NewNumericConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 278, PHPParserRULE_numericConstant)
 	var _la int
 
@@ -34450,19 +31960,12 @@ func (s *ClassConstantContext) Parent_() antlr.TerminalNode {
 }
 
 func (s *ClassConstantContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *ClassConstantContext) Constructor() antlr.TerminalNode {
@@ -34478,19 +31981,12 @@ func (s *ClassConstantContext) Set() antlr.TerminalNode {
 }
 
 func (s *ClassConstantContext) QualifiedStaticTypeRef() IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *ClassConstantContext) AllKeyedVariable() []IKeyedVariableContext {
@@ -34506,7 +32002,7 @@ func (s *ClassConstantContext) AllKeyedVariable() []IKeyedVariableContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IKeyedVariableContext); ok {
-			tst[i] = t.(IKeyedVariableContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34515,39 +32011,25 @@ func (s *ClassConstantContext) AllKeyedVariable() []IKeyedVariableContext {
 }
 
 func (s *ClassConstantContext) KeyedVariable(i int) IKeyedVariableContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyedVariableContext); ok {
+		if child, ok := ctx.(IKeyedVariableContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyedVariableContext)
+	return nil
 }
 
 func (s *ClassConstantContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *ClassConstantContext) GetRuleContext() antlr.RuleContext {
@@ -34563,11 +32045,12 @@ func (p *PHPParser) ClassConstant() (localctx IClassConstantContext) {
 	_ = this
 
 	localctx = NewClassConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 280, PHPParserRULE_classConstant)
 	var _la int
 
 	p.SetState(2157)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -34588,14 +32071,14 @@ func (p *PHPParser) ClassConstant() (localctx IClassConstantContext) {
 		}
 		{
 			p.SetState(2140)
-			p.Match(PHPParserDoubleColon)
+			p.MatchFast(PHPParserDoubleColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2145)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -34610,7 +32093,7 @@ func (p *PHPParser) ClassConstant() (localctx IClassConstantContext) {
 		case 2:
 			{
 				p.SetState(2142)
-				p.Match(PHPParserConstructor)
+				p.MatchFast(PHPParserConstructor)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -34620,7 +32103,7 @@ func (p *PHPParser) ClassConstant() (localctx IClassConstantContext) {
 		case 3:
 			{
 				p.SetState(2143)
-				p.Match(PHPParserGet)
+				p.MatchFast(PHPParserGet)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -34630,7 +32113,7 @@ func (p *PHPParser) ClassConstant() (localctx IClassConstantContext) {
 		case 4:
 			{
 				p.SetState(2144)
-				p.Match(PHPParserSet)
+				p.MatchFast(PHPParserSet)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -34644,64 +32127,69 @@ func (p *PHPParser) ClassConstant() (localctx IClassConstantContext) {
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		p.SetState(2150)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			switch _lookahead {
+			case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserNamespaceSeparator, PHPParserLabel:
+				{
+					p.SetState(2147)
+					p.QualifiedStaticTypeRef()
+				}
+
+			case PHPParserDollar, PHPParserVarName:
+				{
+					p.SetState(2148)
+					p.KeyedVariable()
+				}
+
+			case PHPParserStartNowDoc, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+				{
+					p.SetState(2149)
+					p.String_()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
-		switch p.GetTokenStream().LA(1) {
-		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserNamespaceSeparator, PHPParserLabel:
-			{
-				p.SetState(2147)
-				p.QualifiedStaticTypeRef()
-			}
-
-		case PHPParserDollar, PHPParserVarName:
-			{
-				p.SetState(2148)
-				p.KeyedVariable()
-			}
-
-		case PHPParserStartNowDoc, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-			{
-				p.SetState(2149)
-				p.String_()
-			}
-
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
-		}
 		{
 			p.SetState(2152)
-			p.Match(PHPParserDoubleColon)
+			p.MatchFast(PHPParserDoubleColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2155)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch p.GetTokenStream().LA(1) {
-		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
-			{
-				p.SetState(2153)
-				p.Identifier()
+		{
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		case PHPParserDollar, PHPParserVarName:
-			{
-				p.SetState(2154)
-				p.KeyedVariable()
-			}
+			switch _lookahead {
+			case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
+				{
+					p.SetState(2153)
+					p.Identifier()
+				}
 
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
+			case PHPParserDollar, PHPParserVarName:
+				{
+					p.SetState(2154)
+					p.KeyedVariable()
+				}
+
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
+			}
 		}
 
 	case antlr.ATNInvalidAltNumber:
@@ -34784,11 +32272,12 @@ func (p *PHPParser) StringConstant() (localctx IStringConstantContext) {
 	_ = this
 
 	localctx = NewStringConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 282, PHPParserRULE_stringConstant)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2159)
-		p.Match(PHPParserLabel)
+		p.MatchFast(PHPParserLabel)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -34880,19 +32369,12 @@ func (s *StringContext) EndDoc() antlr.TerminalNode {
 }
 
 func (s *StringContext) HereDocContent() IHereDocContentContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IHereDocContentContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IHereDocContentContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IHereDocContentContext)
+	return nil
 }
 
 func (s *StringContext) SingleQuoteString() antlr.TerminalNode {
@@ -34920,7 +32402,7 @@ func (s *StringContext) AllInterpolatedStringPart() []IInterpolatedStringPartCon
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IInterpolatedStringPartContext); ok {
-			tst[i] = t.(IInterpolatedStringPartContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -34929,23 +32411,16 @@ func (s *StringContext) AllInterpolatedStringPart() []IInterpolatedStringPartCon
 }
 
 func (s *StringContext) InterpolatedStringPart(i int) IInterpolatedStringPartContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IInterpolatedStringPartContext); ok {
+		if child, ok := ctx.(IInterpolatedStringPartContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IInterpolatedStringPartContext)
+	return nil
 }
 
 func (s *StringContext) GetRuleContext() antlr.RuleContext {
@@ -34961,107 +32436,91 @@ func (p *PHPParser) String_() (localctx IStringContext) {
 	_ = this
 
 	localctx = NewStringContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 284, PHPParserRULE_string)
 	var _la int
 
 	var _alt int
 
 	p.SetState(2177)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserStartNowDoc:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2161)
-			p.Match(PHPParserStartNowDoc)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2162)
-			p.Match(PHPParserHereDocIdentiferName)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2163)
-			p.Match(PHPParserHereDocIdentifierBreak)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(2165)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserHereDocText {
+		switch _lookahead {
+		case PHPParserStartNowDoc:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2164)
-				p.HereDocContent()
+				p.SetState(2161)
+				p.MatchFast(PHPParserStartNowDoc)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(2167)
-			p.Match(PHPParserEndDoc)
+			{
+				p.SetState(2162)
+				p.MatchFast(PHPParserHereDocIdentiferName)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2163)
+				p.MatchFast(PHPParserHereDocIdentifierBreak)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2165)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case PHPParserSingleQuoteString:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2168)
-			p.Match(PHPParserSingleQuoteString)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserDoubleQuote:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2169)
-			p.Match(PHPParserDoubleQuote)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(2173)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 272, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
+			if _la == PHPParserHereDocText {
 				{
-					p.SetState(2170)
-					p.InterpolatedStringPart()
+					p.SetState(2164)
+					p.HereDocContent()
 				}
 
 			}
-			p.SetState(2175)
-			p.GetErrorHandler().Sync(p)
+			{
+				p.SetState(2167)
+				p.MatchFast(PHPParserEndDoc)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserSingleQuoteString:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2168)
+				p.MatchFast(PHPParserSingleQuoteString)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserDoubleQuote:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2169)
+				p.MatchFast(PHPParserDoubleQuote)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2173)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
@@ -35069,19 +32528,37 @@ func (p *PHPParser) String_() (localctx IStringContext) {
 			if p.HasError() {
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(2176)
-			p.Match(PHPParserDoubleQuote)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(2170)
+						p.InterpolatedStringPart()
+					}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+				}
+				p.SetState(2175)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 272, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2176)
+				p.MatchFast(PHPParserDoubleQuote)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35165,21 +32642,21 @@ func (p *PHPParser) HereDocContent() (localctx IHereDocContentContext) {
 	_ = this
 
 	localctx = NewHereDocContentContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 286, PHPParserRULE_hereDocContent)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2180)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = _la == PHPParserHereDocText {
 		{
 			p.SetState(2179)
-			p.Match(PHPParserHereDocText)
+			p.MatchFast(PHPParserHereDocText)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -35187,11 +32664,11 @@ func (p *PHPParser) HereDocContent() (localctx IHereDocContentContext) {
 		}
 
 		p.SetState(2182)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -35264,19 +32741,12 @@ func (s *InterpolatedStringPartContext) CurlyOpen() antlr.TerminalNode {
 }
 
 func (s *InterpolatedStringPartContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *InterpolatedStringPartContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -35296,19 +32766,12 @@ func (s *InterpolatedStringPartContext) UnicodeEscape() antlr.TerminalNode {
 }
 
 func (s *InterpolatedStringPartContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *InterpolatedStringPartContext) GetRuleContext() antlr.RuleContext {
@@ -35324,92 +32787,95 @@ func (p *PHPParser) InterpolatedStringPart() (localctx IInterpolatedStringPartCo
 	_ = this
 
 	localctx = NewInterpolatedStringPartContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 288, PHPParserRULE_interpolatedStringPart)
 	p.SetState(2195)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserCurlyOpen:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2184)
-			p.Match(PHPParserCurlyOpen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2185)
-			p.expression(0)
-		}
-		{
-			p.SetState(2186)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2188)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserCurlyOpen:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2184)
+				p.MatchFast(PHPParserCurlyOpen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(2189)
-			p.expression(0)
-		}
-		{
-			p.SetState(2190)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(2185)
+				p.expression(0)
 			}
-		}
-
-	case PHPParserStringPart:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(2192)
-			p.Match(PHPParserStringPart)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(2186)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserUnicodeEscape:
-		p.EnterOuterAlt(localctx, 4)
-		{
-			p.SetState(2193)
-			p.Match(PHPParserUnicodeEscape)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		case PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2188)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
+			{
+				p.SetState(2189)
+				p.expression(0)
+			}
+			{
+				p.SetState(2190)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserDollar, PHPParserVarName, PHPParserLabel, PHPParserSingleQuoteString, PHPParserDoubleQuote:
-		p.EnterOuterAlt(localctx, 5)
-		{
-			p.SetState(2194)
-			p.Chain()
-		}
+		case PHPParserStringPart:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(2192)
+				p.MatchFast(PHPParserStringPart)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserUnicodeEscape:
+			p.EnterOuterAlt(localctx, 4)
+			{
+				p.SetState(2193)
+				p.MatchFast(PHPParserUnicodeEscape)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserStartNowDoc, PHPParserNamespaceSeparator, PHPParserDollar, PHPParserVarName, PHPParserLabel, PHPParserSingleQuoteString, PHPParserDoubleQuote:
+			p.EnterOuterAlt(localctx, 5)
+			{
+				p.SetState(2194)
+				p.Chain()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -35487,7 +32953,7 @@ func (s *ChainListContext) AllChain() []IChainContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IChainContext); ok {
-			tst[i] = t.(IChainContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -35496,23 +32962,16 @@ func (s *ChainListContext) AllChain() []IChainContext {
 }
 
 func (s *ChainListContext) Chain(i int) IChainContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
+		if child, ok := ctx.(IChainContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *ChainListContext) AllComma() []antlr.TerminalNode {
@@ -35536,6 +32995,7 @@ func (p *PHPParser) ChainList() (localctx IChainListContext) {
 	_ = this
 
 	localctx = NewChainListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 290, PHPParserRULE_chainList)
 	var _la int
 
@@ -35545,16 +33005,15 @@ func (p *PHPParser) ChainList() (localctx IChainListContext) {
 		p.Chain()
 	}
 	p.SetState(2202)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(2198)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -35566,11 +33025,11 @@ func (p *PHPParser) ChainList() (localctx IChainListContext) {
 		}
 
 		p.SetState(2204)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -35634,35 +33093,21 @@ func NewChainContext(parser antlr.Parser, parent antlr.ParserRuleContext, invoki
 func (s *ChainContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ChainContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *ChainContext) StaticClassExprVariableMember() IStaticClassExprVariableMemberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprVariableMemberContext)
+	return nil
 }
 
 func (s *ChainContext) GetRuleContext() antlr.RuleContext {
@@ -35678,9 +33123,10 @@ func (p *PHPParser) Chain() (localctx IChainContext) {
 	_ = this
 
 	localctx = NewChainContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 292, PHPParserRULE_chain)
 	p.SetState(2207)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -35768,51 +33214,30 @@ func NewAssignableChainContext(parser antlr.Parser, parent antlr.ParserRuleConte
 func (s *AssignableChainContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignableChainContext) FlexiVariable() IFlexiVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFlexiVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFlexiVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFlexiVariableContext)
+	return nil
 }
 
 func (s *AssignableChainContext) StaticClassExprVariableMember() IStaticClassExprVariableMemberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprVariableMemberContext)
+	return nil
 }
 
 func (s *AssignableChainContext) AssignableChainOrigin() IAssignableChainOriginContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableChainOriginContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignableChainOriginContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableChainOriginContext)
+	return nil
 }
 
 func (s *AssignableChainContext) AllAssignableChainAccess() []IAssignableChainAccessContext {
@@ -35828,7 +33253,7 @@ func (s *AssignableChainContext) AllAssignableChainAccess() []IAssignableChainAc
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAssignableChainAccessContext); ok {
-			tst[i] = t.(IAssignableChainAccessContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -35837,23 +33262,16 @@ func (s *AssignableChainContext) AllAssignableChainAccess() []IAssignableChainAc
 }
 
 func (s *AssignableChainContext) AssignableChainAccess(i int) IAssignableChainAccessContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignableChainAccessContext); ok {
+		if child, ok := ctx.(IAssignableChainAccessContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignableChainAccessContext)
+	return nil
 }
 
 func (s *AssignableChainContext) GetRuleContext() antlr.RuleContext {
@@ -35869,11 +33287,12 @@ func (p *PHPParser) AssignableChain() (localctx IAssignableChainContext) {
 	_ = this
 
 	localctx = NewAssignableChainContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 294, PHPParserRULE_assignableChain)
 	var _alt int
 
 	p.SetState(2217)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -35900,7 +33319,7 @@ func (p *PHPParser) AssignableChain() (localctx IAssignableChainContext) {
 			p.AssignableChainOrigin()
 		}
 		p.SetState(2213)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -35919,7 +33338,7 @@ func (p *PHPParser) AssignableChain() (localctx IAssignableChainContext) {
 			}
 
 			p.SetState(2215)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 278, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
@@ -35992,19 +33411,12 @@ func NewFunctionCallAssignableContext(parser antlr.Parser, parent antlr.ParserRu
 func (s *FunctionCallAssignableContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionCallAssignableContext) FunctionCall() IFunctionCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableContext) AllFunctionCallAssignableAccess() []IFunctionCallAssignableAccessContext {
@@ -36020,7 +33432,7 @@ func (s *FunctionCallAssignableContext) AllFunctionCallAssignableAccess() []IFun
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFunctionCallAssignableAccessContext); ok {
-			tst[i] = t.(IFunctionCallAssignableAccessContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -36029,23 +33441,16 @@ func (s *FunctionCallAssignableContext) AllFunctionCallAssignableAccess() []IFun
 }
 
 func (s *FunctionCallAssignableContext) FunctionCallAssignableAccess(i int) IFunctionCallAssignableAccessContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallAssignableAccessContext); ok {
+		if child, ok := ctx.(IFunctionCallAssignableAccessContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallAssignableAccessContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableContext) GetRuleContext() antlr.RuleContext {
@@ -36061,6 +33466,7 @@ func (p *PHPParser) FunctionCallAssignable() (localctx IFunctionCallAssignableCo
 	_ = this
 
 	localctx = NewFunctionCallAssignableContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 296, PHPParserRULE_functionCallAssignable)
 	var _la int
 
@@ -36070,11 +33476,10 @@ func (p *PHPParser) FunctionCallAssignable() (localctx IFunctionCallAssignableCo
 		p.FunctionCall()
 	}
 	p.SetState(2221)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for ok := true; ok; ok = ((int64((_la-198)) & ^0x3f) == 0 && ((int64(1)<<(_la-198))&10485761) != 0) {
 		{
@@ -36083,11 +33488,11 @@ func (p *PHPParser) FunctionCallAssignable() (localctx IFunctionCallAssignableCo
 		}
 
 		p.SetState(2223)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -36151,35 +33556,21 @@ func NewFunctionCallAssignableAccessContext(parser antlr.Parser, parent antlr.Pa
 func (s *FunctionCallAssignableAccessContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionCallAssignableAccessContext) MemberAccess() IMemberAccessContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberAccessContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberAccessContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberAccessContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableAccessContext) SquareCurlyExpression() ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (s *FunctionCallAssignableAccessContext) GetRuleContext() antlr.RuleContext {
@@ -36195,31 +33586,34 @@ func (p *PHPParser) FunctionCallAssignableAccess() (localctx IFunctionCallAssign
 	_ = this
 
 	localctx = NewFunctionCallAssignableAccessContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 298, PHPParserRULE_functionCallAssignableAccess)
 	p.SetState(2227)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserObjectOperator:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2225)
-			p.MemberAccess()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2226)
-			p.SquareCurlyExpression()
-		}
+		switch _lookahead {
+		case PHPParserObjectOperator:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2225)
+				p.MemberAccess()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2226)
+				p.SquareCurlyExpression()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -36284,51 +33678,30 @@ func NewAssignableChainOriginContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *AssignableChainOriginContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignableChainOriginContext) StaticMethodCall() IStaticMethodCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticMethodCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticMethodCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticMethodCallContext)
+	return nil
 }
 
 func (s *AssignableChainOriginContext) StaticClassExprVariableMember() IStaticClassExprVariableMemberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStaticClassExprVariableMemberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStaticClassExprVariableMemberContext)
+	return nil
 }
 
 func (s *AssignableChainOriginContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *AssignableChainOriginContext) GetRuleContext() antlr.RuleContext {
@@ -36344,9 +33717,10 @@ func (p *PHPParser) AssignableChainOrigin() (localctx IAssignableChainOriginCont
 	_ = this
 
 	localctx = NewAssignableChainOriginContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 300, PHPParserRULE_assignableChainOrigin)
 	p.SetState(2232)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -36438,35 +33812,21 @@ func NewAssignableChainAccessContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *AssignableChainAccessContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignableChainAccessContext) MemberAccess() IMemberAccessContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IMemberAccessContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IMemberAccessContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IMemberAccessContext)
+	return nil
 }
 
 func (s *AssignableChainAccessContext) SquareCurlyExpression() ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (s *AssignableChainAccessContext) GetRuleContext() antlr.RuleContext {
@@ -36482,31 +33842,34 @@ func (p *PHPParser) AssignableChainAccess() (localctx IAssignableChainAccessCont
 	_ = this
 
 	localctx = NewAssignableChainAccessContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 302, PHPParserRULE_assignableChainAccess)
 	p.SetState(2236)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserObjectOperator:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2234)
-			p.MemberAccess()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2235)
-			p.SquareCurlyExpression()
-		}
+		switch _lookahead {
+		case PHPParserObjectOperator:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2234)
+				p.MemberAccess()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserOpenSquareBracket, PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2235)
+				p.SquareCurlyExpression()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -36570,35 +33933,21 @@ func NewStaticMethodCallContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *StaticMethodCallContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *StaticMethodCallContext) ClassConstant() IClassConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassConstantContext)
+	return nil
 }
 
 func (s *StaticMethodCallContext) ActualArguments() IActualArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IActualArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IActualArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IActualArgumentsContext)
+	return nil
 }
 
 func (s *StaticMethodCallContext) GetRuleContext() antlr.RuleContext {
@@ -36614,6 +33963,7 @@ func (p *PHPParser) StaticMethodCall() (localctx IStaticMethodCallContext) {
 	_ = this
 
 	localctx = NewStaticMethodCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 304, PHPParserRULE_staticMethodCall)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -36689,35 +34039,21 @@ func NewChainOriginContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *ChainOriginContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ChainOriginContext) ChainBase() IChainBaseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainBaseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainBaseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainBaseContext)
+	return nil
 }
 
 func (s *ChainOriginContext) FunctionCall() IFunctionCallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallContext)
+	return nil
 }
 
 func (s *ChainOriginContext) OpenRoundBracket() antlr.TerminalNode {
@@ -36725,19 +34061,12 @@ func (s *ChainOriginContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *ChainOriginContext) NewExpr() INewExprContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INewExprContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INewExprContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INewExprContext)
+	return nil
 }
 
 func (s *ChainOriginContext) CloseRoundBracket() antlr.TerminalNode {
@@ -36757,9 +34086,10 @@ func (p *PHPParser) ChainOrigin() (localctx IChainOriginContext) {
 	_ = this
 
 	localctx = NewChainOriginContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 306, PHPParserRULE_chainOrigin)
 	p.SetState(2247)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -36783,7 +34113,7 @@ func (p *PHPParser) ChainOrigin() (localctx IChainOriginContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(2243)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36795,7 +34125,7 @@ func (p *PHPParser) ChainOrigin() (localctx IChainOriginContext) {
 		}
 		{
 			p.SetState(2245)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -36872,35 +34202,21 @@ func (s *MemberAccessContext) ObjectOperator() antlr.TerminalNode {
 }
 
 func (s *MemberAccessContext) KeyedFieldName() IKeyedFieldNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyedFieldNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IKeyedFieldNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyedFieldNameContext)
+	return nil
 }
 
 func (s *MemberAccessContext) ActualArguments() IActualArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IActualArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IActualArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IActualArgumentsContext)
+	return nil
 }
 
 func (s *MemberAccessContext) GetRuleContext() antlr.RuleContext {
@@ -36916,11 +34232,12 @@ func (p *PHPParser) MemberAccess() (localctx IMemberAccessContext) {
 	_ = this
 
 	localctx = NewMemberAccessContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 308, PHPParserRULE_memberAccess)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(2249)
-		p.Match(PHPParserObjectOperator)
+		p.MatchFast(PHPParserObjectOperator)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -36931,7 +34248,7 @@ func (p *PHPParser) MemberAccess() (localctx IMemberAccessContext) {
 		p.KeyedFieldName()
 	}
 	p.SetState(2252)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 
 	if p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 285, p.GetParserRuleContext()) == 1 {
 		{
@@ -37004,35 +34321,21 @@ func NewFunctionCallContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *FunctionCallContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionCallContext) FunctionCallName() IFunctionCallNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctionCallNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctionCallNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctionCallNameContext)
+	return nil
 }
 
 func (s *FunctionCallContext) ActualArguments() IActualArgumentsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IActualArgumentsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IActualArgumentsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IActualArgumentsContext)
+	return nil
 }
 
 func (s *FunctionCallContext) GetRuleContext() antlr.RuleContext {
@@ -37048,6 +34351,7 @@ func (p *PHPParser) FunctionCall() (localctx IFunctionCallContext) {
 	_ = this
 
 	localctx = NewFunctionCallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 310, PHPParserRULE_functionCall)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -37123,67 +34427,39 @@ func NewFunctionCallNameContext(parser antlr.Parser, parent antlr.ParserRuleCont
 func (s *FunctionCallNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctionCallNameContext) QualifiedNamespaceName() IQualifiedNamespaceNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedNamespaceNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedNamespaceNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedNamespaceNameContext)
+	return nil
 }
 
 func (s *FunctionCallNameContext) ClassConstant() IClassConstantContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IClassConstantContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IClassConstantContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IClassConstantContext)
+	return nil
 }
 
 func (s *FunctionCallNameContext) ChainBase() IChainBaseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainBaseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainBaseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainBaseContext)
+	return nil
 }
 
 func (s *FunctionCallNameContext) Parentheses() IParenthesesContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParenthesesContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParenthesesContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParenthesesContext)
+	return nil
 }
 
 func (s *FunctionCallNameContext) Label() antlr.TerminalNode {
@@ -37203,9 +34479,10 @@ func (p *PHPParser) FunctionCallName() (localctx IFunctionCallNameContext) {
 	_ = this
 
 	localctx = NewFunctionCallNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 312, PHPParserRULE_functionCallName)
 	p.SetState(2262)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -37243,7 +34520,7 @@ func (p *PHPParser) FunctionCallName() (localctx IFunctionCallNameContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(2261)
-			p.Match(PHPParserLabel)
+			p.MatchFast(PHPParserLabel)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -37329,7 +34606,7 @@ func (s *ActualArgumentsContext) AllArguments() []IArgumentsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IArgumentsContext); ok {
-			tst[i] = t.(IArgumentsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -37338,23 +34615,16 @@ func (s *ActualArgumentsContext) AllArguments() []IArgumentsContext {
 }
 
 func (s *ActualArgumentsContext) Arguments(i int) IArgumentsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgumentsContext); ok {
+		if child, ok := ctx.(IArgumentsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgumentsContext)
+	return nil
 }
 
 func (s *ActualArgumentsContext) AllSquareCurlyExpression() []ISquareCurlyExpressionContext {
@@ -37370,7 +34640,7 @@ func (s *ActualArgumentsContext) AllSquareCurlyExpression() []ISquareCurlyExpres
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			tst[i] = t.(ISquareCurlyExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -37379,23 +34649,16 @@ func (s *ActualArgumentsContext) AllSquareCurlyExpression() []ISquareCurlyExpres
 }
 
 func (s *ActualArgumentsContext) SquareCurlyExpression(i int) ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (s *ActualArgumentsContext) GetRuleContext() antlr.RuleContext {
@@ -37411,12 +34674,13 @@ func (p *PHPParser) ActualArguments() (localctx IActualArgumentsContext) {
 	_ = this
 
 	localctx = NewActualArgumentsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 314, PHPParserRULE_actualArguments)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2265)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -37435,14 +34699,14 @@ func (p *PHPParser) ActualArguments() (localctx IActualArgumentsContext) {
 		}
 
 		p.SetState(2267)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 287, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
 	p.SetState(2272)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -37459,7 +34723,7 @@ func (p *PHPParser) ActualArguments() (localctx IActualArgumentsContext) {
 
 		}
 		p.SetState(2274)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -37544,7 +34808,7 @@ func (s *ChainBaseContext) AllKeyedVariable() []IKeyedVariableContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IKeyedVariableContext); ok {
-			tst[i] = t.(IKeyedVariableContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -37553,23 +34817,16 @@ func (s *ChainBaseContext) AllKeyedVariable() []IKeyedVariableContext {
 }
 
 func (s *ChainBaseContext) KeyedVariable(i int) IKeyedVariableContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyedVariableContext); ok {
+		if child, ok := ctx.(IKeyedVariableContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyedVariableContext)
+	return nil
 }
 
 func (s *ChainBaseContext) DoubleColon() antlr.TerminalNode {
@@ -37577,19 +34834,12 @@ func (s *ChainBaseContext) DoubleColon() antlr.TerminalNode {
 }
 
 func (s *ChainBaseContext) QualifiedStaticTypeRef() IQualifiedStaticTypeRefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IQualifiedStaticTypeRefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IQualifiedStaticTypeRefContext)
+	return nil
 }
 
 func (s *ChainBaseContext) GetRuleContext() antlr.RuleContext {
@@ -37605,67 +34855,69 @@ func (p *PHPParser) ChainBase() (localctx IChainBaseContext) {
 	_ = this
 
 	localctx = NewChainBaseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 316, PHPParserRULE_chainBase)
 	var _la int
 
 	p.SetState(2284)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserDollar, PHPParserVarName:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2275)
-			p.KeyedVariable()
-		}
-		p.SetState(2278)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == PHPParserDoubleColon {
+		switch _lookahead {
+		case PHPParserDollar, PHPParserVarName:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2276)
-				p.Match(PHPParserDoubleColon)
+				p.SetState(2275)
+				p.KeyedVariable()
+			}
+			p.SetState(2278)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if _la == PHPParserDoubleColon {
+				{
+					p.SetState(2276)
+					p.MatchFast(PHPParserDoubleColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(2277)
+					p.KeyedVariable()
+				}
+
+			}
+
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserNamespaceSeparator, PHPParserLabel:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2280)
+				p.QualifiedStaticTypeRef()
+			}
+			{
+				p.SetState(2281)
+				p.MatchFast(PHPParserDoubleColon)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 			{
-				p.SetState(2277)
+				p.SetState(2282)
 				p.KeyedVariable()
 			}
 
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserNamespaceSeparator, PHPParserLabel:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2280)
-			p.QualifiedStaticTypeRef()
-		}
-		{
-			p.SetState(2281)
-			p.Match(PHPParserDoubleColon)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2282)
-			p.KeyedVariable()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -37729,35 +34981,21 @@ func NewKeyedFieldNameContext(parser antlr.Parser, parent antlr.ParserRuleContex
 func (s *KeyedFieldNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *KeyedFieldNameContext) KeyedSimpleFieldName() IKeyedSimpleFieldNameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyedSimpleFieldNameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IKeyedSimpleFieldNameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyedSimpleFieldNameContext)
+	return nil
 }
 
 func (s *KeyedFieldNameContext) KeyedVariable() IKeyedVariableContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyedVariableContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IKeyedVariableContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyedVariableContext)
+	return nil
 }
 
 func (s *KeyedFieldNameContext) GetRuleContext() antlr.RuleContext {
@@ -37773,31 +35011,34 @@ func (p *PHPParser) KeyedFieldName() (localctx IKeyedFieldNameContext) {
 	_ = this
 
 	localctx = NewKeyedFieldNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 318, PHPParserRULE_keyedFieldName)
 	p.SetState(2288)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserOpenCurlyBracket, PHPParserLabel:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2286)
-			p.KeyedSimpleFieldName()
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case PHPParserDollar, PHPParserVarName:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2287)
-			p.KeyedVariable()
-		}
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserOpenCurlyBracket, PHPParserLabel:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2286)
+				p.KeyedSimpleFieldName()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case PHPParserDollar, PHPParserVarName:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2287)
+				p.KeyedVariable()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -37865,19 +35106,12 @@ func NewKeyedSimpleFieldNameContext(parser antlr.Parser, parent antlr.ParserRule
 func (s *KeyedSimpleFieldNameContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *KeyedSimpleFieldNameContext) Identifier() IIdentifierContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IIdentifierContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IIdentifierContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IIdentifierContext)
+	return nil
 }
 
 func (s *KeyedSimpleFieldNameContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -37885,19 +35119,12 @@ func (s *KeyedSimpleFieldNameContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *KeyedSimpleFieldNameContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *KeyedSimpleFieldNameContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -37917,7 +35144,7 @@ func (s *KeyedSimpleFieldNameContext) AllSquareCurlyExpression() []ISquareCurlyE
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			tst[i] = t.(ISquareCurlyExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -37926,23 +35153,16 @@ func (s *KeyedSimpleFieldNameContext) AllSquareCurlyExpression() []ISquareCurlyE
 }
 
 func (s *KeyedSimpleFieldNameContext) SquareCurlyExpression(i int) ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (s *KeyedSimpleFieldNameContext) GetRuleContext() antlr.RuleContext {
@@ -37958,51 +35178,55 @@ func (p *PHPParser) KeyedSimpleFieldName() (localctx IKeyedSimpleFieldNameContex
 	_ = this
 
 	localctx = NewKeyedSimpleFieldNameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 320, PHPParserRULE_keyedSimpleFieldName)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2295)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
+			{
+				p.SetState(2290)
+				p.Identifier()
+			}
+
+		case PHPParserOpenCurlyBracket:
+			{
+				p.SetState(2291)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2292)
+				p.expression(0)
+			}
+			{
+				p.SetState(2293)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__, PHPParserLabel:
-		{
-			p.SetState(2290)
-			p.Identifier()
-		}
-
-	case PHPParserOpenCurlyBracket:
-		{
-			p.SetState(2291)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2292)
-			p.expression(0)
-		}
-		{
-			p.SetState(2293)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	p.SetState(2300)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -38019,7 +35243,7 @@ func (p *PHPParser) KeyedSimpleFieldName() (localctx IKeyedSimpleFieldNameContex
 
 		}
 		p.SetState(2302)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -38112,19 +35336,12 @@ func (s *KeyedVariableContext) OpenCurlyBracket() antlr.TerminalNode {
 }
 
 func (s *KeyedVariableContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *KeyedVariableContext) CloseCurlyBracket() antlr.TerminalNode {
@@ -38144,7 +35361,7 @@ func (s *KeyedVariableContext) AllSquareCurlyExpression() []ISquareCurlyExpressi
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(ISquareCurlyExpressionContext); ok {
-			tst[i] = t.(ISquareCurlyExpressionContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -38153,23 +35370,16 @@ func (s *KeyedVariableContext) AllSquareCurlyExpression() []ISquareCurlyExpressi
 }
 
 func (s *KeyedVariableContext) SquareCurlyExpression(i int) ISquareCurlyExpressionContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ISquareCurlyExpressionContext); ok {
+		if child, ok := ctx.(ISquareCurlyExpressionContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ISquareCurlyExpressionContext)
+	return nil
 }
 
 func (s *KeyedVariableContext) GetRuleContext() antlr.RuleContext {
@@ -38185,12 +35395,13 @@ func (p *PHPParser) KeyedVariable() (localctx IKeyedVariableContext) {
 	_ = this
 
 	localctx = NewKeyedVariableContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 322, PHPParserRULE_keyedVariable)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2306)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -38202,7 +35413,7 @@ func (p *PHPParser) KeyedVariable() (localctx IKeyedVariableContext) {
 		if _alt == 1 {
 			{
 				p.SetState(2303)
-				p.Match(PHPParserDollar)
+				p.MatchFast(PHPParserDollar)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -38211,7 +35422,7 @@ func (p *PHPParser) KeyedVariable() (localctx IKeyedVariableContext) {
 
 		}
 		p.SetState(2308)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -38221,58 +35432,61 @@ func (p *PHPParser) KeyedVariable() (localctx IKeyedVariableContext) {
 		}
 	}
 	p.SetState(2315)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case PHPParserVarName:
+			{
+				p.SetState(2309)
+				p.MatchFast(PHPParserVarName)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserDollar:
+			{
+				p.SetState(2310)
+				p.MatchFast(PHPParserDollar)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2311)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2312)
+				p.expression(0)
+			}
+			{
+				p.SetState(2313)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserVarName:
-		{
-			p.SetState(2309)
-			p.Match(PHPParserVarName)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case PHPParserDollar:
-		{
-			p.SetState(2310)
-			p.Match(PHPParserDollar)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2311)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(2312)
-			p.expression(0)
-		}
-		{
-			p.SetState(2313)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	p.SetState(2320)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -38289,7 +35503,7 @@ func (p *PHPParser) KeyedVariable() (localctx IKeyedVariableContext) {
 
 		}
 		p.SetState(2322)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
@@ -38371,19 +35585,12 @@ func (s *SquareCurlyExpressionContext) CloseSquareBracket() antlr.TerminalNode {
 }
 
 func (s *SquareCurlyExpressionContext) Expression() IExpressionContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpressionContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpressionContext)
+	return nil
 }
 
 func (s *SquareCurlyExpressionContext) OpenCurlyBracket() antlr.TerminalNode {
@@ -38407,75 +35614,77 @@ func (p *PHPParser) SquareCurlyExpression() (localctx ISquareCurlyExpressionCont
 	_ = this
 
 	localctx = NewSquareCurlyExpressionContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 324, PHPParserRULE_squareCurlyExpression)
 	var _la int
 
 	p.SetState(2332)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserOpenSquareBracket:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2323)
-			p.Match(PHPParserOpenSquareBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(2325)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
+		switch _lookahead {
+		case PHPParserOpenSquareBracket:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(2324)
+				p.SetState(2323)
+				p.MatchFast(PHPParserOpenSquareBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(2325)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+			if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244513) != 0) {
+				{
+					p.SetState(2324)
+					p.expression(0)
+				}
+
+			}
+			{
+				p.SetState(2327)
+				p.MatchFast(PHPParserCloseSquareBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case PHPParserOpenCurlyBracket:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2328)
+				p.MatchFast(PHPParserOpenCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(2329)
 				p.expression(0)
 			}
-
-		}
-		{
-			p.SetState(2327)
-			p.Match(PHPParserCloseSquareBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(2330)
+				p.MatchFast(PHPParserCloseCurlyBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserOpenCurlyBracket:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2328)
-			p.Match(PHPParserOpenCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-		{
-			p.SetState(2329)
-			p.expression(0)
-		}
-		{
-			p.SetState(2330)
-			p.Match(PHPParserCloseCurlyBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -38553,7 +35762,7 @@ func (s *AssignmentListContext) AllAssignmentListElement() []IAssignmentListElem
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAssignmentListElementContext); ok {
-			tst[i] = t.(IAssignmentListElementContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -38562,23 +35771,16 @@ func (s *AssignmentListContext) AllAssignmentListElement() []IAssignmentListElem
 }
 
 func (s *AssignmentListContext) AssignmentListElement(i int) IAssignmentListElementContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentListElementContext); ok {
+		if child, ok := ctx.(IAssignmentListElementContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentListElementContext)
+	return nil
 }
 
 func (s *AssignmentListContext) AllComma() []antlr.TerminalNode {
@@ -38602,16 +35804,16 @@ func (p *PHPParser) AssignmentList() (localctx IAssignmentListContext) {
 	_ = this
 
 	localctx = NewAssignmentListContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 326, PHPParserRULE_assignmentList)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(2335)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
 		{
@@ -38621,27 +35823,25 @@ func (p *PHPParser) AssignmentList() (localctx IAssignmentListContext) {
 
 	}
 	p.SetState(2343)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == PHPParserComma {
 		{
 			p.SetState(2337)
-			p.Match(PHPParserComma)
+			p.MatchFast(PHPParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		p.SetState(2339)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if ((int64((_la-45)) & ^0x3f) == 0 && ((int64(1)<<(_la-45))&-1) != 0) || ((int64((_la-109)) & ^0x3f) == 0 && ((int64(1)<<(_la-109))&1873497444969349119) != 0) || ((int64((_la-194)) & ^0x3f) == 0 && ((int64(1)<<(_la-194))&70334428244577) != 0) {
 			{
@@ -38652,11 +35852,11 @@ func (p *PHPParser) AssignmentList() (localctx IAssignmentListContext) {
 		}
 
 		p.SetState(2345)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -38724,19 +35924,12 @@ func NewAssignmentListElementContext(parser antlr.Parser, parent antlr.ParserRul
 func (s *AssignmentListElementContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *AssignmentListElementContext) Chain() IChainContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IChainContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IChainContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IChainContext)
+	return nil
 }
 
 func (s *AssignmentListElementContext) List() antlr.TerminalNode {
@@ -38748,19 +35941,12 @@ func (s *AssignmentListElementContext) OpenRoundBracket() antlr.TerminalNode {
 }
 
 func (s *AssignmentListElementContext) AssignmentList() IAssignmentListContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAssignmentListContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAssignmentListContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAssignmentListContext)
+	return nil
 }
 
 func (s *AssignmentListElementContext) CloseRoundBracket() antlr.TerminalNode {
@@ -38768,19 +35954,12 @@ func (s *AssignmentListElementContext) CloseRoundBracket() antlr.TerminalNode {
 }
 
 func (s *AssignmentListElementContext) ArrayItem() IArrayItemContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArrayItemContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArrayItemContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArrayItemContext)
+	return nil
 }
 
 func (s *AssignmentListElementContext) GetRuleContext() antlr.RuleContext {
@@ -38796,9 +35975,10 @@ func (p *PHPParser) AssignmentListElement() (localctx IAssignmentListElementCont
 	_ = this
 
 	localctx = NewAssignmentListElementContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 328, PHPParserRULE_assignmentListElement)
 	p.SetState(2353)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -38815,7 +35995,7 @@ func (p *PHPParser) AssignmentListElement() (localctx IAssignmentListElementCont
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2347)
-			p.Match(PHPParserList)
+			p.MatchFast(PHPParserList)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -38823,7 +36003,7 @@ func (p *PHPParser) AssignmentListElement() (localctx IAssignmentListElementCont
 		}
 		{
 			p.SetState(2348)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -38835,7 +36015,7 @@ func (p *PHPParser) AssignmentListElement() (localctx IAssignmentListElementCont
 		}
 		{
 			p.SetState(2350)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -38939,6 +36119,7 @@ func (p *PHPParser) ClassModifier() (localctx IClassModifierContext) {
 	_ = this
 
 	localctx = NewClassModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 330, PHPParserRULE_classModifier)
 	var _la int
 
@@ -39020,19 +36201,12 @@ func (s *IdentifierContext) Label() antlr.TerminalNode {
 }
 
 func (s *IdentifierContext) Key() IKeyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IKeyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IKeyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IKeyContext)
+	return nil
 }
 
 func (s *IdentifierContext) GetRuleContext() antlr.RuleContext {
@@ -39048,35 +36222,38 @@ func (p *PHPParser) Identifier() (localctx IIdentifierContext) {
 	_ = this
 
 	localctx = NewIdentifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 332, PHPParserRULE_identifier)
 	p.SetState(2359)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case PHPParserLabel:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(2357)
-			p.Match(PHPParserLabel)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case PHPParserLabel:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(2357)
+				p.MatchFast(PHPParserLabel)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
 
-	case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(2358)
-			p.Key()
-		}
+		case PHPParserAbstract, PHPParserArray, PHPParserAs, PHPParserBinaryCast, PHPParserBoolType, PHPParserBooleanConstant, PHPParserBreak, PHPParserCallable, PHPParserCase, PHPParserCatch, PHPParserClass, PHPParserClone, PHPParserConst, PHPParserContinue, PHPParserDefine, PHPParserDefined, PHPParserDeclare, PHPParserDefault, PHPParserDo, PHPParserDoubleCast, PHPParserDoubleType, PHPParserEcho, PHPParserElse, PHPParserElseIf, PHPParserEmpty, PHPParserEnum_, PHPParserEndDeclare, PHPParserEndFor, PHPParserEndForeach, PHPParserEndIf, PHPParserEndSwitch, PHPParserEndWhile, PHPParserEval, PHPParserAssert, PHPParserDie, PHPParserExit, PHPParserExtends, PHPParserFinal, PHPParserFinally, PHPParserFloatCast, PHPParserFor, PHPParserForeach, PHPParserGlobal, PHPParserGoto, PHPParserIf, PHPParserImplements, PHPParserImport, PHPParserInstanceOf, PHPParserInsteadOf, PHPParserInt8Cast, PHPParserInt16Cast, PHPParserInt64Type, PHPParserIntType, PHPParserInterface, PHPParserIsSet, PHPParserList, PHPParserLogicalAnd, PHPParserLogicalOr, PHPParserLogicalXor, PHPParserMatch_, PHPParserNamespace, PHPParserNew, PHPParserNull, PHPParserObjectType, PHPParserParent_, PHPParserPartial, PHPParserPrint, PHPParserPrivate, PHPParserProtected, PHPParserPublic, PHPParserReadonly, PHPParserResource, PHPParserReturn, PHPParserStatic, PHPParserStringType, PHPParserSwitch, PHPParserTrait, PHPParserTry, PHPParserTypeof, PHPParserUintCast, PHPParserUnicodeCast, PHPParserUnset, PHPParserVar, PHPParserWhile, PHPParserYield, PHPParserFrom, PHPParserLambdaFn, PHPParserTicks, PHPParserEncoding, PHPParserStrictTypes, PHPParserGet, PHPParserSet, PHPParserCall, PHPParserCallStatic, PHPParserConstructor, PHPParserDestruct, PHPParserWakeup, PHPParserSleep, PHPParserAutoload, PHPParserIsSet__, PHPParserUnset__, PHPParserToString__, PHPParserInvoke, PHPParserSetState, PHPParserClone__, PHPParserDebugInfo, PHPParserNamespace__, PHPParserClass__, PHPParserTraic__, PHPParserFunction__, PHPParserMethod__, PHPParserLine__, PHPParserFile__, PHPParserDir__:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(2358)
+				p.Key()
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -39720,6 +36897,7 @@ func (p *PHPParser) Key() (localctx IKeyContext) {
 	_ = this
 
 	localctx = NewKeyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 334, PHPParserRULE_key)
 	var _la int
 
@@ -39857,11 +37035,12 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 	_ = this
 
 	localctx = NewMemberModifierContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 336, PHPParserRULE_memberModifier)
 	var _la int
 
 	p.SetState(2374)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -39871,7 +37050,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(2363)
-			p.Match(PHPParserPublic)
+			p.MatchFast(PHPParserPublic)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39882,7 +37061,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(2364)
-			p.Match(PHPParserProtected)
+			p.MatchFast(PHPParserProtected)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39893,7 +37072,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 3)
 		{
 			p.SetState(2365)
-			p.Match(PHPParserPrivate)
+			p.MatchFast(PHPParserPrivate)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39904,7 +37083,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 4)
 		{
 			p.SetState(2366)
-			p.Match(PHPParserStatic)
+			p.MatchFast(PHPParserStatic)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39915,7 +37094,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(2367)
-			p.Match(PHPParserAbstract)
+			p.MatchFast(PHPParserAbstract)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39926,7 +37105,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(2368)
-			p.Match(PHPParserFinal)
+			p.MatchFast(PHPParserFinal)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39937,7 +37116,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(2369)
-			p.Match(PHPParserReadonly)
+			p.MatchFast(PHPParserReadonly)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39959,7 +37138,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		}
 		{
 			p.SetState(2371)
-			p.Match(PHPParserOpenRoundBracket)
+			p.MatchFast(PHPParserOpenRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39967,7 +37146,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		}
 		{
 			p.SetState(2372)
-			p.Match(PHPParserLabel)
+			p.MatchFast(PHPParserLabel)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -39975,7 +37154,7 @@ func (p *PHPParser) MemberModifier() (localctx IMemberModifierContext) {
 		}
 		{
 			p.SetState(2373)
-			p.Match(PHPParserCloseRoundBracket)
+			p.MatchFast(PHPParserCloseRoundBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -40097,6 +37276,7 @@ func (p *PHPParser) MagicConstant() (localctx IMagicConstantContext) {
 	_ = this
 
 	localctx = NewMagicConstantContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 338, PHPParserRULE_magicConstant)
 	var _la int
 
@@ -40264,6 +37444,7 @@ func (p *PHPParser) MagicMethod() (localctx IMagicMethodContext) {
 	_ = this
 
 	localctx = NewMagicMethodContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 340, PHPParserRULE_magicMethod)
 	var _la int
 
@@ -40391,6 +37572,7 @@ func (p *PHPParser) PrimitiveType() (localctx IPrimitiveTypeContext) {
 	_ = this
 
 	localctx = NewPrimitiveTypeContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 342, PHPParserRULE_primitiveType)
 	var _la int
 
@@ -40558,6 +37740,7 @@ func (p *PHPParser) CastOperation() (localctx ICastOperationContext) {
 	_ = this
 
 	localctx = NewCastOperationContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 344, PHPParserRULE_castOperation)
 	var _la int
 

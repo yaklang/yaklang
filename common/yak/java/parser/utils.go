@@ -14,9 +14,21 @@ func GetJavaParserSerializedATN() []int32 {
 	return JavaParserParserStaticData.serializedATN
 }
 
+// GetJavaParserATN returns the grammar's shared, initialized ATN.
+func GetJavaParserATN() *antlr.ATN {
+	JavaParserInit()
+	return JavaParserParserStaticData.atn
+}
+
 func GetJavaLexerSerializedATN() []int32 {
 	JavaLexerInit()
 	return JavaLexerLexerStaticData.serializedATN
+}
+
+// GetJavaLexerATN returns the grammar's shared, initialized ATN.
+func GetJavaLexerATN() *antlr.ATN {
+	JavaLexerInit()
+	return JavaLexerLexerStaticData.atn
 }
 
 func (l *JavaLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

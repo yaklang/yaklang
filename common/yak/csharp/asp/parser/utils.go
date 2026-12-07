@@ -7,9 +7,21 @@ func GetASPParserSerializedATN() []int32 {
 	return ASPParserParserStaticData.serializedATN
 }
 
+// GetASPParserATN returns the grammar's shared, initialized ATN.
+func GetASPParserATN() *antlr.ATN {
+	ASPParserInit()
+	return ASPParserParserStaticData.atn
+}
+
 func GetASPLexerSerializedATN() []int32 {
 	ASPLexerInit()
 	return ASPLexerLexerStaticData.serializedATN
+}
+
+// GetASPLexerATN returns the grammar's shared, initialized ATN.
+func GetASPLexerATN() *antlr.ATN {
+	ASPLexerInit()
+	return ASPLexerLexerStaticData.atn
 }
 
 func (l *ASPLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

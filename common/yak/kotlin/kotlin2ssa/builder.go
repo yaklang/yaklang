@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	kotlinparser "github.com/yaklang/yaklang/common/yak/kotlin/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -53,7 +54,7 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(kotlinparser.GetKotlinLexerSerializedATN(), kotlinparser.GetKotlinParserSerializedATN())
+	return seeddfa.NewCache(kotlinparser.GetKotlinLexerATN(), kotlinparser.GetKotlinParserATN(), kotlinparser.GetKotlinParserSerializedATN(), &seeddfa.Kotlin)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	javaparser "github.com/yaklang/yaklang/common/yak/java/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -50,7 +51,7 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(javaparser.GetJavaLexerSerializedATN(), javaparser.GetJavaParserSerializedATN())
+	return seeddfa.NewCache(javaparser.GetJavaLexerATN(), javaparser.GetJavaParserATN(), javaparser.GetJavaParserSerializedATN(), &seeddfa.Java)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
@@ -219,7 +220,10 @@ func parseFrontend(src string, caches ...*ssa.AntlrCache) (javaparser.ICompilati
 		javaparser.NewJavaParser,
 		nil,
 		func(lexer *frontendJavaLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
-		func(parser *javaparser.JavaParser) { cache.BindParser(parser) },
+		func(parser *javaparser.JavaParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
+		},
 		func(parser *javaparser.JavaParser) javaparser.ICompilationUnitContext {
 			ast := parser.CompilationUnit()
 			if parser.GetTokenStream().LA(1) != antlr.TokenEOF {

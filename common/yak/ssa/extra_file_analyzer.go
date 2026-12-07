@@ -321,7 +321,7 @@ type serializedATNKey struct {
 	length int
 }
 
-var deserializedATNCache sync.Map // serializedATNKey -> *antlr.ATN
+var deserializedATNCache sync.Map // serializedATNKey -> func() *antlr.ATN
 
 // DeserializeCachedATN returns a shared immutable *antlr.ATN for a generated
 // grammar's static serializedATN slice, avoiding redundant deserialization per worker.
@@ -331,47 +331,49 @@ func DeserializeCachedATN(serializedATN []int32) *antlr.ATN {
 	}
 	key := serializedATNKey{ptr: &serializedATN[0], length: len(serializedATN)}
 	if cached, ok := deserializedATNCache.Load(key); ok {
-		return cached.(*antlr.ATN)
+		return cached.(func() *antlr.ATN)()
 	}
-	atn := antlr.NewATNDeserializer(nil).Deserialize(serializedATN)
-	actual, _ := deserializedATNCache.LoadOrStore(key, atn)
-	return actual.(*antlr.ATN)
+	load := sync.OnceValue(func() *antlr.ATN {
+		return antlr.NewATNDeserializer(nil).Deserialize(serializedATN)
+	})
+	actual, _ := deserializedATNCache.LoadOrStore(key, load)
+	return actual.(func() *antlr.ATN)()
 }
 
 // NewAntlrCacheFromSerialized builds an AntlrCache backed by shared immutable ATNs.
 func NewAntlrCacheFromSerialized(lexer, parser []int32) *AntlrCache {
-	return createAntlrCache(lexer, parser)
-}
-
-// createAntlrCache creates new DFA cache and prediction context cache for the given ATN
-func createAntlrCache(lexer, parser []int32) *AntlrCache {
 	if !WorkerAntlrCacheEnabled() {
 		return nil
 	}
-	CreateCacheFromATN := func(serializedATN []int32) (*antlr.ATN, []*antlr.DFA, *antlr.PredictionContextCache) {
-		atn := DeserializeCachedATN(serializedATN)
+	var lexerATN, parserATN *antlr.ATN
+	if lexer != nil {
+		lexerATN = DeserializeCachedATN(lexer)
+	}
+	if parser != nil {
+		parserATN = DeserializeCachedATN(parser)
+	}
+	return NewAntlrCacheFromATN(lexerATN, parserATN)
+}
+
+// NewAntlrCacheFromATN gives a worker independent DFA and prediction-context
+// caches while sharing the grammar's initialized lexer and parser ATNs.
+func NewAntlrCacheFromATN(lexer, parser *antlr.ATN) *AntlrCache {
+	if !WorkerAntlrCacheEnabled() {
+		return nil
+	}
+	newRuntimeCaches := func(atn *antlr.ATN) ([]*antlr.DFA, *antlr.PredictionContextCache) {
+		if atn == nil {
+			return nil, nil
+		}
 		decisionToDFA := make([]*antlr.DFA, len(atn.DecisionToState))
 		for i, state := range atn.DecisionToState {
 			decisionToDFA[i] = antlr.NewDFA(state, i)
 		}
-		predictionContextCache := antlr.NewPredictionContextCache()
-		return atn, decisionToDFA, predictionContextCache
+		return decisionToDFA, antlr.NewPredictionContextCache()
 	}
-
-	cache := &AntlrCache{}
-	if parser != nil {
-		atn, decisionToDFA, predictionContextCache := CreateCacheFromATN(parser)
-		cache.ParserATN = atn
-		cache.ParserDfaCache = decisionToDFA
-		cache.ParserPredictionContextCache = predictionContextCache
-	}
-
-	if lexer != nil {
-		atn, decisionToDFA, predictionContextCache := CreateCacheFromATN(lexer)
-		cache.LexerATN = atn
-		cache.LexerDfaCache = decisionToDFA
-		cache.LexerPredictionContextCache = predictionContextCache
-	}
+	cache := &AntlrCache{LexerATN: lexer, ParserATN: parser}
+	cache.ParserDfaCache, cache.ParserPredictionContextCache = newRuntimeCaches(parser)
+	cache.LexerDfaCache, cache.LexerPredictionContextCache = newRuntimeCaches(lexer)
 	return cache
 }
 
@@ -447,7 +449,7 @@ func (p *Program) BorrowIncludeAntlrCacheForSource(builder PreHandlerAnalyzer, s
 }
 
 func (b *PreHandlerBase) CreateAntlrCache(lexer []int32, parser []int32) *AntlrCache {
-	cache := createAntlrCache(lexer, parser)
+	cache := NewAntlrCacheFromSerialized(lexer, parser)
 	if cache.Empty() {
 		return nil
 	}

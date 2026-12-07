@@ -11,6 +11,7 @@ import (
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/csharp/asp"
 	csharpparser "github.com/yaklang/yaklang/common/yak/csharp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -53,7 +54,7 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(csharpparser.GetCSharpLexerSerializedATN(), csharpparser.GetCSharpParserSerializedATN())
+	return seeddfa.NewCache(csharpparser.GetCSharpLexerATN(), csharpparser.GetCSharpParserATN(), csharpparser.GetCSharpParserSerializedATN(), &seeddfa.CSharp)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

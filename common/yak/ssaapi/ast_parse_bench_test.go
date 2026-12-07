@@ -193,6 +193,11 @@ type astCorpusSample struct {
 
 func readASTCorpusSample(t *testing.T, root string, fixture astParseFixture) astCorpusSample {
 	t.Helper()
+	return readASTCorpusSampleSize(t, root, fixture, astCorpusSampleSize)
+}
+
+func readASTCorpusSampleSize(t *testing.T, root string, fixture astParseFixture, limit int) astCorpusSample {
+	t.Helper()
 	corpus := astCorpusPath(t, root, fixture)
 	suffixes := strings.Fields(fixture.suffixes)
 	var paths []string
@@ -211,8 +216,8 @@ func readASTCorpusSample(t *testing.T, root string, fixture astParseFixture) ast
 	require.NoError(t, err)
 	require.NotEmpty(t, paths, "no %s files under %s", fixture.suffixes, corpus)
 	slices.Sort(paths)
-	if len(paths) > astCorpusSampleSize {
-		sample := make([]string, astCorpusSampleSize)
+	if len(paths) > limit {
+		sample := make([]string, limit)
 		for i := range sample {
 			sample[i] = paths[i*(len(paths)-1)/(len(sample)-1)]
 		}

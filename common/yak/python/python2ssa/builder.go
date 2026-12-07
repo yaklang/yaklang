@@ -58,7 +58,7 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 // GetAntlrCache returns the AntlrCache for Python parser and lexer.
 // This cache improves parsing performance by reusing ATN data.
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(pythonparser.GetPythonLexerSerializedATN(), pythonparser.GetPythonParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(pythonparser.GetPythonLexerATN(), pythonparser.GetPythonParserATN())
 }
 
 // ParseAST parses Python source code and returns the AST.
@@ -823,7 +823,10 @@ func FrontendWithCache(src string, caches ...*ssa.AntlrCache) (pythonparser.IRoo
 		pythonparser.NewPythonParser,
 		nil,
 		func(lexer *frontendPythonLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
-		func(parser *pythonparser.PythonParser) { cache.BindParser(parser) },
+		func(parser *pythonparser.PythonParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
+		},
 		func(parser *pythonparser.PythonParser) pythonparser.IRootContext {
 			return parser.Root()
 		},

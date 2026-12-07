@@ -18,12 +18,24 @@ func GetPythonParserSerializedATN() []int32 {
 	return PythonParserParserStaticData.serializedATN
 }
 
+// GetPythonParserATN returns the grammar's shared, initialized ATN.
+func GetPythonParserATN() *antlr.ATN {
+	PythonParserInit()
+	return PythonParserParserStaticData.atn
+}
+
 // GetPythonLexerSerializedATN returns the serialized ATN for the Python lexer.
 // This is used for caching lexer state to improve performance.
 // Similar to GetJavaLexerSerializedATN in java/parser/utils.go
 func GetPythonLexerSerializedATN() []int32 {
 	PythonLexerInit()
 	return PythonLexerLexerStaticData.serializedATN
+}
+
+// GetPythonLexerATN returns the grammar's shared, initialized ATN.
+func GetPythonLexerATN() *antlr.ATN {
+	PythonLexerInit()
+	return PythonLexerLexerStaticData.atn
 }
 
 // SetInterpreter methods are used to override the default interpreter behavior

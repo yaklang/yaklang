@@ -44,7 +44,7 @@ func CreateBuilder() ssa.Builder {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(yak.GetLexerSerializedATN(), yak.GetParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(yak.GetLexerATN(), yak.GetParserATN())
 }
 
 func (s *SSABuilder) FilterParseAST(path string) bool {

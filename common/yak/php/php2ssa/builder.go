@@ -113,7 +113,7 @@ func (s *SSABuilder) PreHandlerFile(ast ssa.FrontAST, editor *memedit.MemEditor,
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(phpparser.GetPHPLexerSerializedATN(), phpparser.GetPHPParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(phpparser.GetPHPLexerATN(), phpparser.GetPHPParserATN())
 }
 
 func (s *SSABuilder) FilterParseAST(path string) bool {
@@ -379,7 +379,10 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (phpparser.IHtmlDocumentCon
 		phpparser.NewPHPParser,
 		newHTMLCoalescingTokenSource,
 		func(lexer *phpparser.PHPLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
-		func(parser *phpparser.PHPParser) { cache.BindParser(parser) },
+		func(parser *phpparser.PHPParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
+		},
 		func(parser *phpparser.PHPParser) phpparser.IHtmlDocumentContext {
 			return parser.HtmlDocument()
 		},

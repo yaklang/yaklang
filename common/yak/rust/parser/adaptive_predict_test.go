@@ -78,6 +78,53 @@ func TestPredictionCorpus(t *testing.T) {
 	antlrdifftest.CheckCorpus(t, "Rust", NewRustLexer, NewRustParser, (*RustParser).Crate)
 }
 
+func TestRuleEntryContextReuse(t *testing.T) {
+	const source = "fn f() { let x = a + b * c; let y = x + 4; y }"
+	parse := func(reuse bool, listener antlr.ParseTreeListener) string {
+		lexer := NewRustLexer(antlr.NewInputStream(source))
+		parser := NewRustParser(antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel))
+		if reuse {
+			parser.EnableRuleEntryContextReuse()
+		}
+		if listener != nil {
+			parser.AddParseListener(listener)
+		}
+		tree := parser.Crate()
+		return tree.ToStringTree(parser.GetRuleNames(), parser)
+	}
+	want := parse(false, nil)
+	if got := parse(true, nil); got != want {
+		t.Fatalf("reused entry contexts changed the tree:\n%s\n%s", want, got)
+	}
+	listener := &expressionEntryListener{entries: make(map[*ExpressionContext]antlr.Token)}
+	if got := parse(true, listener); got != want {
+		t.Fatalf("parse listener changed the tree:\n%s\n%s", want, got)
+	}
+	if len(listener.entries) < 3 || listener.reused {
+		t.Fatalf("listener observed %d distinct expression entries, recycled entry: %t", len(listener.entries), listener.reused)
+	}
+	for ctx, start := range listener.entries {
+		if start == nil || ctx.GetStart() != start {
+			t.Fatal("expression entry start token changed after the listener was called")
+		}
+	}
+}
+
+type expressionEntryListener struct {
+	antlr.BaseParseTreeListener
+	entries map[*ExpressionContext]antlr.Token
+	reused  bool
+}
+
+func (l *expressionEntryListener) EnterEveryRule(ctx antlr.ParserRuleContext) {
+	if entry, ok := ctx.(*ExpressionContext); ok {
+		if _, seen := l.entries[entry]; seen {
+			l.reused = true
+		}
+		l.entries[entry] = entry.GetStart()
+	}
+}
+
 func BenchmarkPredictionCorpus(b *testing.B) {
 	antlrdifftest.BenchmarkCorpus(b, "Rust", NewRustLexer, NewRustParser, (*RustParser).Crate)
 }

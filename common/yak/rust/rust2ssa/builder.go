@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	rustparser "github.com/yaklang/yaklang/common/yak/rust/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -52,7 +53,7 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(rustparser.GetRustLexerSerializedATN(), rustparser.GetRustParserSerializedATN())
+	return seeddfa.NewCache(rustparser.GetRustLexerATN(), rustparser.GetRustParserATN(), rustparser.GetRustParserSerializedATN(), &seeddfa.Rust)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

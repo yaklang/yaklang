@@ -8,10 +8,22 @@ func GetCPPLexerSerializedATN() []int32 {
 	return CPPLexerLexerStaticData.serializedATN
 }
 
+// GetCPPLexerATN returns the grammar's shared, initialized ATN.
+func GetCPPLexerATN() *antlr.ATN {
+	CPPLexerInit()
+	return CPPLexerLexerStaticData.atn
+}
+
 // GetCPPParserSerializedATN returns the parser ATN for the shared ANTLR cache.
 func GetCPPParserSerializedATN() []int32 {
 	CPPParserInit()
 	return CPPParserParserStaticData.serializedATN
+}
+
+// GetCPPParserATN returns the grammar's shared, initialized ATN.
+func GetCPPParserATN() *antlr.ATN {
+	CPPParserInit()
+	return CPPParserParserStaticData.atn
 }
 
 func (l *CPPLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {

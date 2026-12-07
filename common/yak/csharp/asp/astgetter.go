@@ -18,9 +18,9 @@ type aspPooledCache struct {
 var aspCachePool = sync.Pool{
 	New: func() any {
 		return &aspPooledCache{
-			cache: ssa.NewAntlrCacheFromSerialized(
-				aspparser.GetASPLexerSerializedATN(),
-				aspparser.GetASPParserSerializedATN(),
+			cache: ssa.NewAntlrCacheFromATN(
+				aspparser.GetASPLexerATN(),
+				aspparser.GetASPParserATN(),
 			),
 		}
 	},
