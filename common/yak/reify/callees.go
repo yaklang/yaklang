@@ -13,6 +13,11 @@ import (
 // binary lift.
 const maxCalleeFunctions = 64
 
+// maxCalleeDepth bounds the recursive call expansion. Two or three levels
+// cover the common factory and helper chains; deeper expansion adds parse cost
+// and unrelated heap types without a focused benefit.
+const maxCalleeDepth = 4
+
 // expandCallees appends the bodies of direct callees to a function-scoped
 // LowIR. Struct recovery needs a callee body to see a parameter that points at
 // the caller's frame aggregate.
@@ -21,6 +26,7 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		return nil
 	}
 	seen := make(map[string]bool)
+	depth := make(map[string]int)
 	// Frame-addressed callees expose a caller aggregate through a parameter.
 	// A pointer can also come back as a return value, so candidates are checked
 	// after parsing; the LowIR call node does not carry the callee return type.
@@ -36,17 +42,28 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 			continue
 		}
 		seen[name] = true
+		level := depth[name]
 		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
 		if err != nil || callee == nil || callee.IR == nil {
 			continue
 		}
-		if !frameTargets[name] && !returnsPointer(callee.IR) {
+		if !frameTargets[name] && !returnsPointer(callee.IR) && !writesGlobal(callee.IR) {
 			continue
 		}
 		mergeLowIR(parsed.IR, callee.IR)
 		for _, nested := range frameCallTargets(callee.IR) {
 			frameTargets[nested] = true
-			queue = append(queue, nested)
+		}
+		// Follow the callee's direct calls too. A pointer may be returned
+		// through more than one helper; maxCalleeFunctions still bounds the
+		// expansion, so this stays a focused scan rather than a whole binary.
+		if level < maxCalleeDepth {
+			for _, nested := range callTargetNames(callee.IR) {
+				if _, ok := depth[nested]; !ok {
+					depth[nested] = level + 1
+				}
+				queue = append(queue, nested)
+			}
 		}
 	}
 	return nil
@@ -76,6 +93,42 @@ func returnsPointer(ir *core.LowIR) bool {
 						if operand.Type.Kind == core.TypePointer {
 							return true
 						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// writesGlobal reports a store to an absolute address. A factory can publish a
+// static global through an integer return value, so a pointer-typed return is
+// not the only sign that the callee owns the recovered object.
+func writesGlobal(ir *core.LowIR) bool {
+	if ir == nil {
+		return false
+	}
+	for _, function := range ir.Functions {
+		defs := make(map[core.ValueID]core.Operand)
+		for _, block := range function.Blocks {
+			for _, instruction := range block.Instructions {
+				if len(instruction.Results) == 1 && len(instruction.Operands) == 1 {
+					defs[instruction.Results[0].ID] = instruction.Operands[0]
+				}
+			}
+		}
+		for _, block := range function.Blocks {
+			for _, instruction := range block.Instructions {
+				if instruction.Kind != core.OpStore || len(instruction.Operands) == 0 {
+					continue
+				}
+				address := instruction.Operands[0]
+				if address.Kind == core.OperandConstant && address.Type.Kind == core.TypePointer {
+					return true
+				}
+				if address.Kind == core.OperandValue {
+					if constant, ok := defs[address.Value]; ok && constant.Kind == core.OperandConstant && constant.Type.Kind == core.TypePointer {
+						return true
 					}
 				}
 			}

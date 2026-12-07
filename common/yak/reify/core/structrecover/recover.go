@@ -25,6 +25,10 @@ type Options struct {
 	Language string
 	// StackWindow bounds the byte span of a recovered stack aggregate.
 	StackWindow int64
+	// AddressBase maps an absolute address to the base and size of its
+	// containing object. It lets recovery fold global-field offsets into one
+	// object instead of treating each absolute constant as a separate base.
+	AddressBase func(address uint64) (base uint64, size uint64, ok bool)
 }
 
 // Option customizes recovery.
@@ -65,6 +69,15 @@ func WithLanguage(language string) Option {
 }
 
 // WithStack enables or disables frame recovery.
+// WithAddressBase supplies an absolute-address resolver, usually the artifact
+// symbol table. It is optional; without it an absolute constant is its own
+// object.
+func WithAddressBase(resolve func(address uint64) (base uint64, size uint64, ok bool)) Option {
+	return func(options *Options) {
+		options.AddressBase = resolve
+	}
+}
+
 func WithStack(enabled bool) Option {
 	return func(options *Options) {
 		options.Stack = enabled
@@ -425,6 +438,12 @@ func (r *recovery) collect() {
 		if op.Flags&int64(ssadb.MemOpFlagFrameSpill) != 0 {
 			continue
 		}
+		// A raw absolute store is useful only when a symbol maps the address
+		// to one object. Without that link every constant is its own base and
+		// the result is address noise, not a structure.
+		if op.Flags&int64(ssadb.MemOpFlagRawAddress) != 0 && !r.rawAddressResolved(op.TargetID) {
+			continue
+		}
 		switch kind {
 		case ssadb.MemOpIndexAddr:
 			r.collectIndex(op)
@@ -623,6 +642,26 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	}
 }
 
+func (r *recovery) rawAddressResolved(id int64) bool {
+	if r.options.AddressBase == nil || id <= 0 {
+		return false
+	}
+	_, value := r.valueOf(id)
+	if value == nil {
+		return false
+	}
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return false
+	}
+	literal, ok := constInt(constant)
+	if !ok || literal <= 0 {
+		return false
+	}
+	_, _, ok = r.options.AddressBase(uint64(literal))
+	return ok
+}
+
 func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 	addr, ok := r.resolveID(op.TargetID, 0)
 	if !ok || addr.offset < 0 {
@@ -756,6 +795,16 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	if constant, ok := ssa.ToConstInst(value); ok {
 		if literal, ok := constInt(constant); ok && literal == 0 {
 			return address{base: id, offset: 0, ok: true}, true
+		} else if ok && literal > 0 && r.options.AddressBase != nil {
+			if base, _, found := r.options.AddressBase(uint64(literal)); found {
+				// Use a negative synthetic key so an image address cannot
+				// collide with an SSA value id. The member offset is relative
+				// to the symbol base, not to the absolute constant id.
+				key := -int64(base) - 1
+				offset := literal - int64(base)
+				r.baseOf[id] = key
+				return address{base: key, offset: offset, ok: true}, true
+			}
 		}
 		// A non-zero constant is an absolute address, such as a global. It is
 		// its own object; adding it to another base would produce a fake offset.
@@ -981,12 +1030,11 @@ func constInt(value ssa.Value) (int64, bool) {
 // C cannot express a member that starts before offset zero. A layout with an
 // offset-zero member is kept, even when it also has a conflicting union member.
 //
-// A sparse layout that spans more than one MiB without an array is an absolute
-// address view, not a declaration. The cap is deliberately far above any
-// ordinary aggregate; it removes the multi-megabyte noise seen on stripped
-// system binaries without hiding a real large array.
+// A sparse layout above 256 bytes is an absolute-address or string/table view
+// unless array intervals cover a quarter of its span. The array coverage check
+// removes multi-megabyte and 100 KiB noise without hiding a real large array.
 func filterInteriorOnly(layouts []*Struct) []*Struct {
-	const maxSparseSpan = 1 << 16
+	const maxSparseSpan = 1 << 8
 	result := layouts[:0]
 	for _, layout := range layouts {
 		if layout == nil {
@@ -1002,18 +1050,53 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 			if !hasZero {
 				continue
 			}
+			hasArray := false
+			for _, field := range layout.Fields {
+				if field.Kind == KindArray {
+					hasArray = true
+					break
+				}
+			}
+			// A very sparse byte view is a string/table fragment, not a C
+			// aggregate. Keep large layouts that carry several real members.
+			if layout.Size > maxSparseSpan && len(layout.Fields) <= 3 && !hasArray {
+				continue
+			}
 			if layout.Size > maxSparseSpan {
 				// A real large aggregate is dominated by its array field. A
 				// small array followed by a far-away byte is an absolute-address
-				// view, not one declaration.
-				covered := false
+				// view, not one declaration. Sum the array intervals so two tiny
+				// arrays at the ends cannot cover the gap between them.
+				var intervals [][2]int64
 				for _, field := range layout.Fields {
-					if field.Kind == KindArray && field.End()*4 >= layout.Size {
-						covered = true
-						break
+					if field.Kind != KindArray {
+						continue
+					}
+					start, end := field.Offset, field.End()
+					if start < 0 {
+						start = 0
+					}
+					if end > layout.Size {
+						end = layout.Size
+					}
+					if start < end {
+						intervals = append(intervals, [2]int64{start, end})
 					}
 				}
-				if !covered {
+				sort.Slice(intervals, func(i, j int) bool { return intervals[i][0] < intervals[j][0] })
+				coveredBytes := int64(0)
+				lastEnd := int64(0)
+				for _, interval := range intervals {
+					start := interval[0]
+					if start < lastEnd {
+						start = lastEnd
+					}
+					if interval[1] > start {
+						coveredBytes += interval[1] - start
+						lastEnd = interval[1]
+					}
+				}
+				if coveredBytes*4 < layout.Size {
 					continue
 				}
 			}

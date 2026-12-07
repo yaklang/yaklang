@@ -8,6 +8,7 @@ import (
 	cli "github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
 
 type structsReport struct {
@@ -48,10 +49,21 @@ func (e *commandEnv) structs(c *cli.Context) error {
 	case "c++":
 		language = "cpp"
 	}
-	recovered, err := structrecover.RecoverDetailed(result.Program,
+	recoverOptions := []structrecover.Option{
 		structrecover.WithMinFields(c.Int("min-fields")),
 		structrecover.WithLanguage(language),
-	)
+	}
+	if result.Artifact != nil && result.Artifact.Image != nil {
+		image := result.Artifact.Image
+		recoverOptions = append(recoverOptions, structrecover.WithAddressBase(func(address uint64) (uint64, uint64, bool) {
+			entry, ok := image.SymbolAt(address)
+			if !ok || entry.Imported || entry.Address == 0 || entry.Kind != symbol.SymbolObject {
+				return 0, 0, false
+			}
+			return entry.Address, entry.Size, true
+		}))
+	}
+	recovered, err := structrecover.RecoverDetailed(result.Program, recoverOptions...)
 	if err != nil {
 		return err
 	}

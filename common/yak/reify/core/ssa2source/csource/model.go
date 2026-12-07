@@ -16,6 +16,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -149,7 +150,7 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 		if language == "go" {
 			language = "golang"
 		}
-		model.loadRecovered(program, p, language)
+		model.loadRecovered(artifact, program, p, language)
 	}
 	model.finishOrder()
 	return model
@@ -157,14 +158,25 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 
 // loadRecovered installs the aggregate layouts recovered from memory facts.
 // A candidate is usable only when it has no overlapping members.
-func (m *Model) loadRecovered(program *ssa.Program, p *platform, language string) {
+func (m *Model) loadRecovered(artifact *core.Artifact, program *ssa.Program, p *platform, language string) {
 	if program == nil || p == nil {
 		return
 	}
-	result, err := structrecover.RecoverDetailed(program,
+	options := []structrecover.Option{
 		structrecover.WithPointerSize(p.pointerSize),
 		structrecover.WithLanguage(language),
-	)
+	}
+	if artifact != nil && artifact.Image != nil {
+		image := artifact.Image
+		options = append(options, structrecover.WithAddressBase(func(address uint64) (uint64, uint64, bool) {
+			entry, ok := image.SymbolAt(address)
+			if !ok || entry.Imported || entry.Address == 0 || entry.Kind != symbol.SymbolObject {
+				return 0, 0, false
+			}
+			return entry.Address, entry.Size, true
+		}))
+	}
+	result, err := structrecover.RecoverDetailed(program, options...)
 	if err != nil || result == nil || len(result.Structs) == 0 {
 		return
 	}

@@ -1906,9 +1906,6 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 		return
 	}
 	places := c.program.ResolvePlaces(address.GetId())
-	if len(places) == 0 {
-		return
-	}
 	funcID, blockID, instOrder := ssa.InstructionCoordinates(anchor)
 	width := ssa.ComputeTypeByteWidth(value.GetType())
 	for _, place := range places {
@@ -1923,6 +1920,14 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 			InstOrder: instOrder,
 		})
 	}
+	// A store to an absolute global address has no ResolvePlaces entry, but
+	// the raw operation is still the only evidence that names its fields.
+	// Keep the operation for every store, not only for resolved places.
+	rawAddress := len(places) == 0
+	flags := int64(ssadb.MemOpFlagIsWrite)
+	if rawAddress {
+		flags |= int64(ssadb.MemOpFlagRawAddress)
+	}
 	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
 		SiteID:     value.GetId(),
 		FuncID:     funcID,
@@ -1932,7 +1937,7 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 		TargetID:   address.GetId(),
 		AuxValueID: value.GetId(),
 		ByteWidth:  width,
-		Flags:      int64(ssadb.MemOpFlagIsWrite),
+		Flags:      flags,
 	})
 	c.program.MemFacts().RecordAliasEdge(ssadb.IrAliasEdge{
 		FuncID:    funcID,

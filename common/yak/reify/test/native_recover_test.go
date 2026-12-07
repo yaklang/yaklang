@@ -10,6 +10,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
 
 // liftNativeSource lifts one function from a native binary and checks that the
@@ -293,6 +294,109 @@ func TestCrossProcedureHeapPointer(t *testing.T) {
 		}
 	}
 	t.Fatalf("cross-procedure pair layout missing: %+v", recovered.Structs)
+}
+
+// TestMultiLevelHeapPointer checks a pointer returned through two callees.
+// The focused expansion follows direct calls of a callee, not only the root
+// function, so the intermediate helper does not hide the heap layout.
+func TestMultiLevelHeapPointer(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "levels.c")
+	code := "struct pair { int first; int second; };\n" +
+		"__attribute__((noinline)) struct pair *base(void) { struct pair *p = __builtin_malloc(sizeof *p); p->first = 5; p->second = 6; return p; }\n" +
+		"__attribute__((noinline)) struct pair *middle(void) { return base(); }\n" +
+		"int main(void) { struct pair *p = middle(); return p->first + p->second; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "levels")
+	build := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-fno-inline", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("main"),
+		reify.WithCallees(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("multi-level pair layout missing: %+v", recovered.Structs)
+}
+
+// TestStaticGlobalStructRecovery checks a factory that returns a pointer to a
+// static global. The callee writes through absolute addresses, so recovery
+// needs symbol-based address folding rather than heap call ids.
+func TestStaticGlobalStructRecovery(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "global.c")
+	code := "struct pair { int first; int second; };\n" +
+		"static struct pair global_pair;\n" +
+		"__attribute__((noinline)) struct pair *make(void) { global_pair.first = 1; global_pair.second = 2; return &global_pair; }\n" +
+		"int main(void) { struct pair *p = make(); return p->first + p->second; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "global")
+	build := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-fno-inline", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("main"),
+		reify.WithCallees(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	if result.Program == nil || result.Artifact == nil || result.Artifact.Image == nil {
+		t.Fatal("lift produced no program or image")
+	}
+	image := result.Artifact.Image
+	recovered, err := structrecover.RecoverDetailed(result.Program,
+		structrecover.WithPointerSize(8),
+		structrecover.WithAddressBase(func(address uint64) (uint64, uint64, bool) {
+			entry, ok := image.SymbolAt(address)
+			if !ok || entry.Imported || entry.Address == 0 || entry.Kind != symbol.SymbolObject {
+				return 0, 0, false
+			}
+			return entry.Address, entry.Size, true
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("static global pair layout missing: %+v", recovered.Structs)
 }
 
 // TestPHPStructRecovery checks a real PHP CLI when REIFY_PHP_BINARY points at
