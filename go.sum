@@ -375,10 +375,8 @@ github.com/yaklang/antlr/v4 v4.0.2-0.20261202060351-5aac01555d52 h1:pU6wuSyLuIPp
 github.com/yaklang/antlr/v4 v4.0.2-0.20261202060351-5aac01555d52/go.mod h1:Iy/qj07Ec2kcOY9OhdclyPd0IieCSf4ZkzwhKSXPBn8=
 github.com/yaklang/antlr/v4 v4.1.0 h1:cETq7MaMga15j+QAlx0fRWg3kQP49jOOrRRq9nArmFM=
 github.com/yaklang/antlr/v4 v4.1.0/go.mod h1:Iy/qj07Ec2kcOY9OhdclyPd0IieCSf4ZkzwhKSXPBn8=
-github.com/yaklang/antlr/v4 v4.1.1-0.20261206161228-8e68d06a3e1a h1:RROuq9xJ18sRwdP2sZWSGESyndPxx4V8JsBCTTX/lOQ=
-github.com/yaklang/antlr/v4 v4.1.1-0.20261206161228-8e68d06a3e1a/go.mod h1:Iy/qj07Ec2kcOY9OhdclyPd0IieCSf4ZkzwhKSXPBn8=
-github.com/yaklang/antlr/v4 v4.1.1-0.20261207023031-fc0b4b7adf81 h1:EFrfxhsBYgGswMVmyo5gWmz80XYJt8/BW7P4xANSxto=
-github.com/yaklang/antlr/v4 v4.1.1-0.20261207023031-fc0b4b7adf81/go.mod h1:Iy/qj07Ec2kcOY9OhdclyPd0IieCSf4ZkzwhKSXPBn8=
+github.com/yaklang/antlr/v4 v4.2.0 h1:gSXZ0uAdZroZzMDLqFAB6fkOXzJvGE6ma4NoQjJsj0A=
+github.com/yaklang/antlr/v4 v4.2.0/go.mod h1:Iy/qj07Ec2kcOY9OhdclyPd0IieCSf4ZkzwhKSXPBn8=
 github.com/yaklang/fastgocaptcha v1.1.0 h1:Q6aigWdM1hm71rU+iTe1n9Q6Xo8ubdBDEIbNVdebpbo=
 github.com/yaklang/fastgocaptcha v1.1.0/go.mod h1:fymGgV4ndLQHr+NZakv91Dlc2iri1fpeyzSKIPWsFlI=
 github.com/yaklang/go-llvm v0.0.0-20261117100009-9cebf763572c h1:G8VtqoPMVHxIw3XiMx23JLrWtjGyGE6IJzpXw6+xoT0=
