@@ -15,6 +15,8 @@ import (
 
 var ytrayPromptReference = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+const legacyYTrayHandoffTimeout = 5*time.Minute + 15*time.Second
+
 func (runtime *ToolRuntimeConfig) callWithDeferredYTrayHandoff(
 	ctx context.Context, transport *client.StreamableHTTPMCPClient, request mcp.CallToolRequest, serverName string,
 ) (*mcp.CallToolResult, error) {
@@ -68,8 +70,17 @@ func (runtime *ToolRuntimeConfig) callWithDeferredYTrayHandoff(
 	return reply, nil
 }
 
-func acceptsLocalYTrayHandoff(server *schema.MCPServer, tool *mcp.Tool, transport client.MCPClient) bool {
+func isLocalYTrayBrowser(server *schema.MCPServer) bool {
 	if server.Name != "ytray-browser" || server.Type != "streamable_http" {
+		return false
+	}
+	endpoint, err := url.Parse(server.URL)
+	return err == nil && endpoint.Scheme == "http" && endpoint.Hostname() == "127.0.0.1" &&
+		endpoint.User == nil && endpoint.EscapedPath() == "/browser/mcp" && endpoint.RawQuery == "" && endpoint.Fragment == ""
+}
+
+func acceptsLocalYTrayHandoff(server *schema.MCPServer, tool *mcp.Tool, transport client.MCPClient) bool {
+	if !isLocalYTrayBrowser(server) {
 		return false
 	}
 	switch tool.Name {
@@ -79,31 +90,23 @@ func acceptsLocalYTrayHandoff(server *schema.MCPServer, tool *mcp.Tool, transpor
 		return false
 	}
 	prompts, _ := tool.Meta[mcp.YTrayBrowserHandoffMetadata].(bool)
-	httpClient, ok := transport.(*client.StreamableHTTPMCPClient)
-	if !prompts || !ok || !httpClient.SupportsFormElicitation() {
-		return false
-	}
-	endpoint, err := url.Parse(server.URL)
-	return err == nil && endpoint.Scheme == "http" && endpoint.Hostname() == "127.0.0.1" &&
-		endpoint.User == nil && endpoint.EscapedPath() == "/browser/mcp" && endpoint.RawQuery == "" && endpoint.Fragment == ""
+	httpClient := streamableHTTPTransport(transport)
+	return prompts && httpClient != nil && httpClient.SupportsFormElicitation()
 }
 
-func (runtime *ToolRuntimeConfig) MCPFormContext(ctx context.Context, serverName string) context.Context {
-	if runtime == nil || runtime.RequestMCPForm == nil {
+func (runtime *ToolRuntimeConfig) ytrayFormContext(ctx context.Context, serverName string) context.Context {
+	if runtime == nil || !runtime.YTrayHandoff || runtime.RequestMCPForm == nil || serverName != "ytray-browser" {
 		return ctx
 	}
 	return client.WithFormElicitation(ctx, func(ctx context.Context, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
-		if !runtime.YTrayHandoff {
-			request.Meta = nil
-		}
 		return runtime.RequestMCPForm(ctx, serverName, request)
 	})
 }
 
-// StopIfBrowserIsPaused prevents another agent step after the user leaves a
+// stopIfBrowserIsPaused prevents another agent step after the user leaves a
 // YTray handoff pending. The MCP response has already reached the browser.
-func (runtime *ToolRuntimeConfig) StopIfBrowserIsPaused(serverName string, result *mcp.CallToolResult) {
-	if runtime == nil || runtime.StopForBrowserHandoff == nil || serverName != "ytray-browser" || result == nil {
+func (runtime *ToolRuntimeConfig) stopIfBrowserIsPaused(serverName string, result *mcp.CallToolResult) {
+	if runtime == nil || !runtime.YTrayHandoff || runtime.StopForBrowserHandoff == nil || serverName != "ytray-browser" || result == nil {
 		return
 	}
 	var handoff struct {

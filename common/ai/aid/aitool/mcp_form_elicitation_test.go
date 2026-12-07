@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -110,6 +111,8 @@ func TestYTrayDeferredHandoffFollowsTaskContext(t *testing.T) {
 }
 
 func TestYTrayHandoffRequiresTheLocalToolAndNegotiatedForm(t *testing.T) {
+	formCapability := make(chan bool, 1)
+	deferredCall := make(chan bool, 1)
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -118,14 +121,31 @@ func TestYTrayHandoffRequiresTheLocalToolAndNegotiatedForm(t *testing.T) {
 		var request struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params struct {
+				Capabilities mcp.ClientCapabilities `json:"capabilities"`
+				Meta         map[string]any         `json:"_meta"`
+			} `json:"params"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Method != "initialize" {
-			w.WriteHeader(http.StatusAccepted)
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		w.Header().Set(mcp.HeaderSessionID, "fixture")
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ytray-browser","version":"test"},"capabilities":{}}}`, request.ID)
+		switch request.Method {
+		case "initialize":
+			elicitation := request.Params.Capabilities.Elicitation
+			formCapability <- elicitation != nil && elicitation.Form != nil
+			w.Header().Set(mcp.HeaderSessionID, "fixture")
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ytray-browser","version":"test"},"capabilities":{}}}`, request.ID)
+		case "tools/list":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"browser_request_handoff","inputSchema":{"type":"object"},"_meta":{%q:true,%q:true}}]}}`,
+				request.ID, mcp.YTrayBrowserHandoffMetadata, mcp.YTrayDeferredHandoffMetadata)
+		case "tools/call":
+			deferredCall <- request.Params.Meta[mcp.YTrayDeferredHandoffMetadata] == true
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"fixture"}]}}`, request.ID)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
 	}))
 	defer testServer.Close()
 	endpoint := testServer.URL + "/browser/mcp"
@@ -143,6 +163,7 @@ func TestYTrayHandoffRequiresTheLocalToolAndNegotiatedForm(t *testing.T) {
 	request.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
 	_, err = transport.Initialize(ctx, request)
 	require.NoError(t, err)
+	require.True(t, <-formCapability)
 	require.True(t, acceptsLocalYTrayHandoff(server, tool, transport))
 	converted, err := convertMCPToolToAITool(tool, server, transport)
 	require.NoError(t, err)
@@ -164,4 +185,41 @@ func TestYTrayHandoffRequiresTheLocalToolAndNegotiatedForm(t *testing.T) {
 	tool.Name = "browser_request_handoff"
 	tool.Meta = nil
 	require.False(t, acceptsLocalYTrayHandoff(server, tool, transport))
+
+	for _, config := range []struct {
+		name, path string
+		handoff    bool
+	}{
+		{"ytray-browser", "/browser/mcp", true},
+		{"ordinary-mcp", "/browser/mcp", false},
+		{"ytray-browser", "/mcp", false},
+	} {
+		t.Run(config.name+config.path, func(t *testing.T) {
+			tools, err := LoadAIToolsFromMCPServer(ctx, &schema.MCPServer{
+				Name: config.name, Type: "streamable_http", URL: testServer.URL + config.path, Enable: true,
+			}, nil)
+			require.NoError(t, err)
+			require.Len(t, tools, 1)
+			t.Cleanup(func() { _ = tools[0].BridgeMCPClient.Close() })
+			require.Equal(t, config.handoff, <-formCapability)
+			require.Equal(t, config.handoff, tools[0].AcceptsYTrayHandoff)
+			require.Equal(t, config.handoff, tools[0].RequireForeground)
+
+			paused := false
+			runtime := &ToolRuntimeConfig{
+				YTrayHandoff:          tools[0].AcceptsYTrayHandoff,
+				StopForBrowserHandoff: func() { paused = true },
+				RequestMCPForm: func(context.Context, string, mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+					return mcp.FormElicitationResult{Action: "cancel"}, nil
+				},
+			}
+			_, err = tools[0].Callback(ctx, InvokeParams{}, runtime, io.Discard, io.Discard)
+			require.NoError(t, err)
+			require.Equal(t, config.handoff, <-deferredCall)
+			runtime.stopIfBrowserIsPaused(config.name, &mcp.CallToolResult{
+				StructuredContent: json.RawMessage(`{"handoff_id":"fixture","requires_user_action":true}`),
+			})
+			require.Equal(t, config.handoff, paused)
+		})
+	}
 }

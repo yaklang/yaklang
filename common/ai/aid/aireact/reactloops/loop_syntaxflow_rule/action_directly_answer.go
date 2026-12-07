@@ -95,7 +95,7 @@ func directlyAnswerSyntaxFlowHandler(loop *reactloops.ReActLoop, action *aicommo
 		payload = syntaxflowtools.ReplacePayloadRuleWithFileContent(payload, sfFilename)
 	}
 	answerPath := invoker.EmitFileArtifactWithExt("directly_answer", ".md", payload)
-	reactloops.EmitDirectlyAnswerResult(loop, payload)
+	invoker.EmitResultAfterStream(payload)
 	userInputPreview := utils.ShrinkTextBlock(loop.GetCurrentTask().GetUserInput(), 200)
 	answerPreview := utils.ShrinkTextBlock(payload, 300)
 	invoker.AddToTimeline(reactloops.TimelineEntryAssistantOutput, fmt.Sprintf(

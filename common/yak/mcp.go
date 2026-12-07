@@ -26,9 +26,6 @@ func bindMCPToEngine(engine *antlr4yak.Engine, ctx context.Context, runtime *ait
 			return mcpclient.NewClient(transport, endpoint, options(opts)...)
 		},
 		"Connect": func(name string, opts ...mcpclient.Option) (*mcpclient.Client, error) {
-			if runtime != nil && runtime.RequestMCPForm != nil {
-				opts = append([]mcpclient.Option{mcpclient.WithContext(runtime.MCPFormContext(ctx, name))}, opts...)
-			}
 			return mcpclient.Connect(name, options(opts)...)
 		},
 		"AddServer": func(name, transport, endpoint string, opts ...mcpclient.Option) (*mcpclient.ServerInfo, error) {
@@ -53,11 +50,7 @@ func bindMCPToEngine(engine *antlr4yak.Engine, ctx context.Context, runtime *ait
 		if runtime != nil {
 			source.ToolCallID = runtime.RuntimeID
 		}
-		value, err := aitool.MCPToolMediaResult(ctx, mcpResourceAdapter{client}, result, source)
-		if err == nil {
-			runtime.StopIfBrowserIsPaused(server, result)
-		}
-		return value, err
+		return aitool.MCPToolMediaResult(ctx, mcpResourceAdapter{client}, result, source)
 	}
 	engine.SetVars(map[string]any{"aiagent": agentExports})
 }

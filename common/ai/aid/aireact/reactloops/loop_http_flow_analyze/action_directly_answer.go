@@ -88,7 +88,7 @@ NOTE: Even when using the external tag, a foundational Action JSON structure is 
 			utils.ShrinkTextBlock(payload, 240))
 		markDirectlyAnswered(loop)
 		invoker.EmitFileArtifactWithExt("directly_answer", ".md", payload)
-		reactloops.EmitDirectlyAnswerResult(loop, payload)
+		invoker.EmitResultAfterStream(payload)
 		invoker.AddToTimeline(reactloops.TimelineEntryAssistantOutput,
 			reactloops.TimelineAssistantOutputLabel+"\n"+utils.PrefixLines(payload, "  | "))
 

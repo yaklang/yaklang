@@ -17,7 +17,6 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/client"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
-	"github.com/yaklang/yaklang/common/mcp/mcpclient"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/shlex"
@@ -151,7 +150,7 @@ func LoadAIToolFromMCPServers(db *gorm.DB, ctx context.Context, name string, onT
 	initRequest := mcp.InitializeRequest{}
 	initRequest.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	initRequest.Params.ClientInfo = defaultMCPClientInfo()
-	if mcpServer.Type == "streamable_http" {
+	if isLocalYTrayBrowser(mcpServer) {
 		initRequest.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
 	}
 
@@ -259,7 +258,7 @@ func LoadAIToolsFromMCPServer(ctx context.Context, server *schema.MCPServer, all
 	initRequest := mcp.InitializeRequest{}
 	initRequest.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	initRequest.Params.ClientInfo = defaultMCPClientInfo()
-	if server.Type == "streamable_http" {
+	if isLocalYTrayBrowser(server) {
 		initRequest.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
 	}
 	if _, err = mcpClient.Initialize(initCtx, initRequest); err != nil {
@@ -314,6 +313,14 @@ func (c *sessionMCPClient) Close() error {
 		c.closeErr = c.MCPClient.Close()
 	})
 	return c.closeErr
+}
+
+func streamableHTTPTransport(transport client.MCPClient) *client.StreamableHTTPMCPClient {
+	if session, ok := transport.(*sessionMCPClient); ok {
+		transport = session.MCPClient
+	}
+	httpClient, _ := transport.(*client.StreamableHTTPMCPClient)
+	return httpClient
 }
 
 // createMCPClient 根据 MCP 服务器配置创建客户端
@@ -384,12 +391,14 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 	// The local tool name is prefixed. Keep the native descriptor available
 	// for routing checks and tools/list change handling.
 	descriptor := *mcpTool
+	acceptsHandoff := acceptsLocalYTrayHandoff(server, mcpTool, mcpClient)
+	deferredHandoff := acceptsHandoff && mcpTool.Meta[mcp.YTrayDeferredHandoffMetadata] == true
 	aiTool, err := NewFromMCPTool(
 		&descriptor,
 		WithDescription(description),
 		WithKeywords([]string{"mcp", server.Name, mcpTool.Name, "external", "remote"}),
 		WithVerboseName(fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)),
-		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server.Name, mcpTool.Meta[mcp.YTrayDeferredHandoffMetadata] == true)),
+		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server.Name, deferredHandoff)),
 	)
 	if err != nil {
 		return nil, utils.Errorf("create aitool from mcp tool failed: %v", err)
@@ -397,9 +406,9 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 
 	aiTool.Name = toolName
 	aiTool.BridgeMCPClient = mcpClient
-	aiTool.AcceptsYTrayHandoff = acceptsLocalYTrayHandoff(server, mcpTool, mcpClient)
-	aiTool.YTrayHandoff = aiTool.AcceptsYTrayHandoff && mcpTool.Name == "browser_request_handoff"
-	if server.Name == "ytray-browser" && mcpTool.Name == "browser_request_handoff" {
+	aiTool.AcceptsYTrayHandoff = acceptsHandoff
+	aiTool.YTrayHandoff = acceptsHandoff && mcpTool.Name == "browser_request_handoff"
+	if aiTool.YTrayHandoff {
 		aiTool.RequireForeground = true
 	}
 	return aiTool, nil
@@ -468,21 +477,21 @@ func createToolCallback(mcpClient client.MCPClient, toolName string, serverName 
 
 		var result *mcp.CallToolResult
 		var err error
-		httpClient, streamable := mcpClient.(*client.StreamableHTTPMCPClient)
-		if streamable && deferredHandoff && runtimeConfig != nil && runtimeConfig.YTrayHandoff && runtimeConfig.RequestMCPForm != nil {
+		httpClient := streamableHTTPTransport(mcpClient)
+		if httpClient != nil && deferredHandoff && runtimeConfig != nil && runtimeConfig.YTrayHandoff && runtimeConfig.RequestMCPForm != nil {
 			result, err = runtimeConfig.callWithDeferredYTrayHandoff(ctx, httpClient, callRequest, serverName)
 		} else {
-			ctx = runtimeConfig.MCPFormContext(ctx, serverName)
+			ctx = runtimeConfig.ytrayFormContext(ctx, serverName)
 			timeout := 60 * time.Second
 			if runtimeConfig != nil && runtimeConfig.YTrayHandoff && client.HasFormElicitation(ctx) {
-				timeout = mcpclient.YTrayHandoffTimeout
+				timeout = legacyYTrayHandoffTimeout
 			}
 			callCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			ctx = callCtx
 			result, err = mcpClient.CallTool(callCtx, callRequest)
 		}
-		runtimeConfig.StopIfBrowserIsPaused(serverName, result)
+		runtimeConfig.stopIfBrowserIsPaused(serverName, result)
 		if err != nil {
 			failure := fmt.Errorf("call mcp tool failed: %w", err)
 			stderr.Write([]byte(failure.Error()))

@@ -16,9 +16,6 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
-// Allow the five-minute YTray form to finish and send its final tool response.
-const YTrayHandoffTimeout = 5*time.Minute + 15*time.Second
-
 // Client is an initialized MCP connection. Each request has its own timeout;
 // expiry of an initialization/request timeout does not end the connection.
 // Call Close when finished, or bind its lifetime with mcp.context(ctx).
@@ -99,9 +96,6 @@ func NewClient(transport, endpoint string, opts ...Option) (*Client, error) {
 	req := mcp.InitializeRequest{}
 	req.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	req.Params.ClientInfo = mcp.Implementation{Name: "yaklang-mcp-client", Version: consts.GetYakVersion()}
-	if transport == "streamable_http" && client.HasFormElicitation(ctx) {
-		req.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
-	}
 	if _, err := c.client.Initialize(initCtx, req); err != nil {
 		return nil, fmt.Errorf("initialize MCP client: %w", err)
 	}
@@ -215,11 +209,7 @@ func (c *Client) CallTool(name string, arguments map[string]any) (*mcp.CallToolR
 			return nil, fmt.Errorf("MCP tool %q is disabled for server %q", name, c.serverName)
 		}
 	}
-	timeout := c.timeout
-	if c.serverName == "ytray-browser" && name == "browser_request_handoff" && client.HasFormElicitation(c.ctx) {
-		timeout = max(timeout, YTrayHandoffTimeout)
-	}
-	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	ctx, cancel := c.requestContext()
 	defer cancel()
 	req := mcp.CallToolRequest{}
 	req.Params.Name, req.Params.Arguments = name, arguments

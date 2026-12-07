@@ -38,54 +38,6 @@ func newCallAILoopTransactionTestLoop(t *testing.T, functionMode bool, respond f
 	return loop
 }
 
-func TestCallAILoopTransactionDoesNotShowRejectedRepeatAnswer(t *testing.T) {
-	for _, mode := range []string{"json", "tag", "native"} {
-		t.Run(mode, func(t *testing.T) {
-			loop := newCallAILoopTransactionTestLoop(t, mode == "native", func(_ *aicommon.AIRequest, cfg *aispec.AIConfig) (*aicommon.AIResponse, error) {
-				resp := aicommon.NewAIResponse(nil)
-				switch mode {
-				case "native":
-					cfg.ToolCallCallback([]*aispec.ToolCall{{Index: 0, ID: "repeat", Type: "function",
-						Function: aispec.FuncReturn{Name: "directly_answer", Arguments: `{"answer_payload":"repeated reply"}`}}})
-					cfg.FinishReasonCallback("tool_calls", nil)
-				case "tag":
-					resp.EmitOutputStream(strings.NewReader("{\"@action\":\"directly_answer\"}\n<|FINAL_ANSWER_nonce|>repeated reply<|FINAL_ANSWER_END_nonce|>"))
-					cfg.FinishReasonCallback("stop", nil)
-				default:
-					resp.EmitOutputStream(strings.NewReader(`{"@action":"directly_answer","answer_payload":"repeated reply"}`))
-					cfg.FinishReasonCallback("stop", nil)
-				}
-				resp.Close()
-				return resp, nil
-			})
-			loop.aiTagFields = omap.NewEmptyOrderedMap[string, *LoopAITagField]()
-			loop.streamFields = omap.NewEmptyOrderedMap[string, *LoopStreamField]()
-			loop.actions.Set("directly_answer", loopAction_DirectlyAnswer)
-			loop.Set(loopVarDirectlyAnswerDeliveredWithoutTodoDelta, true)
-			shown := make(chan struct{}, 8)
-			loop.emitter = aicommon.NewEmitter("repeat-answer", func(event *schema.AiOutputEvent) (*schema.AiOutputEvent, error) {
-				if event.NodeId == directlyAnswerStreamNode && event.Type == "stream_start" {
-					shown <- struct{}{}
-				}
-				return event, nil
-			})
-			drain := func(content, reasoning io.Reader) {
-				var wg sync.WaitGroup
-				wg.Add(2)
-				go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, content) }()
-				go func() { defer wg.Done(); _, _ = io.Copy(io.Discard, reasoning) }()
-				wg.Wait()
-			}
-			streams := &sync.WaitGroup{}
-			_, _, _, err := loop.callAILoopTransaction(streams, "prompt", "nonce", nil, drain,
-				func(_, _ string, description, arguments io.Reader) { drain(description, arguments) })
-			streams.Wait()
-			require.ErrorContains(t, err, "already delivered")
-			require.Empty(t, shown)
-		})
-	}
-}
-
 func TestCompressionTrajectoryResponseSubscriptionIsNonblockingAndComplete(t *testing.T) {
 	descriptor := newLoopResultDescriptor("normal")
 	responses := make(chan string, 2)

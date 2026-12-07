@@ -92,7 +92,6 @@ func (r *ReActLoop) buildActionTagOption(emitter *aicommon.Emitter, streamWG *sy
 	actionOptions = append(actionOptions, aicommon.WithActionNonce(nonce))
 
 	waitStream := utils.NewOnce()
-	deferAnswer := r.deferDirectlyAnswerPreview()
 
 	for _, _tagInstance := range tagFields.Values() {
 		waitStream.Do(func() {
@@ -133,7 +132,7 @@ func (r *ReActLoop) buildActionTagOption(emitter *aicommon.Emitter, streamWG *sy
 				nodeId := v.AINodeId
 				contentType := v.ContentType
 				if nodeId == "" {
-					nodeId = directlyAnswerStreamNode
+					nodeId = "re-act-loop-answer-payload"
 				}
 
 				if contentType == "" {
@@ -165,12 +164,6 @@ func (r *ReActLoop) buildActionTagOption(emitter *aicommon.Emitter, streamWG *sy
 						"(token %q in peek %q), dropped duplicate stream (%d bytes drained); "+
 						"AITag stream path will emit the clean inner content",
 						v.TagName, wrapperToken, string(peeked), drained)
-					return
-				}
-
-				if deferAnswer && v.AINodeId == directlyAnswerStreamNode {
-					result, _ := io.ReadAll(peekedReader)
-					r.Set(v.VariableName, string(result))
 					return
 				}
 

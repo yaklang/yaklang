@@ -552,33 +552,35 @@ func (a *ToolCaller) invoke(
 	if statefulTask, ok := a.task.(AIStatefulTask); ok && statefulTask != nil {
 		runtimeCfg.CurrentTaskUserInput = statefulTask.GetOriginUserInput()
 		setRiskSelectionScope(statefulTask)
-		var browserHandoffAnswered, browserHandoffPaused atomic.Bool
-		if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
-			runtimeCfg.RequestMCPForm = func(ctx context.Context, serverName string, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
-				answer, err := config.requestMCPForm(ctx, statefulTask.GetId(), serverName, request)
-				if err == nil && serverName == "ytray-browser" {
-					browserHandoffAnswered.Store(true)
+		if runtimeCfg.YTrayHandoff {
+			var browserHandoffAnswered, browserHandoffPaused atomic.Bool
+			if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
+				runtimeCfg.RequestMCPForm = func(ctx context.Context, serverName string, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+					answer, err := config.requestMCPForm(ctx, statefulTask.GetId(), serverName, request)
+					if err == nil {
+						browserHandoffAnswered.Store(true)
+					}
+					return answer, err
 				}
-				return answer, err
 			}
+			runtimeCfg.StopForBrowserHandoff = func() {
+				browserHandoffPaused.Store(true)
+			}
+			defer func() {
+				if !browserHandoffPaused.Load() {
+					return
+				}
+				// Deliver the tool receipt before cancelling the task's context.
+				answered := browserHandoffAnswered.Load()
+				if answered {
+					statefulTask.SetUserCancelled()
+				}
+				statefulTask.Cancel("YTray 浏览器停在人工接管，网页操作已暂停")
+				if answered {
+					statefulTask.SetStatus(AITaskState_Skipped)
+				}
+			}()
 		}
-		runtimeCfg.StopForBrowserHandoff = func() {
-			browserHandoffPaused.Store(true)
-		}
-		defer func() {
-			if !browserHandoffPaused.Load() {
-				return
-			}
-			// Deliver the tool receipt before cancelling the task's context.
-			answered := browserHandoffAnswered.Load()
-			if answered {
-				statefulTask.SetUserCancelled()
-			}
-			statefulTask.Cancel("YTray 浏览器停在人工接管，网页操作已暂停")
-			if answered {
-				statefulTask.SetStatus(AITaskState_Skipped)
-			}
-		}()
 	} else if a.invokeRuntime != nil {
 		if currentTask := a.invokeRuntime.GetCurrentTask(); currentTask != nil {
 			runtimeCfg.CurrentTaskUserInput = currentTask.GetOriginUserInput()

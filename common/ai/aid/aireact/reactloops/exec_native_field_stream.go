@@ -15,13 +15,12 @@ import (
 // emitted while arguments arrive; nested-only legacy fields are emitted after
 // validation. A new attempt is created for every retry/provider response.
 type nativeFieldStreamAttempt struct {
-	loop        *ReActLoop
-	allowed     map[string]bool
-	deferAnswer bool
-	mu          sync.Mutex
-	emitted     map[string]map[string]bool
-	err         error
-	activity    *responseActivity
+	loop     *ReActLoop
+	allowed  map[string]bool
+	mu       sync.Mutex
+	emitted  map[string]map[string]bool
+	err      error
+	activity *responseActivity
 }
 
 func (r *ReActLoop) nativeStreamFields(action *LoopAction) *omap.OrderedMap[string, *LoopStreamField] {
@@ -45,10 +44,7 @@ func newNativeFieldStreamAttempt(loop *ReActLoop, advertised []string) *nativeFi
 			allowed[name] = true
 		}
 	}
-	return &nativeFieldStreamAttempt{
-		loop: loop, allowed: allowed, deferAnswer: loop.deferDirectlyAnswerPreview(),
-		emitted: make(map[string]map[string]bool),
-	}
+	return &nativeFieldStreamAttempt{loop: loop, allowed: allowed, emitted: make(map[string]map[string]bool)}
 }
 
 func (a *nativeFieldStreamAttempt) mark(id, field string) bool {
@@ -136,10 +132,6 @@ func (a *nativeFieldStreamAttempt) stream(id, name string, argumentReader io.Rea
 					_, _ = io.Copy(io.Discard, raw)
 					return
 				}
-				if a.deferAnswer && field.AINodeId == directlyAnswerStreamNode {
-					_, _ = io.Copy(io.Discard, raw)
-					return
-				}
 				readable, err := emitNativeActionField(emitter, taskIndex, field, raw, func() {
 					if a.activity != nil {
 						a.activity.displayField(id, field.FieldName)
@@ -189,9 +181,6 @@ func (r *ReActLoop) emitNativeActionStreamFields(resp *aicommon.AIResponse, call
 		var fieldErrMu sync.Mutex
 		for _, field := range fields.Values() {
 			if field == nil || field.FieldName == "" || attempt.wasEmitted(call.ToolCallID, field.FieldName) {
-				continue
-			}
-			if attempt.deferAnswer && field.AINodeId == directlyAnswerStreamNode {
 				continue
 			}
 			field := field

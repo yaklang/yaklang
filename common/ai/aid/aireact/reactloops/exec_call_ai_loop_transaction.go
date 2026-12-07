@@ -1052,14 +1052,7 @@ func (r *ReActLoop) callAINormalTransaction(streamWg *sync.WaitGroup, prompt str
 			}
 		}
 		var actionErr error
-		deferAnswer := r.deferDirectlyAnswerPreview()
 		for _, field := range streamFields.Values() {
-			// The complete action is needed to tell a repeated reply from
-			// legitimate progress that includes a TODO update.
-			if deferAnswer && field.AINodeId == directlyAnswerStreamNode {
-				streamFields.Delete(field.FieldName)
-				continue
-			}
 			if field.RawJSON {
 				tagOptions = append(tagOptions, aicommon.WithActionCanonicalStreamFields(field.FieldName))
 			}
@@ -1267,13 +1260,6 @@ func (r *ReActLoop) callAINormalTransaction(streamWg *sync.WaitGroup, prompt str
 		}
 		if utils.IsNil(verifier) {
 			return utils.Errorf("action[%s] verifier is nil", actionType)
-		}
-		if actionType == loopAction_DirectlyAnswer.ActionType {
-			// The answer may follow the action marker as an AI tag. Wait for
-			// its payload and TODO changes before deciding whether to show it.
-			if err := action.WaitParseResult(activeTaskCtx); err != nil {
-				return aicommon.NewRecoverableError(err)
-			}
 		}
 		// TODO validation must run first. Otherwise an invalid delta can
 		// masquerade as progress while an action verifier runs (notably the
