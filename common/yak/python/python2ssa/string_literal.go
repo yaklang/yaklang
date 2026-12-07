@@ -221,11 +221,12 @@ func (l *formattedLiteral) consume(c byte) bool {
 func (b *singleFileBuilder) formatField(value ssa.Value, conversion string, spec ssa.Value) ssa.Value {
 	if spec == nil && (conversion == "" || conversion == "s") {
 		if c, ok := ssa.ReachingConstant(value); ok {
+			if text, ok := c.FormatInt(); ok {
+				return b.EmitConstInst(text)
+			}
 			switch {
 			case c.IsString():
 				return value
-			case c.IsNumber():
-				return b.EmitConstInst(strconv.FormatInt(c.Number(), 10))
 			case c.IsBoolean():
 				if c.Boolean() {
 					return b.EmitConstInst("True")

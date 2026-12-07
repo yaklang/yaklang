@@ -132,7 +132,7 @@ func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
 		if compare, ok := ssa.ToBinOp(raw); ok && ssa.IsCompareOpcode(compare.Op) {
 			left, leftParam := operand(compare.X, true)
 			right, rightParam := operand(compare.Y, true)
-			if left != nil && right != nil && left.IsNumber() && right.IsNumber() && !left.IsFloat() && !right.IsFloat() {
+			if left != nil && right != nil && left.IsInteger() && right.IsInteger() {
 				if leftParam || rightParam || reflect.TypeOf(left.GetRawValue()) == reflect.TypeOf(right.GetRawValue()) {
 					condition = ssa.CalcConstBinary(left, right, compare.Op)
 				}
@@ -493,7 +493,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			// An unresolved index can read from the result of a call. A query
 			// that stops at the whole result does not need another field frame.
 			if owner, ok := ssa.ToCall(inst.GetObject()); ok {
-				if key, ok := ssa.ToConstInst(inst.GetKey()); ok && key.IsNumber() && !key.IsFloat() {
+				if key, ok := ssa.ToConstInst(inst.GetKey()); ok && key.IsInteger() {
 					obj := i.NewValue(owner)
 					if actx.config.UntilNode(obj) {
 						return obj.getTopDefs(actx, opt...)

@@ -308,8 +308,8 @@ func (l *lowerer) lowerConst(block *pir.Block, inst *ssa.ConstInst) error {
 	var imm int64
 	if inst.GetRawValue() == nil {
 		imm = 0
-	} else if inst.IsNumber() {
-		imm = int64(inst.Number())
+	} else if val, ok := inst.Int64(); ok {
+		imm = val
 	} else if inst.IsBoolean() {
 		if inst.Boolean() {
 			imm = 1

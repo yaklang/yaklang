@@ -1,6 +1,7 @@
 package csharp2ssa
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -209,14 +210,10 @@ func staticCollectionMakeLength(makeValue *ssa.Make) (int, bool) {
 		return 0, false
 	}
 	lengthConst, ok := ssa.ToConstInst(lengthValue)
-	if !ok || !lengthConst.IsNumber() {
+	if !ok {
 		return 0, false
 	}
-	length := lengthConst.Number()
-	if length < 0 || int64(int(length)) != length {
-		return 0, false
-	}
-	return int(length), true
+	return lengthConst.IntInRange(0, math.MaxInt)
 }
 
 // visitPostfixPrimary handles alternatives of the form `primary_expression <suffix>`.

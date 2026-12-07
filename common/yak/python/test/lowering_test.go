@@ -1,6 +1,23 @@
 package test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+)
+
+func TestPython_Lowering_WhileWithFloatStartUsesLoop(t *testing.T) {
+	program, err := ssaapi.Parse(`
+i = 0.5
+while i < 3:
+    println(i)
+    i += 1
+`, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+	require.NoError(t, err)
+	require.Len(t, program.Ref("println").GetUsers(), 1)
+}
 
 func TestPython_Lowering_WalrusAssignment(t *testing.T) {
 	CheckPythonPrintlnValue(`

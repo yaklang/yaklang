@@ -274,8 +274,10 @@ func (b *singleFileBuilder) VisitEnumDeclaration(raw csharpparser.IEnum_declarat
 				var value ssa.Value
 				if ce, _ := m.expr.(*csharpparser.Constant_expressionContext); ce != nil {
 					value = b.VisitExpression(ce.Expression())
-					if c, ok := ssa.ToConstInst(value); ok && c.IsNumber() {
-						next = c.Number() + 1
+					if c, ok := ssa.ToConstInst(value); ok {
+						if n, ok := c.Int64(); ok {
+							next = n + 1
+						}
 					}
 				}
 				if utils.IsNil(value) {

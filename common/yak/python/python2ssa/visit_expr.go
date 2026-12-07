@@ -613,7 +613,7 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		}
 		elemType := ssa.CreateAnyType()
 		if len(values) > 0 {
-			if c, ok := values[0].(*ssa.ConstInst); ok && c.IsNumber() {
+			if c, ok := values[0].(*ssa.ConstInst); ok && c.IsInteger() {
 				elemType = ssa.CreateNumberType()
 			}
 		}
