@@ -32,6 +32,8 @@ type qualitySample struct {
 	partial bool
 	// maxRecovered bounds a partial view so a foreign class cannot enlarge it.
 	maxRecovered int
+	// classScope lifts every method of the focused C++ class.
+	classScope bool
 }
 
 func qualitySamples() []qualitySample {
@@ -84,15 +86,72 @@ func qualitySamples() []qualitySample {
 	return []qualitySample{
 		{name: "ls-fileinfo", binaryEnv: "REIFY_LS_BINARY", function: "print_dir", size: 208, expectedTotal: 28, fields: fileinfo},
 		{name: "git-commit", binaryEnv: "REIFY_GIT_BINARY", function: "parse_commit_buffer", size: 80, expectedTotal: 9, fields: commit},
-		// GetNow observes three Environment offsets. 1784 is Environment's
-		// cpu_prof_interval_ in the class layout, but this call graph never
-		// touches it; v8::internal::Heap::RecordStats does, and its view must
-		// stay a separate type. maxRecovered catches a regression that merges
-		// the Heap view back in.
-		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, partial: true, maxRecovered: 4, fields: []expectedField{
-			{offset: 200, size: 8, kind: structrecover.KindPointer, name: "isolate_", pointee: "v8::Isolate"},
-			{offset: 208, size: 8, kind: structrecover.KindPointer, name: "isolate_data_", pointee: "node::IsolateData"},
-			{offset: 1552, size: 8, kind: structrecover.KindInt, name: "timer_base_", unsigned: true},
+		// The class-scope expansion lifts every node::Environment method and
+		// unions their this views. Every field below is a top-level member of the
+		// class layout, and the observed access proves the member is touched.
+		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, partial: true, classScope: true, maxRecovered: 64, fields: []expectedField{
+			{offset: 8, size: 56, kind: structrecover.KindStruct, name: "hash_to_module_map"},
+			{offset: 88, size: 56, kind: structrecover.KindStruct, name: "alias_to_md_id_map"},
+			{offset: 144, size: 24, kind: structrecover.KindStruct, name: "supported_hash_algorithms"},
+			{offset: 168, size: 8, kind: structrecover.KindPointer, name: "temporary_required_module_facade_original"},
+			{offset: 176, size: 24, kind: structrecover.KindStruct, name: "loaded_addons_"},
+			{offset: 200, size: 8, kind: structrecover.KindPointer, name: "isolate_"},
+			{offset: 208, size: 8, kind: structrecover.KindPointer, name: "isolate_data_"},
+			{offset: 216, size: 1, kind: structrecover.KindInt, unsigned: true, name: "env_handle_initialized_"},
+			{offset: 224, size: 152, kind: structrecover.KindStruct, name: "timer_handle_"},
+			{offset: 376, size: 120, kind: structrecover.KindStruct, name: "immediate_check_handle_"},
+			{offset: 496, size: 120, kind: structrecover.KindStruct, name: "immediate_idle_handle_"},
+			{offset: 616, size: 120, kind: structrecover.KindStruct, name: "idle_prepare_handle_"},
+			{offset: 736, size: 120, kind: structrecover.KindStruct, name: "idle_check_handle_"},
+			{offset: 856, size: 128, kind: structrecover.KindStruct, name: "task_queues_async_"},
+			{offset: 984, size: 8, kind: structrecover.KindPointer, name: "task_queues_async_refs_"},
+			{offset: 992, size: 1, kind: structrecover.KindInt, unsigned: true, name: "is_stopping_"},
+			{offset: 993, size: 1, kind: structrecover.KindInt, unsigned: true, name: "can_call_into_js_"},
+			{offset: 1000, size: 304, kind: structrecover.KindStruct, name: "async_hooks_"},
+			{offset: 1304, size: 64, kind: structrecover.KindStruct, name: "immediate_info_"},
+			{offset: 1368, size: 56, kind: structrecover.KindStruct, name: "timeout_info_"},
+			{offset: 1424, size: 64, kind: structrecover.KindStruct, name: "tick_info_"},
+			{offset: 1552, size: 8, kind: structrecover.KindInt, unsigned: true, name: "timer_base_"},
+			{offset: 1872, size: 8, kind: structrecover.KindPointer, name: "compile_cache_handler_"},
+			{offset: 1880, size: 16, kind: structrecover.KindStruct, name: "options_"},
+			{offset: 1896, size: 16, kind: structrecover.KindStruct, name: "inspector_host_port_"},
+			{offset: 1936, size: 24, kind: structrecover.KindStruct, name: "argv_"},
+			{offset: 1992, size: 1, kind: structrecover.KindInt, unsigned: true, name: "is_in_heapsnapshot_heap_limit_callback_"},
+			{offset: 1996, size: 4, kind: structrecover.KindInt, name: "heap_limit_snapshot_taken_"},
+			{offset: 2000, size: 4, kind: structrecover.KindInt, name: "heap_snapshot_near_heap_limit_"},
+			{offset: 2004, size: 1, kind: structrecover.KindInt, unsigned: true, name: "heapsnapshot_near_heap_limit_callback_added_"},
+			{offset: 2020, size: 4, kind: structrecover.KindInt, name: "trace_promise_id_counter_"},
+			{offset: 2024, size: 56, kind: structrecover.KindStruct, name: "exit_info_"},
+			{offset: 2080, size: 56, kind: structrecover.KindStruct, name: "should_abort_on_uncaught_toggle_"},
+			{offset: 2152, size: 56, kind: structrecover.KindStruct, name: "stream_base_state_"},
+			{offset: 2208, size: 8, kind: structrecover.KindStruct, name: "time_origin_"},
+			{offset: 2224, size: 8, kind: structrecover.KindStruct, name: "environment_start_"},
+			{offset: 2232, size: 8, kind: structrecover.KindStruct, name: "performance_state_"},
+			{offset: 2248, size: 8, kind: structrecover.KindStruct, name: "flags_"},
+			{offset: 2256, size: 8, kind: structrecover.KindStruct, name: "thread_id_"},
+			{offset: 2296, size: 56, kind: structrecover.KindStruct, name: "sub_worker_contexts_"},
+			{offset: 2352, size: 8, kind: structrecover.KindPointer, name: "inspector_agent_"},
+			{offset: 2368, size: 24, kind: structrecover.KindStruct, name: "deserialize_requests_"},
+			{offset: 2392, size: 16, kind: structrecover.KindStruct, name: "cleanable_queue_"},
+			{offset: 2408, size: 16, kind: structrecover.KindStruct, name: "handle_wrap_queue_"},
+			{offset: 2424, size: 16, kind: structrecover.KindStruct, name: "req_wrap_queue_"},
+			{offset: 2440, size: 4, kind: structrecover.KindInt, name: "handle_cleanup_waiting_"},
+			{offset: 2448, size: 84, kind: structrecover.KindStruct, name: "enabled_debug_list_"},
+			{offset: 2536, size: 24, kind: structrecover.KindStruct, name: "contexts_"},
+			{offset: 2560, size: 24, kind: structrecover.KindStruct, name: "extra_linked_bindings_"},
+			{offset: 2624, size: 24, kind: structrecover.KindStruct, name: "at_exit_functions_"},
+			{offset: 2712, size: 24, kind: structrecover.KindStruct, name: "native_immediates_threadsafe_"},
+			{offset: 2736, size: 24, kind: structrecover.KindStruct, name: "native_immediates_interrupts_"},
+			{offset: 2760, size: 1, kind: structrecover.KindInt, unsigned: true, name: "task_queues_async_initialized_"},
+			{offset: 2768, size: 8, kind: structrecover.KindPointer, name: "interrupt_data_"},
+			{offset: 2776, size: 72, kind: structrecover.KindStruct, name: "cleanup_queue_"},
+			{offset: 2848, size: 1, kind: structrecover.KindInt, unsigned: true, name: "started_cleanup_"},
+			{offset: 2856, size: 56, kind: structrecover.KindStruct, name: "unmanaged_fds_"},
+			{offset: 2912, size: 32, kind: structrecover.KindStruct, name: "process_exit_handler_"},
+			{offset: 2944, size: 8, kind: structrecover.KindPointer, name: "principal_realm_"},
+			{offset: 3096, size: 56, kind: structrecover.KindStruct, name: "released_allocated_buffers_"},
+			{offset: 3208, size: 8, kind: structrecover.KindPointer, name: "cpu_profiler_"},
+			{offset: 3216, size: 56, kind: structrecover.KindStruct, name: "pending_profiles_"},
 		}},
 	}
 }
@@ -178,11 +237,15 @@ func TestSemanticQualitySamples(t *testing.T) {
 	total := qualityCounts{}
 	for _, sample := range samples {
 		binary := os.Getenv(sample.binaryEnv)
-		result, err := reify.Lift(context.Background(), binary,
+		options := []reify.Option{
 			reify.WithMode(reify.ModeAll),
 			reify.WithFunction(sample.function),
 			reify.WithCallees(true),
-		)
+		}
+		if sample.classScope {
+			options = append(options, reify.WithClassScope(true))
+		}
+		result, err := reify.Lift(context.Background(), binary, options...)
 		if err != nil {
 			t.Fatalf("%s: lift: %v", sample.name, err)
 		}

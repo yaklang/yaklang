@@ -64,3 +64,48 @@ func TestEnvironmentCpuProfInterval(t *testing.T) {
 		t.Fatalf("Environment C lacks the interval field:\n%s", source)
 	}
 }
+
+func TestAttributeEnvironmentMembers(t *testing.T) {
+	layout := &Struct{Size: 3272, class: environmentClassScope, Fields: []Field{
+		{Offset: 24, Size: 8, Kind: KindInt},
+		{Offset: 200, Size: 8, Kind: KindPointer, Pointee: "v8::Isolate"},
+		{Offset: 216, Size: 1, Kind: KindInt},
+		{Offset: 224, Size: 8, Kind: KindPointer},
+		{Offset: 1872, Size: 8, Kind: KindPointer},
+		{Offset: 1992, Size: 1, Kind: KindInt},
+		{Offset: 7000, Size: 8, Kind: KindInt},
+	}}
+	attributeEnvironmentMembers([]*Struct{layout})
+	want := []struct {
+		offset int64
+		size   int64
+		name   string
+	}{
+		{8, 56, "hash_to_module_map"},
+		{200, 8, "isolate_"},
+		{216, 1, "env_handle_initialized_"},
+		{224, 152, "timer_handle_"},
+		{1872, 8, "compile_cache_handler_"},
+		{1992, 1, "is_in_heapsnapshot_heap_limit_callback_"},
+		{7000, 8, ""},
+	}
+	if len(layout.Fields) != len(want) {
+		t.Fatalf("fields = %d, want %d: %+v", len(layout.Fields), len(want), layout.Fields)
+	}
+	for index, expected := range want {
+		field := layout.Fields[index]
+		if field.Offset != expected.offset || field.Size != expected.size || field.Name != expected.name {
+			t.Fatalf("field %d = %+v, want %+v", index, field, expected)
+		}
+	}
+	if layout.Fields[1].Pointee != "v8::Isolate" {
+		t.Fatalf("isolate_ lost its pointee: %+v", layout.Fields[1])
+	}
+
+	// A layout without class evidence keeps the raw access offsets.
+	plain := &Struct{Size: 3272, Fields: []Field{{Offset: 24, Size: 8, Kind: KindInt}}}
+	attributeEnvironmentMembers([]*Struct{plain})
+	if plain.Fields[0].Offset != 24 || plain.Fields[0].Size != 8 || plain.Fields[0].Name != "" {
+		t.Fatalf("non-class layout changed: %+v", plain.Fields[0])
+	}
+}

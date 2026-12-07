@@ -116,6 +116,9 @@ type Struct struct {
 	// a fixed relocation base or one argument location. It is internal state
 	// for the merge pass; a zero value means an object with no fixed identity.
 	origin int64
+	// class is the Itanium class scope of the C++ methods whose arg0 this view
+	// came from. It is internal state and is never serialized.
+	class string
 }
 
 // Signature identifies a layout by its field shape, ignoring names, widths of
