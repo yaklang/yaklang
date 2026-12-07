@@ -247,6 +247,70 @@ func TestBinaryProgramNameKeepsDigestWhenBaseIsLong(t *testing.T) {
 	require.Regexp(t, `-jar-[0-9a-f]{10}$`, archive)
 }
 
+// The reverse of TestBinaryProgramNameKeepsDigestWhenBaseIsLong: two program
+// bases may share the whole truncated prefix and still name different rows.
+// Each scan owns its own dedupe map, so only the digest can tell them apart.
+func TestBinaryProgramNameDistinguishesLongBasesWithSharedPrefix(t *testing.T) {
+	target := t.TempDir()
+	input := filepath.Join(target, "app.jar")
+	shared := strings.Repeat("a", 200)
+	firstBase := shared + "-one"
+	secondBase := shared + "-two"
+	require.Equal(t, firstBase[:160], secondBase[:160],
+		"the bases must share the whole truncated prefix")
+
+	first, _ := binaryProgramName(firstBase, target, input, binaryKindJar, map[string]struct{}{})
+	second, _ := binaryProgramName(secondBase, target, input, binaryKindJar, map[string]struct{}{})
+	require.NotEqual(t, first, second, "independent scans must not collide")
+	require.LessOrEqual(t, len(first), maxBinaryProgramNameLen)
+	require.LessOrEqual(t, len(second), maxBinaryProgramNameLen)
+	require.Regexp(t, `-jar-[0-9a-f]{10}$`, first)
+	require.Regexp(t, `-jar-[0-9a-f]{10}$`, second)
+}
+
+// The persisted variant of the shared-prefix case: both scans write a row and
+// a later process reloads each by its own name.
+func TestLongSharedPrefixBasesPersistAndReloadSeparately(t *testing.T) {
+	defer isolatedSSADB(t)()
+
+	shared := strings.Repeat("b", 200)
+	bases := []string{shared + "-one", shared + "-two"}
+	require.Equal(t, bases[0][:160], bases[1][:160])
+
+	names := make([]string, 0, len(bases))
+	for _, base := range bases {
+		cfg, err := ssaconfig.NewCLIScanConfig(
+			ssaconfig.WithCodeSourceLocalFile(testJarPath),
+			ssaconfig.WithSetProgramName(base),
+		)
+		require.NoError(t, err)
+		programs, _, err := compileJavaArchives(context.Background(), cfg, testJarPath)
+		require.NoError(t, err)
+		require.Len(t, programs, 1)
+		names = append(names, programs[0].GetProgramName())
+	}
+	require.NotEqual(t, names[0], names[1],
+		"two long bases sharing the truncated prefix must keep distinct keys")
+	require.LessOrEqual(t, len(names[0]), maxBinaryProgramNameLen)
+	require.LessOrEqual(t, len(names[1]), maxBinaryProgramNameLen)
+
+	for _, name := range names {
+		ssaapi.ProgramCache.Remove(name)
+		reloaded, err := ssaapi.FromDatabase(name)
+		require.NoError(t, err, "reload %s", name)
+		require.Equal(t, name, reloaded.GetProgramName())
+		require.Equal(t, ssaconfig.JAVA, reloaded.GetLanguage())
+
+		result, err := syntaxflow_scan.ScanProject(context.Background(),
+			syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+			ssaconfig.WithProgramNames(name),
+			ssaconfig.WithRuleInputRaw("desc(mode: ssa) * as $hit"),
+		)
+		require.NoError(t, err, "scan program %s", name)
+		require.True(t, result.Succeeded, "scan program %s", name)
+	}
+}
+
 // The regression requested on PR #5549: an executable app and an archive
 // app.jar in one directory must persist under different names and be readable
 // one by one after the in-memory programs are gone.
